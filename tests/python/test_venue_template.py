@@ -34,6 +34,7 @@ MATRIX: dict[str, tuple[str, str]] = {
     "markers": ("sandbox", "test_22b_sandbox_on_a_shared_host_carries_every_marker"),
     "request-headers": ("sandbox", "test_22b_sandbox_on_a_shared_host_carries_every_marker"),
     "environment": ("sandbox", "test_28_the_environment_fence"),
+    "host-fence": ("sandbox", "test_a_request_outside_the_sandbox_hosts_is_never_sent"),
     "contract-revision": ("sandbox", "test_registry_gate_contract_revision"),
     "sealed-sign": ("sandbox", "test_27_the_mapping_is_defined_once"),
 }

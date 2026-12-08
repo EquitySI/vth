@@ -967,3 +967,44 @@ def test_lines_doubled_inside_the_covered_bytes_void_the_claim(tmp_path: Path) -
     assert data["fills"]["state"] == "stale"
     assert data["fills"]["stored"] == len(lines)
     assert "not_read" in {row["fill_state"] for row in data["orders"]}
+
+
+# ------------------------------------------------------------------ the core sandbox connectors
+
+
+def claimed_okx(home: Path, connector: str) -> dict[str, Any]:
+    account = f"{connector}:main"
+    first = NOW - timedelta(hours=1)
+    order_id = submit(home, account=account, client_order_id="o1", at=first - timedelta(days=80))
+    j = journal(home, account)
+    record(j, None, FillsPage((), "p1"), first)
+    record(j, "p1", FillsPage((), "p1"), first + timedelta(seconds=1))
+    return order(report(home, account=account), order_id)
+
+
+@pytest.mark.parametrize("connector", ["okx", "okx-sandbox"])
+def test_an_old_and_a_new_okx_sandbox_account_claim_as_the_venue(
+    tmp_path: Path, connector: str
+) -> None:
+    got = claimed_okx(tmp_path, connector)
+    assert (got["fill_state"], got["filled_qty"]) == ("unfilled", "0")
+    assert journal(tmp_path, f"{connector}:main").state().since == NOW - timedelta(hours=1, days=80)
+
+
+@pytest.mark.parametrize("connector", ["binance-sandbox", "zzz-sandbox", "okx-sandbox-sandbox"])
+def test_no_other_sandbox_name_claims(tmp_path: Path, connector: str) -> None:
+    got = claimed_okx(tmp_path, connector)
+    assert got["fill_state"] == "not_read"
+    assert journal(tmp_path, f"{connector}:main").state().read_through is None
+    data = report(tmp_path, account=f"{connector}:main")
+    assert data["fills"]["reason"] == f"{connector} fills are never claimed complete"
+    assert data["fills"]["next"] is None
+
+
+def test_a_new_sandbox_account_is_offered_the_next_read(tmp_path: Path) -> None:
+    submit(tmp_path, account="okx-sandbox:main", client_order_id="o1")
+    record(
+        journal(tmp_path, "okx-sandbox:main"), None, FillsPage((), "p1"), AT + timedelta(seconds=1)
+    )
+    data = report(tmp_path, account="okx-sandbox:main")
+    assert data["fills"]["next"].startswith("vth connectors fills okx-sandbox:main")

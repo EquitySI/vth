@@ -1,4 +1,4 @@
-"""The Bybit SANDBOX half: the class the registry keys as ``(bybit, SANDBOX)``.
+"""The Bybit sandbox connector, keyed as ``(bybit-sandbox, SANDBOX)``.
 
 Spec 34, sections 3 and 7: a half declares **only** what differs by environment — ``id``,
 ``version``, ``capabilities`` (with its one environment) and ``base_urls`` for that environment.
@@ -54,10 +54,10 @@ _CREDENTIAL_FIELDS = (
 
 
 class BybitSandbox(BybitBase):
-    """The Bybit SANDBOX half; see ``NOTES.md`` for what to fill."""
+    """Bybit demo trading: test money only."""
 
-    id: ClassVar[str] = "bybit"
-    name: ClassVar[str] = "Bybit"
+    id: ClassVar[str] = "bybit-sandbox"
+    name: ClassVar[str] = "Bybit (sandbox)"
     description: ClassVar[str] = (
         "Bybit v5 spot trading over REST with an HMAC-SHA256 key: market and limit orders, "
         "balances, open orders and fills. SANDBOX is Bybit demo trading on its own REST host; "

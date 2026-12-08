@@ -72,7 +72,7 @@ DOCUMENTED_STATUSES: dict[str, OrderStatus] = {
 
 def _config(**changes: Any) -> ConnectorConfig:
     config = ConnectorConfig(
-        connector_id="bybit",
+        connector_id="bybit-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields={"api_key": API_KEY, "api_secret": API_SECRET},
@@ -694,7 +694,9 @@ def test_sandbox_never_serves_a_live_account() -> None:
         BybitSandbox(_config(environment=Environment.LIVE))
     with pytest.raises(ConnectorEnvironmentUnavailable):
         registry.resolve("bybit", Environment.LIVE)
-    assert registry.resolve("bybit", Environment.SANDBOX) is BybitSandbox
+    with pytest.raises(ConnectorEnvironmentUnavailable):
+        registry.resolve("bybit-sandbox", Environment.LIVE)
+    assert registry.resolve("bybit-sandbox", Environment.SANDBOX) is BybitSandbox
 
 
 def test_a_subclass_pointing_sandbox_at_live_is_refused() -> None:

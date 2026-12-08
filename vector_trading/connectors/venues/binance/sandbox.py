@@ -1,9 +1,9 @@
 """The Binance spot SANDBOX half: the spot testnet, and nothing else.
 
-The half serves exactly ``(SANDBOX,)`` (C15); a ``LIVE`` account never resolves to it. Its host
+The connector ``binance-sandbox`` serves exactly ``(SANDBOX,)`` (Spec 34, section 12). Its host
 table and marker come from :class:`BinanceBase` / :mod:`wire` complete for both environments
 (C14): the testnet host is distinct, so ``sandbox_headers`` is empty (C13). The external live
-half declares ``(LIVE,)`` and inherits the same flow.
+connector ``binance`` is external and inherits the same flow.
 """
 
 from __future__ import annotations
@@ -44,10 +44,10 @@ _CREDENTIAL_FIELDS = (
 
 
 class BinanceSandbox(BinanceBase):
-    """Binance spot on the spot testnet; the core half of the ``binance`` id."""
+    """Binance spot on the spot testnet: test money only."""
 
-    id: ClassVar[str] = "binance"
-    name: ClassVar[str] = "Binance Spot"
+    id: ClassVar[str] = "binance-sandbox"
+    name: ClassVar[str] = "Binance Spot (sandbox)"
     version: ClassVar[str] = "0.1.0"
     description: ClassVar[str] = (
         "Binance spot trading over the REST API with an HMAC-SHA256 key: market and limit "

@@ -605,7 +605,7 @@ class ContractCase(ConnectorContract):  # type: ignore[misc, unused-ignore]
     def config(self) -> ConnectorConfig:
         # Two fills per page: three fills need two pages and a resume returns the third.
         return ConnectorConfig(
-            connector_id="dnse",
+            connector_id="dnse-sandbox",
             account="main",
             environment=Environment.SANDBOX,
             fields=self.credentials(),

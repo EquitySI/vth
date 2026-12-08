@@ -61,7 +61,7 @@ from vector_trading.services.execution import (
 )
 
 T0 = MockClock()()
-TARGET = "dnse:main"
+TARGET = "dnse-sandbox:main"
 ORDER = {
     "client_order_id": "c1",
     "symbol": "ACB",
@@ -144,7 +144,7 @@ def service(
 ) -> ConnectorService:
     """One signed-in instance as one CLI command or one server builds it, on one home."""
     return ConnectorService(
-        home, clock=clock, connectors={"dnse": venue_class(book, kill_at)}, lock_wait=20.0
+        home, clock=clock, connectors={"dnse-sandbox": venue_class(book, kill_at)}, lock_wait=20.0
     )
 
 
@@ -814,15 +814,15 @@ async def test_two_account_names_on_one_venue_account_are_held_apart(tmp_path: P
     await ready(home, book)
     async with service(home, book) as svc:
         svc.add_account(
-            "dnse:alt",
+            "dnse-sandbox:alt",
             environment="sandbox",
             fields={"api_key": API_KEY, "api_secret": API_SECRET},
             **LIMITS,
         )
         await sign_in(svc)
-        await sign_in(svc, "dnse:alt")
+        await sign_in(svc, "dnse-sandbox:alt")
         await svc.submit(TARGET, ORDER, dry_run=False)
-        await svc.submit("dnse:alt", ORDER, dry_run=False)
+        await svc.submit("dnse-sandbox:alt", ORDER, dry_run=False)
     assert len(received(book)) == 2
 
 

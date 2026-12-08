@@ -13,7 +13,8 @@ are on disk. A read is a chain link when its input cursor equals ``cursor`` (no 
 with fills moves ``cursor`` to the page's cursor and ``anchor`` to its last fill. An empty page at
 ``cursor`` is a claim: every fill with ``at`` in [``since``, ``read_through``] is stored (``since``
 ``null``: from the oldest). ``since`` is each venue's reach (``_claim``); a connector without one
-claims nothing. ``bytes`` and ``sha256`` cover the journal's first bytes when the state was
+claims nothing. A core sandbox connector follows its venue's rules (``registry.fill_venue``).
+``bytes`` and ``sha256`` cover the journal's first bytes when the state was
 written, and ``excused`` lists the offsets of cut lines this code ended with a newline. The state is
 judged against the journal before any append: when the covered bytes are shorter, changed or
 hold an unreadable line that is not excused, ``state()`` is empty and no later read writes a
@@ -38,6 +39,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 
+from vector_trading.connectors import registry
 from vector_trading.connectors.credentials import check_names
 from vector_trading.connectors.models import FillsPage
 from vector_trading.services.bots._lock import FileLock
@@ -272,7 +274,8 @@ class FillJournal:
             for fill in page.fills:
                 if fill.fill_id not in tail.ids and fill.fill_id not in fresh:
                     fresh[fill.fill_id] = _line(fill.to_dict(), read_at)
-            new = _next(self.connector, old, cursor, page, read_at)
+            rules = registry.fill_venue(self.connector)
+            new = _next(rules, old, cursor, page, read_at)
             repaired = torn if fresh else None
             digest = None
             if writable and ((new is not None and new != old) or repaired is not None):

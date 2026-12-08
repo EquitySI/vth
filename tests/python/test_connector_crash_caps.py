@@ -86,7 +86,7 @@ def submit_at(home: Path, book: Path, order: dict[str, str], at: datetime = T0) 
 
 
 def audit_rows(home: Path) -> list[dict[str, Any]]:
-    return OrderAudit(home / "connectors" / "dnse-main.orders.jsonl").read()
+    return OrderAudit(home / "connectors" / "dnse-sandbox-main.orders.jsonl").read()
 
 
 def order(order_id: str) -> dict[str, str]:

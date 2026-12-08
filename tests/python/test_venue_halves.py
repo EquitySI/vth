@@ -3,6 +3,8 @@
 Spec 34 sections 3, 6, 10 and 11. Each sandbox half runs the whole ``ConnectorContract``; the
 tests below add the split's own rules: one definition of every sealed name, no narrowing of the
 host data, the install hint as pure data, and a half whose flow override is the code that runs.
+Section 12 (D-115) adds: each core venue connector is ``<venue>-sandbox``, serves ``SANDBOX``
+only, and its base refuses a request to any other host before a socket opens.
 """
 
 from __future__ import annotations
@@ -10,7 +12,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
+import socket
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +25,7 @@ import pytest
 
 from vector_trading.connectors import contract, registry
 from vector_trading.connectors.contract import assert_single_source
+from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import (
     AuthFailed,
     ConnectorConfigError,
@@ -34,7 +39,8 @@ from vector_trading.connectors.models import (
     OrderRequest,
     Side,
 )
-from vector_trading.connectors.venues import install_for
+from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues import KNOWN_LIVE, install_for
 from vector_trading.connectors.venues.binance.base import BinanceBase
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import BinanceMock
@@ -291,7 +297,7 @@ def test_half_override_is_the_one_that_runs() -> None:
 
     mock = BinanceMock()
     config = ConnectorConfig(
-        connector_id="binance",
+        connector_id="binance-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=BinanceContractCase().credentials(),
@@ -317,52 +323,241 @@ def test_halves_do_not_narrow_hosts() -> None:
 
 
 def test_known_halves_is_data() -> None:
-    """The install hint names the distribution without importing it (section 5)."""
-    assert install_for("binance", Environment.LIVE) == "vector-trading-connectors"
-    assert install_for("okx", Environment.LIVE) == "vector-trading-connectors"
-    assert install_for("dnse", Environment.LIVE) == "vector-trading-connectors"
+    """``KNOWN_LIVE`` is data: the install hint names the distribution and imports nothing."""
+    venues = ("binance", "okx", "bybit", "dnse", "ssi")
+    assert dict.fromkeys(venues, "vector-trading-connectors") == KNOWN_LIVE
+    for venue in KNOWN_LIVE:
+        assert install_for(venue, Environment.LIVE) == "vector-trading-connectors"
+        assert install_for(venue, Environment.SANDBOX) is None
     assert "vector_trading_connectors" not in sys.modules
 
 
+# ---------------------------------------------------------------------- one id, one environment
+
+
+def test_every_core_venue_connector_serves_sandbox_only_and_says_so() -> None:
+    """Section 12.5 rule 4: vth ships no class that serves ``LIVE`` for a real venue."""
+    prefix = "vector_trading.connectors.venues."
+    found = {
+        key: cls for key, cls in registry.discover().items() if cls.__module__.startswith(prefix)
+    }
+    assert found == {(f"{venue}-sandbox", Environment.SANDBOX): half for half, _, venue in HALVES}
+    packages = Path(registry.__file__).parent / "venues"
+    assert {path.parent.name for path in packages.glob("*/sandbox.py")} == set(HALVES_BY_ID)
+    assert not list(packages.rglob("live.py"))
+    for (connector_id, _), cls in found.items():
+        assert cls.id == connector_id
+        assert cls.id.endswith("-sandbox")
+        assert cls.capabilities.environments == (Environment.SANDBOX,)
+
+
+def test_every_registered_class_keeps_the_id_rule() -> None:
+    for (connector_id, environment), cls in registry.discover().items():
+        if connector_id == "fake" or connector_id.startswith("fake-"):
+            continue
+        assert cls.capabilities.environments == (environment,), connector_id
+        assert connector_id.endswith("-sandbox") == (environment is Environment.SANDBOX)
+
+
 def test_each_half_is_registered_for_sandbox_only() -> None:
-    for half, _, connector_id in HALVES:
-        assert registry.resolve(connector_id, Environment.SANDBOX) is half
+    for half, _, venue in HALVES:
+        assert registry.resolve(f"{venue}-sandbox", Environment.SANDBOX) is half
         with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
-            registry.resolve(connector_id, Environment.LIVE)
+            registry.resolve(f"{venue}-sandbox", Environment.LIVE)
         assert caught.value.details["served"] == ["SANDBOX"]
 
 
-def test_a_live_config_never_opens_a_sandbox_half() -> None:
-    for half, _, connector_id in HALVES:
+def test_the_venue_id_names_the_live_connector_only() -> None:
+    """The bare id is never an alias in the registry: only a stored account document is."""
+    for _, _, venue in HALVES:
+        for environment in Environment:
+            with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+                registry.resolve(venue, environment)
+            assert caught.value.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+        assert registry.default_environment(venue) is Environment.LIVE
+
+
+def test_a_live_config_never_opens_a_sandbox_half(tmp_path: Path) -> None:
+    service = ConnectorService(tmp_path, store=MemoryStore())
+    for half, _, venue in HALVES:
+        config = ConnectorConfig(
+            connector_id=f"{venue}-sandbox",
+            account="main",
+            environment=Environment.LIVE,
+            fields=_credentials(venue),
+        )
         with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
-            half(
-                ConnectorConfig(
-                    connector_id=connector_id,
-                    account="main",
-                    environment=Environment.LIVE,
-                    fields=_credentials(connector_id),
-                )
-            )
+            half(config)
         assert caught.value.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
         assert caught.value.details["served"] == ["SANDBOX"]
+        with pytest.raises(ConnectorEnvironmentUnavailable):
+            registry.get(f"{venue}-sandbox", config)
+        with pytest.raises(ConnectorEnvironmentUnavailable):
+            service.add_account(f"{venue}-sandbox:main", environment=Environment.LIVE)
+    assert service.accounts() == []
 
 
-def test_describe_all_lists_the_three_fakes_and_three_core_halves() -> None:
+def test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == sorted(
-        ["fake", "fake-otp", "fake-shared", "binance", "okx", "dnse", "bybit"]
+        ["fake", "fake-otp", "fake-shared", *KNOWN_LIVE]
+        + [f"{venue}-sandbox" for venue in HALVES_BY_ID]
     )
     by_id = {row["id"]: row for row in rows}
-    for connector_id in ("binance", "okx", "dnse", "bybit"):
-        assert by_id[connector_id]["halves"] == [
+    for venue, (half, _) in HALVES_BY_ID.items():
+        row = by_id[f"{venue}-sandbox"]
+        assert (row["kind"], row["venue"], row["installed"], row["install"]) == (
+            "sandbox",
+            venue,
+            True,
+            None,
+        )
+        assert row["halves"] == [
             {
                 "environment": "SANDBOX",
                 "side": "core",
-                "module": HALVES_BY_ID[connector_id][0].__module__,
-                "version": HALVES_BY_ID[connector_id][0].version,
+                "module": half.__module__,
+                "version": half.version,
             }
         ]
-        assert by_id[connector_id]["capabilities"]["environments"] == ["SANDBOX"]
+        assert row["capabilities"]["environments"] == ["SANDBOX"]
+
+
+# ---------------------------------------------------------------------- the host fence
+
+
+def _sandbox(venue: str, **changes: Any) -> Any:
+    half = HALVES_BY_ID[venue][0]
+    config = ConnectorConfig(
+        connector_id=half.id,
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=_credentials(venue),
+    )
+    return half(replace(config, **changes))
+
+
+@pytest.fixture
+def sockets(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Every name lookup and connection attempt; none of them goes anywhere."""
+    attempts: list[Any] = []
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        attempts.append(args)
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    return attempts
+
+
+def _foreign_urls(venue: str) -> list[str]:
+    base = HALVES_BY_ID[venue][1]
+    own = base.hosts[Environment.SANDBOX]
+    foreign = [host for host in base.hosts[Environment.LIVE] if host not in own]
+    return [f"https://{host}/x" for host in foreign] + [
+        "https://example.com/x",
+        f"https://{own[0]}.example.com/x",
+        f"https://{own[0]}@example.com/x",
+        f"http://{own[0]}/x",
+    ]
+
+
+@pytest.mark.parametrize("venue", sorted(HALVES_BY_ID))
+def test_a_request_to_any_other_host_is_refused_before_a_socket_opens(
+    venue: str, sockets: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Section 12.5 rule 2, on the real HTTP transport: nothing is resolved or connected."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    connector = _sandbox(venue)
+    for url in _foreign_urls(venue):
+        request = httpx.Request("GET", url, headers=dict(connector.request_headers()))
+        with pytest.raises(ConnectorConfigError) as caught:
+            connector.require_sandbox_host(request)
+        assert caught.value.details["field"] == "base_url", url
+        assert "Nothing was sent." in str(caught.value), url
+    assert sockets == []
+
+
+@pytest.mark.parametrize("venue", sorted(HALVES_BY_ID))
+def test_a_changed_base_url_reaches_no_transport_and_no_socket(
+    venue: str, sockets: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A base URL that changes after construction and connect is still refused, unsent."""
+    sent: list[httpx.Request] = []
+
+    async def record(client: httpx.AsyncClient, request: httpx.Request, **_: Any) -> Any:
+        sent.append(request)
+        raise AssertionError("a request reached the HTTP client")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", record)
+    connector = _sandbox(venue)
+
+    async def go() -> None:
+        await connector.connect()
+        connector.resolve_base_url = lambda environment: "https://example.com"
+        if venue == "dnse":
+            connector._client.base_url = "https://example.com"
+        try:
+            await connector.instruments()
+        finally:
+            await connector.close()
+
+    with pytest.raises(ConnectorConfigError) as caught:
+        asyncio.run(go())
+    assert caught.value.details["field"] == "base_url"
+    assert sent == []
+    assert sockets == []
+
+
+@pytest.mark.parametrize("venue", sorted(HALVES_BY_ID))
+def test_the_send_path_asks_the_host_fence_before_it_sends(
+    venue: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[httpx.Request] = []
+    asked: list[httpx.Request] = []
+
+    async def record(client: httpx.AsyncClient, request: httpx.Request, **_: Any) -> Any:
+        sent.append(request)
+        raise AssertionError("a request reached the HTTP client")
+
+    def refuse(request: httpx.Request) -> None:
+        asked.append(request)
+        raise ConnectorConfigError("fence", field="base_url")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", record)
+    connector = _sandbox(venue)
+    connector.require_sandbox_host = refuse
+
+    async def go() -> None:
+        await connector.connect()
+        try:
+            await connector.instruments()
+        finally:
+            await connector.close()
+
+    with pytest.raises(ConnectorConfigError, match="fence"):
+        asyncio.run(go())
+    assert [request.url.host for request in asked] == [
+        HALVES_BY_ID[venue][1].hosts[Environment.SANDBOX][0]
+    ]
+    assert sent == []
+
+
+def test_a_shared_host_needs_the_sandbox_marker_on_the_request() -> None:
+    """OKX serves test and real money on one host; only the marker tells them apart (C13)."""
+    connector = _sandbox("okx")
+    host = OkxBase.hosts[Environment.SANDBOX][0]
+    assert host in OkxBase.hosts[Environment.LIVE]
+    url = f"https://{host}/api/v5/account/balance"
+    connector.require_sandbox_host(
+        httpx.Request("GET", url, headers=dict(connector.request_headers()))
+    )
+    with pytest.raises(ConnectorConfigError, match=r"Nothing was sent\."):
+        connector.require_sandbox_host(httpx.Request("GET", url))
 
 
 def _credentials(connector_id: str) -> dict[str, str]:
@@ -382,7 +577,7 @@ def _credentials(connector_id: str) -> dict[str, str]:
 def _okx_config(**options: str) -> ConnectorConfig:
     case = OkxContractCase()
     return ConnectorConfig(
-        connector_id="okx",
+        connector_id="okx-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),
@@ -518,7 +713,7 @@ def test_okx_demo_public_instruments_smoke() -> None:
     """Reads the public demo instrument list; no credentials, excluded from ``make check``."""
     _network_opt_in()
     config = ConnectorConfig(
-        connector_id="okx",
+        connector_id="okx-sandbox",
         account="smoke",
         environment=Environment.SANDBOX,
         fields={},

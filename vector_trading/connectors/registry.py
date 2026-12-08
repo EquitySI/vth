@@ -1,10 +1,15 @@
 """Connector discovery: built-ins, installed entry points and the ``VT_CONNECTORS`` test hook.
 
 The registry is the only place that names a connector id. A connector is keyed by
-``(id, Environment)`` (Spec 34, C15): an id may be served by one class per environment, so the
-sandbox half and the live half of one venue coexist without shadowing each other. The registry
+``(id, Environment)`` (Spec 34, C15). A venue connector serves exactly one environment and its id
+says which (section 12.2): ``<venue>-sandbox`` serves ``SANDBOX`` and ships in core, ``<venue>``
+serves ``LIVE`` and ships in the connector package. Only the fakes serve both. The registry
 validates a plugin class once, reports a broken plugin as ``ConnectorConfigError`` with the
 package name, and keeps the list and descriptor documents deterministic (Spec 33, section 7).
+
+An account document written before the split names the venue id with ``SANDBOX``. Only
+``resolve_account``, the resolution of a stored document, follows ``LEGACY_SANDBOX`` for it
+(section 12.4); ``resolve``, which adds and opens by id, never does.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from vector_trading.connectors.base import CONTRACT_REVISION, MIN_CONTRACT_REVIS
 from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorEnvironmentUnavailable,
+    ConnectorError,
     ConnectorNotFound,
 )
 from vector_trading.connectors.models import (
@@ -31,15 +37,25 @@ from vector_trading.connectors.models import (
     Environment,
     FieldSpec,
 )
+from vector_trading.connectors.venues import KNOWN_LIVE, split
+from vector_trading.connectors.venues.split import LEGACY_SANDBOX, SANDBOX_SUFFIX
 
 __all__ = [
+    "LEGACY_SANDBOX",
+    "SANDBOX_SUFFIX",
     "clear",
+    "default_environment",
     "describe_all",
     "discover",
+    "fill_venue",
     "get",
+    "is_legacy_account",
     "register",
     "register_all",
     "resolve",
+    "resolve_account",
+    "resolve_in",
+    "served_by",
 ]
 
 #: Entry-point group every installed connector package declares.
@@ -137,6 +153,7 @@ def _validate(cls: type[Connector]) -> None:
             f"connector '{connector_id}' from {where} has no Capabilities. "
             "Set the capabilities class attribute."
         )
+    split.validate(cls)
     _validate_revision(cls, connector_id)
 
 
@@ -337,42 +354,131 @@ def _known_ids(available: dict[tuple[str, Environment], type[Connector]]) -> lis
     return sorted({connector_id for connector_id, _ in available})
 
 
+def served_by(
+    connector_id: str, available: dict[tuple[str, Environment], type[Connector]]
+) -> list[Environment]:
+    """The environments ``connector_id`` has a class for in ``available``, SANDBOX first."""
+    return sorted(
+        (environment for known, environment in available if known == connector_id),
+        key=_rank,
+    )
+
+
+def _rank(environment: Environment) -> int:
+    return _ENVIRONMENT_RANK.get(environment, len(_ENVIRONMENT_RANK))
+
+
+def _refusal(
+    connector_id: str,
+    environment: Environment,
+    available: dict[tuple[str, Environment], type[Connector]],
+) -> ConnectorError:
+    """The error for a key with no class: the named environment error, else not found.
+
+    A venue's live id is known even when its package is not installed, so it is never reported
+    as an unknown connector.
+    """
+    served = [item.value for item in served_by(connector_id, available)]
+    installed = bool(served)
+    if not installed:
+        if connector_id not in KNOWN_LIVE:
+            return ConnectorNotFound(connector_id, _known_ids(available))
+        if environment is Environment.SANDBOX:
+            served = [Environment.LIVE.value]
+    error = ConnectorEnvironmentUnavailable(connector_id, environment.value, served=served)
+    advice = split.advice(connector_id, environment, installed)
+    if advice is not None:
+        error.args = (advice,)
+    return error
+
+
+def resolve_in(
+    available: dict[tuple[str, Environment], type[Connector]],
+    connector_id: str,
+    environment: Environment,
+) -> type[Connector]:
+    """``resolve`` over a given class map; no alias."""
+    cls = available.get((connector_id, environment))
+    if cls is None:
+        raise _refusal(connector_id, environment, available)
+    return cls
+
+
 def resolve(connector_id: str, environment: Environment) -> type[Connector]:
     """The class serving ``(connector_id, environment)`` (Spec 34, C15).
 
-    A missing key raises ``ConnectorEnvironmentUnavailable`` when the id is served in another
-    environment (``details.install`` names the missing half's distribution) and
-    ``ConnectorNotFound`` listing the known ids when it is served nowhere. The returned class
-    always advertises ``environment`` in ``capabilities.environments``.
+    A missing key raises ``ConnectorEnvironmentUnavailable`` when the id is a venue's or is
+    served in another environment, and ``ConnectorNotFound`` listing the known ids otherwise.
+    The returned class always advertises ``environment``. A new account is resolved here, so it
+    can never use the alias of ``resolve_account``.
     """
-    available = discover()
-    cls = available.get((connector_id, environment))
-    if cls is not None:
-        return cls
-    served = sorted(item.value for (known, item) in available if known == connector_id)
+    return resolve_in(discover(), connector_id, environment)
+
+
+def is_legacy_account(connector_id: str, environment: Environment) -> bool:
+    """Whether a stored account is one made before the split (Spec 34, section 12.4)."""
+    return environment is Environment.SANDBOX and connector_id in LEGACY_SANDBOX
+
+
+def resolve_account(
+    connector_id: str,
+    environment: Environment,
+    available: dict[tuple[str, Environment], type[Connector]] | None = None,
+) -> type[Connector]:
+    """The class of a **stored account document**; the one place the alias applies.
+
+    A document written before the split (a venue id with ``SANDBOX``) resolves to the venue's
+    core sandbox connector under its old id (``LEGACY_SANDBOX``). Everything else resolves as
+    ``resolve`` does.
+    """
+    if available is None:
+        available = discover()
+    key = (connector_id, environment)
+    if key not in available and is_legacy_account(connector_id, environment):
+        sandbox = available.get((LEGACY_SANDBOX[connector_id], environment))
+        if sandbox is not None:
+            return split.legacy_class(sandbox, connector_id)
+    return resolve_in(available, connector_id, environment)
+
+
+def default_environment(
+    connector_id: str,
+    available: dict[tuple[str, Environment], type[Connector]] | None = None,
+) -> Environment:
+    """The environment a connector id gives its accounts (Spec 34, section 12.2).
+
+    A venue connector has one. A fake serves both and gives ``SANDBOX``. A live id whose
+    package is not installed gives ``LIVE``. An unknown id is ``ConnectorNotFound``.
+    """
+    if available is None:
+        available = discover()
+    served = served_by(connector_id, available)
     if served:
-        raise ConnectorEnvironmentUnavailable(connector_id, environment.value, served=served)
+        return served[0]
+    if connector_id in KNOWN_LIVE:
+        return Environment.LIVE
     raise ConnectorNotFound(connector_id, _known_ids(available))
+
+
+def fill_venue(connector_id: str) -> str:
+    """The id whose fill-claim rules an account follows: a core sandbox connector's venue,
+    else ``connector_id`` unchanged. Read from ``LEGACY_SANDBOX``, never cut from the id."""
+    return split.VENUE_OF.get(connector_id, connector_id)
 
 
 def get(connector_id: str, config: ConnectorConfig | None = None) -> Connector:
     """Build the connector with ``connector_id`` for ``config``.
 
     With a config the class is ``resolve(config.connector_id, config.environment)``, so a
-    ``LIVE`` document never gets the sandbox half. With no config, the call is introspection
-    only: it resolves ``(id, SANDBOX)`` when that key exists, else the id's only environment. An
-    unknown id raises ``ConnectorNotFound`` listing the known ids.
+    ``LIVE`` document never gets a sandbox class. With no config, the call is introspection
+    only: it resolves the id's ``default_environment``. An unknown id raises
+    ``ConnectorNotFound`` listing the known ids.
     """
     if config is None:
-        available = discover()
-        served = [environment for (known, environment) in available if known == connector_id]
-        if not served:
-            raise ConnectorNotFound(connector_id, _known_ids(available))
-        environment = Environment.SANDBOX if Environment.SANDBOX in served else served[0]
         config = ConnectorConfig(
             connector_id=connector_id,
             account="default",
-            environment=environment,
+            environment=default_environment(connector_id),
             fields={},
             options={},
             base_url=None,
@@ -433,30 +539,25 @@ def _describe(
         }
         for environment, cls in halves
     ]
+    kind, venue = split.kind_and_venue(descriptor)
+    document.update(kind=kind, venue=venue, installed=True, install=None)
     return document
 
 
 def describe_all() -> list[dict[str, Any]]:
     """Every connector id as one JSON-ready row, sorted, with its ``halves`` (section 2.2).
 
-    The row's descriptor fields come from the core half when the id has one, else from the
-    external half; ``capabilities.environments`` is the union of the halves. ``halves`` is sorted
-    SANDBOX before LIVE and says which module answered for each environment.
+    Each row also says ``kind`` (``sandbox``, ``live`` or ``test``), ``venue``, ``installed``
+    and ``install`` (section 12.3). A venue's live connector is listed even when its package is
+    not installed. No value of an account appears.
     """
     available = discover()
     grouped: dict[str, list[tuple[Environment, type[Connector]]]] = {}
     for (connector_id, environment), cls in available.items():
         grouped.setdefault(connector_id, []).append((environment, cls))
-    return [
-        _describe(
-            connector_id,
-            sorted(
-                grouped[connector_id],
-                key=lambda item: (
-                    _ENVIRONMENT_RANK.get(item[0], len(_ENVIRONMENT_RANK)),
-                    str(item[0]),
-                ),
-            ),
-        )
-        for connector_id in sorted(grouped)
+    rows = [
+        _describe(connector_id, sorted(halves, key=lambda item: _rank(item[0])))
+        for connector_id, halves in grouped.items()
     ]
+    rows.extend(split.not_installed(venue) for venue in KNOWN_LIVE if venue not in grouped)
+    return sorted(rows, key=lambda row: str(row["id"]))

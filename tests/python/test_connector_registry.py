@@ -2,7 +2,9 @@
 
 Spec 34 sections 2.1, 4, 5 and 8: one class per environment, two classes on one key fail
 loudly, a missing half is the named error with the distribution to install, ``describe_all()``
-grows ``halves``, and the sealed ``KNOWN_HALVES`` table is data that imports nothing.
+grows ``halves``, and the sealed ``KNOWN_LIVE`` table is data that imports nothing. Section 12
+adds the id rule at registration, the alias of accounts made before the split and the rows of
+live connectors that are not installed.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ if TYPE_CHECKING:
 VENUES = Path(venues.__file__).resolve()
 
 #: The distribution that ships every live half, as published. A literal, never read back from
-#: ``KNOWN_HALVES``: a table value that names a package nobody publishes must fail here, not at
+#: ``KNOWN_LIVE``: a table value that names a package nobody publishes must fail here, not at
 #: ``pip install``.
 LIVE_DISTRIBUTION = "vector-trading-connectors"
 
@@ -62,7 +64,10 @@ def _split(
     sandbox: dict[str, Any] | None = None,
     live: dict[str, Any] | None = None,
 ) -> tuple[type[FakeConnector], type[FakeConnector]]:
-    """Two halves of one id, each declaring exactly one environment."""
+    """Two halves of one id, each declaring exactly one environment.
+
+    Only a test connector (``fake-*``) may hold both environments of one id (section 12.2).
+    """
     base = {
         "id": connector_id,
         "name": "Mixed venue",
@@ -128,11 +133,11 @@ def test_two_classes_on_one_key_fail_loudly() -> None:
 
 
 def test_a_disjoint_environment_takes_only_its_own_key() -> None:
-    sandbox_half, live_half = _split("split")
+    sandbox_half, live_half = _split("fake-split")
     registry.register(sandbox_half)
     registry.register(live_half)
-    assert registry.resolve("split", Environment.SANDBOX) is sandbox_half
-    assert registry.resolve("split", Environment.LIVE) is live_half
+    assert registry.resolve("fake-split", Environment.SANDBOX) is sandbox_half
+    assert registry.resolve("fake-split", Environment.LIVE) is live_half
 
 
 # ---------------------------------------------------------------------- resolve and the fence
@@ -146,23 +151,7 @@ def test_resolve_returns_only_a_class_that_serves_the_environment() -> None:
     assert registry.resolve("fake-otp", Environment.LIVE) is FakeOtpConnector
 
 
-def test_missing_environment_is_the_named_error_with_the_install_hint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The real ``binance`` key is core's sandbox half; this test models a lone fake half under
-    # the same id, so the built-in halves must not be loaded behind it.
-    monkeypatch.setattr(registry, "_load_builtins", lambda: None)
-    sandbox_only = type(
-        "BinanceSandbox",
-        (FakeConnector,),
-        {
-            "id": "binance",
-            "capabilities": replace(
-                FakeConnector.capabilities, environments=(Environment.SANDBOX,)
-            ),
-        },
-    )
-    registry.register(sandbox_only)
+def test_a_live_connector_that_is_not_installed_is_named_with_the_install_hint() -> None:
     with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
         registry.resolve("binance", Environment.LIVE)
     error = caught.value
@@ -171,13 +160,67 @@ def test_missing_environment_is_the_named_error_with_the_install_hint(
     assert error.details == {
         "connector_id": "binance",
         "environment": "LIVE",
-        "served": ["SANDBOX"],
+        "served": [],
         "install": LIVE_DISTRIBUTION,
     }
-    assert "has no LIVE half" in str(error)
-    assert "SANDBOX" in str(error)
-    assert LIVE_DISTRIBUTION in str(error)
-    assert registry.resolve("binance", Environment.SANDBOX) is sandbox_only
+    assert str(error) == (
+        "connector 'binance' is not installed. Install 'vector-trading-connectors' at the PC's "
+        "terminal for LIVE, or use 'binance-sandbox' for a test account."
+    )
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "environment", "message"),
+    [
+        (
+            "binance",
+            Environment.SANDBOX,
+            "connector 'binance' serves LIVE, not SANDBOX; for a test account use "
+            "'binance-sandbox'.",
+        ),
+        (
+            "binance-sandbox",
+            Environment.LIVE,
+            "connector 'binance-sandbox' serves SANDBOX, not LIVE; for a live account use "
+            "'binance'.",
+        ),
+        (
+            "ssi",
+            Environment.SANDBOX,
+            "connector 'ssi' serves LIVE, not SANDBOX; this venue has no sandbox connector.",
+        ),
+    ],
+)
+def test_the_wrong_environment_names_the_connector_to_use(
+    connector_id: str, environment: Environment, message: str
+) -> None:
+    with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+        registry.resolve(connector_id, environment)
+    assert str(caught.value) == message
+
+
+def test_an_installed_live_connector_serves_live_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    live = type(
+        "BinanceLive",
+        (FakeConnector,),
+        {
+            "id": "binance",
+            "capabilities": replace(FakeConnector.capabilities, environments=(Environment.LIVE,)),
+        },
+    )
+    registry.register(live)
+    assert registry.resolve("binance", Environment.LIVE) is live
+    assert registry.default_environment("binance") is Environment.LIVE
+    with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+        registry.resolve("binance", Environment.SANDBOX)
+    assert caught.value.details["served"] == ["LIVE"]
+    row = {item["id"]: item for item in registry.describe_all()}["binance"]
+    assert (row["kind"], row["venue"], row["installed"], row["install"]) == (
+        "live",
+        "binance",
+        True,
+        None,
+    )
 
 
 def test_an_id_served_nowhere_is_not_found_not_environment_unavailable() -> None:
@@ -185,13 +228,13 @@ def test_an_id_served_nowhere_is_not_found_not_environment_unavailable() -> None
         registry.resolve("nowhere", Environment.LIVE)
     assert caught.value.code == "CONNECTOR_NOT_FOUND"
     assert caught.value.details["known"] == [
-        "binance",
-        "bybit",
-        "dnse",
+        "binance-sandbox",
+        "bybit-sandbox",
+        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
-        "okx",
+        "okx-sandbox",
     ]
     with pytest.raises(ConnectorNotFound):
         registry.get("nowhere")
@@ -215,24 +258,140 @@ def test_get_without_a_config_prefers_sandbox_else_the_only_environment() -> Non
         "LiveOnly",
         (FakeConnector,),
         {
-            "id": "live-only",
+            "id": "venue-x",
             "capabilities": replace(FakeConnector.capabilities, environments=(Environment.LIVE,)),
         },
     )
     registry.register(live_only)
     assert registry.get("fake").environment is Environment.SANDBOX
-    assert registry.get("live-only").environment is Environment.LIVE
+    assert registry.get("venue-x").environment is Environment.LIVE
 
 
 def test_a_live_config_never_gets_a_sandbox_class() -> None:
-    sandbox_half, _ = _split("guard")
+    sandbox_half, _ = _split("fake-guard")
     registry.register(sandbox_half)
     with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
         registry.get(
-            "guard",
-            ConnectorConfig(connector_id="guard", account="main", environment=Environment.LIVE),
+            "fake-guard",
+            ConnectorConfig(
+                connector_id="fake-guard", account="main", environment=Environment.LIVE
+            ),
         )
     assert caught.value.details["served"] == ["SANDBOX"]
+
+
+# ---------------------------------------------------------------------- the id rule
+
+
+def _venue_class(connector_id: str, *environments: Environment) -> type[FakeConnector]:
+    return type(
+        "VenueClass",
+        (FakeConnector,),
+        {
+            "id": connector_id,
+            "__module__": "some_package.venue",
+            "capabilities": replace(FakeConnector.capabilities, environments=environments),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "environments"),
+    [
+        ("venue-x", (Environment.SANDBOX,)),
+        ("venue-x-sandbox", (Environment.LIVE,)),
+        ("venue-x", (Environment.SANDBOX, Environment.LIVE)),
+        ("venue-x-sandbox", (Environment.SANDBOX, Environment.LIVE)),
+    ],
+)
+def test_registration_refuses_an_id_that_does_not_say_its_one_environment(
+    connector_id: str, environments: tuple[Environment, ...]
+) -> None:
+    before = registry.discover()
+    with pytest.raises(ConnectorConfigError) as caught:
+        registry.register(_venue_class(connector_id, *environments))
+    assert "some_package.venue" in str(caught.value)
+    assert caught.value.code == "CONNECTOR_CONFIG"
+    assert registry.discover() == before
+
+
+def test_a_fake_name_alone_is_not_a_test_connector() -> None:
+    """The exemption needs the fakes' own base, which opens no network."""
+
+    class Imposter(Connector):  # type: ignore[misc]
+        id = "fake-imposter"
+        name = "Imposter"
+        version = "1"
+        description = "Not a fake."
+        fields = FakeConnector.fields
+        auth_steps = FakeConnector.auth_steps
+        capabilities = FakeConnector.capabilities
+
+    Imposter.__abstractmethods__ = frozenset()
+    with pytest.raises(ConnectorConfigError, match="declares 2 environments"):
+        registry.register(Imposter)
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "environment"),
+    [("venue-x-sandbox", Environment.SANDBOX), ("venue-x", Environment.LIVE)],
+)
+def test_registration_accepts_an_id_that_says_its_environment(
+    connector_id: str, environment: Environment
+) -> None:
+    cls = _venue_class(connector_id, environment)
+    registry.register(cls)
+    assert registry.resolve(connector_id, environment) is cls
+
+
+# ---------------------------------------------------------------------- accounts before the split
+
+
+def test_legacy_sandbox_is_a_fixed_table_of_the_four_core_venues() -> None:
+    assert dict(registry.LEGACY_SANDBOX) == {
+        venue: f"{venue}-sandbox" for venue in ("binance", "bybit", "dnse", "okx")
+    }
+    with pytest.raises(TypeError):
+        registry.LEGACY_SANDBOX["ssi"] = "ssi-sandbox"  # type: ignore[index]
+
+
+@pytest.mark.parametrize("venue", ["binance", "bybit", "dnse", "okx"])
+def test_only_a_stored_sandbox_document_follows_the_alias(venue: str) -> None:
+    sandbox = registry.resolve(f"{venue}-sandbox", Environment.SANDBOX)
+    old = registry.resolve_account(venue, Environment.SANDBOX)
+    assert old.id == venue
+    assert issubclass(old, sandbox)
+    assert old.__module__ == sandbox.__module__
+    assert old.hosts == sandbox.hosts
+    assert old.capabilities == sandbox.capabilities
+    assert registry.resolve_account(venue, Environment.SANDBOX) is old
+    with pytest.raises(ConnectorEnvironmentUnavailable):
+        registry.resolve(venue, Environment.SANDBOX)
+    with pytest.raises(ConnectorEnvironmentUnavailable):
+        registry.resolve_account(venue, Environment.LIVE)
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "environment", "error"),
+    [
+        ("ssi", Environment.SANDBOX, ConnectorEnvironmentUnavailable),
+        ("binance-sandbox", Environment.LIVE, ConnectorEnvironmentUnavailable),
+        ("nowhere", Environment.SANDBOX, ConnectorNotFound),
+    ],
+)
+def test_the_alias_serves_nothing_else(
+    connector_id: str, environment: Environment, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        registry.resolve_account(connector_id, environment)
+
+
+def test_fill_rules_follow_the_venue_and_nothing_else() -> None:
+    for venue in ("binance", "bybit", "dnse", "okx"):
+        assert registry.fill_venue(f"{venue}-sandbox") == venue
+        assert registry.fill_venue(venue) == venue
+    for other in ("fake", "ssi", "ssi-sandbox", "nowhere-sandbox", "okx-sandbox-sandbox"):
+        assert registry.fill_venue(other) == other
 
 
 # ---------------------------------------------------------------------- halves
@@ -242,13 +401,26 @@ def test_describe_all_keeps_the_three_fakes_and_adds_core_halves() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == [
         "binance",
+        "binance-sandbox",
         "bybit",
+        "bybit-sandbox",
         "dnse",
+        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
+        "okx-sandbox",
+        "ssi",
     ]
+    assert len({tuple(sorted(item)) for item in rows}) == 1, "every row has the same keys"
+    assert len({tuple(sorted(item["capabilities"])) for item in rows}) == 1
+    absent = {item["id"]: item for item in rows}["binance"]
+    assert (absent["kind"], absent["venue"], absent["installed"]) == ("live", "binance", False)
+    assert absent["install"] == LIVE_DISTRIBUTION
+    assert absent["name"] == "Binance Spot"
+    assert absent["halves"] == [] and absent["fields"] == []
+    assert absent["capabilities"]["environments"] == ["LIVE"]
     row = {item["id"]: item for item in rows}["fake"]
     assert [half["environment"] for half in row["halves"]] == ["SANDBOX", "LIVE"]
     assert [half["side"] for half in row["halves"]] == ["core", "core"]
@@ -259,16 +431,22 @@ def test_describe_all_keeps_the_three_fakes_and_adds_core_halves() -> None:
         "version": FakeConnector.version,
     }
     assert row["capabilities"]["environments"] == ["SANDBOX", "LIVE"]
+    assert (row["kind"], row["venue"], row["installed"], row["install"]) == (
+        "test",
+        "fake",
+        True,
+        None,
+    )
     json.dumps(rows, allow_nan=False)
 
 
 def test_a_disjoint_half_is_external_and_extends_the_union() -> None:
     sandbox_half, live_half = _split(
-        "mixed", sandbox={"__module__": "core_side.half"}, live={"__module__": "live_pkg.half"}
+        "fake-mixed", sandbox={"__module__": "core_side.half"}, live={"__module__": "live_pkg.half"}
     )
     registry.register(sandbox_half)
     registry.register(live_half)
-    row = {item["id"]: item for item in registry.describe_all()}["mixed"]
+    row = {item["id"]: item for item in registry.describe_all()}["fake-mixed"]
     assert [half["environment"] for half in row["halves"]] == ["SANDBOX", "LIVE"]
     assert [half["side"] for half in row["halves"]] == ["external", "external"]
     assert [half["module"] for half in row["halves"]] == ["core_side.half", "live_pkg.half"]
@@ -277,7 +455,7 @@ def test_a_disjoint_half_is_external_and_extends_the_union() -> None:
 
 def test_halves_that_disagree_are_a_config_error_naming_both_modules() -> None:
     sandbox_half, live_half = _split(
-        "disagree",
+        "fake-disagree",
         sandbox={"__module__": "sandbox_pkg.half"},
         live={"__module__": "live_pkg.half", "name": "A different name"},
     )
@@ -296,7 +474,7 @@ def test_halves_that_disagree_are_a_config_error_naming_both_modules() -> None:
 
 def test_a_class_above_the_core_revision_names_the_package_and_both_numbers() -> None:
     class Newer(FakeConnector):
-        id = "newer"
+        id = "fake-newer"
         contract_revision: ClassVar[int] = CONTRACT_REVISION + 1
 
     with pytest.raises(ConnectorConfigError) as caught:
@@ -310,7 +488,7 @@ def test_a_class_above_the_core_revision_names_the_package_and_both_numbers() ->
 
 def test_a_class_below_the_minimum_revision_is_too_old() -> None:
     class Older(FakeConnector):
-        id = "older"
+        id = "fake-older"
         contract_revision: ClassVar[int] = MIN_CONTRACT_REVISION - 1
 
     with pytest.raises(ConnectorConfigError) as caught:
@@ -321,7 +499,7 @@ def test_a_class_below_the_minimum_revision_is_too_old() -> None:
 
 def test_a_non_integer_revision_is_refused() -> None:
     class Texty(FakeConnector):
-        id = "texty"
+        id = "fake-texty"
         contract_revision = "2"  # type: ignore[assignment]
 
     with pytest.raises(ConnectorConfigError) as caught:
@@ -331,19 +509,19 @@ def test_a_non_integer_revision_is_refused() -> None:
 
 def test_revision_two_registers_and_an_omitted_revision_is_one() -> None:
     class Current(FakeConnector):
-        id = "current"
+        id = "fake-current"
         contract_revision: ClassVar[int] = CONTRACT_REVISION
 
     registry.register(Current)
-    assert registry.resolve("current", Environment.SANDBOX) is Current
+    assert registry.resolve("fake-current", Environment.SANDBOX) is Current
     assert FakeConnector.contract_revision == 1
     assert Connector.contract_revision == 1
 
 
-# ---------------------------------------------------------------------- KNOWN_HALVES is data
+# ---------------------------------------------------------------------- KNOWN_LIVE is data
 
 
-def test_known_halves_is_data_and_the_install_hint_imports_nothing() -> None:
+def test_known_live_is_data_and_the_install_hint_imports_nothing() -> None:
     tree = ast.parse(VENUES.read_text(encoding="utf-8"))
     roots: set[str] = set()
     for node in tree.body:
@@ -360,9 +538,9 @@ def test_known_halves_is_data_and_the_install_hint_imports_nothing() -> None:
         for node in tree.body
         if isinstance(node, ast.AnnAssign)
         and isinstance(node.target, ast.Name)
-        and node.target.id == "KNOWN_HALVES"
+        and node.target.id == "KNOWN_LIVE"
     )
-    assert isinstance(assignment.value, ast.Dict), "KNOWN_HALVES must be a literal dict"
+    assert isinstance(assignment.value, ast.Dict), "KNOWN_LIVE must be a literal dict"
 
     before = {name for name in sys.modules if name.split(".")[0] == "vector_trading_connectors"}
     error = ConnectorEnvironmentUnavailable("binance", "LIVE", served=["SANDBOX"])
@@ -376,20 +554,17 @@ def test_known_halves_is_data_and_the_install_hint_imports_nothing() -> None:
         assert LIVE_DISTRIBUTION in str(error)
 
 
-def test_known_halves_names_only_published_distributions() -> None:
+def test_known_live_names_only_published_distributions() -> None:
     """Every install hint names a distribution this project publishes (the bug this catches)."""
-    assert venues.KNOWN_HALVES, "the half table is empty"
-    for connector_id, halves in venues.KNOWN_HALVES.items():
-        assert halves, connector_id
-        for environment, distribution in halves.items():
-            assert distribution in PUBLISHED_DISTRIBUTIONS, (
-                f"KNOWN_HALVES['{connector_id}'][{environment.value}] names '{distribution}', "
-                "which is not a distribution this project publishes "
-                f"({', '.join(sorted(PUBLISHED_DISTRIBUTIONS))}); the install hint would send a "
-                "user to a package that does not exist"
-            )
-    assert venues.KNOWN_HALVES["binance"][Environment.LIVE] == LIVE_DISTRIBUTION
-    assert venues.KNOWN_HALVES["ssi"] == {Environment.LIVE: LIVE_DISTRIBUTION}
+    assert sorted(venues.KNOWN_LIVE) == ["binance", "bybit", "dnse", "okx", "ssi"]
+    for connector_id, distribution in venues.KNOWN_LIVE.items():
+        assert not connector_id.endswith("-sandbox"), connector_id
+        assert distribution in PUBLISHED_DISTRIBUTIONS, (
+            f"KNOWN_LIVE['{connector_id}'] names '{distribution}', which is not a distribution "
+            f"this project publishes ({', '.join(sorted(PUBLISHED_DISTRIBUTIONS))}); the "
+            "install hint would send a user to a package that does not exist"
+        )
+    assert venues.KNOWN_LIVE["ssi"] == LIVE_DISTRIBUTION
 
 
 # ---------------------------------------------------------------------- doctor names the half

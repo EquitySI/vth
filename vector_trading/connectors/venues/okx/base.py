@@ -255,12 +255,14 @@ class OkxBase(VenueBase):
                 extra["Content-Type"] = "application/json"
         headers = self.request_headers(extra)
         try:
-            response = await http.request(
+            request = http.build_request(
                 method,
                 f"{base}{request_path}",
                 headers=headers,
                 content=payload.encode("utf-8"),
             )
+            self.require_sandbox_host(request)
+            response = await http.send(request, follow_redirects=False)
         except httpx.HTTPError as exc:
             kind = type(exc).__name__
             logger.warning("okx %s %s failed: %s", method, path, kind)

@@ -15,11 +15,13 @@ from fastapi.testclient import TestClient
 
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
+from vector_trading.cli.commands import export_act
 from vector_trading.cli.main import root_command
+from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.server.app import create_app
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.scopes import BOT, FATHER_DENY, HEAD, check_father
-from vector_trading.services.export.act import ActStore, act_db_path
+from vector_trading.services.export.act import ActRefused, ActStore, act_db_path
 from vector_trading.services.export_keys import KeyStore, export_dir
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.errors import CommandForbidden
@@ -461,3 +463,29 @@ def test_the_gateway_lists_denies_and_revokes(
     assert gone["data"]["revoked"] == [made["id"]]
     rows = store(home).calls(limit=1)
     assert (rows[0].tool, rows[0].peer) == ("export act revoke", "gateway")
+
+
+# -- the connector of an account ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("connector", ["binance", "binance-sandbox"])
+def test_the_tifs_of_an_old_and_a_new_sandbox_account_are_the_venues(connector: str) -> None:
+    """An account made before the sandbox connectors keeps its venue id (Spec 34, 12.4)."""
+    expected = [item.value for item in BinanceSandbox.capabilities.tifs]
+    assert export_act._tifs({"connector": connector, "environment": "SANDBOX"}) == expected
+
+
+@pytest.mark.parametrize(
+    ("connector", "environment"),
+    [
+        ("binance", "LIVE"),
+        ("binance-sandbox", "LIVE"),
+        ("ssi", "SANDBOX"),
+        ("nowhere-sandbox", "SANDBOX"),
+    ],
+)
+def test_no_other_account_gets_tifs(connector: str, environment: str) -> None:
+    with pytest.raises(ActRefused) as caught:
+        export_act._tifs({"connector": connector, "environment": environment})
+    assert caught.value.code == "ACT_INVALID"
+    assert "no connector serves this account" in str(caught.value)

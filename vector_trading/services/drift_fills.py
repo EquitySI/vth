@@ -3,8 +3,9 @@
 The report reads the journal with :meth:`FillJournal.read` and its claim only through
 :meth:`FillJournal.state`: every fill the venue reports with ``at`` in [``since``,
 ``read_through``] is in the journal. ``fake``, ``okx``, ``bybit`` and ``dnse`` can claim;
-``since`` ``null`` is the whole history on ``fake`` only. ``binance`` and every other connector
-never claim. The state is read before and after the fills and must be the same, so a claim never
+``since`` ``null`` is the whole history on ``fake`` only. A core sandbox connector claims as its
+venue does (``registry.fill_venue``). ``binance`` and every other connector never claim. The
+state is read before and after the fills and must be the same, so a claim never
 covers fills this read did not load. When ``state()`` is empty although a state file exists
 (a damaged, cut or edited journal), no stored fill is used. Nothing is written and no venue is
 called.
@@ -58,6 +59,7 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
+from vector_trading.connectors import registry
 from vector_trading.connectors.fill_journal import FillJournal, FillState
 from vector_trading.errors import VectorTradingError
 from vector_trading.services.settings import Settings
@@ -249,11 +251,12 @@ def _claim(connector: str, snap: Snapshot) -> tuple[tuple[datetime | None, datet
     state = snap.state
     if snap.problem is not None:
         return None, snap.problem
-    if connector not in _CLAIMING:
+    rules = registry.fill_venue(connector)
+    if rules not in _CLAIMING:
         return None, f"{connector} fills are never claimed complete"
     if state.read_through is None:
         return None, "the fills were not read to the end"
-    if state.since is None and connector not in _WHOLE_HISTORY:
+    if state.since is None and rules not in _WHOLE_HISTORY:
         return None, "the fill state has no since"
     return (state.since, state.read_through), ""
 
@@ -473,7 +476,7 @@ def measure_fills(
         state, reason = "read", None
     cursor = snap.state.cursor
     command = None
-    if state != "read" and not snap.damaged and connector in _CLAIMING:
+    if state != "read" and not snap.damaged and registry.fill_venue(connector) in _CLAIMING:
         command = f"vth connectors fills {account}"
         if cursor is not None:
             command += f" --since {shlex.quote(cursor)}"

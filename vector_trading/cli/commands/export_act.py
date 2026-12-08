@@ -534,6 +534,7 @@ def _account_and_instruments(env: Env, account: str) -> tuple[dict[str, Any], li
 def _tifs(view: dict[str, Any]) -> list[str]:
     """``Capabilities.tifs`` of the class the registry serves for the account; no venue call."""
     from vector_trading.connectors import registry
+    from vector_trading.connectors.errors import ConnectorEnvironmentUnavailable, ConnectorNotFound
     from vector_trading.connectors.models import Environment
 
     try:
@@ -542,9 +543,10 @@ def _tifs(view: dict[str, Any]) -> list[str]:
         raise _refused(
             "ACT_INVALID", "the account's environment is not known", field="environment"
         ) from None
-    cls = registry.discover().get((str(view.get("connector")), environment))
-    if cls is None:
-        raise _refused("ACT_INVALID", "no connector serves this account", field="account")
+    try:
+        cls = registry.resolve_account(str(view.get("connector")), environment)
+    except (ConnectorEnvironmentUnavailable, ConnectorNotFound):
+        raise _refused("ACT_INVALID", "no connector serves this account", field="account") from None
     return [item.value for item in cls.capabilities.tifs]
 
 

@@ -236,13 +236,14 @@ class BybitTransport(VenueBase):
             )
         headers = self.request_headers(extra)
         try:
-            response = await http.request(
+            request = http.build_request(
                 method,
                 url,
                 headers=headers,
                 content=payload.encode("utf-8") if body is not None else None,
-                follow_redirects=False,
             )
+            self.require_sandbox_host(request)
+            response = await http.send(request, follow_redirects=False)
         except httpx.HTTPError as exc:
             kind = type(exc).__name__
             logger.warning("bybit %s %s failed: %s", method, path, kind)

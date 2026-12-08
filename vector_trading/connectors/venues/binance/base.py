@@ -269,7 +269,9 @@ class BinanceBase(VenueBase):
         url = f"{base}{path}?{query}" if query else f"{base}{path}"
         write = context in (Context.SUBMIT, Context.CANCEL)
         try:
-            response = await http.request(method, url, headers=headers)
+            request = http.build_request(method, url, headers=headers)
+            self.require_sandbox_host(request)
+            response = await http.send(request, follow_redirects=False)
         except httpx.HTTPError as exc:
             kind = type(exc).__name__
             logger.warning("binance %s %s failed: %s", method, path, kind)

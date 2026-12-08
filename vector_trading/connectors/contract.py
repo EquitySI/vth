@@ -1431,8 +1431,11 @@ class ConnectorContract:
         """
         from vector_trading.connectors.service import ConnectorService
 
-        one_id = f"{cls.id}-fence-one"
+        # A SANDBOX-only id ends with ``-sandbox`` and a LIVE one does not (Spec 34, 12.2), so
+        # the two classes of the second probe have an id each.
+        one_id = f"{cls.id}-fence-one-sandbox"
         both_id = f"{cls.id}-fence-both"
+        both_sandbox_id = f"{cls.id}-fence-both-sandbox"
         sandbox_only = type(
             f"{cls.__name__}SandboxOnlyFence",
             (cls,),
@@ -1445,7 +1448,7 @@ class ConnectorContract:
             f"{cls.__name__}SandboxHalfFence",
             (cls,),
             {
-                "id": both_id,
+                "id": both_sandbox_id,
                 "capabilities": replace(cls.capabilities, environments=(Environment.SANDBOX,)),
             },
         )

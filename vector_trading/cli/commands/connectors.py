@@ -94,20 +94,33 @@ def _environment(environment: str) -> "Environment":
 
 
 def _connector_class(connector_id: str, environment: "Environment") -> type["Connector"]:
+    """The class a new account would use; never the alias of an older account."""
     from vector_trading.connectors import registry
 
     return registry.resolve(connector_id, environment)
 
 
+def _account_class(connector_id: str, environment: "Environment") -> type["Connector"]:
+    """The class of a stored account (Spec 34, section 12.4)."""
+    from vector_trading.connectors import registry
+
+    return registry.resolve_account(connector_id, environment)
+
+
 def _overrides() -> dict[str, dict[str, str]]:
     """``VT_CONNECTORS_<ID>_<FIELD>`` values per connector; the CLI is the one env reader."""
+    from vector_trading.connectors import registry
     from vector_trading.connectors.credentials import env_field_overrides
 
+    classes = _classes_by_id()
+    names = {key: {spec.name for spec in cls.fields} for key, cls in classes.items()}
+    # An account made before the sandbox connectors keeps its ``VT_CONNECTORS_<VENUE>_*``.
+    for venue, sandbox in registry.LEGACY_SANDBOX.items():
+        if sandbox in classes:
+            names.setdefault(venue, set()).update(spec.name for spec in classes[sandbox].fields)
     return {
-        connector_id: env_field_overrides(
-            os.environ, connector_id, [spec.name for spec in cls.fields]
-        )
-        for connector_id, cls in sorted(_classes_by_id().items())
+        connector_id: env_field_overrides(os.environ, connector_id, sorted(names[connector_id]))
+        for connector_id in sorted(names)
     }
 
 
@@ -437,12 +450,35 @@ def _account_text(view: Mapping[str, Any]) -> str:
     return render.join(head, "Fields\n" + fields)
 
 
+def _legacy_check(connector: str, environment: str) -> dict[str, Any] | None:
+    """The ``legacy`` row of ``doctor`` for an account made before the sandbox connectors.
+
+    It is a note, not a fault: the account keeps working, so ``ok`` is true.
+    """
+    from vector_trading.connectors import registry
+
+    if not registry.is_legacy_account(connector, _environment(environment)):
+        return None
+    sandbox = registry.LEGACY_SANDBOX[connector]
+    return {
+        "name": "legacy",
+        "ok": True,
+        "detail": "made before the sandbox connectors; add a new account on "
+        f"{sandbox} when convenient",
+        "fix": "",
+    }
+
+
 def _descriptor_text(item: Mapping[str, Any]) -> str:
     caps = item.get("capabilities") or {}
     head = render.record(
         [
             ("id", item["id"]),
             ("name", item.get("name")),
+            ("kind", item.get("kind")),
+            ("venue", item.get("venue")),
+            ("installed", item.get("installed")),
+            ("install", item.get("install")),
             ("version", item.get("version")),
             ("description", item.get("description")),
             ("environments", caps.get("environments")),
@@ -627,7 +663,7 @@ def add(app: typer.Typer) -> None:
 
     @cmd(connectors_app, "list", "vt.connectors.list.v1", group="connectors")
     def connectors_list(env: Env) -> Result:
-        """List the registered connectors with their fields, auth steps and capabilities."""
+        """List the connectors with their kind, fields, auth steps and capabilities."""
         from vector_trading.connectors.registry import describe_all
 
         items = describe_all()
@@ -637,6 +673,9 @@ def add(app: typer.Typer) -> None:
                 {
                     "id": item["id"],
                     "name": item["name"],
+                    "kind": item["kind"],
+                    "venue": item["venue"],
+                    "installed": item["installed"],
                     "version": item["version"],
                     "environments": item["capabilities"]["environments"],
                     "steps": [step["id"] for step in item["auth_steps"]],
@@ -648,6 +687,9 @@ def add(app: typer.Typer) -> None:
                 [
                     ("id", "Id", "l"),
                     ("name", "Name", "l"),
+                    ("kind", "Kind", "l"),
+                    ("venue", "Venue", "l"),
+                    ("installed", "Installed", "l"),
                     ("version", "Version", "l"),
                     ("environments", "Environments", "l"),
                     ("steps", "Auth steps", "l"),
@@ -676,8 +718,14 @@ def add(app: typer.Typer) -> None:
         connector_id: Annotated[str, typer.Argument(help="The connector id.")],
         account: Annotated[str, typer.Option("--account", help="The account name.")],
         environment: Annotated[
-            str, typer.Option("--env", help="sandbox or live (the venue's test or real host).")
-        ],
+            str | None,
+            typer.Option(
+                "--env",
+                help="sandbox or live. Optional: the account takes its connector's environment "
+                "(<venue>-sandbox is test money, <venue> is real money), and a value must "
+                "equal it.",
+            ),
+        ] = None,
         field: FieldOpt = None,
         fields_file: FieldsFile = None,
         caps_currency: Annotated[
@@ -690,8 +738,13 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
+        from vector_trading.connectors.registry import default_environment
+
         from_file = _file_fields(env, fields_file)
-        cls = _connector_class(connector_id, _environment(environment))
+        chosen = (
+            default_environment(connector_id) if environment is None else _environment(environment)
+        )
+        cls = _connector_class(connector_id, chosen)
         values = _inputs(env, cls, field, from_file)
         from_env = _overrides().get(connector_id, {})
         present = {name for name, value in {**from_env, **values}.items() if value}
@@ -699,7 +752,7 @@ def add(app: typer.Typer) -> None:
         target = f"{connector_id}:{account}"
         service = _service(env)
         view = service.add_account(
-            target, environment=environment, fields=values, caps_currency=caps_currency
+            target, environment=chosen, fields=values, caps_currency=caps_currency
         )
         return _change("add", view["key"], account=view)
 
@@ -749,7 +802,7 @@ def add(app: typer.Typer) -> None:
         ref = AccountRef.parse(target)
         service = _service(env)
         view = service.get_account(ref.key)
-        cls = _connector_class(ref.connector, _environment(str(view["environment"])))
+        cls = _account_class(ref.connector, _environment(str(view["environment"])))
         inputs = _inputs(env, cls, field, from_file)
         step = _step_to_complete(cls, view)
         if step is not None:
@@ -903,8 +956,12 @@ def add(app: typer.Typer) -> None:
         """Check fields, session, the venue's own checks, the halt file and the live guard."""
         from vector_trading.connectors.service import AccountRef
 
-        key = AccountRef.parse(target).key
+        ref = AccountRef.parse(target)
+        key = ref.key
         checks = _run(env, lambda s: s.doctor(key))
+        legacy = _legacy_check(ref.connector, str(_service(env).get_account(key)["environment"]))
+        if legacy is not None:
+            checks.insert(1, legacy)
         ok = all(item["ok"] for item in checks)
         data = {"key": key, "ok": ok, "checks": checks}
         verdict = "all checks pass" if ok else "a check failed; see Fix"

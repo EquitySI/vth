@@ -544,7 +544,7 @@ class ContractCase(ConnectorContract):
     def config(self) -> ConnectorConfig:
         # A page of two fills: three market fills need two pages, and a resume returns the rest.
         return ConnectorConfig(
-            connector_id="bybit",
+            connector_id="bybit-sandbox",
             account="main",
             environment=Environment.SANDBOX,
             fields=self.credentials(),

@@ -276,13 +276,16 @@ class DnseBase(VenueBase):
             extra.update(session.header())
         headers = self.request_headers(extra)
         try:
-            response = await self._http_client().request(
+            client = self._http_client()
+            request = client.build_request(
                 method,
                 path,
                 params={k: str(v) for k, v in (params or {}).items()},
                 json=body,
                 headers=headers,
             )
+            self.require_sandbox_host(request)
+            response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException:
             raise VenueUnavailable(
                 f"DNSE timed out for account '{self._account_key}'. Retry later.",
