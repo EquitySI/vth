@@ -531,3 +531,42 @@ def test_the_phone_is_refused_both_examples_commands(argv: list[str]) -> None:
     assert path not in MOBILE
     with pytest.raises(CommandForbidden):
         check(argv)
+
+
+STRATEGY_PATHS = (
+    "strategies fit",
+    "strategies holdout",
+    "strategies save",
+    "strategies list",
+    "strategies show",
+    "strategies diff",
+    "strategies reproduce",
+    "strategies history",
+    "alphas versions",
+)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["strategies", "fit", "--request-json", "{}"],
+        ["strategies", "holdout", "0123456789abcdef"],
+        ["strategies", "save", "0123456789abcdef", "--name", "core"],
+        ["strategies", "list"],
+        ["strategies", "show", "core"],
+        ["strategies", "diff", "core@1", "core@2"],
+        ["strategies", "reproduce", "core@1"],
+        ["strategies", "history", "binance:main"],
+        ["alphas", "versions", "mom"],
+        ["alphas", "source", "mom", "--hash", "0123456789abcdef"],
+    ],
+)
+def test_the_phone_reaches_no_strategy_command_and_no_stored_source(argv: list[str]) -> None:
+    with pytest.raises(CommandForbidden):
+        check(argv)
+
+
+def test_the_strategy_commands_are_all_refused() -> None:
+    root_command()
+    assert set(STRATEGY_PATHS) <= REFUSED
+    assert {p for p in runner.REGISTRY if p.startswith("strategies ")} <= REFUSED

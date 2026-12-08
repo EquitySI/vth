@@ -215,6 +215,8 @@ _MOBILE_PLATFORM_PATHS: tuple[str, ...] = (
 #: Read-only platform rules available when ``platform_access == "read"`` (Spec 31 section 5.2).
 PLATFORM_READ: Mapping[str, Rule] = {
     **{path: MOBILE[path] for path in _MOBILE_PLATFORM_PATHS},
+    "strategies diff": Rule("strategies diff", 2, 2, {}),
+    "alphas versions": Rule("alphas versions", 1, 1, {}),
     "ta list": Rule("ta list", 0, 0, {"--query": "str"}),
     "series-api": Rule("series-api", 0, 0, {}),
     "metrics list": Rule("metrics list", 0, 0, {}),
@@ -545,6 +547,14 @@ FATHER_DENY: frozenset[str] = frozenset(
         "alphas auto-eval",
         "alphas eval-run",
         "alphas eval-step",
+        # Spec 40 section 10.4: denied to every bot.
+        "strategies fit",
+        "strategies holdout",
+        "strategies save",
+        "strategies list",
+        "strategies show",
+        "strategies reproduce",
+        "strategies history",
     }
 )
 
@@ -596,6 +606,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "alphas source",
         "alphas suggest-name",
         "alphas validate",
+        "alphas versions",
+        "strategies diff",
         "backtest",
         "bots agent reset",
         "bots agent set",

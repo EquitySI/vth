@@ -9,7 +9,7 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.errors import ConfigError
+from vector_trading.errors import AlphaNotFoundError, ConfigError
 
 alphas_app = typer.Typer(
     help="The alpha files: list, show, create, edit, lint.", no_args_is_help=True
@@ -35,6 +35,20 @@ def _weights(items: list[str]) -> dict[str, float]:
         except ValueError:
             raise ConfigError(f"the weight of {key} must be a number, got {value!r}.") from None
     return out
+
+
+def _stored_source(env: Env, name: str, source_hash: str) -> dict[str, Any]:
+    """One source of the store as ``vt.alphas.source.v1``; it is no file, so ``path`` is
+    null."""
+    from vector_trading.services import alpha_sources
+
+    row = alpha_sources.get(env.settings.db_path, name, source_hash)
+    if row is None:
+        raise AlphaNotFoundError(
+            f"the source store has no source {source_hash} of '{name}'. List them with: "
+            f"vth alphas versions {name}."
+        )
+    return {"name": name, "source": row["source"], "path": None, "etag": source_hash}
 
 
 def _portfolio_text(port: dict[str, Any]) -> str:
@@ -164,12 +178,43 @@ def add(app: typer.Typer) -> None:
         return Result("vt.alphas.show.v1", data, text)
 
     @cmd(alphas_app, "source", "vt.alphas.source.v1", group="alphas")
-    def alphas_source(env: Env, name: str) -> Result:
+    def alphas_source(
+        env: Env,
+        name: str,
+        source_hash: Annotated[
+            str | None,
+            typer.Option("--hash", help="A stored source of the alpha (alphas versions)."),
+        ] = None,
+    ) -> Result:
         """Print the source code of an alpha."""
         from vector_trading.services import alphas as alpha_service
 
-        src = alpha_service.read_source(env.settings, name)
+        if source_hash is None:
+            src = alpha_service.read_source(env.settings, name)
+        else:
+            src = _stored_source(env, name, source_hash)
         return Result("vt.alphas.source.v1", src, src["source"].rstrip("\n"))
+
+    @cmd(alphas_app, "versions", "vt.alphas.versions.v1", group="alphas")
+    def alphas_versions(env: Env, name: str) -> Result:
+        """The stored sources of an alpha, newest first."""
+        from vector_trading.services import alpha_sources
+
+        items = [
+            {key: row[key] for key in ("source_hash", "first_saved", "origin")}
+            for row in alpha_sources.versions(env.settings.db_path, name)
+        ]
+        if not items:
+            raise AlphaNotFoundError(
+                f"the source store has no source of '{name}'. Read the file once with: "
+                f"vth alphas source {name}."
+            )
+        text = render.table(
+            items,
+            [("source_hash", "Hash", "l"), ("first_saved", "First saved", "l"),
+             ("origin", "Origin", "l")],
+        )  # fmt: skip
+        return Result("vt.alphas.versions.v1", {"name": name, "items": items}, text)
 
     @cmd(alphas_app, "new", "vt.alphas.new.v1", group="alphas")
     def alphas_new(
