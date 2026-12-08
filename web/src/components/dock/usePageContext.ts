@@ -1,9 +1,10 @@
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
 
-/** The query keys of a page that name an object the server can read (`run` on Studio, `session` on Paper). */
-const KEPT_KEYS = ["run", "session"] as const;
-const MAX_URL = 2048;
+/** The query keys that name an account: they stay in the address and never go to the chat (Spec 39 section 9.8). */
+const PRIVATE_KEYS = new Set(["account"]);
+/** The longest address `--context-url` takes. */
+const MAX_URL = 8000;
 
 /** Percent-encodes everything but the characters `--context-url` accepts. */
 const encode = (text: string) =>
@@ -22,21 +23,28 @@ function decode(text: string): string | null {
   }
 }
 
+/** Whether a query key is a private one, however often it was percent-encoded. */
+function isPrivate(key: string): boolean {
+  let name = key;
+  for (let next = decode(name); next !== null && next !== name; next = decode(name)) name = next;
+  // Control characters are removed first, so none of them hides a private key.
+  return PRIVATE_KEYS.has(name.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase());
+}
+
 /**
- * The value of `--context-url` for a page: the path and the kept query keys, encoded to the characters the
- * command accepts. Null when the page cannot be named safely (a dot segment, an over-long address): the
- * dock then sends no context rather than a failing one.
+ * The value of `--context-url` for a page: the path and every query key but the private ones, in the order of
+ * the address, encoded to the characters the command accepts. Null when the page cannot be named safely (a dot
+ * segment) or the result is longer than the command takes.
  */
 export function contextUrlOf(pathname: string, search: string): string | null {
   const segments = pathname.split("/").map(decode);
   if (segments.some((s) => s === null || s === "." || s === "..")) return null;
   const path = segments.map((s) => encode(s as string)).join("/");
   if (!path.startsWith("/") || path.includes("//")) return null;
-  const params = new URLSearchParams(search);
-  const query = KEPT_KEYS.flatMap((key) => {
-    const value = params.get(key);
-    return value ? [`${key}=${encode(value)}`] : [];
-  }).join("&");
+  const query = Array.from(new URLSearchParams(search))
+    .filter(([key]) => !isPrivate(key))
+    .map(([key, value]) => `${encode(key)}=${encode(value)}`)
+    .join("&");
   const url = query ? `${path}?${query}` : path;
   return url.length <= MAX_URL ? url : null;
 }
@@ -51,5 +59,9 @@ export interface PageContext {
 /** The page the person is looking at, from the router. */
 export function usePageContext(): PageContext {
   const { pathname, search } = useLocation();
-  return useMemo(() => ({ url: `${pathname}${search}`, contextUrl: contextUrlOf(pathname, search) }), [pathname, search]);
+  return useMemo(
+    // An address too long to send goes as its path alone.
+    () => ({ url: `${pathname}${search}`, contextUrl: contextUrlOf(pathname, search) ?? contextUrlOf(pathname, "") }),
+    [pathname, search],
+  );
 }
