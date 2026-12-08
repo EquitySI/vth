@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. From 2026-12-07 ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three top-level items and a system menu, an address instead of a tab for every view, one list of datasets with Table, Chart and SQL views, the data cache, one metrics line, and the value under the pointer on every chart. Also from 2026-12-07 ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the strategy screens (S-39 to S-42) and the version an account or a paper session runs. The design round placed every screen ([D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)). From 2026-12-08 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a sidebar of five sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu with the language; a simple Home; the PC views Live, Orders, Positions and Logs (S-43 to S-46); the schedules screens with the runs board (S-47); New bot without an id; datasets by broker market with a symbol list (S-48) and an alpha's universe. The tablet and the phone keep their screens as built until their own design (D-128). |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. From 2026-12-07 ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three top-level items and a system menu, an address instead of a tab for every view, one list of datasets with Table, Chart and SQL views, the data cache, one metrics line, and the value under the pointer on every chart. Also from 2026-12-07 ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the strategy screens (S-39 to S-42) and the version an account or a paper session runs. The design round placed every screen ([D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)). From 2026-12-08 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a sidebar of five sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu with the language; a simple Home; the PC views Live, Orders, Positions and Logs (S-43 to S-46); the schedules screens with the runs board (S-47); New bot without an id; datasets by broker market with a symbol list (S-48) and an alpha's universe. The tablet and the phone take the design's narrow layout, accepted on 2026-12-08 (D-134). |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
@@ -302,7 +302,7 @@ section 11.1); the new phone commands are the live halt of row 16
 
 | # | Feature | Desktop | Web | Tablet | Phone | Reason |
 |---|---|---|---|---|---|---|
-| 1 | Home: the state at a glance. The PC shows four figures (live accounts, paper, jobs running, unread alerts), the live accounts with Halt, the five latest runs and shortcuts ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the app keeps its cards as built | Yes | Yes | Yes | Yes | Everyone needs the state at a glance; it only reads, and Halt is row 16 |
+| 1 | Home: the state at a glance. The PC shows four figures (live accounts, paper, jobs running, unread alerts), the live accounts with Halt, the five latest runs and shortcuts ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the tablet and the phone show the same content as cards ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Yes | Yes | Yes | Yes | Everyone needs the state at a glance; it only reads, and Halt is row 16 |
 | 2 | Alpha library and alpha detail (metrics, parameters, source) | Yes | Yes | View | View | Reading an alpha and its results away from the PC is useful and cheap |
 | 3 | Alpha pool (correlations of many alphas) | Yes | Yes | No | No | It computes over many runs; `alphas pool` is refused for the phone |
 | 4 | Alpha Studio, new alpha, lint, validate | Yes | Yes | No | No | Writing code needs the editor, a keyboard and the PC's files; authoring is a phone non-goal |
@@ -349,12 +349,12 @@ section 11.1); the new phone commands are the live halt of row 16
 | 45 | Data cache: memory used, the budget, the entries; set the budget and the SQL limits; clear | Yes | Yes | No | No | It is the PC's memory, and a setting of the PC |
 | 46 | One metrics line: return, Sharpe, MDD, fee rate and turnover, win rate (section 17.5) | Yes | Yes | Yes | Yes | Every result reads the same way on every device |
 | 47 | The value under the pointer on every chart (section 17.4) | Yes | Yes | Yes, press and hold | Yes, press and hold | A chart that hides its values cannot be checked |
-| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, its destinations as built | Yes, its destinations as built | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the tablet and the phone keep their destinations until their own design, and the app sends no page context (row 25) |
+| 48 | Five sidebar sections that open (Home, Research, Live trading, Bots, Schedules) and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, the side rail of section 15 | Yes, the tab bar of section 15 | One way to find things on the PC ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the tablet and the phone have the rail and the tab bar of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), and the app sends no page context (row 25) |
 | 49 | Strategies: the list, a version's results, members and versions, where each version runs, compare two versions ([Spec 40](40_STRATEGIES.md)) | Yes | Yes | No | No | A strategy is read where it is built and assigned; the account and paper rows already tell a person away from the PC which version runs (row 52) |
 | 50 | Strategy builder: candidates, correlation, combine, results, the look at the holdout, save; reproduce and refit | Yes | Yes | No | No | It runs a backtest per candidate and a walk-forward: heavy work that starts at the PC (row 5) |
 | 51 | Switch an account's version, roll back, unassign, each with its gates | Yes | Yes | No | No | It changes what an account trades, and the phone only halts ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `strategies assign` is not in the `mobile` scope |
 | 52 | The version an account or a paper session runs, on their rows | Yes | Yes | Yes | Yes | It comes inside `connectors accounts` and `paper status`, which the phone already reads: no new phone command |
-| 53 | Live trading views: Live (every account, its money and Halt), Orders (open and past, cancel), Positions and Logs (the account trail) (18.40 to 18.43) | Yes | Yes | No | No | The PC watches every account next to Halt ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the tablet and the phone keep the account center with Halt (rows 16, 17 and 41) until their own design, and `connectors log` is not in the `mobile` scope |
+| 53 | Live trading views: Live (every account, its money and Halt), Orders (open and past, cancel), Positions and Logs (the account trail) (18.40 to 18.43) | Yes | Yes | Live only | Live only | The PC watches every account next to Halt ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)); on the tablet and the phone Live is one card an account, read only but for Halt, and Orders, Positions and Logs say "Open this on the PC" ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `connectors log` is not in the `mobile` scope |
 | 54 | The schedules' runs board: every schedule's runs and fire times to come over 24 hours or 7 days, and a bot's latest runs (18.22, 18.23) | Yes | Yes | No | No | `bots schedules board` is refused for the phone ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1); the phone keeps each schedule's runs (row 22) |
 | 55 | A broker market's symbol list: the default top 100, change it, reset it, find a symbol to add (18.44) | Yes | Yes | No | No | It changes what the PC downloads, and `data markets` is not in the `mobile` scope ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 15.6) |
 | 56 | An alpha's universe: its symbols picked by filtering over several markets at one bar size (18.7) | Yes | Yes | No | No | It is part of creating an alpha (row 4) |
@@ -813,13 +813,13 @@ section 9.3 and its Ctrl+K chords win), a text field or the dock composer.
 
 ## 15. Layout rules (tablet and phone)
 
-The app keeps its routes ([Spec 30](30_MOBILE_REMOTE.md) section 6.10). The width class decides the
-layout; the feature set is the same on both (12.1).
+The app takes the design's app shell and screens ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The width
+class decides the layout; the feature set is the same on both (12.1).
 
 | Width class | Width | Navigation | Content |
 |---|---|---|---|
-| Phone | below 700 pt | bottom tab bar (Home, Runs, Paper, Connectors when an account exists, Bots, Chat, Settings), as built | one column; a detail opens as a stacked screen |
-| Tablet | 700 to 1 099 pt | a side rail with the same destinations replaces the tab bar | list and detail side by side (list 40 %); a list without detail shows two columns, as built |
+| Phone | below 700 pt | a bottom tab bar: Menu, Home, Research, Live and Bots, the unread badge on Home | one column; a detail opens as a stacked screen |
+| Tablet | 700 to 1 099 pt | a side rail: Home, Research, Live and Bots at its top, the bell and the system menu at its bottom | list and detail side by side (list 40 %); a list without detail shows two columns |
 | Tablet, wide | 1 100 pt and up | the side rail | list, detail, and the chat side panel on the right when it is open (Spec 39 section 9.3) |
 
 - The current width decides, not the device: a phone turned to landscape 700 points wide or more
@@ -829,15 +829,14 @@ layout; the feature set is the same on both (12.1).
 - Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
   the account.
 - Alerts open from a bell with the unread count: in the Home header on a phone, with the same badge
-  on the Home tab, and at the top of the side rail on a tablet ([Spec 30](30_MOBILE_REMOTE.md) section
-  14.9).
+  on the Home tab, and above the system menu at the bottom of the side rail on a tablet
+  ([Spec 30](30_MOBILE_REMOTE.md) section 14.9).
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
-- **Destinations as built** ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the three items of
-  [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) are not built on the tablet and the phone, and the five
-  sections of the PC are not theirs. The destinations of the table above stay until the tablet and the
-  phone have their own design: the design round of 2026-12-08 drew them as the web's narrow layout, and
-  this section changes when the owner accepts it.
+- **The system menu** ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC and its version,
+  Settings, Theme and Update when one is available; Menu opens it as a sheet on a phone, and the
+  rail's bottom holds it on a tablet. The five sections of the PC are not the app's: Research and
+  Live open into the views the app has, and the others say "Open this on the PC".
 
 ## 16. Light and dark
 
@@ -1143,16 +1142,16 @@ given, else Overview. A missing or unreadable `vt-sidebar` gives the defaults ab
 ### 18.2 App shell (S-02)
 
 Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6,
-`["connectors", "accounts"]` (the Connectors destination appears only when an account exists, as
-built), and `["alerts", "list", "--limit", "0"]` (when the app becomes active, then every 30 s;
-Spec 30 section 14.9).
+`["connectors", "accounts"]` (Home's live accounts and Live), and
+`["alerts", "list", "--limit", "0"]` (when the app becomes active, then every 30 s; Spec 30
+section 14.9).
 
 ```ts
 interface AppShellView {
   width_class: "phone" | "tablet" | "tablet_wide";
   connection: "checking" | "connected" | "reconnecting" | "unreachable" | "offline";
   server_name: string;
-  destinations: ("home" | "runs" | "paper" | "connectors" | "bots" | "chat" | "settings")[];
+  destinations: ("menu" | "home" | "research" | "live" | "bots")[];  // menu: phone only
   chat_panel_open: boolean;           // tablet_wide only
   // null while the PC answers FORBIDDEN_COMMAND for alerts list (a PC without alerts)
   alerts: { unread: number; worst: "info" | "warning" | "critical" | null } | null;
@@ -1161,7 +1160,7 @@ interface AppShellView {
 
 ```json
 {"width_class": "tablet_wide", "connection": "connected", "server_name": "workstation",
- "destinations": ["home", "runs", "paper", "connectors", "bots", "chat", "settings"],
+ "destinations": ["home", "research", "live", "bots"],
  "chat_panel_open": true, "alerts": {"unread": 5, "worst": "critical"}}
 ```
 
@@ -1169,9 +1168,9 @@ States: `unpaired` shows the Pair screen (S-30) instead of the shell; the banner
 section 6.6. `alerts` is null, and the bell hidden, while the PC answers `FORBIDDEN_COMMAND` for
 `alerts list` (a PC without alerts).
 
-`destinations` keeps its values as built until the tablet and the phone have their own design
-([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 15); the three items of
-[D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) are not built there.
+`destinations` are those of section 15 ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): Menu, Home,
+Research, Live and Bots on a phone; Home, Research, Live and Bots on a tablet's rail, whose
+bottom holds the bell and the system menu.
 
 ### 18.3 Overview and Home (S-03)
 

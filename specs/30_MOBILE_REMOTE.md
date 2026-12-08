@@ -1300,6 +1300,10 @@ the screen is focused and the app is `active`, and stops on blur and in the back
 
 ### 6.10 Screens
 
+> Planned change ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the tablet and the phone take the design's
+> app shell and narrow screens ([Spec 16](16_WEB_UI.md) section 15). The screens below are those as
+> built; their argv, data and refresh rules stay, under the new destinations.
+
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
 
@@ -2980,10 +2984,10 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
   above 1, and a dot while unread. A tap marks the alert read (`alerts read <id>`) and opens its
   link. Mark all read sends `alerts read <newest id shown> --through`, so an alert that came after
   the list loaded stays unread.
-- **The tablet** (700 points and up, [Spec 16](16_WEB_UI.md) section 15). The bell sits at the top of
-  the side rail with the same badge, and `/alerts` is a list and a detail. Selecting a row marks it
-  read and shows its full message, its time, its `details` as label and value lines, and Open for
-  its link.
+- **The tablet** (700 points and up, [Spec 16](16_WEB_UI.md) section 15). The bell sits at the bottom
+  of the side rail, above the system menu, with the same badge, and `/alerts` is a list and a
+  detail. Selecting a row marks it read and shows its full message, its time, its `details` as
+  label and value lines, and Open for its link.
 
 | `link` | App route |
 |---|---|
