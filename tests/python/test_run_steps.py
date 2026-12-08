@@ -26,6 +26,7 @@ pytest.importorskip(
 )
 
 from vector_trading import _core
+from vector_trading.cli import metrics_line
 from vector_trading.cli.main import app
 from vector_trading.errors import CancelledError, LookaheadBiasError, StoreError
 from vector_trading.host import registry
@@ -522,7 +523,17 @@ def test_a_version_1_file_upgrades_and_its_old_run_still_reads(
         assert old["list_steps"][0] == 2
         assert [s["index"] for s in old["list_steps"][1]] == [1, 0]
         assert old["get_step"] == OLD_STEPS[0]
-        assert old["runs steps"]["steps"] == OLD_STEPS
+        # ``runs steps`` gives every key of the metrics line, null for one the old run lacks.
+        assert old["runs steps"]["steps"] == [
+            {
+                **step,
+                **{
+                    split: step[split] and {**dict.fromkeys(metrics_line.KEYS), **step[split]}
+                    for split in ("train_metrics", "test_metrics")
+                },
+            }
+            for step in OLD_STEPS
+        ]
         assert [s["index"] for s in old["runs show"]["steps"]["items"]] == [0, 1]
         assert old["route"]["steps"] == OLD_STEPS
 
