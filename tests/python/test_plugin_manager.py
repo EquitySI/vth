@@ -1884,7 +1884,7 @@ def test_real_git_inspect_refuses_a_submodule_and_accepts_a_contrib_shape(
 # install, update, list and remove with real git and real pip, against local servers only: a
 # dumb https git server with a throwaway certificate, a package index that serves the
 # setuptools wheel virtualenv carries (a dev dependency, through pre-commit), and an "other
-# host" that must get no request. pip installs into a throwaway venv.
+# host" that must get no request. pip is the throwaway venv's own and installs into it.
 
 EVIL_PATH = "/OTHER-HOST/extra_probe-1.0.tar.gz"
 PACKAGE_PYPROJECT = """\
@@ -2027,11 +2027,12 @@ def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
     venv = tmp_path / "venv"
     subprocess.run(
-        [sys.executable, "-m", "venv", "--without-pip", str(venv)],
+        [sys.executable, "-m", "venv", str(venv)],
         capture_output=True, check=True, timeout=120, stdin=subprocess.DEVNULL,
     )  # fmt: skip
     site_dir = next((venv / "lib").glob("python*/site-packages"))
-    # the throwaway venv sees this venv's packages (pip, vth) but installs into its own
+    # the throwaway venv has its own pip (a uv environment has none), sees this venv's
+    # packages (vth) and installs into its own
     lines = [f"import site; site.addsitedir({path!r})\n" for path in site.getsitepackages()]
     (site_dir / "zz_vth_dev.pth").write_text("".join(lines))
     monkeypatch.setattr(sys, "executable", str(venv / "bin" / "python"))
