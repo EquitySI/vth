@@ -260,7 +260,8 @@ export function Studio() {
             height="100%"
             language="python"
             theme={resolved === "light" ? "vs" : "vs-dark"}
-            value={text}
+            // The loaded file, not `text`: a bound `text` is written back a render late, over newer keys.
+            value={source.data?.source}
             onChange={(v) => setText(v ?? "")}
             onMount={onMount}
             options={{

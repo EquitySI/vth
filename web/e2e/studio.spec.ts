@@ -29,6 +29,8 @@ test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", as
   await editor.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\n    probe = ta.ts_e");
+  // every key typed at full speed stays: nothing writes older text back over it
+  await expect(editor.locator(".view-line").filter({ hasText: "probe = ta.ts_e" })).toBeVisible();
   await expect(page.locator(".suggest-widget .monaco-list-row", { hasText: "ts_ema" }).first()).toBeVisible({
     timeout: 15_000,
   });
