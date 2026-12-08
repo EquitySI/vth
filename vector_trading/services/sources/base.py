@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -94,6 +95,40 @@ class SymbolInfo:
             "kind": self.kind,
             "tradable": self.tradable,
         }
+
+
+@dataclass(frozen=True)
+class Ranked:
+    """A symbol of a market's ranking, with its traded value of the last 24 hours in the quote
+    currency, or ``None`` where the source serves none."""
+
+    symbol: str
+    name: str = ""
+    value_per_day: float | None = None
+
+
+def traded_value(*numbers: Any) -> float | None:
+    """The product of a vendor's numbers, ``None`` when one is missing, not a number, negative
+    or not finite."""
+    value = 1.0
+    for number in numbers:
+        try:
+            value *= float(number) if not isinstance(number, bool) else math.nan
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not (math.isfinite(value) and value >= 0):
+            return None
+    return value
+
+
+def by_value(listed: Iterable[SymbolInfo], values: Mapping[str, float | None]) -> list[Ranked]:
+    """The tradable symbols of ``listed``, the largest traded value first; symbols without a
+    value follow, by name. A symbol listed twice counts once."""
+    found = {i.symbol: Ranked(i.symbol, i.name, values.get(i.symbol)) for i in listed if i.tradable}
+    return sorted(
+        found.values(),
+        key=lambda r: (r.value_per_day is None, -(r.value_per_day or 0.0), r.symbol),
+    )
 
 
 @dataclass(frozen=True)
@@ -365,6 +400,11 @@ class Source:
     def symbols(
         self, market: Market, group: str | None = None, query: str | None = None, limit: int = 200
     ) -> list[SymbolInfo]:
+        return []
+
+    def rank(self, market: Market, http: Http) -> list[Ranked]:
+        """The market's symbols as a default symbol list takes them, best first, read over
+        ``http``; ``[]`` for a source that ranks none (Spec 27 section 15.3)."""
         return []
 
     def check(self, request: DownloadRequest) -> Market:

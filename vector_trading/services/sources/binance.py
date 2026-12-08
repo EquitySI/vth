@@ -14,11 +14,15 @@ from vector_trading.services.sources.base import (
     Chunk,
     DownloadRequest,
     Group,
+    Http,
     Market,
     NotFound,
     Quote,
+    Ranked,
     Source,
     SymbolInfo,
+    by_value,
+    traded_value,
     windows,
 )
 
@@ -86,7 +90,9 @@ class BinanceSource(Source):
         BinanceSource._info[market.id] = (time.monotonic(), rows)
         return rows
 
-    def symbols(self, market, group=None, query=None, limit=200):  # type: ignore[no-untyped-def]
+    def symbols(
+        self, market: Market, group: str | None = None, query: str | None = None, limit: int = 200
+    ) -> list[SymbolInfo]:
         majors = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT"]
         out = []
         for s in self._exchange_info(market):
@@ -102,6 +108,22 @@ class BinanceSource(Source):
             out.append(SymbolInfo(sym, f"{s.get('baseAsset')}/USDT", "BINANCE", market.kind))
         out.sort(key=lambda i: (i.symbol not in majors, i.symbol))
         return out[:limit]
+
+    def rank(self, market: Market, http: Http) -> list[Ranked]:
+        """Every tradable pair by its quote volume of the 24-hour tickers."""
+        self.http = http
+        listed = self.symbols(market, limit=100_000)
+        url = (
+            f"{FUTURES}/fapi/v1/ticker/24hr"
+            if market.id == "perp-usdt"
+            else f"{BASE}/api/v3/ticker/24hr"
+        )
+        values = {
+            str(row.get("symbol")): traded_value(row.get("quoteVolume"))
+            for row in http.get_json(url) or []
+            if isinstance(row, dict)
+        }
+        return by_value(listed, values)
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         self.check(request)

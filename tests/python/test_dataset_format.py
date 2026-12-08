@@ -70,12 +70,13 @@ LEG = _object(
         "start": NULLABLE,
     }
 )
-#: Spec 27 section 10.5.
+#: Spec 27 sections 10.5 and 15.2.
 SIDECAR = _object(
     {
         "schema": {"const": "vt.dataset.v2"},
         "id": {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
-        "kind": {"enum": ["venue", "panel", "import", "sample"]},
+        "kind": {"enum": ["venue", "panel", "import", "sample", "market"]},
+        "market_id": NULLABLE,
         "source": NULLABLE,
         "market": NULLABLE,
         "interval": NULLABLE,

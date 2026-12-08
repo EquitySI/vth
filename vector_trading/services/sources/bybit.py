@@ -17,8 +17,11 @@ from vector_trading.services.sources.base import (
     Market,
     NotFound,
     Quote,
+    Ranked,
     Source,
     SymbolInfo,
+    by_value,
+    traded_value,
     windows,
 )
 
@@ -142,6 +145,20 @@ class BybitSource(Source):
             out.append(SymbolInfo(sym, name, "BYBIT", market.kind, market.tradable))
         out.sort(key=lambda item: (item.symbol not in _MAJORS, item.symbol))
         return out[:limit]
+
+    def rank(self, market: Market, http: Http) -> list[Ranked]:
+        """Every tradable pair by its 24-hour turnover in USDT."""
+        self.http = http
+        listed = self.symbols(market, limit=100_000)
+        category = _CATEGORY[market.id]
+        payload = http.get_json(f"{BASE}/v5/market/tickers", {"category": category})
+        rows = _check_result(payload, f"tickers {category}").get("list") or []
+        values = {
+            str(row.get("symbol")): traded_value(row.get("turnover24h"))
+            for row in rows
+            if isinstance(row, dict)
+        }
+        return by_value(listed, values)
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         self.check(request)

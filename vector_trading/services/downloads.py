@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
+import os
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,9 +15,16 @@ from typing import Any
 
 import polars as pl
 
-from vector_trading.errors import ConfigError, DataError
+from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.services import data as data_service
-from vector_trading.services import data_migrate, dataset_meta, ohlcv
+from vector_trading.services import (
+    data_cache,
+    data_migrate,
+    dataset_meta,
+    markets,
+    ohlcv,
+    symbol_lists,
+)
 from vector_trading.services.settings import Settings
 from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import (
@@ -428,6 +438,136 @@ def _present(
     return previous, kept, old, _held(target, old, claimed)
 
 
+# ---- what a download of an id is doing ----------------------------------------------------------
+
+#: One file per running download and one per failed id, under the data folder.
+STATE_DIR = ".downloads"
+_NUMBERS = itertools.count(1)
+_STOPPED = "The download stopped before it finished. Download it again."
+
+
+def _running(folder: Path, dataset_id: str) -> tuple[bool, list[Path]]:
+    """Whether a live process downloads the id, and the files of processes that are gone."""
+    live, dead = False, []
+    for path in folder.glob(f"{dataset_id}~*.running"):
+        pid = path.name.split("~")[1]
+        try:
+            recorded = path.read_text()
+        except OSError:
+            continue  # it has just ended
+        start = data_cache.process_start(int(pid)) if pid.isdecimal() else None
+        if start is None or (recorded and start and recorded != start):
+            dead.append(path)
+        else:
+            live = True
+    return live, dead
+
+
+def state_of(settings: Settings, dataset_id: str) -> tuple[str | None, str | None]:
+    """``("downloading", None)`` while a download writes the id, ``("failed", message)`` when
+    its last one failed or was killed, else ``(None, None)``."""
+    folder = settings.data_dir / STATE_DIR
+    if not data_service.ID_RE.match(dataset_id) or not folder.is_dir():
+        return None, None
+    live, dead = _running(folder, dataset_id)
+    if live:
+        return "downloading", None
+    try:
+        return "failed", (folder / f"{dataset_id}~.failed").read_text(errors="replace")
+    except OSError:
+        return ("failed", _STOPPED) if dead else (None, None)
+
+
+@contextmanager
+def _tracked(settings: Settings, dataset_id: str) -> Iterator[None]:
+    """Record the download of ``dataset_id`` for :func:`state_of`. A cancelled one leaves no
+    mark: nothing failed."""
+    folder = settings.data_dir / STATE_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    mark = folder / f"{dataset_id}~{os.getpid()}~{next(_NUMBERS)}.running"
+    failed = folder / f"{dataset_id}~.failed"
+    mark.write_text(data_cache.process_start(os.getpid()) or "")
+    try:
+        yield
+    except CancelledError:
+        raise
+    except Exception as exc:
+        data_service.write_text_atomic(failed, str(exc)[:2000])
+        raise
+    else:
+        for stale in (failed, *_running(folder, dataset_id)[1]):
+            stale.unlink(missing_ok=True)
+    finally:
+        mark.unlink(missing_ok=True)
+
+
+# ---- a market's dataset, downloaded by its list ------------------------------------------------
+
+
+def _market_kind(target: Path) -> str | None:
+    """The market of a dataset of kind ``market``, else ``None``."""
+    meta = dataset_meta.load_raw(dataset_meta.sidecar_path(target)) or {}
+    return meta.get("market_id") if meta.get("kind") == "market" else None
+
+
+def _refresh_legs(
+    target: Path, broker: str, entries: list[dict[str, Any]], bar: str
+) -> list[dict[str, Any]]:
+    """Each listed symbol the dataset holds from its newest bar, and each one it does not hold
+    from the dataset's first bar. Symbols that start on the same day share a leg."""
+    frame = _utc(data_service._read(target))
+    ends = dict(frame.group_by("symbol").agg(pl.col("datetime").max()).iter_rows())
+    first: datetime = frame.select(pl.col("datetime").min()).item()
+    first -= timedelta(seconds=INTERVAL_SECONDS[bar])  # the first bar begins then
+    groups: dict[tuple[str, datetime], list[str]] = {}
+    for entry in entries:
+        newest = ends.get(entry["symbol"])
+        start = first
+        if newest is not None:
+            start = (newest - timedelta(days=2)).replace(hour=0, minute=0, second=0, microsecond=0)
+        groups.setdefault((entry["source_market"], start), []).append(entry["symbol"])
+    return [
+        {"source": broker, "market": market, "symbols": symbols, "start": start.isoformat()}
+        for (market, start), symbols in sorted(groups.items())
+    ]
+
+
+def _check_by_list(settings: Settings, body: dict[str, Any]) -> None:
+    """Refuse a request by list that cannot be met, before anything is recorded or sent."""
+    dataset_id = body["dataset_id"]
+    market_id, bar = markets.parse_dataset_id(dataset_id)
+    if body.get("interval") not in (None, bar):
+        raise ConfigError(f"'{dataset_id}' holds {bar} bars. Leave the interval out or give {bar}.")
+    data_migrate.ensure(settings)
+    target = settings.data_dir / f"{dataset_id}.parquet"
+    if target.is_file() and _market_kind(target) != market_id:
+        kind = dataset_meta.identity(target)["kind"]
+        raise ConfigError(
+            f"'{dataset_id}' is a dataset of kind '{kind}', not the dataset of {market_id}. "
+            "Delete it first, or download into another id."
+        )
+
+
+def _by_list(settings: Settings, body: dict[str, Any], http: Http) -> dict[str, Any]:
+    """The request of a market's dataset: one leg per source market with listed symbols."""
+    market_id, bar = markets.parse_dataset_id(body["dataset_id"])
+    market = markets.get(market_id)
+    entries = symbol_lists.entries(settings, market_id, http)
+    if not entries:
+        raise ConfigError(f"the symbol list of {market_id} is empty.")
+    if body.get("refresh"):
+        target = settings.data_dir / f"{body['dataset_id']}.parquet"
+        legs = _refresh_legs(target, market.broker, entries, bar)
+    else:
+        legs = [
+            {"source": market.broker, "market": source_market, "symbols": symbols}
+            for source_market in market.source_markets
+            if (symbols := [e["symbol"] for e in entries if e["source_market"] == source_market])
+        ]
+    rest = {k: body.get(k) for k in ("dataset_id", "start", "end", "mode")}
+    return {**rest, "interval": bar, "legs": legs, "market_id": market_id}
+
+
 def run_download(
     settings: Settings,
     body: dict[str, Any],
@@ -436,19 +576,39 @@ def run_download(
     log: Callable[[str], None] | None = None,
     http: Http | None = None,
 ) -> dict[str, Any]:
-    """Download ``body`` (see Spec 27 section 4) into ``{dataset_id}.parquet``."""
-    report: Progress = progress or (lambda percent, label, info: None)
-    say = log or (lambda message: None)
+    """Download ``body`` (see Spec 27 section 4) into ``{dataset_id}.parquet``. With
+    ``by_list`` the id names a market's dataset and its symbol list says what to fetch (Spec 27
+    section 15.4)."""
     dataset_id = body.get("dataset_id") or ""
     if not data_service.ID_RE.match(dataset_id):
         raise ConfigError(
             f"dataset id '{dataset_id}' is invalid. Use letters, digits, '_', '-' or '.', "
             "starting with a letter or digit."
         )
-    mode = body.get("mode", "replace")
-    if mode not in ("replace", "merge"):
+    if body.get("mode", "replace") not in ("replace", "merge"):
         raise ConfigError("mode must be 'replace' or 'merge'.")
+    if body.get("by_list"):
+        _check_by_list(settings, body)
+    say = log or (lambda message: None)
     http = http or Http(cancel=cancel, log=say)
+    with _tracked(settings, dataset_id):
+        if body.get("by_list"):
+            body = _by_list(settings, body, http)
+        return _download(settings, body, cancel, progress, say, http)
+
+
+def _download(
+    settings: Settings,
+    body: dict[str, Any],
+    cancel: Any,
+    progress: Progress | None,
+    say: Callable[[str], None],
+    http: Http,
+) -> dict[str, Any]:
+    report: Progress = progress or (lambda percent, label, info: None)
+    dataset_id = body["dataset_id"]
+    mode = body.get("mode") or "replace"
+    market_id = body.get("market_id")
     interval = body.get("interval") or "1d"
     now = datetime.now(UTC)
     legs: list[tuple[Source, DownloadRequest, dict[str, str]]] = []
@@ -561,6 +721,8 @@ def run_download(
         frame = frame.sort(["symbol", "datetime"])
         changed = old is None or not frame.equals(old)
         feeds = _combine(kept, [feed for name, feed in claimed.items() if name in seen])
+        if market_id:  # a symbol the list no longer has keeps its bars, not its leg
+            feeds = [feed for feed in feeds if feed.name in claimed]
         records = [_leg_record(group, interval, seen) for group in _group(feeds)]
         written = dataset_meta.stamp(datetime.now(UTC))
         live = bool(body.get("live", (previous or {}).get("live", False)))
@@ -576,7 +738,7 @@ def run_download(
             },
             skipped=skipped,
             live=live,
-            starts=starts,
+            starts=None if market_id else starts,
         )
         present = set(frame["symbol"].to_list())
         others = [
@@ -585,16 +747,25 @@ def run_download(
         if others:  # bars the file held before that no leg of this download covers
             described["instruments"] += others
             described.update(kind="panel", source=None, market=None)
+        if market_id:
+            market = markets.get(market_id)
+            described.update(
+                kind="market",
+                market_id=market_id,
+                source=market.broker,
+                market=market.source_market,
+            )
         created = (previous or {}).get("created") if mode == "merge" else None
         if changed:
             # the Rust panel validator is the authority: refuse to store a file it would reject
             data_service.to_panel(frame)
             dataset_meta.save(target, frame, described, created=created or written)
-            data_service._PANELS.clear()
         elif previous is None:
             dataset_meta.write(target, frame, described, created=created or written)
     if changed:
-        _store(settings, frame, records, interval, http)
+        listed = [name for record in records for name in record["assigned_symbols"]]
+        stored = frame.filter(pl.col("symbol").is_in(listed)) if market_id else frame
+        _store(settings, stored, records, interval, http)
     info = data_service.dataset_info(settings, dataset_id)
     report(100.0, "done", {"chunks_done": total, "chunks_total": total, "rows": frame.height})
     return {
@@ -612,7 +783,12 @@ def run_download(
 
 
 def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
-    """The request that brings a downloaded dataset up to date (merge mode, from the last bar)."""
+    """The request that brings a downloaded dataset up to date (merge mode, from the last bar).
+    A market's dataset follows its symbol list, never the stored request."""
+    data_migrate.ensure(settings)
+    target = meta_path(settings, dataset_id).with_name(f"{dataset_id}.parquet")
+    if target.is_file() and _market_kind(target):
+        return {"dataset_id": dataset_id, "by_list": True, "refresh": True, "mode": "merge"}
     meta = _source_meta(settings, dataset_id, "to refresh from")
     info = data_service.dataset_info(settings, dataset_id)
     last = parse_day(info["end"], datetime.now(UTC))
@@ -710,7 +886,6 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
         data_service.to_panel(merged)  # the Rust panel validator is the authority
         meta = dataset_meta.identity(target)
         dataset_meta.save(target, merged, meta, created=meta.get("created"))
-    data_service._PANELS.clear()
     return merged.height - old.height or 1
 
 

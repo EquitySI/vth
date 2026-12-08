@@ -29,7 +29,7 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
 
 SCHEMA = "vt.dataset.v2"
-KINDS = ("venue", "panel", "import", "sample")
+KINDS = ("venue", "panel", "import", "sample", "market")
 #: A source or market id as ``data import`` takes it (it need not be one vth downloads from).
 VENUE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -325,7 +325,7 @@ def load(
 def venues(meta: dict[str, Any]) -> list[dict[str, Any]]:
     """Every venue of a dataset: ``[]`` for a sample or when none is known."""
     found = {(i.get("source"), i.get("market")) for i in meta["instruments"]}
-    if meta.get("source"):
+    if meta.get("source") and (meta.get("market") or meta.get("kind") != "market"):
         found = {(meta["source"], meta.get("market"))}
     return [
         {"source": source, "market": market}
@@ -512,6 +512,7 @@ def build(
         "kind": described["kind"],
         "source": described["source"],
         "market": described["market"],
+        "market_id": described.get("market_id"),
         "interval": described["interval"],
         "timezone": "UTC",
         "unit": units.pop() if len(units) == 1 else None,

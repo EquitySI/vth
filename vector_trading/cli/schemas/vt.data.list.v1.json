@@ -60,27 +60,51 @@
         "refreshable",
         "live",
         "kind",
-        "venues"
+        "venues",
+        "market_id",
+        "broker",
+        "broker_name",
+        "type",
+        "listed",
+        "state",
+        "memory_bytes",
+        "cached",
+        "error"
       ],
       "properties": {
         "id": {
           "type": "string"
         },
         "file": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "size_bytes": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "modified": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         },
         "fingerprint": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "rows": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "valid": {
           "type": "boolean"
@@ -148,6 +172,7 @@
             "panel",
             "import",
             "sample",
+            "market",
             null
           ]
         },
@@ -169,9 +194,121 @@
             },
             "additionalProperties": false
           }
+        },
+        "market_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "broker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "broker_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "spot",
+            "perpetual",
+            "stock",
+            "futures",
+            null
+          ]
+        },
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state": {
+          "enum": [
+            "downloaded",
+            "not_downloaded",
+            "downloading",
+            "failed"
+          ]
+        },
+        "memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "if": {
+        "properties": {
+          "file": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "not_downloaded",
+              "downloading",
+              "failed"
+            ]
+          },
+          "file": {
+            "type": "null"
+          },
+          "size_bytes": {
+            "type": "null"
+          },
+          "modified": {
+            "type": "null"
+          },
+          "fingerprint": {
+            "type": "null"
+          },
+          "rows": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "modified": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer"
+          }
+        }
+      }
     }
   }
 }

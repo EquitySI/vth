@@ -168,11 +168,20 @@ def add(app: typer.Typer) -> None:
     # -- datasets ------------------------------------------------------------------------------
 
     @cmd(data_app, "list", "vt.data.list.v1", group="data")
-    def data_list(env: Env) -> Result:
+    def data_list(
+        env: Env,
+        everything: Annotated[
+            bool,
+            typer.Option(
+                "--all",
+                help="Also every broker market at 1m and 1d that has no dataset yet.",
+            ),
+        ] = False,
+    ) -> Result:
         """List the datasets in the data directory."""
-        from vector_trading.services import data
+        from vector_trading.services import data_list as listing
 
-        rows = data.list_datasets(env.settings)
+        rows, warnings = listing.items(env.settings, everything)
         shown = [
             {
                 "id": r["id"],
@@ -185,6 +194,7 @@ def add(app: typer.Typer) -> None:
                 "kind": r.get("kind"),
                 "venues": _venues_text(r),
                 "valid": r.get("valid"),
+                "state": r["state"],
             }
             for r in rows
         ]
@@ -201,16 +211,19 @@ def add(app: typer.Typer) -> None:
                 ("kind", "Kind", "l"),
                 ("venues", "Venues", "l"),
                 ("valid", "Valid", "l"),
+                ("state", "State", "l"),
             ],
         )
-        return Result("vt.data.list.v1", {"items": rows}, text)
+        return Result("vt.data.list.v1", {"items": rows}, text, warnings=warnings)
 
     @cmd(data_app, "show", "vt.data.show.v1", group="data")
     def data_show(env: Env, dataset_id: str) -> Result:
         """Show one dataset: facts, venues, columns and how it was made."""
         from vector_trading.services import catalog, data, dataset_meta
+        from vector_trading.services import data_list as listing
 
-        info = data.dataset_info(env.settings, dataset_id)
+        warnings: list[str] = []
+        info = listing.describe(env.settings, data.dataset_info(env.settings, dataset_id), warnings)
         columns = catalog.columns(env.settings, dataset_id)
         path = data._path(env.settings, dataset_id)
         meta = None  # a file without a sidecar has no recorded recipe
@@ -219,6 +232,7 @@ def add(app: typer.Typer) -> None:
                 meta = dataset_meta.load(path)
         instruments = meta["instruments"] if meta else []
         out = {**info, "columns": columns, "instruments": instruments, "recipe": meta}
+        out["missing"] = listing.missing(env.settings, info)
         request = ((meta or {}).get("origin") or {}).get("request")
         head = render.record(
             [
@@ -237,14 +251,17 @@ def add(app: typer.Typer) -> None:
                 )
             ]
             + [("venues", _venues_text(info))]
+            + [(k, info[k]) for k in ("state", "memory_bytes", "cached")]
+            + [(k, info[k]) for k in ("market_id", "error") if info[k]]
         )
         text = render.join(
             head,
             "Symbols\n  " + ", ".join(info.get("symbols") or [])[:300],
             "Columns\n" + render.table(columns, [("name", "Name", "l"), ("dtype", "Type", "l")]),
             ("Download request\n" + render.record(list(request.items()), 2)) if request else "",
+            "Listed, not held\n  " + ", ".join(out["missing"])[:300] if out["missing"] else "",
         )
-        return Result("vt.data.show.v1", out, text)
+        return Result("vt.data.show.v1", out, text, warnings=warnings)
 
     @cmd(data_app, "preview", "vt.data.preview.v1", group="data")
     def data_preview(
@@ -587,7 +604,7 @@ def add(app: typer.Typer) -> None:
         source: Annotated[str | None, typer.Option("--source", "-s")] = None,
         market: Annotated[str | None, typer.Option("--market", "-m")] = None,
         symbols: Annotated[str | None, typer.Option(help="Comma-separated symbols.")] = None,
-        interval: str = "1d",
+        interval: Annotated[str | None, typer.Option(help="1d unless the id says 1m.")] = None,
         start: str | None = None,
         end: str | None = None,
         mode: Annotated[str, typer.Option(help="replace or merge.")] = "replace",
@@ -611,25 +628,42 @@ def add(app: typer.Typer) -> None:
             ),
         ] = None,
     ) -> Result:
-        """Download history into a dataset (and the bar store)."""
-        from vector_trading.services import downloads
+        """Download history into a dataset (and the bar store). The id of a broker market's
+        dataset (<market>_<bar>, such as binance_spot_1d) alone downloads its symbol list."""
+        from vector_trading.services import downloads, markets
 
-        if legs is None and not (source and market and symbols is not None):
+        period = {"start": start, "end": end, "dataset_id": dataset_id, "mode": mode}
+        if markets.of_dataset(dataset_id):
+            chosen = {
+                "--source": source,
+                "--market": market,
+                "--symbols": symbols,
+                "--legs": legs,
+                "--scale": scale,
+                "--symbol-map": symbol_map or None,
+                "--symbol-template": symbol_template,
+            }
+            given = [name for name, value in chosen.items() if value is not None]
+            if given:
+                raise typer.BadParameter(
+                    f"'{dataset_id}' is the dataset of a broker market, and its symbol list "
+                    f"says what to download. Leave out {', '.join(given)}."
+                )
+            body: dict[str, Any] = {**period, "by_list": True, "interval": interval}
+        elif legs is None and not (source and market and symbols is not None):
             raise ConfigError("give --source, --market and --symbols, or --legs.")
-        body = {
-            "source": source,
-            "market": market,
-            "symbols": c.csv(symbols),
-            "legs": c.json_arg(env, legs, "--legs"),
-            "symbol_map": parse_symbol_map(symbol_map),
-            "symbol_template": symbol_template,
-            "interval": interval,
-            "start": start,
-            "end": end,
-            "dataset_id": dataset_id,
-            "mode": mode,
-            "scale": scale,
-        }
+        else:
+            body = {
+                **period,
+                "source": source,
+                "market": market,
+                "symbols": c.csv(symbols),
+                "legs": c.json_arg(env, legs, "--legs"),
+                "symbol_map": parse_symbol_map(symbol_map),
+                "symbol_template": symbol_template,
+                "interval": interval or "1d",
+                "scale": scale,
+            }
         result = downloads.run_download(
             env.settings,
             body,
