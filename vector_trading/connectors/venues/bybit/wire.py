@@ -45,6 +45,7 @@ from vector_trading.connectors.models import (
 
 from . import codec
 from .codec import Context, Kind, dec, ms_to_dt, plain, ret_code
+from .links import ORDER_LINK_ID_RE, client_order_id_of, order_link_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -60,6 +61,7 @@ __all__ = [
     "Context",
     "Kind",
     "auth_payload",
+    "client_order_id_of",
     "dec",
     "fill_key",
     "fills_cursor",
@@ -67,6 +69,7 @@ __all__ = [
     "map_error",
     "map_status",
     "ms_to_dt",
+    "order_link_id",
     "parse_balance",
     "parse_cursor",
     "parse_fill",
@@ -105,10 +108,6 @@ STATUS_MAP: dict[str, OrderStatus] = {
     "Cancelled": OrderStatus.CANCELED,
     "Deactivated": OrderStatus.CANCELED,
 }
-
-#: ``orderLinkId``: up to 36 letters, digits, dashes and underscores (Place order page). A core
-#: ``client_order_id`` outside this pattern is refused before any request; it is never rewritten.
-ORDER_LINK_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,36}")
 
 #: A resume token this connector issued: ``bybit1:<execTime ms>:<execId>``.
 CURSOR_RE = re.compile(r"bybit1:([0-9]{1,15}):([A-Za-z0-9-]{1,64})")
@@ -242,11 +241,12 @@ def parse_order_state(
 ) -> OrderState:
     """One ``GET /v5/order/realtime`` row as an ``OrderState``; ``ValueError`` when malformed.
 
-    ``orderLinkId`` is the core ``client_order_id`` (it is sent unchanged); a row without one
-    reports its ``orderId``. ``qty``, ``cumExecQty``, ``price`` and ``avgPrice`` are base
-    quantities and quote prices. A spot market order whose ``marketUnit`` is ``quoteCoin`` (one
-    this connector never sends) has a ``qty`` in the quote coin, which ``OrderState.qty`` cannot
-    express: such a row reports the executed base quantity as ``qty`` and status ``UNKNOWN``.
+    ``orderLinkId`` carries the core ``client_order_id``, and ``resolve_id`` reads it back (see
+    :func:`client_order_id_of`); a row without one reports its ``orderId``. ``qty``,
+    ``cumExecQty``, ``price`` and ``avgPrice`` are base quantities and quote prices. A spot market
+    order whose ``marketUnit`` is ``quoteCoin`` (one this connector never sends) has a ``qty`` in
+    the quote coin, which ``OrderState.qty`` cannot express: such a row reports the executed base
+    quantity as ``qty`` and status ``UNKNOWN``.
     """
     order_id = codec.strict(row.get("orderId"), codec.VENUE_ID_RE, "orderId")
     link = row.get("orderLinkId")
