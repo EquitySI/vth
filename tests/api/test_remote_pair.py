@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.remote.pairing import RateLimiter
+from vector_trading.services.remote.server_json import write_server_json
 from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.settings import load_settings
 
@@ -291,8 +292,15 @@ def test_pair_page_writes_one_audit_line(tmp_path: Path) -> None:
     assert (line["status"], line["ok"], line["code"], line["reason"]) == (200, True, None, None)
 
 
+def _serve_json(tmp_path: Path, **changes: Any) -> None:
+    """The ``server.json`` that ``vth serve --remote --tls`` writes before the app starts."""
+    data = {"host": "100.101.102.103", "port": 8765, "scheme": "https", "fp": FP}
+    write_server_json(tmp_path, {**data, **changes})
+
+
 def test_pair_page_of_a_tls_server_carries_the_fingerprint(tmp_path: Path) -> None:
-    with TestClient(_app(tmp_path, fp=FP)) as client:
+    _serve_json(tmp_path)
+    with TestClient(_app(tmp_path)) as client:
         page = client.get("/pair").text
 
     assert f"vtpair://100.101.102.103:8765?name=workstation&amp;fp={FP}" in page
@@ -300,12 +308,18 @@ def test_pair_page_of_a_tls_server_carries_the_fingerprint(tmp_path: Path) -> No
     assert "type:" not in page
 
 
-def test_pair_page_takes_the_fingerprint_of_the_serving_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "other", [{"scheme": "http"}, {"port": 9999}, {"host": "192.168.1.20"}]
+)
+def test_pair_page_takes_no_fingerprint_of_another_server(
+    tmp_path: Path, other: dict[str, Any]
 ) -> None:
-    monkeypatch.setenv("VT_REMOTE_FP", FP)
+    _serve_json(tmp_path, **other)
     with TestClient(_app(tmp_path)) as client:
-        assert f"fp={FP}" in client.get("/pair").text
+        page = client.get("/pair").text
+
+    assert FP not in page
+    assert "<code>100.101.102.103:8765</code>" in page
 
 
 def test_pair_page_escapes_the_name_and_brackets_ipv6(tmp_path: Path) -> None:

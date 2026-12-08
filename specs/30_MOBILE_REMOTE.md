@@ -107,7 +107,6 @@ class RemoteConfig:            # vector_trading/server/remote.py
     name: str                  # server name shown on the phone
     host: str                  # advertised address
     port: int                  # advertised port
-    fp: str | None             # certificate fingerprint with --tls; default: VT_REMOTE_FP
 ```
 
 - `remote is None` and the environment variable `VT_REMOTE` is not exactly `"1"`: normal mode:
@@ -115,8 +114,7 @@ class RemoteConfig:            # vector_trading/server/remote.py
   section 4.7 applies in both modes).
 - `remote is None` and `VT_REMOTE == "1"`: remote mode with
   `RemoteConfig(name=os.environ["VT_REMOTE_NAME"], host=os.environ["VT_REMOTE_HOST"], port=int(os.environ["VT_REMOTE_PORT"]))`.
-  A missing or invalid variable raises `ConfigError` at startup. `vth serve --remote --tls` also
-  sets `VT_REMOTE_FP`, the fingerprint of 5.9; without `--tls` it removes it. This path exists because
+  A missing or invalid variable raises `ConfigError` at startup. This path exists because
   `vth serve` starts uvicorn with the factory string `vector_trading.server.app:create_app`.
 - `remote` given: remote mode with that config (tests use this).
 
@@ -733,7 +731,7 @@ With `--remote`, in this order:
 3. Choose the advertised address: the bound address, or for `auto` and for `any` the `auto` choice
    (5.3). With `--tls`, create or reuse the certificate for the advertised addresses (5.9).
 4. Write `server.json`; set `VT_REMOTE=1`, `VT_REMOTE_NAME`, `VT_REMOTE_HOST` (advertised),
-   `VT_REMOTE_PORT`, `VT_HOME`, and with `--tls` `VT_REMOTE_FP`.
+   `VT_REMOTE_PORT`, `VT_HOME`.
 5. With `--pair`, or when the store has no active device: create a code (TTL 300 s, no label).
 6. Print the banner (5.5) on stderr.
 7. Run uvicorn on the bound address (`proxy_headers=False`, `server_header=False`) until stopped;
@@ -2355,6 +2353,8 @@ every command outside the allow-list.
   charset=utf-8`, `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none';
   style-src 'unsafe-inline'; frame-ancestors 'none'`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`.
+- The fingerprint of a TLS server is the `fp` of the `server.json` it wrote (5.5), read once at
+  start, and only when that file names the same host and port.
 - A TLS server leaves out the line with the address to type: a typed address has no fingerprint,
   and an `H:P` typed into the app means HTTP.
 - It writes one audit line (3.10) with `route` `pair_page`, `device_id` null.
