@@ -11,6 +11,7 @@ import pytest
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person
+from vector_trading.services.bots.ids import id_from_name
 
 BOT_INFO_FIELDS = {
     "id",
@@ -903,3 +904,60 @@ def test_every_bots_command_answers_in_text(pbt: Callable[..., Out], argv: list[
 
     assert out.code == 0, out.stderr + out.stdout
     assert out.stdout.strip()
+
+
+# -- an id made from the name (D-130) -------------------------------------------------------------
+
+
+def test_bots_create_without_an_id_makes_one_from_the_name(pbt: Callable[..., Out]) -> None:
+    first = ok(pbt("bots", "create", "--name", "Đầu tư", "--json"))
+    second = ok(pbt("bots", "create", "--name", "Đầu tư", "--json"))
+    reserved = ok(pbt("bots", "create", "--name", "Father", "--json"))
+
+    assert [first["id"], second["id"], reserved["id"]] == ["dau-tu", "dau-tu-2", "father-2"]
+    assert first["name"] == "Đầu tư"
+
+
+def test_bots_create_without_an_id_takes_the_name_of_the_template(
+    pbt: Callable[..., Out],
+) -> None:
+    templates = ok(pbt("bots", "templates", "list", "--json"))["items"]
+    template = templates[0]
+
+    made = ok(pbt("bots", "create", "--template", template["id"], "--json"))
+    named = ok(pbt("bots", "create", "--template", template["id"], "--name", "Mine", "--json"))
+
+    assert made["id"] == id_from_name(template["name"], set())
+    assert made["name"] == template["name"]
+    assert named["id"] == "mine"
+
+
+def test_bots_create_without_an_id_or_a_name_is_refused(pbt: Callable[..., Out]) -> None:
+    got = error(pbt("bots", "create", "--json"))
+
+    assert got["code"] == "BOT_INVALID"
+    assert got["details"]["reason"] == "name"
+    assert got["message"] == "give the bot a name or an id"
+    assert ok(pbt("bots", "list", "--json"))["total"] == 1
+
+
+def test_bots_create_without_an_id_skips_a_folder_that_is_not_a_bot(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    ok(pbt("bots", "list", "--json"))
+    (home / "bots" / "analyst").mkdir()
+
+    made = ok(pbt("bots", "create", "--name", "Analyst", "--json"))
+
+    assert made["id"] == "analyst-2"
+
+
+def test_bots_create_without_an_id_with_a_department_and_a_bad_name(
+    pbt: Callable[..., Out],
+) -> None:
+    ok(pbt("departments", "create", "research", "--json"))
+
+    made = ok(pbt("bots", "create", "--name", "Scout", "--department", "research", "--json"))
+    assert (made["id"], made["department"]) == ("scout", "research")
+    assert error(pbt("bots", "create", "--name", " ", "--json"))["code"] == "BOT_INVALID"
+    assert ok(pbt("bots", "list", "--json"))["total"] == 2

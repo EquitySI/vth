@@ -34,6 +34,34 @@ _UTC_RE: Final = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", re.ASCI
 #: ``--count``: a small whole number.
 _COUNT_RE: Final = re.compile(r"\A[0-9]+\Z", re.ASCII)
 
+#: ``--time``: the time of day of a repeat.
+_TIME_RE: Final = re.compile(r"\A([01]?[0-9]|2[0-3]):([0-5][0-9])\Z", re.ASCII)
+
+#: The values of ``--repeat`` (Spec 32 section 7.3).
+_REPEATS: Final = ("daily", "weekdays", "weekly", "monthly")
+
+#: The weekdays of ``--days`` by name and number, 0 is Sunday.
+_DAY_NUMBERS: Final = {
+    **{
+        name: number
+        for number, name in enumerate(("sun", "mon", "tue", "wed", "thu", "fri", "sat"))
+    },
+    **{str(number): number for number in range(7)},
+}
+
+#: The weekdays as the trigger text writes them, in the order Monday to Sunday.
+_DAY_WORDS: Final = (
+    (1, "Monday"),
+    (2, "Tuesday"),
+    (3, "Wednesday"),
+    (4, "Thursday"),
+    (5, "Friday"),
+    (6, "Saturday"),
+    (0, "Sunday"),
+)
+
+_ONE_TRIGGER: Final = "give exactly one of --at, --every, --repeat or --cron"
+
 
 @dataclass(frozen=True)
 class TriggerInput:
@@ -43,6 +71,10 @@ class TriggerInput:
     every: str | None = None
     cron: str | None = None
     tz: str | None = None
+    repeat: str | None = None
+    time: str | None = None
+    days: str | None = None
+    month_day: int | None = None
 
 
 def _call_core(function: Callable[..., _T], *args: Any) -> _T:
@@ -161,16 +193,71 @@ def _parse_at(text: str, zone: str) -> datetime:
     return _minute(absolute)
 
 
-def build_trigger(spec: TriggerInput, *, now: datetime, default_timezone: str) -> dict[str, Any]:
-    """Turn ``--at``, ``--every`` or ``--cron`` into the trigger object of section 7.3."""
-    given = sum(value is not None for value in (spec.at, spec.every, spec.cron))
-    if given != 1:
+def _parse_time(text: str) -> str:
+    """``--time``: ``H:MM`` or ``HH:MM``, returned as ``HH:MM``."""
+    match = _TIME_RE.match(text) if isinstance(text, str) else None
+    if match is None:
+        raise ScheduleInvalid(f"invalid time '{text}': use HH:MM", reason="time")
+    return f"{int(match.group(1)):02d}:{match.group(2)}"
+
+
+def _parse_days(text: str) -> list[int]:
+    """``--days``: weekday names or numbers, each once, returned in ascending numbers."""
+    numbers = [_DAY_NUMBERS.get(item.lower()) for item in text.split(",")]
+    chosen = {number for number in numbers if number is not None}
+    if len(chosen) != len(numbers):
         raise ScheduleInvalid(
-            "give exactly one of --at, --every or --cron",
-            reason="trigger",
+            f"invalid days '{text}': give each day once, mon to sun or 0 (Sunday) to 6",
+            reason="repeat",
         )
-    if spec.tz is not None and spec.at is None and spec.cron is None:
-        raise ScheduleInvalid("--tz is allowed only with --at or --cron", reason="options")
+    return sorted(chosen)
+
+
+def _build_repeat(spec: TriggerInput, kind: str, zone: str) -> dict[str, Any]:
+    """The ``repeat`` trigger of section 7.3, checked by the cron engine."""
+    if kind not in _REPEATS:
+        raise ScheduleInvalid(
+            f"unknown repeat '{kind}': use {', '.join(_REPEATS)}", reason="repeat"
+        )
+    if spec.time is None:
+        raise ScheduleInvalid("--repeat needs --time HH:MM", reason="repeat")
+    if (spec.days is None) == (kind == "weekly"):
+        raise ScheduleInvalid(
+            "--days is needed with --repeat weekly and only with it", reason="repeat"
+        )
+    if (spec.month_day is None) == (kind == "monthly"):
+        raise ScheduleInvalid(
+            "--month-day is needed with --repeat monthly and only with it", reason="repeat"
+        )
+    if spec.month_day is not None and not 1 <= spec.month_day <= 31:
+        raise ScheduleInvalid("--month-day must be 1 to 31", reason="repeat")
+    trigger: dict[str, Any] = {
+        "kind": "repeat",
+        "repeat": kind,
+        "time": _parse_time(spec.time),
+        "days": [] if spec.days is None else _parse_days(spec.days),
+        "month_day": spec.month_day,
+        "timezone": zone,
+    }
+    _call_core(_core.schedule_check, "cron", repeat_cron(trigger), zone)
+    return trigger
+
+
+def build_trigger(spec: TriggerInput, *, now: datetime, default_timezone: str) -> dict[str, Any]:
+    """Turn the trigger options into the trigger object of section 7.3."""
+    given = sum(value is not None for value in (spec.at, spec.every, spec.repeat, spec.cron))
+    if given != 1:
+        raise ScheduleInvalid(_ONE_TRIGGER, reason="trigger")
+    if spec.repeat is None and (
+        spec.time is not None or spec.days is not None or spec.month_day is not None
+    ):
+        raise ScheduleInvalid(
+            "--time, --days and --month-day are allowed only with --repeat", reason="options"
+        )
+    if spec.tz is not None and spec.every is not None:
+        raise ScheduleInvalid(
+            "--tz is allowed only with --at, --repeat or --cron", reason="options"
+        )
     zone = default_timezone if spec.tz is None else spec.tz
     if spec.every is not None:
         minutes = parse_minutes(spec.every, minimum=5, maximum=43_200, reason="interval")
@@ -179,11 +266,13 @@ def build_trigger(spec: TriggerInput, *, now: datetime, default_timezone: str) -
             "minutes": minutes,
             "anchor": _format_utc(_minute(now)),
         }
+    if spec.repeat is not None:
+        return _build_repeat(spec, spec.repeat, zone)
     if spec.cron is not None:
         _call_core(_core.schedule_check, "cron", spec.cron, zone)
         return {"kind": "cron", "cron": spec.cron, "timezone": zone}
     if spec.at is None:
-        raise ScheduleInvalid("give exactly one of --at, --every or --cron", reason="trigger")
+        raise ScheduleInvalid(_ONE_TRIGGER, reason="trigger")
     at = _parse_at(spec.at, zone)
     if at <= _minute(now):
         raise ScheduleInvalid(
@@ -193,6 +282,20 @@ def build_trigger(spec: TriggerInput, *, now: datetime, default_timezone: str) -
     return {"kind": "once", "at": _format_utc(at), "timezone": zone}
 
 
+def repeat_cron(trigger: Mapping[str, Any]) -> str:
+    """The cron expression a ``repeat`` trigger is evaluated as (Spec 32 section 7.3)."""
+    hour, _, minute = str(trigger["time"]).partition(":")
+    start = f"{int(minute)} {int(hour)}"
+    repeat = trigger["repeat"]
+    if repeat == "monthly":
+        return f"{start} {trigger['month_day']} * *"
+    if repeat == "weekdays":
+        return f"{start} * * 1-5"
+    if repeat == "weekly":
+        return f"{start} * * {','.join(str(day) for day in trigger['days'])}"
+    return f"{start} * * *"
+
+
 def _trigger_spec(trigger: Mapping[str, Any]) -> tuple[str, str, str, str]:
     """Return ``(kind, spec, timezone, anchor)`` for the Rust core."""
     kind = trigger["kind"]
@@ -200,6 +303,8 @@ def _trigger_spec(trigger: Mapping[str, Any]) -> tuple[str, str, str, str]:
         return "once", str(trigger["at"]), str(trigger.get("timezone", "")), ""
     if kind == "interval":
         return "interval", str(trigger["minutes"]), "", str(trigger["anchor"])
+    if kind == "repeat":
+        return "cron", repeat_cron(trigger), str(trigger["timezone"]), ""
     return "cron", str(trigger["cron"]), str(trigger["timezone"]), ""
 
 
@@ -231,20 +336,42 @@ def local_text(utc: str, timezone: str) -> str:
     return converted[:16].replace("T", " ")
 
 
+def _every_text(minutes: int) -> str:
+    """``Every 30 minutes``, ``Every hour``, ``Every 2 days``."""
+    for size, word in ((1440, "day"), (60, "hour")):
+        if minutes % size == 0:
+            count = minutes // size
+            return f"Every {word}" if count == 1 else f"Every {count} {word}s"
+    return f"Every {minutes} minutes"
+
+
+def _repeat_words(trigger: Mapping[str, Any]) -> str:
+    """The days of a repeat in words (Spec 32 section 7.3)."""
+    repeat = trigger["repeat"]
+    if repeat == "daily":
+        return "day"
+    if repeat == "weekdays":
+        return "weekday"
+    if repeat == "monthly":
+        return f"month on day {trigger['month_day']}"
+    names = [word for number, word in _DAY_WORDS if number in trigger["days"]]
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def trigger_text(trigger: Mapping[str, Any]) -> str:
-    """The trigger text every client shows (Spec 32 section 7.3)."""
+    """The trigger in plain words, as every client shows it (Spec 32 section 7.3)."""
     kind = trigger["kind"]
     if kind == "once":
         zone = str(trigger["timezone"])
-        return f"once at {local_text(str(trigger['at']), zone)} ({zone})"
+        day, _, clock = local_text(str(trigger["at"]), zone).partition(" ")
+        return f"Once on {day} at {clock} ({zone})"
     if kind == "interval":
-        minutes = int(trigger["minutes"])
-        if minutes % 1440 == 0:
-            return f"every {minutes // 1440}d"
-        if minutes % 60 == 0:
-            return f"every {minutes // 60}h"
-        return f"every {minutes}m"
-    return f"cron {trigger['cron']} ({trigger['timezone']})"
+        return _every_text(int(trigger["minutes"]))
+    if kind == "repeat":
+        return f"Every {_repeat_words(trigger)} at {trigger['time']} ({trigger['timezone']})"
+    return f"Cron {trigger['cron']} ({trigger['timezone']})"
 
 
 __all__ = [
@@ -256,5 +383,6 @@ __all__ = [
     "parse_count",
     "parse_minutes",
     "parse_now",
+    "repeat_cron",
     "trigger_text",
 ]

@@ -276,7 +276,7 @@ def test_org_e2e_head_creates_schedule_run_pause_and_demotion(tmp_path: Path) ->
     schedule = schedules["items"][0]
     assert schedule["id"] == "daily"
     assert schedule["name"] == "Daily"
-    assert schedule["trigger_text"] == "every 1h"
+    assert schedule["trigger_text"] == "Every hour"
     assert schedule["prompt"] == "Write the daily note."
     assert schedule["created_by"] == "bot:lead"
     assert "session" not in schedule and "session_id" not in schedule

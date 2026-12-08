@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from vector_trading.services.bots import schedule_store
 from vector_trading.services.bots._lock import bots_lock
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
@@ -125,7 +126,7 @@ def test_add_writes_the_closed_schedule_and_an_audit_line(home: Path) -> None:
     assert detail["name"] == "Daily"
     assert detail["prompt"] == "Write yesterday's report."
     assert detail["trigger"] == {"kind": "cron", "cron": "0 9 * * 1-5", "timezone": HANOI}
-    assert detail["trigger_text"] == "cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
+    assert detail["trigger_text"] == "Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
     assert detail["enabled"] is True
     assert detail["status"] == "active"
     assert detail["fires_per_day"] == 1
@@ -133,6 +134,7 @@ def test_add_writes_the_closed_schedule_and_an_audit_line(home: Path) -> None:
     assert detail["next_runs"][0] == MONDAY
     assert len(detail["next_runs"]) == 5
     assert detail["last_run"] is None
+    assert detail["recent_runs"] == []
     assert "session" not in detail
     assert "session_id" not in detail
     assert detail["created_at"] == "2026-11-22T05:00:00Z"
@@ -1006,3 +1008,230 @@ def test_writes_use_the_bots_lock(home: Path) -> None:
     with bots_lock(store.root):
         add(store)
     assert schedule_file(store.root, "analyst").is_file()
+
+
+# -- the repeat trigger, recent runs, made ids and the board (D-129, D-130) --------------------
+
+REPEAT = {
+    "kind": "repeat",
+    "repeat": "weekly",
+    "time": "09:00",
+    "days": [1, 3],
+    "month_day": None,
+    "timezone": HANOI,
+}
+
+
+def weekly() -> TriggerInput:
+    return TriggerInput(repeat="weekly", time="09:00", days="wed,mon", tz=HANOI)
+
+
+def test_a_repeat_schedule_is_stored_and_read_back(home: Path) -> None:
+    store = new_store(home)
+    detail = add(store, trigger=weekly())
+    assert detail["trigger"] == REPEAT
+    assert list(detail["trigger"]) == list(REPEAT)
+    assert detail["trigger_text"] == f"Every Monday and Wednesday at 09:00 ({HANOI})"
+    assert detail["fires_per_day"] == 1
+    assert detail["next_run_at"] == MONDAY
+    stored = json.loads(schedule_file(store.root, "analyst").read_text(encoding="utf-8"))
+    assert stored["schedules"][0]["trigger"] == REPEAT
+    assert store.detail("analyst", "daily")["trigger"] == REPEAT
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"repeat": "hourly"},
+        {"time": "9:00"},
+        {"time": "24:00"},
+        {"time": 900},
+        {"days": [3, 1]},
+        {"days": [1, 1]},
+        {"days": [7]},
+        {"days": [True, 3]},
+        {"days": []},
+        {"month_day": 1},
+        {"timezone": "Mars/Base"},
+        {"timezone": ""},
+        {"extra": 1},
+    ],
+)
+def test_a_stored_repeat_that_breaks_a_rule_is_refused(home: Path, change: dict[str, Any]) -> None:
+    store = new_store(home)
+    add(store, trigger=weekly())
+    path = schedule_file(store.root, "analyst")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["schedules"][0]["trigger"].update(change)
+    _write(path, payload)
+    with pytest.raises(ScheduleInvalid) as caught:
+        store.list()
+    assert caught.value.reason == "file"
+
+
+def _stamp_run(minute: int, schedule_id: str = "daily", **overrides: Any) -> dict[str, Any]:
+    stamp = f"2026-11-22T05:{minute:02d}:00Z"
+    compact = stamp.replace("-", "").replace(":", "")
+    return _run(
+        f"{schedule_id}.{compact}",
+        schedule_id=schedule_id,
+        started_at=stamp,
+        finished_at=stamp,
+        **overrides,
+    )
+
+
+def test_recent_runs_are_the_newest_eight_oldest_first_with_skips(home: Path) -> None:
+    store = new_store(home)
+    add(store)
+    add(store, schedule_id="other")
+    for minute in range(1, 11):
+        store.append_run(_stamp_run(minute))
+    store.append_run(_stamp_run(11, status="skipped", reason="missed", session_id=None))
+    store.append_run(_stamp_run(12, schedule_id="other", status="failed"))
+    recent = store.detail("analyst", "daily")["recent_runs"]
+    assert [run["started_at"][14:16] for run in recent] == [
+        f"{minute:02d}" for minute in range(4, 12)
+    ]
+    assert recent[-1] == {
+        "run_id": "daily.20261122T051100Z",
+        "status": "skipped",
+        "started_at": "2026-11-22T05:11:00Z",
+        "finished_at": "2026-11-22T05:11:00Z",
+    }
+    listed = {item["id"]: item["recent_runs"] for item in store.list()}
+    assert listed["daily"] == recent
+    assert [run["status"] for run in listed["other"]] == ["failed"]
+    # Every command that answers with a schedule carries them.
+    assert store.pause("analyst", "daily")["recent_runs"] == recent
+    assert store.resume("analyst", "daily")["recent_runs"] == recent
+    assert store.edit("analyst", "daily", name="New")["recent_runs"] == recent
+
+
+def test_add_without_an_id_makes_one_from_the_name(home: Path) -> None:
+    store = new_store(home)
+    first = store.add("analyst", None, name="Báo cáo sáng", prompt="Write.", trigger=cron())
+    second = store.add("analyst", None, name="Báo cáo sáng", prompt="Write.", trigger=cron())
+    elsewhere = store.add("scout", None, name="Báo cáo sáng", prompt="Write.", trigger=cron())
+    assert [first["id"], second["id"], elsewhere["id"]] == [
+        "bao-cao-sang",
+        "bao-cao-sang-2",
+        "bao-cao-sang",
+    ]
+    assert first["name"] == "Báo cáo sáng"
+    dry = store.add(
+        "analyst", None, name="Báo cáo sáng", prompt="Write.", trigger=cron(), dry_run=True
+    )
+    assert dry["id"] == "bao-cao-sang-3"
+    assert dry["saved"] is False
+    assert len(store.list(bot_id="analyst")) == 2
+
+
+def test_add_without_an_id_needs_a_name(home: Path) -> None:
+    store = new_store(home)
+    with pytest.raises(ScheduleInvalid) as caught:
+        store.add("analyst", None, prompt="Write.", trigger=cron())
+    assert caught.value.reason == "name"
+    assert store.list() == []
+
+
+def _board_home(home: Path) -> tuple[ScheduleStore, Clock]:
+    clock = Clock(datetime(2026, 11, 22, 5, 0, tzinfo=UTC))
+    store = ScheduleStore(home, clock)
+    add(store, trigger=TriggerInput(every="2h"), name="Daily report")
+    add(store, schedule_id="paused", trigger=TriggerInput(every="1h"), paused=True)
+    add(store, bot_id="scout", schedule_id="scan", trigger=TriggerInput(every="3h"))
+    return store, clock
+
+
+def test_board_window_schedules_runs_and_upcoming(home: Path) -> None:
+    store, clock = _board_home(home)
+    store.append_run(_stamp_run(1))
+    store.append_run(_stamp_run(2, schedule_id="gone", status="failed"))
+    old = _run("daily.20261121T045959Z", started_at="2026-11-21T04:59:59Z")
+    edge = _run("daily.20261121T050500Z", started_at="2026-11-21T05:05:00Z")
+    store.append_run(old)
+    store.append_run(edge)
+    clock.advance(minutes=5, microseconds=250)
+
+    board = store.board()
+
+    assert list(board) == ["range", "from", "to", "now", "schedules", "runs", "upcoming", "more"]
+    assert board["range"] == "24h"
+    assert board["now"] == "2026-11-22T05:05:00Z"
+    assert board["from"] == "2026-11-21T05:05:00Z"
+    assert board["to"] == "2026-11-22T11:05:00Z"
+    assert board["more"] is False
+    assert [(item["bot_id"], item["id"], item["status"]) for item in board["schedules"]] == [
+        ("analyst", "daily", "active"),
+        ("analyst", "paused", "paused"),
+        ("scout", "scan", "active"),
+    ]
+    assert board["schedules"][0] == {
+        "bot_id": "analyst",
+        "bot_name": "Analyst",
+        "id": "daily",
+        "name": "Daily report",
+        "status": "active",
+        "trigger_text": "Every 2 hours",
+        "next_run_at": "2026-11-22T07:00:00Z",
+    }
+    runs = board["runs"]
+    assert [run["run_id"] for run in runs] == [
+        "gone.20261122T050200Z",
+        "daily.20261122T050100Z",
+        "daily.20261121T050500Z",
+    ]
+    assert list(runs[0]) == [*RUN_FIELDS, "bot_name", "schedule_name"]
+    assert [(run["bot_name"], run["schedule_name"]) for run in runs] == [
+        ("Analyst", "gone"),
+        ("Analyst", "Daily report"),
+        ("Analyst", "Daily report"),
+    ]
+    assert board["upcoming"] == [
+        {"bot_id": "analyst", "schedule_id": "daily", "due_at": "2026-11-22T07:00:00Z"},
+        {"bot_id": "scout", "schedule_id": "scan", "due_at": "2026-11-22T08:00:00Z"},
+        {"bot_id": "analyst", "schedule_id": "daily", "due_at": "2026-11-22T09:00:00Z"},
+        {"bot_id": "analyst", "schedule_id": "daily", "due_at": "2026-11-22T11:00:00Z"},
+        {"bot_id": "scout", "schedule_id": "scan", "due_at": "2026-11-22T11:00:00Z"},
+    ]
+
+
+def test_board_filters(home: Path) -> None:
+    store, _clock = _board_home(home)
+    store.append_run(_stamp_run(0))
+    store.append_run(_stamp_run(0, schedule_id="paused", status="failed"))
+    one = store.board(bot_id="scout")
+    assert [item["id"] for item in one["schedules"]] == ["scan"]
+    assert one["runs"] == []
+    assert {item["bot_id"] for item in one["upcoming"]} == {"scout"}
+    failed = store.board(status="failed")
+    assert [run["schedule_id"] for run in failed["runs"]] == ["paused"]
+    assert len(failed["schedules"]) == 3
+    week = store.board(range_name="7d")
+    assert week["from"] == "2026-11-15T05:00:00Z"
+    assert week["to"] == "2026-11-23T23:00:00Z"
+    for options, reason in (({"range_name": "1d"}, "range"), ({"status": "weird"}, "status")):
+        with pytest.raises(ScheduleInvalid) as caught:
+            store.board(**options)  # type: ignore[arg-type]
+        assert caught.value.reason == reason
+    with pytest.raises(BotNotFound):
+        store.board(bot_id="ghost")
+
+
+def test_board_caps_runs_and_upcoming(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = new_store(home)
+    add(store, trigger=TriggerInput(every="5m"))
+    for minute in range(1, 6):
+        store.append_run(_stamp_run(minute))
+    monkeypatch.setattr(schedule_store, "MAX_BOARD_RUNS", 3)
+    later = ScheduleStore(home, Clock(NOW + timedelta(hours=1))).board(range_name="7d")
+    assert [run["started_at"][14:16] for run in later["runs"]] == ["05", "04", "03"]
+    assert later["more"] is True
+    assert len(later["upcoming"]) == 100
+
+
+def test_board_of_an_empty_home_creates_nothing(tmp_path: Path) -> None:
+    board = new_store(tmp_path).board()
+    assert (board["schedules"], board["runs"], board["upcoming"]) == ([], [], [])
+    assert list(tmp_path.iterdir()) == []

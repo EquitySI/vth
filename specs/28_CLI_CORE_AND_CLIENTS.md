@@ -148,7 +148,7 @@ exists, has its text and JSON form and a test.
 | bots schedules | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `preview`, `status`, `config` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10) | G | | [x] |
 | bots schedules | `bots schedules run`, `runs` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.10; `run` streams) | G | S | [x] |
 | bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
-| bots schedules | `bots schedules board` (`vt.bots.schedules.board.v1`): the runs and the fire times to come of every schedule over 24 hours or 7 days (planned, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15, ORG-17; not in the `mobile` scope or a worker's or head's) | G | | [ ] |
+| bots schedules | `bots schedules board` (`vt.bots.schedules.board.v1`): the runs and the fire times to come of every schedule over 24 hours or 7 days ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15; not in the `mobile` scope or a worker's or head's) | G | | [x] |
 | connectors | `connectors list`, `show`, `add`, `accounts`, `auth`, `enable`, `disable`, `halt`, `resume`, `remove`, `doctor`, `account`, `instruments`, `submit`, `cancel`, `orders`, `fills` ([Spec 33](33_LIVE_CONNECTORS.md) section 10) | G | | [x] |
 | connectors | `connectors log` (`vt.connectors.log.v1`): an account's orders and events, newest first (planned, [Spec 33](33_LIVE_CONNECTORS.md) section 14.6, with CCR-33-7; not in the `mobile` scope) | G | | [ ] |
 | exec | `exec run` ([Spec 35](35_EXECUTION_MODEL.md) section 13; dry run by default, `--live` sends) | G | | [x] |

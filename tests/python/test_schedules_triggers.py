@@ -20,6 +20,7 @@ from vector_trading.services.bots.triggers import (
     parse_count,
     parse_minutes,
     parse_now,
+    repeat_cron,
     trigger_text,
 )
 
@@ -170,19 +171,21 @@ def test_build_trigger_refuses_a_past_once(text: str, tz: str | None) -> None:
 def test_trigger_text_once() -> None:
     assert (
         trigger_text({"kind": "once", "at": "2026-12-01T02:00:00Z", "timezone": HANOI})
-        == "once at 2026-12-01 09:00 (Asia/Ho_Chi_Minh)"
+        == "Once on 2026-12-01 at 09:00 (Asia/Ho_Chi_Minh)"
     )
 
 
 @pytest.mark.parametrize(
     ("minutes", "expected"),
     [
-        (30, "every 30m"),
-        (90, "every 90m"),
-        (120, "every 2h"),
-        (1440, "every 1d"),
-        (1500, "every 25h"),
-        (1501, "every 1501m"),
+        (30, "Every 30 minutes"),
+        (90, "Every 90 minutes"),
+        (60, "Every hour"),
+        (120, "Every 2 hours"),
+        (1440, "Every day"),
+        (2880, "Every 2 days"),
+        (1500, "Every 25 hours"),
+        (1501, "Every 1501 minutes"),
     ],
 )
 def test_trigger_text_interval(minutes: int, expected: str) -> None:
@@ -195,7 +198,7 @@ def test_trigger_text_interval(minutes: int, expected: str) -> None:
 def test_trigger_text_cron() -> None:
     assert (
         trigger_text({"kind": "cron", "cron": "0 9 * * 1-5", "timezone": HANOI})
-        == "cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
+        == "Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
     )
 
 
@@ -269,3 +272,143 @@ def test_parse_count_invalid(text: str) -> None:
     with pytest.raises(ScheduleInvalid) as caught:
         parse_count(text)
     assert caught.value.reason == "count"
+
+
+def repeat(
+    kind: str,
+    *,
+    time: str = "08:00",
+    days: list[int] | None = None,
+    month_day: int | None = None,
+    zone: str = HANOI,
+) -> dict[str, object]:
+    return {
+        "kind": "repeat",
+        "repeat": kind,
+        "time": time,
+        "days": [] if days is None else days,
+        "month_day": month_day,
+        "timezone": zone,
+    }
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        (TriggerInput(repeat="daily", time="8:05"), repeat("daily", time="08:05")),
+        (TriggerInput(repeat="weekdays", time="23:59"), repeat("weekdays", time="23:59")),
+        (
+            TriggerInput(repeat="weekly", time="00:00", days="wed,MON,0"),
+            repeat("weekly", time="00:00", days=[0, 1, 3]),
+        ),
+        (
+            TriggerInput(repeat="weekly", time="08:00", days="sat,6"),
+            None,
+        ),
+        (
+            TriggerInput(repeat="monthly", time="08:00", month_day=31),
+            repeat("monthly", month_day=31),
+        ),
+    ],
+)
+def test_build_trigger_repeat(spec: TriggerInput, expected: dict[str, object] | None) -> None:
+    if expected is None:
+        # ``sat`` and ``6`` are the same day: each is given once.
+        with pytest.raises(ScheduleInvalid) as caught:
+            build_trigger(spec, now=NOW, default_timezone=HANOI)
+        assert caught.value.reason == "repeat"
+        return
+    assert build_trigger(spec, now=NOW, default_timezone=HANOI) == expected
+
+
+def test_build_trigger_repeat_takes_tz() -> None:
+    trigger = build_trigger(
+        TriggerInput(repeat="daily", time="09:00", tz="America/New_York"),
+        now=NOW,
+        default_timezone="UTC",
+    )
+    assert trigger["timezone"] == "America/New_York"
+
+
+@pytest.mark.parametrize(
+    ("spec", "reason"),
+    [
+        (TriggerInput(repeat="daily"), "repeat"),
+        (TriggerInput(repeat="hourly", time="08:00"), "repeat"),
+        (TriggerInput(repeat="daily", time="24:00"), "time"),
+        (TriggerInput(repeat="daily", time="08:60"), "time"),
+        (TriggerInput(repeat="daily", time="8"), "time"),
+        (TriggerInput(repeat="daily", time="08:00\n"), "time"),
+        (TriggerInput(repeat="weekly", time="08:00"), "repeat"),
+        (TriggerInput(repeat="weekly", time="08:00", days=""), "repeat"),
+        (TriggerInput(repeat="weekly", time="08:00", days="mon,"), "repeat"),
+        (TriggerInput(repeat="weekly", time="08:00", days="7"), "repeat"),
+        (TriggerInput(repeat="weekly", time="08:00", days="monday"), "repeat"),
+        (TriggerInput(repeat="weekly", time="08:00", days="mon,mon"), "repeat"),
+        (TriggerInput(repeat="daily", time="08:00", days="mon"), "repeat"),
+        (TriggerInput(repeat="monthly", time="08:00"), "repeat"),
+        (TriggerInput(repeat="monthly", time="08:00", month_day=0), "repeat"),
+        (TriggerInput(repeat="monthly", time="08:00", month_day=32), "repeat"),
+        (TriggerInput(repeat="weekdays", time="08:00", month_day=1), "repeat"),
+        (TriggerInput(repeat="daily", time="08:00", tz="Mars/Base"), "timezone"),
+        (TriggerInput(repeat="daily", time="08:00", cron="0 9 * * *"), "trigger"),
+        (TriggerInput(every="30m", time="08:00"), "options"),
+        (TriggerInput(cron="0 9 * * *", days="mon"), "options"),
+        (TriggerInput(at="2026-12-01 09:00", month_day=1), "options"),
+        (TriggerInput(time="08:00"), "trigger"),
+    ],
+)
+def test_build_trigger_repeat_refusals(spec: TriggerInput, reason: str) -> None:
+    with pytest.raises(ScheduleInvalid) as caught:
+        build_trigger(spec, now=NOW, default_timezone="UTC")
+    assert caught.value.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("trigger", "expected"),
+    [
+        (repeat("daily", time="08:05"), "5 8 * * *"),
+        (repeat("weekdays"), "0 8 * * 1-5"),
+        (repeat("weekly", days=[0, 1, 3]), "0 8 * * 0,1,3"),
+        (repeat("monthly", time="23:59", month_day=15), "59 23 15 * *"),
+    ],
+)
+def test_repeat_cron(trigger: dict[str, object], expected: str) -> None:
+    assert repeat_cron(trigger) == expected
+
+
+@pytest.mark.parametrize(
+    ("trigger", "expected"),
+    [
+        (repeat("daily"), "Every day at 08:00"),
+        (repeat("weekdays"), "Every weekday at 08:00"),
+        (repeat("weekly", days=[1]), "Every Monday at 08:00"),
+        (repeat("weekly", days=[1, 3]), "Every Monday and Wednesday at 08:00"),
+        (repeat("weekly", days=[0, 1, 5]), "Every Monday, Friday and Sunday at 08:00"),
+        (
+            repeat("weekly", days=[0, 1, 2, 3, 4, 5, 6]),
+            "Every Monday, Tuesday, Wednesday, Thursday, Friday, Saturday and Sunday at 08:00",
+        ),
+        (repeat("monthly", month_day=15), "Every month on day 15 at 08:00"),
+    ],
+)
+def test_trigger_text_repeat(trigger: dict[str, object], expected: str) -> None:
+    assert trigger_text(trigger) == f"{expected} ({HANOI})"
+
+
+def test_repeat_fires_through_the_cron_engine() -> None:
+    assert fires_per_day(repeat("weekly", days=[1])) == 1
+    assert next_runs(repeat("weekdays", time="09:00"), datetime(2026, 11, 22, tzinfo=UTC), 2) == [
+        "2026-11-23T02:00:00Z",
+        "2026-11-24T02:00:00Z",
+    ]
+
+
+def test_a_monthly_repeat_on_day_31_skips_the_short_months() -> None:
+    trigger = repeat("monthly", month_day=31, zone="UTC")
+    assert next_runs(trigger, datetime(2027, 1, 1, tzinfo=UTC), 4) == [
+        "2027-01-31T08:00:00Z",
+        "2027-03-31T08:00:00Z",
+        "2027-05-31T08:00:00Z",
+        "2027-07-31T08:00:00Z",
+    ]

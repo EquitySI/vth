@@ -386,6 +386,7 @@ REFUSED: frozenset[str] = frozenset(
         "bots files delete",
         "bots audit",
         "bots schedules add",
+        "bots schedules board",
         "bots schedules config",
         "bots schedules delete",
         "bots schedules edit",

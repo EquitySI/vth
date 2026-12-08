@@ -96,7 +96,7 @@ test("schedules: list, filter, pause, resume, run now, pause and resume all", as
   await expect(page.getByTestId("schedules-page")).toBeVisible();
   await expect(row).toBeVisible();
   await expect(row).toContainText(SCHEDULE_NAME);
-  await expect(row).toContainText("every 1h");
+  await expect(row).toContainText("Every hour");
   await expect(row).toContainText("Active");
 
   // The department filter narrows the list to the seeded department and bot.

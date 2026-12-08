@@ -495,3 +495,17 @@ def test_spec_4_1_lists_the_alerts_rules() -> None:
     for path in ("alerts list", "alerts read"):
         written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
         assert written == set(MOBILE[path].options), path
+
+
+# -- the runs board (Spec 32 section 11.1) --------------------------------------------------------
+
+
+def test_the_phone_is_refused_the_runs_board() -> None:
+    root_command()
+    assert runner.REGISTRY["bots schedules board"].gateway is True
+    assert "bots schedules board" in REFUSED
+    assert "bots schedules board" not in MOBILE
+    with pytest.raises(CommandForbidden):
+        check(["bots", "schedules", "board"])
+    with pytest.raises(CommandForbidden):
+        check(["bots", "schedules", "board", "--range", "7d"])

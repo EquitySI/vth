@@ -455,6 +455,7 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
         "bots schedules status",
         "bots schedules preview",
         "bots schedules config",
+        "bots schedules board",
     }
     assert expected_remote == set(REMOTE_ALLOWED)
 
@@ -1428,3 +1429,72 @@ def test_no_scope_table_of_a_bot_or_a_head_holds_an_alerts_command() -> None:
     tables = (PLATFORM_READ, BOT_SELF, bot_rules(_make_bot("analyst", platform_access="read")))
     for table in (*tables, head_rules()):
         assert not [path for path in table if path.startswith("alerts")]
+
+
+# -- the runs board, ids from names and the repeat options (D-129, D-130) ------------------------
+
+
+def test_the_board_is_the_chiefs_alone_at_every_origin() -> None:
+    argv = ["bots", "schedules", "board", "--range", "7d", "--bot", "analyst"]
+    assert "bots schedules board" not in {*BOT, *BOT_SELF, *HEAD}
+    for origin in ("local", "remote", "schedule"):
+        assert check_father(argv, origin) == "bots schedules board"
+        with pytest.raises(BotForbidden):
+            check_bot(argv, _make_bot(), origin=origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, _make_bot("lead"), "research", ["lead", "analyst"], origin)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "add", "analyst", "--name", "Daily", "--every", "2h"],
+        ["bots", "schedules", "add", "--name", "Daily", "--every", "2h", "--", "analyst", "-"],
+        [
+            "bots", "schedules", "add", "analyst", "weekly",
+            "--repeat", "weekly", "--time", "09:00", "--days", "mon,wed",
+        ],
+        [
+            "bots", "schedules", "edit", "analyst", "weekly",
+            "--repeat", "monthly", "--time", "09:00", "--month-day", "15",
+        ],
+        ["bots", "schedules", "preview", "--repeat", "daily", "--time", "09:00"],
+    ],
+)  # fmt: skip
+def test_a_worker_and_a_head_add_without_an_id_and_with_repeat(argv: list[str]) -> None:
+    path = " ".join(argv[:3])
+    assert check_bot(argv, _make_bot()) == path
+    assert check_head(argv, _make_bot("lead"), "research", ["lead", "analyst"]) == path
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "add", "--name", "Daily", "--every", "2h"],
+        ["bots", "schedules", "add", "other", "--name", "Daily", "--every", "2h"],
+        ["bots", "schedules", "add", "--name", "Daily", "--every", "2h", "--", "-"],
+        ["bots", "schedules", "add", "--name", "Daily", "--", "other", "-"],
+    ],
+)
+def test_adding_without_an_id_stays_bound_to_the_bot(argv: list[str]) -> None:
+    with pytest.raises(BotForbidden):
+        check_bot(argv, _make_bot())
+    with pytest.raises(BotForbidden):
+        check_head(argv, _make_bot("lead"), "research", ["lead", "analyst"])
+
+
+def test_a_head_creates_a_bot_without_an_id_only_in_its_department() -> None:
+    head = _make_bot("lead")
+    argv = ["bots", "create", "--department", "research", "--name", "Scout"]
+    assert check_head(argv, head, "research", ["lead"]) == "bots create"
+    for refused in (
+        ["bots", "create", "--name", "Scout"],
+        ["bots", "create", "--department", "ops", "--name", "Scout"],
+        ["bots", "create", "one", "two", "--department", "research"],
+    ):
+        with pytest.raises(BotForbidden):
+            check_head(refused, head, "research", ["lead"])
+    with pytest.raises(BotForbidden):
+        check_bot(argv, _make_bot())
+    with pytest.raises(BotConfirmRequired):
+        check_head(argv, head, "research", ["lead"], "remote")

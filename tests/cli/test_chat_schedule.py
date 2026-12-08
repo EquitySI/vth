@@ -225,6 +225,41 @@ def test_interval_title_uses_the_default_timezone(
     assert title in _title("Other report")
 
 
+def test_repeat_title_uses_the_zone_of_the_trigger(
+    setup: tuple[Path, Path], pbt: Callable[..., Out]
+) -> None:
+    _record_file, home = setup
+    store = ScheduleStore(home, lambda: datetime.now(UTC))
+    store.add(
+        "analyst",
+        "weekly",
+        prompt="Write the weekly report.",
+        name="Weekly report",
+        trigger=TriggerInput(repeat="daily", time="09:00", tz=HANOI),
+        harness="claude",
+    )
+    assert store.settings()["default_timezone"] == "UTC"
+
+    res = pbt(
+        "chat",
+        "send",
+        "--ndjson",
+        "--schedule",
+        "weekly",
+        "--new",
+        "--bot",
+        "analyst",
+        "--",
+        "new",
+        "-",
+        input="Write the weekly report.",
+    )
+
+    assert res.code == 0, res.stderr
+    title = _start_session(res.lines())["session"]["title"]
+    assert title in _title("Weekly report")
+
+
 @pytest.mark.parametrize(
     ("schedule_id", "options"),
     [

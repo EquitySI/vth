@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from vector_trading.cli.main import app
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.paths import (
     bots_root,
@@ -48,6 +50,7 @@ INFO_FIELDS = {
     "fires_per_day",
     "next_run_at",
     "last_run",
+    "recent_runs",
     "created_at",
     "updated_at",
     "created_by",
@@ -191,7 +194,7 @@ def test_schedules_list_json_has_the_info_fields(pbt: Callable[..., Out]) -> Non
     assert item["prompt"] == "Write the report."
     assert item["trigger"]["kind"] == "interval"
     assert item["trigger"]["minutes"] == 120
-    assert item["trigger_text"] == "every 2h"
+    assert item["trigger_text"] == "Every 2 hours"
     assert item["enabled"] is True and item["status"] == "active"
     assert item["harness"] is None and item["model"] is None and item["reasoning"] is None
     assert item["misfire"] == "run-once"
@@ -221,7 +224,7 @@ def test_schedules_list_text_has_the_columns_and_the_warning(pbt: Callable[..., 
     ):
         assert header in out.stdout
     assert "analyst" in out.stdout and "daily" in out.stdout
-    assert "cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)" in out.stdout
+    assert "Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)" in out.stdout
     assert "No scheduler is running; schedules fire only while" in out.stdout
 
 
@@ -844,14 +847,14 @@ def test_schedules_preview_json_and_text(pbt: Callable[..., Out]) -> None:
         "cron": "0 9 * * 1-5",
         "timezone": "Asia/Ho_Chi_Minh",
     }
-    assert data["trigger_text"] == "cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
+    assert data["trigger_text"] == "Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)"
     assert data["fires_per_day"] == 1
     assert len(data["next_runs"]) == 3
 
     text = pbt("bots", "schedules", "preview", "--every", "2h", "--count", "2")
     assert text.code == 0
     lines = text.stdout.splitlines()
-    assert lines[0] == "every 2h"
+    assert lines[0] == "Every 2 hours"
     assert len(lines) == 3
     assert lines[1].endswith("(UTC)")
 
@@ -1157,3 +1160,196 @@ def test_schedules_writes_stay_inside(home: Path, pbt: Callable[..., Out]) -> No
     assert changed, "the commands wrote nothing"
     outside = [path for path in changed if not path.startswith(str(home / "bots") + "/")]
     assert not outside, f"files written outside the bots directory: {outside}"
+
+
+# -- ids from names, the repeat options and recent runs (D-129, D-130) ----------------------------
+
+
+@pytest.mark.parametrize("positionals", [["analyst", "-"], ["--", "analyst", "-"]])
+def test_schedules_add_without_an_id_answers_the_made_id(
+    pbt: Callable[..., Out], home: Path, positionals: list[str]
+) -> None:
+    make_bot(pbt, "analyst")
+    # --home stands before the positionals: after ``--`` every word is one of them.
+    argv = ["bots", "schedules", "add", "--name", "Báo cáo sáng", "--every", "2h", "--json"]
+    argv += ["--home", str(home), *positionals]
+
+    def add() -> dict[str, Any]:
+        result = CliRunner().invoke(app, argv, input="Write.")
+        return ok(Out(result.exit_code, result.stdout, result.stderr))
+
+    first, second = add(), add()
+
+    assert [first["id"], second["id"]] == ["bao-cao-sang", "bao-cao-sang-2"]
+    assert first["name"] == "Báo cáo sáng"
+    assert first["prompt"] == "Write."
+
+
+def test_schedules_add_without_an_id_in_text_names_the_made_id(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst")
+
+    out = pbt(
+        "bots", "schedules", "add", "analyst", "-", "--name", "Night scan", "--every", "2h",
+        input="Scan.",
+    )  # fmt: skip
+
+    assert out.code == 0, out.stderr
+    assert out.stdout.startswith("Added schedule night-scan to analyst; next run ")
+
+
+def test_schedules_add_without_an_id_needs_a_name(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst")
+
+    got = error(
+        pbt("bots", "schedules", "add", "analyst", "-", "--every", "2h", "--json", input="x")
+    )
+
+    assert got["code"] == "SCHEDULE_INVALID"
+    assert got["details"]["reason"] == "name"
+
+
+def test_schedules_add_edit_and_preview_with_repeat(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst")
+
+    added = ok(
+        add_schedule(
+            pbt,
+            "analyst",
+            "weekly",
+            "--repeat",
+            "weekly",
+            "--time",
+            "9:00",
+            "--days",
+            "wed,mon",
+            "--tz",
+            "Asia/Ho_Chi_Minh",
+        )
+    )
+    assert added["trigger"] == {
+        "kind": "repeat",
+        "repeat": "weekly",
+        "time": "09:00",
+        "days": [1, 3],
+        "month_day": None,
+        "timezone": "Asia/Ho_Chi_Minh",
+    }
+    assert added["trigger_text"] == "Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)"
+
+    edited = ok(
+        pbt(
+            "bots",
+            "schedules",
+            "edit",
+            "analyst",
+            "weekly",
+            "--repeat",
+            "monthly",
+            "--time",
+            "08:30",
+            "--month-day",
+            "15",
+            "--json",
+        )
+    )
+    assert edited["trigger_text"] == "Every month on day 15 at 08:30 (UTC)"
+    assert edited["trigger"]["month_day"] == 15
+
+    preview = ok(
+        pbt(
+            "bots",
+            "schedules",
+            "preview",
+            "--repeat",
+            "weekdays",
+            "--time",
+            "08:00",
+            "--count",
+            "2",
+            "--json",
+        )
+    )
+    assert preview["trigger_text"] == "Every weekday at 08:00 (UTC)"
+    assert preview["fires_per_day"] == 1
+    assert len(preview["next_runs"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        (["--repeat", "daily"], "repeat"),
+        (["--repeat", "weekly", "--time", "09:00"], "repeat"),
+        (["--repeat", "daily", "--time", "25:00"], "time"),
+        (["--every", "2h", "--time", "09:00"], "options"),
+        (["--repeat", "daily", "--time", "09:00", "--every", "2h"], "trigger"),
+    ],
+)
+def test_schedules_repeat_refusals(
+    pbt: Callable[..., Out], options: list[str], reason: str
+) -> None:
+    make_bot(pbt, "analyst")
+
+    got = error(add_schedule(pbt, "analyst", "daily", *options))
+
+    assert got["code"] == "SCHEDULE_INVALID"
+    assert got["details"]["reason"] == reason
+
+
+@pytest.mark.parametrize("options", [["--time", "09:00"], ["--days", "mon"], ["--month-day", "1"]])
+def test_schedules_edit_refuses_a_repeat_part_alone(
+    pbt: Callable[..., Out], options: list[str]
+) -> None:
+    make_bot(pbt, "analyst")
+    ok(add_schedule(pbt, "analyst", "daily", "--every", "2h"))
+
+    got = error(pbt("bots", "schedules", "edit", "analyst", "daily", *options, "--json"))
+
+    assert got["code"] == "SCHEDULE_INVALID"
+    assert got["details"]["reason"] == "trigger"
+
+
+def test_schedules_show_and_list_have_the_recent_runs(pbt: Callable[..., Out], home: Path) -> None:
+    make_bot(pbt, "analyst")
+    ok(add_schedule(pbt, "analyst", "daily", "--every", "2h"))
+    path = runs_file(bots_root(home), "analyst")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        _run_line("analyst", "daily", "daily.20261122T050000Z", "2026-11-22T05:00:00Z"),
+        encoding="utf-8",
+    )
+    expected = [
+        {
+            "run_id": "daily.20261122T050000Z",
+            "status": "running",
+            "started_at": "2026-11-22T05:00:00Z",
+            "finished_at": None,
+        }
+    ]
+
+    assert (
+        ok(pbt("bots", "schedules", "show", "analyst", "daily", "--json"))["recent_runs"]
+        == expected
+    )
+    listed = ok(pbt("bots", "schedules", "list", "--json"))["items"]
+    assert listed[0]["recent_runs"] == expected
+
+
+def test_bot_actor_gate_repeats_the_command_without_an_id(
+    home: Path, pbt: Callable[..., Out]
+) -> None:
+    ok(pbt("bots", "list", "--json"))
+    prompt = home / "bots" / "father" / "files" / "prompts" / "scan.md"
+    prompt.parent.mkdir(parents=True, exist_ok=True)
+    prompt.write_text("Scan the new runs.\n", encoding="utf-8")
+
+    out = _run_pbt(
+        "bots", "schedules", "add", "father", "--name", "Scan", "--every", "5m",
+        "--prompt-file", "prompts/scan.md", "--json",
+        home=home,
+        bot_id="father",
+    )  # fmt: skip
+
+    assert out.returncode == 1, out.stderr
+    assert json.loads(out.stdout)["error"]["message"].endswith(
+        "vth bots schedules add father --every 5m --prompt-file prompts/scan.md --name Scan"
+    )

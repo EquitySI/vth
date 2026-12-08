@@ -2533,7 +2533,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   tests/cli/test_bots_cmd.py tests/cli/test_commands.py tests/cli/test_allowlist.py
   tests/python/test_remote_scopes.py tests/python/test_bots_scopes.py` and the whole suite pass; the
   allow-list check exits 0; lint and types clean.
-- [ ] ORG-17
+- [x] ORG-17
 
 ### ORG-18 Web and desktop: the schedules screens and New bot of the 2026-12-08 design (frontend, medium)
 

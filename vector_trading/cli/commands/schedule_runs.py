@@ -1,12 +1,14 @@
-"""``bots schedules run``, ``runs``, ``run-due`` and ``daemon`` (Spec 32 sections 10.10 and 10.12).
+"""``bots schedules run``, ``runs``, ``board``, ``run-due`` and ``daemon`` (Spec 32 sections 10.10,
+10.12 and 10.15).
 
 ``run`` executes one schedule now in this process and streams the runner's events; ``runs`` lists
-the recorded runs of a bot; ``run-due`` makes one scheduler pass for the operating system's
-scheduler; ``daemon`` holds the scheduler lock in the foreground until SIGINT or SIGTERM.
+the recorded runs of a bot; ``board`` gives the runs and the fire times to come of every schedule
+over a window; ``run-due`` makes one scheduler pass for the operating system's scheduler;
+``daemon`` holds the scheduler lock in the foreground until SIGINT or SIGTERM.
 
-The commands are added to the ``bots schedules`` group that
-``cli/commands/schedules.py`` creates. ``run`` and ``runs`` are gateway commands; ``run-due`` and
-``daemon`` are not, because the phone and the desktop app do not start schedulers.
+The commands are added to the ``bots schedules`` group that ``cli/commands/schedules.py`` creates.
+``run``, ``runs`` and ``board`` are gateway commands; ``run-due`` and ``daemon`` are not, because
+the phone and the desktop app do not start schedulers.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real annotation
 objects, so an optional positional stays a positional.
@@ -137,6 +139,37 @@ def _run_due_text(data: dict[str, Any]) -> str:
     for run in data["skipped"]:
         lines.append(f"Skipped {run['run_id']}: {run['reason']}")
     return "\n".join(lines)
+
+
+def _board_text(data: dict[str, Any]) -> str:
+    """The run table and the fire times to come of ``board`` (Spec 32 section 10.15)."""
+    rows = [
+        {
+            "started": _started_text(run["started_at"]),
+            "bot": run["bot_id"],
+            "schedule": run["schedule_id"],
+            "status": run["status"],
+            "duration": _duration_text(run["duration_ms"]),
+            "session": run.get("session_id"),
+        }
+        for run in data["runs"]
+    ]
+    table = render.table(
+        rows,
+        [
+            ("started", "Started (UTC)", "l"),
+            ("bot", "Bot", "l"),
+            ("schedule", "Schedule", "l"),
+            ("status", "Status", "l"),
+            ("duration", "Duration", "r"),
+            ("session", "Session", "l"),
+        ],
+    )
+    lines = [
+        f"{item['due_at'][:16].replace('T', ' ')} UTC  {item['bot_id']}  {item['schedule_id']}"
+        for item in data["upcoming"]
+    ]
+    return render.join(table, "Next:\n" + ("\n".join(lines) if lines else "(none)"))
 
 
 def _holder_text(root: Path) -> str:
@@ -293,6 +326,24 @@ def add(app: typer.Typer) -> None:
             "total": len(items),
         }
         return Result("vt.bots.schedules.runs.v1", data, text)
+
+    # -- the runs board -----------------------------------------------------------------------
+
+    @cmd(app, "board", "vt.bots.schedules.board.v1", group="bots schedules")
+    def schedules_board(
+        env: Env,
+        range_name: Annotated[
+            str, typer.Option("--range", help="24h (default) or 7d back from now.")
+        ] = "24h",
+        bot: Annotated[str | None, typer.Option("--bot", help="Only this bot.")] = None,
+        status: Annotated[
+            str | None,
+            typer.Option("--status", help="Only runs that are running, ok, failed, ..."),
+        ] = None,
+    ) -> Result:
+        """Show the runs of every schedule and the fire times to come."""
+        data = _store(env).board(range_name=range_name, bot_id=bot, status=status)
+        return Result("vt.bots.schedules.board.v1", data, _board_text(data))
 
     # -- one pass for the operating system's scheduler ----------------------------------------
 

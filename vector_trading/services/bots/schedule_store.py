@@ -14,7 +14,7 @@ import copy
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -31,7 +31,12 @@ from vector_trading.services.bots.errors import (
     ScheduleLimit,
     ScheduleNotFound,
 )
-from vector_trading.services.bots.ids import check_bot_id, check_schedule_id, default_name
+from vector_trading.services.bots.ids import (
+    check_bot_id,
+    check_schedule_id,
+    default_name,
+    id_from_name,
+)
 from vector_trading.services.bots.model import load_bot
 from vector_trading.services.bots.paths import (
     bots_root,
@@ -80,9 +85,19 @@ from vector_trading.services.bots.triggers import (
     build_trigger,
     local_text,
     next_runs,
+    trigger_text,
 )
 
 _TIMESTAMP_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+
+#: The runs a ScheduleInfo lists (Spec 32 section 10.3).
+_RECENT_RUNS: Final = 8
+_RECENT_FIELDS: Final = ("run_id", "status", "started_at", "finished_at")
+
+#: The windows of the runs board and its bounds (Spec 32 section 10.15).
+_BOARD_RANGES: Final = {"24h": timedelta(hours=24), "7d": timedelta(days=7)}
+MAX_BOARD_RUNS: Final = 1_000
+_MAX_UPCOMING: Final = 100
 
 
 def _format_utc(value: datetime) -> str:
@@ -95,6 +110,10 @@ def _parse_utc(text: str) -> datetime:
 
 def _minute(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(second=0, microsecond=0)
+
+
+def _started_order(run: Mapping[str, Any]) -> tuple[str, str]:
+    return (run.get("started_at") or "", run.get("run_id") or "")
 
 
 def _ensure_dir(path: Path) -> None:
@@ -208,10 +227,26 @@ class ScheduleStore:
             bot_enabled=self._bot_enabled(bot_id),
             scheduler_enabled=settings["enabled"],
         )
-        detail = schedule_detail(bot_id, schedule, status=status, now=self._now())
+        detail = schedule_detail(
+            bot_id,
+            schedule,
+            status=status,
+            now=self._now(),
+            recent_runs=self._recent_runs(bot_id).get(schedule["id"], []),
+        )
         if saved is not None:
             detail["saved"] = saved
         return detail
+
+    def _recent_runs(self, bot_id: str) -> dict[str, builtins.list[dict[str, Any]]]:
+        """Per schedule id, its newest runs, oldest first, skipped ones included."""
+        by_schedule: dict[str, builtins.list[dict[str, Any]]] = {}
+        merged = merge_run_lines(self._run_lines(runs_file(self.root, bot_id)))
+        for run in sorted(merged, key=_started_order):
+            by_schedule.setdefault(str(run["schedule_id"]), []).append(
+                {key: run[key] for key in _RECENT_FIELDS}
+            )
+        return {key: runs[-_RECENT_RUNS:] for key, runs in by_schedule.items()}
 
     def _ordered_bot_ids(self) -> builtins.list[str]:
         existing = list_bot_ids(self.root)
@@ -317,6 +352,7 @@ class ScheduleStore:
                 bot_enabled = self._bot_enabled(candidate)
             except (BotInvalid, BotNotFound):
                 continue
+            recent = self._recent_runs(candidate)
             for schedule in sorted(self._read_schedules(candidate), key=lambda item: item["id"]):
                 schedule_status = status_of(
                     schedule,
@@ -325,8 +361,84 @@ class ScheduleStore:
                 )
                 if chosen != "all" and schedule_status != chosen:
                     continue
-                items.append(schedule_info(candidate, schedule, status=schedule_status))
+                items.append(
+                    schedule_info(
+                        candidate,
+                        schedule,
+                        status=schedule_status,
+                        recent_runs=recent.get(schedule["id"], []),
+                    )
+                )
         return items
+
+    def board(
+        self,
+        *,
+        range_name: str = "24h",
+        bot_id: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """The RunsBoard of section 10.15: it reads, takes no lock and changes nothing."""
+        span = _BOARD_RANGES.get(range_name)
+        if span is None:
+            raise ScheduleInvalid(f"unknown range '{range_name}': use 24h or 7d", reason="range")
+        if status is not None and status not in RUN_STATUSES:
+            raise ScheduleInvalid(f"unknown run status '{status}'", reason="status")
+        if bot_id is not None:
+            self._require_bot(bot_id)
+        now = self._now().replace(microsecond=0)
+        first = _format_utc(now - span)
+        last = _format_utc(now + span / 4)
+        scheduler_enabled = self.settings()["enabled"]
+        schedules: builtins.list[dict[str, Any]] = []
+        runs: builtins.list[dict[str, Any]] = []
+        upcoming: builtins.list[dict[str, str]] = []
+        for candidate in self._ordered_bot_ids() if bot_id is None else [bot_id]:
+            try:
+                bot = load_bot(self.root / candidate)
+            except (BotInvalid, BotNotFound):
+                continue
+            names: dict[str, str] = {}
+            for schedule in sorted(self._read_schedules(candidate), key=lambda item: item["id"]):
+                names[schedule["id"]] = schedule["name"]
+                schedule_status = status_of(
+                    schedule, bot_enabled=bot.enabled, scheduler_enabled=scheduler_enabled
+                )
+                schedules.append(
+                    {
+                        "bot_id": candidate,
+                        "bot_name": bot.name,
+                        "id": schedule["id"],
+                        "name": schedule["name"],
+                        "status": schedule_status,
+                        "trigger_text": trigger_text(schedule["trigger"]),
+                        "next_run_at": schedule["state"]["next_run_at"],
+                    }
+                )
+                if schedule_status != "active":
+                    continue
+                upcoming.extend(
+                    {"bot_id": candidate, "schedule_id": schedule["id"], "due_at": due_at}
+                    for due_at in next_runs(schedule["trigger"], now, _MAX_UPCOMING)
+                    if due_at <= last
+                )
+            for run in merge_run_lines(self._run_lines(runs_file(self.root, candidate))):
+                if (run["started_at"] or "") < first or status not in (None, run["status"]):
+                    continue
+                schedule_name = names.get(run["schedule_id"], run["schedule_id"])
+                runs.append({**run, "bot_name": bot.name, "schedule_name": schedule_name})
+        runs.sort(key=_started_order, reverse=True)
+        upcoming.sort(key=lambda item: (item["due_at"], item["bot_id"], item["schedule_id"]))
+        return {
+            "range": range_name,
+            "from": first,
+            "to": last,
+            "now": _format_utc(now),
+            "schedules": schedules,
+            "runs": runs[:MAX_BOARD_RUNS],
+            "upcoming": upcoming,
+            "more": len(runs) > MAX_BOARD_RUNS,
+        }
 
     def get(self, bot_id: str, schedule_id: str) -> dict[str, Any]:
         """One schedule object as stored, or :class:`ScheduleNotFound`."""
@@ -349,7 +461,7 @@ class ScheduleStore:
     def add(
         self,
         bot_id: str,
-        schedule_id: str,
+        schedule_id: str | None,
         *,
         prompt: str,
         trigger: TriggerInput,
@@ -363,11 +475,20 @@ class ScheduleStore:
         paused: bool = False,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        """Create one schedule and return its ScheduleDetail plus ``saved`` (section 10.6)."""
+        """Create one schedule and return its ScheduleDetail plus ``saved`` (section 10.6).
+
+        Without ``schedule_id`` the id is made from ``name``, under the lock of the write
+        (section 5.9).
+        """
         self._require_bot(bot_id)
-        check_schedule_id(schedule_id)
+        if schedule_id is not None:
+            check_schedule_id(schedule_id)
+            display_name = default_name(schedule_id) if name is None else check_name(name)
+        elif name is None:
+            raise ScheduleInvalid("give the schedule a name or an id", reason="name")
+        else:
+            display_name = check_name(name)
         prompt_text = check_prompt(prompt)
-        display_name = default_name(schedule_id) if name is None else check_name(name)
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -377,6 +498,8 @@ class ScheduleStore:
         if dry_run:
             settings = self.settings()
             now = self._now()
+            if schedule_id is None:
+                schedule_id = self._free_id(display_name, self._read_schedules(bot_id))
             record = self._new_record(
                 schedule_id,
                 name=display_name,
@@ -397,7 +520,9 @@ class ScheduleStore:
         with bots_lock(self.root):
             self._require_bot(bot_id)
             schedules = self._read_schedules(bot_id)
-            if self._find_index(schedules, schedule_id) is not None:
+            if schedule_id is None:
+                schedule_id = self._free_id(display_name, schedules)
+            elif self._find_index(schedules, schedule_id) is not None:
                 raise ScheduleExists(schedule_id, bot_id)
             if len(schedules) >= MAX_SCHEDULES_PER_BOT:
                 raise ScheduleLimit(
@@ -431,6 +556,11 @@ class ScheduleStore:
             self._write_schedules(bot_id, schedules)
             self._audit("bots schedules add", bot_id)
         return self._detail_of(bot_id, record, saved=True)
+
+    @staticmethod
+    def _free_id(name: str, schedules: Sequence[Mapping[str, Any]]) -> str:
+        """The id made from ``name`` among the schedules of one bot (D-130)."""
+        return id_from_name(name, {schedule["id"] for schedule in schedules})
 
     def _new_record(
         self,
@@ -765,10 +895,7 @@ class ScheduleStore:
             merged = [item for item in merged if item["schedule_id"] == schedule_id]
         if status is not None:
             merged = [item for item in merged if item["status"] == status]
-        merged.sort(
-            key=lambda item: (item.get("started_at") or "", item.get("run_id") or ""),
-            reverse=True,
-        )
+        merged.sort(key=_started_order, reverse=True)
         return merged[:limit]
 
     def new_run_id(self, bot_id: str, schedule_id: str, started_at: str) -> str:
@@ -800,4 +927,4 @@ class ScheduleStore:
         return candidate
 
 
-__all__ = ["ScheduleStore"]
+__all__ = ["MAX_BOARD_RUNS", "ScheduleStore"]
