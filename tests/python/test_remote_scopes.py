@@ -450,3 +450,48 @@ def test_remote_commands_stay_refused_for_the_phone_and_the_bots(argv: list[str]
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+# -- alerts (Spec 30 section 14.8) ----------------------------------------------------------------
+
+
+def test_the_phone_lists_and_marks_alerts() -> None:
+    root_command()
+    assert dict(MOBILE["alerts list"].options) == {
+        "--unread": "flag",
+        "--limit": "int",
+        "--before": "str",
+    }
+    assert dict(MOBILE["alerts read"].options) == {"--through": "flag"}
+    for argv in (
+        ["alerts", "list"],
+        ["alerts", "list", "--limit", "0"],
+        ["alerts", "list", "--unread", "--before", "al_9"],
+        ["alerts", "read", "al_1047"],
+        ["alerts", "read", "--through", "--", "al_1047"],
+    ):
+        check(argv)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["alerts", "read"],
+        ["alerts", "read", "al_1", "al_2"],
+        ["alerts", "read", "al_1", "--before", "al_2"],
+        ["alerts", "read", "al_1", "--home", "/x"],
+        ["alerts", "list", "al_1"],
+        ["alerts", "list", "--through"],
+        ["alerts", "delete", "al_1"],
+    ],
+)
+def test_the_phone_gets_nothing_more_of_the_alerts(argv: list[str]) -> None:
+    with pytest.raises(CommandForbidden):
+        check(argv)
+
+
+def test_spec_4_1_lists_the_alerts_rules() -> None:
+    rows = _spec_4_1_rows()
+    for path in ("alerts list", "alerts read"):
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(MOBILE[path].options), path

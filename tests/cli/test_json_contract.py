@@ -308,6 +308,10 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.ta.list.v1": ("ta", "list"),
     "vt.metrics.list.v1": ("metrics", "list"),
     "vt.version.v1": ("version",),
+    # The sample home's backtest and optimization raise one run alert each; the second
+    # replaces the first (one unread alert per kind and alpha), so al_2 is the one there is.
+    "vt.alerts.list.v1": ("alerts", "list"),
+    "vt.alerts.read.v1": ("alerts", "read", "al_2"),
 }  # fmt: skip
 
 PAPER_START = (
@@ -394,6 +398,8 @@ def test_an_error_envelope_validates_against_the_error_schema(fresh: Cli) -> Non
 #: works on the sample home or fails with an error envelope before any network or process.
 COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "version": ((), None),
+    "alerts list": ((), None),
+    "alerts read": (("al_2",), None),
     "doctor": ((), None),
     "config show": ((), None),
     "update check": (("--force",), None),

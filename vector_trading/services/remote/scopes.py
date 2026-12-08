@@ -41,6 +41,11 @@ MOBILE: Mapping[str, Rule] = {
     # The PC update: only the options the app sends; a pre-release is chosen at the PC.
     "update check": Rule("update check", 0, 0, {"--force": "flag"}),
     "update install": Rule("update install", 0, 0, {"--force": "flag", "--ndjson": "flag"}),
+    # The alerts of Spec 30 section 14.8: marking read is the one write, and only of read_at.
+    "alerts list": Rule(
+        "alerts list", 0, 0, {"--unread": "flag", "--limit": "int", "--before": "str"}
+    ),
+    "alerts read": Rule("alerts read", 1, 1, {"--through": "flag"}),
     "runs list": Rule(
         "runs list",
         0,

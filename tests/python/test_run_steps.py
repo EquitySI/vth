@@ -514,7 +514,7 @@ def test_a_version_1_file_upgrades_and_its_old_run_still_reads(
     store = Store(settings.db_path)
     try:
         versions = _query(settings.db_path, "SELECT version FROM schema_migrations ORDER BY 1")
-        assert [v["version"] for v in versions] == [1, 2, 3]
+        assert [v["version"] for v in versions] == [1, 2, 3, 4]
         assert _old_payload(settings.db_path) == before
         assert _rows(settings.db_path, "o_old00001") == []
 
@@ -566,8 +566,7 @@ def test_a_reused_run_reads_back_without_new_rows(settings: Settings, store: Sto
 
 
 def test_writing_rows_changes_no_schema(settings: Settings, store: Store) -> None:
-    """The file stays at version 3 with the shape the migrations make, so the code before this
-    change opens it as it is."""
+    """Writing rows leaves the file at the newest version with the shape the migrations make."""
     optimize_service.run_optimization(settings, store, _request())
     conn = sqlite3.connect(settings.db_path)
     try:
@@ -575,4 +574,4 @@ def test_writing_rows_changes_no_schema(settings: Settings, store: Store) -> Non
     finally:
         conn.close()
     expected = store_module._expected_shapes(store_module._migrations())
-    assert shape == expected[max(expected)] and max(expected) == 3
+    assert shape == expected[max(expected)] and max(expected) == 4
