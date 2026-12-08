@@ -16,7 +16,7 @@
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
 | D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `vietnam`, `binance`, `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools), `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
 | D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
-| D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. |
+| D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. Every dataset's sidecar is now `vt.dataset.v2` ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10.5). |
 
 ## 2. The panel a download writes
 
@@ -31,14 +31,16 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | `hyperliquid` | open time + interval (UTC) | USDC |
 | `dex` | open time + interval (UTC) | USD (the price of the pool's base token) |
 | `dnse` intraday | bar start + 1 minute | stocks VND (the vendor sends thousands; multiplied by 1,000); futures and indices points |
-| `dnse` daily | the trading day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | as intraday |
+| `dnse` daily | the market's close of the trading day, 14:45 Asia/Ho_Chi_Minh (07:45 UTC); UPCOM 15:00 (08:00 UTC) | as intraday |
 | `vietnam` intraday | bar start + resolution | VND (the vendor sends thousands; multiplied by 1,000) |
-| `vietnam` daily | the day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | VND |
+| `vietnam` daily | the market's close of the day, 14:45 Asia/Ho_Chi_Minh (07:45 UTC); UPCOM 15:00 (08:00 UTC) | VND |
 | `yahoo` daily | 00:00 UTC of the next day (so symbols of different exchanges line up) | listing currency |
 | `synthetic` | open time + interval | arbitrary |
 
-> Planned ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one daily close per market, so the Vietnamese daily
-> bars end at 07:45 UTC like the profiles' last session, and one stored datetime type; section 10.
+A daily bar ends at its market's close, the end of the last session of the market's profile: a
+Vietnamese daily bar ends at 07:45 UTC (14:45 Hanoi), and an UPCOM one at 08:00 UTC (15:00 Hanoi). Every
+dataset stores `datetime` as `Datetime("ns", "UTC")`
+([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10).
 
 **The `synthetic` source** serves two offline markets, both reproducible (the same request gives the same
 bars, with no network). `random-walk` is a geometric random walk with volatility regimes: no structure, for
@@ -125,8 +127,8 @@ Filter operators: `eq ne gt ge lt le in not_in between contains starts_with is_n
 names are checked against the dataset's schema and values are coerced to the column type, so a filter
 can only reduce rows.
 
-Planned ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a union refuses a name that two venues hold
-unless `rename_map` separates them, so two venues never become one price series (section 10.4).
+A union refuses a name that two venues hold unless `rename_map` separates them, so two venues never
+become one price series ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10.4).
 
 ## 6. Vietnam markets
 
@@ -206,7 +208,8 @@ rewriting one file grew from 0.4 s to 20 s between 1M and 20M rows.
 **Python binding.** `store.ingest(columns, source, market, interval, suffix, scale)` takes bars as
 column lists (the buffer of a download or of a live feed: a list of bars goes to Rust without a Python
 table in between). A panel comes out as the Rust `DataFrame` (its columns are `Series`):
-`store.panel(selection) -> (DataFrame, summary)`. A raw table that cannot satisfy the panel contract
+`store.panel(selection, closes) -> (DataFrame, summary)`, where `closes` maps `(source, market)` to the
+`(time zone, "HH:MM")` of its close. A raw table that cannot satisfy the panel contract
 (the spot and the perpetual of one symbol share a name; `1m` and `1d` coexist) comes out as a dict of
 columns: `select` (sorted and paged in Rust, with the total), `catalog`. `remove`, `stamp` (changes
 whenever a file changes; keys the rebuild of an alpha's `data_{alpha}`). Bars of the earlier
@@ -224,13 +227,13 @@ other size are kept aside in `store/legacy/`.
 
 **Panel.** A panel has one bar size and one name per instrument, so a selection that spans intervals,
 or one instrument name in two markets or sources, is an error that says how to narrow it. Markets close
-at different times (Hanoi 08:00 UTC, Bitcoin 00:00 UTC), so a panel may name a **clock**
+at different times (Hanoi 07:45 UTC, Bitcoin 00:00 UTC), so a panel may name a **clock**
 (`align_to`): its bar ends become the panel's, and every other instrument is stamped on them with its
 **latest bar that had already closed** (a backward as-of join, never a later bar), no older than
 `tolerance_hours` (default the larger of four bars and five days). `age_s` says how old each stamped bar is
 (0 for the clock). An alpha then reads another instrument with `ta.ref(close, symbol="VN30")`.
-`save_as` writes the panel as a dataset whose sidecar holds the selection (`ohlcv`, no `source`: it is
-not refreshable from a vendor) so any backtest, optimization or viewer can use it.
+`save_as` writes the panel as a dataset whose sidecar holds the selection (`origin.type` `panel`, section
+10.5: it is not refreshable from a vendor) so any backtest, optimization or viewer can use it.
 
 **Bar sizes.** The same instrument can be stored at several sizes (1m and 1d). A panel has one size,
 `interval`, and each instrument is read at one stored size (`read_at` names it; otherwise the exact
@@ -239,8 +242,9 @@ size):
 
 * **Resampled** (stored finer than the panel): a bar's period is `[end - size, end)`; the bucket is the
   UTC period of the panel's size holding its start; the new bar has the first open, highest high, lowest
-  low, last close and summed volume, and **ends where its last bar ended** (a market that closes at
-  07:45 UTC has daily bars ending 07:45). A symbol's newest bucket is kept only once its period is over
+  low, last close and summed volume, and **ends where its last bar ended**. A **daily** bar ends at its
+  market's close instead (section 10.3), or where its last bar ended when that is later, so every symbol
+  of one market shares the day's time. A symbol's newest bucket is kept only once its period is over
   (a bar still forming is not data), so the last day of a market that closes before midnight UTC appears
   when the next day's first bar does. A series that starts mid-bucket gives one partial first bar.
 * **Stamped** (stored coarser, needs a clock): the clock's bars carry the instrument's latest bar that
@@ -276,7 +280,7 @@ Public market data of the DNSE price board, **no login**. Verified against the l
 
 | What | How |
 |---|---|
-| History | `GET https://api.dnse.com.vn/chart-api/v2/ohlcs/{stock|derivative|index}?symbol=&resolution=&from=&to=` with `resolution` `1` (minute) or `1D`, `from`/`to` in Unix seconds. One call returns the range as arrays `t o h l c v` (`t` null when empty). `t` is the bar **start**: a minute bar ends a minute later; a daily bar is dated at the Hanoi trading day and ends at its 15:00 close (08:00 UTC). The vendor's `60` (hour) is refused, only `1H` works, so the source serves `1m` and `1d` and the panel resamples. |
+| History | `GET https://api.dnse.com.vn/chart-api/v2/ohlcs/{stock|derivative|index}?symbol=&resolution=&from=&to=` with `resolution` `1` (minute) or `1D`, `from`/`to` in Unix seconds. One call returns the range as arrays `t o h l c v` (`t` null when empty). `t` is the bar **start**: a minute bar ends a minute later; a daily bar is dated at the Hanoi trading day and ends at its market's close (14:45, 07:45 UTC; UPCOM 15:00, 08:00 UTC). The vendor's `60` (hour) is refused, only `1H` works, so the source serves `1m` and `1d` and the panel resamples. |
 | Units | Stock prices are in thousand VND (x1,000 here); indices and futures are points (a futures contract is points x 100,000 VND, the market's `default_scale`). |
 | Depth | `1m`: stocks about 3 months, `VN30F1M` since 2019, indices since 2020. `1d`: 2010-2014 onward. A minute without a trade has no bar. The planner clamps stock minutes and says so in the job log. |
 | Catalog | `chart-api/symbols?type=HOSE|HNX|UPCOM|VN30|VN100|HNX30|index`; futures `VN30F1M 2M 1Q 2Q`. |
@@ -393,14 +397,11 @@ A download can give its symbols other names in the panel, and take symbols of se
   under one name are an error, also in `merge` mode against the feeds the dataset already holds. The
   API checks it before it queues the job (a 422), and `run_download` checks it again before the
   first request, so a collision costs no request.
-* **Sidecar.** One leg keeps the single-source sidecar, with `symbol_map` when a name changed. Several
-  legs are recorded as `source` `composite`, market `multi`, `symbols` the panel names and `legs` the
-  records, each with its vendor `symbols`, `symbol_map` and `assigned_symbols`. A dataset with several
-  legs has one bar size. Refresh re-runs each leg under its own names from its own newest bar; the
-  live feed of a dataset with several legs is always polled, even when one vendor can push bars. The
-  OHLCV store gets each leg under its own source and market. Planned
-  ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a dataset with several legs is a panel, and its
-  sidecar records each instrument's venue (section 10.5).
+* **Sidecar.** One leg is a `venue` dataset; several legs are a `panel` whose sidecar records each leg
+  and each instrument's venue (section 10.5), listed with `source` `composite` and market `multi`. A
+  dataset with several legs has one bar size. Refresh re-runs each leg under its own names from its own
+  newest bar; the live feed of a dataset with several legs is always polled, even when one vendor can
+  push bars. The OHLCV store gets each leg under its own source and market.
 * **Merge rename.** `POST /datasets/merge` takes `rename_map` `{dataset id: prefix}` (`"BYBIT_"`) or
   `{dataset id: {symbol: name}}`; new names follow the rule above, and a name a rename gives must come
   from one symbol of one dataset.
@@ -436,10 +437,9 @@ retry on 429 and 5xx, skipped symbols, cancellation. Services and routes are tes
 | WEB-D1 | Download page, jobs tray |
 | WEB-D2 | Dataset viewer: data, stats, chart, merge |
 
-## 10. One dataset format for every source (planned, issue #583)
+## 10. One dataset format for every source
 
-> Planned ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Sections 2 to 7 describe what runs
-> today; the build card brings the code to this section and updates them in the same pull request.
+> Built ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597).
 > [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) is unchanged: its columns, types and time rule are the
 > format, and the other specs and the code are brought to it.
 
@@ -449,11 +449,11 @@ Specs 03, 14 and 27 were read against each other and against the code on 2026-12
 `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`,
 `services/ohlcv.py`, `services/data.py` and `crates/vt-io/src/store.rs`.
 
-| # | Topic | What differs today | Fix |
+| # | Topic | What differed before the build | Fix |
 |---|---|---|---|
 | 1 | Columns | [Spec 14](14_DATA_LOADING_AND_INGESTION.md) section 8 says the Binance fetcher writes `quote_volume` and `trades`. That Rust fetcher and `vth data fetch` are gone, and every source of this spec writes seven columns (`Bar` in `sources/base.py`) | The seven columns of 10.2 from every source. Other numeric columns come only from an import or a merge and pass through, as Spec 03 section 1.1 says |
 | 2 | Types | A download, a refresh and a live feed (`downloads._SCHEMA`), a merge (`dataset_query._TIME`) and `data sample` store `datetime` as `Datetime("us", "UTC")`. An OHLCV panel stores `Datetime("ns", "UTC")` (the Rust panel), as Spec 03 section 1.1, the store and the engine do | Every dataset file stores `Datetime("ns", "UTC")`; a reader still accepts another unit or zone and converts it, as it does today |
-| 3 | Daily bar end, Vietnam | `dnse` and `vietnam` end a daily bar at 15:00 Asia/Ho_Chi_Minh (08:00 UTC, `DAILY_CLOSE`). The Vietnamese profiles end their last session at 14:45, so Spec 03 section 1.3, and a date-only import with that profile (Spec 14 section 3), give 07:45 UTC | One rule (10.3): a daily bar ends at its market's close, 14:45 Asia/Ho_Chi_Minh (07:45 UTC) for every Vietnamese market |
+| 3 | Daily bar end, Vietnam | `dnse` and `vietnam` end a daily bar at 15:00 Asia/Ho_Chi_Minh (08:00 UTC, `DAILY_CLOSE`). The Vietnamese profiles end their last session at 14:45, so Spec 03 section 1.3, and a date-only import with that profile (Spec 14 section 3), give 07:45 UTC | One rule (10.3): a daily bar ends at its market's close: 14:45 Asia/Ho_Chi_Minh (07:45 UTC), and 15:00 (08:00 UTC) for UPCOM, whose profile trades until then |
 | 4 | Daily bar end, resampled | A daily bar resampled from minutes ends "where its last bar ended" (section 6a). A stock whose last trade of the day was at 10:12 gets a daily bar that ends at 03:13 UTC, so the symbols of one market no longer share a daily time | The resampled daily bar ends at the market's close too, and never before its last minute bar ends |
 | 5 | Daily bar end, `yahoo` | `yahoo` ends a daily bar at 00:00 UTC of the next day. Spec 03 section 1.3 asks for the profile's close, but the `global` market mixes exchanges and has no single close | Kept, as the close of the `global` market (10.3). It is never earlier than the end of any exchange's trading day of that date |
 | 6 | Metadata | Four shapes, none with a `schema` field. Spec 14 section 8.3 describes `vt.dataset.v1` (a `recipe`, `created_at`, a symbol count), which no code writes. A download writes `{id, source, market, interval, symbols, scale, legs, created, updated, request, skipped, live, engine}`. A merge writes `{id, merged_from, mode, rename_map, updated}`, with `updated` ending in `+00:00` rather than `Z`. An OHLCV panel writes `{id, ohlcv, instruments, created, updated, engine}`, and an alpha's data recipe (`ohlcv.build_for_alpha`) adds `recipe_key` and `alpha` to it. `data sample` and `data import` write no sidecar, though Spec 14 says they do | One sidecar, `vt.dataset.v2` (10.5), written for every dataset by every writer |
@@ -504,13 +504,15 @@ absent or `1.0` on every row (D-33). The store's files add `source`, `market`, `
 | Markets | Close | Daily bar end (UTC) |
 |---|---|---|
 | Crypto spot and perpetuals (`binance`, `okx`, `bybit`, `hyperliquid`, `dex`), `synthetic` | 24:00 UTC | 00:00 of the next day |
-| Vietnam: `hose`, `hnx`, `upcom`, `etf`, `futures`, `index` (`dnse`, `vietnam`) | 14:45 Asia/Ho_Chi_Minh | 07:45 |
+| Vietnam: `hose`, `hnx`, `etf`, `futures`, `index` (`dnse`, `vietnam`) | 14:45 Asia/Ho_Chi_Minh | 07:45 |
+| Vietnam: `upcom` (`dnse`, `vietnam`) | 15:00 Asia/Ho_Chi_Minh | 08:00 |
 | `yahoo` `global` (several exchanges, no single close) | 24:00 UTC | 00:00 of the next day |
 
 - **Closed bars only.** A bar whose end is after the time of the download is not stored (section 4).
 - **Resampling** (section 6a). A daily bucket's bar ends at the market's close, or at the end of its
   last minute bar when that is later. A minute bar is never moved earlier.
-- **The Vietnamese close.** The closing auction ends at 14:45. Put-through deals can still be reported until
+- **The Vietnamese close.** UPCOM trades until 15:00. On the other markets the closing auction ends at
+  14:45. Put-through deals can still be reported until
   15:00, so a vendor's daily volume that includes them is complete up to 15 minutes after the bar's end.
   No fill rule of Spec 10 can use this, because fills happen at a later bar. Only a panel whose clock
   has bars between 07:45 and 08:00 UTC could see it early.
@@ -555,9 +557,10 @@ The sidecar records `unit` and `scale` per instrument (10.5).
 - **Panel.** A dataset of kind `panel` holds instruments of one or several venues at one bar size. An OHLCV
   panel (`save_as`, section 6a), a download with legs (section 6d) and a merge (section 5) are panels. Every
   instrument keeps its venue in `instruments` (10.5), and one name is one `(source, market, vendor
-  symbol)`.
+  symbol)`; a join (below) lists a name once for each venue that gives it columns.
 - **Import.** A dataset of kind `import` comes from `data import`. Its venue is what the person states
-  (`--source`, `--market`); without them it is `null` and the list shows "Unknown venue".
+  (`--source` and `--market`, both or neither); without them it is `null` and the list shows
+  "Unknown venue".
 - **Sample.** A dataset of kind `sample` comes from `data sample`: generated bars with no venue (`source`
   and `market` null), listed as "Generated sample". Generate examples downloads from the `synthetic`
   source, so its datasets are of kind `venue`.
@@ -570,7 +573,10 @@ The sidecar records `unit` and `scale` per instrument (10.5).
   rename_map." Two datasets of the same venue still dedupe on `(datetime, symbol)` with `prefer`, as
   today. A join keeps venues apart by column (`close_bybit_1m`) and records where each column came
   from in `columns`. The store already refuses one instrument name from two venues in one panel
-  (section 6a).
+  (section 6a). An unknown venue and a sample count as venues in this rule: a name they hold is not
+  unioned with a named venue's, nor one with the other's, while two datasets of unknown venue (or two
+  samples) dedupe. A download in `merge` mode likewise adds no bars to a name that holds another known
+  venue.
 - **Refresh.** A `venue` dataset refreshes from its source; a download with legs refreshes each leg; an
   OHLCV panel is rebuilt from the store; a merge and an import do not refresh, as today.
 
@@ -588,7 +594,8 @@ interface DatasetMeta {
   kind: "venue" | "panel" | "import" | "sample";
   source: string | null;               // venue: the source id; panel, sample: null; import: as stated, else null
   market: string | null;               // venue: the market id; panel, sample: null; import: as stated, else null
-  interval: string;                    // 1m 5m 15m 30m 60m 120m 240m 1d
+  interval: string | null;             // 1m 5m 15m 30m 60m 120m 240m 1d; an import or a merge records the
+                                       // spacing of its bars as `data list` does, null when it has none
   timezone: "UTC";                     // of the datetime column; always UTC
   unit: string | null;                 // the price unit when every instrument shares it, else null
   instruments: { name: string; source: string | null; market: string | null;
@@ -671,22 +678,26 @@ unknown venue, as today.
 `vt.data.show.v1` also gains `instruments`, copied from the sidecar, and its `recipe` (the sidecar as
 read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sections 18.12 and 18.13.
 
-### 10.7 What the build changes
+### 10.7 What the build changed
 
 1. `downloads._SCHEMA`, `dataset_query._TIME` and `data sample` store `datetime` as `Datetime("ns", "UTC")`.
-2. `Market` gains `close`. `dnse` and `vietnam` end daily bars at the market's close (07:45 UTC) instead of
-   `DAILY_CLOSE`; crypto, `synthetic` and `yahoo` markets state 24:00 UTC. A test checks that every
-   built-in market with a profile has the same close as that profile.
+2. `Market` gains `close`. `dnse` and `vietnam` end daily bars at the market's close (07:45 UTC, UPCOM
+   08:00 UTC) instead of a fixed 08:00 UTC; crypto, `synthetic` and `yahoo` markets state 24:00 UTC.
+   A test checks that every built-in market with a profile has the same close as that profile.
 3. The store's resampling ends a daily bucket at the market's close, never before its last minute bar.
 4. One writer of `vt.dataset.v2` used by every path of 10.5, which writes the Parquet file and then the
    sidecar atomically (finding 14); readers accept the old shapes.
 5. `dataset_query.merge` refuses a union name held by two venues (from the sidecars; an unknown venue and a
    sample each count as a venue of their own).
-6. A one-time migration at the first start of that version, logged: it re-stamps the `dnse` and
-   `vietnam` daily bars from 08:00 to 07:45 UTC in the store's `1d` files and in the datasets whose
-   sidecar names those sources at `1d`, and writes a `vt.dataset.v2` sidecar for every dataset. A run made
-   before it shows its dataset as modified, because the fingerprint changed (Spec 14 section 8.3), which
-   is true.
+6. A one-time migration at the first use of the datasets by that version, logged: it re-stamps the `dnse`
+   and `vietnam` daily bars from 08:00 to 07:45 UTC (every market that closes at 14:45; UPCOM keeps
+   08:00) in the store's `1d` files and in the datasets whose sidecar names those sources at `1d`, and
+   writes a `vt.dataset.v2` sidecar for every dataset. A merge's older sidecar names no source, so a
+   merged file keeps its times. The marker `data/.dataset-v2.json` stops a second run, and a data
+   directory that holds nothing gets it at once. A file that cannot be read is logged and left as it
+   was, and the marker is then not written, so the next start tries again. A run made before the
+   migration shows its dataset as modified, because the fingerprint changed (Spec 14 section 8.3),
+   which is true.
 7. `data import` gains the optional `--source` and `--market` of 10.4: lowercase ids, which need not
    be sources vth downloads from.
 
@@ -694,12 +705,12 @@ read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sec
 
 - `tests/python/test_dataset_format.py` (new):
   - every source's frame, through `httpx.MockTransport`, has the columns and types of 10.2;
-  - a Vietnamese daily bar ends at 07:45 UTC, and a resampled daily bar of a stock with no trade after 10:12 does too;
+  - a Vietnamese daily bar ends at 07:45 UTC (UPCOM at 08:00), and a resampled daily bar of a stock with no trade after 10:12 does too;
   - each writer's sidecar validates against `vt.dataset.v2`, and a write that fails leaves the old Parquet file
     and sidecar whole;
   - a union of two venues that share a name is refused, and one of a single venue dedupes;
   - `ohlcv.build_for_alpha` reuses a panel whose `vt.dataset.v2` sidecar holds the same `recipe_key`;
-  - the migration re-stamps 08:00 rows once, and a second run changes nothing.
+  - the migration re-stamps 08:00 rows once, leaves UPCOM rows, and a second run changes nothing.
 - `tests/api/test_sources.py`: every built-in market's close equals its profile's last session end.
 
 ## 11. Storage: Parquet, SQLite and DuckDB (planned, issue #583)
