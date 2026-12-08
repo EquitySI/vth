@@ -346,6 +346,10 @@ class MarketProfile:
     tick_size: float | None
     taker_fee_bps: float
     maker_fee_bps: float
+    @property
+    def kind(self) -> Literal["spot", "stock", "future"]: ...
+    @property
+    def profile_hash(self) -> str: ...
     def __new__(
         cls,
         *,
@@ -365,6 +369,14 @@ class MarketProfile:
         min_notional: float = 0.0,
         tick_size: float | None = None,
         maker_fee_bps: float | None = None,
+        kind: Literal["spot", "stock", "future"] = "spot",
+        settlement_days: int | None = None,
+        sell_tax_bps: float | None = None,
+        contract_multiplier: float | None = None,
+        initial_margin_pct: float | None = None,
+        maintenance_margin_pct: float | None = None,
+        fee_per_contract: float | None = None,
+        at_expiry: Literal["roll", "close"] | None = None,
     ) -> Self: ...
     @staticmethod
     def from_dict(values: Mapping[str, Any]) -> MarketProfile: ...

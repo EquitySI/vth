@@ -124,7 +124,7 @@ def add(app: typer.Typer) -> None:
 
         # The profile first, as the run resolves it before it opens the state file; then the
         # caller check of --db, before any feed starts.
-        profiles.get_profile(env.settings, profile)
+        profiles.get_profile(env.settings, profile, use="paper trading")
         state_db = _named_db(db)
         kind, _, rest = feed.partition(":")
         live_spec = None
