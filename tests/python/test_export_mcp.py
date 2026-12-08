@@ -680,7 +680,9 @@ def _write_real_stores(home: Path) -> None:
     settings = load_settings({"VT_HOME": str(home)})
     with paper.connect(paper.default_db(settings)) as conn:
         conn.execute(
-            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO sessions (id, started_at, alpha, params, profile, feed, interval,"
+            " config, risk, max_order_value, max_orders_per_bar)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             ("s-1", AT, "momo", CANARY, "default", "binance", "1h", CANARY, CANARY, 1000.0, 5),
         )
         conn.execute(

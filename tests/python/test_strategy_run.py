@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_strategy_fit import make_home, small_request
+from test_strategy_fit import alone, make_home, small_request
 from typer.testing import CliRunner
 
 from vector_trading import _core
@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(autouse=True)
 def clean_registry() -> Iterator[None]:
-    registry.clear()
+    alone()
     yield
     registry.clear()
 
