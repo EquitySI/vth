@@ -96,12 +96,14 @@ def _row(settings: Settings, turn: str) -> dict[str, Any]:
 
 
 def _fingerprint(home: Path) -> dict[str, str]:
-    """sha256 of every file of the home but the chat database and the evals folder, and of the
-    rows of the run store: its WAL files change bytes when any reader checkpoints them."""
+    """sha256 of every file of the home but the chat database, the evals folder and the data
+    cache's status files (a process writes its own while it holds a dataset), and of the rows
+    of the run store: its WAL files change bytes when any reader checkpoints them."""
     out = {}
     for path in sorted(home.rglob("*")):
         rel = path.relative_to(home).as_posix()
-        if not path.is_file() or rel.startswith(("evals/", "chat/", "data/vt.sqlite")):
+        skipped = ("evals/", "chat/", "data/vt.sqlite", "data/.cache/")
+        if not path.is_file() or rel.startswith(skipped):
             continue
         out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     with sqlite3.connect(home / "data" / "vt.sqlite") as conn:
