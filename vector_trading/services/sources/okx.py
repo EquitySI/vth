@@ -17,8 +17,11 @@ from vector_trading.services.sources.base import (
     Market,
     NotFound,
     Quote,
+    Ranked,
     Source,
     SymbolInfo,
+    by_value,
+    traded_value,
     windows,
 )
 
@@ -143,6 +146,22 @@ class OkxSource(Source):
             out.append(SymbolInfo(inst_id, name, "OKX", market.kind, market.tradable))
         out.sort(key=lambda item: (item.symbol not in majors, item.symbol))
         return out[:limit]
+
+    def rank(self, market: Market, http: Http) -> list[Ranked]:
+        """Every live instrument by its 24-hour traded value in USDT: a spot pair's quote
+        volume, a swap's base volume times its last price."""
+        self.http = http
+        listed = self.symbols(market, limit=100_000)
+        inst_type = _INST_TYPE[market.id]
+        payload = http.get_json(f"{BASE}/api/v5/market/tickers", {"instType": inst_type})
+        values: dict[str, float | None] = {}
+        for row in _check_envelope(payload, f"tickers {inst_type}"):
+            if not isinstance(row, dict):
+                continue
+            # ``volCcy24h`` is in the quote currency for spot and the base currency for a swap
+            price = row.get("last") if inst_type == "SWAP" else 1
+            values[str(row.get("instId"))] = traded_value(row.get("volCcy24h"), price)
+        return by_value(listed, values)
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         self.check(request)

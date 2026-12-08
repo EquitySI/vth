@@ -39,7 +39,17 @@
         "venues",
         "instruments",
         "columns",
-        "recipe"
+        "recipe",
+        "market_id",
+        "broker",
+        "broker_name",
+        "type",
+        "listed",
+        "state",
+        "memory_bytes",
+        "cached",
+        "error",
+        "missing"
       ],
       "properties": {
         "id": {
@@ -127,6 +137,7 @@
             "panel",
             "import",
             "sample",
+            "market",
             null
           ]
         },
@@ -220,6 +231,72 @@
             "object",
             "null"
           ]
+        },
+        "market_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "broker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "broker_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "spot",
+            "perpetual",
+            "stock",
+            "futures",
+            null
+          ]
+        },
+        "listed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state": {
+          "enum": [
+            "downloaded",
+            "not_downloaded",
+            "downloading",
+            "failed"
+          ]
+        },
+        "memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cached": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": true

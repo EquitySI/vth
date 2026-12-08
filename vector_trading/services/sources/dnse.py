@@ -34,8 +34,10 @@ from vector_trading.services.sources.base import (
     Chunk,
     DownloadRequest,
     Group,
+    Http,
     Market,
     NotFound,
+    Ranked,
     Source,
     StreamBar,
     SymbolInfo,
@@ -269,6 +271,16 @@ class DnseSource(Source):
         if market.id != "futures":
             out.sort(key=lambda i: i.symbol)  # contracts keep their order of expiry
         return out[:limit]
+
+    def rank(self, market: Market, http: Http) -> list[Ranked]:
+        """The default stocks are the VN100 basket in DNSE's order (HOSE only), and the default
+        futures every contract; DNSE serves no traded values."""
+        self.http = http
+        if market.id == "futures":
+            return [Ranked(symbol, name) for symbol, name in _FUTURES]
+        if market.id == "hose":
+            return [Ranked(symbol) for symbol in dict.fromkeys(self._list("VN100"))]
+        return []
 
     # ---- download ----------------------------------------------------------------------------
 
