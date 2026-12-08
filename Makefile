@@ -172,8 +172,10 @@ check-apps:
 	cd apps/desktop/src-tauri && $(BUILD_SLOT) $(CARGO) test --lib
 
 # The gate before any push (AGENTS.md): each step once. `check` holds the steps of `check-rust`.
-# The order matters: `check-web` runs before `check-apps`.
-check-all: check check-web check-apps
+# The order matters: `check-web` runs before `check-apps`. Every browser test and the mobile
+# end-to-end test come last; the gate always runs all of them, so a `SPECS` set outside is dropped.
+check-all: override SPECS :=
+check-all: check check-web check-apps web-e2e mobile-e2e
 
 # The mobile remote end-to-end scenario (Spec 30 section 8.3). Needs Node.js 22+; no phone,
 # Android SDK or Xcode. It starts and stops its own server on loopback with a temporary home.
@@ -183,7 +185,7 @@ mobile-e2e:
 
 # The web UI in a real browser (Spec 26 section 9.4). It makes a temporary home with a fake chat harness,
 # builds the UI, starts `vth serve` on a free loopback port and runs the Playwright specs of web/e2e
-# (default: the Bot Dock and the bot profile; `make web-e2e SPECS="e2e/dock.spec.ts e2e/alphas.spec.ts"` picks others).
+# (default: every one; `make web-e2e SPECS="e2e/dock.spec.ts e2e/alphas.spec.ts"` picks some).
 # Needs Node.js 22+ and the Playwright browser (`cd web && npx playwright install chromium`).
 web-e2e:
 	@echo "Running: $(PYTHON) scripts/web_e2e.py $(SPECS)"

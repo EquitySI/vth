@@ -7,8 +7,8 @@ the prompt word it received. It builds the UI, starts ``vth serve`` on a free lo
 runs the given Playwright specs with ``VT_E2E_URL``. The server and the home are removed at the
 end, so no state of this computer is read or changed.
 
-Run from the repository root with the project venv: ``make web-e2e``. Pass spec files to run only
-those: ``make web-e2e SPECS="e2e/dock.spec.ts"``.
+Run from the repository root with the project venv: ``make web-e2e`` runs every spec of
+``web/e2e``. Pass spec files to run only those: ``make web-e2e SPECS="e2e/dock.spec.ts"``.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ WEB = ROOT / "web"
 
 #: The bot the dock specs talk to; it uses the fake ``claude`` harness.
 E2E_BOT_ID = "analyst-e2e"
-DEFAULT_SPECS = ["e2e/dock.spec.ts", "e2e/bot-profile.spec.ts"]
 
 FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the web E2E check: stream-json that echoes the prompt word."""
@@ -230,10 +229,10 @@ def run(specs: list[str], *, keep: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("specs", nargs="*", help=f"Playwright spec files (default {DEFAULT_SPECS})")
+    parser.add_argument("specs", nargs="*", help="Playwright spec files (default: all of web/e2e)")
     parser.add_argument("--keep", action="store_true", help="keep the temporary home")
     args = parser.parse_args(argv)
-    return run(args.specs or DEFAULT_SPECS, keep=args.keep)
+    return run(args.specs, keep=args.keep)
 
 
 if __name__ == "__main__":
