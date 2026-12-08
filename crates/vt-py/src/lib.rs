@@ -8,6 +8,7 @@
 use pyo3::prelude::*;
 
 mod backtest;
+mod blend;
 mod calendar;
 mod config;
 mod convert;
@@ -72,6 +73,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(metrics_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(backtest::simulate, m)?)?;
+    m.add_function(wrap_pyfunction!(blend::blend_weights, m)?)?;
     m.add_function(wrap_pyfunction!(runtime::target_context, m)?)?;
     m.add_function(wrap_pyfunction!(runtime::_alpha_eval, m)?)?;
     m.add_function(wrap_pyfunction!(dataframe::_panel_from_columns, m)?)?;
