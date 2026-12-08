@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 
@@ -95,25 +96,41 @@ def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
 @pytest.mark.serial
 @pytest.mark.skipif(
     (os.cpu_count() or 1) < 4,
-    reason="Polars already uses every core for one call; two threads cannot beat 1.9x on fewer than 4",
+    reason="one Polars call fills a small thread pool, so a second thread's call would queue behind it",
 )
 def test_two_threads_run_rust_work_concurrently() -> None:
-    series = _large_series(symbols=60, bars=12000)
+    """A second thread's Rust calls finish while the first thread is still inside one.
 
-    def work() -> None:
-        for _ in range(8):
-            series.rolling(250).median()
+    No duration is compared with another, so a busy machine only slows both threads down. The forced
+    GIL hand-over is switched off, so the second thread runs only when the long call gives the lock up
+    by itself. With the lock held, or with Rust calls serialized behind another lock, fewer than the
+    five short calls finish first.
+    """
+    long_series = _large_series(symbols=60, bars=12000)
+    short_series = _large_series(symbols=2, bars=200)
+    started = threading.Event()
+    finished = threading.Event()
 
-    start = time.monotonic()
-    work()
-    single = time.monotonic() - start
+    def long_call() -> None:
+        started.set()
+        long_series.rolling(3000).rank()
+        finished.set()
 
-    threads = [threading.Thread(target=work) for _ in range(2)]
-    start = time.monotonic()
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    parallel = time.monotonic() - start
-    # Serial execution would take about 2x; allow generous slack for loaded machines.
-    assert parallel < 1.9 * single
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(60.0)
+    try:
+        worker = threading.Thread(target=long_call)
+        worker.start()
+        started.wait()
+        overlapped = 0
+        while overlapped < 5:
+            short_series.rolling(5).median()
+            # Offers the lock back, so a first thread that is done can say so before the count.
+            time.sleep(0.001)
+            if finished.is_set():
+                break
+            overlapped += 1
+        worker.join()
+    finally:
+        sys.setswitchinterval(interval)
+    assert overlapped == 5, f"only {overlapped} short calls finished during the long call"
