@@ -59,7 +59,6 @@ from vector_trading.services.bots.schedule_model import (
     check_name,
     check_prompt,
     check_reasoning,
-    check_session,
     check_timeout_minutes,
     check_timezone,
     default_settings,
@@ -355,7 +354,6 @@ class ScheduleStore:
         prompt: str,
         trigger: TriggerInput,
         name: str | None = None,
-        session: str = "new",
         harness: str | None = None,
         model: str | None = None,
         reasoning: str | None = None,
@@ -370,7 +368,6 @@ class ScheduleStore:
         check_schedule_id(schedule_id)
         prompt_text = check_prompt(prompt)
         display_name = default_name(schedule_id) if name is None else check_name(name)
-        session_value = check_session(session)
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -387,7 +384,6 @@ class ScheduleStore:
                 trigger=build_trigger(
                     trigger, now=now, default_timezone=settings["default_timezone"]
                 ),
-                session=session_value,
                 harness=harness_value,
                 model=model_value,
                 reasoning=reasoning_value,
@@ -422,7 +418,6 @@ class ScheduleStore:
                 trigger=build_trigger(
                     trigger, now=now, default_timezone=settings["default_timezone"]
                 ),
-                session=session_value,
                 harness=harness_value,
                 model=model_value,
                 reasoning=reasoning_value,
@@ -444,7 +439,6 @@ class ScheduleStore:
         name: str,
         prompt: str,
         trigger: Mapping[str, Any],
-        session: str,
         harness: str | None,
         model: str | None,
         reasoning: str | None,
@@ -464,7 +458,6 @@ class ScheduleStore:
             "prompt": prompt,
             "trigger": dict(trigger),
             "enabled": not paused,
-            "session": session,
             "harness": harness,
             "model": model,
             "reasoning": reasoning,
@@ -485,7 +478,6 @@ class ScheduleStore:
         prompt: str | None = None,
         name: str | None = None,
         trigger: TriggerInput | None = None,
-        session: str | None = None,
         harness: str | Unset | None = UNSET,
         model: str | Unset | None = UNSET,
         reasoning: str | Unset | None = UNSET,
@@ -514,7 +506,6 @@ class ScheduleStore:
             prompt is not None
             or name is not None
             or trigger is not None
-            or session is not None
             or harness is not UNSET
             or model is not UNSET
             or reasoning is not UNSET
@@ -537,7 +528,6 @@ class ScheduleStore:
                 prompt=prompt,
                 name=name,
                 trigger=trigger,
-                session=session,
                 harness=harness,
                 model=model,
                 reasoning=reasoning,
@@ -561,7 +551,6 @@ class ScheduleStore:
                 prompt=prompt,
                 name=name,
                 trigger=trigger,
-                session=session,
                 harness=harness,
                 model=model,
                 reasoning=reasoning,
@@ -586,7 +575,6 @@ class ScheduleStore:
         prompt: str | None,
         name: str | None,
         trigger: TriggerInput | None,
-        session: str | None,
         harness: str | Unset | None,
         model: str | Unset | None,
         reasoning: str | Unset | None,
@@ -598,42 +586,22 @@ class ScheduleStore:
         timeout_minutes: int | None,
     ) -> dict[str, Any]:
         updated = copy.deepcopy(schedule)
-        session_changed = False
         if prompt is not None:
             updated["prompt"] = check_prompt(prompt)
         if name is not None:
             updated["name"] = check_name(name)
-        if session is not None:
-            value = check_session(session)
-            session_changed = value != updated["session"]
-            updated["session"] = value
-        old_harness = updated["harness"]
         if clear_harness:
-            new_harness: str | None = None
-        elif harness is UNSET:
-            new_harness = old_harness
-        else:
-            new_harness = check_harness(harness)
-        session_changed = session_changed or new_harness != old_harness
-        updated["harness"] = new_harness
-        old_model = updated["model"]
+            updated["harness"] = None
+        elif harness is not UNSET:
+            updated["harness"] = check_harness(harness)
         if clear_model:
-            new_model: str | None = None
-        elif model is UNSET:
-            new_model = old_model
-        else:
-            new_model = check_model(model)
-        session_changed = session_changed or new_model != old_model
-        updated["model"] = new_model
-        old_reasoning = updated["reasoning"]
+            updated["model"] = None
+        elif model is not UNSET:
+            updated["model"] = check_model(model)
         if clear_reasoning:
-            new_reasoning: str | None = None
-        elif reasoning is UNSET:
-            new_reasoning = old_reasoning
-        else:
-            new_reasoning = check_reasoning(reasoning)
-        session_changed = session_changed or new_reasoning != old_reasoning
-        updated["reasoning"] = new_reasoning
+            updated["reasoning"] = None
+        elif reasoning is not UNSET:
+            updated["reasoning"] = check_reasoning(reasoning)
         if misfire is not None:
             updated["misfire"] = check_misfire(misfire)
         if catchup_minutes is not None:
@@ -646,8 +614,6 @@ class ScheduleStore:
             updated["state"]["next_run_at"] = (
                 next_runs(updated["trigger"], now, 1)[0] if updated["enabled"] else None
             )
-        if session_changed:
-            updated["state"]["session_id"] = None
         updated["updated_at"] = _format_utc(now)
         return updated
 

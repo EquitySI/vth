@@ -27,7 +27,6 @@ _SCHEDULE_ADD_OPTIONS: Mapping[str, OptionKind] = {
     "--every": "str",
     "--cron": "str",
     "--tz": "str",
-    "--session": "str",
     "--harness": "str",
     "--model": "str",
     "--reasoning": "str",

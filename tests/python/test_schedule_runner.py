@@ -1,7 +1,7 @@
 """The schedule runner (Spec 32 sections 8.5 to 8.7 and 13.4).
 
-Every test injects a fake ``spawn``: the argv of a new and of a continued session, the prompt on
-standard input only, the child environment, the session and message ids read from the NDJSON
+Every test injects a fake ``spawn``: the argv of a new session for every run (a schedule stored
+with ``reuse`` included), the prompt on standard input only, the child environment, the session and message ids read from the NDJSON
 events, the ``ok``, error, exit, timeout and cancel outcomes, ``repair``, the run id collision
 suffix, the claim order and its release on failure, and the frozen-executable argv.
 """
@@ -20,7 +20,7 @@ import pytest
 
 from vector_trading import _core
 from vector_trading.services.bots._lock import FileLock
-from vector_trading.services.bots.paths import lock_path, runs_file
+from vector_trading.services.bots.paths import lock_path, runs_file, schedule_file
 from vector_trading.services.bots.schedule_model import RunBusy, RunRequest, merge_run_lines
 from vector_trading.services.bots.schedule_runner import Runner
 from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -80,7 +80,6 @@ def add_schedule(
     home: Path,
     *,
     schedule_id: str = "daily",
-    session: str = "new",
     harness: str | None = "claude",
     model: str | None = "sonnet",
     reasoning: str | None = "low",
@@ -91,7 +90,6 @@ def add_schedule(
         schedule_id,
         prompt="Write the report.",
         trigger=TriggerInput(cron="0 9 * * 1-5", tz="UTC"),
-        session=session,
         harness=harness,
         model=model,
         reasoning=reasoning,
@@ -291,7 +289,7 @@ def test_new_session_argv_environment_and_events(
     assert state["last_status"] == "ok"
     assert state["last_started_at"] == STAMP
     assert state["last_finished_at"] == STAMP
-    assert state["session_id"] is None
+    assert "session_id" not in state
 
     assert events == [{"event": "run", "run": final}]
     [audit] = run_audit(home)
@@ -306,47 +304,80 @@ def test_new_session_argv_environment_and_events(
     assert audit["duration_ms"] == final["duration_ms"]
 
 
-def test_reuse_session_argv_and_state(home: Path) -> None:
-    add_schedule(home, session="reuse")
+NEW_SESSION_ARGV = [
+    sys.executable,
+    "-m",
+    "vector_trading.cli.main",
+    "chat",
+    "send",
+    "--ndjson",
+    "--schedule",
+    "daily",
+    "--new",
+    "--bot",
+    "analyst",
+    "--harness",
+    "claude",
+    "--model",
+    "sonnet",
+    "--reasoning",
+    "low",
+    "--",
+    "new",
+    "-",
+]
+
+
+def store_with_reuse(home: Path, session_id: str) -> Path:
+    """Rewrite the schedule file as it was stored before D-129, with ``reuse``."""
+    path = schedule_file(ScheduleStore(home, Clock()).root, "analyst")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["schedules"][0]["session"] = "reuse"
+    payload["schedules"][0]["state"]["session_id"] = session_id
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def assert_no_session_keys(path: Path) -> None:
+    [stored] = json.loads(path.read_text(encoding="utf-8"))["schedules"]
+    assert "session" not in stored
+    assert "session_id" not in stored["state"]
+
+
+def test_a_stored_reuse_schedule_opens_a_new_session(home: Path) -> None:
+    add_schedule(home)
     chat = ChatStore(get_db_path(home))
     existing = chat.create_session("claude", "sonnet", title="Morning", bot_id="analyst")
-    ScheduleStore(home, Clock()).set_state("analyst", "daily", session_id=existing.id)
-    spawn = FakeSpawn(FakeChild([session_event(existing.id), result_event(existing.id, "m_1")]))
-    runner = Runner(home, Clock(), spawn=spawn)
-
-    final = start_and_finish(runner, request(home))
-
-    assert final["status"] == "ok"
-    assert spawn.argv == [
-        sys.executable,
-        "-m",
-        "vector_trading.cli.main",
-        "chat",
-        "send",
-        "--ndjson",
-        "--schedule",
-        "daily",
-        "--",
-        existing.id,
-        "-",
-    ]
-    assert spawn.prompt == b"Write the report."
-    state = ScheduleStore(home, Clock()).get("analyst", "daily")["state"]
-    assert state["session_id"] == existing.id
-
-
-def test_reuse_with_a_deleted_session_starts_a_new_one(home: Path) -> None:
-    add_schedule(home, session="reuse")
-    ScheduleStore(home, Clock()).set_state("analyst", "daily", session_id="s_gone")
+    path = store_with_reuse(home, existing.id)
     spawn = FakeSpawn(FakeChild([session_event("s_new"), result_event("s_new", "m_1")]))
     runner = Runner(home, Clock(), spawn=spawn)
 
     final = start_and_finish(runner, request(home))
 
     assert final["status"] == "ok"
-    assert "--new" in spawn.argv
-    state = ScheduleStore(home, Clock()).get("analyst", "daily")["state"]
-    assert state["session_id"] == "s_new"
+    assert spawn.argv == NEW_SESSION_ARGV
+    assert existing.id not in spawn.argv
+    assert spawn.prompt == b"Write the report."
+    assert final["session_id"] == "s_new"
+    assert_no_session_keys(path)
+    assert chat.get_session(existing.id) is not None, "the old session stays in the history"
+
+
+def test_every_run_opens_a_new_session(home: Path) -> None:
+    add_schedule(home)
+    path = schedule_file(ScheduleStore(home, Clock()).root, "analyst")
+    first = FakeSpawn(FakeChild([session_event("s_one"), result_event("s_one", "m_1")]))
+    second = FakeSpawn(FakeChild([session_event("s_two"), result_event("s_two", "m_2")]))
+
+    one = start_and_finish(Runner(home, Clock(), spawn=first), request(home))
+    two = start_and_finish(
+        Runner(home, Clock(), spawn=second), request(home, trigger="manual", actor="user")
+    )
+
+    assert first.argv == NEW_SESSION_ARGV
+    assert second.argv == NEW_SESSION_ARGV
+    assert (one["session_id"], two["session_id"]) == ("s_one", "s_two")
+    assert_no_session_keys(path)
 
 
 def test_frozen_executable_argv(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

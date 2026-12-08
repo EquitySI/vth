@@ -440,6 +440,23 @@ def test_head_hostile_table(
         assert exc.value.details["bot"] == HEAD_ID
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "add", "scout", "x", "--every", "1h", "--session", "new", "-"],
+        ["bots", "schedules", "edit", "scout", "daily", "--session", "reuse"],
+    ],
+)
+def test_the_removed_session_option_is_refused(argv: list[str]) -> None:
+    """``--session`` is gone since D-129, so no scope names it any more."""
+    with pytest.raises(BotForbidden) as exc:
+        check_head(argv, HEAD_ID, DEPARTMENT, MEMBERS, "local")
+    assert exc.value.reason == "option"
+    with pytest.raises(BotForbidden) as exc:
+        check_bot([*argv[:3], HEAD_ID, *argv[4:]], HEAD_ID, origin="local")
+    assert exc.value.reason == "option"
+
+
 def test_hostile_row_81_demotion_uses_the_worker_scope(tmp_path: Any) -> None:
     """After ``departments edit research --clear-head`` the guard reads worker rules again."""
     root = tmp_path / "bots"
@@ -475,7 +492,6 @@ _OPTION_VALUES: dict[str, str] = {
     "--harness": "claude",
     "--model": "sonnet",
     "--reasoning": "low",
-    "--session": "new",
     "--every": "2h",
     "--at": "2026-11-23 09:00",
     "--cron": "0 9 * * *",

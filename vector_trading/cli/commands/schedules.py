@@ -149,7 +149,6 @@ def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
             ("name", detail["name"]),
             ("trigger", detail["trigger_text"]),
             ("status", detail["status"]),
-            ("session", detail["session"]),
             ("harness", detail["harness"]),
             ("model", detail["model"]),
             ("misfire", detail["misfire"]),
@@ -261,7 +260,6 @@ def _add_argv(
     prompt_file: str | None,
     on_stdin: bool,
     name: str | None,
-    session: str,
     harness: str | None,
     model: str | None,
     reasoning: str | None,
@@ -280,8 +278,6 @@ def _add_argv(
         argv.append("-")
     if name is not None:
         argv.extend(["--name", name])
-    if session != "new":
-        argv.extend(["--session", session])
     if harness is not None:
         argv.extend(["--harness", harness])
     if model is not None:
@@ -310,7 +306,6 @@ def _edit_argv(
     prompt_file: str | None,
     on_stdin: bool,
     name: str | None,
-    session: str | None,
     harness: str | None,
     model: str | None,
     reasoning: str | None,
@@ -328,8 +323,6 @@ def _edit_argv(
         argv.append("-")
     if name is not None:
         argv.extend(["--name", name])
-    if session is not None:
-        argv.extend(["--session", session])
     if harness is not None:
         argv.extend(["--harness", harness])
     if model is not None:
@@ -518,7 +511,6 @@ def add(app: typer.Typer) -> None:
         tz: Annotated[
             str | None, typer.Option("--tz", help="IANA time zone of --at or --cron.")
         ] = None,
-        session: Annotated[str, typer.Option("--session", help="new (default) or reuse.")] = "new",
         harness: Annotated[
             str | None, typer.Option("--harness", help="Harness of the runs.")
         ] = None,
@@ -552,7 +544,6 @@ def add(app: typer.Typer) -> None:
             check_misfire,
             check_model,
             check_reasoning,
-            check_session,
         )
         from vector_trading.services.bots.triggers import (
             TriggerInput,
@@ -566,7 +557,6 @@ def add(app: typer.Typer) -> None:
         _require_bot(root, bot_id)
         check_schedule_id(schedule_id)
         prompt = cast(str, _prompt(env, root, bot_id, marker, prompt_file, required=True))
-        session_value = check_session(session)
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -599,7 +589,6 @@ def add(app: typer.Typer) -> None:
                 prompt_file=prompt_file,
                 on_stdin=marker == "-",
                 name=name,
-                session=session_value,
                 harness=harness_value,
                 model=model_value,
                 reasoning=reasoning_value,
@@ -623,7 +612,6 @@ def add(app: typer.Typer) -> None:
                 prompt=prompt,
                 trigger=trigger,
                 name=name,
-                session=session_value,
                 harness=harness_value,
                 model=model_value,
                 reasoning=reasoning_value,
@@ -673,7 +661,6 @@ def add(app: typer.Typer) -> None:
         tz: Annotated[
             str | None, typer.Option("--tz", help="IANA time zone of --at or --cron.")
         ] = None,
-        session: Annotated[str | None, typer.Option("--session", help="new or reuse.")] = None,
         harness: Annotated[str | None, typer.Option("--harness", help="New harness.")] = None,
         clear_harness: Annotated[
             bool, typer.Option("--clear-harness", help="Use the bot's harness.")
@@ -708,7 +695,6 @@ def add(app: typer.Typer) -> None:
             check_misfire,
             check_model,
             check_reasoning,
-            check_session,
         )
         from vector_trading.services.bots.triggers import TriggerInput, build_trigger, parse_minutes
 
@@ -727,7 +713,6 @@ def add(app: typer.Typer) -> None:
                 "--reasoning and --clear-reasoning cannot be combined", reason="options"
             )
         prompt = _prompt(env, root, bot_id, marker, prompt_file, required=False)
-        session_value = None if session is None else check_session(session)
         harness_value = check_harness(harness)
         model_value = check_model(model)
         reasoning_value = check_reasoning(reasoning)
@@ -764,7 +749,6 @@ def add(app: typer.Typer) -> None:
                     prompt_file=prompt_file,
                     on_stdin=marker == "-",
                     name=name,
-                    session=session_value,
                     harness=harness_value,
                     model=model_value,
                     reasoning=reasoning_value,
@@ -790,7 +774,6 @@ def add(app: typer.Typer) -> None:
                 prompt=prompt,
                 name=name,
                 trigger=trigger if trigger_given else None,
-                session=session_value,
                 harness=harness_arg,
                 model=model_arg,
                 reasoning=reasoning_arg,

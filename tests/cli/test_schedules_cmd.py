@@ -16,6 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.cli.conftest import Out
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.paths import (
@@ -37,7 +39,6 @@ INFO_FIELDS = {
     "trigger_text",
     "enabled",
     "status",
-    "session",
     "harness",
     "model",
     "reasoning",
@@ -47,7 +48,6 @@ INFO_FIELDS = {
     "fires_per_day",
     "next_run_at",
     "last_run",
-    "session_id",
     "created_at",
     "updated_at",
     "created_by",
@@ -193,13 +193,12 @@ def test_schedules_list_json_has_the_info_fields(pbt: Callable[..., Out]) -> Non
     assert item["trigger"]["minutes"] == 120
     assert item["trigger_text"] == "every 2h"
     assert item["enabled"] is True and item["status"] == "active"
-    assert item["session"] == "new"
     assert item["harness"] is None and item["model"] is None and item["reasoning"] is None
     assert item["misfire"] == "run-once"
     assert item["catchup_minutes"] == 360 and item["timeout_minutes"] == 30
     assert item["fires_per_day"] == 12
     assert re.match(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z", item["next_run_at"])
-    assert item["last_run"] is None and item["session_id"] is None
+    assert item["last_run"] is None
     assert item["created_by"] == "user"
     assert data["scheduler"] == {"enabled": True, "running": False}
 
@@ -331,7 +330,6 @@ def test_schedules_show_json_and_text(pbt: Callable[..., Out]) -> None:
         "name",
         "trigger",
         "status",
-        "session",
         "harness",
         "model",
         "misfire",
@@ -342,6 +340,7 @@ def test_schedules_show_json_and_text(pbt: Callable[..., Out]) -> None:
         "created by",
     ):
         assert any(line.startswith(label) for line in lines), label
+    assert not any(line.startswith("session") for line in lines)
     assert "Next runs:" in lines
     assert lines.count("Next runs:") == 1
     assert "Asia/Ho_Chi_Minh" in text.stdout
@@ -385,8 +384,6 @@ def test_schedules_add_json_and_text(pbt: Callable[..., Out]) -> None:
         "prompts/brief.md",
         "--every",
         "2h",
-        "--session",
-        "reuse",
         "--misfire",
         "skip",
         "--catchup",
@@ -404,7 +401,6 @@ def test_schedules_add_json_and_text(pbt: Callable[..., Out]) -> None:
     assert set(detail) == DETAIL_FIELDS | {"saved"}
     assert detail["saved"] is True
     assert detail["prompt"] == "# Brief\nDo it."
-    assert detail["session"] == "reuse"
     assert detail["harness"] == "claude" and detail["model"] == "sonnet"
     assert detail["misfire"] == "skip"
     assert detail["catchup_minutes"] == 720 and detail["timeout_minutes"] == 10
@@ -678,27 +674,46 @@ def test_schedules_edit_errors(pbt: Callable[..., Out]) -> None:
     assert missing["code"] == "SCHEDULE_NOT_FOUND"
 
 
-def test_schedules_edit_clears_the_rolling_session(pbt: Callable[..., Out], home: Path) -> None:
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["add", "analyst", "second", "--every", "2h", "--session", "reuse", "-"],
+        ["add", "analyst", "second", "--every", "2h", "--session", "new", "-"],
+        ["edit", "analyst", "daily", "--session", "new"],
+    ],
+)
+def test_schedules_session_option_is_a_usage_error(
+    pbt: Callable[..., Out], home: Path, argv: list[str]
+) -> None:
     make_bot(pbt, "analyst")
-    ok(add_schedule(pbt, "analyst", "daily", "--every", "2h", "--session", "reuse"))
+    ok(add_schedule(pbt, "analyst", "daily", "--every", "2h"))
+    before = _schedules_file(home, "analyst").read_bytes()
+
+    out = pbt("bots", "schedules", *argv, "--json", input="Another prompt.")
+
+    assert out.code == 2, out.stderr + out.stdout
+    assert "--session" in out.stderr + out.stdout
+    assert _schedules_file(home, "analyst").read_bytes() == before
+
+
+def test_schedules_old_file_is_shown_and_written_back_without_session(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    make_bot(pbt, "analyst")
+    ok(add_schedule(pbt, "analyst", "daily", "--every", "2h"))
     payload = _load_schedules(home, "analyst")
+    payload["schedules"][0]["session"] = "reuse"
     payload["schedules"][0]["state"]["session_id"] = "s_1234abcd"
     _save_schedules(home, "analyst", payload)
 
-    edited = ok(
-        pbt(
-            "bots",
-            "schedules",
-            "edit",
-            "analyst",
-            "daily",
-            "--model",
-            "sonnet",
-            "--json",
-        )
-    )
+    shown = ok(pbt("bots", "schedules", "show", "analyst", "daily", "--json"))
+    assert set(shown) == DETAIL_FIELDS
+    edited = ok(pbt("bots", "schedules", "edit", "analyst", "daily", "--model", "sonnet", "--json"))
+    assert set(edited) == DETAIL_FIELDS | {"saved"}
 
-    assert edited["session_id"] is None
+    [stored] = _load_schedules(home, "analyst")["schedules"]
+    assert "session" not in stored
+    assert "session_id" not in stored["state"]
 
 
 # -- pause and resume -----------------------------------------------------------------------------

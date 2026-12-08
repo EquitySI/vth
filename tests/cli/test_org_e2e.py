@@ -4,8 +4,8 @@ Every step is a real ``pbt`` subprocess on a temporary home with a fake ``claude
 harness acts on the prompt it receives: as the head ``lead`` it creates a member bot, writes its
 prompt file and adds a schedule, and one command outside its department is refused; as the worker
 ``helper`` in a scheduled turn it appends a memory note and its attempt to run the schedule again
-is refused. The test then pauses the schedule, checks that a pass fires nothing, demotes the head
-and checks that its next turn loses the department skill and its authority.
+is refused. The test then runs the schedule now, which opens a second chat session, pauses it,
+checks that a pass fires nothing, demotes the head and checks that its next turn loses the department skill and its authority.
 """
 
 from __future__ import annotations
@@ -279,6 +279,7 @@ def test_org_e2e_head_creates_schedule_run_pause_and_demotion(tmp_path: Path) ->
     assert schedule["trigger_text"] == "every 1h"
     assert schedule["prompt"] == "Write the daily note."
     assert schedule["created_by"] == "bot:lead"
+    assert "session" not in schedule and "session_id" not in schedule
     next_run_at = schedule["next_run_at"]
     assert isinstance(next_run_at, str)
 
@@ -341,6 +342,20 @@ def test_org_e2e_head_creates_schedule_run_pause_and_demotion(tmp_path: Path) ->
     assert run_lines, "the scheduler wrote no run audit line"
     assert run_lines[-1]["target"] == "helper"
     assert run_lines[-1]["ok"] is True
+
+    # Run now opens a chat session of its own, and each run links to its own session (D-129).
+    manual = _ok(_pbt(home, "bots", "schedules", "run", "helper", "daily", "--json"))
+    assert manual["status"] == "ok", manual
+    assert manual["trigger"] == "manual"
+    assert manual["session_id"] not in (None, run["session_id"])
+    sessions = _ok(_pbt(home, "chat", "sessions", "list", "--bot", "helper", "--json"))
+    assert {item["id"] for item in sessions["items"]} == {run["session_id"], manual["session_id"]}
+    assert {item["schedule_id"] for item in sessions["items"]} == {"daily"}
+    runs = _ok(_pbt(home, "bots", "schedules", "runs", "helper", "daily", "--json"))
+    assert {item["session_id"] for item in runs["items"]} == {
+        run["session_id"],
+        manual["session_id"],
+    }
 
     # 4. A paused schedule fires nothing and its run history does not grow.
     runs_file = home / "bots" / ".schedules" / "runs" / "helper.jsonl"

@@ -61,7 +61,6 @@ MAX_RUN_LINES: Final = 1_000
 KEEP_RUN_LINES: Final = 500
 
 #: Valid values of the schedule fields.
-SESSIONS: Final = ("new", "reuse")
 MISFIRES: Final = ("run-once", "skip")
 STATUSES: Final = ("all", "active", "paused", "done", "bot-disabled", "scheduler-paused")
 RUN_STATUSES: Final = ("running", "ok", "failed", "timeout", "skipped")
@@ -75,7 +74,6 @@ SCHEDULE_FIELDS: Final = (
     "prompt",
     "trigger",
     "enabled",
-    "session",
     "harness",
     "model",
     "reasoning",
@@ -90,7 +88,6 @@ SCHEDULE_FIELDS: Final = (
 STATE_FIELDS: Final = (
     "next_run_at",
     "done",
-    "session_id",
     "last_run_id",
     "last_status",
     "last_started_at",
@@ -272,13 +269,6 @@ def check_prompt(value: Any, *, reason: str = "prompt") -> str:
     return prompt
 
 
-def check_session(value: Any, *, reason: str = "session") -> str:
-    """Validate ``session``: ``new`` or ``reuse``."""
-    if isinstance(value, str) and value in SESSIONS:
-        return value
-    raise ScheduleInvalid("the session must be 'new' or 'reuse'", reason=reason)
-
-
 def check_misfire(value: Any, *, reason: str = "misfire") -> str:
     """Validate ``misfire``: ``run-once`` or ``skip``."""
     if isinstance(value, str) and value in MISFIRES:
@@ -382,9 +372,15 @@ def check_trigger_file(value: Any) -> dict[str, Any]:
     raise _file_field_error("trigger", f"unknown trigger kind {kind!r}")
 
 
+def _without(value: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """The object without a key of a file written before D-129 (section 7.2)."""
+    return {name: item for name, item in value.items() if name != key}
+
+
 def _check_state_file(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise _file_field_error("state", "must be an object")
+    value = _without(value, "session_id")
     _check_keys(value, STATE_FIELDS, "state")
     if _check_optional_timestamp(value["next_run_at"], "state.next_run_at") is None:
         next_run_at = None
@@ -393,7 +389,6 @@ def _check_state_file(value: Any) -> dict[str, Any]:
     done = value["done"]
     if not isinstance(done, bool):
         raise _file_field_error("state.done", "must be true or false")
-    session_id = _check_optional_text(value["session_id"], "state.session_id")
     last_run_id = _check_optional_text(value["last_run_id"], "state.last_run_id")
     last_status = value["last_status"]
     if last_status is not None and not (
@@ -407,7 +402,6 @@ def _check_state_file(value: Any) -> dict[str, Any]:
     return {
         "next_run_at": next_run_at,
         "done": done,
-        "session_id": session_id,
         "last_run_id": last_run_id,
         "last_status": last_status,
         "last_started_at": last_started_at,
@@ -427,6 +421,7 @@ def validate_schedule(value: Any) -> dict[str, Any]:
     """Validate one schedule object of a stored file (closed schema, section 7.2)."""
     if not isinstance(value, dict):
         raise _file_error("a schedule must be an object")
+    value = _without(value, "session")
     _check_keys(value, SCHEDULE_FIELDS, "schedule")
     schedule_id = _checked("id", check_schedule_id, value["id"])
     name = _checked("name", check_name, value["name"])
@@ -435,7 +430,6 @@ def validate_schedule(value: Any) -> dict[str, Any]:
     enabled = value["enabled"]
     if not isinstance(enabled, bool):
         raise _file_field_error("enabled", "must be true or false")
-    session = _checked("session", check_session, value["session"])
     harness = _checked("harness", check_harness, value["harness"])
     model = _checked("model", check_model, value["model"])
     reasoning = _checked("reasoning", check_reasoning, value["reasoning"])
@@ -454,7 +448,6 @@ def validate_schedule(value: Any) -> dict[str, Any]:
         "prompt": prompt,
         "trigger": trigger,
         "enabled": enabled,
-        "session": session,
         "harness": harness,
         "model": model,
         "reasoning": reasoning,
@@ -519,7 +512,6 @@ def _canonical_schedule(value: Mapping[str, Any]) -> dict[str, Any]:
         "prompt": value["prompt"],
         "trigger": _canonical_trigger(value["trigger"]),
         "enabled": value["enabled"],
-        "session": value["session"],
         "harness": value["harness"],
         "model": value["model"],
         "reasoning": value["reasoning"],
@@ -615,7 +607,6 @@ def empty_state() -> dict[str, Any]:
     return {
         "next_run_at": None,
         "done": False,
-        "session_id": None,
         "last_run_id": None,
         "last_status": None,
         "last_started_at": None,
@@ -662,7 +653,6 @@ def schedule_info(bot_id: str, schedule: Mapping[str, Any], *, status: str) -> d
         "trigger_text": trigger_text(trigger),
         "enabled": schedule["enabled"],
         "status": status,
-        "session": schedule["session"],
         "harness": schedule["harness"],
         "model": schedule["model"],
         "reasoning": schedule["reasoning"],
@@ -672,7 +662,6 @@ def schedule_info(bot_id: str, schedule: Mapping[str, Any], *, status: str) -> d
         "fires_per_day": fires_per_day(trigger),
         "next_run_at": state["next_run_at"],
         "last_run": last_run_of(schedule),
-        "session_id": state["session_id"],
         "created_at": schedule["created_at"],
         "updated_at": schedule["updated_at"],
         "created_by": schedule["created_by"],
@@ -708,7 +697,7 @@ def validate_state_update(fields: Mapping[str, Any]) -> dict[str, Any]:
             checked[key] = value
         elif key in ("next_run_at", "last_started_at", "last_finished_at"):
             checked[key] = _check_optional_timestamp(value, key)
-        elif key in ("session_id", "last_run_id"):
+        elif key == "last_run_id":
             checked[key] = _check_optional_text(value, key)
         else:  # last_status
             if value is not None and not (isinstance(value, str) and value in RUN_STATUSES):
@@ -855,7 +844,6 @@ __all__ = [
     "RUN_STATUSES",
     "SCHEDULE_FIELDS",
     "SCHEMA",
-    "SESSIONS",
     "SETTINGS_SCHEMA",
     "STATE_FIELDS",
     "STATUSES",
@@ -871,7 +859,6 @@ __all__ = [
     "check_name",
     "check_prompt",
     "check_reasoning",
-    "check_session",
     "check_timeout_minutes",
     "check_timezone",
     "default_name",

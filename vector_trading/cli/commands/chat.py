@@ -747,7 +747,7 @@ def add(app: typer.Typer) -> None:
 
         from vector_trading.errors import CancelledError
         from vector_trading.services.bots.authority import origin_of
-        from vector_trading.services.bots.errors import BotForbidden, ScheduleInvalid
+        from vector_trading.services.bots.errors import ScheduleInvalid
         from vector_trading.services.bots.schedule_store import ScheduleStore
         from vector_trading.services.bots.triggers import local_text
         from vector_trading.services.chat import (
@@ -788,28 +788,17 @@ def add(app: typer.Typer) -> None:
         schedule_obj: dict[str, Any] | None = None
         schedule_zone = "UTC"
         if schedule is not None:
-            if is_new or session_id is None:
-                if bot is None:
-                    raise ScheduleInvalid(
-                        "a new scheduled session needs a bot; add --bot <id>", reason="options"
-                    )
-                schedule_bot = bot
-            else:
-                if existing is None or existing.bot_id is None:
-                    raise ScheduleInvalid("a scheduled session needs a bot", reason="options")
-                schedule_bot = existing.bot_id
+            # A scheduled turn always opens a new session (Spec 32 section 9.2, D-129).
+            if not is_new or bot is None:
+                raise ScheduleInvalid("--schedule needs --new and --bot", reason="options")
             schedule_store = ScheduleStore(home, lambda: datetime.now(UTC))
-            schedule_obj = schedule_store.get(schedule_bot, schedule)
+            schedule_obj = schedule_store.get(bot, schedule)
             trigger = schedule_obj["trigger"]
             schedule_zone = (
                 str(trigger["timezone"])
                 if trigger["kind"] in ("once", "cron")
                 else str(schedule_store.settings()["default_timezone"])
             )
-            if existing is not None and existing.schedule_id != schedule:
-                raise BotForbidden(
-                    f"session '{existing.id}' belongs to another schedule", reason="session"
-                )
 
         if is_new or session_id is None:
             bot_obj = _load_bot_for_new(home, bot) if bot is not None else None
