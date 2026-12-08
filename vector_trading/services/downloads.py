@@ -409,6 +409,25 @@ def _request(source: Source, body: dict[str, Any], now: datetime) -> DownloadReq
     )
 
 
+def _present(
+    settings: Settings,
+    dataset_id: str,
+    mode: str,
+    claimed: dict[str, _Feed],
+    interval: str,
+) -> tuple[dict[str, Any] | None, list[_Feed], pl.DataFrame | None, list[dict[str, Any]]]:
+    """What the dataset holds now, checked against the feeds a download claims: its sidecar's
+    recipe, and for a merge into an existing file its feeds, rows and instruments."""
+    target = settings.data_dir / f"{dataset_id}.parquet"
+    previous = read_meta(settings, dataset_id)
+    kept = _meta_feeds(previous) if mode == "merge" and target.is_file() else []
+    _check_one_interval(previous, _combine(kept, claimed.values()), kept, interval)
+    if mode != "merge" or not target.is_file():
+        return previous, kept, None, []
+    old = _utc(data_service._read(target))
+    return previous, kept, old, _held(target, old, claimed)
+
+
 def run_download(
     settings: Settings,
     body: dict[str, Any],
@@ -465,15 +484,9 @@ def run_download(
     if len(claimed) > MAX_SYMBOLS:
         raise ConfigError(f"at most {MAX_SYMBOLS} symbols per download, got {len(claimed)}.")
     target = settings.data_dir / f"{dataset_id}.parquet"
-    previous = read_meta(settings, dataset_id)
+    data_migrate.ensure(settings)  # before any dataset lock: the migration takes them too
     # what the file already holds; checked before any request so a collision costs nothing
-    kept = _meta_feeds(previous) if mode == "merge" and target.is_file() else []
-    _check_one_interval(previous, _combine(kept, claimed.values()), kept, interval)
-    old: pl.DataFrame | None = None
-    held: list[dict[str, Any]] = []
-    if mode == "merge" and target.is_file():
-        old = _utc(data_service._read(target))
-        held = _held(target, old, claimed)
+    _present(settings, dataset_id, mode, claimed, interval)
     tasks = []
     for number, (source, request, _) in enumerate(legs):
         tasks += [(number, chunk) for chunk in source.plan(request)]
@@ -537,45 +550,51 @@ def run_download(
         subset=["symbol", "datetime"], keep="last", maintain_order=True
     )
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    if old is not None:
-        old = old.select(frame.columns).cast(frame.schema).sort(["symbol", "datetime"])
-        frame = pl.concat([old, frame]).unique(
-            subset=["symbol", "datetime"], keep="last", maintain_order=True
+    # read again, merge and write while no other process writes this dataset
+    with data_service.locked(target):
+        previous, kept, old, held = _present(settings, dataset_id, mode, claimed, interval)
+        if old is not None:
+            old = old.select(frame.columns).cast(frame.schema).sort(["symbol", "datetime"])
+            frame = pl.concat([old, frame]).unique(
+                subset=["symbol", "datetime"], keep="last", maintain_order=True
+            )
+        frame = frame.sort(["symbol", "datetime"])
+        changed = old is None or not frame.equals(old)
+        feeds = _combine(kept, [feed for name, feed in claimed.items() if name in seen])
+        records = [_leg_record(group, interval, seen) for group in _group(feeds)]
+        written = dataset_meta.stamp(datetime.now(UTC))
+        live = bool(body.get("live", (previous or {}).get("live", False)))
+        # one leg: ``symbols`` of the request are the vendor's; several: the names in the file
+        requested = [f.symbol for f in claimed.values()] if len(records) == 1 else list(claimed)
+        described = dataset_meta.download(
+            records,
+            interval=interval,
+            request={
+                "start": dataset_meta.stamp(start),
+                "end": dataset_meta.stamp(stop) if body.get("end") else None,
+                "symbols": requested,
+            },
+            skipped=skipped,
+            live=live,
+            starts=starts,
         )
-    frame = frame.sort(["symbol", "datetime"])
-    changed = old is None or not frame.equals(old)
-    feeds = _combine(kept, [feed for name, feed in claimed.items() if name in seen])
-    records = [_leg_record(group, interval, seen) for group in _group(feeds)]
-    written = dataset_meta.stamp(datetime.now(UTC))
-    live = bool(body.get("live", (previous or {}).get("live", False)))
-    # one leg: ``symbols`` of the request are the vendor's; several: the names in the file
-    requested = [f.symbol for f in claimed.values()] if len(records) == 1 else list(claimed)
-    described = dataset_meta.download(
-        records,
-        interval=interval,
-        request={
-            "start": dataset_meta.stamp(start),
-            "end": dataset_meta.stamp(stop) if body.get("end") else None,
-            "symbols": requested,
-        },
-        skipped=skipped,
-        live=live,
-        starts=starts,
-    )
-    present = set(frame["symbol"].to_list())
-    others = [i for i in held if i["name"] in present and i["name"] not in {f.name for f in feeds}]
-    if others:  # bars the file held before that no leg of this download covers
-        described["instruments"] += others
-        described.update(kind="panel", source=None, market=None)
-    created = (previous or {}).get("created") if mode == "merge" else None
+        present = set(frame["symbol"].to_list())
+        others = [
+            i for i in held if i["name"] in present and i["name"] not in {f.name for f in feeds}
+        ]
+        if others:  # bars the file held before that no leg of this download covers
+            described["instruments"] += others
+            described.update(kind="panel", source=None, market=None)
+        created = (previous or {}).get("created") if mode == "merge" else None
+        if changed:
+            # the Rust panel validator is the authority: refuse to store a file it would reject
+            data_service.to_panel(frame)
+            dataset_meta.save(target, frame, described, created=created or written)
+            data_service._PANELS.clear()
+        elif previous is None:
+            dataset_meta.write(target, frame, described, created=created or written)
     if changed:
-        # the Rust panel validator is the authority: refuse to store a file it would reject
-        data_service.to_panel(frame)
-        dataset_meta.save(target, frame, described, created=created or written)
-        data_service._PANELS.clear()
         _store(settings, frame, records, interval, http)
-    elif previous is None:
-        dataset_meta.write(target, frame, described, created=created or written)
     info = data_service.dataset_info(settings, dataset_id)
     report(100.0, "done", {"chunks_done": total, "chunks_total": total, "rows": frame.height})
     return {
@@ -677,18 +696,20 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
     """Merge bars (``datetime, symbol, open..volume``) into the file of a downloaded dataset
     (last write wins) and return the number of rows that were new or changed."""
     target = settings.data_dir / f"{dataset_id}.parquet"
-    old = _utc(data_service._read(target)).select(frame.columns).cast(frame.schema)
-    old = old.sort(["symbol", "datetime"])
-    merged = (
-        pl.concat([old, frame])
-        .unique(subset=["symbol", "datetime"], keep="last", maintain_order=True)
-        .sort(["symbol", "datetime"])
-    )
-    if merged.equals(old):
-        return 0
-    data_service.to_panel(merged)  # the Rust panel validator is the authority
-    meta = dataset_meta.identity(target)
-    dataset_meta.save(target, merged, meta, created=meta.get("created"))
+    data_migrate.ensure(settings)  # before the lock: the migration takes dataset locks too
+    with data_service.locked(target):
+        old = _utc(data_service._read(target)).select(frame.columns).cast(frame.schema)
+        old = old.sort(["symbol", "datetime"])
+        merged = (
+            pl.concat([old, frame])
+            .unique(subset=["symbol", "datetime"], keep="last", maintain_order=True)
+            .sort(["symbol", "datetime"])
+        )
+        if merged.equals(old):
+            return 0
+        data_service.to_panel(merged)  # the Rust panel validator is the authority
+        meta = dataset_meta.identity(target)
+        dataset_meta.save(target, merged, meta, created=meta.get("created"))
     data_service._PANELS.clear()
     return merged.height - old.height or 1
 

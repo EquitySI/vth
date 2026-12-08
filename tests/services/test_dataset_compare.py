@@ -200,6 +200,7 @@ def test_the_dataset_files_are_byte_identical_after_a_call(settings: Settings, v
         return {
             p.name: hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(settings.data_dir.iterdir())
+            if p.name != ".lock"  # the folder of the writer locks
         }
 
     data_migrate.ensure(settings)  # the first use of a home writes its sidecars

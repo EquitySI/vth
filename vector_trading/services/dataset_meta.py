@@ -3,7 +3,7 @@
 ``{id}.meta.json`` lies next to ``{id}.parquet`` (or ``{id}.csv``) and says what kind of dataset
 it is, which venue each instrument comes from and how the file was made. :func:`save` writes the
 Parquet file and then its sidecar; :func:`write` writes the sidecar of a file that is already
-there. Both replace a file atomically.
+there. Both replace a file atomically and hold the dataset's writer lock (section 11.5).
 
 A sidecar without ``schema`` is one of the older shapes (a download, a merge, a saved selection of
 the OHLCV store); the reader maps it, and the next write replaces it. A data file without a
@@ -32,6 +32,8 @@ SCHEMA = "vt.dataset.v2"
 KINDS = ("venue", "panel", "import", "sample")
 #: A source or market id as ``data import`` takes it (it need not be one vth downloads from).
 VENUE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+_FINGERPRINT = re.compile(r"vt1:[0-9a-f]{64}")
 #: ``(source, market, instrument)`` of the OHLCV store to its ``(vendor symbol, scale)``.
 Series = Mapping[tuple[str, str, str], tuple[str, float | None]]
 
@@ -331,7 +333,34 @@ def venues(meta: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def provenance(path: Path, frame: pl.DataFrame, described: dict[str, Any] | None) -> dict[str, Any]:
+def current(data_file: Path, status: os.stat_result) -> dict[str, Any] | None:
+    """The sidecar of ``data_file`` when it was written for the file ``status`` describes and its
+    facts are whole, else ``None``. A reader never rewrites it (Spec 27 section 11.6)."""
+    sidecar = sidecar_path(data_file)
+    try:
+        raw = load_raw(sidecar)
+        meta = _checked(raw, sidecar.name) if raw and "schema" in raw else None
+    except DataError:
+        return None
+    if meta is None or meta.get("file_size") != status.st_size:
+        return None
+    columns = meta.get("columns")
+    whole = (
+        meta.get("file_mtime_ns") == str(status.st_mtime_ns)
+        and type(meta.get("rows")) is int
+        and all(_TIME.fullmatch(str(meta.get(key))) for key in ("first", "last"))
+        and _FINGERPRINT.fullmatch(str(meta.get("fingerprint")))
+        and isinstance(meta.get("interval"), str | None)
+        and all(isinstance(i["name"], str) for i in meta["instruments"])
+        and isinstance(columns, list)
+        and all(isinstance(c, dict) and "name" in c for c in columns)
+    )
+    return meta if whole else None
+
+
+def provenance(
+    path: Path, frame: pl.DataFrame | None, described: dict[str, Any] | None
+) -> dict[str, Any]:
     """Source facts of a dataset from its sidecar. ``problem`` is set
     when the sidecar cannot be read: the dataset is then listed without them."""
     out: dict[str, Any] = {
@@ -474,6 +503,9 @@ def build(
     )
     units = {i["unit"] for i in described["instruments"]}
     status = content.stat()
+    # file_size and file_mtime_ns let a reader take these facts instead of reading the file, so a
+    # sidecar whose instruments are not exactly the symbols of the file records neither
+    exact = {i["name"] for i in described["instruments"]} == set(symbols_of(frame))
     return {
         "schema": SCHEMA,
         "id": dataset_id,
@@ -492,8 +524,8 @@ def build(
         "first": first,
         "last": last,
         "fingerprint": data_service.fingerprint_file(content),
-        "file_size": status.st_size,
-        "file_mtime_ns": str(status.st_mtime_ns),
+        "file_size": status.st_size if exact else None,
+        "file_mtime_ns": str(status.st_mtime_ns) if exact else None,
         "origin": described["origin"],
         "created": created or now,
         "updated": updated or now,
@@ -521,24 +553,25 @@ def save(
 
     Both are written as temporaries first, so a write that fails leaves the old file and the old
     sidecar as they were; then each is renamed into place, the Parquet file first."""
-    sidecar = sidecar_path(target)
-    data_temp, meta_temp = temporary(target), temporary(sidecar)
-    try:
-        frame.write_parquet(data_temp)
-        meta = build(
-            target.stem,
-            data_temp,  # a rename keeps its size and its modification time
-            frame,
-            described,
-            created=created,
-            column_from=column_from,
-        )
-        meta_temp.write_text(encode(meta), encoding="utf-8")
-        os.replace(data_temp, target)
-        os.replace(meta_temp, sidecar)
-    finally:
-        data_temp.unlink(missing_ok=True)
-        meta_temp.unlink(missing_ok=True)
+    with data_service.locked(target):
+        sidecar = sidecar_path(target)
+        data_temp, meta_temp = temporary(target), temporary(sidecar)
+        try:
+            frame.write_parquet(data_temp)
+            meta = build(
+                target.stem,
+                data_temp,  # a rename keeps its size and its modification time
+                frame,
+                described,
+                created=created,
+                column_from=column_from,
+            )
+            meta_temp.write_text(encode(meta), encoding="utf-8")
+            os.replace(data_temp, target)
+            os.replace(meta_temp, sidecar)
+        finally:
+            data_temp.unlink(missing_ok=True)
+            meta_temp.unlink(missing_ok=True)
     return meta
 
 
@@ -552,14 +585,15 @@ def write(
     column_from: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write the sidecar of a data file that is already in place."""
-    meta = build(
-        data_file.stem,
-        data_file,
-        frame,
-        described,
-        created=created,
-        updated=updated,
-        column_from=column_from,
-    )
-    data_service.write_text_atomic(sidecar_path(data_file), encode(meta))
+    with data_service.locked(data_file):
+        meta = build(
+            data_file.stem,
+            data_file,
+            frame,
+            described,
+            created=created,
+            updated=updated,
+            column_from=column_from,
+        )
+        data_service.write_text_atomic(sidecar_path(data_file), encode(meta))
     return meta
