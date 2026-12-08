@@ -548,6 +548,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "bots schedules config": ((), None),
     "bots schedules run": (("analyst", "nope"), None),
     "bots schedules runs": (("analyst",), None),
+    "bots schedules board": ((), None),
     "bots schedules run-due": (("--now", "2026-01-05T09:00:00Z"), None),
     "bots schedules daemon": ((), None),
     "departments list": ((), None),
