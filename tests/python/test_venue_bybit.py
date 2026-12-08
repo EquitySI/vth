@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.errors import (
@@ -42,6 +44,7 @@ from vector_trading.connectors.models import (
     Side,
     TimeInForce,
 )
+from vector_trading.connectors.venues import split
 from vector_trading.connectors.venues.bybit import wire
 from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
 from vector_trading.connectors.venues.bybit.testing import (
@@ -83,13 +86,16 @@ def _config(**changes: Any) -> ConnectorConfig:
 class Venue:
     """One connector over one mock, run on one event loop."""
 
-    def __init__(self, mock: BybitMock | None = None, **changes: Any) -> None:
+    def __init__(
+        self,
+        mock: BybitMock | None = None,
+        cls: type[BybitSandbox] = BybitSandbox,
+        **changes: Any,
+    ) -> None:
         self.mock = mock or BybitMock()
         self.loop = asyncio.new_event_loop()
         self.http = httpx.AsyncClient(transport=httpx.MockTransport(self.mock.handler))
-        self.connector = BybitSandbox(
-            _config(**changes), http=self.http, clock=self.mock.client_clock
-        )
+        self.connector = cls(_config(**changes), http=self.http, clock=self.mock.client_clock)
 
     def run(self, awaitable: Any) -> Any:
         return self.loop.run_until_complete(awaitable)
@@ -391,7 +397,8 @@ def test_the_client_order_id_goes_unchanged_in_order_link_id_once(venue: Venue) 
 
 
 @pytest.mark.parametrize(
-    "client_order_id", ["a" * 37, "has space", "dot.id", "slash/id", "ünïcode", "colon:id"]
+    "client_order_id",
+    ["a" * 37, "has space", "dot.id", "slash/id", "ünïcode", "colon:id", "_" + "a" * 29],
 )
 def test_an_id_bybit_cannot_take_is_refused_before_any_request(
     venue: Venue, client_order_id: str
@@ -399,7 +406,114 @@ def test_an_id_bybit_cannot_take_is_refused_before_any_request(
     sent = len(venue.mock.requests)
     error = venue.run(_raises(venue.connector.submit(_order(client_order_id)), ConstraintViolation))
     assert error.code == "ORDER_CONSTRAINT"
+    assert "36" in str(error)
+    assert "<connector>-<account>-<bar_epoch>-<symbol>-<n>" in str(error)
     assert len(venue.mock.requests) == sent
+
+
+# ---------------------------------------------------------------------- ids sent shortened
+
+#: ``vth live run``'s id on a new sandbox account: 39 characters, over Bybit's 36.
+LONG_ID = "bybit-sandbox-main-1796774400-BTCUSDT-1"
+LONG_LINK = "_main-1796774400-BTCUSDT-1"
+SECOND_ID = "bybit-sandbox-main-1796774400-BTCUSDT-2"
+SECOND_LINK = "_main-1796774400-BTCUSDT-2"
+
+_ID_TEXT = st.text(
+    alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-",
+    max_size=60,
+)
+_CORE_IDS = st.one_of(
+    _ID_TEXT,
+    st.builds(
+        lambda prefix, rest: (prefix + rest)[:60],
+        st.sampled_from(["bybit-sandbox-", "bybit-", "_"]),
+        _ID_TEXT,
+    ),
+)
+
+
+@given(
+    connector_id=st.sampled_from(["bybit-sandbox", "bybit"]),
+    first=_CORE_IDS,
+    second=_CORE_IDS,
+)
+def test_a_link_id_reads_back_to_its_one_core_id(
+    connector_id: str, first: str, second: str
+) -> None:
+    links = [wire.order_link_id(connector_id, core_id) for core_id in (first, second)]
+    for core_id, link in zip((first, second), links, strict=True):
+        if link is None:
+            continue
+        assert wire.ORDER_LINK_ID_RE.fullmatch(link)
+        assert wire.client_order_id_of(connector_id, link) == core_id
+        # The one other id that could take this link is the link itself.
+        if link != core_id:
+            assert wire.order_link_id(connector_id, link) != link
+    if first != second and links[0] is not None:
+        assert links[0] != links[1]
+
+
+def test_a_long_live_run_id_is_sent_once_under_a_short_link_id(venue: Venue) -> None:
+    order = _order(LONG_ID)
+    first = venue.run(venue.connector.submit(order))
+    second = venue.run(venue.connector.submit(order))
+    (create,) = venue.creates()
+    assert create.payload["orderLinkId"] == LONG_LINK
+    assert first.duplicate is False and second.duplicate is True
+    assert first.client_order_id == second.client_order_id == LONG_ID
+    venue.run(venue.connector.cancel(LONG_ID))
+    (cancel,) = [item for item in venue.mock.requests if item.path == "/v5/order/cancel"]
+    assert cancel.payload["orderLinkId"] == LONG_LINK
+
+
+def test_an_account_made_before_the_split_keeps_its_link_id() -> None:
+    legacy = split.legacy_class(BybitSandbox, "bybit")
+    venue = Venue(cls=legacy, connector_id="bybit")
+    try:
+        venue.login()
+        venue.run(venue.connector.submit(_order("bybit-main-1767225600-BTCUSDT-0")))
+        (create,) = venue.creates()
+        assert create.payload["orderLinkId"] == "bybit-main-1767225600-BTCUSDT-0"
+    finally:
+        venue.close()
+
+
+def test_a_new_process_names_a_shortened_order_by_its_core_id() -> None:
+    mock = BybitMock()
+    first = Venue(mock)
+    first.login()
+    first.run(first.connector.submit(_order(LONG_ID)))
+    first.run(first.connector.submit(_order(SECOND_ID)))
+    first.close()
+    venue = Venue(mock)
+    try:
+        venue.login()
+        again = venue.run(venue.connector.submit(_order(LONG_ID)))
+        assert again.duplicate is True and again.client_order_id == LONG_ID
+        assert len(venue.creates()) == 2  # both from the first process
+        names = [state.client_order_id for state in venue.run(venue.connector.open_orders())]
+        assert names == [LONG_ID, SECOND_ID]
+        mock.fill_one([LONG_LINK])
+        page = venue.run(venue.connector.fills_since(None))
+        assert [fill.client_order_id for fill in page.fills] == [LONG_ID]
+        # This process never submitted the second id: the cancel finds it in the open orders.
+        venue.run(venue.connector.cancel(SECOND_ID))
+        (cancel,) = [item for item in mock.requests if item.path == "/v5/order/cancel"]
+        assert cancel.payload["orderLinkId"] == SECOND_LINK
+        assert venue.run(venue.connector.open_orders()) == []
+    finally:
+        venue.close()
+
+
+def test_several_orders_under_one_link_id_are_named_by_the_core_id(venue: Venue) -> None:
+    rows = [{"orderLinkId": LONG_LINK}, {"orderLinkId": LONG_LINK}]
+    venue.mock.reply_next(
+        httpx.Response(200, json={"retCode": 0, "result": {"list": rows}, "time": 1})
+    )
+    error = venue.run(_raises(venue.connector.submit(_order(LONG_ID)), UnknownOrderState))
+    assert error.details["client_order_id"] == LONG_ID
+    assert venue.creates() == []
 
 
 def test_a_duplicate_answer_is_reconciled_without_a_second_create() -> None:

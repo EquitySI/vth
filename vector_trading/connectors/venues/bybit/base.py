@@ -9,11 +9,12 @@ is the core ``check_constraints`` helper before a write.
 
 Money-path rules this flow keeps:
 
-- A ``client_order_id`` goes to Bybit unchanged as ``orderLinkId``. One connector instance
-  sends at most one create request per id: the id is held from before the create is awaited
-  until a clear answer, so a concurrent, cancelled or failed call cannot send a second one; only
-  a documented refusal frees it. A timeout, a lost connection, an unreadable answer or an
-  undocumented ``retCode`` on a create or cancel is ``ORDER_UNKNOWN``; nothing here retries a
+- A ``client_order_id`` goes to Bybit as ``orderLinkId``, unchanged or shortened when it does
+  not fit (``wire.order_link_id``), and every read names it by the core id again. One connector
+  instance sends at most one create request per id: the id is held from before the create is
+  awaited until a clear answer, so a concurrent, cancelled or failed call cannot send a second
+  one; only a documented refusal frees it. A timeout, a lost connection, an unreadable answer or
+  an undocumented ``retCode`` on a create or cancel is ``ORDER_UNKNOWN``; nothing here retries a
   write. Across processes, the core send journal (Spec 33 section 5.6) hands an id out once.
 - The signature covers exactly the bytes sent: the query string is built once and sent as built,
   the JSON body is serialized once and sent as those bytes.
@@ -30,6 +31,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
@@ -69,10 +71,12 @@ from .wire import (
     MARKERS,
     ORDER_LINK_ID_RE,
     Context,
+    client_order_id_of,
     dec,
     fill_key,
     fills_cursor,
     ms_to_dt,
+    order_link_id,
     parse_cursor,
     parse_fill,
     parse_order_state,
@@ -136,26 +140,30 @@ class BybitBase(BybitTransport):
     def _core_id_for_fill(self, row: Mapping[str, Any]) -> str:
         link = row.get("orderLinkId")
         if isinstance(link, str) and link and ORDER_LINK_ID_RE.fullmatch(link):
-            return link
+            return client_order_id_of(self.config.connector_id, link)
         symbol = str(row.get("symbol") or "")
         order_id = str(row.get("orderId") or "")
         return self._order_ids.get((symbol, order_id), order_id)
 
-    @staticmethod
-    def _link_id(order: OrderRequest) -> str:
-        """The core id itself; one Bybit cannot take is refused before any request."""
-        if ORDER_LINK_ID_RE.fullmatch(order.client_order_id) is None:
+    def _link_id(self, order: OrderRequest) -> str:
+        """The ``orderLinkId`` of the core id; none is a refusal before any request."""
+        connector_id = self.config.connector_id
+        link = order_link_id(connector_id, order.client_order_id)
+        if link is None:
             raise ConstraintViolation(
-                "Bybit takes an orderLinkId of 1 to 36 letters, digits, '-' or '_'; this "
-                "client_order_id is sent unchanged, so it cannot be used here.",
+                "Bybit takes an orderLinkId of 1 to 36 letters, digits, '-' or '_'. An id "
+                "<connector>-<account>-<bar_epoch>-<symbol>-<n> too long for that goes without "
+                f"'{connector_id}-', as '_' and the rest; this client_order_id fits in neither "
+                "form.",
                 problems=[
                     {
                         "field": "client_order_id",
-                        "message": "use 1 to 36 characters from A-Z, a-z, 0-9, '-' and '_'.",
+                        "message": "use 1 to 36 characters from A-Z, a-z, 0-9, '-' and '_', or "
+                        f"at most 35 after '{connector_id}-'.",
                     }
                 ],
             )
-        return order.client_order_id
+        return link
 
     @staticmethod
     def _same_content(order: OrderRequest, row: Mapping[str, Any]) -> bool:
@@ -226,7 +234,7 @@ class BybitBase(BybitTransport):
             raise UnknownOrderState(
                 "Bybit reports several orders under one orderLinkId. Reconcile with open_orders "
                 "and fills_since.",
-                client_order_id=link,
+                client_order_id=client_order_id_of(self.config.connector_id, link),
             )
         return matches[0] if matches else None
 
@@ -256,7 +264,7 @@ class BybitBase(BybitTransport):
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Send a ``MARKET`` or ``LIMIT`` spot order, idempotent on ``client_order_id`` (D9).
 
-        The id goes to Bybit unchanged as ``orderLinkId``, in at most one ``POST
+        The id goes to Bybit as ``orderLinkId`` (``_link_id``), in at most one ``POST
         /v5/order/create`` from this instance unless a documented refusal freed it. Before it,
         the venue is asked for that id: an order it still shows is returned as a duplicate (same
         content) or refused as ``ORDER_DUPLICATE`` (different content). Any unclear answer, a
@@ -420,12 +428,16 @@ class BybitBase(BybitTransport):
         record = self._records.get(client_order_id)
         if record is not None:
             symbol = record.symbol
+            link = order_link_id(self.config.connector_id, client_order_id)
         else:
             match = next(
                 (
                     row
                     for row in await self._openrows_of()
-                    if row.get("orderLinkId") == client_order_id
+                    if client_order_id_of(
+                        self.config.connector_id, str(row.get("orderLinkId") or "")
+                    )
+                    == client_order_id
                 ),
                 None,
             )
@@ -436,18 +448,19 @@ class BybitBase(BybitTransport):
                     client_order_id=client_order_id,
                 )
             symbol = str(match.get("symbol") or "")
+            link = match.get("orderLinkId")
         try:
             data = await self._send(
                 "POST",
                 "/v5/order/cancel",
-                body={"category": "spot", "symbol": symbol, "orderLinkId": client_order_id},
+                body={"category": "spot", "symbol": symbol, "orderLinkId": link},
                 signed=True,
                 context=Context.CANCEL,
             )
         except UnknownOrderState as exc:
             exc.details.setdefault("client_order_id", client_order_id)
             raise
-        if result_of(data).get("orderLinkId") != client_order_id:
+        if result_of(data).get("orderLinkId") != link:
             raise UnknownOrderState(
                 "Bybit did not confirm the cancel for this id; check open_orders before retrying.",
                 client_order_id=client_order_id,
@@ -486,9 +499,10 @@ class BybitBase(BybitTransport):
         """
         self.require_authenticated()
         states: list[OrderState] = []
+        read_back = partial(client_order_id_of, self.config.connector_id)
         for row in await self._openrows_of():
             try:
-                state = parse_order_state(row)
+                state = parse_order_state(row, read_back)
             except ValueError:
                 raise VenueUnavailable(
                     "Bybit returned an open order this connector cannot read; nothing is "

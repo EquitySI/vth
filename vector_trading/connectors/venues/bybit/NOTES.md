@@ -129,7 +129,7 @@ these sentences, read **2026-11-30**:
 
 ```json
 {"category":"spot","symbol":"BTCUSDT","side":"Buy","orderType":"Limit","qty":"0.005",
- "price":"1000","timeInForce":"GTC","orderLinkId":"<client_order_id>","isLeverage":0,
+ "price":"1000","timeInForce":"GTC","orderLinkId":"<orderLinkId>","isLeverage":0,
  "orderFilter":"Order"}
 ```
 
@@ -143,9 +143,17 @@ these sentences, read **2026-11-30**:
   warning on the ack.
 - `isLeverage: 0` keeps it a cash spot order; `orderFilter: "Order"` keeps it a plain order.
 - `reduce_only` is refused (no spot meaning).
-- `orderLinkId` is the core `client_order_id`, unchanged. The page limits it to 36 characters of
-  letters, digits, `-` and `_`; any other id is refused locally with `ORDER_CONSTRAINT` before a
-  request. It is never hashed or rewritten.
+- `orderLinkId`: the page limits it to 36 characters of letters, digits, `-` and `_`. The rule
+  (`wire.order_link_id` and `wire.client_order_id_of`; `<connector>` is the account's connector id):
+  - a core `client_order_id` that fits and reads back as itself is sent unchanged;
+  - else an id that starts with `<connector>-` is sent as `_` and the rest, when that fits.
+    `bybit-sandbox-main-1796774400-BTCUSDT-1` (39) goes as `_main-1796774400-BTCUSDT-1` (26);
+  - any other id is refused locally with `ORDER_CONSTRAINT` before a request. It is never hashed
+    or cut.
+  - `client_order_id_of` reads a link back: one that starts with `_` and gives more than 36
+    characters once `<connector>-` replaces the `_` is that longer id; any other link is the id
+    itself. So any process names the order by its core id from the link alone, and no two ids
+    share a link.
 - The create answer is asynchronous ("the order is accepted"), so the ack status is `PENDING`.
   The answer must echo `orderId` and the same `orderLinkId`; otherwise it is `ORDER_UNKNOWN`.
 
@@ -173,9 +181,9 @@ and the per-type maxima); the half still reads them as the issue asks and adds t
 
 ## Cancel
 
-`POST /v5/order/cancel` `{"category":"spot","symbol":<symbol>,"orderLinkId":<client_order_id>}`.
-The symbol comes from the order seen in this process or from the open orders. The answer must echo
-the `orderLinkId`. `170213` / `110001` (order does not exist) and every unclear answer are
+`POST /v5/order/cancel` `{"category":"spot","symbol":<symbol>,"orderLinkId":<orderLinkId>}`.
+The symbol comes from the order seen in this process or from the open orders, whose links are read
+back to core ids (`client_order_id_of`). The answer must echo the `orderLinkId`. `170213` / `110001` (order does not exist) and every unclear answer are
 `ORDER_UNKNOWN`: the order may be filled or never placed, and the caller reconciles.
 
 ## Status map
