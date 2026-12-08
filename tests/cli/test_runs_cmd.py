@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import polars as pl
 import pytest
 from typer.testing import CliRunner
 
+from vector_trading.cli import metrics_line
 from vector_trading.cli.commands import runs as runs_cmd
 from vector_trading.cli.main import app, root_command
 from vector_trading.cli.runner import Shared, run_in_process
@@ -463,6 +465,124 @@ def test_delete_through_the_gateway_needs_yes(home: Path, store: Store) -> None:
     assert refused["ok"] is False
     assert refused["error"]["code"] == "CONFIG_ERROR"
     assert BACKTEST in _ids(store)
+
+
+# ---- the metrics line (Spec 16 section 17.5) ----------------------------------------------------
+
+KEYS = set(metrics_line.KEYS)
+ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
+
+
+def test_a_row_that_lacks_a_key_of_the_line_holds_it_as_null(vth: Callable[..., Any]) -> None:
+    rows = {r["id"]: r["metrics"] for r in _data(vth("list", "--json"))["items"]}
+    for run_id in (BACKTEST, OPTIMIZATION, COMPARE):
+        assert set(rows[run_id]) >= KEYS
+        assert _data(vth("show", run_id, "--json"))["run"]["metrics"] == rows[run_id]
+    assert rows[BACKTEST] == {
+        **dict.fromkeys(KEYS),
+        "total_return": 0.1,
+        "sharpe_ratio": 1.0,
+    }
+    assert rows[OPTIMIZATION] == {**dict.fromkeys(KEYS), "objective": "sharpe_ratio"}
+    compared = _data(vth("compare", BACKTEST, COMPARE, "--json"))["metrics"]
+    assert compared == {BACKTEST: rows[BACKTEST], COMPARE: rows[COMPARE]}
+    listed = vth("list").stdout
+    assert "Return +10.0 %  Sharpe 1.00  MDD -  Fee - / Turnover -  Win -" in listed
+    (optimization,) = [line for line in listed.splitlines() if line.startswith(OPTIMIZATION)]
+    assert optimization.endswith(" -")
+
+
+def test_a_run_with_no_result_keeps_null_metrics(vth: Callable[..., Any], store: Store) -> None:
+    store.create_run("9999aaaa0000bbbb", "backtest", {}, alpha="a1", dataset="d1")
+    store.finish_run("9999aaaa0000bbbb", "failed", 1, error="boom")
+    assert _data(vth("show", "9999", "--json"))["run"]["metrics"] is None
+    assert "Return" not in vth("show", "9999").stdout
+    # ``compare`` has an object per run, also for one with no result.
+    both = _data(vth("compare", "9999", BACKTEST, "--json"))["metrics"]
+    assert both["9999"] == dict.fromkeys(KEYS)
+
+
+def test_every_step_holds_the_keys_and_shows_a_train_and_a_test_line(
+    vth: Callable[..., Any],
+) -> None:
+    for command, key in (("show", "items"), ("steps", "steps")):
+        data = _data(vth(command, OPTIMIZATION, "--json"))
+        steps = data["steps"][key] if command == "show" else data[key]
+        for step in steps:
+            assert set(step["train_metrics"]) >= KEYS and set(step["test_metrics"]) >= KEYS
+            assert step["train_metrics"]["fee_rate"] is None
+        text = vth(command, OPTIMIZATION).stdout
+        assert "Metrics line" in text
+        assert "   1  train  Return -  Sharpe 2.00  MDD -" in text
+        assert "   1  test   Return -  Sharpe 0.10  MDD -" in text
+
+
+@pytest.fixture
+def sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """``vth`` on a temporary home that holds the sample alpha and its dataset."""
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+    home = tmp_path / "sample"
+    (home / "alphas").mkdir(parents=True)
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    runner = CliRunner()
+
+    def run(*args: str) -> Any:
+        result = runner.invoke(app, [*args, "--home", str(home)])
+        assert result.exit_code == 0, result.stdout + result.stderr
+        return result
+
+    run("data", "sample", "--bars", "600")
+    return run
+
+
+BACKTEST_ARGS = ("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json")
+
+
+def test_a_backtest_of_the_sample_shows_the_line_in_list_show_and_compare(
+    sample: Callable[..., Any],
+) -> None:
+    ran = _data(sample(*BACKTEST_ARGS))
+    other = _data(sample(*BACKTEST_ARGS, "--stop-loss", "0.03"))
+    run_id, other_id = ran["run_id"], other["run_id"]
+    engine = {key: ran["metrics"][key] for key in metrics_line.KEYS}
+    assert all(value is not None for value in engine.values()), engine
+    line = metrics_line.text(engine)
+
+    (row,) = [r for r in _data(sample("runs", "list", "--json"))["items"] if r["id"] == run_id]
+    shown = _data(sample("runs", "show", run_id, "--json"))["run"]["metrics"]
+    compared = _data(sample("runs", "compare", run_id, other_id, "--json"))["metrics"]
+    for metrics in (row["metrics"], shown, compared[run_id]):
+        assert {key: metrics[key] for key in metrics_line.KEYS} == engine
+    assert set(compared[other_id]) >= KEYS
+
+    assert line in sample("runs", "list").stdout
+    assert line in sample("runs", "show", run_id).stdout.splitlines()
+    text = sample("runs", "compare", run_id, other_id).stdout
+    assert f"{run_id}  {line}" in text
+    assert f"{other_id}  Return " in text
+
+
+def test_an_optimization_of_the_sample_shows_the_lines_of_its_steps(
+    sample: Callable[..., Any],
+) -> None:
+    optimized = _data(
+        sample(
+            "optimize", "-a", "sample_momentum", "-d", "sample_panel",
+            "-g", "lookback=10..20:10", "--json",
+        )
+    )  # fmt: skip
+    items = _data(sample("runs", "show", optimized["run_id"], "--json"))["steps"]["items"]
+    assert len(items) == 2
+    text = sample("runs", "show", optimized["run_id"]).stdout
+    for step in items:
+        for split in ("train", "test"):
+            metrics = step[f"{split}_metrics"]
+            if metrics is not None:
+                assert metrics_line.text(metrics) in text
+        assert metrics_line.text(step["train_metrics"]) != metrics_line.text({})
 
 
 # ---- the real command line ----------------------------------------------------------------------
