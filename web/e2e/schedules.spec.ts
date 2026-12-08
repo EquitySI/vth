@@ -1,14 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 /**
  * The schedules page against a real backend (Spec 32 sections 12.5 and 14.4).
  *
- * The spec seeds its own department, bot and schedule through the gateway and a fake harness, so
- * it runs against a fresh temporary home: `vth serve --port 8123` with `VT_E2E_URL` pointing at
- * it. It lists the schedule, filters by department, pauses and resumes it, opens the detail pane,
+ * The spec seeds its own department, bot and schedule through the gateway. The fake `claude`
+ * harness is set up by `make web-e2e SPECS="e2e/schedules.spec.ts"` on a temporary home: a harness
+ * program can only be chosen on a person's own terminal, never through the gateway. It lists the schedule, filters by department, pauses and resumes it, opens the detail pane,
  * runs it now and pauses and resumes every schedule.
  */
 
@@ -17,8 +14,6 @@ const BOT = "schedbot";
 const SCHEDULE = "daily";
 const SCHEDULE_NAME = "Daily note";
 const PROMPT = "Write the daily note.";
-
-let harnessDir = "";
 
 async function call(
   request: APIRequestContext,
@@ -46,46 +41,12 @@ async function quietly(request: APIRequestContext, argv: string[]): Promise<void
   await call(request, argv).catch(() => undefined);
 }
 
-function writeFakeHarness(): string {
-  harnessDir = mkdtempSync(join(tmpdir(), "vt-schedules-e2e-"));
-  const path = join(harnessDir, "fake_claude.mjs");
-  writeFileSync(
-    path,
-    `#!/usr/bin/env node
-const args = process.argv.slice(1);
-if (args.includes("--version")) {
-  console.log("9.9.9 (web schedules e2e)");
-  process.exit(0);
-}
-let prompt = "";
-const index = args.indexOf("-p");
-if (index >= 0 && index + 1 < args.length) prompt = args[index + 1];
-console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "conv-web-e2e" }));
-console.log(JSON.stringify({ type: "stream_event", event: { type: "content_block_delta",
-  delta: { type: "text_delta", text: prompt } } }));
-console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false,
-  result: prompt, session_id: "conv-web-e2e" }));
-`,
-    "utf8"
-  );
-  chmodSync(path, 0o755);
-  return path;
-}
-
 test.beforeAll(async ({ request }) => {
   await quietly(request, ["bots", "delete", BOT, "--purge"]);
   await quietly(request, ["departments", "delete", DEPARTMENT, "--force"]);
-  const harness = writeFakeHarness();
-  const configured = await ok(request, [
-    "chat",
-    "harnesses",
-    "set",
-    "claude",
-    "--path",
-    harness,
-    "--json",
-  ]);
-  expect(configured.status).toBe("ready");
+  const harnesses = await ok(request, ["chat", "harnesses", "--json"]);
+  const items = harnesses.items as { name: string; status: string }[];
+  expect(items.find((item) => item.name === "claude")?.status).toBe("ready");
   await ok(request, ["departments", "create", DEPARTMENT, "--name", "Schedule Work", "--json"]);
   await ok(request, [
     "bots",
@@ -122,7 +83,6 @@ test.beforeAll(async ({ request }) => {
 test.afterAll(async ({ request }) => {
   await quietly(request, ["bots", "delete", BOT, "--purge"]);
   await quietly(request, ["departments", "delete", DEPARTMENT, "--force"]);
-  if (harnessDir) rmSync(harnessDir, { recursive: true, force: true });
 });
 
 test("schedules: list, filter, pause, resume, run now, pause and resume all", async ({
@@ -176,7 +136,8 @@ test("schedules: list, filter, pause, resume, run now, pause and resume all", as
   await expect(row).toContainText("Active");
 
   // The settings dialog reads the scheduler status and the home settings.
-  await page.getByRole("button", { name: "Settings" }).click();
+  // The side navigation has a "Settings" button too; this one is the page's own.
+  await page.getByRole("main").getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("scheduler-status")).toContainText("Scheduler: running in vth");
