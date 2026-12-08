@@ -602,14 +602,13 @@ fn read_fee_per_contract(r: &mut DictReader<'_>) -> f64 {
 
 fn read_at_expiry(r: &mut DictReader<'_>) -> Option<AtExpiry> {
     let text = required(r, "at_expiry", ProfileKind::Future, DictReader::opt_str)?;
-    match text.as_str() {
-        "roll" => Some(AtExpiry::Roll),
-        "close" => Some(AtExpiry::Close),
-        _ => {
-            r.problem("at_expiry", format!("must be roll or close, got '{text}'"));
-            None
-        }
+    // Read by the enum's own spelling: this crate writes the word of a panel column only in
+    // `schema.rs` (`tests/purity.rs`).
+    let rule = serde_json::from_value(Value::String(text.clone())).ok();
+    if rule.is_none() {
+        r.problem("at_expiry", format!("must be roll or close, got '{text}'"));
     }
+    rule
 }
 
 /// SHA-256 (FIPS 180-4). Written here because the core takes no hashing dependency.
