@@ -165,7 +165,8 @@ the document's environment, so the error, when it comes, names the missing half 
   serves LIVE, not SANDBOX; for a test account use 'binance-sandbox'.", "connector 'binance-sandbox'
   serves SANDBOX, not LIVE; for a live account use 'binance'." or "connector 'binance' is not
   installed. Install 'vector-trading-connectors' at the PC's terminal for LIVE, or use
-  'binance-sandbox' for a test account."
+  'binance-sandbox' for a test account." The constructor's message ends with the same advice; for a
+  SANDBOX request no message names a LIVE account.
 - The error is raised by `resolve`, by `get`, by `add_account` and by the `Connector` constructor. All
   four carry the same `details`; only the message's first clause differs ("no LIVE half" versus
   "class ... serves SANDBOX only"). An unknown id is `CONNECTOR_NOT_FOUND`, not this error; a venue

@@ -80,6 +80,28 @@ def _install_for(connector_id: str, environment: str) -> str | None:
     return install_for(connector_id, environment)
 
 
+def _use_instead(connector_id: str, environment: str) -> str | None:
+    """The connector to use instead, or ``None`` where the generic hint stands.
+
+    For ``SANDBOX`` there is always an answer, and it never names a ``LIVE`` account (Spec 34,
+    section 5). The import is deferred because ``split`` imports ``base``, which imports this
+    module.
+    """
+    from vector_trading.connectors.venues import KNOWN_LIVE, split
+
+    if environment == "SANDBOX":
+        sandbox = split.LEGACY_SANDBOX.get(connector_id)
+        if sandbox is not None:
+            return f"For a test account use '{sandbox}'."
+        if connector_id in KNOWN_LIVE:
+            return "This venue has no sandbox connector."
+        return "Install a package that ships a SANDBOX half."
+    venue = split.VENUE_OF.get(connector_id)
+    if environment == "LIVE" and venue is not None:
+        return f"For a live account use '{venue}'."
+    return None
+
+
 class ConnectorEnvironmentUnavailable(ConnectorError):
     """The id exists but no class serves this environment: the half is not installed (C16).
 
@@ -104,7 +126,10 @@ class ConnectorEnvironmentUnavailable(ConnectorError):
         listed = sorted({str(item) for item in served})
         install = _install_for(connector_id, environment)
         shown = ", ".join(listed) if listed else "none"
-        if not listed:
+        use = _use_instead(connector_id, environment)
+        if use is not None:
+            hint = use
+        elif not listed:
             hint = f"Install a package that ships a {environment} half."
         elif install is not None:
             hint = f"Install '{install}' for {environment} or add a {listed[0]} account."

@@ -18,7 +18,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -31,6 +31,7 @@ from vector_trading.connectors.errors import (
     ConnectorConfigError,
     ConnectorEnvironmentUnavailable,
 )
+from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import (
     ConnectorConfig,
     Environment,
@@ -390,11 +391,66 @@ def test_a_live_config_never_opens_a_sandbox_half(tmp_path: Path) -> None:
             half(config)
         assert caught.value.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
         assert caught.value.details["served"] == ["SANDBOX"]
+        assert f"For a live account use '{venue}'." in str(caught.value)
         with pytest.raises(ConnectorEnvironmentUnavailable):
             registry.get(f"{venue}-sandbox", config)
         with pytest.raises(ConnectorEnvironmentUnavailable):
             service.add_account(f"{venue}-sandbox:main", environment=Environment.LIVE)
     assert service.accounts() == []
+
+
+def _sandbox_refusal(cls: type[Any]) -> ConnectorEnvironmentUnavailable:
+    """The constructor's refusal of a ``SANDBOX`` config for a live-only class."""
+    config = ConnectorConfig(
+        connector_id=cls.id, account="main", environment=Environment.SANDBOX, fields={}
+    )
+    with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+        cls(config)
+    error = caught.value
+    assert error.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+    assert error.details == {
+        "connector_id": cls.id,
+        "environment": "SANDBOX",
+        "served": ["LIVE"],
+        "install": None,
+    }
+    text = str(error).lower()
+    assert "live account" not in text
+    assert "add a live" not in text
+    return error
+
+
+@pytest.mark.parametrize("venue", sorted(HALVES_BY_ID))
+def test_a_live_class_given_a_sandbox_config_names_the_sandbox_connector(venue: str) -> None:
+    half, base = HALVES_BY_ID[venue]
+    live_shape = type(
+        f"{half.__name__}LiveShape",
+        (half,),
+        {
+            "id": venue,
+            "capabilities": replace(half.capabilities, environments=(Environment.LIVE,)),
+            "base_urls": {Environment.LIVE: f"https://{base.hosts[Environment.LIVE][0]}"},
+        },
+    )
+    error = _sandbox_refusal(live_shape)
+    assert str(error).endswith(f"For a test account use '{venue}-sandbox'.")
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "advice"),
+    [
+        ("ssi", "This venue has no sandbox connector."),
+        ("fake-live-only", "Install a package that ships a SANDBOX half."),
+    ],
+)
+def test_a_live_only_class_with_no_sandbox_names_no_live_account(
+    connector_id: str, advice: str
+) -> None:
+    class LiveOnly(FakeConnector):
+        id: ClassVar[str] = connector_id
+        capabilities = replace(FakeConnector.capabilities, environments=(Environment.LIVE,))
+
+    assert str(_sandbox_refusal(LiveOnly)).endswith(advice)
 
 
 def test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids() -> None:
