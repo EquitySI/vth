@@ -300,17 +300,18 @@ class _Checker:
                 return
 
     def _member_problem(self, node: ast.AST, value: Any, path: str) -> bool:
-        """Report ``value`` (reached as ``path``) when it is a module outside the list or a
-        member that evaluates text; True when reported."""
-        reached = _outside(value)
-        if reached:
-            self._reached(node, reached, path, isinstance(value, types.ModuleType))
-            return True
+        """Report ``value`` (reached as ``path``) when it is a member that evaluates text or a
+        module outside the list; True when reported. A member that evaluates text comes first:
+        from Python 3.14 ``typing.ForwardRef`` is defined in ``annotationlib``."""
         if _evaluates(value):
             self.add(
                 node, "banned-call",
                 f"'{path}' is not allowed in an alpha: it evaluates text as code, as eval() does.",
             )  # fmt: skip
+            return True
+        reached = _outside(value)
+        if reached:
+            self._reached(node, reached, path, isinstance(value, types.ModuleType))
             return True
         return False
 
