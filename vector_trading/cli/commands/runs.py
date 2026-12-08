@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import metrics_line, render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd, dumps
 from vector_trading.errors import AlphaNotFoundError, CancelledError, ConfigError, StoreError
@@ -144,6 +144,37 @@ def _rows_csv(table: dict[str, list[Any]]) -> str:
     return out.getvalue()
 
 
+def _line(metrics: dict[str, Any] | None) -> str:
+    """The metrics line of a stored result; ``-`` for one with none of its keys (a failed run,
+    an optimization as a whole)."""
+    if not metrics or not any(key in metrics for key in metrics_line.KEYS):
+        return "-"
+    return metrics_line.text(metrics)
+
+
+def _with_line_keys(step: dict[str, Any]) -> dict[str, Any]:
+    """A step whose train and test metrics hold every key of the metrics line."""
+    return {
+        **step,
+        "train_metrics": metrics_line.fill(step.get("train_metrics")),
+        "test_metrics": metrics_line.fill(step.get("test_metrics")),
+    }
+
+
+def _step_lines(steps: list[dict[str, Any]]) -> str:
+    """A train line and a test line of every step that has them (Spec 16 section 17.5)."""
+    rows = [
+        {"rank": s.get("rank"), "split": split, "line": _line(s[f"{split}_metrics"])}
+        for s in steps
+        for split in ("train", "test")
+        if s.get(f"{split}_metrics") is not None
+    ]
+    if not rows:
+        return ""
+    columns = [("rank", "Rank", "r"), ("split", "Split", "l"), ("line", "Metrics", "l")]
+    return "Metrics line\n" + render.table(rows, columns)
+
+
 def _steps_text(
     steps: list[dict[str, Any]], order_by: str, total: int, page: int, page_size: int
 ) -> str:
@@ -172,7 +203,7 @@ def _steps_text(
     footer = f"{total} steps, page {page}" + (
         f" (next: --page {page + 1})" if page * page_size < total else ""
     )
-    return render.join("Steps\n" + render.table(rows, columns), footer)
+    return render.join("Steps\n" + render.table(rows, columns), _step_lines(steps), footer)
 
 
 def _curve_line(curve: dict[str, dict[str, list[Any]]]) -> str:
@@ -215,21 +246,18 @@ def add(app: typer.Typer) -> None:
             page_size,
             since=_since(since) if since is not None else None,
         )
-        shown = []
-        for r in rows:
-            m = r.get("metrics") or {}
-            shown.append(
-                {
-                    "id": r["id"],
-                    "kind": r["kind"],
-                    "alpha": r.get("alpha"),
-                    "dataset": r.get("dataset"),
-                    "state": r.get("state"),
-                    "return": render.pct(m.get("total_return")) if "total_return" in m else "-",
-                    "sharpe": m.get("sharpe_ratio"),
-                    "created": r.get("created_at") or r.get("created"),
-                }
-            )
+        shown = [
+            {
+                "id": r["id"],
+                "kind": r["kind"],
+                "alpha": r.get("alpha"),
+                "dataset": r.get("dataset"),
+                "state": r.get("state"),
+                "metrics": _line(r.get("metrics")),
+                "created": r.get("created_at") or r.get("created"),
+            }
+            for r in rows
+        ]
         table = render.table(
             shown,
             [
@@ -238,15 +266,15 @@ def add(app: typer.Typer) -> None:
                 ("alpha", "Alpha", "l"),
                 ("dataset", "Dataset", "l"),
                 ("state", "State", "l"),
-                ("return", "Return", "r"),
-                ("sharpe", "Sharpe", "r"),
                 ("created", "Created", "l"),
+                ("metrics", "Metrics", "l"),
             ],
         )
         footer = f"{total} runs, page {page}" + (
             f" (next: --page {page + 1})" if page * page_size < total else ""
         )
-        data = {"total": total, "page": page, "page_size": page_size, "items": rows}
+        items = [{**r, "metrics": metrics_line.fill(r.get("metrics"))} for r in rows]
+        data = {"total": total, "page": page, "page_size": page_size, "items": items}
         return Result("vt.runs.list.v1", data, render.join(table, footer))
 
     @cmd(runs_app, "show", "vt.runs.show.v1", group="runs")
@@ -271,7 +299,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
 
         run = _run(env, run_id)
-        data: dict[str, Any] = {"run": run}
+        data: dict[str, Any] = {"run": {**run, "metrics": metrics_line.fill(run.get("metrics"))}}
         steps_text = ""
         if run["kind"] in OPTIMIZATION_KINDS:
             total, steps = env.store.list_steps(
@@ -283,12 +311,13 @@ def add(app: typer.Typer) -> None:
                 "page_size": page_size,
                 "order_by": order_by,
                 "desc": desc,
-                "items": steps,
+                "items": [_with_line_keys(s) for s in steps],
             }
             steps_text = _steps_text(steps, order_by, total, page, page_size)
         if with_curve:
             data["curve"] = _curve(env, run)
         metrics = run.get("metrics") or {}
+        line = _line(metrics)
         head = render.record(
             [
                 ("run", run["id"]),
@@ -303,6 +332,7 @@ def add(app: typer.Typer) -> None:
         )
         text = render.join(
             head,
+            line if line != "-" else "",
             ("Metrics\n" + metrics_table(metrics)) if metrics else "",
             _events_line(run.get("events") or []),
             steps_text,
@@ -436,8 +466,16 @@ def add(app: typer.Typer) -> None:
                     else v
                 )
             rows.append(row)
-        text = render.table(rows, [("metric", "Metric", "l")] + [(r, r, "r") for r in run_ids])
-        return Result("vt.runs.compare.v1", {"equity": curves, "metrics": metrics}, text)
+        lines = render.table(
+            [{"run": rid, "line": _line(metrics[rid])} for rid in run_ids],
+            [("run", "Run", "l"), ("line", "Metrics", "l")],
+        )
+        table = render.table(rows, [("metric", "Metric", "l")] + [(r, r, "r") for r in run_ids])
+        data = {
+            "equity": curves,
+            "metrics": {rid: metrics_line.fill(metrics[rid]) for rid in run_ids},
+        }
+        return Result("vt.runs.compare.v1", data, render.join(lines, table))
 
     @cmd(runs_app, "series", "vt.runs.series.v1", group="runs")
     def runs_series(
@@ -509,12 +547,13 @@ def add(app: typer.Typer) -> None:
             steps.sort(key=lambda s: (s.get(sort) is None, -(s.get(sort) or 0)))
         start = (page - 1) * page_size
         objective = (run.get("metrics") or {}).get("objective", "sharpe_ratio")
+        shown = steps[start : start + page_size]
         data = {
             "total": len(steps),
             "page": page,
             "page_size": page_size,
             "objective": objective,
-            "steps": steps[start : start + page_size],
+            "steps": [_with_line_keys(s) for s in shown],
         }
         rows = [
             {
@@ -523,7 +562,7 @@ def add(app: typer.Typer) -> None:
                 "train": s.get("train"),
                 "test": s.get("test"),
             }
-            for s in data["steps"]
+            for s in shown
         ]
         text = render.table(
             rows,
@@ -534,4 +573,4 @@ def add(app: typer.Typer) -> None:
                 ("test", "Test", "r"),
             ],
         )
-        return Result("vt.runs.steps.v1", data, text)
+        return Result("vt.runs.steps.v1", data, render.join(text, _step_lines(shown)))

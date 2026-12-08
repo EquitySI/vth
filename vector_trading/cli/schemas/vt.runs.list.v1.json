@@ -139,7 +139,61 @@
           "type": [
             "object",
             "null"
-          ]
+          ],
+          "required": [
+            "total_return",
+            "sharpe_ratio",
+            "max_drawdown",
+            "fee_rate",
+            "turnover",
+            "win_rate",
+            "round_trips"
+          ],
+          "properties": {
+            "total_return": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sharpe_ratio": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max_drawdown": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "fee_rate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "turnover": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "win_rate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "round_trips": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
         },
         "diagnostics": {
           "type": [
