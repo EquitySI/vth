@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.8 the whole address as context ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.8 the whole address as context ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). From 2026-12-08 ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md), planned in [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-17 and ORG-18): `bots create` may leave the id out, and New bot asks for none (sections 6.4 and 8.2). |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -430,7 +430,7 @@ directory (and the bots root for `.layout`, `audit.log` and `.lock`).
 
 ## 6. Bot templates
 
-Five templates ship with vth, and `bots create <id> --template <tid>` makes a bot from one. A template
+Five templates ship with vth, and `bots create [<id>] --template <tid>` makes a bot from one. A template
 is package data: nothing is downloaded, and no network call, telemetry or upload is made. The code is
 `vector_trading/services/bots/template_store.py` (`Template`, `list_templates`, `load_template`), the
 files are in `vector_trading/services/bots/templates/<tid>/`, and `BotStore.create(..., template=...)`
@@ -504,7 +504,7 @@ list` shows them with source `own`), so the person and the bot can edit them.
 |---|---|---|
 | `bots templates list` | `vt.bots.templates.v1` `{items: [{id, version, name, description, skills}], total}` | none |
 | `bots templates show <tid>` | `vt.bots.templates.show.v1`: the item of `list` plus `agents_md`, `soul_md`, `memory_md` | `BOT_NOT_FOUND`, `BOT_INVALID` |
-| `bots create <id> --template <tid> [--name --description --department --harness --model --reasoning]` | `vt.bots.create.v1`: BotInfo, whose `template` is `<tid>` | `BOT_NOT_FOUND` (template), `BOT_EXISTS`, `BOT_INVALID`, `BOT_LIMIT` |
+| `bots create [<id>] --template <tid> [--name --description --department --harness --model --reasoning]` | `vt.bots.create.v1`: BotInfo, whose `template` is `<tid>` | `BOT_NOT_FOUND` (template), `BOT_EXISTS`, `BOT_INVALID`, `BOT_LIMIT` |
 
 `memory_md` is the text of the template's `MEMORY.md`, or `# Memory` when it has none. `list` and `show`
 read no bot and write nothing.
@@ -518,8 +518,9 @@ anywhere in the copy removes the temporary folder, so a failed create leaves not
 **Defaults.** `name`, `description` and `platform_access` of the bot come from the manifest. An option that is
 given wins: `--name`, `--description` and `--platform-access` replace them. The harness, model and
 reasoning are not part of a template: the bot gets the platform defaults unless an option names them.
-The id is always given (`bots create <id>`). A client that offers a default proposes the template id,
-or `<tid>-2`, `<tid>-3` and so on when that id is taken.
+The id may be left out (D-130, planned): the command makes it from `--name`, or from the manifest
+name, by the rule of [Spec 31](31_BOT_MODE.md) section 2.2, under the bots lock. No client proposes or
+checks an id.
 
 **Origin.** `.vt/origin.json` is `{"schema": "vt.bot_origin.v1", "template": "<tid>",
 "template_version": <n>}` (Section 1.3). It is written inside the temporary folder, so it exists
@@ -684,16 +685,19 @@ of the same Save are still written.
 
 ### 8.2 New bot from a template
 
-"+ New bot from template" (the last row of the "Bots" section of the left menu, and a button on the Bots page)
-opens `NewBotFromTemplateDialog`:
+> Planned by D-130 (2026-12-08, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-18): the dialog asks for
+> no id, and `proposeBotId` and `validateBotId` go.
 
-1. A card for each item of `bots templates list` (name, description, skills).
-2. After a card is picked: the id (proposed by `proposeBotId`: the template id, then `<tid>-2`, `<tid>-3` while
-   the id is taken), the name (empty keeps the manifest name), the department (Bots page only) and the harness
-   (empty is the platform default). The id is checked with `validateBotId` and against the bots that exist
-   before Create is enabled.
-3. Create runs `bots create <id> --template <tid> [--name N] [--department D] [--harness H]`. Only the options
-   that were filled are sent. The nav and the bot list are loaded again and the dock opens on the new bot (its
+"+ New bot" (the last row of the "Bots" section of the left menu, and a button on the Bots page) opens
+`NewBotFromTemplateDialog`, titled "New bot":
+
+1. Name (optional; empty keeps the manifest name) and "What it does": a card for each item of
+   `bots templates list` (name, description, skills), the first one picked.
+2. "More" (closed): the department and "Answers with", the harness (empty is the platform default). There
+   is no id field: the command makes the id from the name ([Spec 31](31_BOT_MODE.md) section 2.2), and the
+   bot list and the bot's page title show the name, not the id.
+3. Create runs `bots create --template <tid> [--name N] [--department D] [--harness H]`, with no id. Only the
+   options that were filled are sent. The nav and the bot list are loaded again and the dock opens on the new bot (its
    Home is created by the first `chat sessions home`). On the Bots page the page of the new bot opens instead.
 
 ### 8.3 Shared skills
@@ -713,8 +717,8 @@ without `source` means `own`).
 ### 8.5 Tests
 
 - Unit: `web/tests/bot-config.test.tsx` (profile load, changed files only with `--if-match`, the conflict banner,
-  own-skill argv, read-only shared skills) and `web/tests/bot-templates.test.tsx` (cards, the proposed id, id
-  checks, the argv).
+  own-skill argv, read-only shared skills) and `web/tests/bot-templates.test.tsx` (cards, the first one
+  picked, More, the argv without an id).
 - End to end (`make web-e2e`): `web/e2e/bot-profile.spec.ts`, "create bot from template" and "edit in popup".
 
 ### 8.6 Outbound data
