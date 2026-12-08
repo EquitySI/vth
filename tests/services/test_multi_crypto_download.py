@@ -696,10 +696,10 @@ def venues_apart(settings: Settings, venue: Venue) -> Settings:
     return settings
 
 
-def test_merge_without_rename_still_deduplicates(venues_apart: Settings) -> None:
-    out = dataset_query.merge(venues_apart, {"datasets": ["bn", "syn"], "save_as": "legacy"})
-    assert out["conflicts"] == 31 and out["summary"]["symbols"] == ["BTCUSDT", "ETHUSDT"]
-    assert "rename_map" not in meta_of(venues_apart, "legacy")
+def test_merge_without_rename_refuses_two_venues(venues_apart: Settings) -> None:
+    with pytest.raises(ConfigError, match="rename_map"):
+        dataset_query.merge(venues_apart, {"datasets": ["bn", "syn"], "save_as": "legacy"})
+    assert not (venues_apart.data_dir / "legacy.parquet").exists()
 
 
 @pytest.mark.parametrize(
