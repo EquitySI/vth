@@ -110,7 +110,7 @@ def check_venue(source: str | None, market: str | None) -> None:
     if source is None or market is None:
         raise ConfigError("state both the source and the market of the venue, or neither.")
     for what, value in (("source", source), ("market", market)):
-        if not VENUE_RE.match(value):
+        if not VENUE_RE.fullmatch(value):
             raise ConfigError(
                 f"{what} '{value}' is not an id. Use lowercase letters, digits, '_', '-' or '.'."
             )

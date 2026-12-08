@@ -677,6 +677,18 @@ def test_data_import_list_and_show_name_the_venue(settings: Settings) -> None:
     assert "alpaca us-stocks" in text and "Generated sample" in text
 
 
+@pytest.mark.parametrize(
+    ("source", "market"),
+    [("alpaca", None), (None, "us"), ("Alpaca", "us"), ("alpaca", "us stocks"), ("alpaca\n", "us")],
+)
+def test_an_import_refuses_half_a_venue_or_a_bad_id(
+    settings: Settings, source: str | None, market: str | None
+) -> None:
+    with pytest.raises(ConfigError):
+        data.save_upload(settings, "mine", "mine.parquet", _parquet("AAPL"), source, market)
+    assert list(settings.data_dir.glob("mine*")) == []
+
+
 # ---- the migration ----------------------------------------------------------------------------
 
 
