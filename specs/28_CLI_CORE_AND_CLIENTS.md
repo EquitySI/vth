@@ -121,7 +121,10 @@ exists, has its text and JSON form and a test.
 | datasets | `data list`, `show`, `preview`, `query`, `stats`, `anomalies`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
 | datasets | `data download`, `data refresh` | G | S | [x] |
 | datasets | `data live` (feed in the foreground), `data quotes` | G | S | [x] |
-| datasets | `data list --all` (`vt.data.list.v1`, additive fields): the datasets not downloaded too, one row per market and stored bar size of `sources list` (planned, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 14) | G | | [ ] |
+| datasets | `data list --all` (`vt.data.list.v1`, additive fields): the datasets not downloaded too, one row per broker market and bar size (`binance_spot_1m`), with the market's fields and `listed` (planned, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 14 and 15.5, [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | G | | [ ] |
+| datasets | `data download --id <market>_<bar>` and `data refresh <market>_<bar>`: download or refresh a broker market's dataset by its symbol list, with no symbols given (planned, Spec 27 section 15.4) | G | S | [ ] |
+| datasets | `data markets list` (`vt.data.markets.v1`), `set`, `reset` (`vt.data.markets.market.v1`), `find` (`vt.data.markets.find.v1`): the symbol list of each broker market (planned, Spec 27 section 15.6; not in the `mobile` scope; a bot reads `list` and `find`, and `set` and `reset` need the user's confirmation) | G | | [ ] |
+| alphas | `alphas new --data` and `alphas save <name> --data` with a `universe` (no source file; the answer adds `profiles` and `currency`) (planned, Spec 27 section 15.7) | G | | [ ] |
 | datasets | `data sql` (`vt.data.sql.v1`): one read-only SELECT over one dataset, with a time and a memory limit (planned, Spec 27 section 13; not in the `mobile` scope or a bot's) | G | | [ ] |
 | datasets | `data export` (`vt.data.export.v1`): `--to <folder>` writes any path, so only in a terminal; `--stdout --base64` through the gateway (planned, Spec 27 section 11.7) | G | | [ ] |
 | datasets | `data cache status` (`vt.data.cache.status.v1`), `set` (`vt.data.settings.v1`), `clear` (planned, Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [ ] |

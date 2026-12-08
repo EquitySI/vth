@@ -39,8 +39,12 @@ All market data, in research and paper trading, has this shape. It is a long tab
 3. The panel may be **unbalanced**: a symbol may have no row for a datetime (halt, listing date).
    Cross-sectional operators work on the rows that exist at that datetime.
 4. No nulls in the required columns. `validate_panel()` rejects them.
-5. All symbols in one panel use the same bar interval and the same market profile.
-   Mixing markets in one panel is not supported in version 1 (decision D-11).
+5. All symbols in one panel use the same bar interval and are run with the same market profile.
+   Mixing markets in one panel is not supported in version 1 (decision D-11), except as decision
+   [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md) allows (planned, not built): a panel may hold instruments
+   of several venues when each instrument records its venue and every venue has the currency and the
+   time zone of the one profile that runs it. Venues of two currencies or time zones are traded together
+   only in a book (D-112).
 
 ### 1.3 Time convention
 

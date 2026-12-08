@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **planned, not built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11 to 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a memory budget for loaded data; a read-only SQL box over one dataset; one list of datasets, downloaded or not. |
+| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **planned, not built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11 to 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a memory budget for loaded data; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
 | **Milestone** | M3 |
 | **Code** | `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`, `server/routes/sources.py`, `web/src/pages/` |
 | **Depends on** | [26 Python API server and UI](26_PYTHON_API_AND_VITE_UI.md), [14 Data loading](14_DATA_LOADING_AND_INGESTION.md), [07 Market profiles](07_MARKET_PROFILES.md) |
@@ -561,6 +561,10 @@ The sidecar records `unit` and `scale` per instrument (10.5).
 - **Sample.** A dataset of kind `sample` comes from `data sample`: generated bars with no venue (`source`
   and `market` null), listed as "Generated sample". Generate examples downloads from the `synthetic`
   source, so its datasets are of kind `venue`.
+- **Market** (planned, section 15). A dataset of kind `market` holds the symbols of one broker market's
+  list at one bar size: one source and one or several of its markets of one type (`dnse_stock` holds
+  `hose`, `hnx` and `upcom`). Every instrument keeps its venue in `instruments`, as in a panel, and the
+  sidecar adds `market_id`.
 - **Never one series from two venues.** A union merge refuses a name that two venues hold:
   "BTCUSDT is in binance spot-usdt (majors_1m) and in bybit spot-usdt (bybit_1m). Give each a name with
   rename_map." Two datasets of the same venue still dedupe on `(datetime, symbol)` with `prefer`, as
@@ -1292,26 +1296,25 @@ additive fields:
 
 - **Every dataset file**, as today, with its kind (10.4). Its `state` is `downloaded`, or `downloading`
   while a refresh or a download writes it.
-- **Every venue that has no dataset yet**, as a row in state `not_downloaded`: each market of
-  `sources list` (which reads no network) at each stored bar size it serves (`1m`, `1d`). Its id is
-  `<source>:<market>:<bar size>` (`binance:spot-usdt:1m`). A colon is not allowed in a dataset id
-  (10.5), so the two kinds never collide. A venue leaves this group once a dataset of kind `venue` holds
-  it at that bar size.
+- **Every broker market that has no dataset yet**, at `1m` and at `1d`, as a row in state
+  `not_downloaded` with the id its dataset will have, `<market>_<bar>` (`binance_spot_1m`; section
+  15.5, [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A row leaves this group once its dataset exists.
+  A venue that is no broker market has no row until a dataset holds it.
 
 Without `--all` the list is the dataset files only, as today, so the phone's list does not change.
 
-New fields of a row:
+New fields of a row (and the market fields of 15.5):
 
 | Field | Meaning |
 |---|---|
 | `state` | `downloaded`, `not_downloaded`, `downloading` or `failed` (the last download of this id failed; `error` holds its message) |
 | `memory_bytes` | the estimate of 12.4 for the whole dataset; `null` for a row not downloaded |
 | `cached` | whether the process that answered holds it in its data cache |
-| `download` | for a row not downloaded: `{source, market, interval}`, the start of the download form; else `null` |
 | `error` | the message of the failed download, else `null` |
 
-The download writes a dataset file and the store, as today (section 4); its name defaults to
-`<source>_<market>_<bar size>` (`binance_spot-usdt_1m`), and the person may change it.
+The download writes a dataset file and the store, as today (section 4). A row not downloaded is
+downloaded by its id (15.4); a venue that is no broker market is downloaded from the download form, and
+its name defaults to `<source>_<market>_<bar size>` (`yahoo_global_1d`), which the person may change.
 
 `data show` gains `memory_bytes` and `cached` too, for the dataset's page
 ([Spec 16](16_WEB_UI.md) section 18.13, [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
@@ -1334,7 +1337,246 @@ market and symbols; other datasets of the same venue keep their files.
 
 ### 14.4 Tests
 
-`tests/python/test_data_list.py` (new): `data list --all` lists every market of `sources list` at `1m`
-and `1d` that no venue dataset holds as `not_downloaded`, and none that one holds; without `--all` the
-items are those of today with the new fields; `memory_bytes` follows 12.4; a failed download shows
-`failed` with its message.
+`tests/python/test_data_list.py` (new): `data list --all` lists every broker market of 15.1 at `1m` and
+`1d` that has no dataset as `not_downloaded`, and none that has one; without `--all` the items are those
+of today with the new fields; `memory_bytes` follows 12.4; a failed download shows `failed` with its
+message. Section 15.8 adds the cases of the market datasets.
+
+## 15. Datasets by broker market (planned, issue #583)
+
+> Planned ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+> not built. The owner's changes of 2026-12-07 (issue #583): a dataset is general, one per broker, market
+> type and bar size, never one per symbol; each broker market has one symbol list, by default its top
+> 100 by traded value, which the person changes; a download fetches only that list; an alpha picks its
+> symbols by filtering over several markets and asset types at one bar size. Sections 10 to 14 stay; the
+> rows not downloaded of 14.1 are the broker markets of 15.5. The screens are [Spec 16](16_WEB_UI.md)
+> sections 18.7 (an alpha's universe), 18.12 (the list) and 18.44 (a market's symbols).
+
+### 15.1 Broker markets
+
+A broker market is the market of one type that a broker vth trades with serves through its data source.
+Its id is `<source>_<type id>`. The eight are fixed, in this order, as `MARKETS` in
+`vector_trading/services/markets.py` (new):
+
+| Id | `broker` (`broker_name`) | `type` | Source markets | Currency | Time zone | Default list (15.3) |
+|---|---|---|---|---|---|---|
+| `binance_spot` | `binance` (Binance) | `spot` | `spot-usdt` | USDT | UTC | the top 100 by traded value |
+| `binance_perp` | `binance` (Binance) | `perpetual` | `perp-usdt` | USDT | UTC | the top 100 by traded value |
+| `bybit_spot` | `bybit` (Bybit) | `spot` | `spot-usdt` | USDT | UTC | the top 100 by traded value |
+| `bybit_perp` | `bybit` (Bybit) | `perpetual` | `perp-usdt` | USDT | UTC | the top 100 by traded value |
+| `okx_spot` | `okx` (OKX) | `spot` | `spot-usdt` | USDT | UTC | the top 100 by traded value |
+| `okx_perp` | `okx` (OKX) | `perpetual` | `perp-usdt` | USDT | UTC | the top 100 by traded value |
+| `dnse_stock` | `dnse` (DNSE) | `stock` | `hose`, `hnx`, `upcom` | VND | Asia/Ho_Chi_Minh | the VN100 basket |
+| `dnse_futures` | `dnse` (DNSE) | `futures` | `futures` | VND | Asia/Ho_Chi_Minh | every contract the source lists |
+
+- The type ids are `spot`, `perp`, `stock` and `futures`. `type` takes the design's names: `spot`,
+  `perpetual`, `stock` or `futures`.
+- `broker` is the source id and `broker_name` the source's name; the currency and the time zone are
+  those of the source markets (sections 6b and 6c), which agree within a broker market.
+- `markets.get(market_id)` gives `id`, `broker`, `broker_name`, `type`, `currency`, `timezone` and
+  `source_markets`; `markets.dataset_id(market_id, bar)` and `markets.parse_dataset_id(dataset_id)`
+  make and read `<market>_<bar>`. An unknown market is a `ConfigError` that lists the eight.
+- The other sources (`vietnam`, `yahoo`, `hyperliquid`, `dex`, `synthetic`, `mqtt`) and DNSE's `index`
+  market have no broker market: their datasets keep the kinds of 10.4 and are downloaded with
+  `--source` and `--market`, as today. A new broker market is a row here and in `MARKETS`.
+
+### 15.2 The dataset of a market
+
+- **Id**: `<market>_<bar>`, with bar `1m` or `1d` (`binance_spot_1d`, `dnse_stock_1m`). It is a plain
+  dataset id (10.5), so a row not downloaded and the file it becomes have one id.
+- **Kind `market`** (10.4; the design's kind `broker`). It holds the bars of the market's list (15.3) at
+  its bar size, and may still hold a symbol the list no longer has (15.4).
+- **Sidecar**: `vt.dataset.v2` (10.5) with one more kind and one more field, which every writer writes:
+
+  ```ts
+  kind: "venue" | "panel" | "import" | "sample" | "market";
+  market_id: string | null;   // market: the broker market (15.1); every other kind: null
+  ```
+
+  `source` is the broker. `market` is the broker market's one source market (`spot-usdt`), or `null` when
+  it has several (`dnse_stock`). Every instrument keeps its own `source` and `market`, and its name is the
+  one a download of its venue gives (6d). The origin is a download whose `legs` are one per source market
+  that has symbols in the list:
+
+  ```json
+  {"schema": "vt.dataset.v2", "id": "dnse_stock_1d", "kind": "market", "market_id": "dnse_stock",
+   "source": "dnse", "market": null, "interval": "1d", "timezone": "UTC", "unit": "VND",
+   "instruments": [
+     {"name": "FPT", "source": "dnse", "market": "hose", "vendor_symbol": "FPT", "unit": "VND", "scale": 1},
+     {"name": "SHS", "source": "dnse", "market": "hnx", "vendor_symbol": "SHS", "unit": "VND", "scale": 1}],
+   "origin": {"type": "download",
+              "request": {"start": "2021-12-08T00:00:00Z", "end": null, "symbols": ["FPT", "SHS"]},
+              "legs": [{"source": "dnse", "market": "hose", "symbols": ["FPT"], "symbol_map": {},
+                        "scale": null, "start": null},
+                       {"source": "dnse", "market": "hnx", "symbols": ["SHS"], "symbol_map": {},
+                        "scale": null, "start": null}],
+              "skipped": [], "live": false}}
+  ```
+
+  (The other fields are those of 10.5.)
+- **Refresh**: by the market's list (15.4), never by the stored request.
+
+### 15.3 The symbol list
+
+Each broker market has one symbol list, shared by its two bar sizes: what a download of its datasets
+fetches.
+
+- **The default** is the first 100 symbols by traded value, or all of a market that has fewer
+  (`default_count`), ranked once from the source's public market data. The crypto markets read the
+  source's 24-hour ticker of the market, the one public call `symbols()` makes today, and rank the
+  symbols the source lists as tradable by their traded value in the quote currency (an OKX swap: its
+  base volume times its last price). `dnse_stock` takes the VN100 basket as DNSE lists it (the source's
+  group `VN100`, in its order), so its default holds HOSE stocks only; `dnse_futures` takes every
+  contract the source lists. A symbol of the default has its `rank`, 1 to `default_count`.
+- **The file**: `<home>/data/markets/<market>.json`, written atomically:
+
+  ```json
+  {"schema": "vt.data.market.v1", "id": "binance_spot", "ranked": "2026-12-08T09:00:00Z",
+   "default": ["BTCUSDT", "ETHUSDT"],
+   "symbols": [{"symbol": "BTCUSDT", "name": "BTC/USDT", "category": null, "rank": 1,
+                "value_per_day": 1523000000.0, "source_market": "spot-usdt"},
+               {"symbol": "ETHUSDT", "name": "ETH/USDT", "category": null, "rank": 2,
+                "value_per_day": 1011000000.0, "source_market": "spot-usdt"}],
+   "changed": null}
+  ```
+
+  `default` is the ranking's symbols by rank; `symbols` is the list: the default's symbols that are kept,
+  by rank, then the added ones in the order they were added; `changed` is when the person last changed
+  the list, `null` while it is the default.
+- **`SymbolEntry`** (the design's type): `symbol`; `name`, the source's name, else the symbol;
+  `category`, `null` for every symbol in this version, since no source serves a sector or a coin group;
+  `rank`, `null` for an added symbol; `value_per_day`, the traded value of the 24 hours read when the
+  market was ranked (for an added symbol, when it was found), in the market's currency, `null` where the
+  source serves none (`dnse_stock`, `dnse_futures`); and `source_market`, the source market the symbol
+  belongs to, which picks its download leg.
+- **`MarketSymbols`** (the design's type), from `symbol_lists.get(settings, market_id, http=None)` and
+  the commands of 15.6: `id`, `broker`, `broker_name`, `type` and `currency` (15.1); `symbols`;
+  `default_count`; `added` (in `symbols`, not in `default`); `removed` (in `default`, not in
+  `symbols`); `changed`; and `downloaded`, per bar size the symbols the market's dataset holds now, `[]`
+  while it is not downloaded (it may hold a removed symbol). `symbol_lists.missing(settings, market_id,
+  bar)` gives the symbols of the list that the dataset does not hold.
+- **When it changes**: only by `data markets set` and `reset` (15.6). A download and a refresh never rank
+  again, so a dataset's symbols change only when the person changes the list.
+- **When it is made**: the first command that needs the list and may reach the network ranks the market
+  and saves the file: `data download --id`, `data refresh`, `data markets list`, `reset` and `find`. A
+  command that reads no network (`data list`, `data show`, a backtest) reads the file only; a market
+  without a file has an empty list (`symbols` `[]`, `default_count` 0), and `symbol_lists.get` without
+  `http` gives it so.
+
+### 15.4 The download by list
+
+`vth data download --id <market>_<bar>`, with none of `--source`, `--market`, `--symbols`, `--legs`,
+`--scale`, `--symbol-map` and `--symbol-template`, downloads the market's list into that dataset:
+
+- It ranks the market first when it has no list (15.3), then fetches one leg per source market with
+  symbols in the list (`dnse_stock`: up to three legs), at most 500 symbols in all (6d), at the id's bar
+  size: `--interval` may be left out, and when given it must be that bar size.
+- The period is `--start` and `--end`, as today; `--mode replace` (the default) writes a new file and
+  `merge` adds to the one there, as today.
+- `vth data refresh <market>_<bar>` brings the dataset up to date by its list: each listed symbol it holds
+  from its newest bar, and each listed symbol it does not hold over the dataset's whole period, from its
+  first bar. A symbol the list no longer has keeps its bars and is no longer fetched; deleting the
+  dataset drops them.
+- A market id with any option of the first line is a usage error; an id whose market is unknown is an
+  ordinary dataset id and downloads as today; an existing dataset of that id of another kind is refused,
+  naming its kind.
+- While the job runs the row is `downloading`; after it, `downloaded`, or `failed` with the message (14.1).
+
+### 15.5 The one list
+
+`vth data list --all` (14.1) lists, after every dataset file, every broker market at `1m` and `1d` that
+has no dataset yet, in the order of `MARKETS` and then `1m`, `1d`: state `not_downloaded`, id
+`<market>_<bar>`, the market's fields below, `listed` from its file, and `null` file facts. It replaces
+the rows `<source>:<market>:<bar size>` planned before [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md).
+
+Every item of `vt.data.list.v1` and `vt.data.show.v1` gains, beside the fields of 10.6 and 14.1:
+
+| Field | A market dataset, or a row not downloaded | Every other kind |
+|---|---|---|
+| `market_id` | the broker market (15.1) | `null` |
+| `broker`, `broker_name` | the broker's source id and its name | `null` |
+| `type` | `spot`, `perpetual`, `stock` or `futures` | `null` |
+| `listed` | the symbols of the market's list now (15.3), `[]` while it has none | `[]` |
+
+The listed symbols the dataset does not hold are the ones a refresh fetches; `data show` of a market
+dataset also gives them, as `missing`. The field `download` once planned for 14.1 is not served: a row
+not downloaded is downloaded by its id (15.4). `data list` and `data show` still read no network.
+
+### 15.6 Commands over the lists
+
+| Command | Envelope | Answer |
+|---|---|---|
+| `vth data markets list` | `vt.data.markets.v1` | `{"items": [MarketSymbols]}`, in the order of `MARKETS`; a market with no list yet is ranked then and saved |
+| `vth data markets set <market> <symbols>` | `vt.data.markets.market.v1` | the market as it now is (`MarketSymbols`) |
+| `vth data markets reset <market>` | `vt.data.markets.market.v1` | the market as it now is, with its default ranked again |
+| `vth data markets find <market> <query>` | `vt.data.markets.find.v1` | `{"items": [SymbolEntry]}`: at most 50 symbols the broker lists whose symbol or name holds the query, by traded value |
+
+- `set` takes comma-separated symbols, at most 500 (the cap of a download, 6d), each one the broker
+  lists; an unknown symbol or market is a `ConfigError` naming it, and a symbol given twice is kept once.
+  The default's symbols kept stay by rank and the added ones follow in the order given; `changed` is now.
+- `reset` ranks the market again and makes the list the new default; `changed` becomes `null`.
+- Neither deletes bars: a market dataset keeps a removed symbol's bars until the person deletes it.
+- The phone is refused all four ([Spec 30](30_MOBILE_REMOTE.md) section 4.2): `set` and `reset` change
+  the PC's lists, `list` and `find` may reach the network from the PC, and the screens that use them are
+  PC only. A bot reads `list` and `find` with platform access `read`; `set` and `reset` need the user's
+  confirmation, as `data download` does ([Spec 31](31_BOT_MODE.md) section 5).
+- Outbound data: `list` (for a market with no list yet), `reset` and `find` read the source's public
+  market data (its symbols and 24-hour tickers; no key, no account) from the hosts it uses today.
+
+### 15.7 An alpha's universe
+
+An alpha's data recipe (the `data=` of `@register_alpha`, [D-65](24_DECISIONS_AND_OPEN_QUESTIONS.md);
+`vector_trading/host/recipe.py`) holds `instruments`, as today, or `universe`, never both:
+
+```json
+{"universe": {"bar": "1d", "markets": ["binance_spot", "bybit_spot"],
+              "filter": {"search": "", "categories": [], "top": 20, "min_value": 5000000},
+              "include": ["bybit_spot:TONUSDT"], "exclude": ["binance_spot:USDCUSDT"]}}
+```
+
+- `bar` is `1m` or `1d`; each market means its dataset `<market>_<bar>`; an instrument key is
+  `<market>:<symbol>`.
+- **Resolve** (`universe.resolve`, in `vector_trading/services/universe.py`, new): per market, the
+  list's symbols whose symbol or name holds `search` (any case), whose `category` is in `categories`
+  (`[]`: every one) and whose `value_per_day` is at least `min_value` (`null`: any), by `value_per_day`
+  from high to low, the first `top` (`null`: all); then `include` is added and `exclude` removed. A
+  `null` traded value never passes `min_value` and sorts after every value, then by `rank`, then by
+  symbol. Only a symbol of a market's list can be chosen: an `include` key that is not one is refused,
+  naming it. The result is by market, in the universe's order, then as sorted.
+- **The panel**: a run without a dataset builds `data_<alpha>` (`ohlcv.build_for_alpha`) from the market
+  datasets, cut to the chosen symbols, on one clock at `bar`, and builds it again when the universe, a
+  market's list or a dataset's fingerprint changed. A name that two markets of the universe give is
+  `<name>_<MARKET ID>` in this panel, in capitals (`BTCUSDT_BINANCE_SPOT`, `BTCUSDT_BYBIT_SPOT`), which
+  meets the rule of 6d; every instrument keeps its venue (10.5).
+- **Not downloaded**: a chosen symbol that its market's dataset does not hold is refused before the run,
+  with the command to run: `vth data download --id bybit_spot_1d` when the dataset does not exist,
+  `vth data refresh binance_spot_1d` when it lacks the symbol.
+- **Profiles** ([D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a profile fits a universe when every market
+  of it has the profile's currency and time zone. A run with a profile that does not fit is refused,
+  naming the markets that differ; a run with one that fits lists the venues the profile was not made for
+  among its assumptions. Markets of two currencies or time zones are traded together only in a book
+  ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- **Commands**: `vth alphas new <name> --data '{"universe": {...}}'` writes the universe into a new alpha;
+  `vth alphas save <name> --data '{"universe": {...}}'`, with no source file and with `--if-match` as
+  today, rewrites only the decorator's `data=` (a file and `--data` together are a usage error). Both
+  answer with the alpha, `profiles` (the profiles that fit) and `currency` (the universe's, `null` while
+  its markets differ). `alphas show` and `alphas list` give `universe`, `null` for an alpha over
+  `instruments`. An alpha over `instruments` runs as today.
+
+### 15.8 Tests
+
+- `tests/python/test_markets.py` (new): the eight markets and their source markets; `<market>_<bar>`
+  made and read back, a colon and an unknown market refused; the default from recorded tickers is the
+  top 100 by traded value, `dnse_stock`'s is the VN100 group and `dnse_futures`'s every contract;
+  `added`, `removed` and `missing`.
+- `tests/python/test_data_list.py` (14.4): `data download --id binance_spot_1d` fetches exactly the list
+  and writes kind `market`; `dnse_stock_1d` writes one leg per exchange; a refresh fetches a newly listed
+  symbol over the whole period and keeps a removed one's bars; `data list` opens no socket.
+- `tests/python/test_symbol_lists.py` (new): `set`, `reset` and `find` on recorded answers; 501 symbols,
+  an unknown symbol and an unknown market refused; `set` then a download fetches the new list; the phone
+  is refused all four, and a bot reads `list` and may not run `set`.
+- `tests/python/test_alpha_universe.py` (new): the resolve cases (search, categories, `top` after the
+  other filters, `min_value`, `include`, `exclude`, a `null` value); the fit rule; a recipe with both
+  `instruments` and `universe` refused; a run over two market datasets of one currency builds one panel
+  with the shared names renamed; an alpha over `instruments` runs as before.
+- Every test reads recorded answers through `httpx.MockTransport` and opens no socket.
