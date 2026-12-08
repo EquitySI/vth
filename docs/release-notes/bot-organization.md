@@ -67,7 +67,8 @@ once, every N minutes, or a cron expression in an IANA time zone. The turn has o
 nobody is present, so the bot cannot start another turn and cannot create, change, delete or resume
 a schedule without the user. Pausing is always allowed.
 
-- A run replies into a chat session with a `schedule_id`; the clients show a "Scheduled" badge.
+- Every run, run now included, opens a new chat session with a `schedule_id` and links to it; the
+  clients show a "Scheduled" badge.
 - One run per bot at a time, up to four runs at once per home (default two).
 - Late fires follow the missed-run rule: run once within the catch-up window (default 6 hours) or
   record one skipped run. A stopped scheduler repairs interrupted runs on its next start.
@@ -102,10 +103,22 @@ Exactly one process evaluates schedules for a home at a time:
 
 - `pbt serve` starts the loop by default; `--no-scheduler` disables it;
 - `pbt bots schedules daemon` runs the loop in the foreground;
-- `pbt bots schedules run-due` makes one pass for the operating system's scheduler.
+- `pbt bots schedules run-due` makes one pass, for tests and drills only.
 
-The desktop app does not start a scheduler. A desktop-only user needs `pbt serve` or the daemon,
-or an operating-system entry calling `run-due` every minute; `docs/bots.md` shows both forms.
+The desktop app does not start a scheduler. A desktop-only user needs `pbt serve` or the daemon.
+No job of the operating system fires a schedule.
+
+### Changed: a new chat session for every run
+
+- A schedule can no longer continue one rolling session. The option `--session` of
+  `bots schedules add` and `edit` is gone and is refused as an unknown option (exit 2), and a
+  schedule no longer reports `session` or `session_id`. A run still reports its `session_id`.
+- A schedule file that holds `session` or `state.session_id` is read as before and written back
+  without them. The session of a former rolling schedule stays in the chat history.
+- `chat send --schedule` needs `--new` and `--bot`; an existing session is refused with
+  `SCHEDULE_INVALID` reason `options`.
+- Remove an entry you added to the operating system's job table to call `run-due`, and keep
+  `serve` or the daemon running instead.
 
 ---
 
@@ -129,7 +142,7 @@ or an operating-system entry calling `run-due` every minute; `docs/bots.md` show
 |---|---|
 | `SCHEDULE_NOT_FOUND` | - |
 | `SCHEDULE_EXISTS` | - |
-| `SCHEDULE_INVALID` | `id`, `name`, `prompt`, `secret`, `trigger`, `interval`, `duration`, `time`, `past`, `done`, `timezone`, `cron-syntax`, `cron-field`, `cron-frequency`, `cron-never`, `session`, `misfire`, `harness`, `count`, `status`, `limit`, `options`, `nothing`, `file`, `version` |
+| `SCHEDULE_INVALID` | `id`, `name`, `prompt`, `secret`, `trigger`, `interval`, `duration`, `time`, `past`, `done`, `timezone`, `cron-syntax`, `cron-field`, `cron-frequency`, `cron-never`, `misfire`, `harness`, `count`, `status`, `limit`, `options`, `nothing`, `file`, `version` |
 | `SCHEDULE_LIMIT` | details `limit`: `per-bot` or `total` |
 | `SCHEDULE_BUSY` | `overlap`, `capacity`, `scheduler` |
 
