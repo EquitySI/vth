@@ -59,7 +59,7 @@ def test_resample_hours_from_minutes_keeps_ohlcv_and_drops_the_unfinished_bucket
     assert row["volume"] == pytest.approx(first["volume"].sum())
 
 
-def test_resample_days_from_a_session_market_ends_each_bar_at_its_last_minute(
+def test_resample_days_from_a_session_market_ends_each_bar_at_the_market_close(
     tmp_path: Path,
 ) -> None:
     s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
@@ -70,7 +70,7 @@ def test_resample_days_from_a_session_market_ends_each_bar_at_its_last_minute(
     out = out.sort("datetime")
     assert out.height == 2  # the third day has not ended: its bucket runs to midnight
     day1 = frame.filter(pl.col("datetime") < datetime(2024, 1, 2, tzinfo=UTC))
-    assert out["datetime"][0] == day1["datetime"].max()  # the bar ends where its last minute ended
+    assert out["datetime"][0] == datetime(2024, 1, 1, 7, 45, tzinfo=UTC)  # 14:45 in Hanoi
     assert out["high"][0] == day1["high"].max() and out["volume"][0] == pytest.approx(
         day1["volume"].sum()
     )
@@ -180,7 +180,7 @@ def test_a_daily_series_beside_minute_bars_is_stamped_with_its_latest_closed_bar
     # causal: the stamped bar ended before the clock bar it sits on, by exactly age_s
     raw = ohlcv.select(multi, {"instruments": ["IDX"], "interval": "1d"}).collect()
     joined = idx.with_columns(
-        (pl.col("datetime") - pl.duration(seconds=pl.col("age_s"))).alias("end")
+        (pl.col("datetime") - pl.duration(seconds=pl.col("age_s"), time_unit="ns")).alias("end")
     ).join(
         raw.select(pl.col("datetime").alias("end"), pl.col("close").alias("raw_close")), on="end"
     )

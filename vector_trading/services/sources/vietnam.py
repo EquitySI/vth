@@ -17,6 +17,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from vector_trading.services.sources.base import (
+    VN_CLOSE,
+    VN_TIMEZONE,
+    VN_UPCOM_CLOSE,
     Bar,
     Chunk,
     DownloadRequest,
@@ -26,13 +29,14 @@ from vector_trading.services.sources.base import (
     Quote,
     Source,
     SymbolInfo,
+    daily_end,
     windows,
 )
 
 HISTORY = "https://iboard-api.ssi.com.vn/statistics/charts/history"
 QUERY = "https://iboard-query.ssi.com.vn/stock"
 INTRADAY_DEPTH_DAYS = 31
-DAILY_CLOSE = timedelta(hours=8)  # 15:00 Asia/Ho_Chi_Minh is 08:00 UTC
+LOCAL = timedelta(hours=7)  # Asia/Ho_Chi_Minh
 _RESOLUTION = {"1m": "1", "1d": "1D"}
 _SECONDS = {"1m": 60}
 _ALL = ("1m", "1d")
@@ -94,6 +98,7 @@ class VietnamSource(Source):
             None,
             "Ho Chi Minh Stock Exchange (about 410 stocks). Covered warrants are excluded.",
             "vn_stock_hose",
+            close=VN_CLOSE,
         ),
         Market(
             "hnx",
@@ -107,6 +112,7 @@ class VietnamSource(Source):
             None,
             "Hanoi Stock Exchange (about 300 stocks).",
             "vn_stock_hnx",
+            close=VN_CLOSE,
         ),
         Market(
             "upcom",
@@ -120,6 +126,7 @@ class VietnamSource(Source):
             None,
             "Unlisted Public Company Market (about 800 stocks).",
             "vn_stock_upcom",
+            close=VN_UPCOM_CLOSE,
         ),
         Market(
             "etf",
@@ -133,6 +140,7 @@ class VietnamSource(Source):
             None,
             "Exchange-traded funds listed on HOSE.",
             "vn_stock_hose",
+            close=VN_CLOSE,
         ),
         Market(
             "futures",
@@ -146,6 +154,7 @@ class VietnamSource(Source):
             100_000.0,
             "Index futures on the VN30, continuous contracts (shorting is possible).",
             "vn_futures_vn30",
+            close=VN_CLOSE,
         ),
         Market(
             "index",
@@ -159,6 +168,7 @@ class VietnamSource(Source):
             None,
             "Market indices. They cannot be traded; use them as a benchmark or a signal.",
             None,
+            close=VN_CLOSE,
         ),
     )
     min_delay = 0.15
@@ -249,7 +259,7 @@ class VietnamSource(Source):
         for i, ts in enumerate(stamps):
             moment = datetime.fromtimestamp(ts, UTC)
             end = (
-                moment + DAILY_CLOSE
+                daily_end((moment + LOCAL).date(), VN_TIMEZONE, market.close)
                 if request.interval == "1d"
                 else moment + timedelta(seconds=_SECONDS[request.interval])
             )

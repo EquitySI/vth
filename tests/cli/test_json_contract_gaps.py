@@ -97,7 +97,7 @@ def test_data_inspect_gives_null_for_times_it_cannot_read(
 
 
 def test_data_list_and_show_write_modified_as_iso_z(ready: Callable[..., Out], home: Path) -> None:
-    (path,) = (home / "data").glob("sample_panel.*")
+    (path,) = (home / "data").glob("sample_panel.parquet")
     stamp = datetime(2024, 3, 5, 8, 30, 15, 987654, tzinfo=UTC).timestamp()
     os.utime(path, (stamp, stamp))
     (item,) = ready("data", "list", "--json").json()["data"]["items"]

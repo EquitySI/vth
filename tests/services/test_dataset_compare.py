@@ -17,7 +17,7 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.services import dataset_compare
+from vector_trading.services import data_migrate, dataset_compare
 from vector_trading.services.settings import Settings, load_settings
 
 T0 = datetime(2024, 1, 1, tzinfo=UTC)
@@ -202,6 +202,7 @@ def test_the_dataset_files_are_byte_identical_after_a_call(settings: Settings, v
             for p in sorted(settings.data_dir.iterdir())
         }
 
+    data_migrate.ensure(settings)  # the first use of a home writes its sidecars
     before = digest()
     dataset_compare.compare(settings, venues, "BTC_BINANCE", "BTC_HL", z_threshold=1.0)
     assert digest() == before

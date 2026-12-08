@@ -141,6 +141,14 @@ def _files(home: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in kept}
 
 
+#: What lies beside the dataset ``keep``: the marker of the home and the dataset's sidecar.
+BESIDE = [".dataset-v2.json", "keep.meta.json"]
+
+
+def _beside(home: Path) -> dict[str, bytes]:
+    return {name: (home / "data" / name).read_bytes() for name in BESIDE}
+
+
 def _show(home: Path, dataset_id: str = "keep") -> dict[str, Any]:
     done = _vth(home, "data", "show", dataset_id, "--json")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -296,7 +304,7 @@ def test_the_upload_route_still_replaces_with_a_good_file(home: Path, client: An
     answer = _upload(client, "x.parquet", OTHER[".parquet"])
     assert answer.status_code == 201, answer.text
     assert answer.json()["fingerprint"] == _sha(OTHER[".parquet"])
-    assert _files(home) == {"keep.parquet": OTHER[".parquet"]}
+    assert _files(home) == {"keep.parquet": OTHER[".parquet"], **_beside(home)}
 
 
 # ---- every failure of the service, both suffixes --------------------------------------------
@@ -395,7 +403,7 @@ def test_the_temporary_is_never_listed_read_or_cached(
     def watch(frame: pl.DataFrame, *args: Any, **kwargs: Any) -> Any:
         if seen:  # the panel cache's own call below
             return check(frame, *args, **kwargs)
-        assert len(list(settings.data_dir.iterdir())) == 2  # the dataset and the temporary
+        assert len(list(settings.data_dir.iterdir())) == 4  # BESIDE, the dataset, the temporary
         seen.append([d["id"] for d in data.list_datasets(settings)])
         seen.append(data.dataset_info(settings, "keep")["fingerprint"])
         data.load_panel(settings, "keep")
@@ -406,7 +414,7 @@ def test_the_temporary_is_never_listed_read_or_cached(
     data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
     keep = str(settings.data_dir / "keep.parquet")
     assert seen == [["keep"], _sha(GOOD[".parquet"]), [keep]]
-    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"], **_beside(settings.home)}
 
 
 def test_success_installs_the_checked_bytes_and_clears_the_cache(settings: Settings) -> None:
@@ -417,7 +425,7 @@ def test_success_installs_the_checked_bytes_and_clears_the_cache(settings: Setti
     assert info["fingerprint"] == _sha(OTHER[".parquet"]) and info["file"] == "keep.parquet"
     assert info["rows"] == 80
     assert len(data.load_panel(settings, "keep")) == 80
-    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"], **_beside(settings.home)}
 
 
 def test_two_imports_of_one_id_at_once_leave_one_whole_file(
@@ -435,13 +443,17 @@ def test_two_imports_of_one_id_at_once_leave_one_whole_file(
             )
             worker.start()
             worker.join()
-            assert _files(settings.home) == {"keep.parquet": GOOD[".parquet"], **_temp(settings)}
+            assert _files(settings.home) == {
+                "keep.parquet": GOOD[".parquet"],
+                **_beside(settings.home),
+                **_temp(settings),
+            }
         return check(frame, *args, **kwargs)
 
     monkeypatch.setattr(data, "to_panel", meanwhile)
     data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
     assert len(calls) == 2
-    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"], **_beside(settings.home)}
 
 
 def _temp(settings: Settings) -> dict[str, bytes]:
@@ -488,13 +500,13 @@ def test_a_symlinked_dataset_stays_a_link_to_the_new_bytes(settings: Settings) -
     assert real.read_bytes() == GOOD[".parquet"] and link.is_symlink()
     assert os.readlink(link) == str(real)
     assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
-    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [*BESIDE, "keep.parquet"]
     info = data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
     assert link.is_symlink() and os.readlink(link) == str(real)
     assert real.read_bytes() == OTHER[".parquet"]
     assert info["file"] == "keep.parquet" and info["fingerprint"] == _sha(OTHER[".parquet"])
     assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
-    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [*BESIDE, "keep.parquet"]
 
 
 def test_a_dangling_link_gets_the_file_where_it_points(settings: Settings) -> None:
@@ -518,7 +530,7 @@ def test_a_dangling_link_without_its_directory_is_an_error_naming_the_dataset(
         data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
     assert caught.value.filename == str(link)
     assert link.is_symlink() and not (settings.home / "nodir").exists()
-    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [BESIDE[0], "keep.parquet"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
@@ -540,7 +552,7 @@ def test_a_link_into_a_read_only_directory_is_an_error_and_keeps_the_data(
     assert caught.value.filename == str(link)
     assert real.read_bytes() == GOOD[".parquet"] and link.is_symlink()
     assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
-    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [*BESIDE, "keep.parquet"]
 
 
 KILLED = """
@@ -627,7 +639,9 @@ def test_a_link_to_a_read_only_file_is_refused_and_kept(settings: Settings) -> N
     with pytest.raises(PermissionError) as caught:
         data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
     assert caught.value.filename == str(link)
-    assert _tree(settings.data_dir, store) == before
+    after = _tree(settings.data_dir, store)
+    assert sorted(Path(k).name for k in after.keys() - before.keys()) == BESIDE
+    assert {k: after[k] for k in before} == before
 
 
 def test_a_symlink_loop_is_refused_and_kept(settings: Settings) -> None:
@@ -637,7 +651,7 @@ def test_a_symlink_loop_is_refused_and_kept(settings: Settings) -> None:
         data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
     assert caught.value.errno == errno.ELOOP and caught.value.filename == str(link)
     assert link.is_symlink() and os.readlink(link) == "keep.parquet"
-    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [BESIDE[0], "keep.parquet"]
 
 
 def test_a_directory_with_the_dataset_name_is_refused_and_kept(settings: Settings) -> None:
@@ -648,7 +662,7 @@ def test_a_directory_with_the_dataset_name_is_refused_and_kept(settings: Setting
         data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
     assert caught.value.filename == str(folder)
     assert (folder / "inside").read_bytes() == b"kept"
-    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [BESIDE[0], "keep.parquet"]
 
 
 def test_a_fifo_without_a_reader_is_refused_and_kept(settings: Settings) -> None:
@@ -659,7 +673,7 @@ def test_a_fifo_without_a_reader_is_refused_and_kept(settings: Settings) -> None
         data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
     assert caught.value.errno == errno.ENXIO and caught.value.filename == str(fifo)
     assert stat.S_ISFIFO(fifo.lstat().st_mode)
-    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [BESIDE[0], "keep.parquet"]
 
 
 def test_a_fifo_with_a_reader_is_not_a_dataset_file(settings: Settings) -> None:
@@ -672,7 +686,7 @@ def test_a_fifo_with_a_reader_is_not_a_dataset_file(settings: Settings) -> None:
     finally:
         os.close(reader)
     assert stat.S_ISFIFO(fifo.lstat().st_mode)
-    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == [BESIDE[0], "keep.parquet"]
 
 
 def test_a_csv_shadowed_by_a_broken_parquet_is_kept(settings: Settings) -> None:
@@ -691,4 +705,8 @@ def test_a_csv_beside_a_parquet_answers_the_parquet_facts(settings: Settings) ->
     info = data.save_upload(settings, "keep", "x.csv", OTHER[".csv"])
     assert info == data.dataset_info(settings, "keep")
     assert info["file"] == "keep.parquet" and info["fingerprint"] == _sha(GOOD[".parquet"])
-    assert _files(settings.home) == {"keep.csv": OTHER[".csv"], "keep.parquet": GOOD[".parquet"]}
+    assert _files(settings.home) == {
+        "keep.csv": OTHER[".csv"],
+        "keep.parquet": GOOD[".parquet"],
+        **_beside(settings.home),
+    }

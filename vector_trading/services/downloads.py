@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from collections.abc import Callable, Iterable
@@ -13,10 +12,9 @@ from typing import Any
 
 import polars as pl
 
-from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
-from vector_trading.services import ohlcv
+from vector_trading.services import data_migrate, dataset_meta, ohlcv
 from vector_trading.services.settings import Settings
 from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import (
@@ -40,7 +38,7 @@ _PLACEHOLDERS = ("{symbol}", "{source}", "{market}")
 _LEG_KEYS = ("source", "market", "symbols", "symbol_map", "symbol_template", "scale", "start")
 _ONE_SOURCE_KEYS = ("source", "market", "symbols", "symbol_map", "scale")
 _SCHEMA: dict[str, Any] = {
-    "datetime": pl.Datetime("us", "UTC"),
+    "datetime": pl.Datetime("ns", "UTC"),
     "symbol": pl.String,
     "open": pl.Float64,
     "high": pl.Float64,
@@ -57,9 +55,10 @@ def meta_path(settings: Settings, dataset_id: str) -> Path:
 
 
 def read_meta(settings: Settings, dataset_id: str) -> dict[str, Any] | None:
-    """The provenance sidecar of a dataset, or ``None`` for a file that was not downloaded."""
-    path = meta_path(settings, dataset_id)
-    return json.loads(path.read_text()) if path.is_file() else None
+    """The provenance of a dataset (see ``dataset_meta.recipe``), or ``None`` for an upload or
+    a sample."""
+    data_migrate.ensure(settings)
+    return dataset_meta.recipe(meta_path(settings, dataset_id))
 
 
 def _source_meta(settings: Settings, dataset_id: str, what: str) -> dict[str, Any]:
@@ -75,7 +74,7 @@ def _source_meta(settings: Settings, dataset_id: str, what: str) -> dict[str, An
 
 
 def _utc(frame: pl.DataFrame) -> pl.DataFrame:
-    """The ``datetime`` column as UTC microsecond datetimes (any stored form)."""
+    """The ``datetime`` column as UTC nanosecond datetimes (any stored form)."""
     column = frame["datetime"]
     if column.dtype == pl.String:
         column = column.str.to_datetime(time_zone="UTC")
@@ -87,7 +86,7 @@ def _utc(frame: pl.DataFrame) -> pl.DataFrame:
         )
     elif column.dtype.is_integer():
         column = column.cast(pl.Datetime("ns")).dt.replace_time_zone("UTC")
-    return frame.with_columns(column.cast(pl.Datetime("us", "UTC")).alias("datetime"))
+    return frame.with_columns(column.cast(_SCHEMA["datetime"]).alias("datetime"))
 
 
 # ---- panel names and legs ---------------------------------------------------------------------
@@ -348,6 +347,23 @@ def check_names(settings: Settings, body: dict[str, Any]) -> None:
         _combine(_meta_feeds(read_meta(settings, dataset_id)), claimed.values())
 
 
+def _held(target: Path, old: pl.DataFrame, claimed: dict[str, _Feed]) -> list[dict[str, Any]]:
+    """The instruments a dataset already holds, checked against the feeds merged into it: a name
+    of a known venue never takes bars of another one."""
+    held = list(dataset_meta.identity(target, old)["instruments"])
+    for found in held:
+        feed = claimed.get(found["name"])
+        if feed is None or not found.get("source"):
+            continue
+        if (found["source"], found["market"]) != (feed.source, feed.market):
+            raise ConfigError(
+                f"'{feed}' would add bars to symbol '{feed.name}', which holds "
+                f"{found['source']}/{found['market']} bars. Give the feed another name with "
+                "symbol_map or symbol_template, or use another dataset id."
+            )
+    return held
+
+
 def _store(
     settings: Settings,
     frame: pl.DataFrame,
@@ -418,6 +434,7 @@ def run_download(
     now = datetime.now(UTC)
     legs: list[tuple[Source, DownloadRequest, dict[str, str]]] = []
     claimed: dict[str, _Feed] = {}
+    starts: dict[tuple[str, str], str] = {}  # the legs that name their own start
     for leg in _leg_bodies(body):
         source = get_source(leg.get("source") or "", http)
         request = _request(
@@ -432,6 +449,8 @@ def run_download(
             },
             now,
         )
+        if leg.get("start"):
+            starts[source.id, request.market] = dataset_meta.stamp(request.start)
         names = _names(leg, request.symbols, source.id, request.market, _normalizer(source))
         fresh = [
             symbol
@@ -450,6 +469,11 @@ def run_download(
     # what the file already holds; checked before any request so a collision costs nothing
     kept = _meta_feeds(previous) if mode == "merge" and target.is_file() else []
     _check_one_interval(previous, _combine(kept, claimed.values()), kept, interval)
+    old: pl.DataFrame | None = None
+    held: list[dict[str, Any]] = []
+    if mode == "merge" and target.is_file():
+        old = _utc(data_service._read(target))
+        held = _held(target, old, claimed)
     tasks = []
     for number, (source, request, _) in enumerate(legs):
         tasks += [(number, chunk) for chunk in source.plan(request)]
@@ -513,9 +537,8 @@ def run_download(
         subset=["symbol", "datetime"], keep="last", maintain_order=True
     )
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    old: pl.DataFrame | None = None
-    if mode == "merge" and target.is_file():
-        old = _utc(data_service._read(target)).select(frame.columns).sort(["symbol", "datetime"])
+    if old is not None:
+        old = old.select(frame.columns).cast(frame.schema).sort(["symbol", "datetime"])
         frame = pl.concat([old, frame]).unique(
             subset=["symbol", "datetime"], keep="last", maintain_order=True
         )
@@ -523,54 +546,37 @@ def run_download(
     changed = old is None or not frame.equals(old)
     feeds = _combine(kept, [feed for name, feed in claimed.items() if name in seen])
     records = [_leg_record(group, interval, seen) for group in _group(feeds)]
+    written = dataset_meta.stamp(datetime.now(UTC))
+    live = bool(body.get("live", (previous or {}).get("live", False)))
+    # one leg: ``symbols`` of the request are the vendor's; several: the names in the file
+    requested = [f.symbol for f in claimed.values()] if len(records) == 1 else list(claimed)
+    described = dataset_meta.download(
+        records,
+        interval=interval,
+        request={
+            "start": dataset_meta.stamp(start),
+            "end": dataset_meta.stamp(stop) if body.get("end") else None,
+            "symbols": requested,
+        },
+        skipped=skipped,
+        live=live,
+        starts=starts,
+    )
+    present = set(frame["symbol"].to_list())
+    others = [i for i in held if i["name"] in present and i["name"] not in {f.name for f in feeds}]
+    if others:  # bars the file held before that no leg of this download covers
+        described["instruments"] += others
+        described.update(kind="panel", source=None, market=None)
+    created = (previous or {}).get("created") if mode == "merge" else None
     if changed:
         # the Rust panel validator is the authority: refuse to store a file it would reject
         data_service.to_panel(frame)
-        data_service.write_parquet_atomic(frame, target)
+        dataset_meta.save(target, frame, described, created=created or written)
         data_service._PANELS.clear()
         _store(settings, frame, records, interval, http)
+    elif previous is None:
+        dataset_meta.write(target, frame, described, created=created or written)
     info = data_service.dataset_info(settings, dataset_id)
-    written = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    single = records[0] if len(records) == 1 else None
-    if single is not None:
-        # one leg keeps the single-source sidecar; ``symbols`` are the vendor's
-        renamed = single["symbols"] != single["assigned_symbols"]
-        origin = {
-            "source": single["source"],
-            "market": single["market"],
-            "interval": interval,
-            "symbols": single["symbols"],
-            **({"symbol_map": single["symbol_map"]} if renamed else {}),
-            "scale": single["scale"],
-        }
-        requested = [feed.symbol for feed in claimed.values()]
-    else:
-        # several legs: ``symbols`` are the panel's, each leg keeps the vendor's
-        origin = {
-            "source": COMPOSITE,
-            "market": MULTI,
-            "interval": interval,
-            "symbols": sorted(feed.name for feed in feeds),
-            "scale": None,
-            "legs": records,
-        }
-        requested = list(claimed)
-    meta = {
-        "id": dataset_id,
-        **origin,
-        "created": (previous or {}).get("created", written) if mode == "merge" else written,
-        "updated": written,
-        "request": {
-            "start": start.isoformat(),
-            "end": stop.isoformat(),
-            "symbols": requested,
-        },
-        "skipped": skipped,
-        "live": bool(body.get("live", (previous or {}).get("live", False))),
-        "engine": _core.version(),
-    }
-    if changed or previous is None:
-        data_service.write_text_atomic(meta_path(settings, dataset_id), json.dumps(meta, indent=2))
     report(100.0, "done", {"chunks_done": total, "chunks_total": total, "rows": frame.height})
     return {
         "dataset_id": dataset_id,
@@ -581,7 +587,7 @@ def run_download(
         "end": info["end"],
         "skipped": skipped,
         "size_bytes": info["size_bytes"],
-        "live": meta["live"],
+        "live": live,
         "duration_ms": int((time.monotonic() - began) * 1000),
     }
 
@@ -671,7 +677,8 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
     """Merge bars (``datetime, symbol, open..volume``) into the file of a downloaded dataset
     (last write wins) and return the number of rows that were new or changed."""
     target = settings.data_dir / f"{dataset_id}.parquet"
-    old = _utc(data_service._read(target)).select(frame.columns).sort(["symbol", "datetime"])
+    old = _utc(data_service._read(target)).select(frame.columns).cast(frame.schema)
+    old = old.sort(["symbol", "datetime"])
     merged = (
         pl.concat([old, frame])
         .unique(subset=["symbol", "datetime"], keep="last", maintain_order=True)
@@ -680,7 +687,8 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
     if merged.equals(old):
         return 0
     data_service.to_panel(merged)  # the Rust panel validator is the authority
-    data_service.write_parquet_atomic(merged, target)
+    meta = dataset_meta.identity(target)
+    dataset_meta.save(target, merged, meta, created=meta.get("created"))
     data_service._PANELS.clear()
     return merged.height - old.height or 1
 
@@ -894,11 +902,12 @@ def sync_ohlcv(settings: Settings) -> dict[str, Any]:
     added = 0
     done: list[str] = []
     skipped: list[str] = []
+    data_migrate.ensure(settings)
     for sidecar in sorted(settings.data_dir.glob("*.meta.json")):
-        meta = json.loads(sidecar.read_text())
         dataset_id = sidecar.name.removesuffix(".meta.json")
         target = settings.data_dir / f"{dataset_id}.parquet"
-        if "source" not in meta or not target.is_file():
+        meta = dataset_meta.recipe(sidecar)
+        if meta is None or "source" not in meta or not target.is_file():
             continue
         if meta["interval"] not in STORED:
             skipped.append(dataset_id)  # the store keeps 1m and 1d only

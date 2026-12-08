@@ -28,12 +28,13 @@ import polars as pl
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
+from vector_trading.services import data_migrate, dataset_meta
 from vector_trading.services.settings import Settings
 
 STORE = "store"  # a subfolder of the data directory, so it is never listed as a dataset
 BARS = ["open", "high", "low", "close", "volume"]
 SCHEMA: dict[str, Any] = {
-    "datetime": pl.Datetime("us", "UTC"),
+    "datetime": pl.Datetime("ns", "UTC"),
     "source": pl.String,
     "market": pl.String,
     "symbol": pl.String,
@@ -53,6 +54,12 @@ _LOCK = threading.Lock()
 def store_for(settings: Settings) -> Any:
     """The Rust store of a data directory (one instance per directory: it keeps the newest
     partitions in memory)."""
+    data_migrate.ensure(settings)
+    return open_store(settings)
+
+
+def open_store(settings: Settings) -> Any:
+    """:func:`store_for` without the migration, for the migration itself."""
     root = settings.data_dir / STORE
     with _LOCK:
         store = _STORES.get(root)
@@ -259,6 +266,18 @@ def seconds(interval: str) -> int:
     return int(_core.panel_seconds(interval))
 
 
+def market_closes() -> dict[tuple[str, str], tuple[str, str]]:
+    """``(source, market)`` to ``(time zone, close)`` of every market a source serves: where a
+    resampled daily bar ends."""
+    from vector_trading.services.sources import SOURCES
+
+    return {
+        (cls.id, market.id): (market.timezone, market.close)
+        for cls in SOURCES.values()
+        for market in cls.markets
+    }
+
+
 def panel(settings: Settings, selection: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
     """A selection as a Rust ``DataFrame`` plus one summary row per instrument.
 
@@ -266,13 +285,14 @@ def panel(settings: Settings, selection: dict[str, Any]) -> tuple[Any, list[dict
     VN30F1M). A panel has one bar size, ``interval``: an instrument stored finer is resampled up,
     one stored coarser is stamped on the clock (``align_to``) with its latest closed bar and
     ``age_s``; ``read_at`` names the stored size to read an instrument at."""
-    frame, summary = store_for(settings).panel(_prepared(selection))
+    frame, summary = store_for(settings).panel(_prepared(selection), market_closes())
     return frame, [{**r, "first": _iso(r["first"]), "last": _iso(r["last"])} for r in summary]
 
 
 def to_polars(frame: Any) -> pl.DataFrame:
     """A Rust ``DataFrame`` as a Python Polars frame (for writing a dataset file)."""
-    return pl.DataFrame(frame.head(len(frame)))
+    out = pl.DataFrame(frame.head(len(frame)))
+    return out.with_columns(pl.col("datetime").cast(SCHEMA["datetime"]))
 
 
 def panel_frame(
@@ -293,12 +313,27 @@ def panel_interval(
     return str(summary[0]["read_at"]) if summary else ""
 
 
+def series_of(catalog_columns: dict[str, list[Any]]) -> dataset_meta.Series:
+    """The store's catalog as ``(source, market, instrument)`` to ``(vendor symbol, scale)``."""
+    if not catalog_columns:
+        return {}
+    keys = ("source", "market", "instrument", "symbol", "scale")
+    rows = zip(*(catalog_columns[k] for k in keys), strict=True)
+    return {(source, market, name): (vendor, scale) for source, market, name, vendor, scale in rows}
+
+
 def materialize(
-    settings: Settings, selection: dict[str, Any], save_as: str, limit: int = 50
+    settings: Settings,
+    selection: dict[str, Any],
+    save_as: str,
+    limit: int = 50,
+    *,
+    alpha: str | None = None,
+    recipe_key: str | None = None,
 ) -> dict[str, Any]:
     """Save a selection's panel as a dataset any backtest can read, with a provenance sidecar
     that remembers the selection (so the dataset can be rebuilt after a refresh)."""
-    from vector_trading.services import dataset_query, downloads
+    from vector_trading.services import dataset_query
 
     if not data_service.ID_RE.match(save_as):
         raise ConfigError(
@@ -308,22 +343,20 @@ def materialize(
     core_frame, summary = panel(settings, selection)  # validated by Rust
     frame = to_polars(core_frame)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    frame.write_parquet(settings.data_dir / f"{save_as}.parquet")
-    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    previous = downloads.read_meta(settings, save_as) or {}
-    downloads.meta_path(settings, save_as).write_text(
-        json.dumps(
-            {
-                "id": save_as,
-                "ohlcv": {k: v for k, v in selection.items() if v not in (None, [], "")},
-                "instruments": summary,
-                "created": previous.get("created", now),
-                "updated": now,
-                "engine": _core.version(),
-            },
-            indent=2,
-        )
+    target = settings.data_dir / f"{save_as}.parquet"
+    try:
+        previous = dataset_meta.load_raw(dataset_meta.sidecar_path(target)) or {}
+    except DataError:
+        previous = {}  # the selection is written anew over a sidecar nobody can read
+    described = dataset_meta.selection_panel(
+        {k: _plain(v) for k, v in selection.items() if v not in (None, [], "")},
+        summary,
+        series_of(store_for(settings).catalog()),
+        interval=panel_interval(frame, summary, selection),
+        alpha=alpha,
+        recipe_key=recipe_key,
     )
+    dataset_meta.save(target, frame, described, created=previous.get("created"))
     data_service._PANELS.clear()
     head = frame.head(max(1, min(limit, 1000)))
     return {
@@ -333,6 +366,11 @@ def materialize(
         "instruments": summary,
         "saved": data_service.dataset_info(settings, save_as),
     }
+
+
+def _plain(value: Any) -> Any:
+    """A selection value as the sidecar's JSON keeps it."""
+    return dataset_meta.stamp(value) if isinstance(value, datetime) else value
 
 
 def preview(settings: Settings, selection: dict[str, Any], limit: int = 50) -> dict[str, Any]:
@@ -364,9 +402,5 @@ def build_for_alpha(settings: Settings, alpha: str, recipe: dict[str, Any]) -> s
     target = settings.data_dir / f"{dataset_id}.parquet"
     if meta and meta.get("recipe_key") == key and target.is_file():
         return dataset_id
-    materialize(settings, recipe, dataset_id)
-    sidecar = downloads.meta_path(settings, dataset_id)
-    saved = json.loads(sidecar.read_text())
-    saved.update(recipe_key=key, alpha=alpha)
-    sidecar.write_text(json.dumps(saved, indent=2))
+    materialize(settings, recipe, dataset_id, alpha=alpha, recipe_key=key)
     return dataset_id

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
+import itertools
 import math
 import os
 import random
@@ -30,12 +30,21 @@ from vector_trading.intervals import label as interval_label
 from vector_trading.services.settings import Settings
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+SAMPLE_GENERATOR = "geometric-random-walk"
 REQUIRED = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
 INTERVALS = INTERVAL_SECONDS
 _SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "LTCUSDT"]
 
 
+def _migrate(settings: Settings) -> None:
+    """Bring a home of an earlier version up to date before its datasets are used."""
+    from vector_trading.services import data_migrate
+
+    data_migrate.ensure(settings)
+
+
 def _path(settings: Settings, dataset_id: str) -> Path:
+    _migrate(settings)
     if not ID_RE.match(dataset_id):
         raise ConfigError(
             f"dataset id '{dataset_id}' is invalid. Use letters, digits, '_', '-' or '.', "
@@ -182,37 +191,19 @@ def warning_lines(problems: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _provenance(path: Path) -> dict[str, Any]:
-    """Source facts from the sidecar written by a download or a merge (see ``downloads``)."""
-    sidecar = path.with_name(f"{path.stem}.meta.json")
-    out: dict[str, Any] = {"source": None, "market": None, "refreshable": False, "live": False}
-    if sidecar.is_file():
-        try:
-            meta = json.loads(sidecar.read_text())
-        except ValueError:
-            return out
-        out.update(
-            source=meta.get("source"),
-            market=meta.get("market"),
-            refreshable="source" in meta,
-            live=bool(meta.get("live")) and "source" in meta,
-        )
-        if meta.get("merged_from"):
-            out["source"] = "merge of " + ", ".join(meta["merged_from"])
-        if meta.get("ohlcv"):
-            out["source"] = "ohlcv store"
-            out["market"] = ", ".join(sorted({i["market"] for i in meta.get("instruments", [])}))
-    return out
-
-
 def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     """Facts about a dataset: rows, symbols, interval, period, size and fingerprint."""
     path = _path(settings, dataset_id)
     return _facts(dataset_id, path, path)
 
 
-def _facts(dataset_id: str, path: Path, shown: Path) -> dict[str, Any]:
-    """``dataset_info`` of the file ``path`` as the dataset file ``shown``."""
+def _facts(
+    dataset_id: str, path: Path, shown: Path, described: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """``dataset_info`` of the file ``path`` as the dataset file ``shown``; ``described`` is
+    its sidecar when that is not written yet."""
+    from vector_trading.services import dataset_meta
+
     frame = _read(path, shown)
     missing = [c for c in REQUIRED if c not in frame.columns]
     info: dict[str, Any] = {
@@ -228,29 +219,34 @@ def _facts(dataset_id: str, path: Path, shown: Path) -> dict[str, Any]:
         "interval": None,
         "start": None,
         "end": None,
-        **_provenance(shown),
+        **dataset_meta.provenance(shown, frame, described),
     }
+    if "problem" in info:
+        info["problems"].append(info.pop("problem"))
     if missing:
         return info
     ns = _utc_ns(frame["datetime"])
     info["symbols"] = sorted(frame["symbol"].cast(pl.String).unique().to_list())
     info["start"] = _iso(min(ns))
     info["end"] = _iso(max(ns))
-    one = frame.filter(pl.col("symbol") == info["symbols"][0])
-    gaps = sorted(
-        set(
-            b - a
-            for a, b in zip(
-                sorted(_utc_ns(one["datetime"]))[:-1],
-                sorted(_utc_ns(one["datetime"]))[1:],
-                strict=False,
-            )
-        )
-    )
-    if gaps:
-        seconds = gaps[0] // 1_000_000_000
-        info["interval"] = interval_label(seconds)
+    info["interval"] = interval_of(frame)
     return info
+
+
+def interval_of(frame: pl.DataFrame) -> str | None:
+    """The bar size the times of the first symbol show (their smallest step), or ``None``."""
+    if not {"datetime", "symbol"} <= set(frame.columns):
+        return None
+    symbol = frame["symbol"].cast(pl.String)
+    one = frame.filter(symbol == symbol.drop_nulls().min())
+    try:
+        times = sorted(set(_utc_ns(one["datetime"])))
+    except (DataError, pl.exceptions.PolarsError):
+        return None
+    if len(times) < 2:
+        return None
+    step = min(b - a for a, b in itertools.pairwise(times))
+    return interval_label(step // 1_000_000_000)
 
 
 def _iso(ns: int) -> str:
@@ -290,6 +286,7 @@ def _utc_ns_column(column: pl.Series) -> pl.Series:
 
 def list_datasets(settings: Settings) -> list[dict[str, Any]]:
     """Every dataset file, with its facts (a file that cannot be read is listed as invalid)."""
+    _migrate(settings)
     out: list[dict[str, Any]] = []
     for path in sorted(settings.data_dir.glob("*")):
         if path.suffix not in (".parquet", ".csv") or not ID_RE.match(path.stem):
@@ -297,7 +294,16 @@ def list_datasets(settings: Settings) -> list[dict[str, Any]]:
         try:
             out.append(dataset_info(settings, path.stem))
         except Exception as exc:
-            out.append({"id": path.stem, "file": path.name, "valid": False, "problems": [str(exc)]})
+            out.append(
+                {
+                    "id": path.stem,
+                    "file": path.name,
+                    "valid": False,
+                    "problems": [str(exc)],
+                    "kind": None,
+                    "venues": [],
+                }
+            )
     return out
 
 
@@ -406,6 +412,9 @@ def generate_sample(
         raise ConfigError(f"dataset id '{dataset_id}' is invalid.")
     if not 1 <= symbols <= len(_SYMBOLS) or not 20 <= bars_per_symbol <= 200_000:
         raise ConfigError(f"symbols must be 1 to {len(_SYMBOLS)} and bars 20 to 200000.")
+    from vector_trading.services import dataset_meta
+
+    _migrate(settings)
     rng = random.Random(seed)  # noqa: S311 - synthetic sample data, not security
     step = timedelta(seconds=INTERVALS[interval])
     first = datetime(2024, 1, 1, tzinfo=UTC) + step
@@ -429,19 +438,35 @@ def generate_sample(
             rows["close"].append(price)
             rows["volume"].append(rng.uniform(500, 5000) * (1 + 10 * abs(price / open_ - 1)))
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    write_parquet_atomic(pl.DataFrame(rows), settings.data_dir / f"{dataset_id}.parquet")
+    frame = pl.DataFrame(rows).with_columns(pl.col("datetime").cast(pl.Datetime("ns", "UTC")))
+    dataset_meta.save(
+        settings.data_dir / f"{dataset_id}.parquet",
+        frame,
+        dataset_meta.sample(SAMPLE_GENERATOR, seed, _SYMBOLS[:symbols], interval=interval),
+    )
     return dataset_info(settings, dataset_id)
 
 
 def save_upload(
-    settings: Settings, dataset_id: str, filename: str, content: bytes
+    settings: Settings,
+    dataset_id: str,
+    filename: str,
+    content: bytes,
+    source: str | None = None,
+    market: str | None = None,
 ) -> dict[str, Any]:
     """Store an uploaded Parquet or CSV file after checking that the loader accepts it.
 
     The file is written and checked as a temporary next to the dataset and then renamed over it,
     so a failing import leaves a dataset of the same id as it was. A symlinked dataset stays a
     link: the file it points to is replaced. The file keeps an existing file's mode; a new one
-    gets the umask's. A dataset file that a direct write could not open is refused first."""
+    gets the umask's. A dataset file that a direct write could not open is refused first.
+
+    ``source`` and ``market`` state the venue of the bars (Spec 27 section 10.4); the sidecar
+    is written after the file."""
+    from vector_trading.services import dataset_meta
+
+    dataset_meta.check_venue(source, market)
     suffix = Path(filename).suffix.lower()
     if suffix not in (".parquet", ".csv"):
         raise DataError(
@@ -451,20 +476,40 @@ def save_upload(
         raise ConfigError(f"dataset id '{dataset_id}' is invalid.")
     if len(content) > settings.max_upload_mb * 1_000_000:
         raise DataError(f"the file is larger than {settings.max_upload_mb} MB.")
+    _migrate(settings)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     target = settings.data_dir / f"{dataset_id}{suffix}"
     final = Path(os.path.realpath(target)) if target.is_symlink() else target
     temp = final.with_name(f".{final.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     shadowed = suffix == ".csv" and (settings.data_dir / f"{dataset_id}.parquet").is_file()
+    sidecar = dataset_meta.sidecar_path(target)
+    meta_temp = dataset_meta.temporary(sidecar)
     _writable(target)
+    if not shadowed and sidecar.exists() and not sidecar.is_file():
+        raise DataError(f"'{sidecar.name}' is not a regular file. Remove it or use another id.")
     try:
         _write_new(temp, content, final)
-        to_panel(_read(temp, target))
-        # The facts come before the rename, so nothing that can fail runs after the old file is
-        # gone. A CSV beside a Parquet of the same id is shadowed by it: the facts are then the
-        # Parquet's, as ``dataset_info`` gives them.
-        info = dataset_info(settings, dataset_id) if shadowed else _facts(dataset_id, temp, target)
+        frame = _read(temp, target)
+        to_panel(frame)
+        # The facts and the sidecar are made before the rename, so nothing that can fail runs
+        # after the old file is gone. A CSV beside a Parquet of the same id is shadowed by it:
+        # the facts and the sidecar are then the Parquet's.
+        if shadowed:
+            info = dataset_info(settings, dataset_id)
+        else:
+            described = dataset_meta.imported(
+                Path(filename.replace("\\", "/")).name,
+                dataset_meta.symbols_of(frame),
+                interval=interval_of(frame),
+                source=source,
+                market=market,
+            )
+            meta = dataset_meta.build(dataset_id, temp, frame, described)
+            meta_temp.write_text(dataset_meta.encode(meta), encoding="utf-8")
+            info = _facts(dataset_id, temp, target, described)
         os.replace(temp, final)
+        if not shadowed:
+            os.replace(meta_temp, sidecar)
     except OSError as exc:
         if exc.filename != str(temp):
             raise
@@ -472,6 +517,7 @@ def save_upload(
         raise type(exc)(exc.errno, exc.strerror, str(target)) from exc
     finally:
         temp.unlink(missing_ok=True)
+        meta_temp.unlink(missing_ok=True)
     _PANELS.clear()
     return info
 
@@ -508,6 +554,12 @@ def _write_new(temp: Path, content: bytes, final: Path) -> None:
 
 
 def delete_dataset(settings: Settings, dataset_id: str) -> None:
-    """Remove a dataset file."""
-    _path(settings, dataset_id).unlink()
+    """Remove a dataset file and its sidecar."""
+    from vector_trading.services import dataset_meta
+
+    path = _path(settings, dataset_id)
+    path.unlink()
+    sidecar = dataset_meta.sidecar_path(path)
+    if sidecar.is_file():
+        sidecar.unlink()
     _PANELS.clear()

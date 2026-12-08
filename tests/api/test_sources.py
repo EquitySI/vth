@@ -14,8 +14,9 @@ import pytest
 from vector_trading import _core
 from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.services import dataset_query, downloads
+from vector_trading.services.profiles import get_profile
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import DownloadRequest
 
 NOW = datetime.now(UTC)
@@ -134,7 +135,7 @@ def test_vietnam_prices_are_converted_from_thousand_vnd_and_daily_bars_end_at_th
     request = DownloadRequest("vietnam", "hose", ["FPT"], "1d", NOW - timedelta(days=900), NOW)
     bars = source.fetch(source.plan(request)[0], request)
     assert [b.close for b in bars] == [20500.0, 21500.0, 22500.0]
-    assert bars[0].end == datetime(2024, 3, 4, 8, 0, tzinfo=UTC), "15:00 Asia/Ho_Chi_Minh"
+    assert bars[0].end == datetime(2024, 3, 4, 7, 45, tzinfo=UTC), "14:45 Asia/Ho_Chi_Minh"
 
 
 def test_vietnam_intraday_bar_end_is_start_plus_resolution_and_the_period_is_clamped() -> None:
@@ -195,6 +196,30 @@ def test_futures_are_scaled_by_the_contract_multiplier(settings: Settings) -> No
     close = pl.read_parquet(settings.data_dir / "vn30f.parquet")["close"].to_list()
     assert close[0] == pytest.approx(1800.5 * 100_000)
     assert downloads.read_meta(settings, "vn30f")["scale"] == 100_000.0
+
+
+def test_every_market_with_a_profile_closes_when_its_last_session_ends(
+    settings: Settings,
+) -> None:
+    markets = [m for source in SOURCES.values() for m in source.markets if m.profile]
+    assert markets
+    for market in markets:
+        profile = get_profile(settings, market.profile)
+        assert market.timezone == profile.timezone, market.id
+        assert market.close == profile.trading_sessions[-1].split("-")[1], market.id
+
+
+def test_a_market_without_a_profile_states_its_close() -> None:
+    closes = {
+        (source.id, m.id): (m.timezone, m.close)
+        for source in SOURCES.values()
+        for m in source.markets
+        if not m.profile
+    }
+    assert closes[("dnse", "index")] == ("Asia/Ho_Chi_Minh", "14:45")
+    assert closes[("vietnam", "index")] == ("Asia/Ho_Chi_Minh", "14:45")
+    others = {v for (source, _), v in closes.items() if source not in ("dnse", "vietnam")}
+    assert others == {("UTC", "24:00")}
 
 
 # ---- Binance ---------------------------------------------------------------------------------
@@ -527,7 +552,8 @@ def test_merge_join_adds_columns_and_save_as_writes_a_dataset(two: Settings) -> 
     assert out["total"] == 60, "only BRAVO is in both"
     assert "close_b" in out["columns"] and "close" in out["columns"]
     assert out["saved"]["id"] == "joined" and (two.data_dir / "joined.parquet").is_file()
-    assert json.loads((two.data_dir / "joined.meta.json").read_text())["merged_from"] == ["a", "b"]
+    origin = json.loads((two.data_dir / "joined.meta.json").read_text())["origin"]
+    assert origin["inputs"] == ["a", "b"] and origin["mode"] == "join"
     saved = dataset_query.merge(two, {"datasets": ["a", "b"], "save_as": "union", "limit": 1})
     assert saved["saved"]["rows"] == 180 and saved["saved"]["valid"] is True
     with pytest.raises(ConfigError, match="at least two"):

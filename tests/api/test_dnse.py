@@ -93,10 +93,10 @@ def test_minute_bars_end_a_minute_after_their_start_and_stock_prices_are_in_vnd(
 
 def test_daily_bars_end_at_the_close_of_their_hanoi_trading_day() -> None:
     assert bar_end("1d", datetime(2026, 11, 16, 2, 0, tzinfo=UTC)) == datetime(
-        2026, 11, 16, 8, tzinfo=UTC
+        2026, 11, 16, 7, 45, tzinfo=UTC
     )
     assert bar_end("1d", datetime(2026, 11, 16, 0, 0, tzinfo=UTC)) == datetime(
-        2026, 11, 16, 8, tzinfo=UTC
+        2026, 11, 16, 7, 45, tzinfo=UTC
     )
     assert bar_end("1m", datetime(2026, 11, 16, 2, 15, tzinfo=UTC)) == datetime(
         2026, 11, 16, 2, 16, tzinfo=UTC
