@@ -688,6 +688,7 @@ output.
 | CCR-33-4 | D8, D11 and section 10: MCP proposes orders and cancels, and only `vth export actions confirm`, in a terminal, sends them through this service ([Spec 38](38_LIVE_EXPORT.md) section 7.4, [D-92](24_DECISIONS_AND_OPEN_QUESTIONS.md)). D8 states the cross-process account lock and that the MCP bound relies on the BUY LIMIT value. | Specs 33 and 38 |
 | CCR-33-5 | D9 and section 5.6 (#307): the service hands one `client_order_id` to the connector at most once, through a per-account send journal written before the send, and the daily caps count every reserved id. A repeat is answered without a venue call for every connector. Reach: one home and one account name. | Spec 33 |
 | CCR-33-6 | D8, sections 4 and 9 (#314): the caps state their currency. Each account stores `caps_currency` (account document version 2; version 1 reads as none), a real order is sent only for a symbol whose `Connector.instrument(symbol).quote` equals it, a missing currency is `CONNECTOR_CONFIG` and another currency `ORDER_CONSTRAINT`, both on field `caps_currency`; no conversion. `Connector.instrument` is an optional method with a default, proved by behaviour 30; no contract revision bump. | Spec 33 |
+| CCR-33-7 | Section 14.6 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583; planned, not built): the account trail. `ConnectorService` appends every halt, resume, enable, disable and successful sign-in to `<home>/connectors/<connector>-<account>.events.jsonl` (`0600`) under the account's file lock, with its actor and no secret (D7); every order audit row gains `actor` (`user`, `bot:<id>`, `device:<id>`, `live` or `export`; a row written before reads as `null`); `vth connectors log <key>` reads the two files and changes nothing. What an order does, the caps, the guard, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -835,8 +836,7 @@ or order id of the venue, in the venue notes of the connector package.
 ### 14.6 The account trail (planned, CCR-33-7)
 
 > Planned ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It adds a file and a command and
-> a field to the audit row of sections 1 to 13, so its card carries CCR-33-7 (section 12) before any
-> code.
+> a field to the audit row of sections 1 to 13: CCR-33-7, recorded in section 12 before any code.
 
 The Logs view ([Spec 16](16_WEB_UI.md) section 18.43) shows what happened to an account and who did
 it. The order audit already holds the orders; the account events have no record today
