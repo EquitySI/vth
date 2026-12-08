@@ -34,7 +34,9 @@
         "min_notional",
         "tick_size",
         "taker_fee_bps",
-        "maker_fee_bps"
+        "maker_fee_bps",
+        "kind",
+        "profile_hash"
       ],
       "properties": {
         "market_id": {
@@ -96,6 +98,50 @@
         },
         "maker_fee_bps": {
           "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "spot",
+            "stock",
+            "future"
+          ]
+        },
+        "profile_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "settlement_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "sell_tax_bps": {
+          "type": "number",
+          "minimum": 0
+        },
+        "contract_multiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "initial_margin_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "maintenance_margin_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "fee_per_contract": {
+          "type": "number",
+          "minimum": 0
+        },
+        "at_expiry": {
+          "enum": [
+            "roll",
+            "close"
+          ]
         }
       },
       "additionalProperties": true

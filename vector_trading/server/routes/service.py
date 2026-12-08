@@ -104,7 +104,8 @@ def list_profiles(ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
 
 @api.get("/profiles/{profile_id}", tags=["profiles"])
 def get_profile(profile_id: str, ctx: Context = Depends(get_context)) -> dict[str, Any]:
-    profile: dict[str, Any] = profiles.get_profile(ctx.settings, profile_id).to_dict()
+    found = profiles.get_profile(ctx.settings, profile_id, kinds=profiles.KINDS)
+    profile: dict[str, Any] = found.to_dict()
     return profile
 
 

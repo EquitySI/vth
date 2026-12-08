@@ -4,6 +4,10 @@ A profile reference is a ``market_id`` or a path to a YAML file. Files in the us
 first: a user file with the ``market_id`` of a built-in overrides it. ``extends: <id>`` copies the
 fields of that profile, then applies the fields of the file. The merged mapping is validated once,
 in Rust (``MarketProfile.from_dict``).
+
+A profile has a kind (Spec 07 section 2.6). :func:`get_profile` refuses every kind but ``spot``
+unless the caller names the kinds it takes, so a command that runs a profile never runs a
+``stock`` or ``future`` one by accident.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from vector_trading.services.settings import Settings
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "profiles"
 EXTENDS = "extends"
+#: Every kind a profile can have; a caller that only reads or shows a profile takes them all.
+KINDS = ("spot", "stock", "future")
 PROFILE_SUFFIXES = (".yaml", ".yml")
 #: The largest profile file that is read; a profile is a few hundred bytes.
 MAX_PROFILE_BYTES = 1 << 20
@@ -163,9 +169,16 @@ def _merged(
     return {**base, **fields}
 
 
-def _profile(data: dict[str, Any], files: dict[str, ProfileFile], path: Path | None = None) -> Any:
+def _applied(
+    data: dict[str, Any], files: dict[str, ProfileFile], path: Path | None = None
+) -> dict[str, Any]:
+    """The mapping of the file ``path`` (or of YAML text) with its ``extends`` chain applied."""
     seen = frozenset() if path is None else frozenset({path.resolve()})
-    return _core.MarketProfile.from_dict(_merged(data, files, (), seen))
+    return _merged(data, files, (), seen)
+
+
+def _profile(data: dict[str, Any], files: dict[str, ProfileFile], path: Path | None = None) -> Any:
+    return _core.MarketProfile.from_dict(_applied(data, files, path))
 
 
 def parse_profile(text: str, settings: Settings | None = None) -> Any:
@@ -177,7 +190,12 @@ def parse_profile(text: str, settings: Settings | None = None) -> Any:
 
 
 def list_profiles(settings: Settings) -> list[dict[str, Any]]:
-    """Every profile with its validity; an invalid file is listed with its problems."""
+    """Every profile with its validity; an invalid file is listed with its problems.
+
+    ``kind``, ``profile_hash`` and ``settlement_days`` are those of the loaded profile. A file
+    that does not load has the kind it names (``spot`` when it names none), an empty hash and no
+    settlement days.
+    """
     files = profile_files(settings)
     out: list[dict[str, Any]] = []
     for profile_id, source in files.items():
@@ -189,11 +207,21 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
             "overrides": source.overrides,
             "file": source.path.name,
         }
+        kind, profile_hash, settlement_days = "spot", "", None
         try:
-            row["profile"] = _profile(_mapping(_read(source.path)), files, source.path).to_dict()
+            data = _applied(_mapping(_read(source.path)), files, source.path)
+            if data.get("kind") in KINDS:
+                kind = data["kind"]
+            profile = _core.MarketProfile.from_dict(data)
+            row["profile"] = profile.to_dict()
             row["valid"], row["problems"] = True, []
+            profile_hash = profile.profile_hash
+            settlement_days = row["profile"].get("settlement_days")
         except Exception as exc:
             row["profile"], row["valid"], row["problems"] = None, False, _problems(exc)
+        row["kind"] = kind
+        row["profile_hash"] = profile_hash
+        row["settlement_days"] = settlement_days
         out.append(row)
     return out
 
@@ -237,13 +265,27 @@ def find_profile(settings: Settings, reference: str, *, any_path: bool = False) 
     return files[reference]
 
 
-def get_profile(settings: Settings, reference: str, *, any_path: bool = False) -> Any:
+def get_profile(
+    settings: Settings,
+    reference: str,
+    *,
+    any_path: bool = False,
+    kinds: tuple[str, ...] = ("spot",),
+    use: str = "this command",
+) -> Any:
     """The ``MarketProfile`` named by ``reference``: a ``market_id`` or a YAML file path.
 
     A path must lead inside the profiles directory unless ``any_path`` (local command line only).
+    A profile whose kind is not in ``kinds`` is refused; ``use`` names the caller in the message.
     """
     source = find_profile(settings, reference, any_path=any_path)
-    return _profile(_mapping(_read(source.path)), profile_files(settings), source.path)
+    profile = _profile(_mapping(_read(source.path)), profile_files(settings), source.path)
+    if profile.kind not in kinds:
+        raise ConfigError(
+            f"Profile '{profile.market_id}' is kind {profile.kind}; "
+            f"{use} takes kind {' or '.join(kinds)} profiles in this version."
+        )
+    return profile
 
 
 def override_notice(profile_id: str) -> str:
@@ -254,7 +296,8 @@ def override_notice(profile_id: str) -> str:
 def init_text(market_id: str, extends: str | None, settings: Settings) -> str:
     """The YAML of a new profile file: ``extends`` one profile, or a copy of ``binance_spot``."""
     if extends is None:
-        fields = get_profile(settings, "binance_spot").to_dict()
+        # Only copied, not run, so a user override of any kind can be the template.
+        fields = get_profile(settings, "binance_spot", kinds=KINDS).to_dict()
         fields["market_id"] = market_id
         fields["description"] = f"Custom profile {market_id}"
         return yaml.safe_dump(fields, sort_keys=False)
@@ -288,9 +331,16 @@ def init_profile(settings: Settings, output: Path, extends: str | None) -> dict[
 
 
 def validate_yaml(text: str, settings: Settings | None = None) -> dict[str, Any]:
-    """``{valid, problems, profile}`` for YAML text (the UI shows every problem at once)."""
+    """``{valid, problems, profile}`` for YAML text (the UI shows every problem at once); a valid
+    profile also has its ``kind`` and ``profile_hash``."""
     try:
-        profile = parse_profile(text, settings).to_dict()
-        return {"valid": True, "problems": [], "profile": profile}
+        profile = parse_profile(text, settings)
+        return {
+            "valid": True,
+            "problems": [],
+            "profile": profile.to_dict(),
+            "kind": profile.kind,
+            "profile_hash": profile.profile_hash,
+        }
     except Exception as exc:
         return {"valid": False, "problems": _problems(exc), "profile": None}

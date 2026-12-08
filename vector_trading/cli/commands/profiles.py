@@ -60,8 +60,10 @@ def add(app: typer.Typer) -> None:
             {
                 "id": r["id"],
                 "source": "built-in" if r["builtin"] else "user",
+                "kind": r["kind"],
                 "currency": (r["profile"] or {}).get("currency"),
                 "valid": r["valid"],
+                "profile_hash": r["profile_hash"],
                 "description": ((r["profile"] or {}).get("description") or "")[:60],
             }
             for r in rows
@@ -71,8 +73,10 @@ def add(app: typer.Typer) -> None:
             [
                 ("id", "Profile", "l"),
                 ("source", "Source", "l"),
+                ("kind", "Kind", "l"),
                 ("currency", "Currency", "l"),
                 ("valid", "Valid", "l"),
+                ("profile_hash", "Hash", "l"),
                 ("description", "Description", "l"),
             ],
         )
@@ -87,9 +91,10 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import profiles
 
         _notice_override(env, profile_id)
-        data = profiles.get_profile(
-            env.settings, profile_id, any_path=_local(env, profile_id)
-        ).to_dict()
+        profile = profiles.get_profile(
+            env.settings, profile_id, any_path=_local(env, profile_id), kinds=profiles.KINDS
+        )
+        data = {**profile.to_dict(), "kind": profile.kind, "profile_hash": profile.profile_hash}
         return Result(
             "vt.profiles.show.v1",
             data,
@@ -107,11 +112,11 @@ def add(app: typer.Typer) -> None:
             file = str(profiles.profile_path(env.settings, file))
         text_in = c.text_arg(env, "-" if file == "-" else f"@{file}")
         data = profiles.validate_yaml(text_in, env.settings)
-        text = (
-            "Valid."
-            if data["valid"]
-            else "Invalid:\n" + "\n".join(f"  - {p}" for p in data["problems"])
-        )
+        if data["valid"]:
+            pairs = [(key, data[key]) for key in ("kind", "profile_hash")]
+            text = "Valid.\n" + render.record(pairs)
+        else:
+            text = "Invalid:\n" + "\n".join(f"  - {p}" for p in data["problems"])
         result = Result("vt.profiles.validate.v1", data, text)
         result.exit_code = 0 if data["valid"] else 1
         return result
