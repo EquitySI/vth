@@ -2582,10 +2582,13 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
-The app keeps its routes and screens. The width decides the layout ([Spec 16](16_WEB_UI.md) section
-15): below 700 points the tab bar of today; from 700 points a side rail with the same destinations and
-list and detail side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md)
-section 9.3 on the right. This replaces the two-column rule of 6.12 for lists that have a detail.
+The app takes the design's app shell and narrow screens
+([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and keeps every route of today, so the links of 14.9
+and of pairing still open. The width decides the layout ([Spec 16](16_WEB_UI.md) section 15): below
+700 points a tab bar with Menu, Home, Research, Live and Bots; from 700 points a side rail with Home,
+Research, Live and Bots at its top and the bell and the system menu at its bottom, and list and detail
+side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md) section 9.3 on the
+right. This replaces the two-column rule of 6.12 for lists that have a detail.
 The colours follow the shared tokens of [Spec 16](16_WEB_UI.md) section 16.
 
 ### 13.2 The live halt from the phone (a CCR on 4.1 and 4.2)

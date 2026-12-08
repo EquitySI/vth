@@ -366,9 +366,9 @@ heavy work, changing data, the OHLCV store, profiles, starting paper trading, co
 setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
 schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
 pairing codes and device revocation, the tutorial, generating examples, setting up a book, building,
-saving and assigning strategies, the live views Live, Orders, Positions and Logs, the schedules' runs
-board, the symbol lists, an alpha's universe, and the workspace tools of section 14. Setup is in the
-desktop app only (12.4).
+saving and assigning strategies, the live views Orders, Positions and Logs (Live is on every platform,
+row 53), the schedules' runs board, the symbol lists, an alpha's universe, and the workspace tools of
+section 14. Setup is in the desktop app only (12.4).
 
 ### 12.4 Desktop app only
 
@@ -416,9 +416,10 @@ menu or outside the shell, and keeps its address wherever it sits (13.2).
 - **Language**: English or Vietnamese, in the system menu and in Settings (row 34); quant terms stay
   in English. Only the client's words change: no command or schema does.
 - Profiles (S-16) is the screen of the market profiles, "for backtesting"; it is not a bot's profile.
-- The tablet and the phone keep their destinations as built (section 15, 18.2) until their own design
-  (D-128); the narrow layout drawn on 2026-12-08 is not yet a spec. Optimize and Profiles stay PC
-  only, and Accounts appears once an account exists.
+- The tablet and the phone have the narrow layout of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)
+  (section 15, 18.2): Home, Research, Live and Bots, each with the views the app has of the section
+  (12.2). Optimize, Profiles, Strategies, Orders, Positions and Logs stay PC only, and Accounts
+  appears once an account exists.
 - The names of the design's data contract are settled in 13.4.
 
 > The six groups of the earlier plan (Home, Research, Data, Trading, Bots, System; D-106) were replaced
@@ -510,8 +511,8 @@ schedules screen (S-47 here). The ids of this table are the ones the code and th
 | Id | Screen | PC address | App route (tablet, phone) | Platforms | Data |
 |---|---|---|---|---|---|
 | S-01 | Workspace shell: the top bar, the sidebar with the five sections and the bots, the system menu, the main view | every address except `/setup` | - | D W | 18.1 |
-| S-02 | App shell: the three items and the menu (tab bar or rail), connection banner | - | `/(tabs)` | T P | 18.2 |
-| S-03 | Home: the figures, the live accounts, the latest runs and shortcuts (PC); Home as built (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
+| S-02 | App shell: Home, Research, Live and Bots with the system menu (a tab bar with Menu on the phone, a side rail on the tablet), connection banner | - | `/(tabs)` | T P | 18.2 |
+| S-03 | Home: the figures, the live accounts with Halt, the latest runs and shortcuts (PC); the four figures, the live accounts with Halt and the five latest runs as cards (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
 | S-04 | Alpha library | `/alphas` | `/alphas` | D W T P | 18.4 |
 | S-05 | Alpha detail | the dialog of `/alphas` | `/alphas/[name]` | D W T P | 18.5 |
 | S-06 | Alpha pool | `/alphas?view=pool` | - | D W | 18.6 |
@@ -545,13 +546,13 @@ schedules screen (S-47 here). The ids of this table are the ones the code and th
 | S-34 | Command palette | an overlay over every view | - | D W | 18.31 |
 | S-35 | Generate examples: the action, its confirmation and its progress | `/examples`, from the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
 | S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
-| S-37 | Alerts: the list, the top bar's bell and Home's Unread alerts figure | `/alerts` | `/alerts`, from the bell on Home (phone) or at the top of the rail (tablet) | D W T P | 18.34 |
+| S-37 | Alerts: the list, the top bar's bell and Home's Unread alerts figure | `/alerts` | `/alerts`, from the bell on Home (phone) or at the bottom of the rail, above the system menu (tablet) | D W T P | 18.34 |
 | S-38 | Data settings and cache: memory used, the budget, the entries, the SQL limits | `/settings?section=data` | - | D W | 18.35 |
 | S-39 | Strategies: every strategy, its newest version and where its versions run | `/strategies` | - | D W | 18.36 |
 | S-40 | Strategy builder: candidates, correlation, combine, results, save | `/strategies/new` | - | D W | 18.37 |
 | S-41 | Strategy detail and versions | `/strategies/:name` | - | D W | 18.38 |
 | S-42 | Switch an account's version | a dialog over S-19 or S-41 (`assign` in the query) | - | D W | 18.39 |
-| S-43 | Live: every account with its money, orders, positions, last order and Halt | `/trading` | - | D W | 18.40 |
+| S-43 | Live: every account with its money, orders, positions, last order and Halt; one card an account, read only but for Halt (app) | `/trading` | `/(tabs)/live` | D W T P | 18.40 |
 | S-44 | Orders: the open and past orders of every account, with Cancel | `/trading/orders` | - | D W | 18.41 |
 | S-45 | Positions of every account | `/trading/positions` | - | D W | 18.42 |
 | S-46 | Logs: every account's orders and events, and who did each | `/trading/logs` | - | D W | 18.43 |
@@ -2705,7 +2706,7 @@ interface AlertsView {
 | Platform | Where | What it shows |
 |---|---|---|
 | Desktop, web | the top bar's bell (the unread count, in the colour of `worst`), Home's Unread alerts figure (18.3), and `/alerts` | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; the selected alert's detail beside the list when the view is wide enough (14.4) |
-| Tablet | the bell at the top of the side rail; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
+| Tablet | the bell at the bottom of the side rail, above the system menu; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
 | Phone | the bell in the Home header and the badge on the Home tab; `/alerts` | one list; a tap marks the alert read and opens its link (Spec 30 section 14.9) |
 
 - Opening an alert, from its row, its Open or its notification, marks it read and opens its `link`
@@ -3256,25 +3257,30 @@ the market...", a few seconds, reading the broker's public data).
 
 ## 19. Code that changes
 
+A screen taken from the design keeps the design's folder: `web/src/screens/<screen>/` and
+`apps/mobile/src/screens/<screen>/`, with its calls in `web/src/api/` and `apps/mobile/src/api/`. A
+page of `web/src/pages/` stays as the route that shows its screen. The app's rows below name its files
+as built; the screens of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) replace them.
+
 | Part | Files | Spec section |
 |---|---|---|
 | Shell | `web/src/components/Layout.tsx` (the sidebar with the five sections and the bots, the system menu with the language, the top bar with the jobs list, Halt and the bell), new `web/src/components/workspace/` (palette, `useWorkspace` with version 3, `vt-sidebar` with `sections`, the address state of each view) | 13, 14, 18.1, 18.31 |
 | Home | `web/src/pages/Overview.tsx` (the four figures, the live accounts with Halt, the latest runs, Go to; the best runs, venues, alerts card and equity line removed) | 18.3 |
-| Live trading | `web/src/pages/Trading.tsx`, `web/src/pages/TradingOrders.tsx`, `web/src/pages/TradingPositions.tsx`, `web/src/pages/TradingLogs.tsx` (new), the `/trading` routes in `web/src/main.tsx`, the reads in `web/src/api/connectors.ts` | 18.40 to 18.43 |
+| Live trading | `web/src/pages/Trading.tsx`, `web/src/pages/TradingOrders.tsx`, `web/src/pages/TradingPositions.tsx`, `web/src/pages/TradingLogs.tsx` (new), the `/trading` routes in `web/src/routes/trading.tsx`, the reads in `web/src/api/trading.ts` | 18.40 to 18.43 |
 | Schedules | `web/src/pages/Schedules.tsx` and `web/src/components/schedules/` (the list with the last runs, one schedule, `ScheduleForm.tsx` and `TriggerPicker.tsx` with repeats and a cron trigger read only), `web/src/pages/ScheduleRuns.tsx` (new, the runs board), `web/src/api/schedules.ts`, the bot's runs on `web/src/pages/BotWorkspace.tsx`, the scheduled line in `web/src/pages/Chat.tsx`, `web/src/components/bots/NewBotDialog.tsx` and `web/src/components/dock/NewBotFromTemplateDialog.tsx` without an id | 18.21 to 18.24, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12 |
-| Datasets by broker market, universe | `web/src/pages/Datasets.tsx` (market rows, Download by id, Symbols), `web/src/pages/SymbolList.tsx` (new), `web/src/components/alphas/UniversePicker.tsx` (new) used by `web/src/pages/NewAlpha.tsx` and `web/src/pages/Studio.tsx` | 18.7, 18.12, 18.44 |
+| Datasets by broker market, universe | `web/src/pages/Datasets.tsx` (market rows, Download by id, Symbols), `web/src/pages/SymbolList.tsx` (new), the universe picker in `web/src/screens/universe-shared/` (new) used by `web/src/pages/NewAlpha.tsx` and `web/src/pages/Studio.tsx` | 18.7, 18.12, 18.44 |
 | Language | `web/src/i18n/` (new): the design's catalogs, where the English text is the key, one Vietnamese catalog per area and the quant terms kept in English, with their lookup in the JSX factory, used by every screen taken from the design; the pages not taken over yet keep `web/src/locales/en.ts` and `web/src/locales/vi.ts`; both follow `vt-locale` as built (`web/src/lib/i18n.tsx`); the choice moves from the top bar to the system menu in `web/src/components/Layout.tsx` and stays in Settings | 13.1, row 34 |
-| New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/main.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
+| New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/routes/system.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
 | Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
 | Account center | `web/src/pages/Connectors.tsx` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/features/connectors/` (the same groups, read only) | 18.18 |
 | Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block, merge refusal and prefixes); `apps/mobile/src/features/data/` (venue label) | 18.12, 18.13 |
 | Alerts | `web/src/pages/Alerts.tsx` (new), the top bar's bell in `web/src/components/Layout.tsx`, the figure in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/app/alerts.tsx` (new), `apps/mobile/src/features/alerts/` (new: the list and the badge), the bell in `apps/mobile/src/features/home/` and in the rail of `apps/mobile/app/(tabs)/_layout.tsx` | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
 | Tokens and controls | `web/src/styles.css` (unchanged values), `web/src/design/` (new: the design's tokens, controls and data types, taken over as they are), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16 |
-| App layout | `apps/mobile/app/(tabs)/_layout.tsx` (rail at 700 pt), list and detail screens, the chat side panel | 15 |
+| App layout | `apps/mobile/app/(tabs)/_layout.tsx` (the tab bar under 700 pt, the side rail from 700 pt), the design's screens in `apps/mobile/src/screens/` on its controls rewritten for React Native in `apps/mobile/src/design/`, list and detail, the chat side panel | 15 |
 | Pairing | Spec 30 section 12.9 | - |
 | Datasets in one list, SQL, cache | `web/src/pages/Datasets.tsx` (the `--all` list, state, memory, Download), `web/src/pages/DatasetView.tsx` (Table, Chart and SQL views, their address), `web/src/pages/Settings.tsx` (the Data section); the OHLCV page and its route removed | 18.12 to 18.15, 18.35 |
-| Metrics line, pointer values | one `MetricsLine` component used by every result screen and one pointer layer used by every chart: the design's metric strip and pointer in `web/src/design/`, and `apps/mobile/src/components/charts/` | 17.4, 17.5 |
-| Strategies | `web/src/pages/Strategies.tsx`, `web/src/pages/StrategyBuilder.tsx` and `web/src/pages/StrategyDetail.tsx` (new), the switch dialog in `web/src/components/strategies/` (new), the version line in `web/src/pages/Connectors.tsx` and `web/src/pages/Paper.tsx`; the version line in `apps/mobile/src/features/connectors/` and `apps/mobile/src/features/paper/` | 18.36 to 18.39, 18.17 to 18.19 |
+| Metrics line, pointer values | one `MetricsLine` component used by every result screen and one pointer layer used by every chart: the design's metric strip and pointer in `web/src/design/`, and their React Native versions in `apps/mobile/src/design/` | 17.4, 17.5 |
+| Strategies | `web/src/pages/Strategies.tsx`, `web/src/pages/StrategyBuilder.tsx` and `web/src/pages/StrategyDetail.tsx` (new), the switch dialog in `web/src/screens/switch-version/` (new), the version line in `web/src/pages/Connectors.tsx` and `web/src/pages/Paper.tsx`; the version line on the app's account and paper screens | 18.36 to 18.39, 18.17 to 18.19 |
 | Tests | Vitest for the workspace state, the address of each view and the palette; Playwright for navigation by address (reload, back, forward), restore from `vt-workspace` versions 1, 2 and 3, the SQL view's refusal message, the pointer label and both themes; jest for the width classes, the halt sheet and the press-and-hold label | 20 |
 
 ## 20. Checklist
