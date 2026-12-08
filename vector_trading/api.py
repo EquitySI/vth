@@ -144,7 +144,9 @@ def _home(data: Any, profile: Profile) -> Iterator[tuple[Settings, str]]:
         settings.data_dir.mkdir()
         settings.profiles_dir.mkdir()
         frame = pl.DataFrame({name: data[name].to_list() for name in data.columns})
-        data_service.write_parquet_atomic(frame, settings.data_dir / f"{PANEL_ID}.parquet")
+        target = settings.data_dir / f"{PANEL_ID}.parquet"
+        with data_service.locked(target):  # every dataset writer takes its lock
+            data_service.write_parquet_atomic(frame, target)
         text = yaml.safe_dump(resolved.to_dict(), sort_keys=False)
         (settings.profiles_dir / f"{resolved.market_id}.yaml").write_text(text)
         yield settings, resolved.market_id
