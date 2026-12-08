@@ -469,11 +469,17 @@ convenient"). A new account cannot use the alias: `vth connectors add binance --
 with the id to use. Rejected: renaming old accounts (it orphans the credential file, the halt file and
 the audit and changes the order id prefix, the reasons section 2.1 gave against distinct ids).
 
-Removing an account keeps its send journal and audit, so `add_account` refuses a `LIVE` account whose
-name already holds a sandbox's records, or records whose environment cannot be told (an unreadable or
-damaged file, an audit row that does not say `LIVE`, a journal id with no `LIVE` send in the audit),
-with `CONNECTOR_CONFIG` on field `account`: pick another account name. A live account's own records do
-not refuse it, and no file is moved or deleted.
+Removing an account keeps its send journal, audit and fill journal, so `add_account` refuses a `LIVE`
+account whose name already holds a sandbox's records, or records whose environment cannot be told (an
+unreadable or damaged file, an audit row that does not say `LIVE`, a journal id with no `LIVE` send in
+the audit, a fill whose `client_order_id` is not a `LIVE` send in the audit, an unreadable fill line, a
+fill state with no fill), with `CONNECTOR_CONFIG` on field `account`: pick another account name. A live
+account's own records do not refuse it, and no file is moved or deleted. A fill counts as the account's
+own only when it names the core id. A venue may name it otherwise: OKX for a fill read by another
+process (every id with a dash is sent as a digest), Binance the same for an id over 36 characters (or
+outside letters, digits, `-` and `_`), DNSE for an order another session sent. A removed live account
+with such a fill, or with a fill of an order placed at the venue, is refused under its own name and
+needs a new name.
 
 ### 12.5 Safety: a sandbox connector never reaches a real account
 

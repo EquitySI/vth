@@ -45,16 +45,26 @@ from vector_trading.connectors.models import (
     ConnectorConfig,
     Constraints,
     Environment,
+    Fill,
+    FillsPage,
     Instrument,
     OrderAck,
     OrderRequest,
     Quote,
+    Side,
 )
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import (
     ContractCase as BinanceContractCase,
+)
+from vector_trading.connectors.venues.binance.wire import (
+    venue_client_order_id as binance_client_order_id,
+)
+from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
+from vector_trading.connectors.venues.okx.wire import (
+    venue_client_order_id as okx_client_order_id,
 )
 
 MARKER = "S3CR3T-MARKER-c0de"
@@ -1698,6 +1708,20 @@ async def test_live_is_refused_over_a_removed_sandbox_accounts_send(
             '{"at":"2026-11-24T09:00:00.000Z","action":"submit","client_order_id":"c1",'
             '"sent":false,"dry_run":true}\n',
         ),
+        (
+            "fake-main.fills.jsonl",
+            '{"v":1,"fill_id":"f1","client_order_id":"c1","symbol":"BTCUSDT","side":"BUY",'
+            '"qty":"0.01","price":"20000","fee":"0","fee_currency":"USDT",'
+            '"at":"2026-11-24T09:00:00.000Z","read_at":"2026-11-24T09:00:00.000Z"}\n',
+        ),
+        ("fake-main.fills.jsonl", '{"v":1,"fill_id":"f1"'),
+        (
+            "fake-main.fills.state.json",
+            '{"v":1,"cursor":null,"anchor":null,"since":null,'
+            '"read_through":"2026-11-24T09:00:00.000Z","bytes":0,'
+            '"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",'
+            '"excused":[]}\n',
+        ),
     ],
 )
 def test_live_is_refused_over_records_whose_environment_cannot_be_told(
@@ -1720,8 +1744,138 @@ async def test_a_live_account_is_added_again_over_its_own_records(
     await live()
     await svc.submit("fake:main", BUY)
     first = await svc.submit("fake:main", BUY, dry_run=False)
+    await svc.fills("fake:main")
+    fills, unreadable = svc.fill_journal("fake:main").read()
+    assert [item["client_order_id"] for item in fills] == ["c1"] and unreadable == 0
+    assert svc.fill_journal("fake:main").state_path.exists()
     await svc.remove_account("fake:main")
     await live()
     again = await svc.submit("fake:main", BUY, dry_run=False)
     assert again["ack"] == {**first["ack"], "duplicate": True}
     assert await writes(svc) == 0
+
+
+class BybitLiveFake(BinanceLiveFake):
+    """The package's live ``bybit`` class, in memory."""
+
+    id = "bybit"
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@sync
+async def test_live_is_refused_over_an_old_sandbox_accounts_fill_journal(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """An old ``bybit:main`` that left only fills: no audit row and no send."""
+    store.save(
+        AccountDocument(
+            connector="bybit",
+            account="main",
+            environment=Environment.SANDBOX,
+            created_at=T0,
+            updated_at=T0,
+        )
+    )
+    service = make(
+        tmp_path,
+        store,
+        clock,
+        classes={"bybit-sandbox": BybitSandbox, "bybit": BybitLiveFake},
+    )
+    journal = service.fill_journal("bybit:main")
+    fill = Fill(
+        fill_id="e1",
+        client_order_id="1321003749386327552",
+        symbol="BTCUSDT",
+        side=Side.BUY,
+        qty=Decimal("0.005"),
+        price=Decimal("20000"),
+        fee=Decimal("0.000005"),
+        fee_currency="BTC",
+        at=T0,
+    )
+    after = "bybit1:1795510800000:e1"
+    journal.record_locked(None, FillsPage(fills=(fill,), cursor=after), T0)
+    journal.record_locked(after, FillsPage(fills=(), cursor=after), T0)
+    assert journal.state().read_through == T0
+    await service.remove_account("bybit:main")
+    before = _tree(service.root)
+    assert set(before) == {"bybit-main.fills.jsonl", "bybit-main.fills.state.json"}
+
+    _refused_live(service, "bybit:main", service.root)
+
+    assert _tree(service.root) == before
+    assert service.add_account("bybit:fresh", environment="live")["environment"] == "LIVE"
+
+
+def test_live_is_refused_over_a_fill_journal_that_cannot_be_opened(
+    svc: ConnectorService, tmp_path: Path
+) -> None:
+    svc.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elsewhere = tmp_path / "elsewhere.jsonl"
+    elsewhere.write_text("", encoding="utf-8")
+    (svc.root / "fake-main.fills.jsonl").symlink_to(elsewhere)
+    _refused_live(svc, "fake:main", svc.root)
+
+
+def _renaming_fills(venue_name: Callable[[str, str], str]) -> type[Connector]:
+    """A venue whose fills carry its own form of the id, as a read by another process does."""
+
+    class Renamed(FakeConnector):
+        async def fills_since(self, cursor: str | None) -> FillsPage:
+            page = await super().fills_since(cursor)
+            fills = tuple(
+                replace(item, client_order_id=venue_name(item.client_order_id, item.fill_id))
+                for item in page.fills
+            )
+            return replace(page, fills=fills)
+
+    return Renamed
+
+
+@pytest.mark.parametrize(
+    ("order_id", "venue_name"),
+    [
+        pytest.param(
+            "okx-main-1796774400-BTC-USDT-1",
+            lambda core_id, _: okx_client_order_id(core_id),
+            id="okx",
+        ),
+        pytest.param(
+            "binance-mainaccount-1796774400-BTCUSDT-1",
+            lambda core_id, _: binance_client_order_id(core_id),
+            id="binance-over-36",
+        ),
+        pytest.param(
+            "dnse-main-1796774400-ACB-1",
+            lambda _, fill_id: f"dnse-{fill_id}",
+            id="dnse",
+        ),
+    ],
+)
+@sync
+async def test_a_live_account_whose_fills_do_not_name_its_orders_needs_a_new_name(
+    tmp_path: Path,
+    store: MemoryStore,
+    clock: Clock,
+    order_id: str,
+    venue_name: Callable[[str, str], str],
+) -> None:
+    """Spec 34, 12.4: such a journal cannot be told from another account's, so it refuses."""
+    service = make(tmp_path, store, clock, classes={"fake": _renaming_fills(venue_name)})
+    service.add_account("fake:main", environment="live", fields=CREDS)
+    service.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
+    await service.auth("fake:main")
+    await service.submit("fake:main", {**BUY, "client_order_id": order_id}, dry_run=False)
+    page = await service.fills("fake:main")
+    assert [item["client_order_id"] for item in page["fills"]] != [order_id]
+    assert len(page["fills"]) == 1
+    await service.remove_account("fake:main")
+    _refused_live(service, "fake:main", service.root)
