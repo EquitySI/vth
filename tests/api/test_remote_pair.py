@@ -308,9 +308,7 @@ def test_pair_page_of_a_tls_server_carries_the_fingerprint(tmp_path: Path) -> No
     assert "type:" not in page
 
 
-@pytest.mark.parametrize(
-    "other", [{"scheme": "http"}, {"port": 9999}, {"host": "192.168.1.20"}]
-)
+@pytest.mark.parametrize("other", [{"scheme": "http"}, {"port": 9999}, {"host": "192.168.1.20"}])
 def test_pair_page_takes_no_fingerprint_of_another_server(
     tmp_path: Path, other: dict[str, Any]
 ) -> None:
