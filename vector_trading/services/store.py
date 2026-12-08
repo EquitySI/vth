@@ -17,6 +17,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, StoreError
 from vector_trading.fence import refuse_alpha_code
 from vector_trading.services import alerts as alerts_service
+from vector_trading.services import alpha_sources
 from vector_trading.services import series as series_forms
 from vector_trading.services.store_columns import STEP_COLUMNS as STEP_COLUMNS
 from vector_trading.services.store_columns import STEP_METRICS as STEP_METRICS
@@ -115,6 +116,7 @@ class Store:
             raise StoreError(
                 f"run kind '{kind}' is unknown. Use one of {', '.join(sorted(KINDS))}."
             )
+        now = datetime.now(UTC)
         with self._tx() as c:
             c.execute(
                 "INSERT INTO runs (id, kind, alpha, source_hash, dataset, dataset_fingerprint, "
@@ -129,12 +131,15 @@ class Store:
                     facts.get("dataset_fingerprint"),
                     facts.get("profile"),
                     "running",
-                    datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                     json.dumps(request),
                     facts.get("config_hash"),
                     facts.get("config_json"),
                     facts.get("engine_version"),
                 ),
+            )
+            alpha_sources.record_run(  # Spec 40 section 8.2, in the run's own transaction
+                c, request, facts.get("alpha"), facts.get("source_hash"), now
             )
 
     def find_by_config_hash(self, config_hash: str, kind: str) -> str | None:

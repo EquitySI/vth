@@ -476,11 +476,13 @@ two indexes, in `0004_alerts.sql`. It only adds a table; the upgrade first copie
 `services/store_migrate.py`, which holds the migration steps of section 5.5; it never runs the run
 store's step that marks `running` runs interrupted.
 
-**Version 5, planned** ([Spec 40](40_STRATEGIES.md) section 9.2): the strategy tables
+**Version 5, built** ([Spec 40](40_STRATEGIES.md) section 9.2): the strategy tables
 (`alpha_sources`, `strategies`, `strategy_versions`, `strategy_looks`, `account_assignments` and
-`strategy_decisions`) in `0005_strategies.sql`, after the alerts table of version 4
-([Spec 30](30_MOBILE_REMOTE.md) section 14.6); whichever card is built first takes the lower number.
-It only adds tables. `runs delete` refuses a run that a saved strategy version names.
+`strategy_decisions`) in `0005_strategies.sql`. It only adds tables; the upgrade first copies the
+file, like every upgrade. `services/alpha_sources.py` writes `alpha_sources`
+([Spec 40](40_STRATEGIES.md) section 8.2), and `create_run` records a run's source in the
+transaction that creates the run. The other five tables stay empty until strategies are built;
+`runs delete` will then refuse a run that a saved strategy version names.
 
 ### 5.4 Python API
 
