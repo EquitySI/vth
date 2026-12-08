@@ -4,6 +4,7 @@ never lose each other's bars. Temporary homes only."""
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -23,7 +24,7 @@ pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
 )
 
-from vector_trading import _core
+from vector_trading import _core, api
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data, data_migrate, dataset_meta, downloads
 from vector_trading.services.settings import Settings, load_settings
@@ -91,6 +92,186 @@ def bars(symbol: str, first: int, count: int) -> pl.DataFrame:
 def sample(settings: Settings, dataset_id: str = "panel") -> Path:
     data.generate_sample(settings, dataset_id, symbols=2, bars_per_symbol=30)
     return settings.data_dir / f"{dataset_id}.parquet"
+
+
+# ---- the one-time migration ---------------------------------------------------------------------
+
+DAY = datetime(2024, 3, 4, tzinfo=UTC)
+OLD_END, NEW_END = timedelta(hours=8), timedelta(hours=7, minutes=45)
+
+
+def daily(symbol: str, *days: int) -> pl.DataFrame:
+    """Daily bars as an earlier version ended them, at 08:00 UTC."""
+    n = len(days)
+    frame = bars(symbol, 0, n)
+    times = [DAY + timedelta(days=d) + OLD_END for d in days]
+    return frame.with_columns(pl.Series("datetime", times, dtype=pl.Datetime("ns", "UTC")))
+
+
+def stored(frame: pl.DataFrame) -> pl.DataFrame:
+    """``frame`` as rows of a daily file of the store."""
+    return frame.with_columns(
+        pl.lit("dnse").alias("source"),
+        pl.lit("hose").alias("market"),
+        pl.col("symbol").alias("instrument"),
+        pl.lit(1.0).alias("scale"),
+    ).select(
+        "datetime", "source", "market", "symbol", "instrument",
+        "open", "high", "low", "close", "volume", "scale",
+    )  # fmt: skip
+
+
+def old_home(settings: Settings) -> tuple[Path, Path, Path]:
+    """A home to migrate: a Vietnamese daily dataset, a second one and a daily store file."""
+    for name in ("hose", "other"):
+        daily("FPT", 0).write_parquet(settings.data_dir / f"{name}.parquet")
+        sidecar = {
+            "id": name, "source": "dnse", "market": "hose", "interval": "1d",
+            "symbols": ["FPT"], "scale": None, "request": {}, "skipped": [], "live": False,
+        }  # fmt: skip
+        (settings.data_dir / f"{name}.meta.json").write_text(json.dumps(sidecar))
+    folder = settings.data_dir / "store" / "1d"
+    folder.mkdir(parents=True)
+    stored(daily("FPT", 0)).write_parquet(folder / "2024.parquet")
+    data_migrate._DONE.discard(settings.data_dir)
+    return settings.data_dir / "hose.parquet", settings.data_dir / "other.parquet", folder
+
+
+def ends(path: Path) -> list[timedelta]:
+    """The time of day of every bar of a file."""
+    times = pl.read_parquet(path)["datetime"]
+    return [t - t.replace(hour=0, minute=0) for t in times]
+
+
+def marked(settings: Settings) -> bool:
+    return (settings.data_dir / data_migrate.MARKER).is_file()
+
+
+def migrate_again(settings: Settings) -> None:
+    """The migration as the next start of vth runs it."""
+    data_migrate._DONE.discard(settings.data_dir)
+    data_migrate.ensure(settings)
+
+
+def test_the_store_takes_the_lock_the_migration_names(settings: Settings) -> None:
+    store = _core.Store(str(settings.data_dir / "store"))
+    store.ingest(daily("FPT", 0).to_dict(as_series=False), "dnse", "hose", "1d")
+    assert (settings.data_dir / "store" / ".lock" / "1d-2024.lock").is_file()
+
+
+@pytest.mark.parametrize("busy", ["dataset", "store"])
+def test_a_migration_that_cannot_lock_a_file_leaves_it_and_runs_again(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    busy: str,
+) -> None:
+    hose, other, folder = old_home(settings)
+    year = folder / "2024.parquet"
+    monkeypatch.setattr(data, "LOCK_WAIT_S", 0.3)
+    if busy == "dataset":
+        lock = settings.data_dir / ".lock" / "hose.lock"
+        kept, done = [hose, hose.with_suffix(".meta.json")], [other, year]
+    else:
+        lock = folder.parent / ".lock" / "1d-2024.lock"
+        kept, done = [year], [hose, other]
+    before = [path.read_bytes() for path in kept]
+
+    with held_elsewhere(lock):
+        data_migrate.ensure(settings)
+
+    assert [path.read_bytes() for path in kept] == before
+    assert BUSY in caplog.text
+    assert not marked(settings)
+    assert [ends(path) for path in done] == [[NEW_END]] * 2  # the rest was migrated
+    assert not list(settings.data_dir.rglob("*.tmp"))
+
+    migrate_again(settings)
+    assert [ends(path) for path in (hose, other, year)] == [[NEW_END]] * 3
+    assert marked(settings)
+
+
+# The child takes a lock, says so, then replaces the file before it lets go.
+WRITE_UNDER_LOCK = """
+    import os, sys, time
+    from vector_trading import _core
+    with _core.FileLock(sys.argv[1]):
+        print("held", flush=True)
+        time.sleep(1.5)
+        os.replace(sys.argv[2], sys.argv[3])
+"""
+
+
+@pytest.mark.parametrize("kind", ["dataset", "store"])
+def test_the_migration_keeps_the_bars_another_writer_adds_while_it_waits(
+    settings: Settings, tmp_path: Path, kind: str
+) -> None:
+    hose, _, folder = old_home(settings)
+    more = tmp_path / "more.parquet"
+    if kind == "dataset":
+        lock, target = settings.data_dir / ".lock" / "hose.lock", hose
+        daily("FPT", 0, 1).write_parquet(more)
+    else:
+        lock, target = folder.parent / ".lock" / "1d-2024.lock", folder / "2024.parquet"
+        stored(daily("FPT", 0, 1)).write_parquet(more)
+
+    child = spawn(WRITE_UNDER_LOCK, lock, more, target)
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline() == "held\n"
+        data_migrate.ensure(settings)  # waits for the child's write, then reads it
+    finally:
+        child.communicate(timeout=30)
+
+    assert child.returncode == 0
+    assert ends(target) == [NEW_END, NEW_END]
+    assert marked(settings)
+
+
+def test_the_migration_does_not_wait_for_a_lock_it_holds(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A rewrite locks the dataset again inside the migration's lock on it: no wait may happen.
+    hose, other, _ = old_home(settings)
+    monkeypatch.setattr(data, "LOCK_WAIT_S", 0.0)
+    data_migrate.ensure(settings)
+    assert BUSY not in caplog.text
+    assert [ends(hose), ends(other)] == [[NEW_END]] * 2
+    assert marked(settings)
+
+
+def test_a_thread_that_holds_a_dataset_never_waits_for_the_migration(settings: Settings) -> None:
+    # The other process runs the migration and would wait for the dataset this thread holds:
+    # waiting for it here would be the two waiting for each other.
+    hose, _, _ = old_home(settings)
+    with held_elsewhere(settings.home / "locks" / "datasets.lock"), data.locked(hose):
+        started = time.monotonic()
+        data_migrate.ensure(settings)
+        assert time.monotonic() - started < 5.0  # its own wait is 120 s
+    assert not marked(settings)
+    data_migrate.ensure(settings)  # not marked as done: the next use outside the lock runs it
+    assert marked(settings)
+
+
+def test_the_panel_of_the_python_api_is_written_under_its_lock(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_HOME", str(settings.home))
+    write = data.write_parquet_atomic
+    seen: list[str] = []
+
+    def probe(frame: pl.DataFrame, target: Path) -> None:
+        lock = target.parent / ".lock" / f"{target.stem}.lock"
+        with pytest.raises(DataError, match=BUSY), _core.FileLock(str(lock), 0):
+            pass
+        seen.append(target.name)
+        write(frame, target)
+
+    monkeypatch.setattr(data, "write_parquet_atomic", probe)
+    panel = data.to_panel(daily("FPT", 0, 1))
+    with api._home(panel, "binance_spot"):
+        pass
+    assert seen == [f"{api.PANEL_ID}.parquet"]
 
 
 # ---- the lock itself ----------------------------------------------------------------------------

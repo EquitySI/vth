@@ -7,6 +7,12 @@ sidecar for every dataset that has none. The first use of the datasets runs it;
 a marker file in the data directory stops it from running again. A data directory that holds
 nothing yet gets the marker at once.
 
+Locks (Spec 27 section 11.5): the migration's own lock comes first. Under it, one at a time, it
+takes the store's lock of a daily file or the writer lock of a dataset, around the read and the
+rewrite. Nothing that holds one of those two waits for the migration, so no two processes can wait
+for each other. A lock another writer keeps too long leaves that file as it was and the migration
+unmarked.
+
 Every file is replaced atomically, a dataset's Parquet file before its sidecar, and a sidecar
 that is already ``vt.dataset.v2`` is never touched again, so a run that was interrupted can run
 again. A file that cannot be read is reported and left as it was; the marker is then not written,
@@ -27,6 +33,7 @@ from typing import Any
 
 import polars as pl
 
+from vector_trading import _core
 from vector_trading.errors import DataError
 from vector_trading.services import data as data_service
 from vector_trading.services import dataset_meta
@@ -52,6 +59,10 @@ def ensure(settings: Settings) -> None:
     datasets either way, and what could not be migrated is logged."""
     data_dir = settings.data_dir
     if data_dir in _DONE or getattr(_RUNNING, "on", False):
+        return
+    # A thread that holds a dataset lock never waits for the migration, which may want that lock.
+    # It ran, or was tried, before the lock was taken.
+    if getattr(data_service._HELD, "paths", None):
         return
     with _MUTEX:
         if data_dir in _DONE:
@@ -102,7 +113,8 @@ def run(settings: Settings) -> dict[str, list[str]]:
     series = _store(settings, report)
     for data_file in _datasets(settings.data_dir):
         try:
-            _dataset(data_file, series, report)
+            with data_service.locked(data_file):  # no other writer between the read and the write
+                _dataset(data_file, series, report)
         except Exception as exc:
             _problem(report, data_file.name, exc)
     if not report["problems"]:
@@ -197,6 +209,13 @@ def _store(settings: Settings, report: dict[str, list[str]]) -> dict[Any, Any]:
 
 
 def _store_file(path: Path) -> bool:
+    """Re-stamp one daily file of the store, under the lock the store's own writers take for it."""
+    lock = path.parent.parent / ".lock" / f"1d-{path.stem}.lock"
+    with _core.FileLock(str(lock), data_service.LOCK_WAIT_S):
+        return _restamp_store_file(path)
+
+
+def _restamp_store_file(path: Path) -> bool:
     frame = pl.read_parquet(io.BytesIO(path.read_bytes()))
     theirs = pl.any_horizontal(
         (pl.col("source") == source) & (pl.col("market") == market)

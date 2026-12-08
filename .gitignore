@@ -14,6 +14,7 @@ data/*.parquet
 !data/sample_vn30_panel.parquet
 data/*.meta.json
 data/store/
+data/.lock/
 data/.dataset-v2.json
 /locks/
 .DS_Store
