@@ -7,7 +7,7 @@
 | **Owner lane** | PRF |
 | **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation), `crates/vt-io/src/profile_loader.rs` (YAML, `extends`, directories), `crates/vt-core/profiles/*.yaml` (built-ins, embedded); Python: `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
-| **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. No settlement, margin, tax or price-limit rules. |
+| **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends it: settlement, a sell tax, margin and contract multipliers belong to the `stock` and `future` kinds, in backtests only. No price-limit rules. |
 
 ---
 
@@ -18,8 +18,13 @@ trade can be, what it costs, whether short positions are allowed, and when bars 
 reads these rules. It contains no venue-specific `if` statements.
 
 Version 1 ships six built-in profiles (section 5) and supports **custom profiles** written as YAML
-files. Everything else a real venue can have (settlement locks, margin, funding, taxes, daily
-price limits, contract multipliers) is out of scope. See "What a profile does not describe" below.
+files. Every built-in profile is of kind `spot`: instant settlement, no margin, no multiplier.
+
+Settlement, margin and contract multipliers are modelled for the `stock` and `future` kinds
+(section 2.6), in backtests only ([D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Their profiles load,
+list and validate today; the engine that trades them (section 10) is not built, so every command that
+runs a profile refuses the two kinds. Everything else a real venue can have (funding, borrow cost,
+daily price limits, other taxes) is out of scope. See "What a profile does not describe" below.
 
 A profile describes **the venue**, not the strategy. Whether a strategy is long-only or
 market-neutral is a **position mode** in `RiskConfig` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)),
@@ -29,9 +34,9 @@ not a profile field.
 
 | Not modelled | Consequence for results |
 |---|---|
-| Settlement delay, share lots, margin calls, liquidation | The simulated account can always sell what it holds and is never liquidated. Leverage above 1 is a simple limit (section 2.3), with no interest and no liquidation. |
+| Settlement delay, share lots, margin calls, liquidation (kind `spot`) | The simulated account can always sell what it holds and is never liquidated. Leverage above 1 is a simple limit (section 2.3), with no interest and no liquidation. |
 | Funding rates, borrow cost | A simulated short position is free to hold. Results with shorts are optimistic and the report says so. |
-| Taxes | None are charged. |
+| Taxes (other than the `sell_tax_bps` of a `stock` profile) | None are charged. |
 | Daily price limits, trading halts, auctions | Fills use bar prices only. |
 | Order book depth | Slippage is a flat number of basis points; a volume cap limits size. |
 
@@ -41,7 +46,8 @@ Every backtest and paper session prints these assumptions ([Spec 10](10_BACKTEST
 
 A Rust struct (`profile.rs`, `serde`). Field names are the YAML keys. `vt-io` reads the YAML
 (including `extends`, the user directory and the built-ins) and `vt-core` validates the merged map;
-every validation rule and its message exists once, in `profile.rs`.
+every validation rule and its message exists once, in `profile.rs`. The fields of sections 2.1 to 2.4
+belong to every kind; section 2.6 adds `kind` and the fields only one kind has.
 
 ### 2.1 Identity
 
@@ -93,7 +99,44 @@ the account currency (the simulation does not model paying fees in a third asset
 | `min_qty >= lot_size` | "min_qty must be at least lot_size." |
 | `max_leverage >= 1` | "max_leverage must be 1.0 or more." |
 | Unknown keys are rejected | "Unknown field 'board_lot'. Did you mean 'lot_size'?" (suggest the closest known key) |
-| Removed keys give a pointer | Keys such as `account_model`, `settlement_trading_days`, `price_band_pct`, `tax_on_sell_bps`, `initial_margin_pct`, `contract_multiplier`, `price_scale` fail with "Field 'x' is not supported in this version (see Spec 07, section 1)." |
+| Removed keys give a pointer | Keys such as `account_model`, `settlement_trading_days`, `price_band_pct`, `tax_on_sell_bps`, `price_scale` fail with "Field 'x' is not supported in this version (see Spec 07, section 1)." |
+| A key of one kind needs that kind (section 2.6) | "Field 'contract_multiplier' needs kind: future." (also for `initial_margin_pct` and the other keys of section 2.6, whatever their value) |
+
+### 2.6 Kinds
+
+`kind` says what is traded. Every other field of sections 2.1 to 2.4 keeps its meaning for every
+kind.
+
+| Field | Kind | Type | Required | Rule | Meaning |
+|---|---|---|---|---|---|
+| `kind` | all | str | no, default `spot` | `spot`, `stock` or `future` | What is traded |
+| `settlement_days` | `stock` | int | yes | 0 to 5 | T+n: sold cash becomes usable, and bought shares become sellable, `n` trading days after the fill |
+| `sell_tax_bps` | `stock` | float | yes | `>= 0`; write `0` when there is none | Tax on the value of every sell, in basis points |
+| `allow_short` | `stock` | bool | yes | must be `false` | Short stock needs borrow data |
+| `contract_multiplier` | `future` | float | yes | `> 0` | Currency per 1.0 of price per contract |
+| `initial_margin_pct` | `future` | float | yes | `> 0` and `<= 1` | Margin needed to open, as a fraction of the contract value |
+| `maintenance_margin_pct` | `future` | float | yes | `> 0` and `<= initial_margin_pct` | Below it the position is in shortfall |
+| `fee_per_contract` | `future` | float | no, default `0` | `>= 0` | Fee per contract traded, added to the `taker_fee_bps` fee |
+| `at_expiry` | `future` | str | yes | `roll` or `close` | What happens to a position when its contract ends |
+| `lot_size` | `future` | float | yes | a whole number `>= 1` | Contracts trade in whole lots |
+
+Messages, besides those of section 2.5: "settlement_days: required for kind stock.",
+"allow_short: kind stock must be false in this version (short stock needs borrow data).",
+"maintenance_margin_pct must not exceed initial_margin_pct." and "lot_size: kind future trades whole
+contracts." A `null` or non-finite value of a required field counts as missing; of
+`fee_per_contract` it is refused rather than read as 0.
+
+`to_dict()` gives a `stock` or `future` profile its `kind` and the fields of that kind. A `spot`
+profile's dictionary has no `kind` key: it is the same dictionary as before kinds existed, so stored
+runs and their `config_hash` do not change.
+
+`MarketProfile.profile_hash` is the first 16 hex characters of the SHA-256 of the canonical JSON of
+`to_dict()` (sorted keys, no spaces). It is the same in every process and for any order of the YAML
+keys, and changes with any field. Numbers are written as the engine writes them (`0.00001`, `10.0`).
+
+Only a caller that asks for them gets a `stock` or `future` profile: `get_profile` takes
+`kinds=("spot",)` unless told otherwise and refuses the rest with "Profile '<id>' is kind <kind>;
+<use> takes kind spot profiles in this version."
 
 ## 3. Validation
 
@@ -250,6 +293,15 @@ vth profiles validate profiles/my_exchange.yaml [--json]
 vth profiles init -o profiles/my_exchange.yaml [--extends binance_spot]
 vth profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31   # list trading days
 ```
+
+`list`, `show` and `validate` take every kind and print `kind` and `profile_hash` (section 2.6):
+they are additive fields of `vt.profiles.list.v1`, `vt.profiles.show.v1` and the data of a valid
+`vt.profiles.validate.v1`. A `list` row also has `settlement_days`, null but for a `stock` profile.
+The row of a file that does not load has the kind it names (`spot` when none), an empty
+`profile_hash` and a null `settlement_days`. `calendar` takes kind `spot` profiles.
+
+`paper start` refuses a `stock` or `future` profile with a message that says "paper trading takes
+kind spot profiles in this version".
 
 ## 8. Acceptance checklist
 
