@@ -121,7 +121,7 @@ def _format_banner(
 ) -> str:
     from vector_trading.services.remote import pairing
     from vector_trading.services.remote.address import BANNER_NETWORK_LINES, classify
-    from vector_trading.services.remote.link import build_link
+    from vector_trading.services.remote.link import build_short_link
 
     host_disp = f"[{advertised_host}]" if ":" in advertised_host else advertised_host
     url = f"{scheme}://{host_disp}:{port}"
@@ -153,14 +153,9 @@ def _format_banner(
         lines.append(f"  fingerprint {fingerprint}")
 
     if pair_code is not None:
-        from vector_trading.services.remote import qr
-
         code_disp = pairing.format_code(pair_code.code)
-        link = build_link(advertised_host, port, pair_code.code, name, fp=fingerprint)
-        qr_block = qr.render(link)
         lines.append(f"pair a phone: code {code_disp}, expires {pair_code.expires} (in 5 min)")
-        lines.append(f"  {link}")
-        lines.append(qr_block)
+        lines.append(f"  {build_short_link(scheme, advertised_host, port)}")
 
     return "\n".join(lines)
 
@@ -372,6 +367,11 @@ def add(app: typer.Typer) -> None:
         os.environ["VT_REMOTE_NAME"] = server_name
         os.environ["VT_REMOTE_HOST"] = advertised_host
         os.environ["VT_REMOTE_PORT"] = str(final_port)
+        # The pair page puts it in the app link; an inherited value must not survive.
+        if tls_cert is not None:
+            os.environ["VT_REMOTE_FP"] = tls_cert.fingerprint
+        else:
+            os.environ.pop("VT_REMOTE_FP", None)
         if env.settings.home:
             os.environ["VT_HOME"] = str(env.settings.home)
 

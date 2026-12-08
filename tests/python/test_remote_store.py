@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import concurrent.futures
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.services.remote.store import Device, PairCode, RemoteStore
+from vector_trading.services.remote.store import (
+    Device,
+    PairCode,
+    RemoteStore,
+    idle_expires,
+)
 
 
 def test_remote_store_create_and_pending(tmp_path: Path) -> None:
@@ -220,3 +226,105 @@ def test_revoke_and_revoke_all(tmp_path: Path) -> None:
     assert len(all_devs) == 2
     assert all_devs[0].id == d2.id
     assert all_devs[1].id == d1.id
+
+
+START = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+
+
+def _store(tmp_path: Path, now: list[datetime]) -> RemoteStore:
+    return RemoteStore(tmp_path / "remote" / "remote.sqlite3", clock=lambda: now[0])
+
+
+def test_a_new_code_ends_the_earlier_unused_codes(tmp_path: Path) -> None:
+    store = _store(tmp_path, [START])
+
+    first = store.create_code(ttl_seconds=300)
+    assert first.replaced == 0
+    second = store.create_code(ttl_seconds=300)
+    assert second.replaced == 1
+    assert store.pending_codes() == 1
+
+    assert store.redeem(first.code, "Old", "ios", "10.0.0.1") is None
+    assert store.redeem(second.code, "New", "ios", "10.0.0.1") is not None
+
+
+def test_a_used_or_expired_code_is_not_counted_as_replaced(tmp_path: Path) -> None:
+    now = [START]
+    store = _store(tmp_path, now)
+
+    used = store.create_code(ttl_seconds=300)
+    assert store.redeem(used.code, "Phone", "ios", "10.0.0.1") is not None
+    store.create_code(ttl_seconds=60)
+    now[0] += timedelta(seconds=61)
+
+    assert store.create_code(ttl_seconds=300).replaced == 0
+
+
+def test_a_failed_create_keeps_the_earlier_code(tmp_path: Path) -> None:
+    store = _store(tmp_path, [START])
+    first = store.create_code(ttl_seconds=300, new_code=lambda: "ABCDEFGH")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.create_code(ttl_seconds=300, new_code=lambda: "ABCDEFGH")
+
+    assert store.redeem(first.code, "Phone", "ios", "10.0.0.1") is not None
+
+
+@pytest.mark.parametrize("ttl", [60, 900])
+def test_code_ttl_limits_are_accepted(tmp_path: Path, ttl: int) -> None:
+    store = _store(tmp_path, [START])
+
+    code = store.create_code(ttl_seconds=ttl)
+
+    assert code.expires == (START + timedelta(seconds=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.mark.parametrize("ttl", [59, 901, 3600])
+def test_code_ttl_outside_the_range_is_refused(tmp_path: Path, ttl: int) -> None:
+    store = _store(tmp_path, [START])
+
+    with pytest.raises(ConfigError, match="between 60 and 900"):
+        store.create_code(ttl_seconds=ttl)
+
+    assert store.pending_codes() == 0
+
+
+def test_a_device_idle_for_90_days_is_revoked(tmp_path: Path) -> None:
+    now = [START]
+    store = _store(tmp_path, now)
+    code = store.create_code(ttl_seconds=300)
+    paired = store.redeem(code.code, "Phone", "ios", "10.0.0.1")
+    assert paired is not None
+    device, token = paired
+    assert idle_expires(device) == "2027-02-20T10:00:00Z"
+
+    now[0] = START + timedelta(days=90, seconds=-1)
+    assert store.revoke_idle(device) is False
+    assert store.device_for_token(token) is not None
+
+    now[0] = START + timedelta(days=90)
+    assert store.revoke_idle(device) is True
+    assert store.device_for_token(token) is None
+    revoked = store.devices()[0]
+    assert revoked.revoked == 1
+    assert revoked.revoked_at == "2027-02-20T10:00:00Z"
+    assert idle_expires(revoked) is None
+    # A request that read the device before the revoke is refused too, and nothing is rewritten.
+    now[0] += timedelta(seconds=5)
+    assert store.revoke_idle(device) is True
+    assert store.devices()[0].revoked_at == "2027-02-20T10:00:00Z"
+
+
+def test_a_device_seen_since_it_was_read_is_not_revoked(tmp_path: Path) -> None:
+    now = [START]
+    store = _store(tmp_path, now)
+    code = store.create_code(ttl_seconds=300)
+    paired = store.redeem(code.code, "Phone", "ios", "10.0.0.1")
+    assert paired is not None
+    stale, token = paired
+
+    now[0] = START + timedelta(days=90)
+    store.touch(stale.id, "10.0.0.1")
+
+    assert store.revoke_idle(stale) is False
+    assert store.device_for_token(token) is not None

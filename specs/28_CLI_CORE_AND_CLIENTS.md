@@ -136,7 +136,11 @@ exists, has its text and JSON form and a test.
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2) | G | | [x] |
 | chat | `chat search` | G | | [x] |
 | chat | `chat send` | G | S | [x] |
-| remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
+| remote | `remote pair` (`vt.remote.pair.v2`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
+| remote | `remote devices` (`vt.remote.devices.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
+| remote | `remote revoke` (`vt.remote.revoke.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
+| remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
+| remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots soul show`, `set`, `reset`; `bots profile show`; `bots templates list`, `show`; `bots skills list`, `show`, `set`, `delete`; `bots shared-skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | bots | `bots migrate` ([Spec 39](39_BOT_DOCK.md) section 5; not a gateway command) | | | [x] |
 | departments | `departments list`, `show`, `create`, `edit`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.4) | G | | [x] |

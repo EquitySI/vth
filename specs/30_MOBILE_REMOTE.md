@@ -7,7 +7,7 @@
 | **Decisions** | [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (mobile app as a remote), M-1 to M-9 below, [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
-| **Planned** | Section 12: pairing by a short link and a typed code, no QR ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14: an in-app alerts list, which amends M-8 for the list only; push notifications and a cloud relay stay out ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
+| **Planned** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14: an in-app alerts list, which amends M-8 for the list only; push notifications and a cloud relay stay out ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
 `main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
@@ -24,8 +24,8 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 
 - The PC runs the Vector Trading Harness server in *remote mode* (`vth serve --remote`) on a private address
   (a VPN address or a LAN address).
-- The phone **pairs** once with a one-time code (QR code, link or typed) and keeps a revocable device
-  token.
+- The phone **pairs** once with a short link and a typed one-time code (section 12) and keeps a
+  revocable device token.
 - Through the existing gateway (Spec 28 section 3) the phone runs a fixed set of `vth` commands: it
   watches runs, alphas, datasets, paper trading and the connector accounts (reads only), pauses,
   resumes or stops paper trading, chats with the agent CLIs installed on the PC (Spec 29), and
@@ -52,11 +52,11 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 | PC | The computer that runs `vth` and holds all data, alphas, runs, paper state and harnesses. |
 | Remote mode | The gateway started with `vth serve --remote`: token login, the `mobile` scope, no web UI. |
 | Gateway | The routes `POST /api/v1/cli`, `/api/v1/cli/stream`, `/api/v1/cli/{call_id}/cancel` that run `vth` commands in the server process (Spec 28 section 3). |
-| Pairing code | 8 Crockford base32 characters, shown as `ABCD-EFGH`, single use, valid 60 to 3600 s. |
+| Pairing code | 8 Crockford base32 characters, shown as `ABCD-EFGH`, single use, valid 60 to 900 s. |
 | Device token | 43 URL-safe characters a phone receives once when pairing; sent as `Authorization: Bearer <token>`. |
 | Device | One paired phone: a row of the `devices` table with an id `d_` + 10 hex characters. |
 | Scope | The set of commands a device may run. v1 has one scope, `mobile` (section 4). |
-| Advertised address | The host and port written into the pairing link and `server.json`. |
+| Advertised address | The host and port written into the short link, the app link and `server.json`. |
 | Address class | `loopback`, `vpn`, `lan`, `public`, `any` or `invalid` (section 5.2). |
 | Envelope | The `--json` output of a command: `{"ok", "schema", "data"}` or `{"ok": false, "schema": "vt.error.v1", "error"}` (Spec 13 section 3.3). |
 | HTTP error body | The server error shape of Spec 26 section 7: `{"error": {"kind", "message", "details", "problems", "request_id"}}`. |
@@ -107,6 +107,7 @@ class RemoteConfig:            # vector_trading/server/remote.py
     name: str                  # server name shown on the phone
     host: str                  # advertised address
     port: int                  # advertised port
+    fp: str | None             # certificate fingerprint with --tls; default: VT_REMOTE_FP
 ```
 
 - `remote is None` and the environment variable `VT_REMOTE` is not exactly `"1"`: normal mode:
@@ -114,7 +115,8 @@ class RemoteConfig:            # vector_trading/server/remote.py
   section 4.7 applies in both modes).
 - `remote is None` and `VT_REMOTE == "1"`: remote mode with
   `RemoteConfig(name=os.environ["VT_REMOTE_NAME"], host=os.environ["VT_REMOTE_HOST"], port=int(os.environ["VT_REMOTE_PORT"]))`.
-  A missing or invalid variable raises `ConfigError` at startup. This path exists because
+  A missing or invalid variable raises `ConfigError` at startup. `vth serve --remote --tls` also
+  sets `VT_REMOTE_FP`, the fingerprint of 5.9; without `--tls` it removes it. This path exists because
   `vth serve` starts uvicorn with the factory string `vector_trading.server.app:create_app`.
 - `remote` given: remote mode with that config (tests use this).
 
@@ -140,6 +142,7 @@ The auth middleware matches `(method, path)` against this table before any route
 | Method | Path | Auth | Handler |
 |---|---|---|---|
 | `GET` | `/healthz` | none | reduced health (below) |
+| `GET` | `/pair` | none | the pair page (12.6) |
 | `POST` | `/api/v1/remote/pair` | none, rate limited (3.5) | section 3.4 |
 | `GET` | `/api/v1/remote/me` | bearer | section 3.6 |
 | `POST` | `/api/v1/remote/unpair` | bearer | section 3.6 |
@@ -160,7 +163,7 @@ Rules, in this order:
    paths the export key check decides; the discovery paths answer 404. These paths are not rows of
    the table above, a device token never opens them, and the requests are not written to the audit
    log (3.10); the guard's own refusals still are. Nothing else changes.
-1. A request matching one of the two public rows goes to its handler.
+1. A request matching one of the three public rows goes to its handler.
 2. Every other request (any method, any path, including paths that do not exist, `OPTIONS`,
    `/docs`, `/assets/...`, `/`, and the old REST paths) without a valid token gets **401
    `UNAUTHORIZED`** with the header `WWW-Authenticate: Bearer`. Outside the paths of rule 0, an
@@ -369,6 +372,9 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 
 - **No token cache.** Every authenticated request reads the device row. A revoke (by
   `vth remote revoke`, `--all` or `unpair`) takes effect on the next request.
+- **An idle device is revoked.** A request that presents the token of a device whose `last_seen`
+  is 90 days old or more revokes it (`revoked_at` now), cancels its running calls and gets 401
+  `UNAUTHORIZED`; the audit line has `reason` `idle`.
 - **Running streams of a revoked device stop.** While a streaming call runs, a watcher re-reads its
   device every 2 s; when the device is revoked it cancels the call's token (the stream then ends
   with `cancelled` and `error` `CANCELLED` events).
@@ -408,12 +414,12 @@ ends.
 |---|---|---|
 | `ts` | string | UTC with milliseconds, `2026-11-22T04:35:12.345Z` |
 | `device_id` | string or null | the authenticated device; for a successful pairing the new device; else `null` |
-| `route` | string | `pair`, `me`, `unpair`, `commands`, `cli`, `stream`, `attach` (11.9), `cancel`, `other` |
+| `route` | string | `pair_page` (12.6), `pair`, `me`, `unpair`, `commands`, `cli`, `stream`, `attach` (11.9), `cancel`, `other` |
 | `command` | string or null | the resolved command path (`"runs list"`) for `cli` and `stream`, when it resolved |
 | `status` | int | HTTP status |
 | `ok` | bool | `cli`/`stream`: the envelope's `ok`; other routes: `status < 400` |
 | `code` | string or null | HTTP `kind`, or the envelope's `error.code` |
-| `reason` | string or null | the `FORBIDDEN_COMMAND` reason, or the guard's reason |
+| `reason` | string or null | the `FORBIDDEN_COMMAND` reason, `idle` (3.9), or the guard's reason |
 | `duration_ms` | int | |
 | `client` | string | TCP peer address |
 
@@ -439,20 +445,24 @@ vector_trading/services/remote/
   __init__.py   remote_dir(home: Path) -> Path                       # <home>/remote, created 0700
   errors.py     class PairCodeInvalid(Exception), class PairRateLimited(Exception): retry_after: int,
                 class CommandForbidden(Exception): command: str, reason: str, option: str | None
-  store.py      @dataclass(frozen=True) PairCode(id, code, created, expires, label)  # code only in memory
+  store.py      @dataclass(frozen=True) PairCode(id, code, created, expires, label,
+                                                 replaced: int = 0)     # code only in memory
                 @dataclass(frozen=True) Device(id, name, platform, scope, label, created, last_seen,
                                                last_ip, revoked, revoked_at)
                 class RemoteStore(path: Path, clock: Callable[[], datetime])
-                  .create_code(ttl_seconds: int, label: str | None,
+                  .create_code(ttl_seconds: int, label: str | None,   # ends earlier unused codes
                                new_code: Callable[[], str] = pairing.new_code) -> PairCode
                   .redeem(code: str, device_name: str, platform: str, client: str,
                           new_token: Callable[[], str] = pairing.new_token) -> tuple[Device, str] | None
                   .device_for_token(token: str) -> Device | None      # active devices only
                   .touch(device_id: str, client: str) -> None         # applies the 60 s rule
+                  .revoke_idle(device: Device) -> bool                # the 90 day rule (3.9)
                   .revoke(device_id: str) -> Device                   # raises ConfigError if unknown
                   .revoke_all() -> list[Device]                       # the ones that were active
                   .devices() -> list[Device]                          # newest first
                   .pending_codes() -> int                             # unused and not expired
+                check_code_ttl(ttl_seconds: int) -> None              # 60 to 900
+                idle_expires(device: Device) -> str | None
   pairing.py    ALPHABET; new_code() -> str; normalize_code(text: str) -> str | None;
                 format_code(code: str) -> str; new_token() -> str
                 class RateLimiter(clock: Callable[[], float], per_address: int = 5, window: float = 60.0,
@@ -462,9 +472,12 @@ vector_trading/services/remote/
   scopes.py     section 4.5
   audit.py      class AuditLog(path: Path, clock: Callable[[], datetime]); .write(**fields) -> None
   address.py    (issue #50) classify(ip: str) -> AddressClass; candidates(lister) -> list[Candidate]
-  link.py       (issue #50) build_link(host: str, port: int, code: str, name: str) -> str
-  qr.py         (issue #50) render(text: str) -> str
+  link.py       build_short_link(scheme: str, host: str, port: int) -> str
+                build_link(host: str, port: int, name: str | None = None,
+                           fp: str | None = None) -> str             # the app link
+                parse_link(link: str) -> dict[str, str]              # ignores `code`
 vector_trading/server/remote.py      RemoteConfig, RemoteState, the middleware, the three remote routes
+vector_trading/server/pair_page.py   the `GET /pair` page (12.6)
 ```
 
 The exceptions of `errors.py` do not derive from `VectorTradingError`: they never reach the CLI and
@@ -562,7 +575,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `chat harnesses set` | M-9 |
 | `doctor`, `config show` | show local paths and configuration |
 | `serve`, `ui`, `tui` | start servers or programs (already not gateway commands) |
-| `remote pair`, `remote devices`, `remote revoke`, `remote status` | PC-only management (also `gateway=False`) |
+| `remote pair`, `remote devices`, `remote revoke`, `remote status` | PC-only management (gateway commands in local mode only, 5.6) |
 | `export keys create`, `export keys list`, `export keys show`, `export keys revoke` | PC and web UI only; a phone never creates or sees export keys ([Spec 38](38_LIVE_EXPORT.md) section 2.5) |
 | `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` | acting over MCP is granted and confirmed at the PC ([Spec 38](38_LIVE_EXPORT.md) section 7.4) |
 | `plugins list`, `plugins install`, `plugins update`, `plugins remove` | they check or change the code that places orders; plugins are managed at the PC's terminal |
@@ -701,7 +714,7 @@ vth serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
 | `--reload` | unchanged | refused |
 | `--name` | refused | 1 to 64 characters, no control characters; default `socket.gethostname()` cut to 64 |
 | `--allow-public` | refused | allows the `public` and `any` classes |
-| `--pair` | refused | creates a code (TTL 300 s) at startup and prints it with the link and QR code |
+| `--pair` | refused | creates a code (TTL 300 s) at startup and prints it with the short link |
 | `--tls` | refused: "--tls is only allowed with --remote" | serves HTTPS with a self-signed certificate (5.9) |
 | `--allow-host` | adds an entry (repeatable; also `VT_ALLOWED_HOSTS`) | refused: "--allow-host and --allow-origin are only allowed without --remote" |
 | `--allow-origin` | adds an entry (repeatable; also `VT_ALLOWED_ORIGINS`) | refused: "--allow-host and --allow-origin are only allowed without --remote" |
@@ -720,7 +733,7 @@ With `--remote`, in this order:
 3. Choose the advertised address: the bound address, or for `auto` and for `any` the `auto` choice
    (5.3). With `--tls`, create or reuse the certificate for the advertised addresses (5.9).
 4. Write `server.json`; set `VT_REMOTE=1`, `VT_REMOTE_NAME`, `VT_REMOTE_HOST` (advertised),
-   `VT_REMOTE_PORT`, `VT_HOME`.
+   `VT_REMOTE_PORT`, `VT_HOME`, and with `--tls` `VT_REMOTE_FP`.
 5. With `--pair`, or when the store has no active device: create a code (TTL 300 s, no label).
 6. Print the banner (5.5) on stderr.
 7. Run uvicorn on the bound address (`proxy_headers=False`, `server_header=False`) until stopped;
@@ -768,19 +781,19 @@ Vector Trading Harness remote server "workstation" on http://100.101.102.103:876
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
-With a code (5.1 step 5) these lines follow, then the QR block (5.8):
+With a code (5.1 step 5) these lines follow:
 
 ```
 pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)
-  vtpair://100.101.102.103:8765?code=ABCDEFGH&name=workstation
+  http://100.101.102.103:8765/pair
 ```
 
 An IPv6 address is written in brackets in the URL lines.
 
 With `--tls` the first line says `https://`, the network line is `TLS with a self-signed
 certificate: encrypted; the phone app does not pin it (5.9)` whatever the address class, a line
-`  fingerprint <64 hex characters>` follows the addresses line, and the link ends with
-`&fp=<fingerprint>`. (The merged code still prints the network line "TLS with a pinned certificate:
+`  fingerprint <64 hex characters>` follows the addresses line, and the pairing link starts with
+`https://`. (The merged code still prints the network line "TLS with a pinned certificate:
 traffic is encrypted"; issue #78 changes it to the text above.)
 
 ### 5.5 `server.json`
@@ -802,33 +815,40 @@ running" and `vth remote pair` ignores it.
 
 ### 5.6 `vth remote` commands
 
-All four are registered with `gateway=False` (they never run from a phone), take the runner's
+All four are registered with `gateway=True`: the gateway runs them in local mode only (12.5), and
+the `mobile` scope (4.2) and every bot scope refuse them. They take the runner's
 `--json`, `--home` and `--quiet`, and reject `--ndjson` like every non-streaming command. Errors are
 `ConfigError`.
 
-**`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]`** (`vt.remote.pair.v1`)
+**`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]`** (`vt.remote.pair.v2`)
 
-- `--ttl` default 300, range 60 to 3600. `--label` at most 64 characters (stored with the code and
+- `--ttl` default 300, range 60 to 900. `--label` at most 64 characters (stored with the code and
   copied to the device).
+- A new code ends every earlier unused code of the home; `replaced` counts them (12.4).
 - Address: a live `server.json` gives host, port and name. Otherwise `--host` and `--port` are
   required (name = `socket.gethostname()`), and a notice says "no remote server is running for this
   home yet". Neither: error "no remote server is running for this home; start one with: vth serve
-  --remote (or pass --host and --port)".
-- Text output: a `render.record` block with keys `Code`, `Expires`, `Server`, `Link`; a blank line;
-  the QR block; a blank line;
-  `On the phone: open VectorTrading, tap "Pair with a PC" and scan this code.` <!-- kept name (Spec 36) -->
+  --remote (or pass --host and --port)". A host that cannot be written in a link is an error, and
+  the earlier code stays.
+- Text output: a `render.record` block with keys `Link`, `Code`, `Expires` (with the minutes left)
+  and `Server`; a blank line;
+  `On the phone: open the link, or open the app and tap "Pair with a PC". Then type the code.`
+
+The fields are those of 12.5:
 
 ```json
-{"ok": true, "schema": "vt.remote.pair.v1", "data": {
-  "code": "ABCD-EFGH", "link": "vtpair://100.101.102.103:8765?code=ABCDEFGH&name=workstation",
-  "host": "100.101.102.103", "port": 8765, "name": "workstation", "network": "vpn",
+{"ok": true, "schema": "vt.remote.pair.v2", "data": {
+  "code": "ABCD-EFGH", "link": "http://100.101.102.103:8765/pair",
+  "app_link": "vtpair://100.101.102.103:8765?name=workstation",
+  "host": "100.101.102.103", "port": 8765, "scheme": "http", "fp": null,
+  "name": "workstation", "network": "vpn",
   "created": "2026-11-22T04:30:00Z", "expires": "2026-11-22T04:35:00Z", "ttl_seconds": 300,
-  "label": null, "server_running": true}}
+  "label": null, "server_running": true, "replaced": 0}}
 ```
 
-For a live HTTPS server the link ends with `&fp=<fingerprint>`. A live HTTPS server whose
-`server.json` has no valid `fp` is an error: "the remote server did not publish a certificate
-fingerprint; restart it with: vth serve --remote --tls".
+For a live HTTPS server `link` starts with `https://`, `app_link` ends with `&fp=<fingerprint>`
+and `fp` holds it. A live HTTPS server whose `server.json` has no valid `fp` is an error: "the
+remote server did not publish a certificate fingerprint; restart it with: vth serve --remote --tls".
 
 **`vth remote devices`** (`vt.remote.devices.v1`): every device, newest first. Text: a table with
 columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address`, `State`
@@ -838,8 +858,11 @@ columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address
 {"ok": true, "schema": "vt.remote.devices.v1", "data": {"items": [
   {"id": "d_8f9a2b1c3d", "name": "Alex's phone", "platform": "ios", "scope": "mobile", "label": null,
    "created": "2026-11-22T04:30:00Z", "last_seen": "2026-11-22T04:45:10Z",
-   "last_ip": "100.101.102.104", "revoked": false, "revoked_at": null}]}}
+   "last_ip": "100.101.102.104", "revoked": false, "revoked_at": null,
+   "idle_expires": "2027-02-20T04:45:10Z"}]}}
 ```
+
+`idle_expires` is `last_seen` plus 90 days (3.9), or null for a revoked device.
 
 **`vth remote revoke [DEVICE_ID] [--all]`** (`vt.remote.revoke.v1`): exactly one of the two, else
 error "pass a device id or --all". An unknown id is an error; an already revoked id is not.
@@ -869,13 +892,13 @@ has `"fp"`. Text: a `render.record` block `Server` (`running` or `not running`),
 `Network`, `Fingerprint` (`-` without TLS), `Started`, `PID`, `Devices` (`1 active, 1 revoked`),
 `Pending codes`.
 
-### 5.7 The pairing link `vtpair://`
+### 5.7 The short link and the app link `vtpair://`
 
-> Planned change: section 12.3 drops the code from this link and adds a short `http` link
-> ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+**The short link** the PC shows is `<scheme>://<host>:<port>/pair`, the address of the pair page
+(12.6). **The app link** is what that page opens:
 
 ```abnf
-link        = "vtpair://" host ":" port "?" query        ; scheme matched without case
+link        = "vtpair://" host ":" port [ "/" ] [ "?" query ]   ; scheme matched without case
 host        = IPv4address / "[" IPv6address "]" / reg-name   ; RFC 3986 section 3.2.2
 port        = 1*5DIGIT                                   ; value 1..65535
 query       = param *( "&" param )
@@ -886,27 +909,17 @@ value       = *( unreserved / pct-encoded )              ; RFC 3986
 
 | Key | Required | Meaning |
 |---|---|---|
-| `code` | yes | the 8 code characters; the parser normalizes it like the server (3.4 step 2) |
 | `name` | no | server name, UTF-8 percent-encoded, at most 64 characters after decoding; default: the host |
 | `fp` | no | 64 lowercase hex characters, the SHA-256 of the server certificate (DER). Its presence means HTTPS (5.9): the app makes an HTTPS target and shows the fingerprint on the confirm step. It does not mean the app checks the certificate (5.9). An app version without HTTPS support refuses such a link with "This PC uses an encrypted connection this app version does not support; update the app." |
+| `code` | no | ignored: an older PC writes one, and the person types the code |
 | other | no | ignored |
 
 Invalid (the app shows "This is not a Vector Trading Harness pairing link" and pairs nothing): another
-scheme; userinfo; a path other than empty or `/`; a fragment; a missing or bad `code`; a bad port; a
-key given twice; a link longer than 512 characters; a decoded `name` with control characters.
+scheme; userinfo; a path other than empty or `/`; a fragment; a bad port; a key given twice; a link
+longer than 512 characters; a decoded `name` with control characters.
 
-The server builds the link with `urllib.parse.quote(name, safe="")` and writes the code without the
-dash: `vtpair://100.101.102.103:8765?code=ABCDEFGH&name=workstation`.
-
-### 5.8 QR block
-
-> Planned change: section 12 removes the QR block ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-
-`qr.render(link)` encodes the link with error correction level M in the smallest QR version (byte
-mode) using the pure-Python `segno` package (a new dependency of the wheel; no compiled parts, no
-dependencies of its own). It draws two module rows per text line with `█`, `▀`, `▄` and space, a
-quiet zone of 2 modules, light modules as ink (so the code reads dark-on-light on a dark terminal).
-A golden test fixes the output for the link of 5.7.
+The server builds the app link with `urllib.parse.quote(name, safe="")`:
+`vtpair://100.101.102.103:8765?name=workstation`. Neither link ever holds the code.
 
 ### 5.9 TLS mode (server, issue #56) and certificate pinning (app, issue #78)
 
@@ -930,17 +943,16 @@ in v1 claims that the app pins a certificate.
 - Publishes the fingerprint `fp`: the SHA-256 of the DER certificate as 64 lower-case hex
   characters, computed over the same certificate the server presents in the TLS handshake. It is
   in `server.json` (5.5),
-  in the link (`&fp=`, 5.7), in the banner (5.4) and in `vth remote status` (5.6).
+  in the app link (`&fp=`, 5.7), in the banner (5.4) and in `vth remote status` (5.6).
 - `vth remote pair` and the "already running" check use the liveness check of 5.5, which trusts
   `cert.pem` only.
 
 #### 5.9.2 App today (MOB-09a)
 
-- HTTPS targets come only from a link or QR code with `fp`; the manual form always makes an HTTP
-  target.
+- HTTPS targets come only from an app link with `fp`; a typed `https://` address is refused (12.3).
 - A target or a stored pairing with `scheme: "https"` and no valid `fp` is refused before any
   request is sent (a stored one is deleted, 6.5).
-- The confirm step shows the fingerprint in blocks of eight characters, and "Confirm & Pair" stays
+- The confirm step shows the fingerprint in blocks of eight characters, and "Pair" stays
   disabled until the user ticks "I compared this fingerprint with the one shown on the PC."
 - The fingerprint is stored in the `Pairing` (6.5) and shown. It is **never compared with the
   certificate the server presents**: managed Expo and React Native networking (`expo/fetch`
@@ -1046,7 +1058,6 @@ point 9.
 | Navigation | `expo-router` |
 | Secrets | `expo-secure-store` |
 | Plain preferences | `@react-native-async-storage/async-storage` (theme, last harness and model; never secrets) |
-| QR scanning | `expo-camera` (`CameraView` with `barcodeScannerSettings={{ barcodeTypes: ["qr"] }}`) |
 | Links | `expo-linking` and `app/+native-intent.tsx` |
 | Network state | `@react-native-community/netinfo` |
 | Device name | `expo-device` |
@@ -1060,9 +1071,8 @@ point 9.
 | Lint | `eslint-config-expo`, Prettier |
 
 `app.json`: name `VectorTrading`, slug `vectortrading`, `scheme: "vtpair"`, iOS <!-- kept name (Spec 36) -->
-`bundleIdentifier` and Android `package` `com.vectortrading.remote`, camera permission text <!-- kept name (Spec 36) -->
-"Scan the pairing code shown by vth on your PC.", local network text "Connect to the Vector Trading Harness
-server on your PC.".
+`bundleIdentifier` and Android `package` `com.vectortrading.remote`, local network text <!-- kept name (Spec 36) -->
+"Connect to the Vector Trading Harness server on your PC.". No camera permission.
 
 `package.json` scripts: `start` (`expo start`), `typecheck` (`tsc --noEmit`), `lint`
 (`eslint . --max-warnings 0`), `test` (`jest`), `check` (`npm run typecheck && npm run lint && npm
@@ -1096,7 +1106,7 @@ apps/mobile/
   src/components/     Button Card Badge ErrorState Loading EmptyState Placeholder ConfirmDialog
                       Banner MonoText LineChart (#49 all but LineChart; #52 LineChart)
   src/theme/          tokens.ts ThemeProvider.tsx                                            (#49)
-  src/features/pair/      PairScreen.tsx ManualForm.tsx ConfirmPair.tsx (#49) Scanner.tsx link.ts (#51)
+  src/features/pair/      PairScreen.tsx ManualForm.tsx ConfirmPair.tsx state.ts strings.ts link.ts
   src/features/home/      HomeScreen.tsx ConnectionCard.tsx LibraryCard.tsx                  (#49)
   src/features/runs/      RunsScreen RunDetailScreen CompareScreen LatestRunsCard chart.ts format.ts (#52)
   src/features/alphas/    AlphasScreen AlphaDetailScreen                                      (#52)
@@ -1307,49 +1317,9 @@ the screen is focused and the app is `active`, and stops on blur and in the back
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
 
-#### 6.10.1 Pair (`/pair`, issues #49 and #51)
+#### 6.10.1 Pair (`/pair`)
 
-> Planned change: section 12.8 replaces this screen: the address and a typed code, no camera
-> ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-
-Paths in: manual form (#49); QR scan (#51); a `vtpair://` link opened from outside, cold or warm
-(#51, via `+native-intent.tsx` rewriting to `/pair?link=<encodeURIComponent(url)>`).
-
-Manual form fields: host (IPv4, IPv6 or a host name of at most 253 characters), port (1 to 65535,
-prefilled 8765), code (accepts `abcd-efgh`, spaces, lower case; normalized like 3.4), device name
-(prefilled with `Device.deviceName` or `Device.modelName`, 1 to 64 characters).
-
-Flow: input -> confirm step (server name from the link or the host, `host:port`, badge 6.7, device
-name) -> `POST /api/v1/remote/pair` -> save `Pairing` -> `GET /api/v1/remote/me` -> Home. If a
-pairing exists already, the confirm step says "This replaces the pairing with <server name>"; on
-confirm the app calls `unpair` on the old server (errors ignored, 5 000 ms timeout) before pairing
-the new one.
-
-| Outcome | Text |
-|---|---|
-| 401 `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Create a new one on the PC with: vth remote pair" |
-| 429 `PAIR_RATE_LIMITED` | "Too many wrong codes. Try again in N s." with a countdown; the Pair button is disabled until 0 |
-| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `vth serve --remote` running, and is this phone on the same network or VPN?" |
-| 422 | the server message |
-| camera permission denied (#51) | "Camera access is off." and buttons "Type the code instead" and "Open settings" |
-| invalid link (#51) | "This is not a Vector Trading Harness pairing link" |
-
-Acceptance:
-- [ ] A valid manual entry pairs against the mock server and the secure store then holds exactly the
-  `Pairing` of 6.5 (test with a mocked secure store).
-- [ ] The app removes spaces and dashes and upper-cases the code before sending: `abcd efgh`,
-  `ABCD-EFGH` and `abcdefgh` all send `"code": "ABCDEFGH"` (the server normalizes again, 3.4).
-- [ ] Each outcome row shows its text; 429 disables the button for `Retry-After` seconds (fake timers).
-- [ ] The badge matches 6.7 for: 127.0.0.1, ::1, 100.64.0.1, 100.127.255.254, 100.128.0.1 (public),
-  fd7a:115c:a1e0::1, 10.0.0.5, 172.31.0.1, 172.32.0.1 (public), 192.168.1.20, 169.254.1.1,
-  fe80::1, 8.8.8.8, `pc.local` (name).
-- [ ] A public address cannot be paired until the checkbox is ticked.
-- [x] (#51) The link parser accepts and rejects the cases of 5.7 (table test, at least 20 rows,
-  including a 513-character link, `vtpair://h:0?code=...`, `vtpair://h:65536?...`, a duplicate
-  `code`, a fragment, `http://` scheme, IPv6 in brackets, percent-encoded UTF-8 name, `fp` kept).
-- [x] (#51) A scanned QR code and an opened link both land on the confirm step with the values of
-  the link; nothing is sent before the user confirms.
-- [x] (#51) Permission denied shows the denied state and the manual form is reachable.
+Section 12.8 specifies this screen: the address and a typed code.
 
 #### 6.10.2 Home (`/(tabs)/index`, issues #49, #52, #53)
 
@@ -1892,10 +1862,15 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 
 | Threat | Mitigation | Test that proves it |
 |---|---|---|
-| Stolen token (lost phone, copied storage) | secure store, this device only; `vth remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
+| Stolen token (lost phone, copied storage) | secure store, this device only; a device unused for 90 days is revoked (3.9); `vth remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
 | Plain-LAN sniffing (token and data readable) | VPN address as the supported secure path, VPN advice and the amber badge; public addresses refused without `--allow-public` and red badge with an explicit tick. TLS mode (5.9) encrypts only when the phone trusts the generated certificate (not by default; not on Android with this app), and the app does not pin it: badge "Encrypted, not pinned". Pinning is issue #78 | `tests/python/test_remote_address.py` (class table); mobile `address.test.ts` (badge table, including "Encrypted, not pinned") |
 | Active attacker on the LAN presenting its own certificate in TLS mode | the platform trust store refuses a certificate the phone does not trust, so the request fails before it is sent; the app does not compare `fp` with the certificate (5.9.2); pinning is issue #78 | Python side only: `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` (a Python client trusting another certificate is refused). No app test; not run on a phone (8.4) |
-| Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_and_expired_codes_give_same_error` |
+| Pairing code brute force | 2^40 codes; one live code per home; TTL 300 s (60 to 900); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_and_expired_codes_give_same_error`, `tests/python/test_remote_store.py::test_a_new_code_ends_the_earlier_unused_codes` |
+| Someone reads the link (screen, message, history) | it holds no secret: an address, a name and, with TLS, the certificate fingerprint | `tests/python/test_remote_link.py::test_app_link_carries_no_code` |
+| Someone sees the code | it works once, at most 15 minutes, and a new code ends it; every paired device is listed with its address (`vth remote devices`) and revoke is immediate | `tests/python/test_remote_store.py::test_a_new_code_ends_the_earlier_unused_codes`, `::test_code_ttl_outside_the_range_is_refused` |
+| A fake page or app link points the phone at another host, which relays the code | the app shows the address and its badge and sends nothing until the person confirms; a link that arrives clears the typed code; the code works only on the PC that made it, once; every pairing is in the audit log with its address | mobile `PairFlow.test.tsx` |
+| A forged `Host` header puts another address on the pair page | the page uses only the advertised address | `tests/api/test_remote_pair.py::test_pair_page_ignores_the_host_header_and_the_query` |
+| The pair page framed or scripted by another site | no script, no form, `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `tests/api/test_remote_pair.py::test_pair_page_without_a_token` |
 | Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
 | A paired phone updates the PC (`update check`, `update install`, CCR PHN-01) | the phone's rules take only `--force` and `--ndjson`, so the phone's commands cannot ask for a pre-release (4.3); `update check` sends `GET https://api.github.com/repos/<repository>/releases/latest` and, when that is not a stable release of this product, `GET .../releases?per_page=100`, with the program's user agent and no token or user data (`vector_trading/services/updater.py:48-49`, `:200-223`; `USER_AGENT` at `vector_trading/services/sources/base.py:17`); `update install` downloads the release's `SHA256SUMS.txt` and then the chosen wheel, starting only at a release-asset URL of that repository on `github.com` and following redirects only to GitHub's asset hosts, each hop checked before it is requested (`updater.py:280-287`, `:308-354`); the install is refused, with nothing downloaded, when the release has no `SHA256SUMS.txt` or more than one, and refused before the wheel is downloaded when that file has no entry for the wheel or two different digests for it; nothing is installed unless the wheel's SHA256 matches its entry (`updater.py:357-370`, `:482-537`, `:548-562`); with no release signing key pinned in vth (`RELEASE_KEYS` in `vector_trading/services/release_keys.py`, the only key source), the install is refused before any request and nothing is downloaded (`updater.py:452-453`); otherwise it also needs exactly one `SHA256SUMS.txt.minisig` and one `vth-requirements.txt` asset, refused with nothing downloaded when one is missing or doubled (`updater.py:548-562`), downloads `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` first, and installs nothing unless a pinned key signed that file in the prehashed minisign form with the trusted comment `vth <version> SHA256SUMS.txt`, checked before the lock and the wheel are downloaded (`release_trust.py:158-214`, `updater.py:508-515`); the wheel and `vth-requirements.txt` must match their lines in the signed file, and the lock must hold only `name==version [; marker] --hash=sha256:<hex>` lines (no option line, URL, path, extra or other operator), in ASCII with no coding declaration, checked before the wheel is downloaded (`release_trust.py:259-306`, `updater.py:516-525`); pip is then given one requirements file written by vth from the parsed values, every pinned version with its hashes plus the downloaded wheel by its hash, with `--require-hashes --only-binary=:all:` and without `--upgrade` or `--no-deps`, so, unless the user's own pip settings change this, it installs no file the signed file does not name by hash and builds nothing, and it may fetch the pinned files from the package index pip is configured with (`release_trust.py:309-331`, `updater.py:576-586`); a new process, run in the update's temporary folder, then checks that this Python runs the new version (`updater.py:589-600`); an older release is never installed, even with `--force` (`updater.py:461-465`); stated limits: a leaked release key, a withheld newest release, the first install, which is checked only by hand, and the user's own pip settings, which pip keeps: a constraint file can make it build a pinned package from source with build tools no hash names, a requirement file adds its own packages, and with `--force` on the running version a dry run or another install target passes the new-process check with nothing changed (`SECURITY.md`, "Verify a release"); a source checkout and the desktop sidecar are never changed (`updater.py:448-451`); one audit line per call (3.10). The Father in a phone chat may run `update check --prerelease` (a check) but never `update install` (4.3). **Stated gap:** a phone chat runs an agent CLI on the PC as the user, with a shell; asked in chat it can install anything, a pre-release included, outside these rules ([Spec 31](31_BOT_MODE.md) sections 4.2 and 9.1). The app itself also asks `https://api.github.com/repos/<repository>/releases/latest` for its own APK check (`apps/mobile/src/features/settings/updateControl.ts:77-78`) | `tests/api/test_remote_gateway.py::test_phone_cannot_install_a_prerelease` (403 `option`, the updater never called), `tests/python/test_remote_scopes.py::test_phone_cannot_ask_for_a_prerelease`, `::test_father_from_a_phone_may_check_but_never_installs_a_prerelease`; `tests/services/test_updater.py::test_untrusted_addresses`, `::test_an_untrusted_redirect_is_never_requested`, `::test_a_bad_checksum_stops_before_pip`, `::test_a_release_without_checksums_is_refused_before_any_download`, `::test_checksums_without_the_wheel_are_refused_before_the_wheel_download`, `::test_no_pinned_key_refuses_before_any_request`, `::test_the_shipped_keys_refuse_a_test_signed_release`, `::test_a_release_without_a_signature_or_lock_is_refused_before_any_download`, `::test_a_bad_signature_stops_before_the_lock_and_the_wheel`, `::test_a_bad_lock_stops_before_the_wheel`, `::test_an_older_newest_release_is_refused_even_with_force`, `::test_another_installed_version_is_refused`, `::test_cli_install_refuses_a_bad_signature`, `::test_post_install_fails_the_job_for_a_bad_signature` and the slow `::test_real_pip_*` tests; `tests/services/test_release_trust.py`; `tests/test_release_pipeline.py` |
 | A paired phone makes the PC call a venue with the stored key (the eight `connectors` reads, CCR PHN-01) | the eight rows call only the venue's read methods (`vector_trading/connectors/service.py:759-801`, `:848-918`); every add, auth, enable, disable, halt, resume, remove, submit and cancel command stays in `REFUSED` (4.2); `connectors list`, `show` and `accounts` make no venue call; one audit line per call (3.10). They are **not read-only on the PC**: `account`, `orders`, `fills` and `doctor` authenticate with the stored key through `ensure_authenticated` (`service.py:572-579`, `:899-902`), which can rewrite the account file (it clears a session the venue refuses, records a refreshed session and drops an expired pending step, `vector_trading/connectors/auth.py:219-267`); `instruments` builds the connector from the account's stored fields: Binance and OKX ask a public endpoint without the key (`connectors/venues/binance/base.py:380`, `connectors/venues/okx/base.py:378`), DNSE signs the request with the stored API key (`connectors/venues/dnse/base.py:247-276`, `:550-565`) | `tests/python/test_remote_scopes.py::test_registry_coverage_and_disjointness` (the write commands are in `REFUSED`), `::test_spec_4_1_lists_the_update_and_connector_rules` |
@@ -1921,8 +1896,8 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 |---|---|---|
 | #48 server core | store: create, redeem once, expiry, concurrent redeem (two threads, one wins), hashes only in the file (read the SQLite file bytes and assert neither code nor token occurs), revoke, `touch` 60 s rule; pairing: code alphabet and normalization, rate limit with a fake clock (5 per address, 30 server-wide, `Retry-After`, success clears); scopes: 4.6; server: every route class of 3.2 without a token is 401 (healthz and pair excepted; include `/`, `/docs`, `/openapi.json`, `/assets/x.js`, `/api/v1/alphas`, an unknown path, `OPTIONS`), with a token unknown routes are 404, reduced healthz, pair success and each error, `me`, `unpair`, 403 bodies, `stdin` refused, stream limit 429, owner-only cancel, revocation cancels a stream, `/cli/commands` filtered, audit fields and redaction, normal mode unchanged (the existing suite) | `tests/python/test_remote_store.py`, `test_remote_pairing.py`, `test_remote_scopes.py`; `tests/api/test_remote_auth.py`, `test_remote_pair.py`, `test_remote_gateway.py`, `test_remote_audit.py`; `TestClient(create_app(settings, remote=RemoteConfig(...)))` on `tmp_path`; a fake harness executable written by the test for streams |
 | #49 app scaffold | transport: bearer header on every call, error mapping table (each `kind`, 422, 500, bad JSON), timeout, abort, redirect refused; NDJSON across chunks including a split multi-byte character; cancel by call id and before it; store round trip and invalid value; pair, me, unpair; badge table; connection provider basic states; placeholders render | jest with a Node `http` mock server in the test (the transport takes an injectable `fetch`; tests pass Node's `fetch`), mocked `expo-secure-store` |
-| #50 CLI | `vth remote pair/devices/revoke/status` text and `--json`, `--ndjson` refused; address class table; `auto` order with an injected lister and default-route address; option validation of `serve`; banner lines; `server.json` written, live check, removed on exit, stale ignored, second server refused; link building (IPv6, encoded name); QR golden output; spec 28 inventory test and allow-list export unchanged | `tests/cli/test_remote_cmd.py`, `tests/python/test_remote_address.py`, `test_remote_link.py`; one integration test starts `vth serve --remote --host 127.0.0.1 --port <free port> --home <tmp>` as a subprocess, pairs over HTTP, revokes, gets 401 |
-| #51 QR and link | link parser table (5.7), `+native-intent` rewrite, confirm flow from scan and from link (cold and warm), permission denied path | jest; `expo-camera` and `expo-linking` mocked |
+| #50 CLI | `vth remote pair/devices/revoke/status` text and `--json`, `--ndjson` refused; address class table; `auto` order with an injected lister and default-route address; option validation of `serve`; banner lines; `server.json` written, live check, removed on exit, stale ignored, second server refused; link building (IPv6, encoded name, no code); the four commands through the gateway in local mode and refused in remote mode; spec 28 inventory test and allow-list export | `tests/cli/test_remote_cmd.py`, `tests/python/test_remote_address.py`, `test_remote_link.py`; one integration test starts `vth serve --remote --host 127.0.0.1 --port <free port> --home <tmp>` as a subprocess, pairs over HTTP, revokes, gets 401 |
+| #51 address and link | the address table of 12.3, the app link parser (5.7), `+native-intent` rewrite, the states and errors of 12.8 from the form and from a link (cold and warm), nothing sent before Pair | jest; `expo-linking` mocked |
 | #52 runs, alphas, datasets | chart math, paging, filters, optimization branch, formatting table, states | jest, mocked transport returning the real outputs of 6.10 as fixtures |
 | #53 paper | polling lifecycle (focus, background, no overlap), controls with confirm, states (no session, stale, waiting, stopping), derived mark and P&L | jest with fake timers, mocked `AppState` |
 | #54 chat | reducer table, argv table, cancel, reload after final event, picker filtering, error display, retry | jest, mocked transport and stream |
@@ -1945,7 +1920,7 @@ cd apps/mobile && npx expo export --platform ios --output-dir /tmp/vt-export-ios
 make mobile-e2e
 ```
 
-The `remote` commands are `gateway=False`, so the desktop allow-list file must not change.
+The desktop allow-list file holds the four `remote` commands (12.5), so the export above leaves it unchanged.
 
 ### 8.3 End-to-end scenario (`scripts/mobile_e2e.py`, `apps/mobile/e2e/`, issue #57)
 
@@ -1954,9 +1929,9 @@ The `remote` commands are `gateway=False`, so the desktop allow-list file must n
 2. `vth data sample --home H`; one backtest so `runs list` is not empty.
 3. Start `vth serve --remote --host 127.0.0.1 --port <free port> --home H`; wait until `/healthz`
    says `"remote": true` (timeout 20 s).
-4. `vth remote pair --json --home H` gives the code.
-5. Run the Node runner (`apps/mobile/e2e/runner.ts`, using the app's own `src/api` modules) with the
-   host, port and code. It: pairs; calls `me`; runs `["runs", "list"]` and checks `total >= 1`;
+4. `vth remote pair --json --home H` gives `code`, `link` and `app_link`.
+5. Run the Node runner (`apps/mobile/e2e/runner.ts`, using the app's own `src/api` modules) with them.
+   It: pairs with the address from `link` and the typed code; reads `GET /pair`; calls `me`; runs `["runs", "list"]` and checks `total >= 1`;
    streams a `chat send` (new session) and checks at least one `delta` and a `result`; streams a
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
@@ -1967,7 +1942,7 @@ The `remote` commands are `gateway=False`, so the desktop allow-list file must n
 ### 8.4 What cannot be verified on the build machine
 
 There is no Java, Android SDK, Xcode, simulator or phone here. Not verifiable: native builds (APK,
-AAB, IPA), camera scanning, the OS opening `vtpair://` links, the secure store on real hardware, iOS
+AAB, IPA), the OS opening `vtpair://` links, the secure store on real hardware, iOS
 local-network permission and ATS behaviour with `NSAllowsLocalNetworking` (in particular for
 CGNAT addresses and host names), Android cleartext traffic, behaviour on a real VPN, and the
 release workflow. For TLS mode (5.9) also not verifiable: an HTTPS request from the app to the
@@ -2239,11 +2214,10 @@ of #153). Each is medium.
 
 ---
 
-## 12. Pairing by link and typed code (planned, issue #583)
+## 12. Pairing by link and typed code (issue #596)
 
-> Planned ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Until the build card lands,
-> sections 3 to 7 describe the pairing that runs. The card replaces the sections listed in 12.11 in
-> the same pull request.
+> Built ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), except the web UI's parts: the Devices screen of
+> 12.7 and the `/pair` address of the web UI (12.6, 12.9).
 
 ### 12.1 Goal
 
@@ -2381,6 +2355,8 @@ every command outside the allow-list.
   charset=utf-8`, `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none';
   style-src 'unsafe-inline'; frame-ancestors 'none'`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`.
+- A TLS server leaves out the line with the address to type: a typed address has no fingerprint,
+  and an `H:P` typed into the app means HTTP.
 - It writes one audit line (3.10) with `route` `pair_page`, `device_id` null.
 - In normal mode the web UI maps `/pair` to `/devices`.
 
@@ -2542,7 +2518,7 @@ the app never follows a redirect (as today).
 | A lost or stolen phone | Revoke on the PC; the token is in the secure store of this device only (6.5); a device unused for 90 days is revoked |
 | Sniffing on a plain LAN | Unchanged: the VPN address is the supported path, the badges and TLS mode of 5.9 |
 
-### 12.11 Sections this replaces when built
+### 12.11 Sections this replaced
 
 | Section | Becomes |
 |---|---|

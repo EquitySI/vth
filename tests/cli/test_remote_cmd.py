@@ -11,17 +11,22 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from tests.cli.conftest import Out
+from vector_trading.server.app import create_app
+from vector_trading.server.remote import RemoteConfig
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.server_json import write_server_json
 from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.remote.tls import ensure_tls
+from vector_trading.services.settings import load_settings
 
 
 def ok(out: Out) -> dict[str, Any]:
@@ -44,22 +49,65 @@ def test_remote_pair_text_and_json_with_explicit_host_port(pbt: Callable[..., Ou
     # Text output
     text_out = pbt("remote", "pair", "--host", "127.0.0.1", "--port", "8765")
     assert text_out.code == 0
-    assert "Code" in text_out.stdout
-    assert "Link" in text_out.stdout
-    assert "vtpair://127.0.0.1:8765?code=" in text_out.stdout
-    assert "█" in text_out.stdout
-    assert "On the phone:" in text_out.stdout
+    lines = text_out.stdout.splitlines()
+    keys = [line.split()[0] for line in lines if line.split()]
+    assert keys[keys.index("Link") :][:4] == ["Link", "Code", "Expires", "Server"]
+    assert "http://127.0.0.1:8765/pair" in text_out.stdout
+    assert "(in 5 min)" in text_out.stdout
+    assert (
+        'On the phone: open the link, or open the app and tap "Pair with a PC". '
+        "Then type the code." in text_out.stdout
+    )
     assert "no remote server is running for this home yet" in text_out.stdout
+    # No QR block and no code inside a link.
+    assert not set("\u2588\u2580\u2584") & set(text_out.stdout)
+    assert "code=" not in text_out.stdout
 
     # JSON output
-    data = ok(pbt("remote", "pair", "--host", "127.0.0.1", "--port", "8765", "--json"))
+    out = pbt("remote", "pair", "--host", "127.0.0.1", "--port", "8765", "--json")
+    assert out.json()["schema"] == "vt.remote.pair.v2"
+    data = ok(out)
+    assert set(data) == {
+        "code",
+        "link",
+        "app_link",
+        "host",
+        "port",
+        "scheme",
+        "fp",
+        "name",
+        "network",
+        "created",
+        "expires",
+        "ttl_seconds",
+        "label",
+        "server_running",
+        "replaced",
+    }
     assert len(data["code"]) == 9  # ABCD-EFGH
-    assert data["link"].startswith("vtpair://127.0.0.1:8765?code=")
+    assert data["link"] == "http://127.0.0.1:8765/pair"
+    assert data["app_link"].startswith("vtpair://127.0.0.1:8765?name=")
+    assert "code=" not in data["app_link"]
     assert data["host"] == "127.0.0.1"
     assert data["port"] == 8765
+    assert data["scheme"] == "http"
+    assert data["fp"] is None
     assert data["network"] == "loopback"
     assert data["server_running"] is False
     assert data["ttl_seconds"] == 300
+    assert data["replaced"] == 1  # the code of the text call above
+
+
+def test_remote_pair_with_a_bad_address_keeps_the_code_on_show(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    ok(pbt("remote", "pair", "--host", "127.0.0.1", "--port", "8765", "--json"))
+
+    res = pbt("remote", "pair", "--host", "evil.example/pair?x", "--port", "8765")
+
+    assert res.code == 1
+    assert "invalid host" in (res.stderr + res.stdout)
+    assert RemoteStore(remote_dir(home) / "remote.sqlite3").pending_codes() == 1
 
 
 def test_remote_pair_reads_live_server_json(pbt: Callable[..., Out], home: Path) -> None:
@@ -86,7 +134,8 @@ def test_remote_pair_reads_live_server_json(pbt: Callable[..., Out], home: Path)
         assert data["name"] == "mock-pc"
         assert data["server_running"] is True
         assert data["network"] == "vpn"
-        assert "mock-pc" in data["link"]
+        assert data["link"] == "http://100.101.102.103:8765/pair"
+        assert data["app_link"] == "vtpair://100.101.102.103:8765?name=mock-pc"
 
 
 def test_remote_pair_reads_the_fingerprint_of_a_live_https_server(
@@ -113,11 +162,14 @@ def test_remote_pair_reads_the_fingerprint_of_a_live_https_server(
     with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         text = pbt("remote", "pair")
         assert text.code == 0
-        assert f"&fp={fingerprint}" in text.stdout
+        assert "https://100.101.102.103:8765/pair" in text.stdout
         assert "mock-pc (https://100.101.102.103:8765)" in text.stdout
 
         data = ok(pbt("remote", "pair", "--json"))
-        assert data["link"].endswith(f"&fp={fingerprint}")
+        assert data["scheme"] == "https"
+        assert data["fp"] == fingerprint
+        assert data["link"] == "https://100.101.102.103:8765/pair"
+        assert data["app_link"].endswith(f"&fp={fingerprint}")
 
 
 def test_remote_pair_refuses_https_without_a_fingerprint(
@@ -149,11 +201,16 @@ def test_remote_pair_validation(pbt: Callable[..., Out]) -> None:
     # TTL out of range
     res_ttl_low = pbt("remote", "pair", "--ttl", "59", "--host", "127.0.0.1", "--port", "8765")
     assert res_ttl_low.code == 1
-    assert "--ttl must be between 60 and 3600" in (res_ttl_low.stderr + res_ttl_low.stdout)
+    assert "--ttl must be between 60 and 900" in (res_ttl_low.stderr + res_ttl_low.stdout)
 
-    res_ttl_high = pbt("remote", "pair", "--ttl", "3601", "--host", "127.0.0.1", "--port", "8765")
+    res_ttl_high = pbt("remote", "pair", "--ttl", "901", "--host", "127.0.0.1", "--port", "8765")
     assert res_ttl_high.code == 1
-    assert "--ttl must be between 60 and 3600" in (res_ttl_high.stderr + res_ttl_high.stdout)
+    assert "--ttl must be between 60 and 900" in (res_ttl_high.stderr + res_ttl_high.stdout)
+
+    longest = ok(
+        pbt("remote", "pair", "--ttl", "900", "--host", "127.0.0.1", "--port", "8765", "--json")
+    )
+    assert longest["ttl_seconds"] == 900
 
     # Label too long
     res_label = pbt("remote", "pair", "--label", "x" * 65, "--host", "127.0.0.1", "--port", "8765")
@@ -198,6 +255,10 @@ def test_remote_devices_empty_and_populated(pbt: Callable[..., Out], home: Path)
     assert items[0]["revoked"] is True
     assert items[1]["name"] == "Alice Phone"
     assert items[1]["revoked"] is False
+    assert items[0]["idle_expires"] is None
+    seen = datetime.fromisoformat(items[1]["last_seen"])
+    expires = datetime.fromisoformat(items[1]["idle_expires"])
+    assert expires - seen == timedelta(days=90)
 
 
 # -- pbt remote revoke ----------------------------------------------------------------------------
@@ -484,6 +545,12 @@ def test_serve_remote_real_session(home: Path) -> None:
         auth_data = pair_resp.json()
         token = auth_data["token"]
         device_id = auth_data["device_id"]
+        # The link the PC shows is a page that needs no token and holds no code.
+        page = httpx.get(pair_data["link"])
+        assert page.status_code == 200
+        assert "Open the app" in page.text
+        assert code not in page.text
+        assert code.replace("-", "") not in page.text
         assert token and device_id
 
         # 5. Call GET /api/v1/remote/me with Bearer token
@@ -629,7 +696,12 @@ def test_serve_remote_tls_real_session(home: Path) -> None:
         pair_data = json.loads(pair_res.stdout)["data"]
         code = pair_data["code"]
         assert pair_data["server_running"] is True
-        assert pair_data["link"].endswith(f"&fp={fingerprint}")
+        assert pair_data["app_link"].endswith(f"&fp={fingerprint}")
+        assert pair_data["link"] == f"{base_url}/pair"
+        # The serving process puts its own fingerprint in the page's app link.
+        page = httpx.get(pair_data["link"], verify=pinned)
+        assert page.status_code == 200
+        assert f"fp={fingerprint}" in page.text
 
         # A client that trusts only this certificate pairs over HTTPS.
         with httpx.Client(verify=pinned) as client:
@@ -694,3 +766,75 @@ def test_serve_banner_phone_line_is_the_spec_text() -> None:
         "  phone      watch runs, datasets, paper trading and connectors, control paper "
         "trading, chat, update the PC; nothing else"
     ]
+
+
+def test_serve_banner_shows_the_pair_link_and_no_qr() -> None:
+    """Spec 30 §5.4: the lines after the first five give the code and the short link."""
+    from vector_trading.cli.commands.serve import _format_banner
+    from vector_trading.services.remote.store import PairCode
+
+    code = PairCode("pc_1", "ABCDEFGH", "2026-11-22T04:30:00Z", "2026-11-22T04:35:00Z", None)
+    banner = _format_banner(
+        "workstation", "100.101.102.103", 8765, 1, [("100.101.102.103", "vpn")], code
+    )
+
+    assert banner.splitlines()[5:] == [
+        "pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)",
+        "  http://100.101.102.103:8765/pair",
+    ]
+    spec = (Path(__file__).resolve().parents[2] / "specs/30_MOBILE_REMOTE.md").read_text()
+    section = spec.split("### 5.4 ", 1)[1].split("### 5.5 ", 1)[0]
+    assert "\n".join(banner.splitlines()[5:]) in section
+
+
+# -- the gateway (Spec 30 section 5.6) -------------------------------------------------------------
+
+REMOTE_ARGVS = [
+    ["remote", "pair", "--host", "127.0.0.1", "--port", "8765"],
+    ["remote", "devices"],
+    ["remote", "revoke", "--all"],
+    ["remote", "status"],
+]
+
+
+def test_remote_commands_run_through_the_gateway_in_local_mode(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
+        listed = {row["name"] for row in client.get("/api/v1/cli/commands").json()}
+        answers = [client.post("/api/v1/cli", json={"argv": argv}).json() for argv in REMOTE_ARGVS]
+
+    assert {"remote pair", "remote devices", "remote revoke", "remote status"} <= listed
+    assert [answer["ok"] for answer in answers] == [True] * 4, answers
+    assert [answer["schema"] for answer in answers] == [
+        "vt.remote.pair.v2",
+        "vt.remote.devices.v1",
+        "vt.remote.revoke.v1",
+        "vt.remote.status.v1",
+    ]
+
+
+def test_remote_commands_are_refused_in_remote_mode(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    with TestClient(app) as client:
+        state = app.state.remote
+        code = state.store.create_code(ttl_seconds=300)
+        token = client.post(
+            "/api/v1/remote/pair",
+            json={"code": code.code, "device_name": "Phone", "platform": "ios"},
+        ).json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        listed = client.get("/api/v1/cli/commands", headers=headers).json()
+        answers = [
+            client.post("/api/v1/cli", json={"argv": argv}, headers=headers)
+            for argv in REMOTE_ARGVS
+        ]
+        pending = state.store.pending_codes()
+        active = [device for device in state.store.devices() if not device.revoked]
+
+    assert not [row for row in listed if row["name"].startswith("remote ")]
+    assert [answer.status_code for answer in answers] == [403] * 4
+    assert {answer.json()["error"]["kind"] for answer in answers} == {"FORBIDDEN_COMMAND"}
+    # The phone made no code and revoked nobody.
+    assert pending == 0
+    assert len(active) == 1

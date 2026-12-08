@@ -21,7 +21,7 @@ Each request goes through three checks, in this order. The first one that refuse
 |---|---|---|
 | `Host` | exactly one valid `Host`; the name is any IP address, `localhost` or a listed name; the port is not compared | exactly one valid `Host`; any name |
 | `Origin` | none, the server's own origin, `http://localhost:5173`, `http://127.0.0.1:5173` or a listed origin | none, or the server's own origin |
-| Reads | a `GET` or `HEAD` under `/api/` must show it is not cross-site (see [Reads of `/api/`](#reads-of-api)) | no read rule; every route except `GET /healthz` and pairing needs a device token |
+| Reads | a `GET` or `HEAD` under `/api/` must show it is not cross-site (see [Reads of `/api/`](#reads-of-api)) | no read rule; every route except `GET /healthz`, `GET /pair` and pairing needs a device token |
 
 A valid host name holds only ASCII letters, digits, `-`, `_` and `.`. Case and a trailing dot do not
 matter. An IPv6 address goes in brackets, `[::1]:8000`, with no zone ID (`%`).
@@ -185,6 +185,11 @@ check host names (phones pair by name) and has no read rule. It still refuses a 
 malformed `Host` with 400, and any `Origin` other than its own with 403: "remote mode takes no
 requests from web pages". Every refusal, except one of `GET /healthz`, writes a line to
 `<home>/remote/audit.log` with the kind as `code` and the reason.
+
+A phone pairs with a short link and a typed code. `vth remote pair` shows both, for example
+`http://100.101.102.103:8765/pair` and `ABCD-EFGH`. The link opens a page that holds no code: the
+server's name, its address and an "Open the app" button. The code works once, for at most 15 minutes,
+and a new code ends the one before. A phone that is not used for 90 days is revoked.
 
 ## What a refusal looks like
 

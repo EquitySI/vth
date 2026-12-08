@@ -1,14 +1,20 @@
-"""Tests for remote pairing endpoint, rate limiting, and code normalization (Spec 30 §3.4, §3.5, §8.1)."""
+"""Tests for the pair page, the pairing endpoint and idle revocation (Spec 30 §3.4, §3.5, §12.6)."""
 
 from __future__ import annotations
 
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.remote.pairing import RateLimiter
+from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.settings import load_settings
 
 
@@ -75,7 +81,8 @@ def test_wrong_used_and_expired_codes_give_same_error(tmp_path: Path) -> None:
         assert b2["error"]["message"] == expected_msg
 
         # 3. Expired code
-        pc_exp = st.store.create_code(ttl_seconds=-10)
+        past = datetime.now(UTC) - timedelta(seconds=400)
+        pc_exp = RemoteStore(st.store.path, clock=lambda: past).create_code(ttl_seconds=300)
         r3 = client.post(
             "/api/v1/remote/pair",
             json={"code": pc_exp.code, "device_name": "Phone", "platform": "ios"},
@@ -213,3 +220,142 @@ def test_pairing_request_validation_errors(tmp_path: Path) -> None:
             json={"code": "ABCDEFGH", "device_name": "A" * 65, "platform": "ios"},
         )
         assert r4.status_code == 422
+
+
+# -- GET /pair (Spec 30 section 12.6) --------------------------------------------------------------
+
+FP = "0123456789abcdef" * 4
+
+
+def _app(tmp_path: Path, **config: Any) -> Any:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    values: dict[str, Any] = {"name": "workstation", "host": "100.101.102.103", "port": 8765}
+    values.update(config)
+    return create_app(settings, remote=RemoteConfig(**values))
+
+
+def _audit(tmp_path: Path) -> list[dict[str, Any]]:
+    lines = (tmp_path / "remote" / "audit.log").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def test_pair_page_without_a_token(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        app.state.remote.store.create_code(ttl_seconds=300, new_code=lambda: "QRSTVWXY")
+        resp = client.get("/pair")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "text/html; charset=utf-8"
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    )
+    assert resp.headers["x-frame-options"] == "DENY"
+    assert resp.headers["referrer-policy"] == "no-referrer"
+    page = resp.text
+    assert "<title>Pair a phone with workstation</title>" in page
+    assert "Open the app on this phone. You will type the code shown on the PC." in page
+    assert 'href="vtpair://100.101.102.103:8765?name=workstation">Open the app</a>' in page
+    assert "Or, in the app, tap Pair with a PC and type: <code>100.101.102.103:8765</code>" in page
+    assert "No app yet? Install the Vector Trading Harness app, then open this page again." in page
+    # No secret and nothing that runs, submits or loads.
+    assert "QRSTVWXY" not in page
+    assert "QRST-VWXY" not in page
+    assert "code=" not in page
+    for tag in ("<script", "<form", "<input", "<img", "<link", "<iframe", "http://", "https://"):
+        assert tag not in page
+
+
+def test_pair_page_ignores_the_host_header_and_the_query(tmp_path: Path) -> None:
+    with TestClient(_app(tmp_path)) as client:
+        plain = client.get("/pair")
+        forged = client.get(
+            "/pair?host=evil.example&port=1&name=evil&code=ABCDEFGH",
+            headers={"Host": "evil.example:1", "X-Forwarded-Host": "evil.example"},
+        )
+
+    assert forged.status_code == 200
+    assert forged.content == plain.content
+    assert "evil" not in forged.text
+
+
+def test_pair_page_writes_one_audit_line(tmp_path: Path) -> None:
+    with TestClient(_app(tmp_path)) as client:
+        client.get("/pair")
+
+    lines = _audit(tmp_path)
+    assert len(lines) == 1
+    line = lines[0]
+    assert (line["route"], line["device_id"], line["command"]) == ("pair_page", None, None)
+    assert (line["status"], line["ok"], line["code"], line["reason"]) == (200, True, None, None)
+
+
+def test_pair_page_of_a_tls_server_carries_the_fingerprint(tmp_path: Path) -> None:
+    with TestClient(_app(tmp_path, fp=FP)) as client:
+        page = client.get("/pair").text
+
+    assert f"vtpair://100.101.102.103:8765?name=workstation&amp;fp={FP}" in page
+    # A typed address has no fingerprint, so the page does not invite typing one.
+    assert "type:" not in page
+
+
+def test_pair_page_takes_the_fingerprint_of_the_serving_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_REMOTE_FP", FP)
+    with TestClient(_app(tmp_path)) as client:
+        assert f"fp={FP}" in client.get("/pair").text
+
+
+def test_pair_page_escapes_the_name_and_brackets_ipv6(tmp_path: Path) -> None:
+    name = '<script>"x"</script>'
+    with TestClient(_app(tmp_path, name=name, host="fd7a:115c:a1e0::1")) as client:
+        page = client.get("/pair").text
+
+    assert "<script" not in page
+    assert "&lt;script&gt;&quot;x&quot;&lt;/script&gt;" in page
+    assert "<code>[fd7a:115c:a1e0::1]:8765</code>" in page
+    assert 'href="vtpair://[fd7a:115c:a1e0::1]:8765?name=%3Cscript%3E' in page
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/pair"), ("HEAD", "/pair"), ("GET", "/pair/")]
+)
+def test_only_get_pair_is_public(tmp_path: Path, method: str, path: str) -> None:
+    with TestClient(_app(tmp_path)) as client:
+        assert client.request(method, path).status_code == 401
+
+
+# -- idle devices (Spec 30 section 3.9) ------------------------------------------------------------
+
+
+def test_a_device_unused_for_90_days_is_revoked_by_its_next_request(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        st: RemoteState = app.state.remote
+        code = st.store.create_code(ttl_seconds=300)
+        paired = client.post(
+            "/api/v1/remote/pair",
+            json={"code": code.code, "device_name": "Old phone", "platform": "ios"},
+        ).json()
+        headers = {"Authorization": f"Bearer {paired['token']}"}
+        assert client.get("/api/v1/remote/me", headers=headers).status_code == 200
+
+        long_ago = (datetime.now(UTC) - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with sqlite3.connect(st.store.path) as conn:
+            conn.execute("UPDATE devices SET last_seen = ?", (long_ago,))
+
+        idle = client.get("/api/v1/remote/me", headers=headers)
+        again = client.get("/api/v1/remote/me", headers=headers)
+
+    assert idle.status_code == 401
+    assert idle.json()["error"]["kind"] == "UNAUTHORIZED"
+    assert idle.headers["www-authenticate"] == "Bearer"
+    assert again.status_code == 401
+    device = st.store.devices()[0]
+    assert device.revoked == 1
+    assert device.revoked_at is not None
+    refused = [line for line in _audit(tmp_path) if line["status"] == 401]
+    assert [line["reason"] for line in refused] == ["idle", None]
+    assert refused[0]["device_id"] is None

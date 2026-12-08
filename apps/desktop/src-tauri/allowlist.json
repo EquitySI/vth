@@ -608,6 +608,22 @@
     "stream": false
   },
   {
+    "name": "remote devices",
+    "stream": false
+  },
+  {
+    "name": "remote pair",
+    "stream": false
+  },
+  {
+    "name": "remote revoke",
+    "stream": false
+  },
+  {
+    "name": "remote status",
+    "stream": false
+  },
+  {
     "name": "runs compare",
     "stream": false
   },
