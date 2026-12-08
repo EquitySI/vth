@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import statistics
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -463,11 +464,16 @@ def test_head_delegates_rechecks_the_member_before_creating_a_session(
     assert ChatStore(get_db_path(home)).list_sessions(bot_id="runner") == []
 
 
-_CALIBRATION = "sum(i * i for i in range(1_500_000))"
-# On a quiet host the calibration costs about 0.12 s of CPU and ``pbt --help`` about 0.18 s (ratio
-# 1.5); under heavy host load the ratio rises to ~2.2x without extra imports, whereas heavy imports
-# are caught deterministically above. The 3.0x limit absorbs load noise while catching regressions.
-MAX_HELP_TO_CALIBRATION = 3.0
+# The calibration is a start-up of the same kind as the measured one: a new interpreter that imports
+# standard library modules, whose cost our code cannot change. Each ``pbt --help`` run is divided by
+# the calibration run just before it, so both see the same load, and the median ratio is judged. That
+# median is about 1.2 to 1.6 on a quiet or a busy host; 2.0 catches a start-up about half as slow again.
+_CALIBRATION = (
+    "import argparse, asyncio, csv, dataclasses, decimal, email.message, http.client, json, "
+    "logging.handlers, sqlite3, tarfile, tomllib, urllib.request, xml.etree.ElementTree, zipfile"
+)
+MAX_HELP_TO_CALIBRATION = 2.0
+_BUDGET_PAIRS = 15
 
 
 def _child_cpu_seconds(argv: list[str], env: dict[str, str]) -> float:
@@ -526,13 +532,12 @@ def test_pbt_help_with_a_head_imports_no_heavy_modules(tmp_path: Path) -> None:
 
 
 def test_pbt_help_with_a_head_starts_under_budget(tmp_path: Path) -> None:
-    """``pbt --help`` with ``VT_BOT_ID`` of a head stays within the start-up CPU budget (best of 7).
+    """``pbt --help`` with ``VT_BOT_ID`` of a head stays within the start-up CPU budget (median of paired runs).
 
     Wall-clock time and absolute CPU time both swell when other workers compile on the same host
-    (shared cores, caches and clocks). So the child's CPU time is compared with the CPU time of a
-    fixed pure-Python workload measured in the same run, taking the best of several runs of each:
-    host load scales both sides and cancels. The import test above is the deterministic guard;
-    this one catches expensive set-up work.
+    (shared cores, caches and clocks), so only the child's CPU time against the calibration run beside
+    it counts. The import test above is the deterministic guard; this one catches expensive set-up
+    work.
     """
     home, _store, _departments = _setup_org(tmp_path)
     env = dict(os.environ)
@@ -540,15 +545,15 @@ def test_pbt_help_with_a_head_starts_under_budget(tmp_path: Path) -> None:
     env["VT_HOME"] = str(home)
     env["VT_BOT_ID"] = "lead"
     env.pop("VT_BOT_ORIGIN", None)
-    calibration = min(
-        _child_cpu_seconds([sys.executable, "-c", _CALIBRATION], env) for _ in range(5)
-    )
     help_argv = [sys.executable, "-m", "vector_trading.cli.main", "--help"]
-    best = min(_child_cpu_seconds(help_argv, env) for _ in range(7))
+    ratios = []
+    for _ in range(_BUDGET_PAIRS):
+        calibration = _child_cpu_seconds([sys.executable, "-c", _CALIBRATION], env)
+        ratios.append(_child_cpu_seconds(help_argv, env) / calibration)
 
-    ratio = best / calibration
+    ratio = statistics.median(ratios)
     assert ratio < MAX_HELP_TO_CALIBRATION, (
-        f"pbt --help start-up costs {ratio:.2f}x the calibration workload "
-        f"({best:.3f}s vs calibration {calibration:.3f}s of CPU), "
-        f"limit {MAX_HELP_TO_CALIBRATION}x, host loadavg={_format_loadavg()}"
+        f"pbt --help start-up costs {ratio:.2f}x the calibration start-up (median of "
+        f"{[round(r, 2) for r in ratios]}), limit {MAX_HELP_TO_CALIBRATION}x, "
+        f"host loadavg={_format_loadavg()}"
     )
