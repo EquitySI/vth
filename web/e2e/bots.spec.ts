@@ -16,7 +16,7 @@ test("bots: create department and bot, edit AGENT.md, add memory note, see in or
 }) => {
   await page.goto("/bots");
   await expect(page.getByRole("heading", { name: "Bots" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Father" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Chief of staff" })).toBeVisible();
 
   // Create department "research"
   await page.getByRole("button", { name: "New department" }).click();
@@ -27,7 +27,7 @@ test("bots: create department and bot, edit AGENT.md, add memory note, see in or
   await expect(deptDialog).toHaveCount(0);
 
   // Create bot "scout" in department "research"
-  await page.getByRole("button", { name: "New bot" }).click();
+  await page.getByRole("button", { name: "New bot", exact: true }).click();
   const botDialog = page.getByRole("dialog");
   await expect(botDialog).toBeVisible();
   await botDialog.getByPlaceholder("e.g. analyst-2").fill("scout");
@@ -38,7 +38,7 @@ test("bots: create department and bot, edit AGENT.md, add memory note, see in or
   // Both the department and the bot are now visible in the org grid
   await expect(page.getByRole("heading", { name: "Research" })).toBeVisible();
   await expect(page.locator('[data-testid="bot-row-scout"]')).toBeVisible();
-  await expect(page.getByText("Scout", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-testid="bot-row-scout"]').getByText("Scout", { exact: true })).toBeVisible();
 
   // Open bot workspace
   await page.locator('[data-testid="bot-row-scout"]').click();
@@ -58,7 +58,7 @@ test("bots: create department and bot, edit AGENT.md, add memory note, see in or
   const noteInput = page.getByPlaceholder("Add a note...");
   await expect(noteInput).toBeVisible();
   await noteInput.fill("Discovered new momentum signal");
-  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByLabel("memory/MEMORY.md editor")).toHaveValue(
     /Discovered new momentum signal/
   );

@@ -43,7 +43,8 @@ test("library: search, filter, tick into the pool, compare and open a dialog", a
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("Metrics of the latest successful backtest")).toBeVisible();
   await dialog.getByRole("tab", { name: /Runs/ }).click();
-  await expect(dialog.getByRole("link", { name: /^r_/ }).first()).toBeVisible();
+  // a run id is 16 hex characters (Spec 12 section 5.2)
+  await expect(dialog.getByRole("link", { name: /^[0-9a-f]{16}$/ }).first()).toBeVisible();
   await dialog.getByRole("tab", { name: "Parameters" }).click();
   await expect(dialog.getByRole("cell", { name: "lookback" })).toBeVisible();
   await dialog.getByRole("tab", { name: "Code" }).click();
