@@ -276,7 +276,7 @@ def test_the_arguments_of_the_binding_are_checked(settings: Settings) -> None:
     path = str(store(settings, rows()))
     assert len(_core.load_dataset(path, None, None, None, None)) == 36
     assert _core.load_dataset(path, ("AAA",), None, None, "60m").interval == "60m"
-    with pytest.raises(ConfigError, match="no data cache yet"):
+    with pytest.raises(ConfigError, match="cache must be a DataCache or None"):
         _core.load_dataset(path, None, None, None, None, cache=object())
     with pytest.raises(ConfigError, match="timezone-aware"):
         _core.load_dataset(path, None, datetime(2026, 3, 2), None, None)  # noqa: DTZ001 - refused

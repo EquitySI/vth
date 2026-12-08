@@ -408,6 +408,18 @@
     "stream": false
   },
   {
+    "name": "data cache clear",
+    "stream": false
+  },
+  {
+    "name": "data cache set",
+    "stream": false
+  },
+  {
+    "name": "data cache status",
+    "stream": false
+  },
+  {
     "name": "data delete",
     "stream": false
   },

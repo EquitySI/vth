@@ -128,7 +128,9 @@ exists, has its text and JSON form and a test.
 | alphas | `alphas new --data` and `alphas save <name> --data` with a `universe` (no source file; the answer adds `profiles` and `currency`) (planned, Spec 27 section 15.7) | G | | [ ] |
 | datasets | `data sql` (`vt.data.sql.v1`): one read-only SELECT over one dataset, with a time and a memory limit (planned, Spec 27 section 13; not in the `mobile` scope or a bot's) | G | | [ ] |
 | datasets | `data export` (`vt.data.export.v1`): `--to <folder>` writes any path, so only in a terminal; `--stdout --base64` through the gateway (planned, Spec 27 section 11.7) | G | | [ ] |
-| datasets | `data cache status` (`vt.data.cache.status.v1`), `set` (`vt.data.settings.v1`), `clear` (planned, Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [ ] |
+| datasets | `data cache status` (`vt.data.cache.status.v1`): what the data cache holds, in the process that answers and the other live ones (Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [x] |
+| datasets | `data cache set [--budget-mb N] [--sql-memory-mb N] [--sql-timeout-s N]` (`vt.data.settings.v1`): the memory budget of the data cache and the limits of dataset queries (Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [x] |
+| datasets | `data cache clear` (`vt.data.cache.status.v1`): empties the cache of the process that runs it (Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [x] |
 | store | `ohlcv catalog`, `query`, `bars`, `panel`, `delete`, `sync` | G | | [x] |
 | paper | `signal` (with `--holdings`) | G | | [x] |
 | paper | `paper start` | G | S | [x] |

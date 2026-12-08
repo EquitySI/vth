@@ -570,3 +570,26 @@ def test_the_strategy_commands_are_all_refused() -> None:
     root_command()
     assert set(STRATEGY_PATHS) <= REFUSED
     assert {p for p in runner.REGISTRY if p.startswith("strategies ")} <= REFUSED
+
+
+# -- the data cache (Spec 27 section 12.7) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["data", "cache", "status"],
+        ["data", "cache", "set", "--budget-mb", "0"],
+        ["data", "cache", "clear"],
+    ],
+    ids=lambda argv: argv[2],
+)
+def test_the_data_cache_commands_are_refused_to_the_phone(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:3])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"

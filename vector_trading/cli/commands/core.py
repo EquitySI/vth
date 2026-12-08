@@ -102,7 +102,15 @@ def add(app: typer.Typer) -> None:
             "max_jobs": s.max_jobs,
             "max_upload_mb": s.max_upload_mb,
         }
-        return Result("vt.config.v1", data, render.record(list(data.items())))
+        from vector_trading.services import data_settings
+
+        limits = data_settings.load(s.data_dir)
+        values = {limit.key: getattr(limits, limit.key) for limit in data_settings.LIMITS}
+        rows = list(data.items())
+        rows += [(key, f"{value} ({limits.sources[key]})") for key, value in values.items()]
+        data = {**data, **values, "from": dict(limits.sources)}
+        warnings = [limits.notice] if limits.notice else []
+        return Result("vt.config.v1", data, render.record(rows), warnings=warnings)
 
     @cmd(update_app, "check", "vt.update.check.v1", group="update")
     def update_check(

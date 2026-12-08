@@ -1,12 +1,14 @@
-//! `_core.load_dataset` and `_core.FileLock`: the dataset reader and the cross-process write lock
-//! of `vt-io` (Spec 27, sections 11.5 and 11.6).
+//! `_core.load_dataset`, `_core.DataCache` and `_core.FileLock`: the dataset reader, the data
+//! cache and the cross-process write lock of `vt-io` (Spec 27, sections 11.5, 11.6 and 12).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use pyo3::prelude::*;
-use vt_core::error::VtError;
-use vt_io::{DatasetCut, FileLock};
+use pyo3::types::{PyDict, PyList};
+use vt_core::error::{VtError, VtResult};
+use vt_io::{CacheHost, DataCache, DatasetCut, FileLock};
 
 use crate::dataframe::PyDataFrame;
 use crate::errors::{PyVt, VtPyResult};
@@ -33,7 +35,7 @@ fn bound_ns(obj: &Bound<'_, PyAny>) -> VtPyResult<i64> {
 }
 
 /// A dataset file (`.parquet` or `.csv`) as a panel, with the symbols and the period cut while it
-/// is read. `cache` is reserved and must be None.
+/// is read. With a `cache` (a `DataCache`) it comes from there when it holds it.
 #[pyfunction]
 #[pyo3(signature = (path, symbols, start, end, interval, cache=None))]
 pub fn load_dataset(
@@ -45,18 +47,133 @@ pub fn load_dataset(
     interval: Option<String>,
     cache: Option<Bound<'_, PyAny>>,
 ) -> VtPyResult<PyDataFrame> {
-    if cache.is_some() {
-        return Err(PyVt::Vt(VtError::config(
-            "load_dataset has no data cache yet. Pass cache=None.",
-        )));
-    }
+    let cache = match &cache {
+        Some(object) => {
+            let held = object.cast::<PyDataCache>().map_err(|_| {
+                PyVt::Vt(VtError::config(
+                    "cache must be a DataCache or None. Pass the process's data cache.",
+                ))
+            })?;
+            Some(Arc::clone(&held.get().cache))
+        }
+        None => None,
+    };
     let cut = DatasetCut {
         symbols: symbols.unwrap_or_default(),
         start: start.as_ref().map(bound_ns).transpose()?,
         end: end.as_ref().map(bound_ns).transpose()?,
     };
-    let panel = py.detach(move || vt_io::load_dataset(&path, &cut, interval.as_deref()))?;
+    let panel = py.detach(move || match cache {
+        Some(cache) => cache.load(&path, &cut, interval.as_deref()),
+        None => vt_io::load_dataset(&path, &cut, interval.as_deref()),
+    })?;
     Ok(PyDataFrame(panel))
+}
+
+/// The three Python calls the cache makes. Each runs on the thread that asked for the data.
+struct Host {
+    fingerprint: Py<PyAny>,
+    clock: Py<PyAny>,
+    too_large: Py<PyAny>,
+}
+
+impl CacheHost for Host {
+    fn fingerprint(&self, file: &Path, trust_sidecar: bool) -> VtResult<String> {
+        Python::attach(|py| {
+            self.fingerprint
+                .call1(py, (file, trust_sidecar))?
+                .extract::<String>(py)
+        })
+        .map_err(|e| VtError::data(format!("cannot take the fingerprint of the file: {e}")))
+    }
+
+    fn now_ns(&self) -> i64 {
+        Python::attach(|py| self.clock.call0(py).and_then(|v| v.extract::<i64>(py)))
+            .unwrap_or_default()
+    }
+
+    fn too_large(&self, file: &Path, bytes: u64, budget: u64) {
+        Python::attach(|py| {
+            // a notice that fails must not fail the run it is about
+            if let Err(error) = self.too_large.call1(py, (file, bytes, budget)) {
+                error.write_unraisable(py, None);
+            }
+        });
+    }
+}
+
+/// The data cache of a process (Spec 27, section 12): up to `budget_bytes` of panels, least
+/// recently used first. `fingerprint(path, trust_sidecar)` gives a file's fingerprint, `clock()`
+/// the time in UTC nanoseconds, and `too_large(path, bytes, budget_bytes)` is told of a panel
+/// that is not kept.
+#[pyclass(name = "DataCache", module = "vector_trading", frozen)]
+pub struct PyDataCache {
+    cache: Arc<DataCache>,
+}
+
+#[pymethods]
+impl PyDataCache {
+    #[new]
+    fn new(
+        budget_bytes: u64,
+        fingerprint: Py<PyAny>,
+        clock: Py<PyAny>,
+        too_large: Py<PyAny>,
+    ) -> Self {
+        let host = Arc::new(Host {
+            fingerprint,
+            clock,
+            too_large,
+        });
+        PyDataCache {
+            cache: Arc::new(DataCache::new(budget_bytes, host)),
+        }
+    }
+
+    /// Changes the budget and evicts at once until the entries fit it.
+    fn set_budget(&self, py: Python<'_>, budget_bytes: u64) {
+        py.detach(|| self.cache.set_budget(budget_bytes));
+    }
+
+    /// Drops every entry of the dataset file `path`.
+    fn forget(&self, py: Python<'_>, path: PathBuf) {
+        py.detach(|| self.cache.forget(&path));
+    }
+
+    /// Empties the cache.
+    fn clear(&self, py: Python<'_>) {
+        py.detach(|| self.cache.clear());
+    }
+
+    /// The budget, the use, the counts and the entries, the most recently used first. Times are
+    /// UTC nanoseconds.
+    fn status<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let status = py.detach(|| self.cache.status());
+        let entries = PyList::empty(py);
+        for entry in &status.entries {
+            let out = PyDict::new(py);
+            out.set_item("file", &entry.file)?;
+            out.set_item("fingerprint", &entry.fingerprint)?;
+            out.set_item("symbols", entry.symbols)?;
+            out.set_item("rows", entry.rows)?;
+            out.set_item("bytes", entry.bytes)?;
+            out.set_item("first_ns", entry.first_ns)?;
+            out.set_item("last_ns", entry.last_ns)?;
+            out.set_item("hits", entry.hits)?;
+            out.set_item("last_used_ns", entry.last_used_ns)?;
+            entries.append(out)?;
+        }
+        let out = PyDict::new(py);
+        out.set_item("budget_bytes", status.budget_bytes)?;
+        out.set_item("used_bytes", status.used_bytes)?;
+        out.set_item("hits", status.hits)?;
+        out.set_item("misses", status.misses)?;
+        out.set_item("evictions", status.evictions)?;
+        out.set_item("too_large", status.too_large)?;
+        out.set_item("load_ms", status.load_ms)?;
+        out.set_item("entries", entries)?;
+        Ok(out)
+    }
 }
 
 /// The write lock of one file, held across processes inside a `with` block. A process that dies

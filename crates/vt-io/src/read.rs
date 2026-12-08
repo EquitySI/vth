@@ -111,7 +111,7 @@ fn held(dtype: &ArrowDataType) -> bool {
 
 /// The detail of an error that says the file may still be read by Python's Polars, which holds
 /// more types than this build.
-const PYTHON_ONLY: &str = "python_only";
+pub(crate) const PYTHON_ONLY: &str = "python_only";
 
 /// Refuses, from the footer, what the scan cannot take. A damaged footer may place a column chunk
 /// outside the file, and the scan slices the mapped file by those places without a check. A column
@@ -310,11 +310,12 @@ fn parse_times(named: &Named<'_>, column: &Column) -> VtResult<Column> {
         .map_err(|e| named.unreadable(e))
 }
 
-fn no_rows(named: &Named<'_>) -> VtError {
+/// The error of a cut that leaves no bar of the dataset file `path`.
+pub(crate) fn no_rows(path: &Path) -> VtError {
     VtError::data(format!(
         "dataset '{}' has no rows for the chosen symbols and period. Widen the range or pick other \
          symbols.",
-        named.id()
+        Named { path }.id()
     ))
 }
 
@@ -373,7 +374,7 @@ fn finish(named: &Named<'_>, mut frame: DataFrame, cut: &DatasetCut) -> VtResult
         frame = frame.filter(&mask).map_err(|e| named.unreadable(e))?;
     }
     if frame.height() == 0 {
-        return Err(no_rows(named));
+        return Err(no_rows(named.path));
     }
 
     let column = frame.column("datetime").map_err(|e| named.unreadable(e))?;
@@ -401,7 +402,7 @@ fn finish(named: &Named<'_>, mut frame: DataFrame, cut: &DatasetCut) -> VtResult
         .and_then(|f| f.filter(&inside))
         .map_err(|e| named.unreadable(e))?;
     if out.height() == 0 {
-        return Err(no_rows(named));
+        return Err(no_rows(named.path));
     }
     Ok(out)
 }
