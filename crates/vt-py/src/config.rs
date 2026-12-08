@@ -166,6 +166,18 @@ impl PyBacktestConfig {
 
 #[pymethods]
 impl PyMarketProfile {
+    /// What is traded: `"spot"`, `"stock"` or `"future"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.0.kind.as_str()
+    }
+
+    /// The first 16 hex characters of the SHA-256 of the canonical JSON of `to_dict()`.
+    #[getter]
+    fn profile_hash(&self) -> String {
+        self.0.profile_hash()
+    }
+
     /// Fee of one fill of traded value `value`: `value * taker_fee_bps / 10000`.
     fn taker_fee(&self, value: f64) -> f64 {
         self.0.taker_fee(value)
