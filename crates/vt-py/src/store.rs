@@ -224,11 +224,14 @@ impl PyStore {
 
     /// A selection as a panel: `(DataFrame, summary)`. Picking several instruments of one dataset
     /// merges them into one frame; other bar sizes are resampled (finer) or stamped on `align_to`
-    /// (coarser). `summary` has one dict per instrument.
+    /// (coarser). `summary` has one dict per instrument. `closes` maps `(source, market)` to the
+    /// `(time zone, "HH:MM")` at which a resampled daily bar of that market ends.
+    #[pyo3(signature = (selection_, closes=None))]
     fn panel<'py>(
         &self,
         py: Python<'py>,
         selection_: &Bound<'py, PyDict>,
+        closes: Option<BTreeMap<(String, String), (String, String)>>,
     ) -> VtPyResult<(PyDataFrame, Bound<'py, PyList>)> {
         let mut read_at: BTreeMap<String, String> = BTreeMap::new();
         if let Some(map) = selection_.get_item("read_at")? {
@@ -237,6 +240,7 @@ impl PyStore {
             }
         }
         let request = PanelSelection {
+            closes: closes.unwrap_or_default(),
             select: selection(selection_)?,
             interval: optional_text(selection_, "interval")?,
             read_at,
