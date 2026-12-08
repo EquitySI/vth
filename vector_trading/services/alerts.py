@@ -372,6 +372,9 @@ _RUN_WORDS = {
     "compare": ("Comparison", "a comparison"),
 }
 
+#: Run kinds whose end raises nothing: the phone reads no strategy fit (Spec 30 section 14.2).
+_QUIET_KINDS = frozenset({"strategy_fit", "strategy_holdout"})
+
 
 def _duration(milliseconds: int) -> str:
     seconds = max(0, round(milliseconds / 1000))
@@ -397,8 +400,11 @@ def run_ended(
     error: str | None,
 ) -> None:
     """``run_finished`` or ``run_failed`` for a run that ended; a cancelled one raises nothing,
-    and nothing is raised for the runs of ``examples generate`` (``VT_EXAMPLES_RUN=1``)."""
-    if state not in ("succeeded", "failed") or os.environ.get("VT_EXAMPLES_RUN") == "1":
+    and nothing is raised for a strategy fit, a holdout look or the runs of ``examples
+    generate`` (``VT_EXAMPLES_RUN=1``)."""
+    if state not in ("succeeded", "failed") or run_kind in _QUIET_KINDS:
+        return
+    if os.environ.get("VT_EXAMPLES_RUN") == "1":
         return
     kind = "optimization" if run_kind == "optimize" else run_kind
     title, one = _RUN_WORDS.get(kind, ("Run", "a run"))

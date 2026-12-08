@@ -531,6 +531,23 @@ def test_a_run_of_examples_generate_raises_nothing(
     assert store.get_run("r1")["state"] == "succeeded"
 
 
+@pytest.mark.parametrize("kind", ["strategy_fit", "strategy_holdout"])
+def test_a_strategy_fit_or_holdout_look_raises_nothing(box: AlertStore, kind: str) -> None:
+    for state in ("succeeded", "failed"):
+        alerts.run_ended(
+            box,
+            "r1",
+            state,
+            run_kind=kind,
+            alpha="a",
+            dataset="d",
+            duration_ms=1,
+            metrics={"total_return": 0.1},
+            error=None,
+        )
+    assert box.list()["total"] == 0
+
+
 def test_the_end_of_an_unknown_run_raises_nothing(path: Path, box: AlertStore) -> None:
     Store(path).finish_run("nope", "succeeded", 1)
     assert box.list()["total"] == 0
