@@ -51,6 +51,13 @@ function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transpor
       }
       if (a === "chat" && b === "reasoning") return { ok: true, schema: "vt.chat.reasoning.v1", data: { harness: argv[2], items: [], source: "static" } };
       if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
+      if (a === "chat" && b === "sessions" && c === "show") {
+        const found = sessions.find((one) => (one as { id: string }).id === argv[3]);
+        return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: found, messages: [] } };
+      }
+      if (a === "bots" && b === "schedules" && c === "list") {
+        return { ok: true, schema: "vt.bots.schedules.list.v1", data: { items: [{ bot_id: "analyst", id: "morning-report", name: "Morning report" }], total: 1, scheduler: { enabled: true, running: true } } };
+      }
       return { ok: true, schema: "vt.ok.v1", data: {} };
     },
     stream(argv, onEvent) {
@@ -72,11 +79,11 @@ function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transpor
   };
 }
 
-function renderChat() {
+function renderChat(at = "/chat") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <Chat />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -340,5 +347,41 @@ describe("narrow layout", () => {
     fireEvent.click(within(drawer).getByText("Drawer chat"));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sessions" })).not.toBeInTheDocument());
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "show", "s_9"]));
+  });
+});
+
+describe("a chat a schedule opened", () => {
+  const scheduled = {
+    id: "s_5d6e7f80",
+    harness: "claude",
+    model: "m1",
+    reasoning: null,
+    conversation_id: null,
+    title: "Morning report",
+    created_at: "2026-11-23T02:00:01Z",
+    updated_at: "2026-11-23T02:03:10Z",
+    message_count: 2,
+    bot_id: "analyst",
+    schedule_id: "morning-report",
+  };
+  const plain = { ...scheduled, id: "s_00000001", title: "Hello", schedule_id: null };
+
+  it("opens the session of /chat?session=<id> and shows the line 'Run of <schedule>'", async () => {
+    setTransport(transport([harness("claude")], [scheduled, plain]));
+    renderChat("/chat?session=s_5d6e7f80");
+
+    const line = await screen.findByTestId("scheduled-line");
+    await waitFor(() => expect(line).toHaveTextContent("Run of Morning report, 2026-11-23 02:00 UTC"));
+    expect(within(line).getByRole("link")).toHaveAttribute("href", "/bots/schedules?schedule=analyst/morning-report");
+    expect(runs).toContainEqual(["chat", "sessions", "show", "s_5d6e7f80"]);
+  });
+
+  it("shows no such line on a session no schedule opened", async () => {
+    setTransport(transport([harness("claude")], [scheduled, plain]));
+    renderChat("/chat?session=s_00000001");
+
+    await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "show", "s_00000001"]));
+    await screen.findByRole("textbox", { name: "Prompt" });
+    expect(screen.queryByTestId("scheduled-line")).not.toBeInTheDocument();
   });
 });
