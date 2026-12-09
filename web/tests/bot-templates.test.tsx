@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { botFromTemplateArgv, proposeBotId } from "../src/api/dock";
+import { botFromTemplateArgv } from "../src/api/dock";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { NewBotFromTemplateDialog } from "../src/components/dock/NewBotFromTemplateDialog";
 import { FIXTURE_BOT_ANALYST, FIXTURE_FATHER } from "./fixtures/bots";
@@ -48,17 +48,11 @@ beforeEach(() => {
 });
 afterEach(() => setTransport(null));
 
-describe("proposeBotId and the argv", () => {
-  it("proposes the template id, then <tid>-2, <tid>-3 while it is taken", () => {
-    expect(proposeBotId("backtester", new Set())).toBe("backtester");
-    expect(proposeBotId("backtester", new Set(["backtester"]))).toBe("backtester-2");
-    expect(proposeBotId("backtester", new Set(["backtester", "backtester-2"]))).toBe("backtester-3");
-  });
-
-  it("sends only the options that are given", () => {
-    expect(botFromTemplateArgv({ id: "qr-e2e", template: "quant-researcher" })).toEqual(["bots", "create", "qr-e2e", "--template", "quant-researcher"]);
-    expect(botFromTemplateArgv({ id: "qr", template: "quant-researcher", harness: "claude", name: "QR" })).toEqual([
-      "bots", "create", "qr", "--template", "quant-researcher", "--name", "QR", "--harness", "claude",
+describe("the argv", () => {
+  it("names no id: the command makes it from the name, and only the options that are given are sent", () => {
+    expect(botFromTemplateArgv({ template: "quant-researcher" })).toEqual(["bots", "create", "--template", "quant-researcher"]);
+    expect(botFromTemplateArgv({ template: "quant-researcher", harness: "claude", name: "QR" })).toEqual([
+      "bots", "create", "--template", "quant-researcher", "--name", "QR", "--harness", "claude",
     ]);
   });
 });
@@ -71,33 +65,38 @@ describe("NewBotFromTemplateDialog", () => {
     expect(calls.some((c) => c.join(" ") === "bots templates list")).toBe(true);
   });
 
-  it("proposes the template id, and <tid>-2 when it is taken", async () => {
-    existing = [FIXTURE_FATHER, { ...FIXTURE_BOT_ANALYST, id: "backtester" }];
+  it("draws its loading part with its name while the templates come", async () => {
     open();
-    fireEvent.click(await screen.findByRole("radio", { name: /Backtester/ }));
-    await waitFor(() => expect(screen.getByLabelText("Bot id")).toHaveValue("backtester-2"));
+    expect(screen.getByLabelText("Loading the choices")).toHaveAttribute("role", "status");
+    expect(await screen.findByRole("radio", { name: /Quant Researcher/ })).toBeInTheDocument();
   });
 
-  it("checks the id with validateBotId and refuses an id that exists", async () => {
+  it("asks for no id, and picks the first card until another is picked", async () => {
     open();
-    fireEvent.click(await screen.findByRole("radio", { name: /Quant Researcher/ }));
-    const id = await screen.findByLabelText("Bot id");
-    fireEvent.change(id, { target: { value: "Bad_ID" } });
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create bot" })).toBeDisabled();
-    fireEvent.change(id, { target: { value: "analyst" } });
-    expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
-    expect(screen.getByRole("button", { name: "Create bot" })).toBeDisabled();
+    expect(await screen.findByRole("radio", { name: /Quant Researcher/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByLabelText("Bot id")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^id$/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Backtester/ }));
+    expect(screen.getByRole("radio", { name: /Backtester/ })).toHaveAttribute("aria-checked", "true");
   });
 
-  it("Create runs bots create <id> --template <tid> --harness … and reports the id", async () => {
+  it("Create sends no id, and reports the id the command made", async () => {
     const { onCreated, onClose } = open();
     fireEvent.click(await screen.findByRole("radio", { name: /Quant Researcher/ }));
-    const id = await screen.findByLabelText("Bot id");
-    fireEvent.change(id, { target: { value: "qr-e2e" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create bot" }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("qr-e2e"));
+    fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith("analyst"));
     expect(onClose).toHaveBeenCalled();
-    expect(calls.find((c) => c[1] === "create")).toEqual(["bots", "create", "qr-e2e", "--template", "quant-researcher"]);
+    expect(calls.find((c) => c[1] === "create")).toEqual(["bots", "create", "--template", "quant-researcher"]);
+  });
+
+  it("sends the name that was typed, and keeps Create from a second press while it runs", async () => {
+    open();
+    fireEvent.click(await screen.findByRole("radio", { name: /Backtester/ }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Nightly tests" } });
+    const create = screen.getByRole("button", { name: /Create/ });
+    fireEvent.click(create);
+    fireEvent.click(create);
+    await waitFor(() => expect(calls.filter((c) => c[1] === "create")).toHaveLength(1));
+    expect(calls.find((c) => c[1] === "create")).toEqual(["bots", "create", "--template", "backtester", "--name", "Nightly tests"]);
   });
 });
