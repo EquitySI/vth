@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. Section 12: **built** (issue #610): a memory budget for loaded data. The rest of sections 11, 13 and 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
+| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. Section 12: **built** (issue #610): a memory budget for loaded data. The rest of sections 11 and 13: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Sections 14 and 15: **built** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), issues #583, NEXT-20 and NEXT-23): one dataset per broker market and bar size, holding the symbols of the market's list, `data list --all`, and the commands that change a list (15.6); the screens are Spec 16's, and 15.7 (an alpha that picks its symbols by filtering over several markets, with 15.8's `test_alpha_universe.py`) stays **planned, not built** (NEXT-27). |
 | **Milestone** | M3 |
 | **Code** | `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`, `server/routes/sources.py`, `web/src/pages/` |
 | **Depends on** | [26 Python API server and UI](26_PYTHON_API_AND_VITE_UI.md), [14 Data loading](14_DATA_LOADING_AND_INGESTION.md), [07 Market profiles](07_MARKET_PROFILES.md) |
@@ -565,7 +565,7 @@ The sidecar records `unit` and `scale` per instrument (10.5).
 - **Sample.** A dataset of kind `sample` comes from `data sample`: generated bars with no venue (`source`
   and `market` null), listed as "Generated sample". Generate examples downloads from the `synthetic`
   source, so its datasets are of kind `venue`.
-- **Market** (planned, section 15). A dataset of kind `market` holds the symbols of one broker market's
+- **Market** (section 15). A dataset of kind `market` holds the symbols of one broker market's
   list at one bar size: one source and one or several of its markets of one type (`dnse_stock` holds
   `hose`, `hnx` and `upcom`). Every instrument keeps its venue in `instruments`, as in a panel, and the
   sidecar adds `market_id`.
@@ -1338,9 +1338,9 @@ the rows of its venue; the same query gives the same rows over a dataset file an
 holding those bars; a query leaves no file in the home or in the temporary folder; a third query waits
 while two run. A test that can grow in memory runs its query below a hard data limit of its own.
 
-## 14. One list of datasets, downloaded or not (planned, issue #583)
+## 14. One list of datasets, downloaded or not (issue #583)
 
-> Planned ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The owner's rule: data has one
+> Built ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the screens are Spec 16's. The owner's rule: data has one
 > concept, the dataset, and no separate OHLCV area. The screens are [Spec 16](16_WEB_UI.md) sections
 > 18.12 and 18.13.
 
@@ -1397,10 +1397,10 @@ market and symbols; other datasets of the same venue keep their files.
 of today with the new fields; `memory_bytes` follows 12.4; a failed download shows `failed` with its
 message. Section 15.8 adds the cases of the market datasets.
 
-## 15. Datasets by broker market (planned, issue #583)
+## 15. Datasets by broker market (issue #583)
 
-> Planned ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
-> not built. The owner's changes of 2026-12-07 (issue #583): a dataset is general, one per broker, market
+> Built, except 15.7 (an alpha's universe, planned: [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
+> [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The owner's changes of 2026-12-07 (issue #583): a dataset is general, one per broker, market
 > type and bar size, never one per symbol; each broker market has one symbol list, by default its top
 > 100 by traded value, which the person changes; a download fetches only that list; an alpha picks its
 > symbols by filtering over several markets and asset types at one bar size. Sections 10 to 14 stay; the
@@ -1570,7 +1570,7 @@ not downloaded is downloaded by its id (15.4). `data list` and `data show` still
 | `vth data markets reset <market>` | `vt.data.markets.market.v1` | the market as it now is, with its default ranked again |
 | `vth data markets find <market> <query>` | `vt.data.markets.find.v1` | `{"items": [SymbolEntry]}`: at most 50 symbols the broker lists whose symbol or name holds the query, by traded value |
 
-- `set` takes comma-separated symbols, at most 500 (the cap of a download, 6d), each one the broker
+- `set` takes comma-separated symbols, at least one and at most 500 (the cap of a download, 6d), each one the broker
   lists; an unknown symbol or market is a `ConfigError` naming it, and a symbol given twice is kept once.
   A symbol that the list's `symbols` holds keeps its entry without a new read. Any other, an added
   symbol or a default symbol removed before, is looked up in the source's public market data that
@@ -1579,6 +1579,8 @@ not downloaded is downloaded by its id (15.4). `data list` and `data show` still
   removes symbols reads no network, and a market with no list yet is ranked first (15.3).
   The default's symbols kept stay by rank and the added ones follow in the order given; `changed` is now.
 - `reset` ranks the market again and makes the list the new default; `changed` becomes `null`.
+- `find` takes a query of at most 64 characters, which only filters the symbols the source listed; it
+  is sent to no source. A market with no list yet is ranked first (15.3).
 - Neither deletes bars: a market dataset keeps a removed symbol's bars until the person deletes it.
 - The phone is refused all four ([Spec 30](30_MOBILE_REMOTE.md) section 4.2): `set` and `reset` change
   the PC's lists, `list` and `find` may reach the network from the PC, and the screens that use them are
