@@ -7,7 +7,7 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.commands import experiment as x
-from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
+from vector_trading.cli.runner import EXIT_CHECK, EXIT_USER, Env, Result, cmd
 from vector_trading.errors import ConfigError
 
 
@@ -168,6 +168,117 @@ def members_text(result: dict[str, Any]) -> str:
     return "Members\n" + table + "\n" + rest
 
 
+def _book_mapping(env: Env, book: str | None, book_json: str | None) -> dict[str, Any]:
+    """The book of ``--book FILE`` or ``--book-json JSON``; a file is read only on a command a
+    person types on their own terminal (``-`` is standard input)."""
+    from vector_trading.services import book as book_service
+
+    if book is not None and book_json is not None:
+        raise ConfigError("give the book once: --book FILE or --book-json JSON, not both.")
+    if book is None and book_json is None:
+        raise ConfigError("--validate checks a book: give --book FILE or --book-json JSON.")
+    if book is not None:
+        text = c.local_file_text(env, book, "--book")
+        return book_service.parse_book_text(text, f"--book {book}")
+    return book_service.mapping_of(c.json_arg(env, book_json, "--book-json"), "--book-json")
+
+
+def _problems_text(problems: list[dict[str, str]]) -> str:
+    if not problems:
+        return "The book is valid: nothing was computed."
+    lines = [f"The book has {len(problems)} problem{'s' if len(problems) != 1 else ''}:"]
+    lines += [
+        f"  - {p['field']}: {p['message']}" if p["field"] else f"  - {p['message']}"
+        for p in problems
+    ]
+    return "\n".join(lines)
+
+
+def book_text(result: dict[str, Any]) -> str:
+    """The book line, then one line per leg, then the assumptions (Spec 10 section 13.6)."""
+    from vector_trading.cli import metrics_line
+
+    book = result["book"]
+    rows = [
+        {
+            "leg": leg["id"],
+            "kind": leg["kind"],
+            "profile": leg["profile"],
+            "weight": render.pct(leg["weight"], signed=False),
+            "result": metrics_line.text(leg["metrics"]),
+        }
+        for leg in book["legs"]
+    ]
+    table = render.table(
+        rows,
+        [
+            ("leg", "Leg", "l"),
+            ("kind", "Kind", "l"),
+            ("profile", "Profile", "l"),
+            ("weight", "Weight", "r"),
+            ("result", "Result", "l"),
+        ],
+    )
+    head = render.record(
+        [
+            ("book", book["name"]),
+            ("currency", book["currency"]),
+            ("common_days", book["common_days"]),
+            ("duration", f"{result['duration_ms']} ms"),
+        ]
+    )
+    return render.join(
+        head,
+        "Book  " + metrics_line.text(book["metrics"]),
+        "Legs\n" + table,
+        "\n".join(["Assumptions", *result["assumptions"]]),
+        f"run {result['run_id'] if result['saved'] else '(not saved)'}",
+    )
+
+
+def _book_backtest(
+    env: Env,
+    book: str | None,
+    book_json: str | None,
+    validate: bool,
+    *,
+    no_save: bool,
+    rerun: bool,
+    given: dict[str, Any],
+) -> Result:
+    """``backtest --book`` and ``--book-json``: check a book, or run it and store one run."""
+    from vector_trading.services import book as book_service
+
+    named = [flag for flag, value in given.items() if value is not None and value != []]
+    if named:
+        raise ConfigError(
+            f"--book cannot be used with {', '.join(named)}: the book holds the profiles, "
+            "datasets, alphas and settings."
+        )
+    mapping = _book_mapping(env, book, book_json)
+    if validate:
+        _prepared, problems = book_service.check(env.settings, mapping)
+        data = {"ok": not problems, "problems": problems}
+        return Result(
+            book_service.CHECK_SCHEMA,
+            data,
+            _problems_text(problems),
+            exit_code=EXIT_USER if problems else 0,
+        )
+    result = book_service.run_book(
+        env.settings,
+        env.store,
+        mapping,
+        cancel=env.cancel,
+        progress=_progress(env),
+        reuse=not rerun,
+        save=not no_save,
+    )
+    _reuse_notice(env, result)
+    data = {k: v for k, v in result.items() if k != "equity"}
+    return Result("vt.backtest.v1", data, lambda: book_text(result))
+
+
 def add(app: typer.Typer) -> None:
     @cmd(app, "backtest", "vt.backtest.v1", stream=True)
     def backtest(
@@ -225,11 +336,64 @@ def add(app: typer.Typer) -> None:
                 "takes --from, --to, --initial-cash.",
             ),
         ] = None,
+        book: Annotated[
+            str | None,
+            typer.Option(
+                "--book",
+                help="Run a book of one or two legs from this YAML file (- is standard input); "
+                "the file holds the profiles, datasets, alphas and settings.",
+            ),
+        ] = None,
+        book_json: Annotated[
+            str | None,
+            typer.Option(
+                "--book-json",
+                help="The book as JSON (the mapping of the book file); @FILE or - reads it.",
+            ),
+        ] = None,
+        validate: Annotated[
+            bool,
+            typer.Option(
+                "--validate", help="With a book: check it and compute nothing; list its problems."
+            ),
+        ] = False,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
 
         flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
+        if book is not None or book_json is not None or validate:
+            return _book_backtest(
+                env,
+                book,
+                book_json,
+                validate,
+                no_save=no_save,
+                rerun=rerun,
+                given={
+                    "--alpha": alpha,
+                    "--source": source,
+                    "--dataset": dataset,
+                    "--profile": profile,
+                    "--param": param,
+                    "--from": start,
+                    "--to": end,
+                    "--symbols": symbols,
+                    "--config": config,
+                    "--risk": risk,
+                    "--sectors": sectors,
+                    "--instruments": instruments,
+                    "--initial-cash": initial_cash,
+                    "--fill-at": fill_at,
+                    "--slippage-bps": slippage_bps,
+                    "--position-mode": position_mode,
+                    "--combine": combine,
+                    "--strategy": strategy,
+                    "--no-check": no_check or None,
+                    "--unsafe-imports": unsafe_imports or None,
+                    **{f"--{k.replace('_', '-')}": v for k, v in flags.items()},
+                },
+            )
         weights = _combine_weights(combine, alpha, source, param, unsafe_imports)
         if weights is not None:
             from vector_trading.host.combine import label

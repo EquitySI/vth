@@ -23,6 +23,8 @@ VARIANTS = ("main", "train", "test", "raw", "managed", "benchmark")
 FORMATS = ("parquet", "csv", "json")
 OPTIMIZATION_KINDS = ("optimization", "optimize")
 MAX_PAGE_SIZE = 1000
+#: The name of a book run whose book file has none (``services/book.py`` ``DEFAULT_NAME``).
+BOOK_NAME = "book"
 
 _PAGE = Annotated[int, typer.Option(min=1, help="Page number, from 1.")]
 _PAGE_SIZE = Annotated[int, typer.Option(min=1, max=MAX_PAGE_SIZE, help="Rows per page.")]
@@ -230,6 +232,74 @@ def _curve_line(curve: dict[str, dict[str, list[Any]]]) -> str:
     return "Curve: " + ", ".join(parts)
 
 
+def _book_summary(request: dict[str, Any]) -> dict[str, Any] | None:
+    """``{"name", "legs"}`` of a book run's request; ``None`` for a run of one profile."""
+    book = request.get("book")
+    if not isinstance(book, dict):
+        return None
+    name, legs = book.get("name"), book.get("legs")
+    return {
+        "name": name if isinstance(name, str) and name else BOOK_NAME,
+        "legs": len(legs) if isinstance(legs, list) else 0,
+    }
+
+
+def _stored_book(env: Env, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``BookResult`` of a book run (Spec 10 section 13.6), from its stored result."""
+    try:
+        _fmt, blob = _artifact(env, run, "result", 1, None)
+        body = json.loads(blob)
+    except (StoreError, ConfigError, ValueError):
+        return None
+    book = body.get("book") if isinstance(body, dict) else None
+    return book if isinstance(book, dict) else None
+
+
+def _leg_table(run: dict[str, Any], what: str, leg: str) -> str:
+    """The name a leg's table is stored under, ``equity@hedge``."""
+    summary = _book_summary(run.get("request") or {})
+    if summary is None:
+        raise ConfigError(f"run '{run['id']}' is not a book run: --leg names a leg of a book.")
+    legs = [item.get("id") for item in (run["request"]["book"].get("legs") or [])]
+    if leg not in legs:
+        raise ConfigError(
+            f"the book of run '{run['id']}' has no leg '{leg}'. Its legs are: "
+            f"{', '.join(str(i) for i in legs)}."
+        )
+    return f"{what}@{leg}"
+
+
+def _book_legs_text(book: dict[str, Any] | None) -> str:
+    """One line per leg of a book run, under the book's own line."""
+    if book is None:
+        return ""
+    rows = [
+        {
+            "leg": leg["id"],
+            "kind": leg["kind"],
+            "profile": leg["profile"],
+            "dataset": leg["dataset"],
+            "weight": render.pct(leg["weight"], signed=False),
+            "line": _line(leg["metrics"]),
+        }
+        for leg in book["legs"]
+    ]
+    columns = [
+        ("leg", "Leg", "l"),
+        ("kind", "Kind", "l"),
+        ("profile", "Profile", "l"),
+        ("dataset", "Dataset", "l"),
+        ("weight", "Weight", "r"),
+        ("line", "Metrics", "l"),
+    ]
+    assumptions = "\n".join(["Assumptions", *book["assumptions"]])
+    return render.join(
+        f"Book {book['name']}  {book['common_days']} common days",
+        render.table(rows, columns),
+        assumptions,
+    )
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(runs_app, name="runs")
 
@@ -291,7 +361,14 @@ def add(app: typer.Typer) -> None:
         footer = f"{total} runs, page {page}" + (
             f" (next: --page {page + 1})" if page * page_size < total else ""
         )
-        items = [{**r, "metrics": metrics_line.fill(r.get("metrics"))} for r in rows]
+        items = [
+            {
+                **r,
+                "metrics": metrics_line.fill(r.get("metrics")),
+                "book": _book_summary(r.get("request") or {}),
+            }
+            for r in rows
+        ]
         data = {"total": total, "page": page, "page_size": page_size, "items": items}
         return Result("vt.runs.list.v1", data, render.join(table, footer))
 
@@ -317,7 +394,11 @@ def add(app: typer.Typer) -> None:
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
 
         run = _run(env, run_id)
-        data: dict[str, Any] = {"run": {**run, "metrics": metrics_line.fill(run.get("metrics"))}}
+        summary = _book_summary(run.get("request") or {})
+        data: dict[str, Any] = {
+            "run": {**run, "metrics": metrics_line.fill(run.get("metrics")), "book": summary},
+            "book": _stored_book(env, run) if summary is not None else None,
+        }
         steps_text = ""
         if run["kind"] in OPTIMIZATION_KINDS:
             total, steps = env.store.list_steps(
@@ -353,6 +434,7 @@ def add(app: typer.Typer) -> None:
             line if line != "-" else "",
             ("Metrics\n" + metrics_table(metrics)) if metrics else "",
             _events_line(run.get("events") or []),
+            _book_legs_text(data["book"]),
             steps_text,
             _curve_line(data["curve"]) if with_curve else "",
         )
@@ -504,6 +586,9 @@ def add(app: typer.Typer) -> None:
         ),
         max_points: Annotated[int, typer.Option(help="Thin curves to this many points.")] = 2000,
         symbol: Annotated[str | None, typer.Option(help="Only this symbol.")] = None,
+        leg: Annotated[
+            str | None, typer.Option("--leg", help="A leg of a book run: its own tables.")
+        ] = None,
         page: int = 1,
         page_size: int = 50,
     ) -> Result:
@@ -511,12 +596,15 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.series import downsample
 
         run = _run(env, run_id)
-        table = env.store.get_series(run_id, what)
         extra = STRATEGY_TABLES if run["kind"] in STRATEGY_KINDS else ()
         if what not in (*TABLES, *extra):
             raise ConfigError(f"'what' must be {', '.join((*TABLES, *extra))}.")
+        name = what
+        if leg is not None:
+            name = _leg_table(run, what, leg)
+        table = env.store.get_series(run["id"], name)
         if table is None:
-            raise AlphaNotFoundError(f"run '{run_id}' has no '{what}' table.")
+            raise AlphaNotFoundError(f"run '{run_id}' has no '{name}' table.")
         if what == "trades":
             n = len(next(iter(table.values()), []))
             rows = [i for i in range(n) if symbol is None or table["symbol"][i] == symbol]

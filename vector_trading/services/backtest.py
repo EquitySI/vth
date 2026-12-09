@@ -406,6 +406,32 @@ def _reused(store: Store, config_hash: str, params: Any) -> dict[str, Any] | Non
     return {**body, "run_id": found, "reused": True}
 
 
+def leg_weights(
+    settings: Settings,
+    spec: Any,
+    request: dict[str, Any],
+    config: Any,
+    df: Any,
+    fingerprint: str,
+    params: dict[str, Any],
+    token: Any,
+    report: Progress | None = None,
+) -> tuple[int | None, Any, int]:
+    """``(check_bars, weights, alpha_ms)`` of one alpha on one panel: the look-ahead pre-check
+    (when ``config.check`` is on), the alpha's weights, and the proof that they are the checked
+    ones. A backtest and each alpha leg of a book evaluate their weights through this."""
+    say: Progress = report or (lambda stage, percent, label: None)
+    fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
+    check_bars = check_service.precheck(settings, request, config, df, fingerprint, token, fresh)
+    say("alpha", 25.0, spec.name)
+    token.check()
+    started = time.monotonic()
+    weights = evaluate(spec, df, params)
+    alpha_ms = int((time.monotonic() - started) * 1000)
+    parity.verify_run(df, weights, fresh)  # the checked weights, or it fails
+    return check_bars, weights, alpha_ms
+
+
 def run_backtest(
     settings: Settings,
     store: Store,
@@ -490,16 +516,9 @@ def run_backtest(
                 settings, request, config, df, info["fingerprint"], token
             )
         else:
-            fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
-            check_bars = check_service.precheck(
-                settings, request, config, df, info["fingerprint"], token, fresh
+            check_bars, weights, alpha_ms = leg_weights(
+                settings, spec, request, config, df, info["fingerprint"], params, token, report
             )
-            report("alpha", 25.0, spec.name)
-            token.check()
-            started = time.monotonic()
-            weights = evaluate(spec, df, params)
-            alpha_ms = int((time.monotonic() - started) * 1000)
-            parity.verify_run(df, weights, fresh)  # the checked weights, or it fails
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
         token.check()
         result = _core.simulate(

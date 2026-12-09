@@ -287,13 +287,16 @@ and `tests/python/test_backtest_api.py`.
 
 `ENG-01` to `ENG-15` on the [task board](23_TASK_BOARD.md).
 
-## 13. Books: several profiles in one backtest (planned, issue #583)
+## 13. Books: several profiles in one backtest
 
-> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
-> not built. Sections 1 to 12 stay true for a run with one profile. The profile rules are
-> [Spec 07](07_MARKET_PROFILES.md) section 10; the risk rules [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)
-> section 12. The new contracts (`BookConfig`, the book result and the `contract` column of 13.4) are
-> a CCR on [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) carried by the build card.
+> Built: the engine (`_core.check_book`, `_core.simulate_book`, `crates/vt-core/src/book/`) and the
+> command (`vector_trading/services/book.py`, `backtest --book`, `--book-json` and `--validate`).
+> Not built yet: a strategy as a leg (below), `runs show` of the book in the UI, and the Python entry
+> point `backtest_book(config)` (the command calls `services.book.run_book`). Sections 1 to 12 stay
+> true for a run with one profile. The profile rules are [Spec 07](07_MARKET_PROFILES.md) section 10;
+> the risk rules [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12. The new contracts (`BookConfig`,
+> the book result and the `contract` column of 13.4) are a CCR on
+> [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) carried by the build card.
 
 ### 13.1 What a book is, and version 1
 
@@ -324,6 +327,27 @@ the run of sections 1 to 12; the golden test of section 9 proves it.
 which is what the UI's form sends ([Spec 16](16_WEB_UI.md) section 18.33); the Python entry point
 takes it too (`backtest_book(config)`). With `--validate` the command checks the book (13.7) and
 computes nothing: `vt.backtest.book_check.v1`, `{"ok": bool, "problems": [{"field", "message"}]}`.
+
+How the command reads and answers (the choices the spec left open):
+
+- `--book FILE` reads a file only on a command a person types on their own terminal; `-` reads
+  standard input for every caller. `--book-json` takes the JSON text, `@FILE` (a person's own call) or
+  `-`. Both give one mapping: a document whose only key is `book` is read as its content, so the file
+  of the example above and the form's JSON (the content alone) are the same book.
+- The book's `name` defaults to `book`. `--no-save` and `--rerun` work as for any backtest; a book
+  takes no other run option (`--alpha`, `--dataset`, `--profile`, `--from`, risk flags and the rest
+  are the book's own fields), and no alpha file, `--combine`, `--strategy` or `--unsafe-imports`:
+  a leg's alpha is a registered one.
+- The answer of `--validate` keeps its id `vt.backtest.book_check.v1` as `optimize --preview` keeps
+  `vt.optimize.preview.v1`; its JSON Schema is `$defs/book_check` of `vt.backtest.v1.json` (the whole
+  envelope, no `$ref`), since `backtest` declares `vt.backtest.v1` and a schema file has one command.
+  `data.ok` is true exactly when `problems` is empty; with problems the command exits 1.
+- The problems are the core's (`_core.check_book`) and the service's: an unknown profile
+  (`legs[i].profile`, a path is refused: a profile is picked by id), an unknown dataset, an unknown
+  alpha or parameter, a leg field that does not exist, a leg of the wrong type, and the dataset of a
+  `future` leg whose sidecar says `scale` other than 1. The core reads a book only when every leg has
+  its profile and bars, so its own problems follow once those are fixed. A refused run raises one
+  `ConfigError` (`details.problems` lists them all) before any computation and stores no run.
 
 ```yaml
 book:
@@ -438,6 +462,23 @@ Forced liquidation after a shortfall is not modelled in version 1
 
 A book run is stored like any run (`kind: "backtest"`), with `book` set. `vth runs show <id>` returns
 it; `vth runs series <id> --what equity` gives the book's rows and `--leg <leg id>` a leg's rows.
+
+What is stored and shown (additive fields of `vt.backtest.v1`, `vt.runs.show.v1` and
+`vt.runs.list.v1`):
+
+- The run's `alpha` is the book's `name` and its `dataset` and `profile` are the legs' datasets and
+  profiles joined with ` + `. Its `request` holds the book (`request.book`); its `metrics` are the
+  book's. Its `events` are the book's followed by each leg's, the leg named in `detail.leg`; each
+  carries `t` and `kind` and also `datetime` and `type`, the keys of a backtest event.
+- `backtest` answers the plain fields (`period.bars` is the common open days, `trades_count` the
+  legs' fills, `params` is `{}`) and `book`: the result below with the book's `name`.
+- `runs show` gives `data.book` (that result, or `null` for a run of one profile) and `run.book`
+  (`{"name", "legs"}`, the count of legs, or `null`). `runs list` rows give `book: {"name",
+  "legs"}` or `null`.
+- The series are `equity` (the book rows) and, for each leg, `equity@<leg id>`,
+  `trades@<leg id>` and `positions@<leg id>`; `runs series --leg <id>` reads the leg's.
+- The same book on the same data and profiles is reused (`reused: true`) as a backtest is; `--rerun`
+  stores a new run with the same result.
 
 ```ts
 interface BookResult {

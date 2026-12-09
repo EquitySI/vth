@@ -71,7 +71,8 @@
         "request",
         "metrics",
         "diagnostics",
-        "events"
+        "events",
+        "book"
       ],
       "properties": {
         "id": {
@@ -206,6 +207,26 @@
             "array",
             "null"
           ]
+        },
+        "book": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "A book run: its name and the number of its legs; null for a run of one profile.",
+          "required": [
+            "name",
+            "legs"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "legs": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": true

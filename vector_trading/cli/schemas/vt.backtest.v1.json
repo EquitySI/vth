@@ -174,6 +174,9 @@
             "minItems": 3,
             "items": false
           }
+        },
+        "book": {
+          "$ref": "#/$defs/book_result"
         }
       },
       "additionalProperties": true
@@ -445,6 +448,324 @@
         },
         "bars": {
           "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "book_result": {
+      "type": "object",
+      "description": "A book run's result (Spec 10 section 13.6), with the book's name.",
+      "required": [
+        "name",
+        "currency",
+        "common_days",
+        "days_per_year",
+        "metrics",
+        "events",
+        "legs",
+        "assumptions"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "common_days": {
+          "type": "integer"
+        },
+        "days_per_year": {
+          "type": "integer"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/book_event"
+          }
+        },
+        "legs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/book_leg"
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "book_leg": {
+      "type": "object",
+      "required": [
+        "id",
+        "profile",
+        "profile_hash",
+        "kind",
+        "currency",
+        "dataset",
+        "dataset_fingerprint",
+        "alpha",
+        "params",
+        "hedge",
+        "weight",
+        "days",
+        "fills",
+        "metrics",
+        "rejections",
+        "events",
+        "hedge_ratio"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "profile_hash": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "spot",
+            "stock",
+            "future"
+          ]
+        },
+        "currency": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dataset_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alpha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "hedge": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "leg",
+            "ratio",
+            "symbol"
+          ],
+          "properties": {
+            "leg": {
+              "type": "string"
+            },
+            "ratio": {
+              "type": "number"
+            },
+            "symbol": {
+              "type": "string"
+            }
+          }
+        },
+        "weight": {
+          "type": "number"
+        },
+        "days": {
+          "type": "integer"
+        },
+        "fills": {
+          "type": "integer"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "rejections": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/book_event"
+          }
+        },
+        "hedge_ratio": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "target",
+            "mean",
+            "min",
+            "max"
+          ],
+          "properties": {
+            "target": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mean": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "book_event": {
+      "type": "object",
+      "required": [
+        "t",
+        "kind",
+        "detail"
+      ],
+      "properties": {
+        "t": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "book_check": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "vt.backtest.book_check.v1",
+      "description": "The answer of `vth backtest --book FILE --validate`: whether the book can run and every problem found (Spec 10 section 13.2). It computes nothing.",
+      "type": "object",
+      "required": [
+        "ok",
+        "schema",
+        "data"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "schema": {
+          "const": "vt.backtest.book_check.v1"
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "ok",
+            "problems"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "problems": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "field",
+                  "message"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true
+                },
+                "problems": {
+                  "maxItems": 0
+                }
+              }
+            },
+            {
+              "properties": {
+                "ok": {
+                  "const": false
+                },
+                "problems": {
+                  "minItems": 1
+                }
+              }
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": true
