@@ -8,6 +8,12 @@ surface and finish it on another.
 
 ``ensure_authenticated`` never prompts. It uses a live stored session, calls ``refresh()``, or
 raises ``AuthRequired`` with the step to render; it never replays an interactive step (C8).
+
+Alerts (Spec 30 section 14.5). The package imports nothing outside itself, so a caller that wants
+the alerts of an account hands the service an ``on_alert`` callable. ``ensure_authenticated``
+calls it with a ``needs_sign_in`` event when it raises ``AuthRequired`` (``required``) or when the
+stored credentials raise ``AuthFailed`` (``failed``). The callable never changes what the call
+does: :func:`notify` swallows its errors, and the error the caller was going to see goes on.
 """
 
 from __future__ import annotations
@@ -15,9 +21,9 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, CredentialStore, PendingStep
@@ -27,18 +33,62 @@ from vector_trading.connectors.errors import (
     ChallengeExpired,
     ConnectorConfigError,
 )
-from vector_trading.connectors.models import AuthKind, AuthStep, FieldKind
+from vector_trading.connectors.models import AuthKind, AuthStep, Environment, FieldKind
 
-__all__ = ["AuthMachine", "credential_only_plan"]
+__all__ = [
+    "AccountAlert",
+    "AuthMachine",
+    "OnAlert",
+    "credential_only_plan",
+    "notify",
+]
 
 logger = logging.getLogger(__name__)
 
 
-def credential_only_plan(connector: Connector) -> bool:
+@dataclass(frozen=True)
+class AccountAlert:
+    """One event of an account that a person must hear about (Spec 30 section 14.2).
+
+    ``kind`` is ``live_halted`` (with ``reason``, the text of the halt) or ``needs_sign_in`` (with
+    ``cause``: ``required``, ``failed`` or ``expired``, and ``signed_in_at``, the account's last
+    sign-in, which decides whether the account was already asked since).
+    """
+
+    kind: Literal["live_halted", "needs_sign_in"]
+    account: str
+    environment: Environment
+    reason: str = ""
+    cause: str = ""
+    signed_in_at: datetime | None = None
+
+
+#: What a caller gives the service to hear about an account event; it is called after the change.
+OnAlert = Callable[[AccountAlert], None]
+
+
+def notify(on_alert: OnAlert | None, alert: AccountAlert) -> None:
+    """Hand ``alert`` to ``on_alert``; a failure is logged and never reaches the producer.
+
+    A halt happens, and a sign-in error is raised, even when the alert cannot be written. Only the
+    exception class is logged: its text could carry a path or a value.
+    """
+    if on_alert is None:
+        return
+    try:
+        on_alert(alert)
+    except Exception as exc:
+        logger.warning(
+            "the %s alert of %s was not raised: %s", alert.kind, alert.account, type(exc).__name__
+        )
+
+
+def credential_only_plan(connector: Connector | type[Connector]) -> bool:
     """Whether the plan is one ``credentials`` step (plus an optional ``complete`` marker).
 
     For such a venue the stored credentials *are* the session: presenting them again prompts no
     human and sends no challenge, so it is how a stored session is restored in a new process.
+    The plan belongs to the class, so the class answers too: no instance, no venue call.
     """
     steps = [step for step in connector.auth_steps if step.kind is not AuthKind.COMPLETE]
     return len(steps) == 1 and steps[0].kind is AuthKind.CREDENTIALS
@@ -101,9 +151,15 @@ class AuthMachine:
     ``ChallengeExpired`` is raised, so the caller never persists half a transition.
     """
 
-    def __init__(self, store: CredentialStore, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        store: CredentialStore,
+        clock: Callable[[], datetime],
+        on_alert: OnAlert | None = None,
+    ) -> None:
         self._store = store
         self._clock = clock
+        self._on_alert = on_alert
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
         updated = replace(document, updated_at=self._clock(), **changes)
@@ -229,7 +285,39 @@ class AuthMachine:
         2. A live stored session on a credentials-only plan: present the stored credentials.
         3. Otherwise ``refresh()``; ``True`` records a new ``authenticated_at``.
         4. Otherwise ``AuthRequired`` with the pending step (or the first step).
+
+        ``AuthRequired`` raises a ``needs_sign_in`` alert (``required``) and stored credentials that
+        raise ``AuthFailed`` raise it too (``failed``), both through ``on_alert`` and once per lost
+        session (the alert store's rule). ``document.authenticated_at`` is the sign-in that was
+        lost, read before a failure clears it.
         """
+        try:
+            return await self._ensure(connector, document, overrides)
+        except AuthRequired:
+            self._needs_sign_in(document, "required")
+            raise
+        except AuthFailed:
+            self._needs_sign_in(document, "failed")
+            raise
+
+    def _needs_sign_in(self, document: AccountDocument, cause: str) -> None:
+        notify(
+            self._on_alert,
+            AccountAlert(
+                "needs_sign_in",
+                document.key,
+                document.environment,
+                cause=cause,
+                signed_in_at=document.authenticated_at,
+            ),
+        )
+
+    async def _ensure(
+        self,
+        connector: Connector,
+        document: AccountDocument,
+        overrides: Mapping[str, str] | None,
+    ) -> AccountDocument:
         if connector.authenticated:
             return document
         now = self._clock()
