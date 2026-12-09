@@ -363,7 +363,6 @@ WRITE_PATHS = (
     "connectors auth",
     "connectors enable",
     "connectors disable",
-    "connectors halt",
     "connectors resume",
     "connectors remove",
     "connectors submit",
@@ -376,6 +375,9 @@ def test_remote_allow_list_has_the_read_surface_only() -> None:
     for path in WRITE_PATHS:
         assert path in REFUSED
         assert path not in MOBILE
+    # The one write the phone has: stopping an account (D-111, Spec 30 section 13.2).
+    assert "connectors halt" in MOBILE
+    assert "connectors halt" not in REFUSED
     no_target = {"connectors list", "connectors accounts"}
     for path in READ_PATHS:
         argv = path.split() if path in no_target else [*path.split(), "fake:a"]

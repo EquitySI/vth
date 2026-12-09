@@ -329,6 +329,7 @@ _UPDATE_AND_CONNECTOR_PATHS = (
     "connectors instruments",
     "connectors orders",
     "connectors fills",
+    "connectors halt",
 )
 
 
@@ -495,6 +496,104 @@ def test_spec_4_1_lists_the_alerts_rules() -> None:
     for path in ("alerts list", "alerts read"):
         written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
         assert written == set(MOBILE[path].options), path
+
+
+# -- the live halt from the phone (Spec 30 section 13.2, D-111) ----------------------------------
+
+#: What the app sends: the reason first, the account after ``--`` (section 6.4).
+HALT_ARGV = ["connectors", "halt", "--reason", "halted from work phone", "--", "binance:main"]
+
+
+def test_the_phone_may_halt_an_account_with_a_reason() -> None:
+    assert check(HALT_ARGV) == "connectors halt"
+    assert check(["connectors", "halt", "--", "binance:main"]) == "connectors halt"
+    assert check(["connectors", "halt", "--json", "--", "binance:main"]) == "connectors halt"
+    rule = MOBILE["connectors halt"]
+    assert (rule.min_positionals, rule.max_positionals) == (1, 1)
+    assert dict(rule.options) == {"--reason": "str"}
+    assert "connectors halt" not in REFUSED
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason", "option"),
+    [
+        (["connectors", "halt"], "positional", None),
+        (["connectors", "halt", "--", "a:b", "c:d"], "positional", None),
+        (["connectors", "halt", "--reason=x", "--", "a:b"], "syntax", None),
+        (["connectors", "halt", "--reason"], "syntax", "--reason"),
+        (["connectors", "halt", "--reason", "--json", "--", "a:b"], "value", "--reason"),
+        (
+            ["connectors", "halt", "--reason", "a", "--reason", "b", "--", "a:b"],
+            "repeated",
+            "--reason",
+        ),
+        (["connectors", "halt", "--home", "x", "--", "a:b"], "option", "--home"),
+        (["connectors", "halt", "--db", "x", "--", "a:b"], "option", "--db"),
+        (["connectors", "halt", "--yes", "--", "a:b"], "option", "--yes"),
+        (["connectors", "halt", "-r", "x", "--", "a:b"], "syntax", None),
+    ],
+)
+def test_the_halt_row_takes_one_account_and_only_a_reason(
+    argv: list[str], reason: str, option: str | None
+) -> None:
+    with pytest.raises(CommandForbidden) as exc:
+        check(argv)
+    assert exc.value.reason == reason
+    assert exc.value.option == option
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["resume", "enable", "disable", "add", "auth", "remove", "submit", "cancel"],
+)
+def test_the_phone_can_stop_an_account_and_never_start_one(path: str) -> None:
+    """Stopping is the one write: ``resume`` and the rest stay refused, by name (D-111)."""
+    full = f"connectors {path}"
+    assert full in REFUSED
+    assert full not in MOBILE
+    with pytest.raises(CommandForbidden) as exc:
+        check(["connectors", path, "--", "binance:main"])
+    assert exc.value.reason == "command"
+    assert exc.value.command == full
+
+
+def test_the_connector_writes_of_the_phone_are_halt_alone() -> None:
+    writes = {p for p in (*MOBILE, *REFUSED) if p.startswith("connectors ")} - {
+        "connectors list",
+        "connectors show",
+        "connectors accounts",
+        "connectors doctor",
+        "connectors account",
+        "connectors instruments",
+        "connectors orders",
+        "connectors fills",
+    }
+    assert writes & set(MOBILE) == {"connectors halt"}
+    assert writes - set(MOBILE) == {
+        f"connectors {name}"
+        for name in ("add", "auth", "enable", "disable", "resume", "remove", "submit", "cancel")
+    }
+
+
+def test_spec_4_2_names_the_connector_commands_the_phone_cannot_run() -> None:
+    text = (_REPO / "specs/30_MOBILE_REMOTE.md").read_text()
+    section = text.split("### 4.2 ", 1)[1].split("### 4.3 ", 1)[0]
+    for name in ("add", "auth", "enable", "disable", "resume", "remove", "submit", "cancel"):
+        assert f"`connectors {name}`" in section, name
+
+
+def test_the_father_in_a_phone_chat_still_confirms_a_halt() -> None:
+    """``halt`` joined ``MOBILE`` and so ``REMOTE_ALLOWED``; the Father's confirm gate stays."""
+    from vector_trading.services.bots.errors import BotConfirmRequired
+    from vector_trading.services.bots.scopes import FATHER_CONFIRM, REMOTE_ALLOWED, check_father
+
+    assert "connectors halt" in REMOTE_ALLOWED
+    assert "connectors halt" in FATHER_CONFIRM
+    for origin in ("local", "remote"):
+        with pytest.raises(BotConfirmRequired) as exc:
+            check_father(HALT_ARGV, origin)
+        assert exc.value.details["command"] == "connectors halt"
+        assert exc.value.details["reason"] == "confirm"
 
 
 # -- the runs board (Spec 32 section 11.1) --------------------------------------------------------

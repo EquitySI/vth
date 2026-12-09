@@ -20,6 +20,7 @@ import httpx
 import pytest
 
 from vector_trading.connectors import service as service_module
+from vector_trading.connectors.auth import AccountAlert
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import (
     KEY_ENV,
@@ -1879,3 +1880,86 @@ async def test_a_live_account_whose_fills_do_not_name_its_orders_needs_a_new_nam
     assert len(page["fills"]) == 1
     await service.remove_account("fake:main")
     _refused_live(service, "fake:main", service.root)
+
+
+# ---------------------------------------------------------------------- on_alert (Spec 30 14.5)
+
+
+def test_halt_calls_on_alert_after_the_file_and_not_for_a_second_halt(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    seen: list[tuple[AccountAlert, bool]] = []
+    path = tmp_path / "connectors" / "fake-main.halt"
+    svc = make(tmp_path, store, clock, on_alert=lambda alert: seen.append((alert, path.is_file())))
+    svc.add_account("fake:main", environment="live")
+    svc.halt("fake:main", "from the phone")
+    svc.halt("fake:main", "again")
+    ((alert, file_was_there),) = seen
+    assert file_was_there is True
+    assert (alert.kind, alert.account, alert.environment) == (
+        "live_halted",
+        "fake:main",
+        Environment.LIVE,
+    )
+    assert alert.reason == "from the phone"
+    # The halt file keeps its meaning: the last call's text, as before.
+    assert json.loads(path.read_text())["reason"] == "again"
+
+
+def test_a_failing_on_alert_leaves_the_halt_done(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    def boom(alert: AccountAlert) -> None:
+        raise OSError("disk full")
+
+    svc = make(tmp_path, store, clock, on_alert=boom)
+    svc.add_account("fake:main", environment="sandbox")
+    assert svc.halt("fake:main") == {"key": "fake:main", "halted": True, "reason": ""}
+    assert svc.halted("fake:main") is True
+
+
+def test_halting_an_unknown_account_calls_on_alert_never(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    seen: list[AccountAlert] = []
+    svc = make(tmp_path, store, clock, on_alert=seen.append)
+    with pytest.raises(ConnectorConfigError):
+        svc.halt("fake:nope")
+    assert seen == []
+
+
+@sync
+async def test_a_call_that_needs_a_sign_in_calls_on_alert_with_the_last_sign_in(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    seen: list[AccountAlert] = []
+    svc = make(tmp_path, store, clock, on_alert=seen.append)
+    svc.add_account("fake-otp:desk", environment="live", fields=CREDS)
+    with pytest.raises(AuthRequired):
+        await svc.account_snapshot("fake-otp:desk")
+    (alert,) = seen
+    assert (alert.kind, alert.account, alert.cause) == (
+        "needs_sign_in",
+        "fake-otp:desk",
+        "required",
+    )
+    assert alert.signed_in_at is None
+    assert alert.environment is Environment.LIVE
+
+
+@sync
+async def test_the_guard_and_the_audit_are_the_same_with_and_without_on_alert(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """The callable adds an alert and moves no check: a halted submit is refused as before."""
+    seen: list[AccountAlert] = []
+    svc = make(tmp_path, store, clock, on_alert=seen.append)
+    await ready(svc, max_order_value="1000")
+    svc.halt("fake:main", reason="manual")
+    with pytest.raises(AccountHalted) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details == {"reason": "halt", "guard": "halt"}
+    assert await writes(svc) == 0
+    (row,) = audit_rows(svc)
+    assert row["sent"] is False and row["error"]["code"] == "CONNECTOR_HALTED"
+    assert [alert.kind for alert in seen] == ["live_halted"]

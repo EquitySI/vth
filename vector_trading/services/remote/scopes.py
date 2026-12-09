@@ -239,7 +239,8 @@ MOBILE: Mapping[str, Rule] = {
     "bots schedules resume": Rule("bots schedules resume", 2, 2, {}),
     "bots schedules run": Rule("bots schedules run", 2, 2, {"--ndjson": "flag"}),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
-    # Connectors: the read surface only; every write path stays in REFUSED (Spec 33 D11).
+    # Connectors: the read surface, and the one write the phone has: stopping an account (D-111,
+    # Spec 30 section 13.2). Every other write path stays in REFUSED (Spec 33 D11).
     "connectors list": Rule("connectors list", 0, 0, {}),
     "connectors show": Rule("connectors show", 1, 1, {}),
     "connectors accounts": Rule("connectors accounts", 0, 0, {}),
@@ -248,6 +249,7 @@ MOBILE: Mapping[str, Rule] = {
     "connectors instruments": Rule("connectors instruments", 1, 1, {"--search": "str"}),
     "connectors orders": Rule("connectors orders", 1, 1, {"--open": "flag"}),
     "connectors fills": Rule("connectors fills", 1, 1, {"--since": "str"}),
+    "connectors halt": Rule("connectors halt", 1, 1, {"--reason": "str"}),
     # Read only, the access of `connectors fills`; no --db, so the phone never names a file.
     "live drift": Rule(
         "live drift", 1, 1, {"--threshold-bps": "str", "--since": "str", "--limit": "int"}
@@ -263,7 +265,6 @@ REFUSED: frozenset[str] = frozenset(
         "connectors auth",
         "connectors enable",
         "connectors disable",
-        "connectors halt",
         "connectors resume",
         "connectors remove",
         "connectors submit",

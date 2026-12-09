@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
@@ -49,6 +49,8 @@ from vector_trading.server.routes import (
 )
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
+from vector_trading.services.alert_check import AlertCheckThread, connector_alerts
+from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.scheduler import SchedulerThread
 from vector_trading.services.export import Feed
 from vector_trading.services.export.sources import default_sources
@@ -149,16 +151,26 @@ def create_app(
         if start_scheduler is None:
             start_scheduler = os.environ.get("VT_SCHEDULER") == "1"
         scheduler_thread: SchedulerThread | None = None
+        alert_check: AlertCheckThread | None = None
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
+            # The 60 s check of Spec 30 section 14.5 starts and stops beside the scheduler.
+            alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
+            alert_check.start()
         # Built here, started by the first export request that passes the key check.
-        feed = Feed(default_sources(cfg, lambda: ConnectorService(cfg.home)))
+        # A sign-in this feed finds lost raises its alert like any other call (Spec 30 14.5).
+        sign_in_alerts = connector_alerts(AlertStore(cfg.db_path, utc_now))
+        feed = Feed(
+            default_sources(cfg, lambda: ConnectorService(cfg.home, on_alert=sign_in_alerts))
+        )
         app.state.export_feed = feed
         try:
             yield
         finally:
             feed.stop()
+            if alert_check is not None:
+                alert_check.stop()
             if scheduler_thread is not None:
                 scheduler_thread.stop()
             ctx.jobs.shutdown()

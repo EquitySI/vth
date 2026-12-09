@@ -78,7 +78,7 @@ from vector_trading.connectors.audit_scan import (
     read_audit,
     unchecked,
 )
-from vector_trading.connectors.auth import AuthMachine
+from vector_trading.connectors.auth import AccountAlert, AuthMachine, OnAlert, notify
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.caller import Gone, caller_left, queue
 from vector_trading.connectors.credentials import (
@@ -452,6 +452,10 @@ class ConnectorService:
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
     ``lock_wait`` is how many seconds a ``submit`` or ``cancel`` waits for the account lock.
     ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
+    ``on_alert`` is given when the service is built, like its clock, and the connector package
+    imports nothing outside itself: ``halt`` calls it after the halt file is written and
+    ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5). An error
+    inside it is logged and goes no further: a halt happens even when its alert is not written.
     """
 
     def __init__(
@@ -465,6 +469,7 @@ class ConnectorService:
         connectors: Mapping[str, type[Connector]] | None = None,
         lock_wait: float = 30.0,
         abandoned: Gone | None = None,
+        on_alert: OnAlert | None = None,
     ) -> None:
         self.root = Path(home) / "connectors"
         self.store = store if store is not None else FileStore(self.root)
@@ -472,7 +477,8 @@ class ConnectorService:
         self._monotonic = monotonic
         self._overrides = {key: dict(value) for key, value in (overrides or {}).items()}
         self._classes = dict(connectors) if connectors is not None else None
-        self._machine = AuthMachine(self.store, clock)
+        self._on_alert = on_alert
+        self._machine = AuthMachine(self.store, clock, on_alert)
         self._open: dict[str, Connector] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
@@ -910,13 +916,23 @@ class ConnectorService:
         return self._view(document)
 
     def halt(self, target: str, reason: str = "") -> dict[str, Any]:
-        """Write the halt file; every submit is refused until ``resume``."""
+        """Write the halt file; every submit is refused until ``resume``.
+
+        The alert ``live_halted`` follows the write, through ``on_alert``; halting an account that
+        is already halted raises none.
+        """
         ref = AccountRef.parse(target)
-        self._document(ref)
+        document = self._document(ref)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        already = self.halt_path(ref).exists()
         body = {"at": format_audit_timestamp(self._clock()), "reason": reason}
         atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
         logger.warning("account %s halted", ref.key)
+        if not already:
+            notify(
+                self._on_alert,
+                AccountAlert("live_halted", ref.key, document.environment, reason=reason),
+            )
         return {"key": ref.key, "halted": True, "reason": reason}
 
     def halted(self, target: str) -> bool:

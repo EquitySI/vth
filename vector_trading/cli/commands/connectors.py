@@ -131,15 +131,24 @@ def _service(env: Env, clock: Callable[[], datetime] | None = None) -> "Connecto
     the service's ``created_at``, the journal and the report agree (Spec 35 section 5).
     """
     from vector_trading.connectors.credentials import FileStore
-    from vector_trading.connectors.service import ConnectorService
+    from vector_trading.connectors.service import ConnectorService, utc_now
+    from vector_trading.services.alert_check import connector_alerts
+    from vector_trading.services.alerts import AlertStore
 
     home = Path(env.settings.home)
     store = FileStore(home / "connectors", env=os.environ)
     # A gateway call whose HTTP caller left sends no order (CAP-05); a terminal passes None.
     gone = env.gone
+    # The alerts of a halt and of a lost sign-in (Spec 30 section 14.5): the connector package
+    # imports nothing outside itself, so the service is given the way to record them.
+    on_alert = connector_alerts(AlertStore(env.settings.db_path, clock or utc_now))
     if clock is None:
-        return ConnectorService(home, store=store, overrides=_overrides(), abandoned=gone)
-    return ConnectorService(home, store=store, clock=clock, overrides=_overrides(), abandoned=gone)
+        return ConnectorService(
+            home, store=store, overrides=_overrides(), abandoned=gone, on_alert=on_alert
+        )
+    return ConnectorService(
+        home, store=store, clock=clock, overrides=_overrides(), abandoned=gone, on_alert=on_alert
+    )
 
 
 def _cancelled() -> Exception:
