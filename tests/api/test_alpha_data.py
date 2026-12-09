@@ -344,3 +344,144 @@ def test_a_hand_written_data_block_registers_and_is_checked_at_import() -> None:
         else True
     )
     registry.clear()
+
+
+# ---- an alpha over a universe (Spec 27 section 15.7) -----------------------------------------
+
+
+UNIVERSE = {
+    "bar": "1d",
+    "markets": ["binance_spot", "bybit_spot"],
+    "filter": {"search": "", "categories": [], "top": 2, "min_value": None},
+    "include": [],
+    "exclude": [],
+}
+
+
+def put_market(s: Settings, market_id: str, symbols: list[str]) -> None:
+    """The downloaded dataset ``<market>_1d`` and the list file of a market."""
+    import json as json_
+
+    from vector_trading.services import dataset_meta, markets, symbol_lists
+
+    market = markets.get(market_id)
+    source_market = market.source_markets[0]
+    frame = pl.concat(
+        [
+            bars(name, days("2024-01-01", 120, 0), n + 1, 100.0).with_columns(
+                pl.col("datetime").cast(pl.Datetime("ns", "UTC"))
+            )
+            for n, name in enumerate(symbols)
+        ]
+    )
+    leg = {
+        "source": market.broker,
+        "market": source_market,
+        "symbols": symbols,
+        "assigned_symbols": symbols,
+        "scale": None,
+    }
+    described = dataset_meta.download(
+        [leg], interval="1d", request={"symbols": symbols}, skipped=[], live=False
+    )
+    described.update(kind="market", market_id=market_id, source=market.broker, market=source_market)
+    dataset_meta.save(s.data_dir / f"{market_id}_1d.parquet", frame, described)
+    rows = [
+        {
+            "symbol": sym,
+            "name": sym,
+            "category": None,
+            "rank": n + 1,
+            "value_per_day": 100.0 - n,
+            "source_market": source_market,
+        }
+        for n, sym in enumerate(symbols)
+    ]
+    path = symbol_lists.path_of(s, market_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json_.dumps(
+            {
+                "schema": symbol_lists.SCHEMA,
+                "id": market_id,
+                "ranked": "2026-12-08T09:00:00Z",
+                "default": symbols,
+                "symbols": rows,
+                "changed": None,
+            }
+        )
+    )
+
+
+@pytest.fixture
+def markets_home(client: TestClient, home: Path) -> Settings:
+    s = load_settings({"VT_HOME": str(home)}).ensure()
+    put_market(s, "binance_spot", ["BTCUSDT", "ETHUSDT", "DOGEUSDT"])
+    put_market(s, "bybit_spot", ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+    return s
+
+
+def test_a_universe_alpha_is_created_and_run_through_the_server(
+    client: TestClient, markets_home: Settings
+) -> None:
+    out = client.post(
+        "/api/v1/alphas/preview",
+        json={"template": "cross_sectional", "data": {"universe": UNIVERSE}},
+    )
+    assert out.status_code == 200, out.text
+    assert '"universe": {' in out.json()["source"] and '"bar": "1d"' in out.json()["source"]
+    made = client.post(
+        "/api/v1/alphas",
+        json={"name": "wide", "template": "cross_sectional", "data": {"universe": UNIVERSE}},
+    )
+    assert made.status_code == 201, made.text
+    spec = client.get("/api/v1/alphas/wide").json()
+    assert spec["data"] == {"universe": UNIVERSE}
+    started = client.post("/api/v1/backtests", json={"alpha": "wide", "profile": "binance_spot"})
+    assert started.status_code == 202, started.text
+    job = wait_job(client, started.json()["job_id"])
+    assert job["state"] == "succeeded", job
+    run = client.get(f"/api/v1/runs/{started.json()['run_id']}").json()
+    assert run["dataset"] == "data_wide"
+    panel = pl.read_parquet(markets_home.data_dir / "data_wide.parquet")
+    assert sorted(panel["symbol"].unique().to_list()) == [
+        "BTCUSDT_BINANCE_SPOT",
+        "BTCUSDT_BYBIT_SPOT",
+        "ETHUSDT_BINANCE_SPOT",
+        "ETHUSDT_BYBIT_SPOT",
+    ]
+
+
+def test_a_universe_run_with_a_profile_of_another_currency_is_refused_by_the_server(
+    client: TestClient, markets_home: Settings
+) -> None:
+    client.post(
+        "/api/v1/alphas",
+        json={"name": "wide", "template": "trend", "data": {"universe": UNIVERSE}},
+    ).raise_for_status()
+    refused = client.post("/api/v1/backtests", json={"alpha": "wide", "profile": "vn_stock_hose"})
+    text = (
+        refused.text
+        if refused.status_code != 202
+        else str(wait_job(client, refused.json()["job_id"]))
+    )
+    assert "binance_spot" in text and "bybit_spot" in text and "vn_stock_hose" in text
+
+
+def test_a_universe_recipe_is_checked_when_an_alpha_is_created(
+    client: TestClient, markets_home: Settings
+) -> None:
+    both = client.post(
+        "/api/v1/alphas",
+        json={"template": "trend", "data": {"universe": UNIVERSE, "instruments": ["BTCUSDT"]}},
+    )
+    assert both.status_code == 422 and "never both" in both.json()["error"]["message"]
+    unknown = client.post(
+        "/api/v1/alphas",
+        json={"template": "trend", "data": {"universe": {**UNIVERSE, "markets": ["nope"]}}},
+    )
+    assert unknown.status_code == 422 and "nope" in unknown.json()["error"]["message"]
+    wrong = client.post(
+        "/api/v1/alphas", json={"template": "spread", "data": {"universe": UNIVERSE}}
+    )
+    assert wrong.status_code == 422 and "cross_sectional" in wrong.json()["error"]["message"]

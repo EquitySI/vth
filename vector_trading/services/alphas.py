@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import random
@@ -14,6 +15,7 @@ from vector_trading.host import listing, registry
 from vector_trading.host import recipe as recipe_mod
 from vector_trading.services import alpha_sources
 from vector_trading.services import lint as lint_service
+from vector_trading.services import universe as universe_service
 from vector_trading.services.names import readable_name
 from vector_trading.services.settings import Settings
 
@@ -133,6 +135,7 @@ def list_all(settings: Settings) -> list[dict[str, Any]]:
         row = spec.to_dict()
         row["file"] = Path(spec.file).name if spec.file else None
         row["error"] = None
+        row["universe"] = universe_service.of_recipe(spec.data)
         rows.append(row)
     for file, message in errors.items():
         rows.append(
@@ -142,6 +145,7 @@ def list_all(settings: Settings) -> list[dict[str, Any]]:
                 "file": file,
                 "params": [],
                 "source_hash": None,
+                "universe": None,
                 "error": message,
             }
         )
@@ -197,22 +201,74 @@ _DATA_SIGNATURES: dict[str, str] = {
 }
 
 
-def data_block(data: dict[str, Any]) -> str:
+#: The templates of an alpha over a universe: no named instrument, the rule runs on every symbol.
+_UNIVERSE_BODIES: dict[str, tuple[str, str]] = {
+    "blank": (
+        "lookback: int = 20",
+        """    # Return one target weight per row: positive = long, negative = short, 0 = flat.
+    return df["close"] * 0.0""",
+    ),
+    "trend": (
+        "fast: int = 20, slow: int = 60",
+        """    close = df["close"]
+    up = ta.ts_ema(close, span=fast) > ta.ts_ema(close, span=slow)
+    return ta.cs_scale(ta.if_else(up, 1.0, -1.0), target_gross=1.0)""",
+    ),
+    "mean_reversion": (
+        "window: int = 30, entry: float = 1.5, exit_z: float = 0.25",
+        """    z = ta.ts_zscore(df["close"], window=window)
+    long_book = ta.ts_latch(z < -entry, z > -exit_z)
+    short_book = ta.ts_latch(z > entry, z < exit_z)
+    return ta.cs_scale(long_book * 1.0 - short_book * 1.0, target_gross=1.0)""",
+    ),
+    "cross_sectional": (_DATA_SIGNATURES["cross_sectional"], _DATA_BODIES["cross_sectional"]),
+}
+
+
+def _literal(value: Any) -> str:
+    """``value`` as a Python literal on one line (``None``, ``True``, not JSON's ``null``)."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_literal(k)}: {_literal(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_literal(v) for v in value) + "]"
+    if value is None or isinstance(value, bool):
+        return str(value)
+    if isinstance(value, str):
+        return _text(value)
+    return json.dumps(value)
+
+
+def _text(value: str) -> str:
+    """A string as a Python literal that reads back as the same text: JSON's double-quoted form
+    where that holds (a quote and a backslash stay escaped), else ``repr`` (a lone surrogate)."""
+    shown = json.dumps(value, ensure_ascii=False)
+    try:
+        if ast.literal_eval(shown) == value:
+            return shown
+    except (SyntaxError, ValueError):
+        pass
+    return repr(value)
+
+
+def _universe_lines(universe: dict[str, Any], indent: str) -> list[str]:
+    """The ``"universe": {...}`` entry of a recipe, one key a line."""
+    lines = [f'{indent}"universe": {{']
+    lines += [f'{indent}    "{k}": {_literal(v)},' for k, v in universe.items()]
+    return [*lines, f"{indent}}},"]
+
+
+def data_block(data: dict[str, Any], indent: str = "    ") -> str:
     """The recipe as the ``data=`` argument of the decorator (readable Python, one key a line)."""
-    lines = ["    data={"]
+    inner = indent + "    "
+    lines = [f"{indent}data={{"]
     for key in recipe_mod.KEYS:
         if key not in data:
             continue
-        value = data[key]
-        if isinstance(value, list):
-            inner = ", ".join(json.dumps(v) for v in value)
-            lines.append(f'        "{key}": [{inner}],')
-        elif isinstance(value, dict):
-            inner = ", ".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in value.items())
-            lines.append(f'        "{key}": {{{inner}}},')
+        if key == "universe":
+            lines += _universe_lines(data[key], inner)
         else:
-            lines.append(f'        "{key}": {json.dumps(value)},')
-    lines.append("    },")
+            lines.append(f'{inner}"{key}": {_literal(data[key])},')
+    lines.append(f"{indent}}},")
     return "\n".join(lines)
 
 
@@ -221,6 +277,45 @@ def _targets(data: dict[str, Any]) -> tuple[str, str]:
     target = data.get("align_to") or names[0]
     others = [n for n in names if n != target]
     return target, (others[0] if others else target)
+
+
+def _render_universe(
+    name: str, template: str, data: dict[str, Any], description: str | None
+) -> str:
+    """Source of a new alpha whose ``df`` is built from a universe (Spec 27 section 15.7)."""
+    if template not in _UNIVERSE_BODIES:
+        raise ConfigError(
+            f"template '{template}' needs a named instrument, which a universe has not. "
+            f"Use one of {', '.join(_UNIVERSE_BODIES)}."
+        )
+    universe_service.check(data["universe"])
+    universe = data["universe"]
+    summary = description or (
+        f"{DATA_TEMPLATES[template]} (universe of {', '.join(universe['markets'])}, "
+        f"{universe['bar']})"
+    )
+    notes = [
+        "df is the panel this alpha reads, built from the universe in data= above:",
+        f"  markets     : {', '.join(universe['markets'])}",
+        f"  bar size    : {universe['bar']}",
+        "  symbols     : chosen by the filter, include and exclude from each market's list;",
+        "                a name two markets give is <NAME>_<MARKET ID> (BTCUSDT_BINANCE_SPOT)",
+        "  columns     : open, high, low, close, volume",
+    ]
+    note_block = "\n".join(f"    # {line}" for line in notes)
+    signature, body = _UNIVERSE_BODIES[template]
+    return (
+        f'"""{name}: {summary}."""\n\n'
+        "from vector_trading import DataFrame, Series, register_alpha, ta\n\n\n"
+        "@register_alpha(\n"
+        f"    name={json.dumps(name)},\n"
+        f"    description={json.dumps(summary)},\n"
+        f"{data_block(data)}\n"
+        ")\n"
+        f"def {name}(df: DataFrame, {signature}) -> Series:\n"
+        f"{note_block}\n"
+        f"{body}\n"
+    )
 
 
 def render_with_data(
@@ -233,6 +328,8 @@ def render_with_data(
             f"Use one of {', '.join(DATA_TEMPLATES)}."
         )
     data = recipe_mod.validate(data)
+    if "universe" in data:
+        return _render_universe(name, template, data, description)
     target, reference = _targets(data)
     names = data["instruments"]
     size = data.get("interval") or "stored size"
@@ -317,7 +414,106 @@ def create(
     settings.alphas_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(made["source"], encoding="utf-8")
     _keep_loaded(settings, registry.load_file(path), "new")
-    return read_source(settings, name)
+    return with_universe(settings, read_source(settings, name), data)
+
+
+def with_universe(
+    settings: Settings, answer: dict[str, Any], data: dict[str, Any] | None
+) -> dict[str, Any]:
+    """``answer`` with the universe of the recipe, the profiles that fit it and its currency
+    (``null`` while its markets differ). An alpha over instruments is answered as it was."""
+    universe = universe_service.of_recipe(recipe_mod.validate(data) if data else None)
+    if universe is None:
+        return answer
+    return {
+        **answer,
+        "universe": universe,
+        "profiles": universe_service.fitting_profiles(settings, universe),
+        "currency": universe_service.currency_of(universe),
+    }
+
+
+def _register_alpha_calls(tree: ast.Module, name: str) -> list[ast.Call]:
+    """The ``@register_alpha(...)`` decorators of the alpha ``name`` (by its ``name=``, else by the
+    name of its function)."""
+    found: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for call in node.decorator_list:
+            if not isinstance(call, ast.Call):
+                continue
+            fn = call.func
+            if getattr(fn, "id", getattr(fn, "attr", None)) != "register_alpha":
+                continue
+            given = next((k.value for k in call.keywords if k.arg == "name"), None)
+            if given is None:
+                if node.name == name:
+                    found.append(call)
+            elif isinstance(given, ast.Constant) and given.value == name:
+                found.append(call)
+    return found
+
+
+def rewrite_data(source: str, name: str, data: dict[str, Any]) -> str:
+    """``source`` with the ``data=`` of the decorator of alpha ``name`` replaced by ``data`` (or
+    added when it has none); every other byte of the file stays."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise ConfigError(f"the source of '{name}' does not parse: {exc}. Fix it first.") from exc
+    calls = _register_alpha_calls(tree, name)
+    if len(calls) != 1:
+        raise ConfigError(
+            f"found {len(calls)} @register_alpha decorators of '{name}', expected one."
+        )
+    call = calls[0]
+    lines = source.encode("utf-8").splitlines(keepends=True)
+
+    def offset(line: int, column: int) -> int:  # ast columns are UTF-8 byte offsets
+        return sum(len(x) for x in lines[: line - 1]) + column
+
+    raw = source.encode("utf-8")
+    kw = next((k for k in call.keywords if k.arg == "data"), None)
+    if kw is not None:
+        start = offset(kw.lineno, kw.col_offset)
+        end = offset(kw.value.end_lineno or kw.lineno, kw.value.end_col_offset or 0)
+        own_line = raw[raw.rfind(b"\n", 0, start) + 1 : start].strip() == b""
+        indent = " " * kw.col_offset if own_line else "    "
+        text = data_block(data, indent).removesuffix(",").lstrip(" ")  # the comma stays
+        return (raw[:start] + text.encode("utf-8") + raw[end:]).decode("utf-8")
+    arguments: list[ast.expr | ast.keyword] = [*call.args, *call.keywords]
+    last = arguments[-1:] or None
+    block = data_block(data)
+    if last is None:  # @register_alpha(): the argument goes between the parentheses
+        close = offset(call.end_lineno or call.lineno, call.end_col_offset or 0) - 1
+        return (raw[:close] + b"\n" + block.encode("utf-8") + b"\n" + raw[close:]).decode("utf-8")
+    tail = last[0]
+    after = offset(tail.end_lineno or tail.lineno, tail.end_col_offset or 0)
+    rest = raw[after:]
+    comma = len(rest) - len(rest.lstrip(b" \t"))
+    if rest[comma : comma + 1] == b",":  # a trailing comma: the argument follows it
+        after += comma + 1
+        return (raw[:after] + b"\n" + block.encode("utf-8") + raw[after:]).decode("utf-8")
+    ends_line = rest[comma : comma + 1] in (b"\n", b"\r")  # the parenthesis is on its own line
+    closing = b"" if ends_line else b"\n"
+    return (raw[:after] + b",\n" + block.encode("utf-8") + closing + raw[after:]).decode("utf-8")
+
+
+def set_data(
+    settings: Settings, name: str, data: dict[str, Any], if_match: str | None = None
+) -> dict[str, Any]:
+    """Write the universe in ``data`` into the ``data=`` of the alpha's decorator and save the
+    file (Spec 27 section 15.7). Nothing else of the file changes. The answer is the save's, with
+    the universe, the profiles that fit it and its currency."""
+    found = recipe_mod.validate(data)
+    if "universe" not in found:
+        raise ConfigError("data= of a save takes a universe: {'universe': {...}}.")
+    universe_service.check(found["universe"])
+    path = _path_of(settings, name)
+    source = rewrite_data(path.read_text(encoding="utf-8"), name, found)
+    saved = save_source(settings, name, source, if_match)
+    return with_universe(settings, saved, found)
 
 
 def read_source(settings: Settings, name: str) -> dict[str, Any]:

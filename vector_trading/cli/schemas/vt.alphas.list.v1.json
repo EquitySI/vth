@@ -68,6 +68,7 @@
         },
         "data": {
           "type": [
+            "object",
             "string",
             "null"
           ]
@@ -93,6 +94,12 @@
         "error": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "universe": {
+          "type": [
+            "object",
             "null"
           ]
         }
