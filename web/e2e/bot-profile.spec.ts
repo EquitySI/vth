@@ -17,7 +17,7 @@ const purge = (request: APIRequestContext, id: string) => cli(request, ["bots", 
 
 /** Opens the settings popup of the bot the dock shows. */
 async function openConfig(page: Page, botLabel: RegExp) {
-  await page.getByTestId("dock-nav-bots").getByRole("button", { name: botLabel }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: botLabel }).first().click();
   const dock = page.getByTestId("bot-dock");
   await expect(dock.getByRole("combobox", { name: "Session" })).toBeVisible();
   await dock.getByRole("button", { name: "Bot settings" }).click();
@@ -32,7 +32,7 @@ test("create bot from template: the nav lists it, the dock opens on its Home", a
   await purge(request, id);
   try {
     await page.goto("/");
-    await page.getByRole("button", { name: "New bot from template" }).click();
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New bot" }).click();
     await page.getByRole("radio", { name: /Quant Researcher/ }).click();
     const idField = page.getByLabel("Bot id");
     await idField.fill(id);
@@ -41,7 +41,7 @@ test("create bot from template: the nav lists it, the dock opens on its Home", a
     const dock = page.getByTestId("bot-dock");
     await expect(dock).toBeVisible();
     await expect(dock.getByRole("combobox", { name: "Session" }).locator("option").first()).toHaveText("Home");
-    await expect(page.getByTestId("dock-nav-bots").getByRole("button", { name: /Quant Researcher/ })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: /Quant Researcher/ })).toBeVisible();
 
     const profile = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
     const template = await data<{ agents_md: string }>(request, ["bots", "templates", "show", "--", "quant-researcher"]);

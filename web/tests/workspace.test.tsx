@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readSidebarBots } from "../src/api/shell";
+import { liveAccounts, readSidebarBots } from "../src/api/shell";
+import { keys as connectorKeys, type AccountView } from "../src/api/connectors";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
 import { routeTableOf, hasScreen } from "../src/components/workspace/routeTable";
@@ -143,6 +144,35 @@ describe("the bots of the sidebar", () => {
     renderShell();
     expect(await screen.findByText(/Could not read the bots|offline/i)).toBeInTheDocument();
     expect(nav().getByRole("link", { name: "Home" })).toBeInTheDocument();
+  });
+});
+
+describe("the accounts of the top bar", () => {
+  const account = (key: string, patch: Partial<AccountView> = {}) =>
+    ({ key, connector: "fake", account: key, environment: "SANDBOX", halted: false, session: { present: true }, live_enabled: false, ...patch }) as AccountView;
+
+  it("counts the accounts by status", () => {
+    const found = liveAccounts([account("a"), account("b", { halted: true }), account("c", { session: { present: false } }), account("d", { environment: "LIVE", live_enabled: true })]);
+    expect(found.accounts.map((row) => row.key)).toEqual(["a", "b", "c", "d"]);
+    expect(found.live).toEqual({ live: 1, halted: 1, needs_auth: 1 });
+  });
+
+  it("shares the list the Connectors page reads: the cache entry holds the list, not the top bar's view of it", async () => {
+    setTransport({
+      ...transport,
+      run: async (argv) => (argv[0] === "connectors" && argv[1] === "accounts" ? ok({ accounts: [account("fake:one")] }) : transport.run(argv)),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter([{ element: <Layout />, children: withSystem }], { initialEntries: ["/"] });
+    render(
+      <I18nProvider>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(client.getQueryData(connectorKeys.accounts())).toBeDefined());
+    expect(client.getQueryData(connectorKeys.accounts())).toEqual([account("fake:one")]);
   });
 });
 

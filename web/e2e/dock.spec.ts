@@ -20,9 +20,11 @@ async function latestRun(request: APIRequestContext): Promise<string> {
   return out.items[0]!.id;
 }
 
-/** Opens the dock on the test bot from the "Bots" section of the nav and waits for its Home. */
-async function openBot(page: Page) {
-  await page.getByTestId("dock-nav-bots").getByRole("button", { name: new RegExp(BOT.split("-")[0]!, "i") }).click();
+/** Opens the dock on the test bot from the "Bots" section of the sidebar and waits for its Home. A press on a bot opens its
+ * page as well; `stay` goes back to the page the test was on, with the dock left on the bot. */
+async function openBot(page: Page, stay = false) {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: new RegExp(BOT.split("-")[0]!, "i") }).first().click();
+  if (stay) await page.goBack();
   const dock = page.getByTestId("bot-dock");
   await expect(dock.getByRole("combobox", { name: "Session" }).locator("option").first()).toHaveText("Home");
   await expect(dock.getByLabel("Message to the bot")).toBeEnabled();
@@ -67,8 +69,10 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
   const url = `/alphas/sample_momentum?run=${run}`;
   await page.goto(url);
   // Studio reads the run from the address
-  await expect(page.getByTestId("page-url")).toContainText(url);
-  const dock = await openBot(page);
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole("button", { name: "Copy address" })).toBeVisible();
+  const dock = await openBot(page, true);
+  await expect(page).toHaveURL(url);
   await expect(dock.getByTestId("dock-context-line")).toContainText(`Context: ${url}`);
 
   const question = "What does this alpha do?";

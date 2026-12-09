@@ -76,15 +76,21 @@ test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }
   await expect(combiner.getByText(/in-sample, not out of sample/)).toHaveCount(0);
 });
 
-test("the theme switch sets light and dark and the menu collapses", async ({ page }) => {
+test("the theme switch sets light and dark and the sidebar hides", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Light", exact: true }).click();
+  // The theme is chosen in the System menu at the bottom of the sidebar.
+  const theme = async (name: string) => {
+    const trigger = page.getByRole("button", { name: /^System/ });
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+    await page.getByRole("group", { name: "Theme" }).getByRole("menuitemcheckbox", { name, exact: true }).click();
+  };
+  await theme("Light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await theme("Dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: /Auto/ }).click();
+  await theme("Auto");
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
-  await page.getByRole("button", { name: "Collapse the menu" }).click();
-  await expect(page.getByRole("button", { name: "Expand the menu" })).toBeVisible();
-  await page.getByRole("button", { name: "Expand the menu" }).click();
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
 });

@@ -9,6 +9,10 @@ import { cli } from "./cli";
 
 const SHOTS = "test-results/connectors";
 
+// The account page's three columns need room: the sidebar of the workspace shell is 256 px, wider than the nav rail it
+// replaced, so this file runs in a wider window.
+test.use({ viewport: { width: 1600, height: 900 } });
+
 test.beforeAll(async ({ request }) => {
   for (const key of ["fake:e2e-one", "fake-otp:e2e-two", "fake:e2e-guard"]) await cli(request, ["connectors", "remove", key, "--yes", "--json"]);
 });
@@ -16,8 +20,10 @@ test.beforeAll(async ({ request }) => {
 test("the app names itself Vector Trading Harness and its command vth", async ({ page }) => {
   await page.goto("/connectors");
   await expect(page).toHaveTitle("Vector Trading Harness");
-  await expect(page.getByRole("navigation").getByText("Vector Trading Harness", { exact: true })).toBeVisible();
-  await expect(page.locator("header").getByText("vth", { exact: true })).toBeVisible();
+  // The product's name is on the sidebar's head; the command's name is in the System menu's header.
+  await expect(page.getByRole("complementary", { name: "Sidebar" }).getByText("Vector Trading", { exact: false }).first()).toBeVisible();
+  await page.getByRole("button", { name: /^System/ }).click();
+  await expect(page.getByRole("menu", { name: "System" }).locator("xpath=..").getByText(/vth \d/).first()).toBeVisible();
 });
 
 test("connectors: one-step and two-step wizards, dry run, and the live guard", async ({ page }) => {
