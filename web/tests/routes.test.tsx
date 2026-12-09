@@ -1,5 +1,5 @@
 import { isValidElement, type ComponentType } from "react";
-import { matchRoutes, type RouteObject } from "react-router-dom";
+import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
 import { Alphas } from "../src/pages/Alphas";
@@ -10,6 +10,7 @@ import { Connections } from "../src/pages/Connections";
 import { Connectors } from "../src/pages/Connectors";
 import { DatasetView } from "../src/pages/DatasetView";
 import { Datasets } from "../src/pages/Datasets";
+import { Devices } from "../src/pages/Devices";
 import { Download } from "../src/pages/Download";
 import { NewAlpha } from "../src/pages/NewAlpha";
 import { Ohlcv } from "../src/pages/Ohlcv";
@@ -21,6 +22,7 @@ import { Profiles } from "../src/pages/Profiles";
 import { RunDetail } from "../src/pages/RunDetail";
 import { Runs } from "../src/pages/Runs";
 import { Schedules } from "../src/pages/Schedules";
+import { Settings } from "../src/pages/Settings";
 import { Setup } from "../src/pages/Setup";
 import { Studio } from "../src/pages/Studio";
 import { Tutorial } from "../src/pages/Tutorial";
@@ -72,6 +74,10 @@ const TODAY: [string, string, ComponentType][] = [
   ["/chat", "/chat", Chat],
   ["/tutorial", "/tutorial", Tutorial],
   ["/setup", "/setup", Setup],
+  ["/settings", "/settings", Settings],
+  ["/devices", "/devices", Devices],
+  // The pair page of a phone's link opens Devices (Spec 30 section 12.6).
+  ["/pair", "/pair", Navigate as ComponentType],
 ];
 
 const type = (route: RouteObject | undefined) => (isValidElement(route?.element) ? route.element.type : undefined);
