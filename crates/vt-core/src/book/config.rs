@@ -88,6 +88,28 @@ pub struct HedgeRule {
     pub symbol: String,
 }
 
+impl HedgeRule {
+    /// Reads `{leg, ratio, symbol}`. Every problem is returned, `field` naming the key.
+    pub fn from_dict(value: &Value) -> Result<HedgeRule, Vec<Problem>> {
+        let empty = Map::new();
+        let mut r = DictReader::new(value, &empty, "hedge");
+        r.reject_unknown(
+            &["leg", "ratio", "symbol"],
+            &[],
+            &[],
+            "Spec 10, section 13.2",
+        );
+        let rule = (r.req_str("leg"), r.req_f64("ratio"), r.req_str("symbol"));
+        let problems = std::mem::take(&mut r.problems);
+        match rule {
+            (Some(leg), Some(ratio), Some(symbol)) if problems.is_empty() => {
+                Ok(HedgeRule { leg, ratio, symbol })
+            }
+            _ => Err(problems),
+        }
+    }
+}
+
 /// One leg with everything the engine needs to run it.
 pub struct LegInput<'a> {
     /// The leg id (`^[a-z0-9_]{1,32}$`).
@@ -286,6 +308,20 @@ mod tests {
         let problems = BookConfig::from_dict(&json!({})).unwrap_err();
         let fields: Vec<&str> = problems.iter().map(|(f, _)| f.as_str()).collect();
         for key in ["currency", "initial_cash", "interval", "start", "end"] {
+            assert!(fields.contains(&key), "{key} in {fields:?}");
+        }
+    }
+
+    #[test]
+    fn a_hedge_rule_is_read_with_every_problem() {
+        let rule = HedgeRule::from_dict(&json!({"leg": "s", "ratio": 1.0, "symbol": "F"})).unwrap();
+        assert_eq!(
+            (rule.leg.as_str(), rule.ratio, rule.symbol.as_str()),
+            ("s", 1.0, "F")
+        );
+        let problems = HedgeRule::from_dict(&json!({"ratio": "x", "size": 1})).unwrap_err();
+        let fields: Vec<&str> = problems.iter().map(|(f, _)| f.as_str()).collect();
+        for key in ["leg", "ratio", "symbol", "size"] {
             assert!(fields.contains(&key), "{key} in {fields:?}");
         }
     }

@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 
 mod backtest;
 mod blend;
+mod book;
 mod calendar;
 mod config;
 mod convert;
@@ -70,6 +71,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<config::PyRiskConfig>()?;
     m.add_class::<config::PyBacktestConfig>()?;
     m.add_class::<backtest::PyBacktestResult>()?;
+    m.add_class::<book::PyBookResult>()?;
     m.add_class::<runtime::PyCancelToken>()?;
     m.add_class::<runtime::PyProgressEvent>()?;
     m.add_class::<runtime::PyTargetContext>()?;
@@ -77,6 +79,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(metrics_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(backtest::simulate, m)?)?;
+    m.add_function(wrap_pyfunction!(book::simulate_book, m)?)?;
+    m.add_function(wrap_pyfunction!(book::check_book, m)?)?;
     m.add_function(wrap_pyfunction!(blend::blend_weights, m)?)?;
     m.add_function(wrap_pyfunction!(runtime::target_context, m)?)?;
     m.add_function(wrap_pyfunction!(runtime::_alpha_eval, m)?)?;

@@ -131,7 +131,7 @@ fn leg_problems(
     if !is_id(&leg.id, MAX_LEG_ID_LEN) {
         add(".id", "A leg id matches ^[a-z0-9_]{1,32}$.".to_owned());
     }
-    if legs[..index].iter().any(|other| other.id == leg.id) {
+    if legs.iter().take(index).any(|other| other.id == leg.id) {
         add(".id", format!("Leg id '{}' is used twice.", leg.id));
     }
     if !(leg.weight.is_finite() && leg.weight > 0.0) {
@@ -266,14 +266,13 @@ fn data_problems(
             book.start, book.end
         ));
     }
-    if let Some(pair) = data
-        .days
-        .windows(2)
-        .find(|pair| pair[0].date == pair[1].date)
-    {
+    let repeated = data.days.windows(2).find_map(|pair| match pair {
+        [a, b] if a.date == b.date => Some(a.date),
+        _ => None,
+    });
+    if let Some(date) = repeated {
         add(format!(
-            "{label} has several bar times on {}; books take one daily bar per symbol.",
-            pair[0].date
+            "{label} has several bar times on {date}; books take one daily bar per symbol."
         ));
     }
     if let Some((first, last)) = data.span() {

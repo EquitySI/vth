@@ -21,6 +21,7 @@ __all__ = [
     "BacktestConfig",
     "BacktestResult",
     "BannedMethodError",
+    "BookResult",
     "CancelToken",
     "CancelledError",
     "ConfigError",
@@ -66,6 +67,7 @@ __all__ = [
     "_panel_from_columns",
     "_panel_to_bytes",
     "blend_weights",
+    "check_book",
     "errors",
     "load_dataset",
     "metrics_catalog",
@@ -76,6 +78,7 @@ __all__ = [
     "schedule_next",
     "schedule_utc_to_local",
     "simulate",
+    "simulate_book",
     "ta",
     "target_context",
     "version",
@@ -527,6 +530,30 @@ def simulate(
     params: dict[str, Any] | None = None,
     data_fingerprint: str | None = None,
 ) -> BacktestResult: ...
+
+@final
+class BookResult:
+    """Read-only result of ``simulate_book()``: the book rows, one result per leg, a summary."""
+
+    def __new__(cls) -> Self: ...
+    @property
+    def summary(self) -> dict[str, Any]: ...
+    @property
+    def equity(self) -> _Columns: ...
+    @property
+    def legs(self) -> list[str]: ...
+    def leg(self, leg_id: str) -> BacktestResult: ...
+    def summary_text(self) -> str: ...
+
+def simulate_book(
+    book: Mapping[str, Any],
+    legs: Sequence[Mapping[str, Any]],
+    cancel: CancelToken | None = None,
+) -> BookResult: ...
+def check_book(
+    book: Mapping[str, Any],
+    legs: Sequence[Mapping[str, Any]],
+) -> list[dict[str, str]]: ...
 
 @final
 class Simulator:
