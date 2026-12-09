@@ -158,6 +158,109 @@ def assignments(conn: sqlite3.Connection, account: str, limit: int) -> list[dict
     return out
 
 
+def assigned(conn: sqlite3.Connection, account: str, at: str) -> dict[str, Any]:
+    """What ``account`` runs at the decision bar ``at`` (Spec 40 section 9.2): the ``active``
+    row, the newest one whose ``effective_from`` is at or before ``at``; the ``pending`` row,
+    the newest one after it, or ``None``; and ``current``, the newest row of all, which a roll
+    back undoes. A row of an unassign has no strategy: the account runs none."""
+    rows = conn.execute(
+        "SELECT seq, action, strategy, version, effective_from FROM account_assignments "
+        "WHERE account = ? ORDER BY seq",
+        (account,),
+    ).fetchall()
+    active = [row for row in rows if row["effective_from"] <= at]
+    pending = [row for row in rows if row["effective_from"] > at]
+    found = [dict(row) for row in rows]
+    return {
+        "active": dict(active[-1]) if active else None,
+        "pending": dict(pending[-1]) if pending else None,
+        "previous": found[-2] if len(found) > 1 else None,
+        "current": found[-1] if found else None,
+        "rows": found,
+    }
+
+
+def add_assignment(
+    conn: sqlite3.Connection,
+    account: str,
+    action: str,
+    target: tuple[str, int] | None,
+    effective_from: str,
+    preview_id: str,
+    gates: list[dict[str, Any]],
+    by: str,
+    at: str,
+) -> None:
+    """Insert one change of an account. The table is inserts only: nothing is updated or
+    deleted, so every earlier version stays available to roll back to."""
+    name, number = target if target is not None else (None, None)
+    conn.execute(
+        "INSERT INTO account_assignments "
+        "(account, action, strategy, version, effective_from, preview_id, gates_json, by, at) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            account,
+            action,
+            name,
+            number,
+            effective_from,
+            preview_id,
+            json.dumps(gates, sort_keys=True),
+            by,
+            at,
+        ),
+    )
+
+
+def add_decision(
+    conn: sqlite3.Connection,
+    account: str,
+    bar: str,
+    dry_run: bool,
+    ref: tuple[str, int],
+    targets: dict[str, float],
+    members: dict[str, dict[str, float]],
+    orders: int,
+    errors: int,
+    at: str,
+) -> None:
+    """Keep one decision of a version on an account. ``matched`` stays ``NULL``: it is read
+    against the version's backtest when a stage asks for it."""
+    conn.execute(
+        "INSERT OR REPLACE INTO strategy_decisions "
+        "(account, bar, dry_run, strategy, version, targets_json, members_json, matched, "
+        "orders, errors, at) VALUES (?,?,?,?,?,?,?,NULL,?,?,?)",
+        (
+            account,
+            bar,
+            int(dry_run),
+            ref[0],
+            ref[1],
+            json.dumps(targets, sort_keys=True),
+            json.dumps(members, sort_keys=True),
+            orders,
+            errors,
+            at,
+        ),
+    )
+
+
+def decisions_of(
+    conn: sqlite3.Connection, account: str, ref: tuple[str, int], dry_run: bool | None = None
+) -> list[dict[str, Any]]:
+    """The decisions of a version on an account, oldest bar first."""
+    query = (
+        "SELECT bar, dry_run, targets_json, orders, errors, at FROM strategy_decisions "
+        "WHERE account = ? AND strategy = ? AND version = ?"
+    )
+    args: list[Any] = [account, ref[0], ref[1]]
+    if dry_run is not None:
+        query += " AND dry_run = ?"
+        args.append(int(dry_run))
+    rows = conn.execute(query + " ORDER BY bar, dry_run", args).fetchall()
+    return [{**dict(row), "targets": json.loads(row["targets_json"])} for row in rows]
+
+
 def accounts_of(conn: sqlite3.Connection, name: str, at: str) -> list[dict[str, Any]]:
     """The accounts on any version of ``name``: the active one, and one that waits for its
     bar."""

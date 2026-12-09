@@ -736,6 +736,10 @@
     "stream": false
   },
   {
+    "name": "strategies assign",
+    "stream": false
+  },
+  {
     "name": "strategies diff",
     "stream": false
   },
@@ -765,6 +769,10 @@
   },
   {
     "name": "strategies show",
+    "stream": false
+  },
+  {
+    "name": "strategies unassign",
     "stream": false
   },
   {

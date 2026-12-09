@@ -794,7 +794,8 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     **{(c, p): "a strategy version reference, NAME@V"
        for c, p in (("backtest", "strategy"), ("paper start", "strategy"),
                     ("strategies diff", "a"), ("strategies diff", "b"),
-                    ("strategies fit", "from_version"), ("strategies reproduce", "ref"))},
+                    ("strategies fit", "from_version"), ("strategies reproduce", "ref"),
+                    ("live run", "strategy"), ("strategies assign", "version"))},
 }  # fmt: skip
 
 #: A parameter whose name or help says it may name a file.

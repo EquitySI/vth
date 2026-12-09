@@ -327,6 +327,8 @@ REFUSED: frozenset[str] = frozenset(
         "strategies diff",
         "strategies reproduce",
         "strategies history",
+        "strategies assign",
+        "strategies unassign",
         "alphas versions",
         "profiles calendar",
         "profiles init",

@@ -650,6 +650,32 @@ def _history_table(rows: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def _with_strategy(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each account's ``strategy``: the version it runs and the one that waits for its bar
+    (Spec 40 section 11.1), each ``NAME@V`` or ``None``. A change that takes the version away
+    (an unassign) has no ``NAME@V`` and shows as ``None``."""
+    from vector_trading.services.strategies import db
+
+    def name(row: Mapping[str, Any] | None) -> str | None:
+        return (
+            None
+            if row is None or row["strategy"] is None
+            else f"{row['strategy']}@{row['version']}"
+        )
+
+    at = db.stamp(db.now())
+    with db.connect(env.settings) as conn:
+        for view in views:
+            state = db.assigned(conn, view["key"], at)
+            view["strategy"] = {"active": name(state["active"]), "pending": name(state["pending"])}
+    return views
+
+
+def _strategy_text(strategy: Mapping[str, Any]) -> str:
+    shown = strategy["active"] or "-"
+    return shown if strategy["pending"] is None else f"{shown} -> {strategy['pending']}"
+
+
 def _change(
     action: str,
     key: str,
@@ -785,13 +811,14 @@ def add(app: typer.Typer) -> None:
     @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
     def connectors_accounts(env: Env) -> Result:
         """List the accounts of this home (no field value is ever shown)."""
-        views = _service(env).accounts()
+        views = _with_strategy(env, _service(env).accounts())
 
         def text() -> str:
             rows = [
                 {
                     "key": view["key"],
                     "environment": view["environment"],
+                    "strategy": _strategy_text(view["strategy"]),
                     "authenticated": view["authenticated_at"] is not None,
                     "pending": (view.get("pending") or {}).get("step_id"),
                     "live_enabled": view["live_enabled"],
@@ -806,6 +833,7 @@ def add(app: typer.Typer) -> None:
                 [
                     ("key", "Account", "l"),
                     ("environment", "Env", "l"),
+                    ("strategy", "Strategy", "l"),
                     ("authenticated", "Authenticated", "l"),
                     ("pending", "Pending step", "l"),
                     ("live_enabled", "Live enabled", "l"),

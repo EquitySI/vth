@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Ready, planned and not built** ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
+| **Status** | **Ready; section 10 (assign, unassign, roll back and the gates) is built (NEXT-28), the rest is described in 10.5 and 11** ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
 | **Milestone** | Not on a milestone yet |
 | **Owner lane** | OPT (the fit, versions and the store), LIV and CON (paper sessions and accounts), WEB (the screens of [Spec 16](16_WEB_UI.md) sections 18.36 to 18.39) |
 | **Code** | `vector_trading/services/strategies/` (new: the fit, versions, assignments), `vector_trading/cli/commands/strategies.py` (new), `crates/vt-core/src/blend.rs` (new: the weight methods and limits), `vector_trading/services/alphas.py` (the source store), `vector_trading/services/migrations/0005_strategies.sql` (new) |
@@ -509,6 +509,43 @@ defaults (section 12).
 | Diff, alpha versions; a fit or a look through `runs show` and `runs series` | yes | yes | no | read only, with `platform_access: "read"` ([Spec 31](31_BOT_MODE.md) section 5.2) |
 | Start a paper session of a version | yes | yes | no | no |
 | Assign, roll back, unassign | yes | yes, the gateway in local mode only | no: the phone only halts ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | no |
+
+### 10.5 As built
+
+`vector_trading/services/strategies/assign.py` (the preview and the confirm), `evidence.py` (the
+gates' evidence), `decide.py` (one decision of a version) and `vector_trading/services/live.py`.
+The points the sections above leave to the build:
+
+- **Gates by target.** An assign to a sandbox account asks for `reproducible`, `results_shown`,
+  `paper_stage`, `trade_diff`, `limits` and `no_open_orders`; to a live account it adds
+  `sandbox_stage` and `holdout_looked_at`; a refit adds `shadow_stage` and reads the paper stage,
+  the sandbox stage and the holdout look along its line (`refit_of`, followed back). A roll back
+  asks for `reproducible`, `results_shown`, `trade_diff`, `limits` and `no_open_orders`; an
+  unassign for `trade_diff` only, which says the positions stay.
+- **Evidence.** The paper stage reads the state files of the home's paper sessions (the current
+  one and the ones `--new-session` set aside): a session of the version whose feed follows a
+  dataset, counted in calendar days and decided bars, each decision compared with the version's
+  backtest on that bar within `match_tolerance`. The sandbox stage reads the account's
+  assignments, its fill journal and the decisions recorded by `live run`, on sandbox accounts
+  whose connector id is the live one's plus `-sandbox` (a fake counts for itself). The shadow
+  stage counts dry-run decisions recorded by `live run --strategy NAME@V --dry-run`. Gate numbers
+  are read from `strategies.gates` of `<home>/data/settings.json`; a value below its default,
+  or one that is not a number, is ignored.
+- **The preview** reads the account's positions, cash and open orders, its instruments, and the
+  touch of each symbol the switch trades when the connector has one (the bar's close
+  otherwise). It writes nothing. `est_cost` is the order's value times the profile's taker fee
+  plus the version's slippage. `preview_id` hashes the account, the action, the two versions,
+  the positions and the decision bar, so a price tick does not stale it.
+- **The confirm** builds the preview again and records the change when its `preview_id` is the
+  given one and every gate passes; otherwise `STRATEGY_GATE`, and nothing is written. It sends
+  no order. Every row of `account_assignments` is an insert; `rollback` assigns the version
+  of the row before the newest one.
+- **The switch.** `live run` resolves the version active at the decision bar. A new assignment
+  is deferred (`switch_deferred`) at a bar where the account has an open order and has not yet
+  decided with the new version in that mode: the old version decides once more, or nothing does
+  when the account had none. Each decision of a version is a row of `strategy_decisions`.
+- **`connectors accounts`** shows each account's `strategy.active` and `strategy.pending` as
+  `NAME@V` or `null`; a pending unassign has no version and shows as `null`.
 
 None of these commands joins the `mobile` scope, and none can be acted on over the live export
 ([Spec 38](38_LIVE_EXPORT.md)).

@@ -566,6 +566,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "strategies show",
         "strategies reproduce",
         "strategies history",
+        "strategies assign",
+        "strategies unassign",
     }
 )
 
@@ -769,6 +771,7 @@ _BOTS_EDIT_FORBIDDEN_OPTIONS: frozenset[str] = frozenset(
     {"--arg", "--clear-args", "--platform-access"}
 )
 _BOTS_CREATE_FORBIDDEN_OPTIONS: frozenset[str] = frozenset({"--arg", "--platform-access"})
+_PAPER_START_FORBIDDEN_OPTIONS: frozenset[str] = frozenset({"--strategy"})
 
 #: Parameters the Father may not set on any command: ``--home`` (Spec 31 section 5.3 step 2).
 _FATHER_BLOCKED_EVERYWHERE: frozenset[str] = frozenset({"home"})
@@ -1250,6 +1253,11 @@ def check_father(argv: list[str], origin: str = "local") -> str:
             raise bot_forbidden("father", path, "option", option=bad_opt)
     elif path == "runs export":
         bad_opt = _option_before_dd(tail, frozenset({"--out"}))
+        if bad_opt is not None:
+            raise bot_forbidden("father", path, "option", option=bad_opt)
+    elif path == "paper start":
+        # Spec 40 section 10.4: a bot starts no session of a strategy version.
+        bad_opt = _option_before_dd(tail, _PAPER_START_FORBIDDEN_OPTIONS)
         if bad_opt is not None:
             raise bot_forbidden("father", path, "option", option=bad_opt)
 

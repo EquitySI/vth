@@ -180,6 +180,60 @@ def _version_text(document: Mapping[str, Any]) -> str:
     )
 
 
+def _assign_text(document: Mapping[str, Any], again: str) -> str:
+    """A preview or a confirmed change as text: the change, the gates, the orders and what to
+    do next. ``again`` is the command that confirms it."""
+
+    def name(ref: Mapping[str, Any] | None) -> str:
+        return "no version" if ref is None else f"{ref['strategy']}@{ref['version']}"
+
+    head = render.record(
+        [
+            ("account", f"{document['account']} ({document['environment']})"),
+            ("change", f"{document['action']}: {name(document['from'])} -> {name(document['to'])}"),
+            ("effective from", document["effective_from"]),
+            ("preview_id", document["preview_id"]),
+        ]
+    )
+    gates = render.table(
+        [
+            {"gate": g["gate"], "ok": "ok" if g["ok"] else "FAILS", "detail": g["detail"]}
+            for g in document["gates"]
+        ],
+        [("gate", "Gate", "l"), ("ok", "", "l"), ("detail", "Evidence", "l")],
+    )
+    orders = render.table(
+        document["trades"],
+        [
+            ("symbol", "Symbol", "l"),
+            ("side", "Side", "l"),
+            ("qty", "Qty", "r"),
+            ("value", "Value", "r"),
+            ("est_cost", "Est. cost", "r"),
+        ],
+    )
+    if document["confirmed"]:
+        done = (
+            f"Recorded by {document['confirmed']['by']} at {document['confirmed']['at']}. "
+            f"The account decides with its new version from {document['effective_from']}; "
+            "no order was sent."
+        )
+    elif document["ok"]:
+        done = (
+            "Nothing changed. Every gate passed. "
+            f"To record it: {again} --confirm {document['preview_id']}"
+        )
+    else:
+        done = "Nothing changed. A gate fails, so it cannot be confirmed."
+    return render.join(
+        head,
+        "Gates\n" + gates,
+        "Orders at the next decision bar\n" + orders,
+        render.record([("est cost", f"{document['est_cost']} {document['currency']}".strip())]),
+        done,
+    )
+
+
 def _paper_sessions(env: Env) -> list[dict[str, Any]]:
     """The session of the home's paper state, when it runs a version."""
     from vector_trading.services import paper
@@ -377,5 +431,62 @@ def add(app: typer.Typer) -> None:
             ],
         )
         return Result("vt.strategies.history.v1", document, text)
+
+    def _change(env: Env, account: str, target: Any, confirm: str | None) -> dict[str, Any]:
+        from vector_trading.cli.commands.connectors import _run
+        from vector_trading.services.strategies import assign
+
+        return _run(
+            env,
+            lambda service: (
+                assign.preview(env.settings, service, account, target)
+                if confirm is None
+                else assign.confirm(env.settings, service, account, target, confirm, actor(env))
+            ),
+        )
+
+    @cmd(strategies_app, "assign", "vt.strategies.assign.v1", group="strategies")
+    def strategies_assign(
+        env: Env,
+        account: Annotated[str, typer.Argument(help="CONNECTOR:ACCOUNT.")],
+        version: Annotated[str | None, typer.Argument(help="NAME@V.")] = None,
+        rollback: Annotated[
+            bool, typer.Option("--rollback", help="Assign the version before the current one.")
+        ] = False,
+        confirm: Annotated[
+            str | None,
+            typer.Option("--confirm", help="Record the change a preview showed (its preview_id)."),
+        ] = None,
+    ) -> Result:
+        """Preview giving an account a strategy version; with --confirm, record the change."""
+        from vector_trading.services.strategies.assign import ASSIGN, ROLLBACK, Target
+        from vector_trading.services.strategies.errors import invalid
+
+        if (version is None) == (not rollback):
+            raise invalid([("version", "give one of NAME@V or --rollback.")])
+        target = Target(ROLLBACK) if rollback else Target(ASSIGN, version)
+        document = _change(env, account, target, confirm)
+        again = f"vth strategies assign {account} " + ("--rollback" if rollback else str(version))
+        return Result("vt.strategies.assign.v1", document, _assign_text(document, again))
+
+    @cmd(strategies_app, "unassign", "vt.strategies.assign.v1", group="strategies")
+    def strategies_unassign(
+        env: Env,
+        account: Annotated[str, typer.Argument(help="CONNECTOR:ACCOUNT.")],
+        confirm: Annotated[
+            str | None,
+            typer.Option("--confirm", help="Record the change a preview showed (its preview_id)."),
+        ] = None,
+    ) -> Result:
+        """Preview taking an account's version away; with --confirm, record it. The positions
+        stay as they are."""
+        from vector_trading.services.strategies.assign import UNASSIGN, Target
+
+        document = _change(env, account, Target(UNASSIGN), confirm)
+        return Result(
+            "vt.strategies.assign.v1",
+            document,
+            _assign_text(document, f"vth strategies unassign {account}"),
+        )
 
     app.add_typer(strategies_app, name="strategies")

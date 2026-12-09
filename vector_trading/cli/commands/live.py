@@ -51,7 +51,7 @@ def _text(data: dict[str, Any]) -> str:
     head = render.record(
         [
             ("bar", data["bar"]),
-            ("alpha", data["alpha"]),
+            ("strategy" if data["strategy"] else "alpha", data["alpha"]),
             ("account", data["account"]),
             ("mode", "dry run" if data["dry_run"] else "LIVE"),
             ("max order value", limits["max_order_value"]),
@@ -97,6 +97,23 @@ def _text(data: dict[str, Any]) -> str:
     blocks = [head, "Orders\n" + orders, "Rejected\n" + rejected]
     if data["errors"]:
         blocks.append("Errors\n" + errors)
+    if data["switch_deferred"]:
+        blocks.append(
+            "switch_deferred: the account has an open order, so its new version waits for a "
+            "bar without one"
+            + (f" ({data['strategy']['pending']} is next)." if data["strategy"] else ".")
+        )
+    if data["members"]:
+        blocks.append(
+            "Members\n"
+            + render.table(
+                [
+                    {"alpha": m["alpha"], "weight": m["weight"], "targets": m["targets"]}
+                    for m in data["members"]
+                ],
+                [("alpha", "Member", "l"), ("weight", "Weight", "r"), ("targets", "Targets", "l")],
+            )
+        )
     if data["dry_run"]:
         blocks.append("Dry run: nothing was sent. Add --live to send the orders.")
     return render.join(*blocks)
@@ -226,7 +243,10 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option("--bar", help="Bar end to act on (ISO 8601 UTC); default: the newest."),
         ] = None,
-        profile: c.Profile = "binance_spot",
+        profile: Annotated[
+            str | None,
+            typer.Option("--profile", "-p", help="Market profile id (default: binance_spot)."),
+        ] = None,
         param: c.Param = None,
         risk: c.RiskArg = None,
         max_order_value: Annotated[
@@ -240,8 +260,18 @@ def add(app: typer.Typer) -> None:
             bool,
             typer.Option("--dry-run/--live", help="Dry run (default); --live sends the orders."),
         ] = True,
+        strategy: Annotated[
+            str | None,
+            typer.Option(
+                "--strategy",
+                help="A strategy version, NAME@V, in place of --alpha: any version with "
+                "--dry-run (a shadow run), only the account's own with --live.",
+            ),
+        ] = None,
     ) -> Result:
-        """Decide one bar through the signal path and send it through the connector."""
+        """Decide one bar through the signal path and send it through the connector.
+
+        An account that has a strategy version decides with it, and --alpha is refused."""
         # The connectors CLI owns the one service construction and cancel loop (it is the only
         # place that reads VT_CONNECTORS_*); the import is inside the call so ``vth --help``
         # does not load it. ``services.live`` pulls ``services.paper``/``_core`` the same way.
@@ -259,6 +289,7 @@ def add(app: typer.Typer) -> None:
                 alpha=alpha or "",
                 dataset=dataset,
                 profile=profile,
+                strategy=strategy,
                 params=c.parse_params(param),
                 risk=risk_config,
                 bar=_bar(bar),

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -36,8 +37,12 @@ from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
+from vector_trading.services import data as data_service
+from vector_trading.services import strategy_run
 from vector_trading.services.paper import _iso, signal_bar
 from vector_trading.services.settings import Settings
+from vector_trading.services.strategies import db as strategy_db
+from vector_trading.services.strategies import decide
 
 __all__ = ["client_order_id", "run_live"]
 
@@ -88,6 +93,130 @@ def _account(
     return cash, holdings
 
 
+@dataclass(frozen=True)
+class _Plan:
+    """What decides this run: the account's version, another one for a shadow run, or the alpha.
+
+    ``run`` is ``None`` for an alpha. ``deferred`` is a switch that waits for a bar without an
+    open order (Spec 40 section 10.2): the old version decides once more, or nothing does when
+    the account had none (``idle``). ``pending`` is the version that waits."""
+
+    run: strategy_run.VersionRun | None = None
+    deferred: bool = False
+    idle: bool = False
+    pending: str | None = None
+    bar: datetime | None = None
+
+
+def _reference_bar(settings: Settings, rows: list[dict[str, Any]]) -> datetime | None:
+    """The bar a run decides at when ``--bar`` is not given: the newest bar of the dataset of
+    the account's newest version."""
+    with strategy_db.connect(settings) as conn:
+        for row in reversed(rows):
+            if row["strategy"] is None:
+                continue
+            pins = strategy_db.version(conn, row["strategy"], row["version"])["pins"]
+            newest: datetime | None = data_service.load_panel(settings, pins["data"]["dataset"]).end
+            return newest
+    return None
+
+
+def _refuse_with_version(name: str, asked: Mapping[str, Any]) -> None:
+    taken = [f"--{key}" for key, value in asked.items() if value]
+    if taken:
+        raise ConfigError(
+            f"{name} pins its alphas, data, profile, backtest and risk settings; take out: "
+            f"{', '.join(taken)}."
+        )
+
+
+async def _plan(
+    settings: Settings,
+    service: ConnectorService,
+    key: str,
+    *,
+    alpha: str,
+    strategy: str | None,
+    bar: datetime | None,
+    dry_run: bool,
+    asked: Mapping[str, Any],
+) -> _Plan:
+    """Who decides (Spec 40 sections 10.1 and 10.2): the version active at the decision bar,
+    else the alpha. ``--alpha`` is refused on an account that has a version; ``--strategy`` may
+    name another version of a dry run, and must name the active one with ``--live``."""
+    if alpha and strategy:
+        raise ConfigError("give --alpha or --strategy, not both.")
+    with strategy_db.connect(settings) as conn:
+        rows = strategy_db.assigned(conn, key, "9999")["rows"]
+    if not rows and strategy is None:
+        return _Plan()
+    at = bar if bar is not None else _reference_bar(settings, rows)
+    stamp = "" if at is None else strategy_db.stamp(at)
+    with strategy_db.connect(settings) as conn:
+        state = strategy_db.assigned(conn, key, stamp)
+    active = state["active"]
+    version = None if active is None or active["strategy"] is None else active
+    if strategy is not None:
+        wanted = strategy
+        named = None if version is None else f"{version['strategy']}@{version['version']}"
+        if not dry_run and named != wanted:
+            runs = "runs no version" if named is None else f"runs {named}"
+            raise ConfigError(
+                f"{key} {runs}: with --live, --strategy must name the account's active "
+                "version. Assign it first, or add --dry-run."
+            )
+        run = strategy_run.load(settings, wanted)
+        _refuse_with_version(run.name, asked)
+        return _Plan(run=run, bar=at)
+    if version is None:
+        return _Plan()
+    name = f"{version['strategy']}@{version['version']}"
+    if alpha:
+        raise ConfigError(f"{key} runs {name}. Unassign it first, or assign a version.")
+    _refuse_with_version(name, asked)
+    index = state["rows"].index(active)
+    before = state["rows"][index - 1] if index > 0 else None
+    with strategy_db.connect(settings) as conn:
+        done = strategy_db.decisions_of(
+            conn, key, (version["strategy"], version["version"]), dry_run=dry_run
+        )
+    fresh = not any(row["bar"] >= active["effective_from"] for row in done)
+    if fresh:
+        deferred = bool(await service.open_orders(key))
+    if deferred:
+        old = None if before is None or before["strategy"] is None else before
+        if old is None:
+            return _Plan(deferred=True, idle=True, pending=name, bar=at)
+        run = strategy_run.load(settings, f"{old['strategy']}@{old['version']}")
+        return _Plan(run=run, deferred=True, pending=name, bar=at)
+    return _Plan(run=strategy_run.load(settings, name), bar=at)
+
+
+def _version_fields(
+    plan: _Plan, members: Mapping[str, Mapping[str, float]] | None
+) -> dict[str, Any]:
+    """The ``strategy``, ``members`` and ``switch_deferred`` of a report."""
+    if plan.run is None:
+        return {"strategy": None, "members": [], "switch_deferred": plan.deferred}
+    shown = [
+        {
+            "alpha": name,
+            "weight": plan.run.weights[name],
+            "targets": dict(sorted((members or {}).get(name, {}).items())),
+        }
+        for name in sorted(plan.run.weights)
+    ]
+    return {
+        "strategy": {
+            "name": plan.run.strategy,
+            "version": plan.run.version,
+            "pending": plan.pending,
+        },
+        "members": shown,
+        "switch_deferred": plan.deferred,
+    }
+
+
 async def run_live(
     settings: Settings,
     *,
@@ -96,15 +225,20 @@ async def run_live(
     alpha: str,
     dataset: str | None,
     max_order_value: float | None,
-    profile: str = "binance_spot",
+    profile: str | None = "binance_spot",
     params: Mapping[str, Any] | None = None,
     risk: Mapping[str, Any] | None = None,
     bar: datetime | None = None,
     max_orders_per_bar: int = DEFAULT_MAX_ORDERS_PER_BAR,
     dry_run: bool = True,
     clock: Callable[[], datetime] | None = None,
+    strategy: str | None = None,
 ) -> dict[str, Any]:
-    """Decide one bar and send it through the connector service; return ``vt.live.run.v1``."""
+    """Decide one bar and send it through the connector service; return ``vt.live.run.v1``.
+
+    An account with a strategy version decides with it (Spec 40 section 10.1): ``alpha`` is
+    refused on it, and ``strategy`` names a version for a shadow run (``dry_run``) or the
+    account's own with ``--live``."""
     if max_order_value is None or not math.isfinite(max_order_value) or max_order_value <= 0:
         raise ConfigError(
             "live run needs --max-order-value: a finite number greater than zero, the largest "
@@ -117,19 +251,50 @@ async def run_live(
     view = service.get_account(reference.key)
     snapshot = await service.account_snapshot(reference.key)
     cash, holdings = _account(snapshot)
-    signal = signal_bar(
+    plan = await _plan(
         settings,
+        service,
+        reference.key,
         alpha=alpha,
-        dataset=dataset,
-        profile=profile,
-        params=params,
-        cash=cash,
-        holdings=holdings,
-        risk=risk,
+        strategy=strategy,
         bar=bar,
-        max_order_value=max_order_value,
-        max_orders_per_bar=max_orders_per_bar,
+        dry_run=dry_run,
+        asked={
+            "dataset": dataset,
+            "profile": profile if profile != "binance_spot" else None,
+            "param": params,
+            "risk": risk,
+        },
     )
+    if plan.idle:
+        return _idle(plan, reference, view, now, max_order_value, max_orders_per_bar, dry_run)
+    members: dict[str, dict[str, float]] | None = None
+    net: dict[str, float] = {}
+    if plan.run is None:
+        signal = signal_bar(
+            settings,
+            alpha=alpha,
+            dataset=dataset,
+            profile=profile or "binance_spot",
+            params=params,
+            cash=cash,
+            holdings=holdings,
+            risk=risk,
+            bar=bar,
+            max_order_value=max_order_value,
+            max_orders_per_bar=max_orders_per_bar,
+        )
+    else:
+        decided = decide.signal_version(
+            settings,
+            plan.run,
+            cash=cash,
+            holdings=holdings,
+            bar=bar,
+            max_order_value=max_order_value,
+            max_orders_per_bar=max_orders_per_bar,
+        )
+        signal, members, net = decided.signal, decided.members, decided.net
     interval = int(_core.panel_seconds(signal.interval))
     age = now - signal.bar_end
     if age > timedelta(seconds=2 * interval):
@@ -247,24 +412,72 @@ async def run_live(
                 }
             )
         orders.append(row)
+    if plan.run is not None:
+        with strategy_db.connect(settings) as conn:
+            strategy_db.add_decision(
+                conn,
+                reference.key,
+                _iso(signal.bar_end),
+                dry_run,
+                (plan.run.strategy, plan.run.version),
+                net,
+                members or {},
+                len(orders),
+                len(errors),
+                _iso(now),
+            )
     return {
         "bar": _iso(signal.bar_end),
         "alpha": signal.alpha,
         "account": reference.key,
         "dry_run": dry_run,
-        "limits": {
-            "max_order_value": max_order_value,
-            "max_orders_per_bar": max_orders_per_bar,
-            "environment": view.get("environment"),
-            "live_enabled": bool(view.get("live_enabled")),
-            "account_max_order_value": view.get("max_order_value"),
-            "max_orders_per_day": view.get("max_orders_per_day"),
-            "max_notional_per_day": view.get("max_notional_per_day"),
-        },
+        "limits": _limits(view, max_order_value, max_orders_per_bar),
         "intents": intents,
         "accepted": [request.to_dict() for request, _ in accepted],
         "rejected": rejected,
         "orders": orders,
         "errors": errors,
         "at": _iso(now),
+        **_version_fields(plan, members),
+    }
+
+
+def _limits(
+    view: Mapping[str, Any], max_order_value: float, max_orders_per_bar: int
+) -> dict[str, Any]:
+    return {
+        "max_order_value": max_order_value,
+        "max_orders_per_bar": max_orders_per_bar,
+        "environment": view.get("environment"),
+        "live_enabled": bool(view.get("live_enabled")),
+        "account_max_order_value": view.get("max_order_value"),
+        "max_orders_per_day": view.get("max_orders_per_day"),
+        "max_notional_per_day": view.get("max_notional_per_day"),
+    }
+
+
+def _idle(
+    plan: _Plan,
+    reference: AccountRef,
+    view: Mapping[str, Any],
+    now: datetime,
+    max_order_value: float,
+    max_orders_per_bar: int,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """The report of a bar at which the account's first version waits for an open order and no
+    older version exists to decide: nothing is decided and nothing is sent."""
+    return {
+        "bar": "" if plan.bar is None else _iso(plan.bar),
+        "alpha": plan.pending or "",
+        "account": reference.key,
+        "dry_run": dry_run,
+        "limits": _limits(view, max_order_value, max_orders_per_bar),
+        "intents": [],
+        "accepted": [],
+        "rejected": [],
+        "orders": [],
+        "errors": [],
+        "at": _iso(now),
+        **_version_fields(_Plan(deferred=True, pending=plan.pending), None),
     }
