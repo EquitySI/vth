@@ -102,7 +102,7 @@ class OmpDriver(Driver):
         self.binary_names = ["omp"]
         self.default_model = "gemini-2.5-flash"
         self._active_proc: subprocess.Popen[Any] | None = None
-        self._cancelled = False
+        self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
 
     def _candidate_paths(self) -> list[Path]:
@@ -324,7 +324,7 @@ class OmpDriver(Driver):
             argv.extend(request.extra_args)
         argv.append(prompt_word(request.prompt))
 
-        self._cancelled = False
+        cancelled = threading.Event()
         stop_watcher = threading.Event()
         cancel_file = os.environ.get("VT_CANCEL_FILE")
 
@@ -334,8 +334,8 @@ class OmpDriver(Driver):
                 token_cancelled = request.cancel_token is not None and getattr(
                     request.cancel_token, "cancelled", False
                 )
-                if self._cancelled or file_cancelled or token_cancelled:
-                    self._cancelled = True
+                if cancelled.is_set() or file_cancelled or token_cancelled:
+                    cancelled.set()
                     terminate_process_tree(proc)
                     return
 
@@ -355,6 +355,7 @@ class OmpDriver(Driver):
 
         with self._lock:
             self._active_proc = proc
+            self._active_cancel = cancelled
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="omp-cancel-watch", daemon=True
@@ -371,7 +372,7 @@ class OmpDriver(Driver):
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    if self._cancelled:
+                    if cancelled.is_set():
                         break
                     line = line.strip()
                     if not line:
@@ -450,10 +451,12 @@ class OmpDriver(Driver):
             watcher_thread.join(timeout=0.5)
             with self._lock:
                 self._active_proc = None
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
 
         proc.wait()
 
-        if self._cancelled or (
+        if cancelled.is_set() or (
             request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
         ):
             raise CancelledError("Chat send was cancelled")
@@ -480,8 +483,9 @@ class OmpDriver(Driver):
 
     def cancel(self) -> None:
         """Cancel the active process."""
-        self._cancelled = True
         with self._lock:
+            if self._active_cancel is not None:
+                self._active_cancel.set()
             if self._active_proc is not None:
                 terminate_process_tree(self._active_proc)
 

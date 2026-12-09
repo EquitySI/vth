@@ -87,7 +87,7 @@ class DevinDriver(Driver):
         self.binary_names = ["devin"]
         self.default_model = "claude-sonnet-4"
         self._active_proc: subprocess.Popen[Any] | None = None
-        self._cancelled = False
+        self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
 
     def _candidate_paths(self) -> list[Path]:
@@ -377,7 +377,7 @@ class DevinDriver(Driver):
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
         argv = self._build_argv(binary_path, request)
-        self._cancelled = False
+        cancelled = threading.Event()
         stop_watcher = threading.Event()
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
@@ -388,8 +388,8 @@ class DevinDriver(Driver):
                     request.cancel_token is not None
                     and getattr(request.cancel_token, "cancelled", False)
                 )
-                if self._cancelled or token_cancelled or file_cancelled:
-                    self._cancelled = True
+                if cancelled.is_set() or token_cancelled or file_cancelled:
+                    cancelled.set()
                     terminate_process_tree(proc)
                     return
 
@@ -413,6 +413,7 @@ class DevinDriver(Driver):
 
         with self._lock:
             self._active_proc = proc
+            self._active_cancel = cancelled
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="devin-cancel-watch", daemon=True
@@ -431,7 +432,7 @@ class DevinDriver(Driver):
         try:
             if proc.stdout is not None:
                 for raw_line in proc.stdout:
-                    if self._cancelled:
+                    if cancelled.is_set():
                         break
                     line = raw_line.strip()
                     if not line:
@@ -528,8 +529,10 @@ class DevinDriver(Driver):
             watcher_thread.join(timeout=1.0)
             with self._lock:
                 self._active_proc = None
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
 
-        if self._cancelled:
+        if cancelled.is_set():
             raise CancelledError("Devin execution was cancelled.")
 
         if is_error:
@@ -564,7 +567,8 @@ class DevinDriver(Driver):
 
     def cancel(self) -> None:
         """Cancel an in-flight send command."""
-        self._cancelled = True
         with self._lock:
+            if self._active_cancel is not None:
+                self._active_cancel.set()
             if self._active_proc is not None:
                 terminate_process_tree(self._active_proc)
