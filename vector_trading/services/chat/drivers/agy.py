@@ -90,7 +90,7 @@ class AntigravityDriver(Driver):
         self.binary_names = ["agy"]
         self.default_model = "gemini-3.8-flash-low"
         self._active_proc: subprocess.Popen[Any] | None = None
-        self._cancelled = False
+        self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
 
     def _candidate_paths(self) -> list[Path]:
@@ -300,16 +300,16 @@ class AntigravityDriver(Driver):
         if request.extra_args:
             argv.extend(request.extra_args)
 
-        self._cancelled = False
+        cancelled = threading.Event()
         stop_watcher = threading.Event()
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):
-                if self._cancelled or (
+                if cancelled.is_set() or (
                     request.cancel_token is not None
                     and getattr(request.cancel_token, "cancelled", False)
                 ):
-                    self._cancelled = True
+                    cancelled.set()
                     terminate_process_tree(proc)
                     return
 
@@ -329,6 +329,7 @@ class AntigravityDriver(Driver):
 
         with self._lock:
             self._active_proc = proc
+            self._active_cancel = cancelled
 
         watcher_thread = threading.Thread(
             target=watch_cancel, args=(proc,), name="agy-cancel-watch", daemon=True
@@ -344,7 +345,7 @@ class AntigravityDriver(Driver):
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    if self._cancelled:
+                    if cancelled.is_set():
                         break
                     line = line.strip()
                     if not line:
@@ -407,10 +408,12 @@ class AntigravityDriver(Driver):
             watcher_thread.join(timeout=0.5)
             with self._lock:
                 self._active_proc = None
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
 
         proc.wait()
 
-        if self._cancelled or (
+        if cancelled.is_set() or (
             request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
         ):
             raise CancelledError("Chat send was cancelled")
@@ -434,7 +437,8 @@ class AntigravityDriver(Driver):
 
     def cancel(self) -> None:
         """Cancel the active process."""
-        self._cancelled = True
         with self._lock:
+            if self._active_cancel is not None:
+                self._active_cancel.set()
             if self._active_proc is not None:
                 terminate_process_tree(self._active_proc)

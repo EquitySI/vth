@@ -143,7 +143,7 @@ class CodexDriver(Driver):
         self.default_model = configured_default or "gpt-6.1-sol"
         self.timeout = timeout
         self._active_proc: subprocess.Popen[Any] | None = None
-        self._cancelled = False
+        self._active_cancel: threading.Event | None = None
         self._timed_out = False
         self._lock = threading.Lock()
 
@@ -454,7 +454,7 @@ class CodexDriver(Driver):
                 argv.extend(request.extra_args)
             argv.append(prompt_word(request.prompt))
 
-        self._cancelled = False
+        cancelled = threading.Event()
         self._timed_out = False
         stop_watcher = threading.Event()
         start_time = time.time()
@@ -467,8 +467,8 @@ class CodexDriver(Driver):
                     request.cancel_token is not None
                     and getattr(request.cancel_token, "cancelled", False)
                 )
-                if self._cancelled or file_cancelled or token_cancelled:
-                    self._cancelled = True
+                if cancelled.is_set() or file_cancelled or token_cancelled:
+                    cancelled.set()
                     terminate_process_tree(proc)
                     return
                 if self.timeout is not None and (time.time() - start_time) > self.timeout:
@@ -492,6 +492,7 @@ class CodexDriver(Driver):
 
         with self._lock:
             self._active_proc = proc
+            self._active_cancel = cancelled
 
         watcher_thread = threading.Thread(
             target=watch_cancel,
@@ -512,7 +513,7 @@ class CodexDriver(Driver):
         try:
             if proc.stdout is not None:
                 for line in proc.stdout:
-                    if self._cancelled or self._timed_out:
+                    if cancelled.is_set() or self._timed_out:
                         break
                     line = line.strip()
                     if not line:
@@ -652,6 +653,8 @@ class CodexDriver(Driver):
             watcher_thread.join(timeout=0.5)
             with self._lock:
                 self._active_proc = None
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
 
         proc.wait()
 
@@ -663,7 +666,7 @@ class CodexDriver(Driver):
         token_cancelled = bool(
             request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
         )
-        if self._cancelled or token_cancelled or file_cancelled:
+        if cancelled.is_set() or token_cancelled or file_cancelled:
             raise CancelledError("Chat send was cancelled")
 
         if proc.returncode != 0:
@@ -692,7 +695,8 @@ class CodexDriver(Driver):
 
     def cancel(self) -> None:
         """Cancel the active process."""
-        self._cancelled = True
         with self._lock:
+            if self._active_cancel is not None:
+                self._active_cancel.set()
             if self._active_proc is not None:
                 terminate_process_tree(self._active_proc)
