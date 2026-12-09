@@ -544,6 +544,9 @@ FATHER_DENY: frozenset[str] = frozenset(
         "data cache status",
         "data cache set",
         "data cache clear",
+        # Spec 27 sections 11.7 and 13: no bot runs SQL over a dataset or takes one out.
+        "data sql",
+        "data export",
         "profiles init",
         "bots schedules daemon",
         "bots schedules run-due",

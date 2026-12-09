@@ -462,6 +462,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "data query": (("sample_panel", "--columns", "symbol,close", "--limit", "2"), None),
     "data bars": (("sample_panel", "--symbol", "BTCUSDT", "--max-points", "20"), None),
     "data stats": (("sample_panel",), None),
+    "data sql": (("sample_panel", "SELECT count(*) AS n FROM data"), None),
+    "data export": (("sample_panel", "--stdout", "--base64"), None),
     "data anomalies": (("sample_panel", "--a", "BTCUSDT", "--b", "ETHUSDT"), None),
     "data values": (("sample_panel", "symbol"), None),
     "data merge": (("sample_panel", "sample_panel", "--save-as", "both"), None),

@@ -428,6 +428,10 @@
     "stream": true
   },
   {
+    "name": "data export",
+    "stream": false
+  },
+  {
     "name": "data import",
     "stream": false
   },
@@ -465,6 +469,10 @@
   },
   {
     "name": "data show",
+    "stream": false
+  },
+  {
+    "name": "data sql",
     "stream": false
   },
   {

@@ -61,6 +61,7 @@ ERROR_CODES: dict[str, tuple[str, int]] = {
     "BotConfirmRequired": ("BOT_CONFIRM_REQUIRED", EXIT_USER),
     "BotConflict": ("BOT_CONFLICT", EXIT_USER),
     "BotBusy": ("BOT_BUSY", EXIT_USER),
+    "SqlError": ("SQL_ERROR", EXIT_USER),
     "DepartmentNotFound": ("DEPARTMENT_NOT_FOUND", EXIT_USER),
     "DepartmentExists": ("DEPARTMENT_EXISTS", EXIT_USER),
     "DepartmentNotEmpty": ("DEPARTMENT_NOT_EMPTY", EXIT_USER),
