@@ -41,11 +41,15 @@ afterEach(cleanup);
 describe("the catalogs", () => {
   it("hold the design's words and one file for each later area (empty until its package fills it), merged by vi/index.ts", () => {
     expect(Object.keys(pageAreas).sort()).toEqual([...PAGE_AREAS].sort());
-    // The workspace file holds the words of the shell and the palette that the design's catalog lacks (NEXT-31).
-    for (const name of PAGE_AREAS.filter((area) => area !== "workspace")) {
+    // The workspace file holds the words of the shell and the palette that the design's catalog lacks (NEXT-31), the devices
+    // and settings files those of their screens (NEXT-40).
+    const filled = ["workspace", "devices", "settings"];
+    for (const name of PAGE_AREAS.filter((area) => !filled.includes(area))) {
       expect(pageAreas[name as keyof typeof pageAreas], name).toEqual({});
     }
-    expect(Object.keys(pageAreas.workspace).length).toBeGreaterThan(0);
+    for (const name of filled) {
+      expect(Object.keys(pageAreas[name as keyof typeof pageAreas]).length, name).toBeGreaterThan(0);
+    }
     expect(Object.keys(designAreas).sort()).toEqual(["bots", "common", "data", "home", "research", "schedules", "shell", "strategies", "system", "trading"]);
     expect(Object.keys(areas).length).toBe(Object.keys(designAreas).length + PAGE_AREAS.length);
     expect(Object.keys(catalog).length).toBeGreaterThan(2000);

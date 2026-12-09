@@ -19,8 +19,10 @@ export interface VersionInfo {
   python: string;
 }
 
-/** How this vth was installed: only a wheel installation is changed by `update install` (Spec 28). */
-export type InstallMode = "pip_wheel" | "editable_git" | "frozen_sidecar";
+/** How this vth was installed: only a wheel installation is changed by `update install` (Spec 28). `desktop_app` is
+ * the web app's addition for the desktop app: its check and its install are the app's own updater (Spec 16 section
+ * 18.28, `appCheckUpdate` and `appInstallUpdate`), not the PC's commands. */
+export type InstallMode = "pip_wheel" | "editable_git" | "frozen_sidecar" | "desktop_app";
 
 /** `update check` (vt.update.check.v1). */
 export interface UpdateInfo {
@@ -102,6 +104,8 @@ export interface InstallEvent {
 /** The end of an install that worked. */
 export interface InstallResult {
   version: string;
+  /** The desktop app installed its own update: the app is restarted, not `vth` (web addition). */
+  restart_app?: boolean | undefined;
   // GAP: the specs do not say whether the running vth keeps the old version until it is restarted. The design
   // assumes it does and says "Restart vth to run it".
   message: string;
