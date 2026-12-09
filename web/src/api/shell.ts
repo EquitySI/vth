@@ -5,7 +5,7 @@ import type { Severity } from "../design/contract/alerts";
 import type { LiveAccount } from "../design/contract/overview";
 import type { ShellView, SidebarBot } from "../design/contract/workspace";
 import { ApiError, run } from "./cli";
-import { type AccountStatus, accountStatus, listAccounts } from "./connectors";
+import { type AccountStatus, type AccountView, accountStatus } from "./connectors";
 import type { PaperStatus } from "./paper-types";
 import { botsList } from "./bots";
 import { sessionsForBots } from "./dock";
@@ -57,9 +57,9 @@ export const readAlertCounts = (): Promise<AlertCounts> => run<AlertCounts>(["al
 
 export const readRemote = (): Promise<RemoteStatus> => run<RemoteStatus>(["remote", "status"]);
 
-/** The key, environment and status of each account: the top bar's accounts that trade. */
-export async function readAccounts(): Promise<{ accounts: LiveAccount[]; live: ShellView["live"] }> {
-  const all = await listAccounts();
+/** The key, environment and status of each account, and how many trade: the top bar's. It reads the list the Connectors
+ * page reads (`keys.accounts()`), so the two share one cache entry and this only selects from it. */
+export function liveAccounts(all: readonly AccountView[]): { accounts: LiveAccount[]; live: ShellView["live"] } {
   const accounts = all.map((account) => ({
     key: account.key,
     environment: account.environment,

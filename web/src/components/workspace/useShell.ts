@@ -2,8 +2,8 @@ import { useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tans
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { errorText } from "../../api/cli";
 import { useJobs } from "../../api/jobs";
-import { keys as connectorKeys } from "../../api/connectors";
-import { readAccounts, readAlertCounts, readPaper, readRemote, readSidebarBots, readVersion } from "../../api/shell";
+import { keys as connectorKeys, listAccounts } from "../../api/connectors";
+import { liveAccounts, readAlertCounts, readPaper, readRemote, readSidebarBots, readVersion } from "../../api/shell";
 import type { ErrorView, ScreenState } from "../../design/contract/common";
 import type { ShellFailures, ShellView, SidebarBot } from "../../design/contract/workspace";
 import { useThemePref } from "../../lib/theme";
@@ -57,7 +57,7 @@ export function useShell(): Shell {
     queries: [
       { queryKey: ["health"], queryFn: readVersion, refetchInterval: FAST, ...quiet },
       { queryKey: ["shell", "paper"], queryFn: readPaper, refetchInterval: FAST, ...quiet },
-      { queryKey: connectorKeys.accounts(), queryFn: readAccounts, refetchInterval: SLOW, ...quiet },
+      { queryKey: connectorKeys.accounts(), queryFn: listAccounts, select: liveAccounts, refetchInterval: SLOW, ...quiet },
       { queryKey: ["shell", "alerts"], queryFn: readAlertCounts, refetchInterval: FAST, ...quiet },
       { queryKey: ["shell", "remote"], queryFn: readRemote, refetchInterval: SLOW, ...quiet },
     ],

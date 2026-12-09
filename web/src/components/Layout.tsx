@@ -149,7 +149,10 @@ function Workspace() {
           onPalette={() => setPaletteOpen(true)}
           onRetry={retry}
         >
-          <Outlet />
+          {/* The page is the window's main landmark; the box itself adds nothing to the layout. */}
+          <main className="contents">
+            <Outlet />
+          </main>
         </WorkspaceView>
       </div>
       {location.pathname === "/setup" ? null : <BotDock state={dock} patch={patchDock} page={page} onBusyChange={setBusyBot} />}
