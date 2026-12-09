@@ -1,0 +1,49 @@
+/** The `vth` commands of the alphas area: one function per command the UI uses. */
+import type { Schemas } from "./client";
+import { opt, run } from "./cli";
+import type { EditorKind, PoolPortfolio, WeightMethod } from "./alphas-types";
+
+type Obj = Record<string, unknown>;
+const json = (v: unknown) => JSON.stringify(v);
+
+export * from "./alphas-types";
+
+// -- alphas, editor ---------------------------------------------------------------------------
+
+export const alphasList = async () => (await run<{ items: Schemas["AlphaModel"][] }>(["alphas", "list"])).items;
+
+export const alphaSource = (name: string) => run<Schemas["AlphaSource"]>(["alphas", "source", name]);
+
+export const saveAlpha = (name: string, source: string, etag?: string) =>
+  run<Schemas["SaveResult"]>(["alphas", "save", name, "-", ...opt("if-match", etag)], source);
+
+export const deleteAlpha = (name: string) => run(["alphas", "delete", name]);
+
+export const lintSource = (source: string) =>
+  run<{ ok: boolean; diagnostics: Schemas["ValidateResponse"]["diagnostics"] }>(["alphas", "lint", "-"], source);
+
+export const suggestName = () => run<{ name: string }>(["alphas", "suggest-name"]);
+
+export const libraryRows = async () => (await run<{ items: Schemas["LibraryRow"][] }>(["alphas", "library"])).items;
+
+export const poolOf = (alphas: string[]) => run<Schemas["PoolResult"]>(["alphas", "pool", ...alphas]);
+
+// -- the weighted pool (`vth alphas pool A B --weights ...`, PORT-00) ------------------------
+
+/** The argv of a weighted pool call; custom weights go as repeated `--weight alpha=value`. */
+export function weightedPoolArgv(alphas: string[], method: WeightMethod, custom?: Record<string, number>): string[] {
+  const extra = method === "custom" ? alphas.flatMap((a) => ["--weight", `${a}=${custom?.[a] ?? ""}`]) : ["--weights", method];
+  return ["alphas", "pool", ...alphas, "--no-suggest", ...extra];
+}
+
+export const weightedPool = (alphas: string[], method: WeightMethod, custom?: Record<string, number>) =>
+  run<Schemas["PoolResult"] & { portfolio: PoolPortfolio }>(weightedPoolArgv(alphas, method, custom));
+
+export const newAlphaPreview = (b: { name?: string | null; template: string; data?: Obj | null }) =>
+  run<Schemas["AlphaPreview"]>(["alphas", "new", ...(b.name ? [b.name] : []), "--template", b.template, "--show", ...opt("data", b.data ? json(b.data) : "")]);
+
+export const createAlpha = (b: { name?: string | null; template: string; data?: Obj | null }) =>
+  run<Schemas["AlphaSource"]>(["alphas", "new", ...(b.name ? [b.name] : []), "--template", b.template, ...opt("data", b.data ? json(b.data) : "")]);
+
+export const editorAsk = (kind: EditorKind, source: string, line: number, column: number, dataset?: string) =>
+  run<Obj>(["editor", kind, "-", "--line", line, "--column", column, ...opt("dataset", dataset)], source);
