@@ -1,6 +1,5 @@
-/** Types for `vth bots schedules` commands (Spec 32, sections 10.3 and 12.2). */
+/** Types for `vth bots schedules` commands (Spec 32, sections 7.3, 10.3, 10.15 and 12.2). */
 
-export type ScheduleSession = "new" | "reuse";
 export type ScheduleMisfire = "run-once" | "skip";
 export type ScheduleStatus = "active" | "paused" | "done" | "bot-disabled" | "scheduler-paused";
 export type RunStatus = "running" | "ok" | "failed" | "timeout" | "skipped";
@@ -17,6 +16,20 @@ export interface ScheduleIntervalTrigger {
   anchor: string;
 }
 
+export type ScheduleRepeat = "daily" | "weekdays" | "weekly" | "monthly";
+
+/** A time of day that comes back (Spec 32 section 7.3). `days` are 0 (Sunday) to 6, ascending, for `weekly` only;
+ * `month_day` is 1 to 31 for `monthly` and null for the others. */
+export interface ScheduleRepeatTrigger {
+  kind: "repeat";
+  repeat: ScheduleRepeat;
+  time: string;
+  days: number[];
+  month_day: number | null;
+  timezone: string;
+}
+
+/** Made at the terminal or by a bot; the screens show it and never edit its expression (D-133). */
 export interface ScheduleCronTrigger {
   kind: "cron";
   cron: string;
@@ -26,6 +39,7 @@ export interface ScheduleCronTrigger {
 export type ScheduleTrigger =
   | ScheduleOnceTrigger
   | ScheduleIntervalTrigger
+  | ScheduleRepeatTrigger
   | ScheduleCronTrigger;
 
 export interface ScheduleLastRun {
@@ -44,7 +58,6 @@ export interface ScheduleInfo {
   trigger_text: string;
   enabled: boolean;
   status: ScheduleStatus;
-  session: ScheduleSession;
   harness: string | null;
   model: string | null;
   reasoning: string | null;
@@ -54,7 +67,8 @@ export interface ScheduleInfo {
   fires_per_day: number;
   next_run_at: string | null;
   last_run: ScheduleLastRun | null;
-  session_id: string | null;
+  /** The newest 8 runs, skipped ones included, oldest first (D-129). */
+  recent_runs: ScheduleLastRun[];
   created_at: string;
   updated_at: string;
   created_by: string;
@@ -177,20 +191,26 @@ export interface SchedulerConfig {
   updated_at: string | null;
 }
 
+/** What the form says about when: one of `at`, `every`, `repeat` (with `time` and `days` or `monthDay`) or `cron`.
+ * `days` is the `--days` list: `mon,wed` (any case) or `0` to `6`. */
 export interface TriggerInput {
   at?: string;
   every?: string;
+  repeat?: ScheduleRepeat;
+  time?: string;
+  days?: string;
+  monthDay?: number;
   cron?: string;
   tz?: string;
 }
 
 export interface ScheduleAddInput {
   bot: string;
-  id: string;
+  /** Left out: the command makes the id from the name (D-130). */
+  id?: string;
   prompt: string;
   name?: string;
   trigger: TriggerInput;
-  session?: ScheduleSession;
   harness?: string;
   model?: string;
   reasoning?: string;
@@ -205,7 +225,6 @@ export interface ScheduleEditInput {
   prompt?: string;
   name?: string;
   trigger?: TriggerInput;
-  session?: ScheduleSession;
   harness?: string;
   model?: string;
   reasoning?: string;
@@ -216,4 +235,41 @@ export interface ScheduleEditInput {
   clearModel?: boolean;
   clearReasoning?: boolean;
   dryRun?: boolean;
+}
+
+/** A run with the names a list of many schedules needs (Spec 32 section 10.15). */
+export interface BoardRun extends RunInfo {
+  bot_name: string;
+  schedule_name: string;
+}
+
+export interface BoardSchedule {
+  bot_id: string;
+  bot_name: string;
+  id: string;
+  name: string;
+  status: ScheduleStatus;
+  trigger_text: string;
+  next_run_at: string | null;
+}
+
+export interface BoardUpcoming {
+  bot_id: string;
+  schedule_id: string;
+  due_at: string;
+}
+
+export type BoardRange = "24h" | "7d";
+
+/** `bots schedules board` (`vt.bots.schedules.board.v1`). */
+export interface SchedulesBoard {
+  range: BoardRange;
+  from: string;
+  to: string;
+  now: string;
+  schedules: BoardSchedule[];
+  /** Newest first, at most 1 000; `more` is true when more matched. */
+  runs: BoardRun[];
+  upcoming: BoardUpcoming[];
+  more: boolean;
 }
