@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.markets.find.v1.json",
+  "title": "vt.data.markets.find.v1",
+  "description": "Symbols the broker lists that hold a query, at most 50: `vth data markets find --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.data.markets.find.v1"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/SymbolEntry"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "SymbolEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "name",
+        "category",
+        "rank",
+        "value_per_day",
+        "source_market"
+      ],
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "value_per_day": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "source_market": {
+          "type": "string"
+        }
+      }
+    },
+    "MarketSymbols": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "broker",
+        "broker_name",
+        "type",
+        "currency",
+        "symbols",
+        "default_count",
+        "added",
+        "removed",
+        "changed",
+        "downloaded"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "broker": {
+          "type": "string"
+        },
+        "broker_name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "spot",
+            "perpetual",
+            "stock",
+            "futures"
+          ]
+        },
+        "currency": {
+          "type": "string"
+        },
+        "symbols": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/SymbolEntry"
+          }
+        },
+        "default_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "downloaded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "1m",
+            "1d"
+          ],
+          "properties": {
+            "1m": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "1d": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
