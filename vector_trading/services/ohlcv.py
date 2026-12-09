@@ -391,9 +391,12 @@ def preview(settings: Settings, selection: dict[str, Any], limit: int = 50) -> d
 def build_for_alpha(settings: Settings, alpha: str, recipe: dict[str, Any]) -> str:
     """Build the panel of an alpha's data recipe into the dataset ``data_{alpha}`` and return its
     id. It is rebuilt when the recipe or the store changed since, so a run always reads current
-    bars, and reused otherwise (an optimization runs the alpha many times)."""
-    from vector_trading.services import downloads
+    bars, and reused otherwise (an optimization runs the alpha many times). A recipe with a
+    ``universe`` builds it from the market datasets instead (Spec 27 section 15.7)."""
+    from vector_trading.services import downloads, universe
 
+    if "universe" in recipe:  # the market datasets of the universe, cut to its symbols
+        return universe.panel(settings, alpha, recipe["universe"])
     dataset_id = f"data_{alpha}"
     key = hashlib.sha256(
         json.dumps([recipe, store_stamp(settings)], sort_keys=True).encode()

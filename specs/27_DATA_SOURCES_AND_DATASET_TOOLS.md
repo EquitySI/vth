@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. Section 12: **built** (issue #610): a memory budget for loaded data. The rest of sections 11 and 13: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Sections 14 and 15: **built** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), issues #583, NEXT-20 and NEXT-23): one dataset per broker market and bar size, holding the symbols of the market's list, `data list --all`, and the commands that change a list (15.6); the screens are Spec 16's, and 15.7 (an alpha that picks its symbols by filtering over several markets, with 15.8's `test_alpha_universe.py`) stays **planned, not built** (NEXT-27). |
+| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. Section 12: **built** (issue #610): a memory budget for loaded data. The rest of sections 11 and 13: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Sections 14 and 15: **built** ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), issues #583, NEXT-20, NEXT-23 and NEXT-27): one dataset per broker market and bar size, holding the symbols of the market's list, `data list --all`, the commands that change a list (15.6), and an alpha that picks its symbols by filtering over several markets (15.7, `tests/python/test_alpha_universe.py`); the screens are Spec 16's. |
 | **Milestone** | M3 |
 | **Code** | `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`, `server/routes/sources.py`, `web/src/pages/` |
 | **Depends on** | [26 Python API server and UI](26_PYTHON_API_AND_VITE_UI.md), [14 Data loading](14_DATA_LOADING_AND_INGESTION.md), [07 Market profiles](07_MARKET_PROFILES.md) |
@@ -1399,8 +1399,8 @@ message. Section 15.8 adds the cases of the market datasets.
 
 ## 15. Datasets by broker market (issue #583)
 
-> Built, except 15.7 (an alpha's universe, planned: [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
-> [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The owner's changes of 2026-12-07 (issue #583): a dataset is general, one per broker, market
+> Built ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
+> [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md); 15.7, an alpha's universe, in NEXT-27). The owner's changes of 2026-12-07 (issue #583): a dataset is general, one per broker, market
 > type and bar size, never one per symbol; each broker market has one symbol list, by default its top
 > 100 by traded value, which the person changes; a download fetches only that list; an alpha picks its
 > symbols by filtering over several markets and asset types at one bar size. Sections 10 to 14 stay; the
@@ -1609,27 +1609,40 @@ An alpha's data recipe (the `data=` of `@register_alpha`, [D-65](24_DECISIONS_AN
   (`[]`: every one) and whose `value_per_day` is at least `min_value` (`null`: any), by `value_per_day`
   from high to low, the first `top` (`null`: all); then `include` is added and `exclude` removed. A
   `null` traded value never passes `min_value` and sorts after every value, then by `rank`, then by
-  symbol. Only a symbol of a market's list can be chosen: an `include` key that is not one is refused,
-  naming it. The result is by market, in the universe's order, then as sorted.
-- **The panel**: a run without a dataset builds `data_<alpha>` (`ohlcv.build_for_alpha`) from the market
-  datasets, cut to the chosen symbols, on one clock at `bar`, and builds it again when the universe, a
-  market's list or a dataset's fingerprint changed. A name that two markets of the universe give is
-  `<name>_<MARKET ID>` in this panel, in capitals (`BTCUSDT_BINANCE_SPOT`, `BTCUSDT_BYBIT_SPOT`), which
-  meets the rule of 6d; every instrument keeps its venue (10.5).
+  symbol. Only a symbol of a market's list can be chosen: an `include` key that is not one (or that names
+  a market the universe lacks) is refused, naming it. The result is by market, in the universe's order,
+  then as sorted; a symbol added by `include` that the filter did not find follows the ones it found,
+  sorted the same way. An `exclude` key that is not chosen changes nothing.
+- **The panel**: a run without a dataset builds `data_<alpha>` (`ohlcv.build_for_alpha`, which hands a
+  universe to `universe.panel`) from the market datasets `<market>_<bar>`, cut to the chosen symbols, at
+  `bar`: the rows of each symbol keep the bar ends of its dataset, and the panel is a dataset of kind
+  `panel` whose origin keeps the universe. It is built again when the universe, a market's list or a
+  dataset's fingerprint changed, and read as it is otherwise. A name that two markets of the universe give
+  (among the chosen symbols) is `<name>_<MARKET ID>` in this panel, in capitals (`BTCUSDT_BINANCE_SPOT`,
+  `BTCUSDT_BYBIT_SPOT`), which meets the rule of 6d; a name only one market gives keeps its name, and
+  every instrument keeps its venue (10.5), its vendor symbol and its unit.
 - **Not downloaded**: a chosen symbol that its market's dataset does not hold is refused before the run,
   with the command to run: `vth data download --id bybit_spot_1d` when the dataset does not exist,
   `vth data refresh binance_spot_1d` when it lacks the symbol.
 - **Profiles** ([D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a profile fits a universe when every market
   of it has the profile's currency and time zone. A run with a profile that does not fit is refused,
-  naming the markets that differ; a run with one that fits lists the venues the profile was not made for
-  among its assumptions. Markets of two currencies or time zones are traded together only in a book
+  naming the markets that differ, before the panel is built; a run with one that fits lists the venues of
+  the chosen symbols that the profile was not made for among its assumptions (one line, `Profile <id> was
+  not made for <venues>`). A venue is a broker market, and for `dnse_stock` one exchange of it
+  (`dnse_stock/hnx`); a built-in profile is made for its own market (`binance_spot`, `vn_stock_hose` for
+  `dnse_stock/hose`, and so on), and any other profile for the broker market of its own id, if it has
+  one. Markets of two currencies or time zones are traded together only in a book
   ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - **Commands**: `vth alphas new <name> --data '{"universe": {...}}'` writes the universe into a new alpha;
   `vth alphas save <name> --data '{"universe": {...}}'`, with no source file and with `--if-match` as
   today, rewrites only the decorator's `data=` (a file and `--data` together are a usage error). Both
-  answer with the alpha, `profiles` (the profiles that fit) and `currency` (the universe's, `null` while
-  its markets differ). `alphas show` and `alphas list` give `universe`, `null` for an alpha over
-  `instruments`. An alpha over `instruments` runs as today.
+  answer with the alpha, `profiles` (the profiles that fit, of kind `spot`, which a backtest takes,
+  sorted by id) and `currency` (the universe's, `null` while its markets differ). `save --data` takes a
+  universe only, and writes it where the alpha's `@register_alpha` has `data=` (it adds one when there is
+  none); the rest of the file is kept byte for byte. A universe alpha has no named instrument, so
+  `alphas new` takes `blank`, `trend`, `mean_reversion` or `cross_sectional` for it. `alphas show` and
+  `alphas list` give `universe`, `null` for an alpha over `instruments`. An alpha over `instruments`
+  runs as today.
 
 ### 15.8 Tests
 

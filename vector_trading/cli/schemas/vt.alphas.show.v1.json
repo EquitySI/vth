@@ -45,6 +45,7 @@
         },
         "data": {
           "type": [
+            "object",
             "string",
             "null"
           ]
@@ -72,6 +73,12 @@
         },
         "etag": {
           "type": "string"
+        },
+        "universe": {
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "additionalProperties": true

@@ -37,6 +37,18 @@ def _weights(items: list[str]) -> dict[str, float]:
     return out
 
 
+def _universe_text(answer: dict[str, Any]) -> str:
+    """What an alpha over a universe adds to a text answer: its currency and fitting profiles."""
+    if "universe" not in answer:
+        return ""
+    fits = ", ".join(answer["profiles"]) or "none"
+    return f"\ncurrency  {answer['currency'] or 'differs between the markets'}\nprofiles  {fits}"
+
+
+def _saved_text(name: str, saved: dict[str, Any]) -> str:
+    return f"Saved {name} ({saved.get('etag', '')})" + _universe_text(saved)
+
+
 def _stored_source(env: Env, name: str, source_hash: str) -> dict[str, Any]:
     """One source of the store as ``vt.alphas.source.v1``; it is no file, so ``path`` is
     null."""
@@ -156,10 +168,12 @@ def add(app: typer.Typer) -> None:
         """Show one alpha: its parameters and where its file is."""
         from vector_trading.host import get_alpha
         from vector_trading.services import alphas as alpha_service
+        from vector_trading.services import universe as universe_service
 
         src = alpha_service.read_source(env.settings, name)
         row = get_alpha(name).to_dict()
-        data = {**row, "path": src["path"], "etag": src["etag"]}
+        universe = universe_service.of_recipe(row.get("data"))
+        data = {**row, "path": src["path"], "etag": src["etag"], "universe": universe}
         text = render.join(
             render.record(
                 [
@@ -239,23 +253,35 @@ def add(app: typer.Typer) -> None:
             preview = alpha_service.preview(env.settings, name, template, recipe, description)
             return Result("vt.alphas.preview.v1", preview, preview["source"].rstrip("\n"))
         created = alpha_service.create(env.settings, name, template, recipe, description)
-        return Result(
-            "vt.alphas.new.v1", created, f"Created {created['name']} at {created['path']}"
-        )
+        text = f"Created {created['name']} at {created['path']}"
+        return Result("vt.alphas.new.v1", created, text + _universe_text(created))
 
     @cmd(alphas_app, "save", "vt.alphas.save.v1", group="alphas")
     def alphas_save(
         env: Env,
         name: str,
-        file: Annotated[str, typer.Argument(help="Source file, or - for stdin.")],
+        file: Annotated[
+            str | None, typer.Argument(help="Source file, or - for stdin; not with --data.")
+        ] = None,
         if_match: Annotated[
             str | None, typer.Option(help="Refuse if the file changed (etag).")
         ] = None,
+        data: Annotated[
+            str | None,
+            typer.Option(help="A universe as JSON or @file: rewrite only the data= of the alpha."),
+        ] = None,
     ) -> Result:
-        """Save the source of an alpha."""
+        """Save the source of an alpha, or only its data= (a universe)."""
         from vector_trading.services import alphas as alpha_service
 
-        source = c.local_file_text(env, file, "alphas save")
+        if (file is None) == (data is None):
+            raise typer.BadParameter("give a source file or --data, one of them.")
+        if data is not None:
+            saved = alpha_service.set_data(
+                env.settings, name, c.json_arg(env, data, "--data"), if_match
+            )
+            return Result("vt.alphas.save.v1", saved, _saved_text(name, saved))
+        source = c.local_file_text(env, file or "", "alphas save")
         saved = alpha_service.save_source(env.settings, name, source, if_match)
         return Result("vt.alphas.save.v1", saved, f"Saved {name} ({saved.get('etag', '')})")
 

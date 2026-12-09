@@ -12,15 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading import _core, ta
-from vector_trading.errors import (
-    AlphaNotFoundError,
-    ConfigError,
-)
+from vector_trading.errors import AlphaNotFoundError, ConfigError
 from vector_trading.host import combine, evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import check as check_service
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
-from vector_trading.services import parity
+from vector_trading.services import ohlcv, parity, universe
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.series import downsample
@@ -379,8 +376,7 @@ def dataset_for(settings: Settings, spec: Any, request: dict[str, Any]) -> str:
     if named:
         return str(named)
     if getattr(spec, "data", None):
-        from vector_trading.services import ohlcv
-
+        universe.check_fit(settings, spec.data, request.get("profile") or "binance_spot")
         return ohlcv.build_for_alpha(settings, spec.name, spec.data)
     require_data(spec, request)
     raise ConfigError("a run needs a 'dataset'.")  # unreachable: require_data raised
@@ -563,7 +559,11 @@ def run_backtest(
             "diagnostics": diagnostics,
             "events": result.events,
             "equity_curve": equity_curve(series["equity"] or {}),
-            "assumptions": [*result.assumptions(), *warnings],
+            "assumptions": [
+                *result.assumptions(),
+                *universe.assumptions(settings, spec, profile_id, request),
+                *warnings,
+            ],
             "duration_ms": duration,
             "saved": bool(save),
             "equity": series["equity"] if not save else None,

@@ -741,6 +741,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("backtest", "book_json"): "@FILE: common._option_file (NEXT-24; tests/python/test_book_cmd.py)",
     ("optimize", "experiment"): "stdin only",
     ("alphas new", "data"): "@FILE: common._option_file (issue 456)",
+    ("alphas save", "data"): "@FILE: common._option_file (NEXT-27; tests/python/test_alpha_universe.py)",
     ("data query", "filters"): "@FILE: common._option_file (issue 456)",
     ("data download", "legs"): "@FILE: common._option_file (issue 456)",
     ("data download", "source"): "a source id, not a file",
