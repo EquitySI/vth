@@ -158,6 +158,8 @@ class RejectCode(enum.StrEnum):
     BELOW_MIN_QTY = "BELOW_MIN_QTY"
     BELOW_MIN_NOTIONAL = "BELOW_MIN_NOTIONAL"
     NO_PRICE = "NO_PRICE"
+    UNSETTLED = "UNSETTLED"
+    NO_MARGIN = "NO_MARGIN"
 
 class RuleCode(enum.StrEnum):
     NONE = "NONE"
@@ -168,6 +170,7 @@ class RuleCode(enum.StrEnum):
     SECTOR_CAP = "SECTOR_CAP"
     BALANCE = "BALANCE"
     GROSS_SCALE = "GROSS_SCALE"
+    BOOK_SCALE = "BOOK_SCALE"
 
 # ---------------------------------------------------------------- records (read-only)
 

@@ -53,6 +53,8 @@ ENUMS = {
         "BELOW_MIN_QTY",
         "BELOW_MIN_NOTIONAL",
         "NO_PRICE",
+        "UNSETTLED",
+        "NO_MARGIN",
     ],
     "RuleCode": [
         "NONE",
@@ -63,6 +65,7 @@ ENUMS = {
         "SECTOR_CAP",
         "BALANCE",
         "GROSS_SCALE",
+        "BOOK_SCALE",
     ],
 }
 

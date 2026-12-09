@@ -147,6 +147,8 @@ string_enum! {
         BelowMinQty => "BELOW_MIN_QTY",
         BelowMinNotional => "BELOW_MIN_NOTIONAL",
         NoPrice => "NO_PRICE",
+        Unsettled => "UNSETTLED",
+        NoMargin => "NO_MARGIN",
     }
 }
 
@@ -161,6 +163,7 @@ string_enum! {
         SectorCap => "SECTOR_CAP",
         Balance => "BALANCE",
         GrossScale => "GROSS_SCALE",
+        BookScale => "BOOK_SCALE",
     }
 }
 
@@ -373,10 +376,12 @@ mod tests {
                 "BELOW_TOLERANCE",
                 "BELOW_MIN_QTY",
                 "BELOW_MIN_NOTIONAL",
-                "NO_PRICE"
+                "NO_PRICE",
+                "UNSETTLED",
+                "NO_MARGIN"
             ]
         );
-        assert_eq!(RuleCode::ALL.len(), 8);
+        assert_eq!(RuleCode::ALL.len(), 9);
         assert_eq!(ReasonCode::ALL.len(), 6);
         assert_eq!(OrderStatus::ALL.len(), 6);
         assert_eq!(StopExecution::ALL.len(), 2);
