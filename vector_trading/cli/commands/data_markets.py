@@ -7,7 +7,7 @@ source's public market data.
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -16,7 +16,9 @@ from vector_trading.cli.commands import common as c
 from vector_trading.cli.commands.data import data_app
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
-from vector_trading.services.sources import Http
+
+if TYPE_CHECKING:
+    from vector_trading.services.sources import Http
 
 __all__: list[str] = []
 
@@ -30,10 +32,12 @@ _MARKET = Annotated[str, typer.Argument(help="The broker market, such as binance
 
 
 @contextmanager
-def _http(env: Env) -> Iterator[Http]:
+def _http(env: Env) -> "Iterator[Http]":
     """The client of the source reads: a host's own when it injected one (the gateway's
     tests), else a real one, as ``data download`` builds it. ``symbol_lists`` reads ``None``
     as "no network", so a command that may reach a source never passes ``None``."""
+    from vector_trading.services.sources import Http  # httpx loads when a command runs
+
     injected = env.http()
     if injected is not None:
         yield injected
