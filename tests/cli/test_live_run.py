@@ -33,6 +33,9 @@ KEYS = {
     "orders",
     "errors",
     "at",
+    "strategy",
+    "members",
+    "switch_deferred",
 }
 
 Out = Any
