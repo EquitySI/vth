@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import math
 import random
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
@@ -18,6 +19,18 @@ from vector_trading.services.sources.base import (
 )
 
 _NAMES = ["ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT", "GOLF", "HOTEL"]
+#: The one symbol of ``futures-sim``: a front-month contract that rolls each month.
+FUTURES_SYMBOL = "SIMF1M"
+_FUTURES_POINTS = 1000.0  # where the simulated index starts, in points
+_FUTURES_BASIS = 0.004  # the largest gap between two contracts of one month, as a fraction
+
+
+@dataclass(frozen=True)
+class ContractBar(Bar):
+    """A bar of ``futures-sim``: the bar and the contract it belongs to (``SIMF2401``)."""
+
+    contract: str = ""
+
 
 # ``factor-sim`` (calibrated for daily bars; every number is per bar)
 _MARKET_CALM = (0.0005, 0.006)  # drift, volatility of the shared factor in the calm regime
@@ -61,9 +74,27 @@ class SyntheticSource(Source):
                 "Calibrated for daily bars (1d)."
             ),
         ),
+        Market(
+            "futures-sim",
+            "Simulated futures with a monthly roll",
+            "future",
+            "USD",
+            "UTC",
+            ("1d",),
+            description=(
+                "One index future (SIMF1M) that follows the market factor of factor-sim. Each "
+                "bar carries the contract it belongs to, SIMF followed by the month (SIMF2401); "
+                "the contract changes each month and its price jumps by a small basis. Daily "
+                "bars (1d). A download keeps no contract column yet: a book reads the dataset "
+                "that `vth examples generate` writes (example_fut)."
+            ),
+        ),
     )
 
     def symbols(self, market, group=None, query=None, limit=200):  # type: ignore[no-untyped-def]
+        if getattr(market, "id", market) == "futures-sim":
+            found = [SymbolInfo(FUTURES_SYMBOL, "Simulated front-month future", "SYN", "future")]
+            return [s for s in found if not query or query.upper() in s.symbol][:limit]
         return [
             SymbolInfo(n, f"Synthetic {n.title()}", "SYN", "stock")
             for n in _NAMES
@@ -77,6 +108,8 @@ class SyntheticSource(Source):
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         if request.market == "factor-sim":
             return self._fetch_factor_sim(chunk, request)
+        if request.market == "futures-sim":
+            return self._fetch_futures_sim(chunk, request)
         step = timedelta(seconds=INTERVAL_SECONDS[request.interval])
         seed = int(hashlib.sha256(chunk.symbol.encode()).hexdigest()[:8], 16)
         rng = random.Random(seed)  # noqa: S311 - synthetic data, not security
@@ -135,6 +168,57 @@ class SyntheticSource(Source):
             cursor += step
             bars.append(Bar(cursor, open_, high, low, price, volume))
         return bars
+
+    def _fetch_futures_sim(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
+        """Bars of ``futures-sim``: the same request always gives the same bars.
+
+        The index follows the shared market factor of ``factor-sim`` (the same request length
+        gives the same factor), so a short position in it hedges a long book of ``factor-sim``
+        stocks. Each bar is quoted on its month's contract, which sits ``_basis`` away from the
+        index, so the quoted price jumps on the first bar of a month and the jump is no gain.
+        """
+        step = timedelta(seconds=INTERVAL_SECONDS[request.interval])
+        count = 0
+        cursor = chunk.start
+        while cursor + step <= chunk.end and count < _MAX_BARS:
+            count += 1
+            cursor += step
+        rng = random.Random(_seed("futures-sim:" + chunk.symbol))  # noqa: S311 - synthetic data
+        noise = rng.uniform(0.001, 0.003)
+        index = _FUTURES_POINTS
+        bars: list[Bar] = []
+        cursor = chunk.start
+        for factor in _market_factor(count):
+            open_ = index
+            index = open_ * math.exp(factor + noise * rng.gauss(0, 1))
+            high = max(open_, index) * (1 + abs(rng.gauss(0, noise / 2)))
+            low = min(open_, index) * (1 - abs(rng.gauss(0, noise / 2)))
+            cursor += step
+            contract = _contract_name(chunk.symbol, cursor - step)
+            quote = 1 + _basis(contract)
+            bars.append(
+                ContractBar(
+                    cursor,
+                    open_ * quote,
+                    high * quote,
+                    low * quote,
+                    index * quote,
+                    rng.uniform(5000, 50000),
+                    contract,
+                )
+            )
+        return bars
+
+
+def _contract_name(symbol: str, when: datetime) -> str:
+    """The contract a bar ending at ``when`` belongs to: the symbol and the month, ``SIMF2401``."""
+    return f"{symbol.removesuffix('1M')}{when:%y%m}"
+
+
+def _basis(contract: str) -> float:
+    """How far a contract's price sits from the index: the same for every bar of the contract,
+    different between contracts, so a roll moves the quoted price without any gain."""
+    return _FUTURES_BASIS * (2.0 * (_seed("basis:" + contract) % 10_001) / 10_000 - 1.0)
 
 
 def _seed(text: str) -> int:

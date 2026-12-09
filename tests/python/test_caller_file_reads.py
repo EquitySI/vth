@@ -737,6 +737,8 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     **{(c, "profile"): "a profile path: services.profiles.profile_path (issue 433)"
        for c in ("backtest", "compare", "optimize", "paper start", "live run", "signal",
                  "data validate")},
+    ("backtest", "book"): "--book FILE: common.local_file_text (NEXT-24; tests/python/test_book_cmd.py)",
+    ("backtest", "book_json"): "@FILE: common._option_file (NEXT-24; tests/python/test_book_cmd.py)",
     ("optimize", "experiment"): "stdin only",
     ("alphas new", "data"): "@FILE: common._option_file (issue 456)",
     ("data query", "filters"): "@FILE: common._option_file (issue 456)",

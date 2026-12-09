@@ -1,7 +1,8 @@
-"""Generate examples (Spec 18 section 8): fourteen steps, one ``vth`` command at a time.
+"""Generate examples (Spec 18 section 8): fifteen steps, one ``vth`` command at a time.
 
 The steps copy the demo alphas the wheel ships, make a simulated dataset, backtest, compare and
-optimize the demos, create a department with three bots and write ``EXAMPLES.md``. Each command
+optimize the demos, create a department with three bots, backtest a two-leg book and write
+``EXAMPLES.md``. Each command
 runs as a child process with ``VT_EXAMPLES_RUN=1``, so its run raises no alert; the job records one
 ``examples_done`` alert at its end. Everything is generated on the PC: no step uses the network, a
 harness or an API key, and no bot is started.
@@ -26,8 +27,11 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import CancelledError, ConfigError, VectorTradingError
+from vector_trading.examples import book as example_book
 from vector_trading.services import alerts as alerts_service
+from vector_trading.services import examples_guide
 from vector_trading.services.bots._lock import _try_lock, _unlock
+from vector_trading.services.examples_book import prepare_book
 from vector_trading.services.settings import Settings
 
 DATASET = "example_sim"
@@ -41,6 +45,10 @@ BOTS = (
     ("demo-backtester", "Demo backtester", "backtester"),
     ("demo-risk", "Demo risk officer", "risk-officer"),
 )
+
+#: The step that backtests the example book (Spec 18 section 8.2): it first copies the example
+#: profiles and makes the futures dataset the book reads.
+BOOK_STEP = 14
 
 LOCK = ".examples.lock"
 MARKER = ".examples-seeded"
@@ -93,7 +101,7 @@ Spawn = Callable[[Sequence[str]], Outcome]
 
 
 def steps() -> tuple[Step, ...]:
-    """The fourteen steps, in order."""
+    """The fifteen steps, in order."""
     run = ("-d", DATASET, "-p", PROFILE)
     data = (1, 2)  # the demo alphas and the dataset
     out = [
@@ -148,6 +156,16 @@ def steps() -> tuple[Step, ...]:
                 "--template", template)  # fmt: skip
         label = f"create the bot {bot_id}"
         out.append(Step(len(out) + 1, label, args, "bots", bot_id, needs=(10,)))
+    book = json.dumps(example_book.book_mapping(), separators=(",", ":"))
+    out.append(
+        Step(
+            BOOK_STEP,
+            f"backtest the example book {example_book.BOOK_NAME}",
+            ("backtest", "--book-json", book),
+            "runs",
+            needs=data,
+        )
+    )
     out.append(Step(len(out) + 1, f"write the guide {GUIDE}", None))
     return tuple(out)
 
@@ -390,53 +408,6 @@ def _stored(store: Any, run_id: str | None) -> bool:
     return bool(run_id) and store.find_run(run_id) is not None
 
 
-def _guide(built: datetime, states: Mapping[int, str]) -> str:
-    def mark(*indexes: int) -> str:
-        bad = any(states.get(index) != "ok" for index in indexes)
-        return " (not all made: see examples.log)" if bad else ""
-
-    bots = ", ".join(f"`{bot_id}`" for bot_id, _name, _template in BOTS)
-    alphas = ", ".join(f"`{name}`" for name in DEMOS)
-    return f"""# The examples
-
-Built on {built:%Y-%m-%d %H:%M} UTC by `vth examples generate`. Everything here is simulated and
-generated on this PC: it is **not market data**. Delete it any time.
-
-## What was created
-
-- **Dataset `{DATASET}`**{mark(2)}: 8 symbols, daily bars 2021-01-01 to 2024-12-31, from the
-  `factor-sim` market of the `synthetic` source. One shared market factor; every symbol has a slow
-  trend and a fast gap that reverts (Spec 27).
-- **Alphas** in `alphas/`{mark(1)}: {alphas}. Open them in Alphas to read the code and the
-  parameters.
-- **Runs**{mark(3, 4, 5, 6)}: one backtest per demo alpha on profile `{PROFILE}`. A comparison of
-  `demo_trend` with its risk controls{mark(7)}. An optimization of `demo_momentum` over
-  `lookback` with a train and test split{mark(8)}: a short lookback fails and a long one earns. A
-  walk-forward optimization of `demo_reversion` over `window`{mark(9)}. They are on the Runs page.
-- **Bots** in the `{DEPARTMENT}` department{mark(10, 11, 12, 13)}: {bots}, made from the shipped
-  templates. None was started. They have no harness: choose one in a bot's settings to chat with
-  it.
-
-## Read it
-
-Open Alphas, Runs, Bots and Data. Or on the command line:
-
-```bash
-vth runs list
-vth alphas show demo_momentum
-vth bots list
-```
-
-## Run it again
-
-```bash
-vth examples generate --force     # the same inputs reuse the stored runs
-```
-
-A failed step is written to `examples.log` in this folder.
-"""
-
-
 def _log_line(step: Step, done: _Done, seconds: float) -> str:
     if done.state == "ok":
         return f"ok       {step.label} ({seconds:.1f}s)"
@@ -534,8 +505,16 @@ def generate(
                     if step.index == 1:
                         done = _Done("ok", None, copy_demo_alphas(settings.alphas_dir))
                     elif step.args is None:
-                        _write(home / GUIDE, _guide(started, states))
+                        _write(
+                            home / GUIDE,
+                            examples_guide.guide(
+                                started, states, DATASET, PROFILE, DEMOS, DEPARTMENT, BOTS
+                            ),
+                        )
                         done = _Done("ok", None, [])
+                    elif step.index == BOOK_STEP:
+                        prepare_book(settings)
+                        done = _run_command(step, step.args, run_step)
                     elif (
                         step.args[0] == "compare"
                         and trend_reused
@@ -545,8 +524,9 @@ def generate(
                         done = _Done("ok", None, [str(previous_compare)])
                     else:
                         done = _run_command(step, step.args, run_step)
-                except OSError as exc:
-                    error = {"code": "CONFIG_ERROR", "message": str(exc)[:_ERROR_LIMIT]}
+                except (OSError, VectorTradingError) as exc:
+                    code = "CONFIG_ERROR" if isinstance(exc, OSError) else exc.code
+                    error = {"code": code, "message": str(exc)[:_ERROR_LIMIT]}
                     done = _Done("failed", error, [])
             _stop_if_cancelled(cancel)  # a cancelled child is not a failed step
             states[step.index] = done.state
