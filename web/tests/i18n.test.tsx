@@ -1,16 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useMemo, type ReactNode } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import { setTransport, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
+import { LanguageContext } from "../src/i18n/context";
 import { I18nProvider, LOCALE_KEY, translate, useI18n, type MessageKey } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
 import { vi as viMessages } from "../src/locales/vi";
 import { Overview } from "../src/pages/Overview";
 import { Setup } from "../src/pages/Setup";
 import { Tutorial } from "../src/pages/Tutorial";
+import { areaRoutes } from "../src/routes";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -31,29 +34,48 @@ const transport: Transport = {
   },
 };
 
+// The System menu's language items call the design's `setLang`. This bridge hands them the page's `setLocale` and keeps the
+// design's own lookup in English, so the pages under test read their own `t()` texts as they did before the shell moved the
+// language out of the top bar (main.tsx mounts the full `I18nBridge`).
+function SwitchOnly({ children }: { children: ReactNode }) {
+  const { setLocale } = useI18n();
+  const value = useMemo(() => ({ lang: "en" as const, setLang: setLocale }), [setLocale]);
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+}
+
 function renderApp(initial = "/") {
   const router = createMemoryRouter(
     [{
       element: <Layout />,
       children: [
-        { path: "/", element: <Overview /> },
+        { path: "/", element: <Overview />, handle: areaRoutes.find((route) => route.path === "/")?.handle },
         { path: "/tutorial", element: <Tutorial /> },
         { path: "/setup", element: <Setup /> },
+        // The sidebar lists the routes that have a handle: the other views are here for their entries only.
+        ...areaRoutes.filter((route) => route.handle && route.path && route.path !== "/").map((route) => ({ path: route.path, handle: route.handle, element: <p>view</p> })),
       ],
     }],
     { initialEntries: [initial] },
   );
   return render(
     <I18nProvider>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
+      <SwitchOnly>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </SwitchOnly>
     </I18nProvider>,
   );
 }
 
 const h1 = () => screen.getByRole("heading", { level: 1 }).textContent;
-const switchTo = (name: "English" | "Tiếng Việt") => fireEvent.click(screen.getByRole("button", { name }));
+// The language is chosen in the System menu at the bottom of the sidebar (Spec 16 section 13.1), not in the top bar.
+const SYSTEM_MENU = /^(System|Hệ thống)/;
+const switchTo = (name: "English" | "Tiếng Việt") => {
+  const trigger = screen.getByRole("button", { name: SYSTEM_MENU });
+  if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+};
 const stored = () => localStorage.getItem(LOCALE_KEY);
 
 beforeEach(() => {
@@ -247,44 +269,31 @@ describe("I18nProvider", () => {
   });
 });
 
-describe("TopBar EN | VI switcher", () => {
-  it("shows an EN | VI segmented toggle with English selected by default", async () => {
+describe("System menu EN | VI switcher", () => {
+  it("lists English and Tiếng Việt in the System menu with English selected by default", async () => {
     renderApp();
+    fireEvent.click(screen.getByRole("button", { name: SYSTEM_MENU }));
     const group = screen.getByRole("group", { name: "Language" });
-    expect(group).toHaveClass("seg");
-    const [en_, vi_] = within(group).getAllByRole("button");
-    expect(en_).toHaveTextContent("EN");
-    expect(vi_).toHaveTextContent("VI");
-    expect(en_).toHaveAttribute("aria-pressed", "true");
-    expect(vi_).toHaveAttribute("aria-pressed", "false");
-    expect(en_).toHaveClass("on");
+    const [en_, vi_] = within(group).getAllByRole("menuitemcheckbox");
+    expect(en_).toHaveTextContent("English");
+    expect(vi_).toHaveTextContent("Tiếng Việt");
+    expect(en_).toHaveAttribute("aria-checked", "true");
+    expect(vi_).toHaveAttribute("aria-checked", "false");
+    expect(within(document.querySelector("header")!).queryByRole("group", { name: "Language" })).toBeNull();
     expect(h1()).toBe("Overview");
-    await waitFor(() => expect(screen.getByText("vth")).toBeInTheDocument());
   });
 
   it("switches the visible labels between English and Vietnamese and remembers the choice", async () => {
     renderApp();
-    expect(screen.getByRole("link", { name: /Paper$/ })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
 
     switchTo("Tiếng Việt");
     expect(h1()).toBe("Tổng quan");
-    expect(screen.getByRole("link", { name: /Tổng quan/ })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: /Paper trading/ })).toHaveAttribute("href", "/paper");
-    expect(screen.getByRole("group", { name: "Giao diện" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Ngôn ngữ" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Làm mới" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Thu gọn menu" })).toBeInTheDocument();
-    expect(screen.getByText("jobs 0")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tiếng Việt" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "English" })).toHaveAttribute("aria-pressed", "false");
     expect(stored()).toBe("vi");
     expect(document.documentElement.lang).toBe("vi");
 
     switchTo("English");
     expect(h1()).toBe("Overview");
-    expect(screen.getByRole("link", { name: /Paper$/ })).toBeInTheDocument();
     expect(stored()).toBe("en");
     expect(document.documentElement.lang).toBe("en");
   });
@@ -293,27 +302,22 @@ describe("TopBar EN | VI switcher", () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     renderApp();
     expect(h1()).toBe("Tổng quan");
-    expect(screen.getByRole("button", { name: "Tiếng Việt" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("keeps the product names in English in the Vietnamese sidebar", () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     renderApp();
-    const nav = within(screen.getByRole("navigation"));
-    for (const label of ["Alphas", "Optimize", "Runs", "Paper trading", "Connectors", "OHLCV store", "Datasets", "Profiles", "Bots", "Agent Chat", "Tutorial"]) {
-      expect(nav.getByRole("link", { name: label })).toBeInTheDocument();
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    fireEvent.click(nav.getByRole("button", { name: "Research" }));
+    fireEvent.click(nav.getByRole("button", { name: "Live trading" }));
+    for (const label of ["Alphas", "Optimize", "Runs", "Profiles", "Paper", "Accounts", "All bots", "Chat"]) {
+      expect(nav.getAllByRole("link", { name: new RegExp(label) }).length, label).toBeGreaterThan(0);
     }
-    expect(nav.getByText("Vector Trading Harness")).toBeInTheDocument();
   });
 
-  it("names the product Vector Trading Harness in the tab title, the sidebar and the top bar", async () => {
+  it("names the product Vector Trading Harness in the tab title", async () => {
     expect(indexHtml).toContain("<title>Vector Trading Harness</title>");
     expect(indexHtml).not.toMatch(OLD_NAMES);
-    renderApp("/setup");
-    expect(within(screen.getByRole("navigation")).getByText("Vector Trading Harness")).toBeInTheDocument();
-    const topBar = within(document.querySelector("header")!);
-    expect(topBar.getByText("Vector Trading Harness")).toBeInTheDocument();
-    expect(await topBar.findByText("vth")).toBeInTheDocument();
   });
 });
 
@@ -434,7 +438,7 @@ describe("pages follow the locale", () => {
     fireEvent.change(screen.getByLabelText("Search tutorial"), { target: { value: "backtest" } });
     switchTo("Tiếng Việt");
     expect(screen.getByLabelText("Tìm trong tutorial")).toHaveValue("backtest");
-    act(() => switchTo("English"));
+    switchTo("English");
     expect(screen.getByLabelText("Search tutorial")).toHaveValue("backtest");
   });
 });

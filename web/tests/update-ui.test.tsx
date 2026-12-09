@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,18 @@ function renderLayout() {
 
 const dialog = () => screen.getByRole("dialog");
 
+// The update is an entry of the System menu at the bottom of the sidebar (Spec 16 section 13.1), not a pill in the top bar.
+const openMenu = () => {
+  const trigger = screen.getByRole("button", { name: /^System/ });
+  if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+};
+const updateItem = () => screen.findByRole("menuitem", { name: "Update to 0.3.0" });
+const openUpdate = async () => {
+  await screen.findByRole("button", { name: /^System,? Update$/ });
+  openMenu();
+  fireEvent.click(await updateItem());
+};
+
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem(LOCALE_KEY, "en");
@@ -113,10 +125,11 @@ describe("the browser flow (vth update on the server)", () => {
     await act(async () => fake.finish({ ok: true, schema: "vt.update.install.v1", data: { updated: false, version: "0.2.0", restart_required: false, install_mode: "pip_wheel", message: "x" } }));
   });
 
-  it("checks once, turns the top-bar pill to the newer version and installs nothing", async () => {
+  it("checks once, marks the System menu with the newer version and installs nothing", async () => {
     renderLayout();
-    const pill = await screen.findByRole("button", { name: "Update 0.3.0" });
-    expect(pill).toHaveClass("on");
+    const trigger = await screen.findByRole("button", { name: /^System,? Update$/ });
+    fireEvent.click(trigger);
+    expect(await updateItem()).toBeInTheDocument();
     expect(fake.runs).toContainEqual(["update", "check"]);
     expect(fake.streams).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
@@ -127,17 +140,19 @@ describe("the browser flow (vth update on the server)", () => {
     fake = fakeBackend(() => ok({ ...release, latest_version: "0.2.0", update_available: false }));
     setTransport(fake.transport);
     renderLayout();
-    const pill = await screen.findByRole("button", { name: "Check for updates" });
-    await waitFor(() => expect(pill).toHaveTextContent("v0.2.0"));
-    expect(pill).not.toHaveClass("on");
-    fireEvent.click(pill);
+    await waitFor(() => expect(fake.runs).toContainEqual(["update", "check"]));
+    openMenu();
+    expect(screen.queryByRole("menuitem", { name: /^Update to/ })).toBeNull();
+    cleanup();
+    // With nothing newer there is no menu item: the dialog, opened from Settings, says so.
+    wrap(<UpdateDialog onClose={() => {}} />);
     expect(await within(dialog()).findByText("You have the latest version.")).toBeInTheDocument();
     expect(within(dialog()).queryByRole("button", { name: /Download & Install/ })).toBeNull();
   });
 
   it("shows current and latest versions and the notes as plain text with a safe link", async () => {
     renderLayout();
-    fireEvent.click(await screen.findByRole("button", { name: "Update 0.3.0" }));
+    await openUpdate();
     // The header's backdrop blur would clip a fixed overlay rendered inside it.
     expect(document.querySelector("header")?.contains(dialog())).toBe(false);
     expect(within(dialog()).getByTestId("update-current")).toHaveTextContent("0.2.0");
@@ -153,7 +168,7 @@ describe("the browser flow (vth update on the server)", () => {
 
   it("installs only on a click, once for a double click, shows progress and the server restart guidance", async () => {
     renderLayout();
-    fireEvent.click(await screen.findByRole("button", { name: "Update 0.3.0" }));
+    await openUpdate();
     expect(fake.streams).toEqual([]);
     const install = within(dialog()).getByRole("button", { name: /Download & Install/ });
     fireEvent.click(install);
@@ -179,14 +194,15 @@ describe("the browser flow (vth update on the server)", () => {
 
   it("keeps the install running when the dialog closes and shows it again on reopen", async () => {
     renderLayout();
-    fireEvent.click(await screen.findByRole("button", { name: "Update 0.3.0" }));
+    await openUpdate();
     fireEvent.click(within(dialog()).getByRole("button", { name: /Download & Install/ }));
     await waitFor(() => expect(fake.streams).toHaveLength(1));
     await act(async () => fake.emit({ event: "progress", stage: "verifying", percent: 70, label: "checking the download" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Update 0.3.0" }));
+    openMenu();
+    fireEvent.click(await updateItem());
     expect(within(dialog()).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "70");
     expect(within(dialog()).getByRole("button", { name: /Download & Install/ })).toBeDisabled();
     expect(fake.streams).toHaveLength(1);
