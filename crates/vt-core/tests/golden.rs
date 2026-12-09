@@ -18,7 +18,9 @@ use std::path::PathBuf;
 
 use polars::prelude::{DataFrame, NamedFrom, Series};
 use serde_json::{Map, Value};
-use vt_core::panel::{datetime_series, f64_values, parse_iso_utc};
+use vt_core::book::{run_book, BookConfig, LegInput};
+use vt_core::calendar::TradingCalendar;
+use vt_core::panel::{datetime_series, datetime_values, f64_values, parse_iso_utc};
 use vt_core::profile::MarketProfile;
 use vt_core::risk::config::RiskConfig;
 use vt_core::rules::Instruments;
@@ -282,5 +284,66 @@ fn the_output_is_the_same_from_one_and_four_caller_threads() {
                 "{name}: thread {i} differs from the single run"
             );
         }
+    }
+}
+
+/// A book of one `spot` leg over the whole panel of a scenario (Spec 10, section 13.1).
+fn one_leg_book(name: &str) -> (BacktestResult, BacktestResult) {
+    let frame = panel(name);
+    let weights = weight_alpha(&frame);
+    let profile = MarketProfile::from_dict(&setup_section(name, "profile")).unwrap();
+    let config_section = setup_section(name, "config");
+    let risk = RiskConfig::from_dict(&setup_section(name, "risk")).unwrap();
+    let calendar = TradingCalendar::new(&profile).unwrap();
+    let times = datetime_values(&frame).unwrap();
+    let date = |ns: i64| {
+        let before = chrono::DateTime::from_timestamp_nanos(ns - 1);
+        calendar.trading_date(before).to_string()
+    };
+    let (first, last) = (
+        times.iter().flatten().min().unwrap(),
+        times.iter().flatten().max().unwrap(),
+    );
+    let mut book = config_section.clone();
+    let map = book.as_object_mut().unwrap();
+    map.insert("currency".into(), Value::from(profile.currency.clone()));
+    map.insert("interval".into(), Value::from("1d"));
+    map.insert("start".into(), Value::from(date(*first)));
+    map.insert("end".into(), Value::from(date(*last)));
+    let book = BookConfig::from_dict(&book).unwrap();
+    let instruments = Instruments::new();
+    let sectors = BTreeMap::new();
+    let leg = LegInput {
+        id: "only".into(),
+        profile: &profile,
+        panel: &frame,
+        weights: Some(&weights),
+        hedge: None,
+        weight: 1.0,
+        risk: &risk,
+        instruments: &instruments,
+        sectors: &sectors,
+        dataset: None,
+        alpha_name: None,
+        params: None,
+        data_fingerprint: None,
+    };
+    let booked = run_book(&book, &[leg], None).unwrap();
+    let alone = run(name);
+    (booked.leg("only").unwrap().result.clone(), alone)
+}
+
+/// Spec 10, section 13.1: a run with one profile is a book with one `spot` leg, file for file.
+#[test]
+fn a_book_of_one_spot_leg_equals_the_backtest_of_every_scenario() {
+    for name in SCENARIOS {
+        let (booked, alone) = one_leg_book(name);
+        assert_eq!(
+            serde_json::to_string(&booked.to_dict()).unwrap(),
+            serde_json::to_string(&alone.to_dict()).unwrap(),
+            "{name}"
+        );
+        let diffs = scenario_diff(name, &booked);
+        assert!(diffs.is_empty(), "{name}:\n{}", diffs.join("\n"));
     }
 }

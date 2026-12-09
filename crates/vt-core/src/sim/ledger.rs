@@ -49,18 +49,20 @@ pub struct BacktestInput<'a> {
 }
 
 /// One panel row. `symbol` indexes the symbol list that [`read_rows`] returns beside the rows.
-struct Row {
-    time: DateTimeNs,
-    symbol: usize,
-    bar: Bar,
-    weight: f64,
+pub(crate) struct Row {
+    pub(crate) time: DateTimeNs,
+    pub(crate) symbol: usize,
+    pub(crate) bar: Bar,
+    pub(crate) weight: f64,
 }
 
 /// The distinct symbols, borrowed from the panel's symbol column, and the rows in panel order.
 /// The panel is validated, so it is sorted by `(symbol, datetime)`: each symbol is one run of
 /// rows, and the symbol list is sorted and without repeats.
-fn read_rows<'p>(input: &BacktestInput<'p>) -> VtResult<(Vec<&'p str>, Vec<Row>)> {
-    let frame = input.panel;
+pub(crate) fn read_rows<'p>(
+    frame: &'p DataFrame,
+    weights: &[Option<f64>],
+) -> VtResult<(Vec<&'p str>, Vec<Row>)> {
     let times = datetime_values(frame)?;
     let symbols = frame
         .column(COL_SYMBOL)
@@ -80,10 +82,10 @@ fn read_rows<'p>(input: &BacktestInput<'p>) -> VtResult<(Vec<&'p str>, Vec<Row>)
         close.map_err(read_error)?,
         volume.map_err(read_error)?,
     );
-    if input.weights.len() != times.len() {
+    if weights.len() != times.len() {
         return Err(VtError::data(format!(
             "got {} weights for a panel of {} rows. Pass one weight per row, in panel order.",
-            input.weights.len(),
+            weights.len(),
             times.len()
         )));
     }
@@ -104,7 +106,7 @@ fn read_rows<'p>(input: &BacktestInput<'p>) -> VtResult<(Vec<&'p str>, Vec<Row>)
                 "null in a required column at row {i}. Run validate_panel first."
             )));
         };
-        let weight = match input.weights.get(i).copied().flatten() {
+        let weight = match weights.get(i).copied().flatten() {
             Some(w) if w.is_infinite() => {
                 return Err(VtError::alpha_output(format!(
                     "the alpha returned an infinite weight at row {i} (symbol {symbol}). \
@@ -153,7 +155,7 @@ fn read_error(e: polars::error::PolarsError) -> VtError {
 /// `infer_interval` counts the positive gaps between neighbouring rows of one symbol. The
 /// sequence `0, g1, 0, g2, ...` of one symbol has exactly the gaps `g1, g2, ...` (each step back
 /// to 0 is negative), so it is passed in place of the panel and its symbol strings.
-fn interval(rows: &[Row]) -> String {
+pub(crate) fn interval(rows: &[Row]) -> String {
     let mut times = Vec::new();
     for pair in rows.windows(2) {
         if let [a, b] = pair {
@@ -170,7 +172,7 @@ fn interval(rows: &[Row]) -> String {
 /// Sets `map` to the `(symbol, value)` items of one bar time. `ids` holds the symbols of the
 /// previous call: when they are the same, only the values are overwritten. Either way the map
 /// equals what collecting the items gives.
-fn refill_group<V>(
+pub(crate) fn refill_group<V>(
     map: &mut BTreeMap<String, V>,
     ids: &[usize],
     names: &[&str],
@@ -192,7 +194,7 @@ fn refill_group<V>(
     }
 }
 
-fn count_by<'a>(codes: impl Iterator<Item = &'a str>) -> BTreeMap<String, u64> {
+pub(crate) fn count_by<'a>(codes: impl Iterator<Item = &'a str>) -> BTreeMap<String, u64> {
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
     for code in codes {
         *counts.entry(code).or_insert(0) += 1;
@@ -218,7 +220,7 @@ pub fn run_backtest(
         .risk
         .validate(input.profile, !input.sectors.is_empty())?;
     validate_panel(input.panel)?;
-    let (names, rows) = read_rows(input)?;
+    let (names, rows) = read_rows(input.panel, input.weights)?;
     let interval = interval(&rows);
     let symbol_count = names.len();
 

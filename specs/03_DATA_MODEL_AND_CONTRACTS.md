@@ -30,6 +30,7 @@ All market data, in research and paper trading, has this shape. It is a long tab
 | `close` | `Float64` | yes | `> 0` |
 | `volume` | `Float64` | yes | `>= 0` |
 | `adj_factor` | `Float64` | no | Reserved. If present it must be `1.0` on every row (see 1.4). |
+| `contract` | `String` | no | The contract each bar of a futures dataset belongs to, such as `VN30F2401`. Required, and non-empty on every bar, for a `future` leg of a book ([Spec 10](10_BACKTEST_ENGINE.md) section 13.4); for every other kind it is passed through and ignored. Not numeric, so it is never given to an alpha as a number. |
 | any other numeric column | numeric | no | Passed through to the alpha, for example `quote_volume`, `trades`. |
 
 ### 1.2 Invariants
@@ -153,9 +154,13 @@ class ReasonCode(StrEnum):     # why an order exists or was changed
     REBALANCE, STOP_LOSS, TAKE_PROFIT, TRAILING_STOP, TIME_STOP, BREAKER_FLATTEN
 class RejectCode(StrEnum):     # why a wanted trade was reduced or dropped
     NO_SHORT, NO_CASH, VOLUME_CAP, BELOW_TOLERANCE, BELOW_MIN_QTY, BELOW_MIN_NOTIONAL, NO_PRICE
+    UNSETTLED, NO_MARGIN
     # NO_CASH means "not enough buying power": cash, or the leverage limit
+    # UNSETTLED: a sell of shares that have not settled yet (a `stock` leg, Spec 10 section 13.4)
+    # NO_MARGIN: an opening fill without the initial margin in cash (a `future` leg)
 class RuleCode(StrEnum):       # why the weight pipeline changed a weight
-    NONE, STOPPED, HALTED, MODE_CLIP, ASSET_CAP, SECTOR_CAP, BALANCE, GROSS_SCALE
+    NONE, STOPPED, HALTED, MODE_CLIP, ASSET_CAP, SECTOR_CAP, BALANCE, GROSS_SCALE, BOOK_SCALE
+    # BOOK_SCALE: the book check scaled the weight (Spec 09 section 12.3)
 
 @dataclass(frozen=True)
 class OrderIntent:             # output of the reconciler
@@ -284,9 +289,35 @@ has a stable key order, because it is hashed.
 | `RiskConfig` | `vt-core/src/risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 | `BacktestConfig` | `vt-core/src/sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
 | `OptimizeConfig` | `vector_trading/services/optimize.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+| `BookConfig` | `vt-core/src/book/config.rs` | [10](10_BACKTEST_ENGINE.md) section 13.2 |
+| `BookRisk` | `vt-core/src/risk/book.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.2 |
 
 They are Rust structs with `serde`; defaults and validation exist once, in Rust. Python users get
 the same classes through `_core` (constructed from keyword arguments or `from_dict`).
+
+### 7.1 Books (`crates/vt-core/src/book/`)
+
+A book is one backtest with one currency and one or two legs ([Spec 10](10_BACKTEST_ENGINE.md)
+section 13, decisions D-112 and D-113). The core takes the book and its legs already read: the
+service loads the profiles, the datasets and the alphas.
+
+`BookConfig` is the book mapping of Spec 10 section 13.2 without its legs: `name` (optional,
+`^[a-z0-9_]{1,64}$`), `currency`, `initial_cash` (`> 0`), `interval` (`1d`), `start` and `end`
+(dates, `start < end`), the settings of Spec 10 section 3 that every leg shares (`fill_at`,
+`slippage_bps`, `max_volume_pct`, `rebalance_tolerance_pct`, `cash_buffer_pct`, `risk_free_rate`,
+`check`, `check_samples`) and `risk` (a `BookRisk`: `max_net_exposure`, `max_gross_leverage`,
+`max_drawdown_pct`, each off when absent). A key it does not know is a problem. A leg is passed as
+a mapping with the keys `id`, `profile`, `data`, `weights` (a `Series` of `data` for an alpha leg,
+`None` for a hedge leg), `hedge` (`{leg, ratio, symbol}` or `None`), `weight`, `risk`,
+`instruments`, `alpha_name`, `params`, `data_fingerprint`, and optionally `dataset` and `sectors`.
+
+`BookResult` is the section 13.6 shape of Spec 10: `summary` is the dictionary of that section
+(`currency`, `common_days`, `days_per_year`, `metrics`, `events`, `legs`, `assumptions`),
+`equity` the book rows (one per common open day, with the columns of the backtest equity table) and
+`leg(leg_id)` a `BacktestResult` built exactly as a backtest of that leg alone. Python entry points
+of `_core`: `simulate_book(book, legs, cancel=None) -> BookResult` and
+`check_book(book, legs) -> list[{"field", "message"}]`; both refuse an incomplete book before any
+computation, with every problem listed (Spec 10 section 13.7).
 
 ## 8. Public Python API
 

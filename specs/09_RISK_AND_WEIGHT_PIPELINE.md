@@ -310,11 +310,13 @@ constant afterwards except for costs of the flattening.
 
 `RSK-01` to `RSK-09` on the [task board](23_TASK_BOARD.md).
 
-## 12. Risk in a book (planned, issue #583)
+## 12. Risk in a book
 
-> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Sections 1 to 11 stay true for a
-> run with one profile. A book is [Spec 10](10_BACKTEST_ENGINE.md) section 13; its profiles are
-> [Spec 07](07_MARKET_PROFILES.md) section 10.
+> Built ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #616): `crates/vt-core/src/risk/book.rs`
+> holds `BookRisk`, the book check and the book breaker; `crates/vt-core/src/book/engine.rs` runs
+> them at each decision. Sections 1 to 11 stay true for a run with one profile. A book is
+> [Spec 10](10_BACKTEST_ENGINE.md) section 13; its profiles are [Spec 07](07_MARKET_PROFILES.md)
+> section 10.
 
 ### 12.1 Two levels, the stricter wins
 
@@ -364,6 +366,16 @@ Each trigger is an event of its leg or of the book, with time, equity and the me
 
 ### 12.5 Tests
 
-Worked cases in `crates/vt-core` unit tests: the stricter of a leg and a book limit wins; `BOOK_SCALE`
-keeps a 1.0 hedge ratio within one lot; a leg breaker on the base leg closes the hedge; a book
-drawdown flattens both legs; a one-leg book with no `BookRisk` gives the weights of section 3.
+Worked cases in `crates/vt-core` unit tests (`book/engine.rs`, `risk/book.rs`): the stricter of a leg
+and a book limit wins (`the_stricter_of_the_leg_and_the_book_limit_wins`); `BOOK_SCALE` keeps a 1.0
+hedge ratio within one lot (`the_book_scale_keeps_the_hedge_ratio_within_one_lot`); a leg breaker on
+the base leg closes the hedge (`a_leg_breaker_on_the_base_leg_closes_its_hedge`); a book drawdown
+flattens both legs (`a_book_drawdown_flattens_both_legs`); a one-leg book with no `BookRisk` gives
+the weights of section 3 (`a_book_of_one_spot_leg_equals_the_backtest_of_every_scenario` in
+`tests/golden.rs`, which compares every table of the three golden scenarios).
+
+Two readings the build took where this section is silent: the book check measures `G` and `N` on the
+legs' targets at the decision (the weights times the leg's equity, and the hedge's lots times the
+contract value), and what lot rounding leaves over is reported as the `gross_after` and `net_after`
+of the `BOOK_SCALE` event; the book breaker's event is a `BREAKER` with `breaker:
+book_max_drawdown_pct`.

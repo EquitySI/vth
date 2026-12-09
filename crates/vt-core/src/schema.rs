@@ -19,6 +19,10 @@ pub const COL_VOLUME: &str = "volume";
 /// Reserved adjustment factor; must be `1.0` when present (Spec 03, section 1.4).
 pub const COL_ADJ_FACTOR: &str = "adj_factor";
 
+/// Optional: the contract each bar of a futures dataset belongs to (Spec 03, section 1.5). A
+/// string column; a `future` leg of a book needs it.
+pub const COL_CONTRACT: &str = "contract";
+
 /// Raw price aliases (same values as the price columns, Spec 03, section 1.4).
 pub const COL_RAW_OPEN: &str = "raw_open";
 /// Alias of [`COL_HIGH`].

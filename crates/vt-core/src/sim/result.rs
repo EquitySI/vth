@@ -176,22 +176,26 @@ pub fn table(columns: Columns) -> Value {
     Value::Object(map)
 }
 
+/// The equity columns of `rows` in table order; datetimes are ISO UTC strings.
+pub fn equity_columns_of(rows: &[EquityRow]) -> Columns {
+    vec![
+        (COL_DATETIME, column(rows, |r| json!(format_ns(r.datetime)))),
+        ("cash", column(rows, |r| number(r.cash))),
+        (
+            "positions_value",
+            column(rows, |r| number(r.positions_value)),
+        ),
+        ("equity", column(rows, |r| number(r.equity))),
+        ("drawdown", column(rows, |r| number(r.drawdown))),
+        ("gross_exposure", column(rows, |r| number(r.gross_exposure))),
+        ("net_exposure", column(rows, |r| number(r.net_exposure))),
+    ]
+}
+
 impl BacktestResult {
     /// Equity columns in table order; datetimes are ISO UTC strings.
     pub fn equity_columns(&self) -> Columns {
-        let rows = &self.equity;
-        vec![
-            (COL_DATETIME, column(rows, |r| json!(format_ns(r.datetime)))),
-            ("cash", column(rows, |r| number(r.cash))),
-            (
-                "positions_value",
-                column(rows, |r| number(r.positions_value)),
-            ),
-            ("equity", column(rows, |r| number(r.equity))),
-            ("drawdown", column(rows, |r| number(r.drawdown))),
-            ("gross_exposure", column(rows, |r| number(r.gross_exposure))),
-            ("net_exposure", column(rows, |r| number(r.net_exposure))),
-        ]
+        equity_columns_of(&self.equity)
     }
 
     /// Trades columns in table order.

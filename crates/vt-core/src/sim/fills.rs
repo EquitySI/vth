@@ -7,7 +7,7 @@ use crate::account::{Account, Prices};
 use crate::reconciler::round_toward_zero;
 use crate::rules::TradingRules;
 use crate::sim::config::BacktestConfig;
-use crate::sim_account::SimAccount;
+use crate::sim::kinds::KindAccount;
 use crate::types::{DateTimeNs, FillAt, OrderSide, ReasonCode, RejectCode, Rejection, BPS};
 
 /// Raw prices and volume of one symbol on one bar.
@@ -62,7 +62,7 @@ pub struct FillEnv<'a> {
     /// Size rules of the symbol.
     pub rules: TradingRules,
     /// The account, for position and buying power.
-    pub account: &'a SimAccount,
+    pub account: &'a KindAccount,
     /// Prices used for buying power (last known closes).
     pub prices: &'a Prices,
 }
@@ -144,6 +144,21 @@ pub fn plan_fill(
     let position = env.account.position_qty(&order.symbol);
     let reducing = reduces_position(position, wanted, qty);
 
+    // 1b. What the kind of the profile lets the fill trade: the settled shares and cash of a
+    // stock, the margin of a future. A spot account has no such limit.
+    if qty > 0.0 {
+        let limit = env
+            .account
+            .fill_limit(&order.symbol, side, qty, price, env.prices);
+        if let Some(limit) = limit {
+            let allowed = round_toward_zero(limit.max_qty, env.rules.lot_size);
+            if qty > allowed {
+                rejections.push(reject(allowed, limit.code));
+                qty = allowed;
+            }
+        }
+    }
+
     // 2. Affordability: a dearer fill than the decision price may not fit the buying power.
     if qty > 0.0 && !reducing && price > order.decision_price {
         let room = env
@@ -169,7 +184,7 @@ pub fn plan_fill(
     if qty <= 0.0 {
         return nothing(rejections);
     }
-    let fee = env.account.profile().taker_fee(qty * price);
+    let fee = env.account.fee(qty, price);
     FillPlan {
         qty,
         price,
@@ -183,6 +198,7 @@ mod tests {
     use super::*;
     use crate::account::Account;
     use crate::profile::MarketProfile;
+    use crate::sim_account::SimAccount;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -234,11 +250,12 @@ mod tests {
         bar: Option<&Bar>,
     ) -> FillPlan {
         let prices = Prices::new();
+        let ledger = KindAccount::Spot(account.clone());
         let env = FillEnv {
             time: 9,
             config,
             rules: rules(),
-            account,
+            account: &ledger,
             prices: &prices,
         };
         plan_fill(&env, order, bar, 0.0)
