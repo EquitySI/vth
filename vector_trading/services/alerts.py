@@ -16,6 +16,7 @@ import math
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -52,6 +53,7 @@ KEEP = 500
 READ_DAYS = 30
 MAX_DAYS = 90
 BUSY_SECONDS = 5
+WAL_PAUSE_SECONDS = 0.01  # between two tries of the switch to WAL
 SCAN_LIMIT = 4096  # characters of a text that are read at all
 
 ID_RE = re.compile(r"al_[0-9]{1,18}")
@@ -223,6 +225,25 @@ def _retain(conn: sqlite3.Connection, now: datetime) -> None:
     )
 
 
+def _switch_to_wal(conn: sqlite3.Connection) -> None:
+    """Put the file in WAL mode, waiting up to ``BUSY_SECONDS`` for other openers.
+
+    SQLite fails this statement at once, without its busy handler, while another connection
+    holds the write lock, as a second process's ``migrate`` does on a new file.
+    """
+    deadline = time.monotonic() + BUSY_SECONDS
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            # The low byte is the primary code of an extended one.
+            busy = exc.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+            if not busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(WAL_PAUSE_SECONDS)
+
+
 class AlertStore:
     """The alerts of one home's store file. Each call uses its own short-lived connection."""
 
@@ -244,7 +265,7 @@ class AlertStore:
             ) as conn:
                 conn.row_factory = sqlite3.Row
                 if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
-                    conn.execute("PRAGMA journal_mode=WAL")
+                    _switch_to_wal(conn)
                 conn.execute(begin)
                 try:
                     yield conn
