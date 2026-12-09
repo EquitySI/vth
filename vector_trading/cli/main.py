@@ -26,6 +26,7 @@ from vector_trading.cli.commands import (
     core,
     data,
     data_cache,  # noqa: F401  (adds "data cache" to the data group on import)
+    data_markets,  # noqa: F401  (adds "data markets" to the data group on import)
     data_sql,  # noqa: F401  (adds "data sql" and "data export" on import)
     departments,
     examples,

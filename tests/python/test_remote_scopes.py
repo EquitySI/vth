@@ -616,3 +616,36 @@ def test_data_sql_and_export_are_refused_to_the_phone(argv: list[str]) -> None:
     with pytest.raises(CommandForbidden) as phone:
         check(argv)
     assert phone.value.reason == "command"
+
+
+# -- the symbol lists of the broker markets (Spec 27 section 15.6) ---------------------------------
+
+MARKET_LIST_COMMANDS = [
+    ["data", "markets", "list"],
+    ["data", "markets", "set", "binance_spot", "BTCUSDT,ETHUSDT"],
+    ["data", "markets", "reset", "binance_spot"],
+    ["data", "markets", "find", "binance_spot", "btc"],
+]
+
+
+@pytest.mark.parametrize("argv", MARKET_LIST_COMMANDS, ids=lambda argv: argv[2])
+def test_the_phone_is_refused_all_four_commands_over_the_symbol_lists(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:3])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"
+
+
+def test_every_command_of_the_data_markets_group_has_a_scope() -> None:
+    root_command()
+    found = {p for p in runner.REGISTRY if p.startswith("data markets ")}
+    assert found == {" ".join(argv[:3]) for argv in MARKET_LIST_COMMANDS}
+    assert found <= REFUSED
+    assert runner.REGISTRY["data markets list"].schema == "vt.data.markets.v1"
+    assert runner.REGISTRY["data markets set"].schema == "vt.data.markets.market.v1"
+    assert runner.REGISTRY["data markets reset"].schema == "vt.data.markets.market.v1"
+    assert runner.REGISTRY["data markets find"].schema == "vt.data.markets.find.v1"

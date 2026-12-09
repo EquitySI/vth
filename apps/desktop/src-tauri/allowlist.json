@@ -444,6 +444,22 @@
     "stream": true
   },
   {
+    "name": "data markets find",
+    "stream": false
+  },
+  {
+    "name": "data markets list",
+    "stream": false
+  },
+  {
+    "name": "data markets reset",
+    "stream": false
+  },
+  {
+    "name": "data markets set",
+    "stream": false
+  },
+  {
     "name": "data merge",
     "stream": false
   },

@@ -217,6 +217,10 @@ PLATFORM_READ: Mapping[str, Rule] = {
     **{path: MOBILE[path] for path in _MOBILE_PLATFORM_PATHS},
     "strategies diff": Rule("strategies diff", 2, 2, {}),
     "alphas versions": Rule("alphas versions", 1, 1, {}),
+    # Spec 27 section 15.6: they may read the source's public market data for a market with no
+    # list yet; ``data markets set`` and ``reset`` change the PC's lists, so they stay confirmed.
+    "data markets list": Rule("data markets list", 0, 0, {}),
+    "data markets find": Rule("data markets find", 2, 2, {}),
     "ta list": Rule("ta list", 0, 0, {"--query": "str"}),
     "series-api": Rule("series-api", 0, 0, {}),
     "metrics list": Rule("metrics list", 0, 0, {}),
@@ -578,6 +582,8 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "data quotes",
         "data import",
         "data delete",
+        "data markets set",
+        "data markets reset",
         "runs delete",
         "alphas delete",
         "ohlcv delete",
@@ -678,6 +684,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "data anomalies",
         "data bars",
         "data list",
+        "data markets find",
+        "data markets list",
         "data merge",
         "data preview",
         "data query",

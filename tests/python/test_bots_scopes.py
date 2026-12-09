@@ -1629,3 +1629,65 @@ def test_no_bot_head_or_father_runs_data_sql_or_export(argv: list[str]) -> None:
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+# -- the symbol lists of the broker markets (Spec 27 section 15.6) ---------------------------------
+
+LIST_READS = [
+    ["data", "markets", "list"],
+    ["data", "markets", "find", "binance_spot", "btc"],
+]
+LIST_CHANGES = [
+    ["data", "markets", "set", "binance_spot", "BTCUSDT,ETHUSDT"],
+    ["data", "markets", "reset", "binance_spot"],
+]
+
+
+@pytest.mark.parametrize("argv", LIST_READS, ids=lambda argv: argv[2])
+def test_a_bot_with_read_access_and_the_chief_run_list_and_find(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:3])
+    assert path in PLATFORM_READ and path in BOT and path not in BOT_SELF
+    assert path in FATHER_ALLOWED and path not in FATHER_CONFIRM | FATHER_DENY
+    assert check_bot(argv, _make_bot("analyst", platform_access="read")) == path
+    assert check_head(argv, _make_bot("lead"), "research", ["analyst"]) == path
+    assert check_father(argv, "local") == path
+    assert check_father(argv, "schedule") == path
+    with pytest.raises(BotForbidden) as none:
+        check_bot(argv, _make_bot("analyst", platform_access="none"))
+    assert none.value.reason == "access"
+    with pytest.raises(BotConfirmRequired) as remote:  # the user chats from a phone
+        check_father(argv, "remote")
+    assert remote.value.details["reason"] == "remote"
+
+
+@pytest.mark.parametrize("argv", LIST_READS, ids=lambda argv: argv[2])
+def test_list_and_find_take_no_option_and_the_exact_arguments(argv: list[str]) -> None:
+    bot = _make_bot("analyst", platform_access="read")
+    for extra in (["--home", "/elsewhere"], ["--db", "x"], ["--out", "x"]):
+        with pytest.raises(BotForbidden) as refused:
+            check_bot([*argv, *extra], bot)
+        assert refused.value.reason == "option"
+    with pytest.raises(BotForbidden):
+        check_bot([*argv, "more", "words"], bot)
+    with pytest.raises(BotForbidden):
+        check_bot(argv[:-1] if len(argv) > 3 else [*argv, "x"], bot)
+
+
+@pytest.mark.parametrize("argv", LIST_CHANGES, ids=lambda argv: argv[2])
+def test_set_and_reset_need_the_user_and_no_other_bot_runs_them(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:3])
+    assert path in FATHER_CONFIRM and path not in FATHER_ALLOWED | FATHER_DENY
+    assert path not in PLATFORM_READ and path not in BOT
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotConfirmRequired) as asked:
+            check_father(argv, origin)
+        assert asked.value.details["reason"] == "confirm"
+        assert str(asked.value) == confirm_message(path, argv)
+        with pytest.raises(BotForbidden):
+            check_head(argv, _make_bot("lead"), "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden) as refused:
+                check_bot(argv, "analyst", platform_access=access, origin=origin)
+            assert refused.value.reason == "command"

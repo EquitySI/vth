@@ -26,6 +26,8 @@ SCHEMA = "vt.data.market.v1"
 DEFAULT_COUNT = 100
 MAX_SYMBOLS = 500
 FIND_LIMIT = 50
+#: The longest query of ``find``: it is matched against names here and never sent to a source.
+QUERY_MAX = 64
 #: A ranking reads the network while another process waits for it.
 LOCK_WAIT_S = 180.0
 #: A source that serves traded values: its ranking without any is not a ranking.
@@ -230,11 +232,14 @@ def save(settings: Settings, market_id: str, symbols: list[str], http: Http) -> 
     request; any other is looked up in the source's public market data."""
     market = markets.get(market_id)
     wanted = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
+    if not wanted:
+        raise ConfigError(f"give at least one symbol for {market.id}: a list is never empty.")
     if len(wanted) > MAX_SYMBOLS:
         raise ConfigError(f"a list holds at most {MAX_SYMBOLS} symbols, got {len(wanted)}.")
     bad = [s for s in wanted if not SYMBOL_RE.fullmatch(s)]
     if bad:
-        raise ConfigError(f"'{bad[0][:64]}' is not a symbol of {market.id}.")
+        # ascii() keeps a control character or an escape sequence of the person's text inert
+        raise ConfigError(f"{bad[0][:64]!a} is not a symbol of {market.id}.")
     content = _content(settings, market, http)
     if content is None:  # pragma: no cover - ``http`` ranks a market without a list
         raise DataError(f"{market.id} has no symbol list.")
@@ -269,9 +274,11 @@ def reset(settings: Settings, market_id: str, http: Http) -> dict[str, Any]:
 def find(settings: Settings, market_id: str, query: str, http: Http) -> list[dict[str, Any]]:
     """At most 50 symbols the broker lists whose symbol or name holds ``query``."""
     market = markets.get(market_id)
-    content = _content(settings, market, None)
-    ranks = {s: number for number, s in enumerate(content["default"], 1)} if content else {}
     text = query.strip().upper()
+    if len(text) > QUERY_MAX:
+        raise ConfigError(f"a query is at most {QUERY_MAX} characters, got {len(text)}.")
+    content = _content(settings, market, http)  # a market without a list is ranked first
+    ranks = {s: number for number, s in enumerate(content["default"], 1)} if content else {}
     found = [
         {**e, "rank": ranks.get(e["symbol"])}
         for e in _catalog(market, http)
