@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router-dom";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { createMemoryRouter, MemoryRouter, RouterProvider, type RouteObject } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveAccounts, readSidebarBots } from "../src/api/shell";
 import { keys as connectorKeys, type AccountView } from "../src/api/connectors";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
 import { routeTableOf, hasScreen } from "../src/components/workspace/routeTable";
+import { useAddressState } from "../src/components/workspace/useAddressState";
+import { inEditor, isTyping, shortcutOf } from "../src/components/workspace/useShortcuts";
 import { loadSession, WORKSPACE_KEY } from "../src/components/workspace/useWorkspace";
 import { loadSidebar, SIDEBAR_KEY } from "../src/components/workspace/useSidebar";
 import { I18nProvider } from "../src/lib/i18n";
@@ -306,5 +308,55 @@ describe("the workspace session of this device", () => {
     });
     expect(() => renderShell()).not.toThrow();
     vi.restoreAllMocks();
+  });
+});
+
+describe("a view's state in its address", () => {
+  const wrapper = (initial: string) => ({ children }: { children: React.ReactNode }) => <MemoryRouter initialEntries={[initial]}>{children}</MemoryRouter>;
+  const DEFAULTS = { q: "", page: 1, open: false, tags: [] as string[] };
+
+  it("reads each key with the type of its default, and the default when the key is missing or wrong", () => {
+    const { result } = renderHook(() => useAddressState(DEFAULTS), { wrapper: wrapper("/x?q=abc&page=3&open=1&tags=a,b") });
+    expect(result.current[0]).toEqual({ q: "abc", page: 3, open: true, tags: ["a", "b"] });
+    const bad = renderHook(() => useAddressState(DEFAULTS), { wrapper: wrapper("/x?page=zz") });
+    expect(bad.result.current[0]).toEqual(DEFAULTS);
+  });
+
+  it("leaves a default out of the address, keeps keys it does not name, and can replace the entry", () => {
+    const { result } = renderHook(() => ({ state: useAddressState(DEFAULTS), params: new URLSearchParams(window.location.search) }), { wrapper: wrapper("/x?other=1") });
+    act(() => result.current.state[1]({ page: 2, q: "x" }));
+    expect(result.current.state[0]).toMatchObject({ page: 2, q: "x" });
+    act(() => result.current.state[1]({ page: 1 }, { replace: true }));
+    expect(result.current.state[0].page).toBe(1);
+    act(() => result.current.state[1]((now) => ({ q: `${now.q}y` })));
+    expect(result.current.state[0].q).toBe("xy");
+  });
+});
+
+describe("the shortcuts", () => {
+  const key = (code: string, extra: Partial<KeyboardEvent> = {}) => shortcutOf({ code, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, ...extra });
+
+  it("maps Ctrl or Cmd with K, J, B and Shift+D, on the key's code", () => {
+    expect([key("KeyK"), key("KeyJ"), key("KeyB"), key("KeyD", { shiftKey: true })]).toEqual(["palette", "jobs", "sidebar", "dock"]);
+    expect(shortcutOf({ code: "KeyK", ctrlKey: false, metaKey: true, shiftKey: false, altKey: false })).toBe("palette");
+  });
+
+  it("ignores a key without Ctrl or Cmd, with Alt, or another key", () => {
+    expect(shortcutOf({ code: "KeyK", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })).toBeNull();
+    expect(key("KeyK", { altKey: true })).toBeNull();
+    expect(key("KeyX")).toBeNull();
+    expect(key("KeyK", { shiftKey: true })).toBeNull();
+  });
+
+  it("knows a field and the code editor", () => {
+    const input = document.createElement("input");
+    const editor = document.createElement("div");
+    editor.className = "monaco-editor";
+    const inner = document.createElement("textarea");
+    editor.append(inner);
+    expect(isTyping(input)).toBe(true);
+    expect(isTyping(document.createElement("div"))).toBe(false);
+    expect(inEditor(inner)).toBe(true);
+    expect(inEditor(input)).toBe(false);
   });
 });
