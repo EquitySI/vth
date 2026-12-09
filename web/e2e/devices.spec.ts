@@ -84,7 +84,7 @@ test("Settings switches to the dark theme and to Tiếng Việt, and both surviv
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: `${SHOTS}/settings-dark.png` });
 
-  await page.getByRole("button", { name: "Language" }).click();
+  await page.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "Tiếng Việt" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
   await expect(page.getByRole("heading", { level: 1, name: "Cài đặt" })).toBeVisible();
@@ -94,7 +94,7 @@ test("Settings switches to the dark theme and to Tiếng Việt, and both surviv
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
   await expect(page.getByRole("heading", { level: 1, name: "Cài đặt" })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Giao diện" }).getByRole("radio", { name: "Dark" })).toBeChecked();
+  await expect(page.getByRole("radiogroup", { name: "Giao diện" }).getByRole("radio", { name: "Tối" })).toBeChecked();
 });
 
 test("the browser sends one update check per page load, the shell's: never --force, never update install", async ({ page }) => {
