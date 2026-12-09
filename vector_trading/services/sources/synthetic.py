@@ -85,7 +85,8 @@ class SyntheticSource(Source):
                 "One index future (SIMF1M) that follows the market factor of factor-sim. Each "
                 "bar carries the contract it belongs to, SIMF followed by the month (SIMF2401); "
                 "the contract changes each month and its price jumps by a small basis. Daily "
-                "bars (1d)."
+                "bars (1d). A download keeps no contract column yet: a book reads the dataset "
+                "that `vth examples generate` writes (example_fut)."
             ),
         ),
     )

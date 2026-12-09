@@ -17,7 +17,7 @@ import json
 import math
 import statistics
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,11 +33,12 @@ import yaml
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
-from vector_trading import _core
+from vector_trading import _core, ta
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
 from vector_trading.errors import ConfigError
 from vector_trading.examples import book as example_book
+from vector_trading.host import registry
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import book as book_service
 from vector_trading.services import examples
@@ -48,6 +49,14 @@ pytestmark = pytest.mark.integration
 SCHEMAS = Path(__file__).resolve().parents[2] / "vector_trading" / "cli" / "schemas"
 DATASET = "example_sim"
 SYMBOLS = "ALPHA,BRAVO,CHARLIE,DELTA"
+
+
+@pytest.fixture(autouse=True)
+def _clean_registries() -> Iterator[None]:
+    """A leg's alpha file registers an operator and an alpha: leave neither to a later test."""
+    yield
+    ta.clear_custom()
+    registry.clear()
 
 
 def schema(name: str) -> dict[str, Any]:
@@ -619,7 +628,7 @@ def test_a_book_of_one_spot_leg_stores_the_metrics_of_the_same_plain_backtest(ho
 
 
 def test_a_book_leg_runs_the_look_ahead_check_of_its_alpha(
-    home: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str | None] = []
     original = backtest_service.leg_weights
@@ -631,11 +640,36 @@ def test_a_book_leg_runs_the_look_ahead_check_of_its_alpha(
     monkeypatch.setattr(backtest_service, "leg_weights", watch)
     changed = example()
     changed["slippage_bps"] = 13
-    answer(home, *inline(changed))
-    assert seen == ["demo_momentum"]
-    assert answer(home, "runs", "list", "--page-size", "1")["items"][0]["diagnostics"][
-        "checked"
-    ] in (True, False)
+    checked = answer(home, *inline(changed))
+    assert seen == ["demo_momentum"]  # the hedge leg has no alpha to check
+    assert checked["diagnostics"]["checked"] is True and checked["diagnostics"]["check_bars"] > 0
+    changed["check"] = False
+    unchecked = answer(home, *inline(changed))
+    assert unchecked["diagnostics"]["checked"] is False
+    assert unchecked["book"]["legs"] == checked["book"]["legs"]  # the check changes no number
+
+
+def test_a_look_ahead_alpha_in_a_leg_fails_the_run_and_stores_it_as_failed(
+    home: Path, settings: Settings
+) -> None:
+    (settings.alphas_dir / "peek.py").write_text(
+        "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+        "def row_count(x: Series) -> Series:\n"
+        "    return x * 0.0 + float(len(x))\n\n"
+        "if 'ts_row_count' not in ta.CUSTOM:\n"
+        "    ta.register_ta('ts_row_count')(row_count)\n\n"
+        "@register_alpha(name='peek', description='sees how many rows exist')\n"
+        "def peek(df: DataFrame) -> Series:\n"
+        "    return ta.ts_row_count(df['close'])\n",
+        encoding="utf-8",
+    )
+    book = example()
+    book["legs"][0]["alpha"] = "peek"
+    book["legs"][0].pop("params")
+    code, out = vth(home, *inline(book), "--json")
+    assert code == 3 and json.loads(out)["error"]["code"] == "LOOKAHEAD", out
+    failed = answer(home, "runs", "list", "--state", "failed")["items"]
+    assert any(row["book"] == {"name": example_book.BOOK_NAME, "legs": 2} for row in failed)
 
 
 # ---------------------------------------------------------------------------------- the file
