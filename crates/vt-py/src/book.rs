@@ -16,14 +16,15 @@ use vt_core::book::{
     check_book as core_check, run_book, BookConfig, BookResult, HedgeRule, LegInput,
 };
 use vt_core::error::{Problem, VtError};
+use vt_core::panel::parse_iso_utc;
 use vt_core::profile::MarketProfile;
 use vt_core::risk::config::RiskConfig;
 use vt_core::rules::{instruments_from_frame, Instruments};
+use vt_core::schema::COL_DATETIME;
+use vt_core::sim::result::Columns;
 
-use crate::backtest::{
-    columns_to_py, instruments_from_dict, profile_from, risk_from, PyBacktestResult,
-};
-use crate::convert::{json_to_py, py_to_json};
+use crate::backtest::{instruments_from_dict, profile_from, risk_from, PyBacktestResult};
+use crate::convert::{json_to_py, ns_to_datetime, py_to_json};
 use crate::dataframe::PyDataFrame;
 use crate::errors::{PyVt, VtPyResult};
 use crate::runtime::PyCancelToken;
@@ -328,7 +329,7 @@ impl PyBookResult {
     /// net_exposure`, one per common open day.
     #[getter]
     fn equity<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        columns_to_py(py, Some(self.0.equity_columns()))
+        equity_to_py(py, self.0.equity_columns())
     }
 
     /// The ids of the legs, in the order of the book.
@@ -415,4 +416,26 @@ pub fn check_book<'py>(
         out.append(item)?;
     }
     Ok(out)
+}
+
+/// The book rows as `{column: [values]}` in table order; the `datetime` column holds `datetime`
+/// objects.
+fn equity_to_py<'py>(py: Python<'py>, columns: Columns) -> PyResult<Bound<'py, PyAny>> {
+    let out = PyDict::new(py);
+    for (name, values) in columns {
+        match (name == COL_DATETIME, &values) {
+            (true, Value::Array(items)) => {
+                let list = PyList::empty(py);
+                for item in items {
+                    match item.as_str().and_then(parse_iso_utc) {
+                        Some(ns) => list.append(ns_to_datetime(py, ns)?)?,
+                        None => list.append(py.None())?,
+                    }
+                }
+                out.set_item(name, list)?;
+            }
+            _ => out.set_item(name, json_to_py(py, &values)?)?,
+        }
+    }
+    Ok(out.into_any())
 }

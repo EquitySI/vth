@@ -34,10 +34,7 @@ use crate::series::PySeries;
 pub struct PyBacktestResult(pub BacktestResult);
 
 /// Columns as `{column: [values]}` in table order; datetime columns become `datetime` objects.
-pub(crate) fn columns_to_py<'py>(
-    py: Python<'py>,
-    columns: Option<Columns>,
-) -> PyResult<Bound<'py, PyAny>> {
+fn columns_to_py<'py>(py: Python<'py>, columns: Option<Columns>) -> PyResult<Bound<'py, PyAny>> {
     let Some(columns) = columns else {
         return Ok(py.None().into_bound(py));
     };
