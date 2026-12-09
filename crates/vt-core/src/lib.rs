@@ -8,6 +8,7 @@
 
 pub mod account;
 pub mod blend;
+pub mod book;
 pub mod calendar;
 pub mod dict;
 pub mod error;
