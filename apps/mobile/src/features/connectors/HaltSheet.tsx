@@ -2,9 +2,8 @@
  * The confirmation sheet of the live halt (Spec 30 section 13.2, Spec 16 sections 15 and 18.19).
  *
  * The phone's one way to stop a live account: the sheet names the account and asks; only its
- * confirm button sends. `haltReducer` is the pure model of the flow (ask, send, fail, done) and is
- * the same shape as the design's `haltModel.ts`: while a halt is on its way another cannot be
- * asked or sent, and the sheet cannot be dismissed.
+ * confirm button sends. `haltReducer` is the pure model of the flow (ask, send, fail, done): while a
+ * halt is on its way another cannot be asked or sent, and the sheet cannot be dismissed.
  */
 import React from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
