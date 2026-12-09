@@ -460,6 +460,16 @@ def test_a_process_removes_its_status_file_when_it_ends(settings: Settings) -> N
     assert list((settings.data_dir / ".cache").iterdir()) == []
 
 
+def test_the_first_load_of_a_home_writes_its_status_file_at_once(
+    settings: Settings, tmp_path: Path
+) -> None:
+    second = load_settings({"VT_HOME": str(tmp_path / "second")}).ensure()
+    for home in (settings, second):  # the second load follows within the same second
+        data_service.generate_sample(home, "main", 2, 100, "60m")
+        data_service.load_panel(home, "main")
+        assert (home.data_dir / ".cache" / f"{os.getpid()}.json").exists()
+
+
 def _fake(pid: int, **changes: Any) -> dict[str, Any]:
     status = {**data_cache.own_process(500), "pid": pid, "answering": False}
     status["start"] = data_cache.process_start(pid)

@@ -207,11 +207,12 @@ def own_process(budget_bytes: int) -> dict[str, Any]:
 
 
 def _changed() -> None:
-    """Write the status file now, or once the second since the last write has passed."""
+    """Write the status file now, or once the second since the last write has passed. A home
+    without the status folder has had no write, so it never waits."""
     global _timer
     with _write_lock:
         wait = _written_at + WRITE_EVERY_S - time.monotonic()
-        if wait <= 0:
+        if wait <= 0 or (_folder is not None and not (_folder / STATUS_DIR).is_dir()):
             _write()
         elif _timer is None:
             _timer = threading.Timer(wait, flush)
