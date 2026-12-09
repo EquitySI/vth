@@ -456,6 +456,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "strategies diff": (("nope@1", "nope@2"), None),
     "strategies reproduce": (("nope@1",), None),
     "strategies history": (("fake:main",), None),
+    "strategies assign": (("fake:main", "nope@1"), None),
+    "strategies unassign": (("fake:main",), None),
     "alphas new": (("demo", "--template", "momentum"), None),
     "alphas save": (("sample_momentum", "-"), ALPHA_SOURCE + "\n# edit\n"),
     "alphas delete": (("sample_momentum",), None),

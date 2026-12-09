@@ -1562,6 +1562,9 @@ def test_a_bot_with_platform_read_reads_a_diff_and_the_versions_of_an_alpha(
         ["strategies", "show", "core"],
         ["strategies", "reproduce", "core@1"],
         ["strategies", "history", "binance:main"],
+        ["strategies", "assign", "binance:main", "core@1"],
+        ["strategies", "assign", "binance:main", "--rollback", "--confirm", "ap_0123456789abcdef"],
+        ["strategies", "unassign", "binance:main"],
     ],
 )
 def test_no_bot_head_or_father_runs_the_other_strategy_commands(argv: list[str]) -> None:
@@ -1575,6 +1578,28 @@ def test_no_bot_head_or_father_runs_the_other_strategy_commands(argv: list[str])
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["paper", "start", "--strategy", "core@1"],
+        ["paper", "start", "--strategy=core@1", "--feed", "dataset:daily"],
+        ["paper", "start", "--feed", "dataset:daily", "--strategy", "core@1"],
+    ],
+)
+def test_the_father_cannot_run_paper_start_with_a_strategy(argv: list[str]) -> None:
+    root_command()
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden) as caught:
+            check_father(argv, origin)
+        assert caught.value.details["option"] == "--strategy"
+
+
+def test_paper_start_without_a_strategy_still_asks_the_user() -> None:
+    root_command()
+    with pytest.raises(BotConfirmRequired):
+        check_father(["paper", "start", "--alpha", "mom", "--feed", "dataset:daily"], "local")
 
 
 # -- the data cache (Spec 27 section 12.7) ---------------------------------------------------------

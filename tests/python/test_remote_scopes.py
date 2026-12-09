@@ -653,6 +653,8 @@ STRATEGY_PATHS = (
     "strategies diff",
     "strategies reproduce",
     "strategies history",
+    "strategies assign",
+    "strategies unassign",
     "alphas versions",
 )
 
@@ -668,6 +670,11 @@ STRATEGY_PATHS = (
         ["strategies", "diff", "core@1", "core@2"],
         ["strategies", "reproduce", "core@1"],
         ["strategies", "history", "binance:main"],
+        ["strategies", "assign", "binance:main", "core@1"],
+        ["strategies", "assign", "binance:main", "--rollback"],
+        ["strategies", "assign", "binance:main", "core@1", "--confirm", "ap_0123456789abcdef"],
+        ["strategies", "unassign", "binance:main"],
+        ["strategies", "unassign", "binance:main", "--confirm", "ap_0123456789abcdef"],
         ["alphas", "versions", "mom"],
         ["alphas", "source", "mom", "--hash", "0123456789abcdef"],
     ],
@@ -675,6 +682,14 @@ STRATEGY_PATHS = (
 def test_the_phone_reaches_no_strategy_command_and_no_stored_source(argv: list[str]) -> None:
     with pytest.raises(CommandForbidden):
         check(argv)
+
+
+def test_assign_and_unassign_run_at_the_pc_and_never_on_the_phone() -> None:
+    """Spec 40 section 10.4: the phone only halts; the gateway in local mode serves the PC."""
+    root_command()
+    for path in ("strategies assign", "strategies unassign"):
+        assert runner.REGISTRY[path].gateway is True
+        assert path in REFUSED and path not in MOBILE
 
 
 def test_the_strategy_commands_are_all_refused() -> None:

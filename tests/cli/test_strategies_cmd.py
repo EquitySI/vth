@@ -4,18 +4,26 @@ section 11): the flow from a fit to versions, and the three errors."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 import pytest
+from typer.testing import CliRunner
 
 from vector_trading import ta
 from vector_trading.cli import runner
+from vector_trading.cli.main import app
 from vector_trading.host import registry
+from vector_trading.services import live as live_service
+from vector_trading.services import paper, strategy_run
+from vector_trading.services.settings import load_settings
+from vector_trading.services.strategies import db as strategy_db
+from vector_trading.services.strategies import decide
 from vector_trading.services.strategies.errors import (
     StrategyGate,
     StrategyInvalid,
@@ -180,3 +188,397 @@ def test_the_errors(home: Path, pbt: Callable[..., Any]) -> None:
         for error in (StrategyInvalid, StrategyNotFound, StrategyGate)
     }
     assert codes == {"STRATEGY_INVALID", "STRATEGY_NOT_FOUND", "STRATEGY_GATE"}
+
+
+# -- an account takes a version: assign, confirm, live run ------------------------------------------
+
+#: The sample panel's newest bar. The marks of the sandbox fake are 31000 and 2000, so the
+#: panel's prices are scaled to them: the switch is sized at the prices the fake quotes.
+LAST = datetime(2024, 11, 16, tzinfo=UTC)
+MARKS = {"BTCUSDT": 31000.0, "ETHUSDT": 2000.0}
+CREDENTIALS = json.dumps({"api_key": "key-assign-0123456789", "api_secret": "MARKER-assign-4f1c"})
+#: A spot profile whose lot is a multiple of the fake's two step sizes (0.001 and 0.01).
+LOTS = """market_id: crypto_lot
+description: Spot with lots of 0.01
+currency: USDT
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
+allow_short: false
+max_leverage: 1.0
+lot_size: 0.01
+min_qty: 0.01
+min_notional: 5.0
+tick_size: 0.01
+taker_fee_bps: 10.0
+maker_fee_bps: 10.0
+"""
+
+
+class Clock:
+    """The time of ``strategies assign`` and of ``live run``: set it, then run."""
+
+    def __init__(self) -> None:
+        self.assign = LAST - timedelta(hours=12)
+        self.run = LAST + timedelta(hours=1)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    held = Clock()
+    monkeypatch.setattr(strategy_db, "now", lambda: held.assign)
+    monkeypatch.setattr(live_service, "utc_now", lambda: held.run)
+    return held
+
+
+def _cli(home: Path) -> Callable[..., Any]:
+    runner_ = CliRunner()
+
+    def run(*args: str, input: str | None = None) -> Any:
+        return runner_.invoke(app, [*args, "--home", str(home)], input=input)
+
+    return run
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A home with the daily panel at the fake's prices, the lots profile, ``core@1`` (reproduced
+    on today's engine) and ``core@2`` from an equal-weight fit."""
+    home = tmp_path_factory.mktemp("accounts")
+    (home / "alphas").mkdir()
+    (home / "profiles").mkdir()
+    for name in SAMPLES:
+        shutil.copy(ROOT / "alphas" / f"{name}.py", home / "alphas" / f"{name}.py")
+    (home / "profiles" / "crypto_lot.yaml").write_text(LOTS)
+    run = _cli(home)
+    made = run("data", "sample", "daily", "--bars", "320", "--symbols", "2", "--interval", "1d")
+    assert made.exit_code == 0, made.stderr
+    path = home / "data" / "daily.parquet"
+    frame = pl.read_parquet(path)
+    last = {
+        r[0]: r[1]
+        for r in frame.sort("datetime").group_by("symbol").agg(pl.col("close").last()).iter_rows()
+    }
+    factor = pl.col("symbol").replace_strict({s: MARKS[s] / c for s, c in last.items()})
+    frame.with_columns(
+        [(pl.col(c) * factor).alias(c) for c in ("open", "high", "low", "close")]
+    ).write_parquet(path)
+    base = {**REQUEST, "profile": "crypto_lot"}
+    for number, weights in ((1, REQUEST["weights"]), (2, {"method": "equal", "cap": 0.9})):
+        done = run(
+            "strategies",
+            "fit",
+            "--request-json",
+            json.dumps({**base, "weights": weights}),
+            "--json",
+        )
+        assert done.exit_code == 0, done.stdout + done.stderr
+        saved = run(
+            "strategies", "save", json.loads(done.stdout)["data"]["run"], "--name", "core", "--json"
+        )
+        assert json.loads(saved.stdout)["data"]["version"] == number
+    again = run("strategies", "reproduce", "core@1", "--json")
+    assert json.loads(again.stdout)["data"]["reproduced"]["ok"] is True
+    return home
+
+
+@pytest.fixture
+def account(
+    built: Path, home: Path, pbt: Callable[..., Any], clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Any]:
+    """The built home, copied, with a sandbox ``fake:main`` account and the paper evidence of
+    ``core@1``: thirty decided bars on a followed dataset, each the version's own backtest.
+    The fake keeps its order book under ``$VT_HOME``, which must be the CLI's home."""
+    for name in list(os.environ):
+        if name.startswith("VT_CONNECTORS") or name == "VT_CANCEL_FILE":
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("VT_HOME", str(home))
+    ta.clear_custom()
+    registry.clear()
+    shutil.copytree(built, home, dirs_exist_ok=True)
+    added = pbt("connectors", "add", "fake", "--account", "main", "--env", "sandbox",
+                "--fields-file", "-", "--json", input=CREDENTIALS)  # fmt: skip
+    assert added.code == 0, added.stdout + added.stderr
+    assert pbt("connectors", "auth", "fake:main", "--json").code == 0
+    caps = ("--max-order-value", "1000000", "--caps-currency", "USDT", "--json")
+    assert pbt("connectors", "enable", "fake:main", *caps).code == 0
+    settings = load_settings({"VT_HOME": str(home)})
+    held = decide.targets_by_bar(settings, strategy_run.load(settings, "core@1"))
+    bars = sorted(held)[-30:]
+    with paper.connect(paper.default_db(settings)) as conn:
+        conn.execute(
+            "INSERT INTO sessions (id, started_at, alpha, feed, strategy, version) "
+            "VALUES ('p_acct0001', ?, 'core@1', 'dataset:daily:follow', 'core', 1)",
+            (bars[0].strftime("%Y-%m-%dT%H:%M:%SZ"),),
+        )
+        for moment in bars:
+            stamp = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+            for symbol, weight in held[moment].items():
+                conn.execute(
+                    "INSERT INTO decisions VALUES (?,?,?,?,?)", (stamp, symbol, weight, 0.0, "NONE")
+                )
+                conn.execute(
+                    "INSERT INTO member_targets VALUES (?,?,?,?)", (stamp, "m", symbol, weight)
+                )
+    registry.clear()
+    return pbt
+
+
+def gates_of(document: dict[str, Any]) -> dict[str, bool]:
+    return {g["gate"]: g["ok"] for g in document["gates"]}
+
+
+def confirmed(pbt: Callable[..., Any], *change: str) -> dict[str, Any]:
+    """Preview a change, confirm it with the preview's id and return the confirmed document."""
+    shown = ok(pbt, "strategies", *change)
+    assert shown["ok"] is True and shown["confirmed"] is None, shown["gates"]
+    done = ok(pbt, "strategies", *change, "--confirm", shown["preview_id"])
+    assert done["confirmed"] is not None and done["preview_id"] == shown["preview_id"]
+    return done
+
+
+def live_dry(pbt: Callable[..., Any], *extra: str) -> Any:
+    return pbt(
+        "live", "run", "--connector", "fake:main", "--max-order-value", "1000000", "--json", *extra
+    )
+
+
+def fake_orders(home: Path) -> list[Any]:
+    path = home / "connectors" / "fake-main.fake.json"
+    return list(json.loads(path.read_text(encoding="utf-8"))["orders"]) if path.exists() else []
+
+
+def test_assign_confirm_then_a_dry_run_decides_with_the_version(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    pbt = account
+
+    shown = ok(pbt, "strategies", "assign", "fake:main", "core@1")
+
+    assert list(gates_of(shown)) == ["reproducible", "results_shown", "paper_stage", "trade_diff",
+                                     "limits", "no_open_orders"]  # fmt: skip
+    assert all(gates_of(shown).values()) and shown["ok"] is True
+    assert shown["effective_from"] == "2024-11-16T00:00:00Z"
+    assert {t["symbol"] for t in shown["trades"]} == {"BTCUSDT", "ETHUSDT"}
+    assert ok(pbt, "strategies", "history", "fake:main")["items"] == []  # a preview changes nothing
+    waiting = ok(pbt, "connectors", "accounts")["accounts"][0]
+    assert waiting["strategy"] == {"active": None, "pending": None}
+
+    done = ok(pbt, "strategies", "assign", "fake:main", "core@1", "--confirm", shown["preview_id"])
+
+    assert done["confirmed"]["by"].startswith("terminal:") and done["ok"] is True
+    pending = ok(pbt, "connectors", "accounts")["accounts"][0]["strategy"]
+    assert pending == {"active": None, "pending": "core@1"}
+    clock.assign = LAST + timedelta(hours=1)
+    active = ok(pbt, "connectors", "accounts")["accounts"][0]["strategy"]
+    assert active == {"active": "core@1", "pending": None}
+    text = pbt("connectors", "accounts").stdout
+    assert "core@1" in text
+
+    data = ok_run(live_dry(pbt))
+
+    assert data["dry_run"] is True and data["alpha"] == "core@1"
+    assert data["strategy"] == {"name": "core", "version": 1, "pending": None}
+    assert data["switch_deferred"] is False
+    assert {m["alpha"] for m in data["members"]} == set(
+        strategy_run.load(load_settings({"VT_HOME": str(home)}), "core@1").weights
+    )
+    assert data["orders"] and all(o["would_submit"] for o in data["orders"])
+    assert fake_orders(home) == []  # nothing was sent
+    (row,) = ok(pbt, "strategies", "history", "fake:main")["items"]
+    assert (row["action"], row["strategy"], row["version"]) == ("assign", "core", 1)
+    assert row["by"] == done["confirmed"]["by"] and row["gates"]
+    with strategy_db.connect(load_settings({"VT_HOME": str(home)})) as conn:
+        (decision,) = strategy_db.decisions_of(conn, "fake:main", ("core", 1), dry_run=True)
+    assert decision["bar"] == data["bar"] and decision["orders"] == len(data["orders"])
+
+
+def ok_run(done: Any) -> dict[str, Any]:
+    assert done.code == 0, done.stdout + done.stderr
+    data: dict[str, Any] = json.loads(done.stdout)["data"]
+    return data
+
+
+def test_alpha_is_refused_on_an_account_with_a_version_until_it_is_unassigned(
+    account: Callable[..., Any], clock: Clock
+) -> None:
+    pbt = account
+    confirmed(pbt, "assign", "fake:main", "core@1")
+
+    refused_run = live_dry(pbt, "--alpha", "sample_momentum", "--dataset", "daily")
+
+    error = json.loads(refused_run.stdout)["error"]
+    assert refused_run.code == 1 and error["code"] == "CONFIG_ERROR"
+    assert error["message"] == "fake:main runs core@1. Unassign it first, or assign a version."
+    pins = live_dry(pbt, "--dataset", "daily")
+    assert (
+        "pins its alphas, data, profile, backtest and risk settings"
+        in json.loads(pins.stdout)["error"]["message"]
+    )
+
+    gone = ok(pbt, "strategies", "unassign", "fake:main")
+    assert gone["to"] is None and gone["trades"] == [] and list(gates_of(gone)) == ["trade_diff"]
+    done = ok(pbt, "strategies", "unassign", "fake:main", "--confirm", gone["preview_id"])
+    assert done["confirmed"] is not None
+    clock.assign = LAST + timedelta(hours=1)
+    assert ok(pbt, "connectors", "accounts")["accounts"][0]["strategy"]["active"] is None
+
+    again = ok_run(live_dry(pbt, "--alpha", "sample_momentum", "--dataset", "daily"))
+
+    assert again["strategy"] is None and again["members"] == []
+    assert [r["action"] for r in ok(pbt, "strategies", "history", "fake:main")["items"]] == [
+        "unassign", "assign",
+    ]  # fmt: skip
+
+
+def test_a_confirm_is_refused_when_the_account_changed_since_the_preview(
+    account: Callable[..., Any], home: Path
+) -> None:
+    pbt = account
+    shown = ok(pbt, "strategies", "assign", "fake:main", "core@1")
+    order = '{"client_order_id": "open-1", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "qty": "0.01", "limit_price": "1000"}'
+    placed = pbt(
+        "connectors", "submit", "fake:main", "--order", "-", "--live", "--json", input=order
+    )
+    assert placed.code == 0, placed.stdout + placed.stderr
+
+    done = pbt(
+        "strategies", "assign", "fake:main", "core@1", "--confirm", shown["preview_id"], "--json"
+    )
+
+    error = json.loads(done.stdout)["error"]
+    assert done.code == 1 and error["code"] == "STRATEGY_GATE"
+    assert "no_open_orders" in [p["field"] for p in error["details"]["problems"]]
+    assert ok(pbt, "strategies", "history", "fake:main")["items"] == []
+    stale = pbt(
+        "strategies", "assign", "fake:main", "core@1", "--confirm", "ap_0000000000000000", "--json"
+    )
+    assert json.loads(stale.stdout)["error"]["code"] == "STRATEGY_GATE"
+
+
+def test_an_open_order_defers_the_switch_and_the_old_version_decides_once_more(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    pbt = account
+    settings = load_settings({"VT_HOME": str(home)})
+    with strategy_db.connect(
+        settings
+    ) as conn:  # core@2 has run on the account since an earlier bar
+        strategy_db.add_assignment(conn, "fake:main", "assign", ("core", 2), "2024-11-10T00:00:00Z",
+                                   "ap_seeded", [], "terminal:t", "2024-11-09T12:00:00Z")  # fmt: skip
+    clock.assign = LAST - timedelta(days=1) + timedelta(hours=12)
+    confirmed(pbt, "assign", "fake:main", "core@1")
+    clock.assign = LAST + timedelta(hours=1)
+    order = '{"client_order_id": "open-1", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "qty": "0.01", "limit_price": "1000"}'
+    assert (
+        pbt(
+            "connectors", "submit", "fake:main", "--order", "-", "--live", "--json", input=order
+        ).code
+        == 0
+    )
+
+    held = ok_run(live_dry(pbt))
+
+    assert held["switch_deferred"] is True
+    assert held["strategy"] == {"name": "core", "version": 2, "pending": "core@1"}
+    assert held["alpha"] == "core@2"
+    cancelled = pbt("connectors", "orders", "fake:main", "--open", "--json").json()["data"][
+        "open_orders"
+    ]
+    assert pbt("connectors", "cancel", "fake:main", "--client-order-id",
+               cancelled[0]["client_order_id"], "--json").code == 0  # fmt: skip
+
+    switched = ok_run(live_dry(pbt))
+
+    assert switched["switch_deferred"] is False
+    assert switched["strategy"]["name"] == "core" and switched["strategy"]["version"] == 1
+    assert switched["alpha"] == "core@1"
+
+
+def test_a_first_version_waits_with_nothing_to_decide_while_an_order_is_open(
+    account: Callable[..., Any], clock: Clock
+) -> None:
+    pbt = account
+    confirmed(pbt, "assign", "fake:main", "core@1")
+    clock.assign = LAST + timedelta(hours=1)
+    order = '{"client_order_id": "open-1", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "qty": "0.01", "limit_price": "1000"}'
+    assert (
+        pbt(
+            "connectors", "submit", "fake:main", "--order", "-", "--live", "--json", input=order
+        ).code
+        == 0
+    )
+
+    held = ok_run(live_dry(pbt))
+
+    assert held["switch_deferred"] is True and held["strategy"] is None
+    assert held["orders"] == [] and held["intents"] == []
+
+
+def test_strategy_names_the_account_s_version_with_live_and_any_version_without(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    pbt = account
+    none = live_dry(pbt, "--strategy", "core@1", "--live")
+    assert json.loads(none.stdout)["error"]["message"].startswith(
+        "fake:main runs no version: with --live"
+    )
+    both = live_dry(pbt, "--strategy", "core@1", "--alpha", "sample_momentum")
+    assert json.loads(both.stdout)["error"]["message"] == "give --alpha or --strategy, not both."
+    shadow = ok_run(live_dry(pbt, "--strategy", "core@1", "--dry-run"))
+    assert shadow["strategy"]["version"] == 1 and shadow["dry_run"] is True
+    unknown = live_dry(pbt, "--strategy", "core@9")
+    assert json.loads(unknown.stdout)["error"]["code"] == "STRATEGY_NOT_FOUND"
+
+    confirmed(pbt, "assign", "fake:main", "core@1")
+    clock.assign = LAST + timedelta(hours=1)
+    other = live_dry(pbt, "--strategy", "core@2", "--live")
+    assert "must name the account's active version" in json.loads(other.stdout)["error"]["message"]
+    assert fake_orders(home) == []
+    settings = load_settings({"VT_HOME": str(home)})
+    with strategy_db.connect(settings) as conn:
+        rows = strategy_db.decisions_of(conn, "fake:main", ("core", 1), dry_run=True)
+    assert len(rows) == 1  # the shadow run was kept: it is the evidence of a refit's shadow stage
+
+
+def test_roll_back_through_the_cli_takes_the_version_before(
+    account: Callable[..., Any], home: Path, clock: Clock
+) -> None:
+    pbt = account
+    settings = load_settings({"VT_HOME": str(home)})
+    with strategy_db.connect(settings) as conn:
+        strategy_db.add_assignment(conn, "fake:main", "assign", ("core", 1), "2024-11-10T00:00:00Z",
+                                   "ap_seeded", [], "terminal:t", "2024-11-09T12:00:00Z")  # fmt: skip
+        strategy_db.add_assignment(conn, "fake:main", "assign", ("core", 2), "2024-11-12T00:00:00Z",
+                                   "ap_seeded2", [], "terminal:t", "2024-11-11T12:00:00Z")  # fmt: skip
+
+    back = confirmed(pbt, "assign", "fake:main", "--rollback")
+
+    assert back["action"] == "rollback" and back["to"] == {"strategy": "core", "version": 1}
+    assert back["from"] == {"strategy": "core", "version": 2}
+    items = ok(pbt, "strategies", "history", "fake:main")["items"]
+    assert [(i["action"], i["version"]) for i in items] == [
+        ("rollback", 1),
+        ("assign", 2),
+        ("assign", 1),
+    ]
+    both = pbt("strategies", "assign", "fake:main", "core@1", "--rollback", "--json")
+    assert json.loads(both.stdout)["error"]["code"] == "STRATEGY_INVALID"
+    neither = pbt("strategies", "assign", "fake:main", "--json")
+    assert json.loads(neither.stdout)["error"]["code"] == "STRATEGY_INVALID"
+
+
+def test_the_text_of_a_preview_and_of_a_confirmed_change(account: Callable[..., Any]) -> None:
+    pbt = account
+
+    shown = pbt("strategies", "assign", "fake:main", "core@1")
+
+    assert shown.code == 0, shown.stderr
+    for part in ("fake:main (SANDBOX)", "assign: no version -> core@1", "preview_id", "Gates",
+                 "paper_stage", "Orders at the next decision bar", "Nothing changed. Every gate passed.",
+                 "--confirm ap_"):  # fmt: skip
+        assert part in shown.stdout
+    ident = next(line.split()[-1] for line in shown.stdout.splitlines() if "preview_id" in line)
+    done = pbt("strategies", "assign", "fake:main", "core@1", "--confirm", ident)
+    assert "Recorded by terminal:" in done.stdout and "no order was sent" in done.stdout
