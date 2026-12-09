@@ -1,0 +1,103 @@
+# The sandbox proof
+
+Step 1 of Spec 33 section 14.3 (D-110): a venue is proven against its sandbox before any
+supervised live order. `tests/python/test_sandbox_proof.py` holds one scenario for each of
+`binance-sandbox`, `okx-sandbox`, `bybit-sandbox` and `dnse-sandbox`. It runs offline on recorded
+answers in every test run. Only a person runs it against a sandbox.
+
+## What a sandbox run does
+
+In a temporary home, through `ConnectorService`:
+
+1. adds an account `<venue>-sandbox:proof` with a cap of 100 USDT (DNSE: 20,000,000 VND), one
+   order a day;
+2. signs in, reads the account, the instruments and the quote;
+3. sends **one BUY LIMIT order** that cannot fill: 20 % below the bid (DNSE: 10 %), sized about
+   10 USDT (DNSE: one lot of 100 shares);
+4. reads the open orders, cancels the order by `client_order_id`, reads them again;
+5. repeats the same id, which must answer `duplicate: true` with no order request;
+6. reads `fills_since` twice, the second time from the cursor of the first.
+
+If a step fails after the order left, it still cancels. Ctrl+C pressed once does the same; a
+second press stops the cleanup too. The temporary home, with its journals, is removed at the end,
+so a halt set in your own `vth` home does not reach this run.
+
+Every request is also checked by the test itself before it leaves: https to the venue's one
+sandbox host (OKX shares its host with production, so each request must carry
+`x-simulated-trading: 1`), at most one order, that order exactly the planned BUY LIMIT, and no
+other write but its cancel and DNSE's two sign-in calls.
+
+| Connector | Host the run talks to |
+|---|---|
+| `binance-sandbox` | `testnet.binance.vision` |
+| `okx-sandbox` | `openapi.okx.com`, demo trading |
+| `bybit-sandbox` | `api-demo.bybit.com` |
+| `dnse-sandbox` | `openapi-uat.dnse.com.vn` |
+
+Each request carries the sandbox API key and its signature (OKX also the passphrase; DNSE sends
+`X-API-Key`, `X-Aux-Date`, `X-Signature` and `version`, and the trading token with its order and
+cancel).
+
+## The keys
+
+Use keys made for the sandbox (Binance spot testnet, OKX demo trading, Bybit demo trading, DNSE
+UAT). The proof takes keys from these variables only, and never writes their values to disk.
+
+| Connector | Variables |
+|---|---|
+| `binance-sandbox` | `VT_CONNECTORS_BINANCE_SANDBOX_API_KEY`, `VT_CONNECTORS_BINANCE_SANDBOX_API_SECRET` |
+| `okx-sandbox` | `VT_CONNECTORS_OKX_SANDBOX_API_KEY`, `VT_CONNECTORS_OKX_SANDBOX_API_SECRET`, `VT_CONNECTORS_OKX_SANDBOX_PASSPHRASE` |
+| `bybit-sandbox` | `VT_CONNECTORS_BYBIT_SANDBOX_API_KEY`, `VT_CONNECTORS_BYBIT_SANDBOX_API_SECRET` |
+| `dnse-sandbox` | `VT_CONNECTORS_DNSE_SANDBOX_API_KEY`, `VT_CONNECTORS_DNSE_SANDBOX_API_SECRET` |
+
+Set them in the one terminal you run the proof in, without putting a value into the shell history
+(bash: `read -rs NAME && export NAME`), and close the terminal afterwards.
+
+## Running it
+
+From the repository root, one venue at a time:
+
+```bash
+pytest -m "network and live" tests/python/test_sandbox_proof.py -k <venue> -rs -s
+```
+
+`<venue>` is `binance`, `okx`, `bybit` or `dnse`. Without every variable of the venue its
+scenario is skipped with `no sandbox keys`. No other marker selection runs it, and it is skipped
+when `CI` is set, so `make check` and CI never reach a sandbox. Do not add `-n`, `-l` or
+`--full-trace`.
+
+| Optional variable | Meaning | Default |
+|---|---|---|
+| `VT_SANDBOX_PROOF_<VENUE>_SYMBOL` | the symbol to order, `<VENUE>` upper case | `BTCUSDT`, `BTC-USDT` (OKX), `BTCUSDT`, `VGI` (DNSE) |
+| `VT_SANDBOX_PROOF_DNSE_OTP_TYPE` | `email_otp` or `smart_otp` | `email_otp` |
+
+### DNSE
+
+- Run it in a terminal, during trading hours. The run asks for the 6-digit code at a hidden
+  prompt: with `email_otp` DNSE first emails it to the account's owner; with `smart_otp` take it
+  from the DNSE app. The code mints an 8-hour trading token that stays in memory. While the
+  prompt waits, pytest may print a stack dump after 120 s; it holds no value.
+- The order must lie inside the day's price band. HOSE stocks (7 %) leave no room for a 10 %
+  distance, so use a UPCoM stock (15 %). With no room the run stops with `ORDER_REJECTED` and its
+  floor and ceiling, and nothing is sent. Pick another symbol; the distance is not reduced.
+- The quote must be at most 5 s old, the service's own rule for a usable price. A quiet stock
+  stops the run with `no usable touch ... stale`.
+
+## If it names an order
+
+`AN ORDER MAY STILL BE OPEN`, or `The cancel was not confirmed`, comes with the side, quantity,
+symbol, price and `client_order_id`. Look for that order in the venue's sandbox screen and cancel
+it if it is there. DNSE's order carries no client id, so after a lost answer the run cannot tell
+which order is its own and touches none.
+
+## What to record
+
+In the pull request or issue: the venue, the date, the commit, and `passed` or the failing step
+with its error code and the printed request lines. For a difference from the recorded answers,
+add a sanitized answer under `vector_trading/connectors/venues/<venue>/fixtures/` and the fix in
+the sandbox half or `wire.py`.
+
+**Never record a key, a secret, a passphrase, a one-time code, a trading token, an account number
+or an order id of the venue**: not in a fixture, a log, a screenshot, the pull request or a chat
+(Spec 33 section 14.4, rule 7). Replace each with a placeholder, as the notes of each venue do.
+The proof's own output leaves them out; a venue's screen or a raw request log does not.
