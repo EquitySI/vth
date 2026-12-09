@@ -39,8 +39,8 @@ def returns() -> dict[str, list[float]]:
     return {name: log_returns(bars("factor-sim", name)) for name in NAMES}
 
 
-def test_the_source_lists_both_markets() -> None:
-    assert [m.id for m in SOURCE.markets] == ["random-walk", "factor-sim"]
+def test_the_source_lists_its_markets() -> None:
+    assert [m.id for m in SOURCE.markets] == ["random-walk", "factor-sim", "futures-sim"]
     market = SOURCE.market("factor-sim")
     assert market.name == "Simulated market with structure"
     assert "1d" in market.intervals
