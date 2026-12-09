@@ -191,7 +191,12 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
             raise
 
     envelope = runner.run_in_process(
-        _root(), body.argv, shared=_shared(request), stdin=stdin_val, gone=gone
+        _root(),
+        body.argv,
+        shared=_shared(request),
+        stdin=stdin_val,
+        gone=gone,
+        actor=_actor(device_id),
     )
     dur = int((time.monotonic() - t0) * 1000)
 
@@ -213,6 +218,12 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
         )
 
     return JSONResponse(content=_plain(envelope))
+
+
+def _actor(device_id: str | None) -> str | None:
+    """The actor of a call: a paired device (``device:<id>``, Spec 33 section 14.6), else the
+    runner's own rule."""
+    return None if device_id is None else f"device:{device_id}"
 
 
 def _plain(value: Any) -> Any:
@@ -410,6 +421,7 @@ def stream(body: StreamCall, request: Request) -> Any:
                 cancel=token,
                 stdin=stdin_val,
                 gone=gone.is_set,
+                actor=_actor(device_id),
             )
             dur = int((time.monotonic() - t0) * 1000)
             if is_remote and remote_state is not None:

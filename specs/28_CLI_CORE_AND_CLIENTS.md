@@ -152,7 +152,7 @@ exists, has its text and JSON form and a test.
 | bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
 | bots schedules | `bots schedules board` (`vt.bots.schedules.board.v1`): the runs and the fire times to come of every schedule over 24 hours or 7 days ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.15; not in the `mobile` scope or a worker's or head's) | G | | [x] |
 | connectors | `connectors list`, `show`, `add`, `accounts`, `auth`, `enable`, `disable`, `halt`, `resume`, `remove`, `doctor`, `account`, `instruments`, `submit`, `cancel`, `orders`, `fills` ([Spec 33](33_LIVE_CONNECTORS.md) section 10) | G | | [x] |
-| connectors | `connectors log` (`vt.connectors.log.v1`): an account's orders and events, newest first (planned, [Spec 33](33_LIVE_CONNECTORS.md) section 14.6, with CCR-33-7; not in the `mobile` scope) | G | | [ ] |
+| connectors | `connectors log` (`vt.connectors.log.v1`): an account's orders and events, newest first ([Spec 33](33_LIVE_CONNECTORS.md) section 14.6, CCR-33-7; read-only, not in the `mobile` scope) | G | | [x] |
 | exec | `exec run` ([Spec 35](35_EXECUTION_MODEL.md) section 13; dry run by default, `--live` sends) | G | | [x] |
 | live | `live drift` (read only: the order audit and the paper state, no venue call; [Spec 33](33_LIVE_CONNECTORS.md) section 10.2) | G | | [x] |
 | export | `export keys create`, `list`, `show`, `revoke` ([Spec 38](38_LIVE_EXPORT.md)) | G | | [ ] |

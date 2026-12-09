@@ -266,6 +266,7 @@ REFUSED: frozenset[str] = frozenset(
         "connectors enable",
         "connectors disable",
         "connectors resume",
+        "connectors log",
         "connectors remove",
         "connectors submit",
         "connectors cancel",

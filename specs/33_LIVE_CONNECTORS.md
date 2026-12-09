@@ -695,7 +695,7 @@ output.
 | CCR-33-4 | D8, D11 and section 10: MCP proposes orders and cancels, and only `vth export actions confirm`, in a terminal, sends them through this service ([Spec 38](38_LIVE_EXPORT.md) section 7.4, [D-92](24_DECISIONS_AND_OPEN_QUESTIONS.md)). D8 states the cross-process account lock and that the MCP bound relies on the BUY LIMIT value. | Specs 33 and 38 |
 | CCR-33-5 | D9 and section 5.6 (#307): the service hands one `client_order_id` to the connector at most once, through a per-account send journal written before the send, and the daily caps count every reserved id. A repeat is answered without a venue call for every connector. Reach: one home and one account name. | Spec 33 |
 | CCR-33-6 | D8, sections 4 and 9 (#314): the caps state their currency. Each account stores `caps_currency` (account document version 2; version 1 reads as none), a real order is sent only for a symbol whose `Connector.instrument(symbol).quote` equals it, a missing currency is `CONNECTOR_CONFIG` and another currency `ORDER_CONSTRAINT`, both on field `caps_currency`; no conversion. `Connector.instrument` is an optional method with a default, proved by behaviour 30; no contract revision bump. | Spec 33 |
-| CCR-33-7 | Section 14.6 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583; planned, not built): the account trail. `ConnectorService` appends every halt, resume, enable, disable and successful sign-in to `<home>/connectors/<connector>-<account>.events.jsonl` (`0600`) under the account's file lock, with its actor and no secret (D7); every order audit row gains `actor` (`user`, `bot:<id>`, `device:<id>`, `live` or `export`; a row written before reads as `null`); `vth connectors log <key>` reads the two files and changes nothing. What an order does, the caps, the guard, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
+| CCR-33-7 | Section 14.6 ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583; built, issue #619): the account trail. `ConnectorService` appends every halt, resume, enable, disable and successful sign-in to `<home>/connectors/<connector>-<account>.events.jsonl` (`0600`) under the account's file lock, with its actor and no secret (D7); every order audit row gains `actor` (`user`, `bot:<id>`, `device:<id>`, `live` or `export`; a row written before reads as `null`); `vth connectors log <key>` reads the two files and changes nothing. What an order does, the caps, the guard, the send journal and the halt file do not change; no contract revision bump. | Spec 33 |
 
 ## 13. Checklist
 
@@ -770,7 +770,7 @@ connectors: no sandbox account is ever turned into a live one.
 | No supervised first live order | Nobody has watched an order go from the guard to a venue fill and back through `fills_since` |
 | No continuous live session | `vth live run` decides one bar; running every bar needs a person or an outside scheduler (D12) |
 | No live state on the screens | The workspace and the phone show accounts but not a running live session; the phone cannot stop an account |
-| No trail of account events | The order audit records each order sent, dry-run, refused or cancelled, but nothing records who halted, resumed, enabled or disabled an account, or when it signed in, so the Logs view of [Spec 16](16_WEB_UI.md) section 18.43 cannot show them (14.6) |
+| No trail of account events (built: 14.6) | The order audit records each order sent, dry-run, refused or cancelled, but nothing recorded who halted, resumed, enabled or disabled an account, or when it signed in, so the Logs view of [Spec 16](16_WEB_UI.md) section 18.43 cannot show them (14.6) |
 | No derivatives | Vietnam futures and crypto perpetuals need margin, leverage and funding in the contract |
 
 ### 14.3 Order of work
@@ -845,10 +845,10 @@ Run by a person, at the PC, during the venue's trading hours, one venue at a tim
 The person records the date, the venue, the caps and each step's outcome, with no key, account number
 or order id of the venue, in the venue notes of the connector package.
 
-### 14.6 The account trail (planned, CCR-33-7)
+### 14.6 The account trail (built, CCR-33-7)
 
-> Planned ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It adds a file and a command and
-> a field to the audit row of sections 1 to 13: CCR-33-7, recorded in section 12 before any code.
+> Built ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #619). It adds a file and a command and
+> a field to the audit row of sections 1 to 13: CCR-33-7, recorded in section 12 before the code.
 
 The Logs view ([Spec 16](16_WEB_UI.md) section 18.43) shows what happened to an account and who did
 it. The order audit already holds the orders; the account events have no record today
@@ -863,14 +863,27 @@ it. The order audit already holds the orders; the account events have no record 
 - **Actor.** `user` (the person at the PC or a terminal), `bot:<id>` (`VT_BOT_ID` is set),
   `device:<device id>` (the remote gateway, [Spec 30](30_MOBILE_REMOTE.md)), `live` (a live session of
   step 3) or `export` (`vth export actions confirm`). Audit rows gain the same `actor` key; a row
-  written before CCR-33-7 reads as `actor: null`.
+  written before CCR-33-7 reads as `actor: null`. The runner decides it once for a call: the call's
+  own actor (`device:<id>` for a paired device), else `bot:<VT_BOT_ID>`, else `user`; a
+  `VT_BOT_ID` that is not a bot id reads `bot:unknown`. `ConnectorService` is built with it and
+  refuses any other text; `live` is not written until the live sessions of step 3 exist.
+- **Writing.** Each event is appended after the change it records, under the account lock of D8,
+  which the append waits for at most 5 s: a lock still held does not stop the line, and a trail
+  that cannot be written is logged and never undoes or refuses a halt, a resume, an enable, a
+  disable or a sign-in. `reason` is one line of at most 500 characters with every secret value of
+  the account masked (`***`); a `halt` with no reason has `null`. A `sign_in` is the end of a
+  successful `vth connectors auth`, not a session restored or refreshed by a later call.
 - **Command.** `vth connectors log <key> [--limit N]` (`vt.connectors.log.v1`, gateway yes, phone
   no): `{"key", "items": [...], "total"}`, newest first, `--limit` 1 to 500 (default 100). An item is
   `{"at", "kind", "actor", "client_order_id", "symbol", "side", "order_value", "currency",
   "price_source", "error", "reason"}`, where the audit gives `kind` `sent` (a `submit` row with
   `dry_run` false and `sent` true), `dry_run`, `refused` (an `error` and nothing sent) or `cancel`, and
   the events file gives the five event kinds; fields an item lacks are null. It reads the two files
-  and changes nothing.
+  and changes nothing. A `submit` row that sent nothing is `refused` when it has an `error` and
+  also when it is a repeat of a sent id; a dry run the guard refused is `refused` too. `error` is
+  the error code of the row, never its message. `total` counts every item, whatever `--limit`;
+  items of one instant keep the file order, the later line first and an event before an order; a
+  line of either file that is not a complete row or event is skipped.
 - **Not in the trail.** A strategy switch is read from `strategies history <key>`, whose items carry
   `by` and `at` ([Spec 40](40_STRATEGIES.md) section 11); the view merges them. A raw file or line number is never
   shown.

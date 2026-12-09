@@ -71,7 +71,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Final, TypeVar
 
-from vector_trading.connectors import registry, valuation
+from vector_trading.connectors import registry, trail, valuation
 from vector_trading.connectors.audit_scan import (
     DamagedLine,
     damage_refusal,
@@ -218,13 +218,19 @@ class OrderAudit:
         result: Mapping[str, Any] | None,
         error: ConnectorError | None,
         latency_ms: int,
+        actor: str | None = None,
     ) -> None:
-        """Append one row; ``result`` and ``error`` are exclusive."""
+        """Append one row; ``result`` and ``error`` are exclusive.
+
+        ``actor`` is who sent the call (Spec 33 section 14.6); a row written before it reads as
+        ``None``.
+        """
         if action not in AUDIT_ACTIONS:
             raise ValueError(f"invalid order audit action '{action}'")
         entry: dict[str, Any] = {
             "at": format_audit_timestamp(at),
             "action": action,
+            "actor": actor,
             "account": account,
             "environment": environment.value,
             "dry_run": bool(dry_run),
@@ -452,10 +458,13 @@ class ConnectorService:
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
     ``lock_wait`` is how many seconds a ``submit`` or ``cancel`` waits for the account lock.
     ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
-    ``on_alert`` is given when the service is built, like its clock, and the connector package
-    imports nothing outside itself: ``halt`` calls it after the halt file is written and
-    ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5). An error
-    inside it is logged and goes no further: a halt happens even when its alert is not written.
+    ``actor`` is who the calls of this service are for (``user``, ``export``, ``bot:<id>`` or
+    ``device:<id>``, Spec 33 section 14.6): it is written in every audit row and in every account
+    event (``trail``). ``on_alert`` is given when the service is built, like its clock, and the
+    connector package imports nothing outside itself: ``halt`` calls it after the halt file is
+    written and ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5).
+    An error inside it is logged and goes no further: a halt happens even when its alert is not
+    written.
     """
 
     def __init__(
@@ -470,15 +479,17 @@ class ConnectorService:
         lock_wait: float = 30.0,
         abandoned: Gone | None = None,
         on_alert: OnAlert | None = None,
+        actor: str = "user",
     ) -> None:
         self.root = Path(home) / "connectors"
+        self.actor = trail.check_actor(actor)
         self.store = store if store is not None else FileStore(self.root)
         self._clock = clock
         self._monotonic = monotonic
         self._overrides = {key: dict(value) for key, value in (overrides or {}).items()}
         self._classes = dict(connectors) if connectors is not None else None
         self._on_alert = on_alert
-        self._machine = AuthMachine(self.store, clock, on_alert)
+        self._machine = AuthMachine(self.store, clock, on_alert, self._signed_in)
         self._open: dict[str, Connector] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
@@ -563,10 +574,55 @@ class ConnectorService:
         """``<home>/connectors/<connector>-<account>.halt``; its presence stops every submit."""
         return self.root / f"{ref.connector}-{ref.account}.halt"
 
+    def _secrets(self, document: AccountDocument) -> list[str]:
+        """Every secret value of the account, stored or from the environment, to mask a reason."""
+        cls = self._connector_class(document.connector, document.environment)
+        values = {**document.fields, **self._env_fields(cls)}
+        return [
+            values[spec.name]
+            for spec in cls.fields
+            if spec.kind is FieldKind.SECRET and spec.name in values
+        ]
+
+    def _record(
+        self,
+        document: AccountDocument,
+        kind: str,
+        reason: str | None = None,
+        caps: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Append one event to the account's trail (``trail``), after the change is made.
+
+        A trail that cannot be written is logged and goes no further: a halt happens, and an
+        enable or a sign-in stands, even when its line is lost. The audit of the orders is
+        separate and unchanged.
+        """
+        try:
+            trail.append_event(
+                self.root,
+                document.connector,
+                document.account,
+                at=self._clock(),
+                kind=kind,
+                actor=self.actor,
+                reason=reason,
+                caps=caps,
+                secrets=self._secrets(document),
+                lock_wait=self._lock_wait,
+            )
+        except OSError as exc:
+            logger.warning(
+                "the %s of %s was not recorded: %s", kind, document.key, type(exc).__name__
+            )
+
+    def _signed_in(self, document: AccountDocument) -> None:
+        """A successful ``connectors auth`` (``AuthMachine`` calls it once the plan is done)."""
+        self._record(document, "sign_in")
+
     def audit(self, target: str) -> OrderAudit:
         """The order audit of one account."""
         ref = AccountRef.parse(target)
-        return OrderAudit(self.root / f"{ref.connector}-{ref.account}.orders.jsonl")
+        return OrderAudit(trail.orders_path(self.root, ref.connector, ref.account))
 
     def send_journal(self, target: str) -> SendJournal:
         """The send journal of one account: every id handed to its connector (D9)."""
@@ -907,12 +963,27 @@ class ConnectorService:
             caps_currency=currency,
         )
         logger.warning("account %s: live submits enabled, cap %s %s", document.key, cap, currency)
+        self._record(
+            document,
+            "enable",
+            caps={
+                "max_order_value": str(document.max_order_value),
+                "max_orders_per_day": document.max_orders_per_day,
+                "max_notional_per_day": (
+                    None
+                    if document.max_notional_per_day is None
+                    else str(document.max_notional_per_day)
+                ),
+                "caps_currency": document.caps_currency,
+            },
+        )
         return self._view(document)
 
     def disable(self, target: str) -> dict[str, Any]:
         """Clear ``live_enabled``; caps are kept. A ``SANDBOX`` account with a cap still sends."""
         document = self._save(self._document(AccountRef.parse(target)), live_enabled=False)
         logger.info("account %s: live submits disabled", document.key)
+        self._record(document, "disable")
         return self._view(document)
 
     def halt(self, target: str, reason: str = "") -> dict[str, Any]:
@@ -928,6 +999,7 @@ class ConnectorService:
         body = {"at": format_audit_timestamp(self._clock()), "reason": reason}
         atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
         logger.warning("account %s halted", ref.key)
+        self._record(document, "halt", reason)
         if not already:
             notify(
                 self._on_alert,
@@ -946,10 +1018,11 @@ class ConnectorService:
     def resume(self, target: str) -> dict[str, Any]:
         """Remove the halt file."""
         ref = AccountRef.parse(target)
-        self._document(ref)
+        document = self._document(ref)
         with contextlib.suppress(FileNotFoundError):
             self.halt_path(ref).unlink()
         logger.info("account %s resumed", ref.key)
+        self._record(document, "resume")
         return {"key": ref.key, "halted": False}
 
     # ------------------------------------------------------------------ auth
@@ -1916,4 +1989,5 @@ class ConnectorService:
             result=result,
             error=error,
             latency_ms=latency,
+            actor=self.actor,
         )

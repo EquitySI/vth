@@ -81,6 +81,7 @@ BUY = {
 AUDIT_KEYS = {
     "at",
     "action",
+    "actor",
     "account",
     "environment",
     "dry_run",
@@ -862,6 +863,7 @@ async def test_end_to_end_on_a_file_store(tmp_path: Path, clock: Clock) -> None:
     names = sorted(path.name for path in root.iterdir())
     assert names == [
         "fake-main.enc",
+        "fake-main.events.jsonl",
         "fake-main.orders.jsonl",
         "fake-main.sends.jsonl",
         "key",

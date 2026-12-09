@@ -113,6 +113,9 @@ class Call:
     shared: Shared | None = None
     #: True once the gateway's HTTP caller has disconnected (``None`` outside the gateway).
     gone: Callable[[], bool] | None = None
+    #: Who runs the call, for the account trail (Spec 33 section 14.6): ``device:<device id>`` for
+    #: a paired device through the gateway. ``None``: the bot of ``VT_BOT_ID``, else ``user``.
+    actor: str | None = None
 
 
 _CALL: ContextVar[Call | None] = ContextVar("vt_cli_call", default=None)
@@ -243,6 +246,22 @@ class Env:
     @property
     def shared(self) -> Shared | None:
         return self.call.shared
+
+    @property
+    def actor(self) -> str:
+        """Who runs this command: the call's actor, else ``bot:<VT_BOT_ID>``, else ``user``.
+
+        A ``VT_BOT_ID`` that is not a bot id is ``bot:unknown``, so no odd text reaches a file.
+        """
+        if self.call.actor:
+            return self.call.actor
+        bot = os.environ.get("VT_BOT_ID", "").strip()
+        if not bot:
+            return "user"
+        from vector_trading.connectors.trail import ACTORS  # not at module level: ``--help``
+
+        actor = f"bot:{bot}"
+        return actor if ACTORS.fullmatch(actor) else "bot:unknown"
 
     @property
     def gone(self) -> Callable[[], bool] | None:
@@ -638,10 +657,12 @@ def run_in_process(
     cancel: Any = None,
     stdin: str | None = None,
     gone: Callable[[], bool] | None = None,
+    actor: str | None = None,
 ) -> dict[str, Any]:
     """Run ``vth <argv>`` without printing and return its ``--json`` envelope.
 
-    Only commands registered with ``gateway=True`` run. A failure of any kind is an envelope
+    ``actor`` is who runs it, for the account trail (``Call.actor``). Only commands registered
+    with ``gateway=True`` run. A failure of any kind is an envelope
     with ``ok: false``; this function does not raise for a bad command.
     """
     spec = resolve(argv)
@@ -676,6 +697,7 @@ def run_in_process(
         stdin=stdin,
         shared=shared,
         gone=gone,
+        actor=actor,
     )
     token = _CALL.set(call)
     try:
