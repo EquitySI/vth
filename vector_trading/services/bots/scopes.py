@@ -517,6 +517,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "live run",
         "exec run",
         "serve",
+        "worker",
         "ui",
         "tui",
         "remote pair",

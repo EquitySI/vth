@@ -524,6 +524,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     # (tests/cli/test_json_contract_gaps.py).
     "ui": (("--port", "8000", "--no-open"), None),
     "tui": (("--binary", "/nonexistent/vth-tui"), None),
+    # Without --stdio the worker refuses before it takes a pipe: one error envelope. The loop
+    # itself runs in a real subprocess (tests/cli/test_worker.py).
+    "worker": ((), None),
     "paper start": (("-a", "nope", "--feed", "dataset:sample_panel"), None),
     "paper status": ((), None),
     "paper pause": ((), None),

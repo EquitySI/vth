@@ -41,6 +41,7 @@ from vector_trading.cli.commands import (
     schedules,
     serve,
     strategies,
+    worker,
 )
 from vector_trading.cli.commands import exec as exec_
 from vector_trading.product import ALIAS_UNTIL, LEGACY_PROG, PRODUCT, PROG
@@ -209,6 +210,7 @@ exec_.add(app)
 export.add(app)
 examples.add(app)
 plugins.add(app)
+worker.add(app)
 
 
 def root_command() -> Any:
