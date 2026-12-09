@@ -148,7 +148,9 @@ class AuthMachine:
     """Advances and restores the authentication of one account document.
 
     It writes every state change to ``store`` itself, including the cleared ``pending`` before
-    ``ChallengeExpired`` is raised, so the caller never persists half a transition.
+    ``ChallengeExpired`` is raised, so the caller never persists half a transition. ``on_sign_in``
+    is called with the document once a plan has finished, that is a successful ``connectors auth``
+    (Spec 33 section 14.6); a session restored or refreshed by ``ensure_authenticated`` is not one.
     """
 
     def __init__(
@@ -156,10 +158,12 @@ class AuthMachine:
         store: CredentialStore,
         clock: Callable[[], datetime],
         on_alert: OnAlert | None = None,
+        on_sign_in: Callable[[AccountDocument], None] | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
         self._on_alert = on_alert
+        self._on_sign_in = on_sign_in
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
         updated = replace(document, updated_at=self._clock(), **changes)
@@ -260,7 +264,10 @@ class AuthMachine:
                 session={"expires_at": None, "method": step.kind.value, "step_id": step.id},
             )
             logger.info("account %s authenticated", document.key)
-            return None, self._save(document, **changes)
+            signed_in = self._save(document, **changes)
+            if self._on_sign_in is not None:
+                self._on_sign_in(signed_in)
+            return None, signed_in
         assert next_step is not None  # noqa: S101 - finished covers None
         changes.update(
             pending=PendingStep(
