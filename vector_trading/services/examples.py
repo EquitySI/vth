@@ -29,7 +29,9 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError, VectorTradingError
 from vector_trading.examples import book as example_book
 from vector_trading.services import alerts as alerts_service
+from vector_trading.services import examples_guide
 from vector_trading.services.bots._lock import _try_lock, _unlock
+from vector_trading.services.examples_book import prepare_book
 from vector_trading.services.settings import Settings
 
 DATASET = "example_sim"
@@ -52,7 +54,6 @@ LOCK = ".examples.lock"
 MARKER = ".examples-seeded"
 LOG = "examples.log"
 GUIDE = "EXAMPLES.md"
-BOOK_FILE = "example_book.yaml"
 
 STEP_SCHEMA = "vt.examples.step.v1"
 CREATED_KINDS = ("alphas", "datasets", "runs", "optimizations", "departments", "bots")
@@ -359,80 +360,6 @@ def copy_demo_alphas(alphas_dir: Path) -> list[str]:
     return list(DEMOS)
 
 
-def _futures_dataset(settings: Settings) -> None:
-    """Makes the dataset ``example_fut``: the simulated index future, with the ``contract`` each
-    bar belongs to. The ``synthetic`` source makes the bars on this PC; a download keeps no
-    ``contract`` column yet, so the file is written here and imported as an uploaded file is."""
-    import io
-
-    import polars as pl
-
-    from vector_trading.services import data as data_service
-    from vector_trading.services.sources.base import DownloadRequest, parse_day
-    from vector_trading.services.sources.synthetic import SyntheticSource
-
-    now = datetime.now(UTC)
-    request = DownloadRequest(
-        "synthetic",
-        "futures-sim",
-        [example_book.FUTURES_SYMBOL],
-        "1d",
-        parse_day(example_book.DATA_START, now),
-        parse_day(example_book.DATA_END, now),
-    )
-    source = SyntheticSource()
-    bars = [bar for chunk in source.plan(request) for bar in source.fetch(chunk, request)]
-    frame = pl.DataFrame(
-        {
-            "datetime": [bar.end for bar in bars],
-            "symbol": [example_book.FUTURES_SYMBOL] * len(bars),
-            "open": [bar.open for bar in bars],
-            "high": [bar.high for bar in bars],
-            "low": [bar.low for bar in bars],
-            "close": [bar.close for bar in bars],
-            "volume": [bar.volume for bar in bars],
-            "contract": [getattr(bar, "contract", "") for bar in bars],
-        },
-        schema={
-            "datetime": pl.Datetime("ns", "UTC"),
-            "symbol": pl.String,
-            "open": pl.Float64,
-            "high": pl.Float64,
-            "low": pl.Float64,
-            "close": pl.Float64,
-            "volume": pl.Float64,
-            "contract": pl.String,
-        },
-    )
-    buffer = io.BytesIO()
-    frame.write_parquet(buffer)
-    name = example_book.FUTURES_DATASET
-    data_service.save_upload(
-        settings, name, f"{name}.parquet", buffer.getvalue(), "synthetic", "futures-sim"
-    )
-
-
-def prepare_book(settings: Settings) -> None:
-    """What the example book reads besides ``example_sim``: its two profiles in the home's
-    profiles folder and the dataset ``example_fut``, and the book itself as ``example_book.yaml``
-    in the home, for ``vth backtest --book``. A file that exists stays as it is."""
-    settings.profiles_dir.mkdir(parents=True, exist_ok=True)
-    for market_id, text in example_book.PROFILES.items():
-        with (
-            contextlib.suppress(FileExistsError),
-            (settings.profiles_dir / f"{market_id}.yaml").open("x", encoding="utf-8") as file,
-        ):
-            file.write(text)
-    name = example_book.FUTURES_DATASET
-    if not (settings.data_dir / f"{name}.parquet").is_file():
-        _futures_dataset(settings)
-    with (
-        contextlib.suppress(FileExistsError),
-        (settings.home / BOOK_FILE).open("x", encoding="utf-8") as file,
-    ):
-        file.write(example_book.BOOK_YAML)
-
-
 def _answer(stdout: str) -> dict[str, Any]:
     """The envelope a child printed, or an empty mapping."""
     try:
@@ -479,60 +406,6 @@ def _run_command(step: Step, args: tuple[str, ...], spawn: Spawn) -> _Done:
 
 def _stored(store: Any, run_id: str | None) -> bool:
     return bool(run_id) and store.find_run(run_id) is not None
-
-
-def _guide(built: datetime, states: Mapping[int, str]) -> str:
-    def mark(*indexes: int) -> str:
-        bad = any(states.get(index) != "ok" for index in indexes)
-        return " (not all made: see examples.log)" if bad else ""
-
-    bots = ", ".join(f"`{bot_id}`" for bot_id, _name, _template in BOTS)
-    alphas = ", ".join(f"`{name}`" for name in DEMOS)
-    return f"""# The examples
-
-Built on {built:%Y-%m-%d %H:%M} UTC by `vth examples generate`. Everything here is simulated and
-generated on this PC: it is **not market data**. Delete it any time.
-
-## What was created
-
-- **Dataset `{DATASET}`**{mark(2)}: 8 symbols, daily bars 2021-01-01 to 2024-12-31, from the
-  `factor-sim` market of the `synthetic` source. One shared market factor; every symbol has a slow
-  trend and a fast gap that reverts (Spec 27).
-- **Alphas** in `alphas/`{mark(1)}: {alphas}. Open them in Alphas to read the code and the
-  parameters.
-- **Runs**{mark(3, 4, 5, 6)}: one backtest per demo alpha on profile `{PROFILE}`. A comparison of
-  `demo_trend` with its risk controls{mark(7)}. An optimization of `demo_momentum` over
-  `lookback` with a train and test split{mark(8)}: a short lookback fails and a long one earns. A
-  walk-forward optimization of `demo_reversion` over `window`{mark(9)}. They are on the Runs page.
-- **A book**{mark(14)}: `{example_book.BOOK_NAME}`, two legs on simulated data: long stocks (the
-  `demo_momentum` alpha on `{DATASET}`, profile `{example_book.STOCK_PROFILE}`, kind stock) hedged
-  by a short index future (dataset `{example_book.FUTURES_DATASET}`, profile
-  `{example_book.FUTURE_PROFILE}`, kind future, rolled each month). Both profiles are in
-  `profiles/` and the book is `{BOOK_FILE}` in this folder; its run is on the Runs page, with each
-  leg beside the book.
-- **Bots** in the `{DEPARTMENT}` department{mark(10, 11, 12, 13)}: {bots}, made from the shipped
-  templates. None was started. They have no harness: choose one in a bot's settings to chat with
-  it.
-
-## Read it
-
-Open Alphas, Runs, Bots and Data. Or on the command line:
-
-```bash
-vth runs list
-vth alphas show demo_momentum
-vth bots list
-vth backtest --book {BOOK_FILE} --validate     # check the book; nothing is computed
-```
-
-## Run it again
-
-```bash
-vth examples generate --force     # the same inputs reuse the stored runs
-```
-
-A failed step is written to `examples.log` in this folder.
-"""
 
 
 def _log_line(step: Step, done: _Done, seconds: float) -> str:
@@ -632,7 +505,12 @@ def generate(
                     if step.index == 1:
                         done = _Done("ok", None, copy_demo_alphas(settings.alphas_dir))
                     elif step.args is None:
-                        _write(home / GUIDE, _guide(started, states))
+                        _write(
+                            home / GUIDE,
+                            examples_guide.guide(
+                                started, states, DATASET, PROFILE, DEMOS, DEPARTMENT, BOTS
+                            ),
+                        )
                         done = _Done("ok", None, [])
                     elif step.index == BOOK_STEP:
                         prepare_book(settings)

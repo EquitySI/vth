@@ -415,15 +415,12 @@ def leg_weights(
     fingerprint: str,
     params: dict[str, Any],
     token: Any,
-    report: Progress | None = None,
+    report: Progress = lambda stage, percent, label: None,
 ) -> tuple[int | None, Any, int]:
-    """``(check_bars, weights, alpha_ms)`` of one alpha on one panel: the look-ahead pre-check
-    (when ``config.check`` is on), the alpha's weights, and the proof that they are the checked
-    ones. A backtest and each alpha leg of a book evaluate their weights through this."""
-    say: Progress = report or (lambda stage, percent, label: None)
+    """``(check_bars, weights, alpha_ms)`` of one alpha: pre-check, weights, proof."""
     fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
     check_bars = check_service.precheck(settings, request, config, df, fingerprint, token, fresh)
-    say("alpha", 25.0, spec.name)
+    report("alpha", 25.0, spec.name)
     token.check()
     started = time.monotonic()
     weights = evaluate(spec, df, params)

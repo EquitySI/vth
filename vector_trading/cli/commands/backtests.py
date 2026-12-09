@@ -248,6 +248,7 @@ def _book_backtest(
 ) -> Result:
     """``backtest --book`` and ``--book-json``: check a book, or run it and store one run."""
     from vector_trading.services import book as book_service
+    from vector_trading.services import book_run
 
     named = [flag for flag, value in given.items() if value is not None and value != []]
     if named:
@@ -265,7 +266,7 @@ def _book_backtest(
             _problems_text(problems),
             exit_code=EXIT_USER if problems else 0,
         )
-    result = book_service.run_book(
+    result = book_run.run_book(
         env.settings,
         env.store,
         mapping,

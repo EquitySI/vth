@@ -292,7 +292,7 @@ and `tests/python/test_backtest_api.py`.
 > Built: the engine (`_core.check_book`, `_core.simulate_book`, `crates/vt-core/src/book/`) and the
 > command (`vector_trading/services/book.py`, `backtest --book`, `--book-json` and `--validate`).
 > Not built yet: a strategy as a leg (below), `runs show` of the book in the UI, and the Python entry
-> point `backtest_book(config)` (the command calls `services.book.run_book`). Sections 1 to 12 stay
+> point `backtest_book(config)` (the command calls `services.book_run.run_book`). Sections 1 to 12 stay
 > true for a run with one profile. The profile rules are [Spec 07](07_MARKET_PROFILES.md) section 10;
 > the risk rules [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12. The new contracts (`BookConfig`,
 > the book result and the `contract` column of 13.4) are a CCR on

@@ -13,6 +13,7 @@ import typer
 
 from vector_trading.cli import metrics_line, render
 from vector_trading.cli.commands import common as c
+from vector_trading.cli.commands import runs_text
 from vector_trading.cli.runner import Env, Result, cmd, dumps
 from vector_trading.errors import AlphaNotFoundError, CancelledError, ConfigError, StoreError
 
@@ -23,8 +24,6 @@ VARIANTS = ("main", "train", "test", "raw", "managed", "benchmark")
 FORMATS = ("parquet", "csv", "json")
 OPTIMIZATION_KINDS = ("optimization", "optimize")
 MAX_PAGE_SIZE = 1000
-#: The name of a book run whose book file has none (``services/book.py`` ``DEFAULT_NAME``).
-BOOK_NAME = "book"
 
 _PAGE = Annotated[int, typer.Option(min=1, help="Page number, from 1.")]
 _PAGE_SIZE = Annotated[int, typer.Option(min=1, max=MAX_PAGE_SIZE, help="Rows per page.")]
@@ -163,87 +162,6 @@ def _rows_csv(table: dict[str, list[Any]]) -> str:
     return out.getvalue()
 
 
-def _line(metrics: dict[str, Any] | None) -> str:
-    """The metrics line of a stored result; ``-`` for one with none of its keys (a failed run,
-    an optimization as a whole)."""
-    if not metrics or not any(key in metrics for key in metrics_line.KEYS):
-        return "-"
-    return metrics_line.text(metrics)
-
-
-def _with_line_keys(step: dict[str, Any]) -> dict[str, Any]:
-    """A step whose train and test metrics hold every key of the metrics line."""
-    return {
-        **step,
-        "train_metrics": metrics_line.fill(step.get("train_metrics")),
-        "test_metrics": metrics_line.fill(step.get("test_metrics")),
-    }
-
-
-def _step_lines(steps: list[dict[str, Any]]) -> str:
-    """A train line and a test line of every step that has them (Spec 16 section 17.5)."""
-    rows = [
-        {"rank": s.get("rank"), "split": split, "line": _line(s[f"{split}_metrics"])}
-        for s in steps
-        for split in ("train", "test")
-        if s.get(f"{split}_metrics") is not None
-    ]
-    if not rows:
-        return ""
-    columns = [("rank", "Rank", "r"), ("split", "Split", "l"), ("line", "Metrics", "l")]
-    return "Metrics line\n" + render.table(rows, columns)
-
-
-def _steps_text(
-    steps: list[dict[str, Any]], order_by: str, total: int, page: int, page_size: int
-) -> str:
-    from vector_trading.services.store import step_value
-
-    rows = [
-        {
-            "rank": s.get("rank"),
-            "params": s.get("params"),
-            "train": s.get("train"),
-            "test": s.get("test"),
-            "trades": s.get("trades"),
-            "order": step_value(s, order_by),
-        }
-        for s in steps
-    ]
-    columns = [
-        ("rank", "Rank", "r"),
-        ("params", "Params", "l"),
-        ("train", "Train", "r"),
-        ("test", "Test", "r"),
-        ("trades", "Trades", "r"),
-    ]
-    if order_by not in ("rank", "train", "test", "trades"):
-        columns.append(("order", order_by, "r"))
-    footer = f"{total} steps, page {page}" + (
-        f" (next: --page {page + 1})" if page * page_size < total else ""
-    )
-    return render.join("Steps\n" + render.table(rows, columns), _step_lines(steps), footer)
-
-
-def _curve_line(curve: dict[str, dict[str, list[Any]]]) -> str:
-    if not curve:
-        return "Curve: none stored"
-    parts = [f"{name} {len(table.get('datetime', []))} points" for name, table in curve.items()]
-    return "Curve: " + ", ".join(parts)
-
-
-def _book_summary(request: dict[str, Any]) -> dict[str, Any] | None:
-    """``{"name", "legs"}`` of a book run's request; ``None`` for a run of one profile."""
-    book = request.get("book")
-    if not isinstance(book, dict):
-        return None
-    name, legs = book.get("name"), book.get("legs")
-    return {
-        "name": name if isinstance(name, str) and name else BOOK_NAME,
-        "legs": len(legs) if isinstance(legs, list) else 0,
-    }
-
-
 def _stored_book(env: Env, run: dict[str, Any]) -> dict[str, Any] | None:
     """The ``BookResult`` of a book run (Spec 10 section 13.6), from its stored result."""
     try:
@@ -253,51 +171,6 @@ def _stored_book(env: Env, run: dict[str, Any]) -> dict[str, Any] | None:
         return None
     book = body.get("book") if isinstance(body, dict) else None
     return book if isinstance(book, dict) else None
-
-
-def _leg_table(run: dict[str, Any], what: str, leg: str) -> str:
-    """The name a leg's table is stored under, ``equity@hedge``."""
-    summary = _book_summary(run.get("request") or {})
-    if summary is None:
-        raise ConfigError(f"run '{run['id']}' is not a book run: --leg names a leg of a book.")
-    legs = [item.get("id") for item in (run["request"]["book"].get("legs") or [])]
-    if leg not in legs:
-        raise ConfigError(
-            f"the book of run '{run['id']}' has no leg '{leg}'. Its legs are: "
-            f"{', '.join(str(i) for i in legs)}."
-        )
-    return f"{what}@{leg}"
-
-
-def _book_legs_text(book: dict[str, Any] | None) -> str:
-    """One line per leg of a book run, under the book's own line."""
-    if book is None:
-        return ""
-    rows = [
-        {
-            "leg": leg["id"],
-            "kind": leg["kind"],
-            "profile": leg["profile"],
-            "dataset": leg["dataset"],
-            "weight": render.pct(leg["weight"], signed=False),
-            "line": _line(leg["metrics"]),
-        }
-        for leg in book["legs"]
-    ]
-    columns = [
-        ("leg", "Leg", "l"),
-        ("kind", "Kind", "l"),
-        ("profile", "Profile", "l"),
-        ("dataset", "Dataset", "l"),
-        ("weight", "Weight", "r"),
-        ("line", "Metrics", "l"),
-    ]
-    assumptions = "\n".join(["Assumptions", *book["assumptions"]])
-    return render.join(
-        f"Book {book['name']}  {book['common_days']} common days",
-        render.table(rows, columns),
-        assumptions,
-    )
 
 
 def add(app: typer.Typer) -> None:
@@ -341,7 +214,7 @@ def add(app: typer.Typer) -> None:
                 "alpha": r.get("alpha"),
                 "dataset": r.get("dataset"),
                 "state": r.get("state"),
-                "metrics": _line(r.get("metrics")),
+                "metrics": runs_text.line(r.get("metrics")),
                 "created": r.get("created_at") or r.get("created"),
             }
             for r in rows
@@ -365,7 +238,7 @@ def add(app: typer.Typer) -> None:
             {
                 **r,
                 "metrics": metrics_line.fill(r.get("metrics")),
-                "book": _book_summary(r.get("request") or {}),
+                "book": runs_text.book_summary(r.get("request") or {}),
             }
             for r in rows
         ]
@@ -394,7 +267,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
 
         run = _run(env, run_id)
-        summary = _book_summary(run.get("request") or {})
+        summary = runs_text.book_summary(run.get("request") or {})
         data: dict[str, Any] = {
             "run": {**run, "metrics": metrics_line.fill(run.get("metrics")), "book": summary},
             "book": _stored_book(env, run) if summary is not None else None,
@@ -410,13 +283,13 @@ def add(app: typer.Typer) -> None:
                 "page_size": page_size,
                 "order_by": order_by,
                 "desc": desc,
-                "items": [_with_line_keys(s) for s in steps],
+                "items": [runs_text.with_line_keys(s) for s in steps],
             }
-            steps_text = _steps_text(steps, order_by, total, page, page_size)
+            steps_text = runs_text.steps_text(steps, order_by, total, page, page_size)
         if with_curve:
             data["curve"] = _curve(env, run)
         metrics = run.get("metrics") or {}
-        line = _line(metrics)
+        line = runs_text.line(metrics)
         head = render.record(
             [
                 ("run", run["id"]),
@@ -434,9 +307,9 @@ def add(app: typer.Typer) -> None:
             line if line != "-" else "",
             ("Metrics\n" + metrics_table(metrics)) if metrics else "",
             _events_line(run.get("events") or []),
-            _book_legs_text(data["book"]),
+            runs_text.book_legs_text(data["book"]),
             steps_text,
-            _curve_line(data["curve"]) if with_curve else "",
+            runs_text.curve_line(data["curve"]) if with_curve else "",
         )
         return Result("vt.runs.show.v1", data, text)
 
@@ -567,7 +440,7 @@ def add(app: typer.Typer) -> None:
                 )
             rows.append(row)
         lines = render.table(
-            [{"run": rid, "line": _line(metrics[rid])} for rid in run_ids],
+            [{"run": rid, "line": runs_text.line(metrics[rid])} for rid in run_ids],
             [("run", "Run", "l"), ("line", "Metrics", "l")],
         )
         table = render.table(rows, [("metric", "Metric", "l")] + [(r, r, "r") for r in run_ids])
@@ -601,7 +474,7 @@ def add(app: typer.Typer) -> None:
             raise ConfigError(f"'what' must be {', '.join((*TABLES, *extra))}.")
         name = what
         if leg is not None:
-            name = _leg_table(run, what, leg)
+            name = runs_text.leg_table(run, what, leg)
         table = env.store.get_series(run["id"], name)
         if table is None:
             raise AlphaNotFoundError(f"run '{run_id}' has no '{name}' table.")
@@ -660,7 +533,7 @@ def add(app: typer.Typer) -> None:
             "page": page,
             "page_size": page_size,
             "objective": objective,
-            "steps": [_with_line_keys(s) for s in shown],
+            "steps": [runs_text.with_line_keys(s) for s in shown],
         }
         rows = [
             {
@@ -680,4 +553,4 @@ def add(app: typer.Typer) -> None:
                 ("test", "Test", "r"),
             ],
         )
-        return Result("vt.runs.steps.v1", data, render.join(text, _step_lines(shown)))
+        return Result("vt.runs.steps.v1", data, render.join(text, runs_text.step_lines(shown)))
