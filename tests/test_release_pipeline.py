@@ -72,7 +72,7 @@ def test_every_dependency_has_a_pin_inside_its_range() -> None:
     for pin in pins:
         versions.setdefault(canonicalize_name(pin.name), []).append(pin.version)
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
-    assert len(project["dependencies"]) == 10
+    assert len(project["dependencies"]) == 11
     for text in project["dependencies"]:
         requirement = Requirement(text)
         found = versions.get(canonicalize_name(requirement.name), [])

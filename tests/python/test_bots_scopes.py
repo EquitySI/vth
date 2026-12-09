@@ -1602,3 +1602,30 @@ def test_no_bot_head_or_father_runs_a_data_cache_command(argv: list[str]) -> Non
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+# -- SQL over a dataset and its export (Spec 27 sections 13 and 11.7) ------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["data", "sql", "majors", "SELECT 1"],
+        ["data", "export", "majors", "--stdout", "--base64"],
+        ["data", "export", "majors", "--to", "elsewhere"],
+    ],
+    ids=["sql", "export-stdout", "export-to"],
+)
+def test_no_bot_head_or_father_runs_data_sql_or_export(argv: list[str]) -> None:
+    path = " ".join(argv[:2])
+    root_command()
+    assert path in FATHER_DENY
+    assert path not in FATHER_ALLOWED | FATHER_CONFIRM
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)

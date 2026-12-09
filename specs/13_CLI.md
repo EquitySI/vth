@@ -131,7 +131,7 @@ Failure:
 | Exit | Meaning | Error classes -> `error.code` |
 |---|---|---|
 | 0 | Success | - |
-| 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR` |
+| 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR`; `SqlError` (of `data sql`, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13.4) -> `SQL_ERROR` |
 | 2 | Unexpected failure (bug) | any other exception -> `INTERNAL` (traceback on stderr, or in `details.traceback` with `--json --debug`) |
 | 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; a `vth check` that is not ok exits 3 with its report (`data.ok` is false) and no error code: `CHECK_FAILED` is not emitted |
 | 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |

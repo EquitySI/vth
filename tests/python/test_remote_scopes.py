@@ -593,3 +593,26 @@ def test_the_data_cache_commands_are_refused_to_the_phone(argv: list[str]) -> No
     with pytest.raises(CommandForbidden) as phone:
         check(argv)
     assert phone.value.reason == "command"
+
+
+# -- SQL over a dataset and its export (Spec 27 sections 13 and 11.7) ------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["data", "sql", "majors", "SELECT 1"],
+        ["data", "export", "majors", "--stdout", "--base64"],
+        ["data", "export", "majors", "--to", "elsewhere"],
+    ],
+    ids=["sql", "export-stdout", "export-to"],
+)
+def test_data_sql_and_export_are_refused_to_the_phone(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:2])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"

@@ -714,13 +714,13 @@ read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sec
   - the migration re-stamps 08:00 rows once, leaves UPCOM rows, and a second run changes nothing.
 - `tests/api/test_sources.py`: every built-in market's close equals its profile's last session end.
 
-## 11. Storage: Parquet, SQLite and DuckDB (planned, issue #583)
+## 11. Storage: Parquet, SQLite and DuckDB (issue #583)
 
 > Decided ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)). **Built** (issue #602): the write lock
 > (11.5), the Rust core's reading of dataset files and the recorded fingerprint (11.6), and what a
 > home gains with them (11.8, the lock files and the two sidecar fields); also built, the data cache
-> (section 12, issue #610). Export and import (11.7) are planned, not built. The owner asked on 2026-12-07
-> whether one DuckDB database could replace the Parquet files and the SQLite files of the app. This
+> (section 12, issue #610), export and import (11.7) and the SQL box (section 13), both issue #613.
+> The owner asked on 2026-12-07 whether one DuckDB database could replace the Parquet files and the SQLite files of the app. This
 > section holds the analysis, the measurements and the decision. In short: **one DuckDB file for the
 > whole app does not hold**, because a DuckDB file belongs to one process at a time and vth runs many
 > processes at once. Bars stay in Parquet, the app's state stays in SQLite, and DuckDB becomes the
@@ -835,8 +835,8 @@ MIT licence, and adds a native module of 66 MB.
    split has a reason: device tokens and export keys sit in 0700 folders away from the rest, and a paper
    session's file is archived by renaming it.
 3. **DuckDB is the engine of the SQL box only** (section 13): a Python dependency, opened in memory
-   for one query in the process that runs `data sql`. It is never a file of the home, and never a Rust
-   dependency.
+   for one query in a child process of `data sql` (13.2). It is never a file of the home, and never a
+   Rust dependency.
 4. **The Rust core reads dataset files itself** (11.6): Python passes a path and a selection, never
    columns.
 5. **Writes of the store and of dataset files take a lock across processes** (11.5).
@@ -886,13 +886,15 @@ MIT licence, and adds a native module of 66 MB.
 
 ### 11.7 Export and import of a dataset
 
-- **`vth data export <id> --to <folder>`** (new) writes `<id>.parquet` and `<id>.meta.json` (the
+- **`vth data export <id> --to <folder>`** writes `<id>.parquet` and `<id>.meta.json` (the
   `vt.dataset.v2` sidecar as stored) into a folder that exists. It refuses to replace a file unless
-  `--force` is given. `--format csv` writes `<id>.csv` instead, with times as UTC text ending in `Z`,
-  and the same sidecar. `--to` writes any path, so it runs only in a terminal, like `data inspect`
+  `--force` is given, never writes through a link found at a target, and leaves no part of a file when
+  it fails. `--format csv` writes `<id>.csv` instead, with times as UTC text ending in `Z`, and the
+  same sidecar; a dataset stored as CSV is exported as CSV only. `--to` writes any path, so it runs only in a terminal, like `data inspect`
   ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2). Through the gateway, `--stdout --base64` writes
-  the file to standard output for the browser to save, up to `VT_MAX_UPLOAD_MB`, the counterpart of
-  `import --base64`.
+  the data file (not the sidecar) to standard output for the browser to save, up to
+  `VT_MAX_UPLOAD_MB`, the counterpart of `import --base64`; its envelope also carries the base64 in
+  `content`. The phone and every bot are refused the command.
 - **The envelope** `vt.data.export.v1`:
 
   ```json
@@ -904,6 +906,10 @@ MIT licence, and adds a native module of 66 MB.
 - **`vth data import <path>`**, as built, also reads `<name>.meta.json` beside the file when it is
   there: the kind, venues and instruments of a `vt.dataset.v2` sidecar are kept, and the origin becomes
   `{"type": "import", "file": "<name>"}`. `--source` and `--market` (10.7) win over the sidecar.
+  The sidecar is input from outside the home: it is read only for a path a person types on their
+  terminal, and the import is refused when it is a link or not a regular file, larger than 8 MB, not a
+  whole `vt.dataset.v2`, holds venues that do not agree, or names other symbols than the file (a
+  download's skipped symbols aside).
 - **The round trip keeps the fingerprint**: export copies the Parquet bytes, so `vt1:` of the
   exported file is the dataset's own.
 
@@ -1193,10 +1199,11 @@ defaults; a value out of range is refused.
   - `cache set --budget-mb 0` empties the cache, and an entry larger than the budget raises the notice;
   - `cache status` lists another live process from its status file and removes the file of a dead one.
 
-## 13. SQL over one dataset (planned, issue #583)
+## 13. SQL over one dataset (issues #583 and #613)
 
-> Planned ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The screen is
-> [Spec 16](16_WEB_UI.md) section 18.13.
+> Decided in [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md). The command is built; the screen,
+> [Spec 16](16_WEB_UI.md) section 18.13, is planned. The box over a store dataset is built
+> (`query_store`), and no command reaches it until the one list of section 14.
 
 ### 13.1 What it is
 
@@ -1206,23 +1213,46 @@ table of the app, no extension, no Python object and no setting.
 
 ### 13.2 The box
 
-Each query opens a new DuckDB database in memory, in the process that runs the command, and closes it
-after the query. Only `data sql` imports DuckDB, so no other command loads it:
+Each query runs in a fresh child process of `data sql`: the interpreter in isolated mode (`python -I`),
+or the packaged app's `--vt-sql-child` switch. The child gets the request, with the SQL, on its standard
+input, an environment that holds no credential and no variable of the home, and pipes of its own. Only
+the child imports DuckDB, so no other command and not even the caller of `data sql` loads it.
+
+**The memory bound is the operating system's.** DuckDB's `memory_limit` does not bound string and list
+functions: measured with DuckDB 2.0.1 and a 256 MB limit, `repeat`, `lpad`, `replace`, `range` as a list
+and `string_split` reached 0.4 to 2 GB, and `list_sort`, `list_transform` and `jaro_similarity` went past
+2 GB. So the child lowers its data limit (`RLIMIT_DATA`, soft and hard) to its size once DuckDB is open (its
+threads and their stacks, which depend on the machine) plus `sql_memory_mb` plus 256 MB, confirms it
+with `getrlimit`, and reads no dataset and runs no query without it; the same
+queries then end as out of memory. The caller reads at most 32 MB of the child's output and kills the
+child past that. The bound is tested on Linux only. On Windows and macOS `data sql` is refused before
+any child starts (`unsupported`), until a hard limit is tested there.
+
+In the child, which opens one new DuckDB database in memory and ends after the query:
 
 1. `duckdb.connect(":memory:", config=...)` with `threads` 2, `memory_limit` from `sql_memory_mb`,
-   `max_temp_directory_size` `0B` (nothing spills to disk), `autoinstall_known_extensions` and
-   `autoload_known_extensions` false, and `python_enable_replacements` false (a query cannot name a
-   Python variable).
+   `max_temp_directory_size` `0B` and no `temp_directory` (nothing spills to disk), no persistent
+   secret and no community extension, `autoinstall_known_extensions` and `autoload_known_extensions`
+   false, and `python_enable_replacements` false (a query cannot name a Python variable).
 2. **The data.** For a dataset file, `allowed_paths` is set to that one file and the view `data` reads it
-   (`read_parquet` or `read_csv`). For a store dataset (section 14), the rows of its source, market and
-   bar size are first copied into the table `data`, within the memory limit, and no path is allowed.
+   (`read_parquet` or `read_csv`), with `datetime` as `TIMESTAMP WITH TIME ZONE`. The path is given
+   relative to the dataset's folder, so no character of the home is read as a file pattern. For a
+   store dataset (section 14), the rows of its source, market and bar size are first copied into the
+   table `data`, within the memory limit, and no path is allowed.
 3. `enable_external_access` is set to false, then `lock_configuration` to true. From here on no setting
    can change.
 4. The text is parsed with `duckdb.extract_statements`. It must be exactly one statement of type
    `SELECT`; `WITH ... SELECT`, `DESCRIBE data` and `SUMMARIZE data` parse as `SELECT`. Anything else is
    refused before it runs.
-5. A timer calls `interrupt()` after `sql_timeout_s`.
-6. At most `limit + 1` rows are fetched, to tell whether there are more, and the database is closed.
+5. At most `limit + 1` rows are fetched, to tell whether there are more.
+
+The caller kills the child after `sql_timeout_s`, counted from the moment the child reports its limit
+is set, and on Cancel: killing the process stops a query whatever it is doing, which `interrupt()`
+does not promise. Running out of memory, death by a signal and the output cap are `memory`.
+
+One thing of the home a query can read is the path of its own dataset (`current_setting('allowed_paths')`
+and the definition of the view): DuckDB has no list of refused functions. Error messages have the
+dataset's folder removed.
 
 Measured with DuckDB 2.0.1 on the machine of 11.2, with these settings. Refused: `read_parquet` or
 `read_csv` of any other file, `glob`, an `https://` address, `ATTACH` of another database, `COPY ... TO`
@@ -1287,7 +1317,8 @@ the runner's `ERROR_CODES`, as the bots' errors are, so the error tree of
 | `forbidden` | it reached a file, the network, an extension or a setting | "This query reaches outside the dataset. Only the table data can be read." |
 | `timeout` | the timer stopped it | "The query ran longer than 10 s. Narrow it, or raise the limit in the data settings." |
 | `memory` | it needed more than the limit | "The query needed more than 256 MB. Narrow it, or raise the limit in the data settings." |
-| `too_long` | the text has more than 2,000 characters | "The query is longer than 2,000 characters." |
+| `too_long` | the text has more than 2,000 characters, checked before anything runs | "The query is longer than 2,000 characters." |
+| `unsupported` | the system is not Linux, checked before any child starts | "SQL is not available on this system yet." |
 
 ```json
 {"ok": false, "schema": "vt.error.v1",
@@ -1301,11 +1332,11 @@ scopes.
 
 ### 13.5 Tests
 
-`tests/python/test_data_sql.py` (new): each refused case of 13.2 gives its `reason`; a second statement
+`tests/python/test_data_sql.py`: each refused case of 13.2 gives its `reason`; a second statement
 after `;` is refused; the timer and the memory limit stop a query; a store dataset's box returns only
 the rows of its venue; the same query gives the same rows over a dataset file and over the store dataset
 holding those bars; a query leaves no file in the home or in the temporary folder; a third query waits
-while two run.
+while two run. A test that can grow in memory runs its query below a hard data limit of its own.
 
 ## 14. One list of datasets, downloaded or not (planned, issue #583)
 

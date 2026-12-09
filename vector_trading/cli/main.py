@@ -26,6 +26,7 @@ from vector_trading.cli.commands import (
     core,
     data,
     data_cache,  # noqa: F401  (adds "data cache" to the data group on import)
+    data_sql,  # noqa: F401  (adds "data sql" and "data export" on import)
     departments,
     examples,
     export,
@@ -256,6 +257,11 @@ def main() -> None:
         from vector_trading.host import lookahead_child
 
         lookahead_child.bootstrap()
+        return
+    if sys.argv[1:2] == ["--vt-sql-child"]:  # one SQL query (frozen app only)
+        from vector_trading.services import data_sql as sql_service
+
+        sql_service.child_main()
         return
 
     from vector_trading.services.bots import guard

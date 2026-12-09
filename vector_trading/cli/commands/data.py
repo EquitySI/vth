@@ -477,8 +477,9 @@ def add(app: typer.Typer) -> None:
         """Add a Parquet or CSV panel file to the datasets after validating it."""
         import base64
 
-        from vector_trading.services import data
+        from vector_trading.services import data, data_export
 
+        carried = None
         if source == "-":
             if not filename:
                 raise ConfigError("--filename is required when reading standard input.")
@@ -495,8 +496,11 @@ def add(app: typer.Typer) -> None:
             path = Path(source)
             if not path.is_file():
                 raise ConfigError(f"file '{path}' does not exist.")
+            carried = data_export.read_beside(path)
             content, name = path.read_bytes(), filename or path.name
-        info = data.save_upload(env.settings, dataset_id, name, content, venue_source, venue_market)
+        info = data.save_upload(
+            env.settings, dataset_id, name, content, venue_source, venue_market, carried
+        )
         problems = data.panel_problems(data.read_frame(env.settings, info["id"]))
         for line in data.warning_lines(problems):
             env.notice(line)

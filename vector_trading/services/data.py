@@ -18,6 +18,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -486,6 +487,7 @@ def save_upload(
     content: bytes,
     source: str | None = None,
     market: str | None = None,
+    carried: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Store an uploaded Parquet or CSV file after checking that the loader accepts it.
 
@@ -495,8 +497,8 @@ def save_upload(
     gets the umask's. A dataset file that a direct write could not open is refused first.
 
     ``source`` and ``market`` state the venue of the bars (Spec 27 section 10.4); the sidecar
-    is written after the file."""
-    from vector_trading.services import dataset_meta
+    is written after the file; ``carried`` is read from a sidecar beside it (section 11.7)."""
+    from vector_trading.services import data_export, dataset_meta
 
     dataset_meta.check_venue(source, market)
     suffix = Path(filename).suffix.lower()
@@ -529,7 +531,8 @@ def save_upload(
         if shadowed:
             info = dataset_info(settings, dataset_id)
         else:
-            described = dataset_meta.imported(
+            describe = partial(data_export.kept, carried) if carried else dataset_meta.imported
+            described = describe(
                 Path(filename.replace("\\", "/")).name,
                 dataset_meta.symbols_of(frame),
                 interval=interval_of(frame),
