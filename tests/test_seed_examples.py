@@ -80,7 +80,7 @@ def seeded(tmp_path_factory: pytest.TempPathFactory) -> Path:
     home = tmp_path_factory.mktemp("home")
     done = seed(home)
     assert done.returncode == 0, done.stderr
-    assert "examples: 14 of 14 steps done" in done.stdout
+    assert "examples: 15 of 15 steps done" in done.stdout
     return home
 
 
@@ -100,8 +100,8 @@ def test_the_runs_and_optimizations_are_stored(seeded: Path) -> None:
     data = vth(seeded, "runs", "list")["data"]
     rows = data["items"]  # type: ignore[index]
     kinds = sorted(row["kind"] for row in rows)
-    assert kinds == ["backtest"] * 4 + ["compare"] + ["optimization"] * 2
-    assert {row["alpha"] for row in rows} == set(DEMOS)
+    assert kinds == ["backtest"] * 5 + ["compare"] + ["optimization"] * 2
+    assert {row["alpha"] for row in rows} == {*DEMOS, "example_hedged"}  # the book run is named
 
 
 def test_the_bots_and_their_department_exist(seeded: Path) -> None:

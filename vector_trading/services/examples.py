@@ -1,7 +1,8 @@
-"""Generate examples (Spec 18 section 8): fourteen steps, one ``vth`` command at a time.
+"""Generate examples (Spec 18 section 8): fifteen steps, one ``vth`` command at a time.
 
 The steps copy the demo alphas the wheel ships, make a simulated dataset, backtest, compare and
-optimize the demos, create a department with three bots and write ``EXAMPLES.md``. Each command
+optimize the demos, create a department with three bots, backtest a two-leg book and write
+``EXAMPLES.md``. Each command
 runs as a child process with ``VT_EXAMPLES_RUN=1``, so its run raises no alert; the job records one
 ``examples_done`` alert at its end. Everything is generated on the PC: no step uses the network, a
 harness or an API key, and no bot is started.
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import CancelledError, ConfigError, VectorTradingError
+from vector_trading.examples import book as example_book
 from vector_trading.services import alerts as alerts_service
 from vector_trading.services.bots._lock import _try_lock, _unlock
 from vector_trading.services.settings import Settings
@@ -42,10 +44,15 @@ BOTS = (
     ("demo-risk", "Demo risk officer", "risk-officer"),
 )
 
+#: The step that backtests the example book (Spec 18 section 8.2): it first copies the example
+#: profiles and makes the futures dataset the book reads.
+BOOK_STEP = 14
+
 LOCK = ".examples.lock"
 MARKER = ".examples-seeded"
 LOG = "examples.log"
 GUIDE = "EXAMPLES.md"
+BOOK_FILE = "example_book.yaml"
 
 STEP_SCHEMA = "vt.examples.step.v1"
 CREATED_KINDS = ("alphas", "datasets", "runs", "optimizations", "departments", "bots")
@@ -93,7 +100,7 @@ Spawn = Callable[[Sequence[str]], Outcome]
 
 
 def steps() -> tuple[Step, ...]:
-    """The fourteen steps, in order."""
+    """The fifteen steps, in order."""
     run = ("-d", DATASET, "-p", PROFILE)
     data = (1, 2)  # the demo alphas and the dataset
     out = [
@@ -148,6 +155,16 @@ def steps() -> tuple[Step, ...]:
                 "--template", template)  # fmt: skip
         label = f"create the bot {bot_id}"
         out.append(Step(len(out) + 1, label, args, "bots", bot_id, needs=(10,)))
+    book = json.dumps(example_book.book_mapping(), separators=(",", ":"))
+    out.append(
+        Step(
+            BOOK_STEP,
+            f"backtest the example book {example_book.BOOK_NAME}",
+            ("backtest", "--book-json", book),
+            "runs",
+            needs=data,
+        )
+    )
     out.append(Step(len(out) + 1, f"write the guide {GUIDE}", None))
     return tuple(out)
 
@@ -342,6 +359,80 @@ def copy_demo_alphas(alphas_dir: Path) -> list[str]:
     return list(DEMOS)
 
 
+def _futures_dataset(settings: Settings) -> None:
+    """Makes the dataset ``example_fut``: the simulated index future, with the ``contract`` each
+    bar belongs to. The ``synthetic`` source makes the bars on this PC; a download keeps no
+    ``contract`` column yet, so the file is written here and imported as an uploaded file is."""
+    import io
+
+    import polars as pl
+
+    from vector_trading.services import data as data_service
+    from vector_trading.services.sources.base import DownloadRequest, parse_day
+    from vector_trading.services.sources.synthetic import SyntheticSource
+
+    now = datetime.now(UTC)
+    request = DownloadRequest(
+        "synthetic",
+        "futures-sim",
+        [example_book.FUTURES_SYMBOL],
+        "1d",
+        parse_day(example_book.DATA_START, now),
+        parse_day(example_book.DATA_END, now),
+    )
+    source = SyntheticSource()
+    bars = [bar for chunk in source.plan(request) for bar in source.fetch(chunk, request)]
+    frame = pl.DataFrame(
+        {
+            "datetime": [bar.end for bar in bars],
+            "symbol": [example_book.FUTURES_SYMBOL] * len(bars),
+            "open": [bar.open for bar in bars],
+            "high": [bar.high for bar in bars],
+            "low": [bar.low for bar in bars],
+            "close": [bar.close for bar in bars],
+            "volume": [bar.volume for bar in bars],
+            "contract": [getattr(bar, "contract", "") for bar in bars],
+        },
+        schema={
+            "datetime": pl.Datetime("ns", "UTC"),
+            "symbol": pl.String,
+            "open": pl.Float64,
+            "high": pl.Float64,
+            "low": pl.Float64,
+            "close": pl.Float64,
+            "volume": pl.Float64,
+            "contract": pl.String,
+        },
+    )
+    buffer = io.BytesIO()
+    frame.write_parquet(buffer)
+    name = example_book.FUTURES_DATASET
+    data_service.save_upload(
+        settings, name, f"{name}.parquet", buffer.getvalue(), "synthetic", "futures-sim"
+    )
+
+
+def prepare_book(settings: Settings) -> None:
+    """What the example book reads besides ``example_sim``: its two profiles in the home's
+    profiles folder and the dataset ``example_fut``, and the book itself as ``example_book.yaml``
+    in the home, for ``vth backtest --book``. A file that exists stays as it is."""
+    settings.profiles_dir.mkdir(parents=True, exist_ok=True)
+    for market_id, text in example_book.PROFILES.items():
+        with (
+            contextlib.suppress(FileExistsError),
+            (settings.profiles_dir / f"{market_id}.yaml").open("x", encoding="utf-8") as file,
+        ):
+            file.write(text)
+    name = example_book.FUTURES_DATASET
+    if not (settings.data_dir / f"{name}.parquet").is_file():
+        _futures_dataset(settings)
+    with (
+        contextlib.suppress(FileExistsError),
+        (settings.home / BOOK_FILE).open("x", encoding="utf-8") as file,
+    ):
+        file.write(example_book.BOOK_YAML)
+
+
 def _answer(stdout: str) -> dict[str, Any]:
     """The envelope a child printed, or an empty mapping."""
     try:
@@ -413,6 +504,12 @@ generated on this PC: it is **not market data**. Delete it any time.
   `demo_trend` with its risk controls{mark(7)}. An optimization of `demo_momentum` over
   `lookback` with a train and test split{mark(8)}: a short lookback fails and a long one earns. A
   walk-forward optimization of `demo_reversion` over `window`{mark(9)}. They are on the Runs page.
+- **A book**{mark(14)}: `{example_book.BOOK_NAME}`, two legs on simulated data: long stocks (the
+  `demo_momentum` alpha on `{DATASET}`, profile `{example_book.STOCK_PROFILE}`, kind stock) hedged
+  by a short index future (dataset `{example_book.FUTURES_DATASET}`, profile
+  `{example_book.FUTURE_PROFILE}`, kind future, rolled each month). Both profiles are in
+  `profiles/` and the book is `{BOOK_FILE}` in this folder; its run is on the Runs page, with each
+  leg beside the book.
 - **Bots** in the `{DEPARTMENT}` department{mark(10, 11, 12, 13)}: {bots}, made from the shipped
   templates. None was started. They have no harness: choose one in a bot's settings to chat with
   it.
@@ -425,6 +522,7 @@ Open Alphas, Runs, Bots and Data. Or on the command line:
 vth runs list
 vth alphas show demo_momentum
 vth bots list
+vth backtest --book {BOOK_FILE} --validate     # check the book; nothing is computed
 ```
 
 ## Run it again
@@ -536,6 +634,9 @@ def generate(
                     elif step.args is None:
                         _write(home / GUIDE, _guide(started, states))
                         done = _Done("ok", None, [])
+                    elif step.index == BOOK_STEP:
+                        prepare_book(settings)
+                        done = _run_command(step, step.args, run_step)
                     elif (
                         step.args[0] == "compare"
                         and trend_reused
@@ -545,8 +646,9 @@ def generate(
                         done = _Done("ok", None, [str(previous_compare)])
                     else:
                         done = _run_command(step, step.args, run_step)
-                except OSError as exc:
-                    error = {"code": "CONFIG_ERROR", "message": str(exc)[:_ERROR_LIMIT]}
+                except (OSError, VectorTradingError) as exc:
+                    code = "CONFIG_ERROR" if isinstance(exc, OSError) else exc.code
+                    error = {"code": code, "message": str(exc)[:_ERROR_LIMIT]}
                     done = _Done("failed", error, [])
             _stop_if_cancelled(cancel)  # a cancelled child is not a failed step
             states[step.index] = done.state

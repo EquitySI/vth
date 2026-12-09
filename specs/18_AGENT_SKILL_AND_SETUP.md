@@ -189,11 +189,14 @@ optimization and bots. The PC's empty state offers it as one action, **Generate 
 | 9 | A walk-forward optimization | `demo_reversion`, `window` in 2, 3, 5, 10 | `optimize -a demo_reversion ... --walk-forward rolling ...` |
 | 10 | A department | `research` | `departments create research ...` |
 | 11 to 13 | Three bots from templates | `demo-researcher`, `demo-backtester`, `demo-risk` | `bots create <id> --department research --template <template>` |
-| 14 | A guide | `<home>/EXAMPLES.md`: what was made and how to open it | - |
+| 14 | A two-leg example book | the profiles `sim_stock_example` (kind `stock`) and `sim_future_roll_example` (kind `future`) in `<home>/profiles`, the dataset `example_fut` (market `futures-sim`: one index future whose bars carry a `contract`, rolled each month), the file `<home>/example_book.yaml`, and one run of the book `example_hedged`: long stocks (`demo_momentum` on `example_sim`) hedged by a short future, with a `ROLL` event | `backtest --book-json <the book>` |
+| 15 | A guide | `<home>/EXAMPLES.md`: what was made and how to open it | - |
 
-When books are built ([Spec 10](10_BACKTEST_ENGINE.md) section 13), the set gains a two-leg example
-book on two simulated profiles, one of kind `stock` and one of kind `future`, so every kind has an
-example ([Spec 07](07_MARKET_PROFILES.md) section 10.1, rule 9).
+Step 14 is the two-leg example book on two simulated profiles, one of kind `stock` and one of kind
+`future`, so every kind has an example ([Spec 07](07_MARKET_PROFILES.md) section 10.1, rule 9;
+[Spec 10](10_BACKTEST_ENGINE.md) section 13). It first copies the profiles and the book file, as step 1
+copies the alphas (a file that exists stays as it is), and makes `example_fut` itself: a download
+keeps no `contract` column yet. Its text is `vector_trading/examples/book.py`.
 
 ### 8.3 Commands
 
@@ -204,7 +207,7 @@ the desktop allow-list; the `mobile` scope and every bot scope refuse both (they
 heavy work, which start at the PC).
 
 ```json
-{"schema": "vt.examples.step.v1", "index": 3, "total": 14, "label": "backtest demo_momentum",
+{"schema": "vt.examples.step.v1", "index": 3, "total": 15, "label": "backtest demo_momentum",
  "state": "ok", "error": null, "created": {"runs": ["r_9c41d2a7"]}}
 ```
 
@@ -233,7 +236,7 @@ heavy work, which start at the PC).
 | `already` | bool | true when the examples were generated before and `--force` was not given: nothing ran, and the other fields repeat the last result |
 | `started`, `finished`, `at` | string | UTC `YYYY-MM-DDTHH:MM:SSZ` |
 | `done`, `failed`, `skipped` | int | steps by outcome; `skipped` counts a step whose input failed (a backtest after the data step failed) |
-| `steps` | list | every step of 8.2 in order (the example shows two of the fourteen) |
+| `steps` | list | every step of 8.2 in order (the example shows two of the fifteen) |
 | `steps[].state` | string | `ok`, `failed`, `skipped`; the stream also sends `running` |
 | `steps[].error` | object or null | the step command's `error.code` and `message` |
 | `created` | object | ids of what exists after the run, by kind; an item that existed before is listed too |
@@ -257,7 +260,7 @@ heavy work, which start at the PC).
 
 ### 8.5 Tests
 
-- `tests/cli/test_examples_cmd.py`: the fourteen steps against a temporary home; a second call is
+- `tests/cli/test_examples_cmd.py`: the fifteen steps against a temporary home; a second call is
   `already: true`; `--force` reuses the stored runs; a failing step is listed and the rest run;
   `EXAMPLES_BUSY`; the stream's lines and the final result match the schemas.
 - `tests/python/test_remote_scopes.py`: both commands are refused for the phone and every bot scope.
