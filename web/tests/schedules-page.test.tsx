@@ -265,6 +265,13 @@ describe("the schedules page", () => {
     expect(screen.getAllByRole("button", { name: /Open chat/ }).length).toBeGreaterThan(0);
   });
 
+  it("says the time zone once when the words of the trigger already carry it", async () => {
+    renderPage("/bots/schedules?schedule=analyst/weekly-digest");
+    await screen.findByRole("heading", { level: 1, name: "Weekly digest" });
+    expect(await screen.findAllByText("Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)")).not.toHaveLength(0);
+    expect(screen.queryByText(/\(Asia\/Ho_Chi_Minh\) \(Asia\/Ho_Chi_Minh\)/)).not.toBeInTheDocument();
+  });
+
   it("opens the chat of a run at /chat?session=<id>", async () => {
     renderPage("/bots/schedules?schedule=scout/hourly-scan");
     const open = (await screen.findAllByRole("button", { name: /Open chat/ }))[0]!;

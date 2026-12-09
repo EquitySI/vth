@@ -164,7 +164,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
                 columns={1}
                 items={[
                   { label: "Bot", value: detail.bot_name },
-                  { label: "When", value: zone ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
+                  { label: "When", value: zone && !detail.trigger_text.includes(`(${zone})`) ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
                   { label: "Next run", value: nextText(detail) },
                   { label: "Last run", value: lastRunText(detail.last_run) },
                   { label: "Chat", value: "A new one each run" },
