@@ -1,0 +1,95 @@
+.table {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-collapse: separate;
+  border-radius: var(--radius-lg);
+  border-spacing: 0;
+  font-size: var(--font-size-sm);
+  table-layout: auto;
+  width: 100%;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.corner,
+.head {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.head {
+  font-weight: var(--font-weight-bold);
+  padding: var(--space-1) var(--space-2);
+  text-align: end;
+  vertical-align: top;
+  width: 22%;
+}
+
+/* Two blocks (a holdout in a side card) share more of the width, so a figure stays on one line. */
+.table[data-columns="2"] .head {
+  width: 33%;
+}
+
+.title {
+  display: block;
+}
+
+.mark {
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  font-size: var(--font-size-xs);
+  padding-inline: var(--space-2);
+}
+
+.note {
+  color: var(--color-text-muted);
+  display: block;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+}
+
+.head[data-marked],
+.value[data-marked] {
+  background: var(--color-bg-raised);
+}
+
+.rowHead {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  padding: var(--space-1) var(--space-2);
+  text-align: end;
+}
+
+.value[data-marked] {
+  font-weight: var(--font-weight-bold);
+}
+
+.value[data-tone="success"] {
+  color: var(--color-status-success);
+}
+
+.value[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+/* A figure stays whole; two figures of one cell go onto two lines where the column is narrow. */
+.part {
+  display: inline-block;
+  white-space: pre;
+}
+
+.part + .part {
+  margin-inline-start: var(--space-1);
+}

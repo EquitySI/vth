@@ -1,0 +1,153 @@
+.list {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.item {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.item:last-child {
+  border-block-end: 0;
+}
+
+.row {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: flex;
+  flex-wrap: wrap;
+  font: inherit;
+  gap: var(--space-1) var(--space-3);
+  justify-content: space-between;
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-3);
+  position: relative;
+  text-align: start;
+  width: 100%;
+}
+
+button.row {
+  cursor: pointer;
+}
+
+button.row:hover {
+  background: var(--color-bg-hover);
+}
+
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.primary {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.secondary {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.trailing {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.item[data-action="end"] {
+  align-items: center;
+  display: flex;
+}
+
+.item[data-action="end"] > .row {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.item[data-action="end"] > .action {
+  flex: none;
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.below {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.item[data-action="end"]:has(> .below) {
+  flex-wrap: wrap;
+}
+
+/* Read out after the row's own text; never drawn. */
+.hint {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* On the app a row that opens something is a finger's height. */
+:global([data-platform="app"]) button.row {
+  min-height: var(--target-touch);
+}
+
+/* The app: a long line under a name wraps beside a small badge instead of pushing it to a line of its own. */
+@media (max-width: 1023px) {
+  .main {
+    flex-basis: 60%;
+  }
+}
+
+/* The app: one grouped card with hairlines, as its other lists. Inside a card it is the card's own rows. */
+:global([data-platform="app"]) .list {
+  background: var(--color-app-card);
+  border: 0;
+  border-radius: var(--app-card-radius);
+}
+
+:global([data-platform="app"]) .item {
+  border-color: var(--color-app-line);
+}
+
+:global([data-platform="app"]) .row {
+  padding: var(--space-3) var(--space-5);
+}
+
+:global([data-platform="app"]) button.row:hover {
+  background: transparent;
+}
+
+:global([data-platform="app"]) button.row:active {
+  background: var(--color-app-fill);
+}
+
+:global([data-grouped]) .list {
+  border-radius: 0;
+}
+
+:global([data-grouped]) .row {
+  padding-inline: 0;
+}

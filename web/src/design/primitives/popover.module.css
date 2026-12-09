@@ -1,0 +1,183 @@
+.trigger {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  justify-content: center;
+  min-height: var(--target-control);
+  min-width: var(--target-control);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.trigger[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.value {
+  color: var(--color-text-default);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The same breakpoint as the top bar: icons and counts, without their words. */
+@container (max-width: 760px) {
+  .text {
+    display: none;
+  }
+}
+
+.popup {
+  width: var(--layout-dock-default);
+}
+
+.popup[data-sheet] {
+  width: auto;
+}
+
+.head {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+}
+
+.title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  margin: 0;
+}
+
+.close {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  height: var(--target-control);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-control);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.list {
+  max-height: 60dvh;
+  overflow: auto;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+}
+
+.row + .row {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.row[data-fresh] {
+  background: var(--color-status-info-bg);
+}
+
+.rowText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rowTitle {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.rowDetail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.state {
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.state[data-tone="success"] {
+  color: var(--color-status-success);
+}
+
+.state[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.state[data-tone="info"] {
+  color: var(--color-status-info);
+}
+
+.progress {
+  appearance: none;
+  background: var(--color-bg-highlight);
+  border: 0;
+  border-radius: var(--radius-pill);
+  height: var(--space-1);
+  overflow: hidden;
+  width: 100%;
+}
+
+.progress::-webkit-progress-bar {
+  background: var(--color-bg-highlight);
+}
+
+.progress::-webkit-progress-value {
+  background: var(--color-status-info-fill);
+}
+
+.progress::-moz-progress-bar {
+  background: var(--color-status-info-fill);
+}
+
+.action {
+  background: var(--color-action-secondary);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+}
+
+.noteBody {
+  padding: var(--space-3) var(--space-4);
+}

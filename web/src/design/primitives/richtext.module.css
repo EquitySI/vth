@@ -1,0 +1,87 @@
+.rich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich[data-muted] {
+  color: var(--color-text-muted);
+}
+
+.paragraph {
+  margin: 0;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-6);
+}
+
+.link {
+  color: var(--color-text-link);
+}
+
+.code {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-1);
+}
+
+.tableBox {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+.table th,
+.table td {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  overflow-wrap: normal;
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.table th {
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+}
+
+.table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.table [data-numeric] {
+  text-align: end;
+}
+
+.blockBox {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.block {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  margin: 0;
+  padding: var(--space-3);
+}

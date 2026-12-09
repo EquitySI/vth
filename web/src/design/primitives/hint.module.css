@@ -1,0 +1,37 @@
+.trigger {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: help;
+  font: inherit;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  padding: 0;
+  text-align: inherit;
+}
+
+.tip {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-regular);
+  gap: var(--space-1);
+  left: 0;
+  max-width: min(var(--layout-menu), calc(100vw - var(--space-5)));
+  padding: var(--space-2) var(--space-3);
+  position: fixed;
+  text-align: start;
+  top: 0;
+  white-space: normal;
+  width: max-content;
+  z-index: 70;
+}
+
+.line:first-letter {
+  text-transform: uppercase;
+}

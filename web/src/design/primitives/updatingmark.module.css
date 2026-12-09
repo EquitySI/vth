@@ -1,0 +1,50 @@
+.place {
+  display: flex;
+  inset-block-start: calc(env(safe-area-inset-top) + var(--space-2));
+  inset-inline: 0;
+  justify-content: center;
+  pointer-events: none;
+  position: fixed;
+  z-index: 60;
+}
+
+.mark {
+  align-items: center;
+  animation: appear var(--duration-fast) both;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+}
+
+.spinner {
+  animation: spin 800ms linear infinite;
+  border: 2px solid currentcolor;
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  height: 12px;
+  width: 12px;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

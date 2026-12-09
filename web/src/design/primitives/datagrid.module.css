@@ -1,0 +1,93 @@
+.wrap {
+  min-width: 0;
+  position: relative;
+}
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  overflow: auto;
+}
+
+.scroll:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-sm);
+  width: 100%;
+}
+
+.caption {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  /* The same height with or without a sort button in it. */
+  height: var(--target-control);
+  inset-block-start: 0;
+  padding: 0 var(--space-3);
+  position: sticky;
+  text-align: start;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.sort {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-1);
+  min-height: var(--target-control);
+  min-width: var(--target-min);
+  padding: 0;
+}
+
+.sort:hover {
+  color: var(--color-text-default);
+}
+
+.table[data-touch] .sort {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.head[data-align="end"] .sort {
+  justify-content: flex-end;
+}
+
+.cell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  font-variant-numeric: tabular-nums;
+  padding: var(--space-1) var(--space-3);
+  white-space: nowrap;
+}
+
+.row:last-child .cell {
+  border-block-end: 0;
+}
+
+.row:hover .cell {
+  background: var(--color-bg-hover);
+}
+
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+}

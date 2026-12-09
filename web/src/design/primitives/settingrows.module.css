@@ -1,0 +1,140 @@
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.link {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+}
+
+.link:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.link[aria-current] {
+  background: var(--color-bg-highlight);
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  scroll-margin-block-start: var(--space-3);
+}
+
+.head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  margin: 0;
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.list {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  container-type: inline-size;
+}
+
+.row {
+  display: grid;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3);
+}
+
+.row + .row {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.rowLabel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+@container (min-width: 460px) {
+  .row {
+    align-items: center;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .control {
+    align-items: flex-end;
+  }
+}
+
+.bare {
+  min-width: 0;
+}
+
+.bare[data-fixed] {
+  max-width: 100%;
+  width: 13rem;
+}
+
+.bare label {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* The app: a section label over its grouped card, as the other screens. */
+:global([data-platform="app"]) .title {
+  color: var(--color-text-muted);
+  font-size: var(--app-section);
+  font-weight: var(--font-weight-medium);
+}
+
+:global([data-platform="app"]) .head {
+  padding-inline: var(--space-5);
+}
+
+:global([data-platform="app"]) .list {
+  border: 0;
+  border-radius: var(--app-card-radius);
+}

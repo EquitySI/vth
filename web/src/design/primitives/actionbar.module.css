@@ -1,0 +1,23 @@
+/* Sticks to the bottom of the scrolling list. It reaches the screen's own padding on both sides, so it is
+   as wide as the screen and ends where the screen ends. */
+.bar {
+  background: var(--color-bg-surface);
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  bottom: 0;
+  margin-block-end: calc(-1 * var(--space-5));
+  margin-inline: calc(-1 * var(--space-4));
+  padding: var(--space-2) var(--space-4);
+  position: sticky;
+  z-index: 5;
+}
+
+/* The phone's tab bar is sticky too: the bar sits on top of it. */
+.bar[data-above-tabs] {
+  bottom: var(--layout-tab-bar);
+}
+
+/* The gallery lays a phone screen out whole (html[data-capture]): the bar sits in the flow, like the tab bar,
+   not over the content. A tablet's list pane scrolls on its own, so its bar stays at the foot of the pane. */
+:global(:root[data-capture]) .bar[data-above-tabs] {
+  position: static;
+}

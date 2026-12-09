@@ -1,0 +1,115 @@
+/* The bell is a quiet icon button; the badge sits on its top-right corner and may reach past the target. */
+.bell {
+  align-items: center;
+  background: transparent;
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  justify-content: center;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  padding: 0;
+  position: relative;
+}
+
+.bell:hover {
+  background: var(--color-bg-hover);
+}
+
+.bell[data-touch] {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+@media (pointer: coarse) {
+  .bell {
+    min-height: var(--target-touch);
+    min-width: var(--target-touch);
+  }
+}
+
+.bell[data-dimmed] {
+  color: var(--color-text-muted);
+}
+
+/* On the phone the bell sits at the right edge of the header, so a badge that grows to the right ("12", "99+") would
+ * push the page sideways: it is anchored to the bell's end edge and grows to the left over the icon's dome instead. */
+.bell[data-touch] .badge {
+  inset-block-start: -2px;
+  inset-inline-end: -4px;
+  inset-inline-start: auto;
+}
+
+/* A tint with a border of the fill colour, like a Badge: the text colour is the one the tokens check against the tint. */
+.badge {
+  align-items: center;
+  background: var(--color-status-info-bg);
+  border: var(--border-width-thin) solid var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-info);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  gap: 2px;
+  inset-block-start: 2px;
+  inset-inline-start: calc(50% + 2px);
+  line-height: var(--line-height-tight);
+  min-width: var(--space-4);
+  padding: 0 var(--space-1);
+  position: absolute;
+  white-space: nowrap;
+}
+
+.badge[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-fill);
+  color: var(--color-status-warning);
+}
+
+.badge[data-tone="critical"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+  color: var(--color-status-danger);
+}
+
+/* The last count of a connection that is down: no colour, so it cannot pass for a live one. */
+.badge[data-dimmed] {
+  background: var(--color-bg-raised);
+  border-color: var(--color-border-default);
+  color: var(--color-text-muted);
+}
+
+.bell[data-inline] {
+  gap: var(--space-1);
+  min-height: var(--target-control);
+  padding: 0 var(--space-1);
+}
+
+.bell[data-inline] .badge {
+  position: static;
+}
+
+/* A soft round button, 40 px drawn inside its 44 px target. */
+.bell[data-round] {
+  background: var(--color-app-fill);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  height: var(--target-touch);
+  width: var(--target-touch);
+}
+
+/* A small bubble on the corner, wholly above the 22 px icon. The offsets start inside the 2 px border. */
+.bell[data-round] .badge {
+  inset-block-start: -7px;
+  inset-inline-end: -8px;
+}
+
+.bell[data-round] .badge svg {
+  height: 10px;
+  width: 10px;
+}

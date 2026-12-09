@@ -1,0 +1,546 @@
+/* The phone and tablet look. Everything here is drawn inside the app shell only. */
+
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* On the baseline of the words around it: the dot, which has none, is centred by itself. */
+.status {
+  align-items: baseline;
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.dot {
+  align-self: center;
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  flex: none;
+  height: var(--app-dot);
+  width: var(--app-dot);
+}
+
+.dot[data-tone="success"] {
+  background: var(--color-status-success-fill);
+}
+
+.dot[data-tone="warning"] {
+  background: var(--color-status-warning-fill);
+}
+
+.dot[data-tone="danger"] {
+  background: var(--color-status-danger-fill);
+}
+
+.dot[data-tone="muted"] {
+  background: transparent;
+  border: var(--border-width-focus) solid var(--color-text-faint);
+}
+
+.inline {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.monogram {
+  align-items: center;
+  background: var(--color-app-fill);
+  border-radius: var(--radius-xl);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-size: var(--app-row-title);
+  font-weight: var(--font-weight-bold);
+  height: var(--app-lead);
+  justify-content: center;
+  width: var(--app-lead);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The label is inset to the text of the rows under it. */
+.sectionHead {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  min-height: var(--target-touch);
+  padding-inline: var(--space-5) var(--space-3);
+}
+
+.sectionLabel,
+.count {
+  color: var(--color-text-muted);
+  font-size: var(--app-section);
+  font-weight: var(--font-weight-medium);
+  margin: 0;
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionLink {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-link);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--app-section);
+  margin-inline-start: auto;
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+  padding-inline: var(--space-3);
+}
+
+.card {
+  background: var(--color-app-card);
+  border-radius: var(--app-card-radius);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+}
+
+.list {
+  background: var(--color-app-card);
+  border-radius: var(--app-card-radius);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+}
+
+/* A hairline from where the text starts, not across the card. */
+.item + .item::before {
+  background: var(--color-app-line);
+  content: "";
+  height: var(--border-width-thin);
+  inset-block-start: 0;
+  inset-inline: var(--space-5) 0;
+  position: absolute;
+}
+
+.item + .item[data-lead]::before {
+  inset-inline-start: calc(var(--space-5) + var(--app-lead) + var(--space-4));
+}
+
+.item[data-current] {
+  background: var(--color-app-fill);
+}
+
+.line {
+  align-items: center;
+  display: flex;
+  min-width: 0;
+}
+
+.row {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  display: flex;
+  flex: 1 1 auto;
+  font: inherit;
+  gap: var(--space-4);
+  min-height: calc(var(--target-touch) + var(--space-3));
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
+  position: relative;
+  text-align: start;
+}
+
+button.row {
+  cursor: pointer;
+}
+
+button.row:disabled {
+  cursor: default;
+}
+
+button.row:active:not(:disabled) {
+  background: var(--color-app-fill);
+}
+
+button.row:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.lead {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: var(--app-lead);
+}
+
+.text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title,
+.second,
+.meta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item[data-wrap] .second,
+.item[data-wrap] .meta {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.title {
+  font-size: var(--app-row-title);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+}
+
+.title[data-mono] {
+  font-family: var(--font-family-mono);
+}
+
+.item[data-muted] .title {
+  color: var(--color-text-muted);
+}
+
+.second,
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-md);
+}
+
+.meta {
+  font-size: var(--font-size-sm);
+}
+
+.value {
+  color: var(--color-text-muted);
+  flex: 0 1 auto;
+  font-size: var(--font-size-md);
+  max-width: 60%;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.time,
+.chevron {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.chevron {
+  display: inline-flex;
+}
+
+.check {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: var(--space-6);
+}
+
+.action {
+  flex: none;
+  padding-inline-end: var(--space-4);
+}
+
+.below {
+  min-width: 0;
+  padding: 0 var(--space-5) var(--space-3);
+}
+
+.item[data-lead] .below {
+  padding-inline-start: calc(var(--space-5) + var(--app-lead) + var(--space-4));
+}
+
+.floating {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  pointer-events: none;
+}
+
+.floating > * {
+  pointer-events: auto;
+}
+
+.gap {
+  flex: 1 1 auto;
+  pointer-events: none;
+}
+
+.add,
+.filter {
+  align-items: center;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--elevation-popover);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+}
+
+.add {
+  background: var(--color-status-info-fill);
+  border: 0;
+  color: var(--color-text-on-action);
+  height: var(--app-fab);
+  width: var(--app-fab);
+}
+
+.filter {
+  background: var(--color-app-card);
+  border: var(--border-width-thin) solid var(--color-app-line);
+  color: var(--color-text-default);
+  height: var(--app-search);
+  width: var(--app-search);
+}
+
+.filter[data-on] {
+  border-color: var(--color-status-info-fill);
+  color: var(--color-status-info);
+}
+
+.search,
+.sheetSearch {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  gap: var(--space-3);
+  min-height: var(--app-search);
+  min-width: 0;
+  padding-inline: var(--space-5);
+}
+
+.search {
+  background: var(--color-app-card);
+  border: var(--border-width-thin) solid var(--color-app-line);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--elevation-popover);
+  flex: 1 1 auto;
+}
+
+.search:focus-within,
+.sheetSearch:focus-within {
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+}
+
+.searchInput {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  min-height: var(--target-touch);
+  min-width: 0;
+  outline: none;
+}
+
+.scrim {
+  background: var(--elevation-scrim);
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  justify-content: flex-end;
+  padding-block-start: calc(var(--space-6) + env(safe-area-inset-top));
+  position: fixed;
+  z-index: 50;
+}
+
+.outside {
+  flex: 1 1 auto;
+}
+
+.sheet {
+  align-self: center;
+  background: var(--color-app-page);
+  border-radius: var(--app-sheet-radius) var(--app-sheet-radius) 0 0;
+  box-shadow: var(--elevation-sheet);
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 100%;
+  max-width: var(--layout-sheet);
+  min-height: 0;
+  outline: none;
+  padding: var(--space-3) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
+  width: 100%;
+}
+
+.sheet:focus-visible {
+  outline: none;
+}
+
+.grab {
+  align-self: center;
+  background: var(--color-text-faint);
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: var(--app-grab-height);
+  opacity: 0.5;
+  width: var(--app-grab-width);
+}
+
+.sheetHead {
+  align-items: center;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(var(--target-touch), 1fr) auto minmax(var(--target-touch), 1fr);
+}
+
+.sheetSide {
+  display: flex;
+}
+
+.sheetSide[data-end] {
+  justify-content: flex-end;
+}
+
+.sheetTitles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: center;
+}
+
+.sheetTitle {
+  font-size: var(--app-sheet-title);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+}
+
+.sheetSubtitle {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.round,
+.done {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.round {
+  align-items: center;
+  background: var(--color-app-fill);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  justify-content: center;
+}
+
+.done {
+  color: var(--color-text-link);
+  font-size: var(--app-row-title);
+  font-weight: var(--font-weight-medium);
+}
+
+.sheetSearch {
+  background: var(--color-app-fill);
+  border-radius: var(--radius-xl);
+  flex: none;
+}
+
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The list keeps its height inside the sheet's scrolling body. */
+.sheetBody > * {
+  flex: none;
+}
+
+.sheetFoot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.sheetFoot button {
+  border-radius: var(--radius-xl);
+  min-height: var(--app-search);
+  width: 100%;
+}
+
+.wide button {
+  border-radius: var(--radius-xl);
+  min-height: var(--app-search);
+}
+
+.dockCard {
+  background: var(--color-app-card);
+  border: var(--border-width-thin) solid var(--color-app-line);
+  border-radius: var(--app-card-radius);
+  box-shadow: var(--elevation-popover);
+  margin-block-end: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  pointer-events: auto;
+}
+
+/* A list inside a card is the card's own rows. */
+:global([data-grouped]) .list {
+  border-radius: 0;
+}
+
+:global([data-grouped]) .row,
+:global([data-grouped]) .below {
+  padding-inline: 0;
+}
+
+:global([data-grouped]) .item + .item::before {
+  inset-inline-start: 0;
+}
+
+:global([data-grouped]) .item[data-lead] .below {
+  padding-inline-start: calc(var(--app-lead) + var(--space-4));
+}
+
+:global([data-grouped]) .item[data-lead] + .item[data-lead]::before {
+  inset-inline-start: calc(var(--app-lead) + var(--space-4));
+}

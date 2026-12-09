@@ -1,0 +1,268 @@
+/* The feed asks its own width, not the window's: a card per item in a narrow container, one list in a wide one. */
+.wrap {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.item[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+}
+
+.item[data-highlight] {
+  background: var(--color-bg-highlight);
+  box-shadow: inset var(--space-1) 0 0 var(--color-status-info-fill);
+}
+
+/* The item whose detail is open: a bar at the start and the accent tint. */
+.item[data-selected] {
+  background: var(--color-bg-highlight);
+  border-color: var(--color-status-info-fill);
+  box-shadow: inset var(--space-1) 0 0 var(--color-status-info-fill);
+}
+
+/* The last list of a connection that is down: quiet text and a grey dot, the tint of a critical alert gone. */
+.wrap[data-dimmed] .item,
+.wrap[data-dimmed] .item[data-tone="danger"] {
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-default);
+}
+
+.wrap[data-dimmed] .title,
+.wrap[data-dimmed] .text,
+.wrap[data-dimmed] .icon {
+  color: var(--color-text-muted);
+}
+
+.wrap[data-dimmed] .dot,
+.wrap[data-dimmed] .item[data-tone="danger"] .dot {
+  background: var(--color-text-muted);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+}
+
+.body {
+  align-items: start;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  column-gap: var(--space-2);
+  display: grid;
+  font: inherit;
+  grid-template-columns: var(--space-2) auto minmax(0, 1fr);
+  min-height: var(--target-row);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  row-gap: 2px;
+  text-align: start;
+  width: 100%;
+}
+
+.wrap[data-touch] .body {
+  min-height: var(--target-touch);
+}
+
+button.body {
+  cursor: pointer;
+}
+
+button.body:hover {
+  background: var(--color-bg-hover);
+}
+
+/* The item clips what is outside it, so the focus ring is drawn inside. */
+button.body:focus-visible {
+  outline-offset: calc(var(--border-width-focus) * -1);
+}
+
+/* The dot sits on the first line, level with the kind icon. */
+.lead {
+  align-items: flex-start;
+  align-self: stretch;
+  display: flex;
+  grid-column: 1;
+  grid-row: 1;
+  justify-content: center;
+  padding-block-start: calc(var(--space-2) - 1px);
+}
+
+.dot {
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  height: var(--space-2);
+  width: var(--space-2);
+}
+
+.item[data-tone="danger"] .dot {
+  background: var(--color-status-danger-fill);
+}
+
+.icon {
+  color: var(--color-text-muted);
+  display: inline-flex;
+  grid-column: 2;
+  grid-row: 1;
+  padding-block-start: 1px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.title {
+  font-weight: var(--font-weight-medium);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.badges {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* Up to four lines of the message; the full text stays in the page for a screen reader. */
+.text {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.item[data-unread] .title,
+.item[data-unread] .text {
+  font-weight: var(--font-weight-bold);
+}
+
+.meta {
+  color: var(--color-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: 0 var(--space-2);
+  grid-column: 3;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.time {
+  white-space: nowrap;
+}
+
+.notice {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+/* Read out after the item's own text; never drawn. */
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* A wide container: one bordered list, rows divided by a line, the time at the end. */
+@container (min-width: 560px) {
+  .list {
+    border: var(--border-width-thin) solid var(--color-border-default);
+    border-radius: var(--radius-md);
+    gap: 0;
+    overflow: hidden;
+  }
+
+  .item {
+    border: 0;
+    border-block-end: var(--border-width-thin) solid var(--color-border-default);
+    border-radius: 0;
+  }
+
+  .item[data-tone="danger"] {
+    border-block-end-color: var(--color-status-danger-fill);
+  }
+
+  .item:last-child {
+    border-block-end: 0;
+  }
+
+  .card {
+    align-items: center;
+    flex-direction: row;
+  }
+
+  .body {
+    flex: 1 1 auto;
+    grid-template-columns: var(--space-2) auto minmax(0, 1fr) minmax(0, max-content);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    width: auto;
+  }
+
+  .meta {
+    align-items: flex-end;
+    flex-direction: column;
+    gap: 2px;
+    grid-column: 4;
+    grid-row: 1;
+    max-width: calc(var(--space-8) * 3);
+    padding-inline-start: var(--space-3);
+    text-align: end;
+  }
+}
+
+/* The app: one grouped card with hairlines, no box per item. */
+.wrap[data-touch] .list {
+  background: var(--color-app-card);
+  border-radius: var(--app-card-radius);
+  gap: 0;
+  overflow: hidden;
+}
+
+.wrap[data-touch] .item {
+  border-radius: 0;
+  border-width: 0;
+}
+
+.wrap[data-touch] .item:not([data-tone="danger"], [data-highlight], [data-selected]) {
+  background: transparent;
+}
+
+.wrap[data-touch] .item + .item {
+  border-block-start: var(--border-width-thin) solid var(--color-app-line);
+}

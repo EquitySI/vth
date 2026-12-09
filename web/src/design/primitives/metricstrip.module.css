@@ -1,0 +1,214 @@
+.wrap {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.box {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+
+.box[data-plain] {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.strip {
+  display: grid;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.value {
+  column-gap: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.part {
+  white-space: nowrap;
+}
+
+.value[data-tone="success"] { color: var(--color-status-success); }
+.value[data-tone="danger"] { color: var(--color-status-danger); }
+.value[data-tone="warning"] { color: var(--color-status-warning); }
+.value[data-tone="muted"] { color: var(--color-text-muted); }
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  margin: 0;
+}
+
+/* The metrics line: as wide as its container, or as its figures when they need more, and then it scrolls. */
+.line {
+  display: grid;
+  gap: var(--space-4);
+  grid-auto-columns: minmax(max-content, 1fr);
+  grid-auto-flow: column;
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0;
+}
+
+.line[data-size="sm"] {
+  gap: var(--space-3);
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--target-min);
+  min-width: 0;
+  position: relative;
+  white-space: nowrap;
+}
+
+.line[data-platform="app"] .cell {
+  min-height: var(--target-touch);
+}
+
+.ask {
+  inset: 0;
+  margin: 0;
+  position: absolute;
+}
+
+.over {
+  height: 100%;
+  width: 100%;
+}
+
+/* The ring is drawn inside, so the scrolling line does not cut it. */
+.over:focus-visible {
+  border-radius: var(--radius-sm);
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.line .value {
+  flex-wrap: nowrap;
+}
+
+/* Under the PC's width nothing is cut off or scrolled sideways: the figures wrap into a grid of equal columns, and a
+   long label or a pair of figures takes a second line inside its column. */
+.line[data-platform="app"] {
+  gap: var(--space-2) var(--space-3);
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-x: visible;
+}
+
+.line[data-platform="app"] .cell {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.line[data-platform="app"] .value {
+  flex-wrap: wrap;
+}
+
+/* Two figures that belong together take two columns, so they read on one line. */
+.line[data-platform="app"] .cell[data-pair] {
+  grid-column: span 2;
+}
+
+@container (min-width: 240px) {
+  .line[data-platform="app"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 560px) {
+  .line[data-platform="app"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.line[data-size="sm"] .label {
+  font-size: var(--font-size-xs);
+}
+
+.line[data-size="sm"] .value {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.extra {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding-block-start: var(--space-2);
+}
+
+/* Fixed columns on the app, so a late font cannot push a figure to a new line and move the page. */
+.extra[data-platform="app"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr));
+}
+
+.extraItem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+
+.extraItem dt {
+  color: var(--color-text-muted);
+}
+
+.extraValue {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+@container (min-width: 440px) {
+  .strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* One line on the PC (and a PC pane) from 560 px; the app keeps to three columns. */
+@container (min-width: 560px) {
+  .strip[data-platform="pc"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* The app: a strip is a grouped card, or the card's own content inside one. */
+:global([data-platform="app"]) .box:not([data-plain]) {
+  border: 0;
+  border-radius: var(--app-card-radius);
+  padding: var(--space-4) var(--space-5);
+}
+
+:global([data-grouped]) .box:not([data-plain]) {
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+}

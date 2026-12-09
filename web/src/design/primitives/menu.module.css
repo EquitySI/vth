@@ -1,0 +1,439 @@
+/* The one look of every select, menu and dropdown. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.field[data-inline] {
+  flex-direction: row;
+  align-items: center;
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.error {
+  align-items: flex-start;
+  color: var(--color-status-danger);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+}
+
+.control,
+.trigger {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  text-align: start;
+}
+
+.field:not([data-inline]) .control {
+  width: 100%;
+}
+
+.control[data-touch],
+.trigger[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.control[data-invalid] {
+  border-color: var(--color-status-danger-fill);
+}
+
+.control:disabled,
+.trigger:disabled {
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.control:hover:not(:disabled),
+.trigger:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.prefix {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.value,
+.triggerText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.control[data-look="ghost"],
+.trigger[data-look="ghost"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+.trigger[data-look="row"] {
+  background: transparent;
+  border-color: transparent;
+  width: 100%;
+}
+
+.trigger[data-look="danger"] {
+  background: var(--color-action-danger);
+  border-color: var(--color-action-danger);
+  color: var(--color-text-on-action);
+  font-weight: var(--font-weight-medium);
+}
+
+.trigger[data-look="danger"]:hover:not(:disabled) {
+  background: var(--color-action-danger-active);
+  border-color: var(--color-action-danger-active);
+}
+
+/* The app's Menu destination: as tall as the tabs beside it. */
+.trigger[data-look="tab"] {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-muted);
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  min-height: var(--layout-tab-bar);
+  padding: var(--space-1);
+  position: relative;
+  width: 100%;
+}
+
+.trigger[data-look="tab"] .triggerText {
+  flex: none;
+  font-size: var(--app-tab-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+}
+
+/* No fill that stays after a tap, as the other tabs have none. */
+.trigger[data-look="tab"]:hover:not(:disabled) {
+  background: transparent;
+}
+
+/* A tab has no room for a word beside its icon: a dot at the icon's corner. The word stays in the button's name
+ * and the open menu spells it out. */
+.trigger[data-look="tab"] .badge {
+  background: var(--color-status-warning-fill);
+  font-size: 0;
+  height: var(--space-3);
+  inset-block-start: var(--space-3);
+  inset-inline-start: calc(50% + var(--space-3));
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  width: var(--space-3);
+}
+
+.trigger[data-icon-only] {
+  justify-content: center;
+  min-width: var(--target-control);
+  padding: 0 var(--space-1);
+}
+
+.trigger[data-icon-only][data-touch] {
+  min-width: var(--target-touch);
+}
+
+.badge {
+  background: var(--color-status-warning-bg);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-warning);
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-2);
+}
+
+.scrim {
+  background: var(--elevation-scrim);
+  inset: 0;
+  position: fixed;
+  z-index: 60;
+}
+
+.popup {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-md);
+  max-width: min(360px, calc(100vw - 2 * var(--space-3)));
+  overflow: hidden;
+  position: fixed;
+  z-index: 61;
+}
+
+.popup[data-menu] {
+  width: var(--layout-menu);
+}
+
+.popup[data-sheet] {
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  bottom: 0;
+  left: 0;
+  max-height: 70dvh;
+  max-width: none;
+  right: 0;
+  width: auto;
+}
+
+.sheetTitle {
+  font-weight: var(--font-weight-bold);
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+
+.header {
+  border-bottom: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  padding: var(--space-3) var(--space-4);
+}
+
+.search {
+  align-items: center;
+  border-bottom: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+}
+
+.searchInput {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  min-height: var(--target-row);
+  min-width: 0;
+}
+
+.list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-1);
+}
+
+.group + .group {
+  border-top: var(--border-width-thin) solid var(--color-border-default);
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+.groupLabel {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+
+.item {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: var(--space-3);
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  width: 100%;
+}
+
+[data-platform="app"] .item {
+  min-height: var(--target-touch);
+}
+
+.item[data-active] {
+  background: var(--color-bg-highlight);
+}
+
+.item[data-danger] {
+  color: var(--color-status-danger);
+}
+
+.item[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.itemText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.itemLabel {
+  overflow-wrap: anywhere;
+}
+
+.itemDetail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.itemHint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+/* Read as the control's name, never drawn. */
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+/* The app's sheets (the Menu, a filter, a picker): rounded top, a grab handle, a centred title, grouped rows. */
+.popup[data-sheet][data-platform="app"] {
+  background: var(--color-app-page);
+  border: 0;
+  border-radius: var(--app-sheet-radius) var(--app-sheet-radius) 0 0;
+  box-shadow: var(--elevation-sheet);
+  margin-inline: auto;
+  max-height: 85dvh;
+  max-width: var(--layout-sheet);
+  padding-block-end: env(safe-area-inset-bottom);
+  width: 100%;
+}
+
+.popup[data-sheet][data-platform="app"]::before {
+  align-self: center;
+  background: var(--color-text-faint);
+  border-radius: var(--radius-pill);
+  content: "";
+  flex: none;
+  height: var(--app-grab-height);
+  margin-block-start: var(--space-3);
+  opacity: 0.5;
+  width: var(--app-grab-width);
+}
+
+.popup[data-sheet][data-platform="app"] .sheetTitle {
+  font-size: var(--app-sheet-title);
+  padding-block: var(--space-4) 0;
+  text-align: center;
+}
+
+.popup[data-sheet][data-platform="app"] .header {
+  border: 0;
+  padding-block: 0 var(--space-2);
+  text-align: center;
+}
+
+.popup[data-sheet][data-platform="app"] .search {
+  background: var(--color-app-fill);
+  border: 0;
+  border-radius: var(--radius-xl);
+  margin: var(--space-3) var(--space-5) 0;
+}
+
+.popup[data-sheet][data-platform="app"] .searchInput {
+  min-height: var(--target-touch);
+}
+
+.popup[data-sheet][data-platform="app"] .list {
+  padding: var(--space-3) var(--space-5) var(--space-5);
+}
+
+.popup[data-sheet][data-platform="app"] .group {
+  background: var(--color-app-card);
+  border: 0;
+  border-radius: var(--app-card-radius);
+  margin: 0 0 var(--space-4);
+  overflow: hidden;
+  padding: 0;
+}
+
+.popup[data-sheet][data-platform="app"] .item {
+  border-radius: 0;
+  min-height: calc(var(--target-touch) + var(--space-2));
+  padding-inline: var(--space-5);
+}
+
+.popup[data-sheet][data-platform="app"] .group .item + .item {
+  border-block-start: var(--border-width-thin) solid var(--color-app-line);
+}
+
+.popup[data-sheet][data-platform="app"] .item[data-active] {
+  background: var(--color-app-fill);
+}
+
+/* A menu takes the focus as it opens: only a keyboard's focus marks a row, not a tap that opened the sheet. */
+.popup[data-menu][data-sheet][data-platform="app"] .item[data-active] {
+  background: transparent;
+}
+
+.popup[data-menu][data-sheet][data-platform="app"] .item:active:not([aria-disabled="true"]),
+.popup[data-menu][data-sheet][data-platform="app"] .item:focus-visible {
+  background: var(--color-app-fill);
+}
+
+.popup[data-menu][data-sheet][data-platform="app"] .item:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+/* A picker's options as one card. */
+.popup[data-sheet][data-platform="app"] [role="listbox"] {
+  background: var(--color-app-card);
+  border-radius: var(--app-card-radius);
+  margin: var(--space-3) var(--space-5) var(--space-5);
+  padding: var(--space-2) 0;
+}
+
+.popup[data-sheet][data-platform="app"] .groupLabel {
+  padding-inline: var(--space-5);
+}
+
+.popup[data-sheet][data-platform="app"] .search:focus-within {
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+}
+
+.popup[data-sheet][data-platform="app"] .searchInput {
+  outline: none;
+}

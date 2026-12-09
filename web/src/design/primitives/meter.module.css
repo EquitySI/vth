@@ -1,0 +1,26 @@
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  width: 100%;
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  height: var(--space-3);
+  overflow: hidden;
+}
+
+.fill {
+  background: var(--color-action-primary);
+  display: block;
+  height: 100%;
+}
+
+.text {
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}

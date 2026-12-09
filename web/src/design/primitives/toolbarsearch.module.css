@@ -1,0 +1,77 @@
+.box {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  min-width: 0;
+  padding-inline: var(--space-3) var(--space-1);
+  /* A definite width, not a percentage of the group: a group sized to its content then keeps the next filter
+     on the same line. */
+  max-width: 100%;
+  width: var(--layout-sidebar-default);
+}
+
+/* On the app it takes the room the other filters leave on its line. */
+.box[data-touch] {
+  flex: 1 1 0;
+  min-height: var(--target-touch);
+  min-width: 8rem;
+  width: auto;
+}
+
+.box:focus-within {
+  border-color: var(--color-border-focus);
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: 0;
+}
+
+.input {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  min-height: var(--target-min);
+  min-width: 0;
+  outline: none;
+  padding: 0;
+}
+
+.input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.clear {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-min);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-min);
+}
+
+.box[data-touch] .clear {
+  height: var(--target-touch);
+  width: var(--target-touch);
+}
+
+.box[data-touch] .input {
+  align-self: stretch;
+  margin-block: calc(-1 * var(--border-width-thin));
+  min-height: var(--target-touch);
+}

@@ -1,0 +1,625 @@
+/* The Chat page takes the height it is given and nothing from its content (contain), so the transcript scrolls
+   inside it and the composer stays at the bottom, above the app's tab bar. */
+.page {
+  contain: size;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: calc(var(--space-8) * 8);
+  min-width: 0;
+  width: 100%;
+}
+
+.bar {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--layout-top-bar);
+  padding: var(--space-1) var(--space-4);
+}
+
+.name {
+  flex: 0 1 auto;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+  max-width: 32%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titles {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.titles .name {
+  max-width: 100%;
+}
+
+.subtitle {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker {
+  display: flex;
+  flex: 1 1 calc(var(--space-6) * 5);
+  flex-direction: column;
+  max-width: calc(var(--layout-chat) * 0.4);
+  min-width: 0;
+}
+
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+
+@container (max-width: 620px) {
+  .bar {
+    gap: var(--space-1) var(--space-2);
+    padding-inline: var(--space-3);
+  }
+
+  .meta {
+    display: none;
+  }
+
+  .picker {
+    flex: 1 1 0;
+  }
+
+  .badges {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+.banner {
+  flex: none;
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: var(--space-3) var(--space-4) 0;
+  width: 100%;
+}
+
+/* Positioned, so the visually hidden words inside stay in the box and cannot make the page itself scroll. */
+.scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+}
+
+.scroll:focus-visible,
+.dockScroll:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: var(--space-4);
+  width: 100%;
+}
+
+.foot {
+  flex: none;
+}
+
+.footColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: 0 var(--space-4) var(--space-2);
+  width: 100%;
+}
+
+.dock {
+  background: var(--color-bg-surface);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.dockHeader {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  min-height: var(--layout-top-bar);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+}
+
+.dockScroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-3);
+  position: relative;
+}
+
+.dockFoot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.avatar {
+  align-items: center;
+  background: var(--color-bg-highlight);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  height: var(--target-min);
+  justify-content: center;
+  width: var(--target-min);
+}
+
+.avatar[data-busy] {
+  box-shadow: 0 0 0 var(--border-width-focus) var(--color-status-info-fill);
+}
+
+.day {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-3);
+}
+
+.day::before,
+.day::after {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  content: "";
+  flex: 1 1 0;
+}
+
+.user {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.bubble {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  max-width: min(80%, 100%);
+  overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-4);
+  white-space: pre-wrap;
+}
+
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.replyFoot {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-2);
+}
+
+.copy {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.iconButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  height: var(--target-min);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-min);
+}
+
+.iconButton[data-touch] {
+  height: var(--target-touch);
+  width: var(--target-touch);
+}
+
+.iconButton:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.disclosure {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.summary {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  padding: 0;
+  text-align: start;
+}
+
+.summary[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.summary:hover {
+  color: var(--color-text-default);
+}
+
+.details {
+  border-inline-start: var(--border-width-focus) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-inline-start: var(--space-3);
+}
+
+.chip {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chipLink {
+  align-items: center;
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-family: var(--font-family-mono);
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  text-decoration: none;
+}
+
+a.chipLink:hover {
+  background: var(--color-bg-hover);
+  text-decoration: underline;
+}
+
+.chip[data-touch] .chipLink {
+  min-height: var(--target-touch);
+}
+
+.chipAddress {
+  -webkit-box-orient: vertical;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.chipRemove {
+  align-items: center;
+  align-self: stretch;
+  background: transparent;
+  border: 0;
+  border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  min-width: var(--target-control);
+  padding: 0;
+}
+
+.chip[data-touch] .chipRemove {
+  min-width: var(--target-touch);
+}
+
+.chipRemove:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.replyBar {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-3);
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+}
+
+.elapsed {
+  color: var(--color-text-muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.replyText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pulse {
+  animation: pulse 1.2s ease-in-out infinite;
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: var(--space-3);
+  width: var(--space-3);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.box {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+}
+
+/* The box is the text area's focus ring. */
+.box:has(.field:focus-visible) {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-border-focus);
+}
+
+.box[data-disabled] {
+  background: var(--color-bg-raised);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  font: inherit;
+  line-height: var(--line-height-normal);
+  max-height: calc(var(--line-height-normal) * 8em + var(--space-3));
+  min-height: calc(var(--line-height-normal) * 1em + var(--space-3));
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  resize: none;
+  width: 100%;
+}
+
+.field:focus-visible {
+  outline: none;
+}
+
+/* The app (under the PC's width): an empty field is still a whole touch target. */
+@media (max-width: 1023px) {
+  .field {
+    min-height: var(--target-touch);
+  }
+}
+
+.field:disabled {
+  color: var(--color-text-muted);
+}
+
+.field::placeholder {
+  color: var(--color-text-muted);
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-2);
+}
+
+.tools {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.toolsStart {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.send {
+  align-items: center;
+  background: var(--color-action-primary);
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-on-action);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-control);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-control);
+}
+
+.send[data-touch] {
+  height: var(--target-touch);
+  width: var(--target-touch);
+}
+
+.send:hover:not(:disabled) {
+  background: var(--color-action-primary-active);
+}
+
+.send:disabled {
+  background: var(--color-bg-highlight);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.spinner {
+  animation: spin 0.9s linear infinite;
+  border: var(--border-width-focus) solid currentcolor;
+  border-inline-end-color: transparent;
+  border-radius: var(--radius-pill);
+  height: var(--space-4);
+  width: var(--space-4);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.footnote {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+
+.footnote span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.back {
+  align-items: center;
+  background: var(--color-app-fill);
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-touch);
+  justify-content: center;
+  width: var(--target-touch);
+}
+
+/* The app: a message of the person and the field they write in have the cards' surface and corners. */
+:global([data-platform="app"]) .bubble {
+  background: var(--color-app-card);
+  border: 0;
+}
+
+:global([data-platform="app"]) .box {
+  border-color: var(--color-app-line);
+  border-radius: var(--app-card-radius);
+}
+
+:global([data-platform="app"]) .box:has(.field:focus-visible) {
+  border-color: var(--color-border-focus);
+}

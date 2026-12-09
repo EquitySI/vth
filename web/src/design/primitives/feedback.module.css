@@ -1,0 +1,283 @@
+.badge {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  line-height: var(--line-height-tight);
+  padding: 1px var(--space-2);
+  white-space: nowrap;
+}
+
+.badge[data-tone="muted"] { color: var(--color-text-muted); }
+.badge[data-tone="success"] { background: var(--color-status-success-bg); border-color: transparent; color: var(--color-status-success); }
+.badge[data-tone="warning"] { background: var(--color-status-warning-bg); border-color: transparent; color: var(--color-status-warning); }
+.badge[data-tone="danger"] { background: var(--color-status-danger-bg); border-color: transparent; color: var(--color-status-danger); }
+.badge[data-tone="info"] { background: var(--color-status-info-bg); border-color: transparent; color: var(--color-status-info); }
+
+.badge[data-quiet] {
+  background: transparent;
+  border-color: currentcolor;
+}
+
+.dot {
+  background: currentcolor;
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: 6px;
+  width: 6px;
+}
+
+.notice {
+  align-items: flex-start;
+  background: var(--color-status-info-bg);
+  border: var(--border-width-thin) solid var(--color-status-info-fill);
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.notice[data-tone="success"] { background: var(--color-status-success-bg); border-color: var(--color-status-success-fill); }
+.notice[data-tone="warning"] { background: var(--color-status-warning-bg); border-color: var(--color-status-warning-fill); }
+.notice[data-tone="danger"] { background: var(--color-status-danger-bg); border-color: var(--color-status-danger-fill); }
+
+.notice[data-banner] {
+  border-inline: 0;
+  border-radius: 0;
+  border-block-start: 0;
+  padding: var(--space-2) var(--space-4);
+}
+
+/* In the app a notice has the grouped cards' corners. */
+:global([data-platform="app"]) .notice:not([data-banner]) {
+  border-radius: var(--app-card-radius);
+  padding: var(--space-4) var(--space-5);
+}
+
+.noticeIcon {
+  color: var(--color-status-info);
+  display: inline-flex;
+  padding-block-start: 1px;
+}
+
+.notice[data-tone="success"] .noticeIcon { color: var(--color-status-success); }
+.notice[data-tone="warning"] .noticeIcon { color: var(--color-status-warning); }
+.notice[data-tone="danger"] .noticeIcon { color: var(--color-status-danger); }
+
+.noticeBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.noticeTitle {
+  font-weight: var(--font-weight-bold);
+}
+
+.noticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.empty {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-inline: auto;
+  max-width: 460px;
+  padding: var(--space-4);
+  text-align: center;
+}
+
+.emptyIcon {
+  align-items: center;
+  background: var(--color-bg-highlight);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-info);
+  display: inline-flex;
+  height: var(--space-7);
+  justify-content: center;
+  margin-block-end: var(--space-1);
+  width: var(--space-7);
+}
+
+.emptyText {
+  color: var(--color-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+  margin-block-start: var(--space-2);
+}
+
+.scrim {
+  align-items: center;
+  background: var(--elevation-scrim);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: var(--space-4);
+  position: fixed;
+  z-index: 50;
+}
+
+.dialog {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-dialog);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 100%;
+  max-width: var(--layout-dialog);
+  outline: none;
+  overflow: auto;
+  padding: var(--space-4);
+  width: 100%;
+}
+
+/* The box takes the focus when it opens, only so that keys go to it: no ring round the whole dialog. */
+.dialog:focus-visible {
+  outline: none;
+}
+
+.dialog[data-size="wide"] {
+  max-width: calc(var(--layout-dialog) * 1.8);
+  overflow: hidden;
+}
+
+/* A wide dialog keeps its title and its buttons in view and scrolls its body. */
+.dialog[data-size="wide"] .dialogBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-1);
+}
+
+.dialog[data-size="wide"] .dialogBody:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.dialogHead {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.dialogIcon {
+  align-items: center;
+  background: var(--color-status-info-bg);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-info);
+  display: inline-flex;
+  flex: none;
+  height: var(--target-control);
+  justify-content: center;
+  width: var(--target-control);
+}
+
+.dialogIcon[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger);
+}
+
+.dialogTitle {
+  flex: 1 1 auto;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dialogNote {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  padding-block-start: var(--space-3);
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+@media (max-width: 699px) {
+  .scrim {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .dialog {
+    border-end-end-radius: 0;
+    border-end-start-radius: 0;
+    box-shadow: var(--elevation-sheet);
+    max-width: none;
+    padding-block-end: var(--space-5);
+  }
+
+  .dialogActions {
+    flex-direction: column-reverse;
+  }
+
+  .dialogActions > * {
+    width: 100%;
+  }
+}
+
+/* The app's questions (Halt among them) in the shape of its sheets: the words and the buttons are the same. */
+:global([data-platform="app"]) .dialog {
+  border: 0;
+  border-radius: var(--app-sheet-radius);
+  padding-inline: var(--space-5);
+}
+
+:global([data-platform="app"]) .dialogTitle {
+  font-size: var(--app-sheet-title);
+  text-align: center;
+}
+
+@media (max-width: 699px) {
+  :global([data-platform="app"]) .dialog {
+    border-radius: var(--app-sheet-radius) var(--app-sheet-radius) 0 0;
+    padding-block-end: calc(var(--space-5) + env(safe-area-inset-bottom));
+  }
+
+  :global([data-platform="app"]) .dialog::before {
+    align-self: center;
+    background: var(--color-text-faint);
+    border-radius: var(--radius-pill);
+    content: "";
+    flex: none;
+    height: var(--app-grab-height);
+    opacity: 0.5;
+    width: var(--app-grab-width);
+  }
+
+  :global([data-platform="app"]) .dialogActions button {
+    border-radius: var(--radius-xl);
+    min-height: var(--app-search);
+  }
+}

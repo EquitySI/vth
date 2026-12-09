@@ -1,0 +1,78 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.box {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.box:focus-within {
+  border-color: var(--color-border-focus);
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: 0;
+}
+
+.box[data-invalid] {
+  border-color: var(--color-status-danger-fill);
+}
+
+/* The margin takes the height the editor has, never gives it one. */
+.gutter {
+  background: var(--color-bg-raised);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  contain: size;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 5ch;
+  overflow: hidden;
+  padding-block: var(--space-2);
+  text-align: end;
+  user-select: none;
+}
+
+.number {
+  flex: 0 0 auto;
+  padding-inline: var(--space-2);
+}
+
+
+.code {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  line-height: inherit;
+  min-width: 0;
+  outline: none;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+  white-space: pre;
+}
+
+.box[data-touch] .code {
+  min-height: var(--target-touch);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
