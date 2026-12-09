@@ -30,6 +30,7 @@ from typing import Any
 
 from vector_trading.services.chat import get_config_path, update_harness_config
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
+from vector_trading.services.markets import MARKETS
 
 __all__ = ["main"]
 
@@ -121,6 +122,47 @@ def _free_port() -> int:
 
 def _prepare_home(home: Path) -> None:
     (home / "alphas").mkdir()
+    # The list file of each of the eight broker markets, before the server starts. The server's web
+    # requests go to a closed port, so no market can be ranked there: a list that is made is read from
+    # its file, and a `data markets set` that only keeps or removes its symbols reads no network
+    # (Spec 27 sections 15.3 and 15.6). `default` holds the same symbols and `changed` is null.
+    symbols_of = {
+        "binance_spot": ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
+        "binance_perp": ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
+        "bybit_spot": ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
+        "bybit_perp": ("BTCUSDT", "ETHUSDT", "SOLUSDT"),
+        "okx_spot": ("BTC-USDT", "ETH-USDT", "SOL-USDT"),
+        "okx_perp": ("BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP"),
+        "dnse_stock": ("ACB", "FPT", "VNM"),
+        "dnse_futures": ("VN30F2512", "VN30F2603"),
+    }
+    lists = home / "data" / "markets"
+    lists.mkdir(parents=True)
+    for market in MARKETS:
+        names = symbols_of[market.id]
+        entries = [
+            {
+                "symbol": name,
+                "name": name,
+                "category": None,
+                "rank": rank,
+                "value_per_day": None if market.broker == "dnse" else 1_000_000_000.0 / rank,
+                "source_market": market.source_markets[0],
+            }
+            for rank, name in enumerate(names, start=1)
+        ]
+        content = {
+            "schema": "vt.data.market.v1",
+            "id": market.id,
+            "ranked": "2026-12-08T09:00:00Z",
+            "default": list(names),
+            "symbols": entries,
+            "changed": None,
+        }
+        (lists / f"{market.id}.json").write_text(
+            json.dumps(content, indent=1) + "\n", encoding="utf-8"
+        )
+    print(f"  symbol lists of {len(MARKETS)} broker markets")
     shutil.copyfile(ROOT / "alphas" / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
     print("  data sample")
     _cli(home, "data", "sample")

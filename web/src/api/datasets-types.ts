@@ -1,4 +1,6 @@
 /** The types of the `datasets` calls (`datasets.ts`) and the schemas of their data. */
+import type { DatasetRow } from "../design/contract/datasets";
+import type { Job } from "./jobs";
 import type { components } from "./types";
 
 /** The `datasets` schemas of the `vth` commands' `data`; `types.ts` joins every area's into `components`. */
@@ -650,4 +652,17 @@ export interface DownloadBody extends Partial<DownloadLeg> {
   end?: string | null;
   mode?: string;
   live?: boolean;
+}
+
+/** The commands of the datasets list (S-12). A download and a refresh are jobs of this window: the call starts one and
+ * `onDone` runs when it ends. A failed call rejects with the CLI's message. */
+export interface DatasetsCalls {
+  list: (signal: AbortSignal) => Promise<DatasetRow[]>;
+  download: (id: string, start: string, onDone: (job: Job) => void) => Promise<unknown>;
+  refresh: (id: string, onDone: (job: Job) => void) => Promise<unknown>;
+  cancel: (jobId: string) => void;
+  remove: (id: string) => Promise<unknown>;
+  save: (id: string) => Promise<unknown>;
+  importFile: (file: File, id: string, venue: { source?: string; market?: string }) => Promise<unknown>;
+  sample: () => Promise<unknown>;
 }

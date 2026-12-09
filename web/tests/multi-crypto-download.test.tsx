@@ -39,8 +39,15 @@ const COMPOSITE = {
   id: "majors", file: "majors.parquet", rows: 2000, symbols: ["BTCUSDT_BINANCE", "BTCUSDT_BYBIT"], interval: "1d",
   start: "2024-01-01T00:00:00Z", end: "2026-01-01T00:00:00Z", valid: true, problems: [], refreshable: true, live: false,
   source: "composite", market: "multi",
+  // what `data list --all` adds (Spec 27 sections 10.6, 14.1 and 15.5)
+  kind: "panel", venues: [{ source: "binance", market: "spot" }, { source: "bybit", market: "spot" }], job: null,
+  state: "downloaded", memory_bytes: 224000, cached: false, error: null,
+  market_id: null, broker: null, broker_name: null, type: null, listed: [],
 };
-const SINGLE = { ...COMPOSITE, id: "btc_1d", symbols: ["BTCUSDT"], source: "binance", market: "spot" };
+const SINGLE = {
+  ...COMPOSITE, id: "btc_1d", symbols: ["BTCUSDT"], source: "binance", market: "spot", kind: "venue",
+  venues: [{ source: "binance", market: "spot" }],
+};
 const RECIPES: Record<string, unknown> = {
   majors: {
     id: "majors", source: "composite", market: "multi", interval: "1d", symbols: COMPOSITE.symbols, scale: null,
@@ -333,9 +340,9 @@ describe("Download page batch", () => {
 describe("multi-source provenance", () => {
   it("labels a composite dataset in the list", async () => {
     renderIn(<Datasets />);
-    const cell = await screen.findByText("multi-source");
-    expect(cell).toHaveAttribute("title", "Several sources and markets; open the dataset to see each leg.");
-    expect(screen.getAllByText("binance / spot")).toHaveLength(2);
+    const cell = await screen.findByText("Panel: binance spot, bybit spot");
+    expect(cell.closest("span[title]")).toHaveAttribute("title", "binance spot, bybit spot");
+    expect(screen.getAllByText("binance spot")).toHaveLength(2);
   });
 
   it("shows each leg with its vendor symbols and dataset names", async () => {

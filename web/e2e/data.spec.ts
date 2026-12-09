@@ -106,8 +106,8 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await page.keyboard.press("Escape");
   await shot(page, "live-running");
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Data" }).click();
-  await expect(page.getByText("● live").first()).toBeVisible();
-  await page.getByRole("link", { name: "synthetic_random-walk_1d", exact: true }).click();
+  await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Open synthetic_random-walk_1d" }).click();
   await page.getByRole("button", { name: "live", exact: true }).click();
   await expect(page.locator("table.grid tbody tr").first()).toBeVisible({ timeout: 30_000 });
   await shot(page, "live-prices");
@@ -138,4 +138,70 @@ test("compare & health: spread and flagged bars of two venue-named symbols", asy
   expect(overflow).toBeLessThanOrEqual(0);
   await shot(page, "compare-health-phone");
   for (const id of ["e2e_cmp_a", "e2e_cmp_b", "e2e_venues"]) await cli(request, ["data", "delete", id]);
+});
+
+const MARKET_IDS = ["binance_spot", "binance_perp", "bybit_spot", "bybit_perp", "okx_spot", "okx_perp", "dnse_stock", "dnse_futures"];
+
+test("the list: example datasets and every broker market, a start dialog that is cancelled, Open, and /ohlcv", async ({ page, request }) => {
+  // The server's web requests go to a closed port: the page itself must call only the server it came from.
+  const outside: string[] = [];
+  const origin = new URL(page.url() === "about:blank" ? (process.env.VT_E2E_URL ?? "http://127.0.0.1") : page.url()).origin;
+  page.on("request", (call) => {
+    if (/^https?:/.test(call.url()) && new URL(call.url()).origin !== origin) outside.push(call.url());
+  });
+  await download(request, "e2e_list", ["ALPHA", "BRAVO"]);
+
+  await page.goto("/datasets");
+  await expect(page.getByRole("heading", { level: 1, name: "Datasets" })).toBeVisible();
+  const list = page.getByRole("region", { name: "Datasets" });
+  await expect(list.getByText("sample_panel", { exact: true })).toBeVisible();
+  await expect(list.getByText("e2e_list", { exact: true })).toBeVisible();
+  // every broker market at 1m and at 1d has a row until it has a dataset
+  for (const market of MARKET_IDS) {
+    for (const bar of ["1m", "1d"]) await expect(list.getByText(`${market}_${bar}`, { exact: true })).toBeVisible();
+  }
+  const okx = list.getByRole("row").filter({ hasText: "okx_spot_1d" });
+  await expect(okx.getByText("Not downloaded")).toBeVisible();
+  await expect(okx.getByText("okx spot-usdt")).toBeVisible();
+  await expect(okx.getByText("0 of 3")).toBeVisible();
+  await shot(page, "datasets-list");
+
+  // Download asks for the start; the test cancels it, so nothing is downloaded
+  await okx.getByRole("button", { name: "Download okx_spot_1d" }).click();
+  const dialog = page.getByRole("dialog", { name: "Download okx_spot_1d" });
+  await expect(dialog.getByRole("textbox", { name: "From" })).toBeVisible();
+  await shot(page, "datasets-start-dialog");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(okx.getByText("Not downloaded")).toBeVisible();
+
+  // a filter is in the address
+  await page.getByRole("searchbox", { name: "Search datasets" }).fill("e2e_list");
+  await expect(page).toHaveURL(/\/datasets\?q=e2e_list$/);
+  await expect(list.getByText("okx_spot_1d")).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search datasets" }).fill("");
+
+  // Open goes to the dataset
+  await list.getByRole("button", { name: "Open e2e_list" }).click();
+  await expect(page).toHaveURL(/\/datasets\/e2e_list$/);
+
+  // the store's old address lands on the datasets that are downloaded
+  await page.goto("/ohlcv");
+  await expect(page).toHaveURL(/\/datasets\?state=downloaded$/);
+  await expect(page.getByRole("region", { name: "Datasets" }).getByText("e2e_list", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Datasets" }).getByText("okx_spot_1d")).toHaveCount(0);
+
+  expect(outside).toEqual([]);
+  await cli(request, ["data", "delete", "e2e_list"]);
+});
+
+test("a market row's list file is read: the symbols its dataset lacks are counted from the list", async ({ request }) => {
+  const markets = await cli(request, ["data", "list", "--all"]);
+  expect(markets.ok()).toBeTruthy();
+  const items = (await markets.json()).data.items as { id: string; state: string; listed: string[] }[];
+  for (const market of MARKET_IDS) {
+    const row = items.find((item) => item.id === `${market}_1d`);
+    expect(row?.state).toBe("not_downloaded");
+    expect(row?.listed.length).toBeGreaterThan(0);
+  }
 });
