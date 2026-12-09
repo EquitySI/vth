@@ -201,7 +201,22 @@ def _prepare_home(home: Path) -> None:
     print("  fake claude harness configured")
 
     print(f"  connector account {E2E_ACCOUNT_KEY} (fake, sandbox)")
-    _cli(home, "connectors", "add", "fake", "--account", E2E_ACCOUNT_ID, "--env", "sandbox")
+    # The fake connector asks for two fields; these are made-up values for a connector that calls no
+    # venue, so the process list may show them.
+    _cli(
+        home,
+        "connectors",
+        "add",
+        "fake",
+        "--account",
+        E2E_ACCOUNT_ID,
+        "--env",
+        "sandbox",
+        "--field",
+        "api_key=e2e-fake-key",
+        "--field",
+        "api_secret=e2e-fake-secret",
+    )
 
     print(f"  department {E2E_DEPARTMENT_ID}")
     _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
@@ -584,7 +599,9 @@ def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
     if halt.get("reason") != reason:
         raise E2EFailure("the halt answer does not carry the device's name in its reason")
     refused = milestones.get("halt_refused", {}).get("commands")
-    expected = [f"connectors {name}" for name in ("resume", "enable", "disable", "submit", "cancel")]
+    expected = [
+        f"connectors {name}" for name in ("resume", "enable", "disable", "submit", "cancel")
+    ]
     if refused != expected:
         raise E2EFailure(f"the phone's refused commands are {refused}, not {expected}")
 
