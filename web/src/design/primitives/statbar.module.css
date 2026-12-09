@@ -1,0 +1,147 @@
+.bar {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.bar[data-platform="app"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+}
+
+/* Every item draws its divider and sits one border to the left: the bar clips the divider of the first item
+   of each line, so a bar that wraps has no stray rule at its start. */
+.item {
+  border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: 1 1 auto;
+  margin-inline-start: calc(-1 * var(--border-width-thin));
+  min-width: 0;
+}
+
+.bar[data-platform="app"] .item {
+  border-inline-start: 0;
+  margin-inline-start: 0;
+}
+
+.stat {
+  align-items: baseline;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  column-gap: var(--space-2);
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  font: inherit;
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-3);
+  position: relative;
+  text-align: start;
+}
+
+.bar[data-platform="app"] .stat {
+  align-content: center;
+  min-height: var(--target-touch);
+}
+
+button.stat {
+  cursor: pointer;
+}
+
+button.stat:hover {
+  background: var(--color-bg-hover);
+}
+
+button.stat:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+}
+
+.value[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.hint {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* Tiles (the app): the grid's own colour shows through its gaps as the rules between them. */
+.bar[data-tiles] {
+  background: var(--color-border-default);
+  gap: var(--border-width-thin);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.bar[data-tiles="tablet"],
+.bar[data-tiles="tabletWide"] {
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-columns: none;
+}
+
+.bar[data-tiles="tablet"][data-many],
+.bar[data-tiles="tabletWide"][data-many] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.bar[data-tiles] .item {
+  background: var(--color-bg-surface);
+}
+
+/* Three figures (no alerts on that PC): the last takes the whole second line. */
+.bar[data-tiles="phone"] .item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.bar[data-tiles] .stat {
+  align-content: flex-start;
+  align-items: flex-start;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3);
+}
+
+.bar[data-tiles] .value {
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-tight);
+}
+
+.bar[data-tiles] {
+  background: var(--color-app-line);
+  border: 0;
+  border-radius: var(--app-card-radius);
+}
+
+.bar[data-tiles] .stat {
+  padding: var(--space-3) var(--space-5);
+}

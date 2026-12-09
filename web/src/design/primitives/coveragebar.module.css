@@ -1,0 +1,57 @@
+.wrap {
+  min-width: var(--space-8);
+  position: relative;
+}
+
+/* The target is 24 px (44 on the app) and takes only the bar's height in the layout. */
+.hit {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  cursor: help;
+  display: flex;
+  height: var(--target-min);
+  margin-block: calc((var(--space-2) - var(--target-min)) / 2);
+  padding: 0;
+  width: 100%;
+}
+
+.hit[data-touch] {
+  height: var(--target-touch);
+  margin-block: calc((var(--space-2) - var(--target-touch)) / 2);
+}
+
+.tip {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  bottom: calc(100% + var(--space-2));
+  font-size: var(--font-size-sm);
+  inset-inline-start: 0;
+  padding: var(--space-1) var(--space-2);
+  pointer-events: none;
+  position: absolute;
+  width: max-content;
+  max-width: calc(var(--layout-menu) * 1.5);
+  z-index: 3;
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-pill);
+  display: block;
+  height: var(--space-2);
+  min-width: var(--space-8);
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+
+.span {
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  bottom: 0;
+  min-width: var(--space-1);
+  position: absolute;
+  top: 0;
+}

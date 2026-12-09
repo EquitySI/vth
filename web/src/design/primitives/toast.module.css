@@ -1,0 +1,92 @@
+/* A stack at the end of the view; it takes no room from the screen under it. */
+.stack {
+  bottom: var(--space-4);
+  inset-inline-end: var(--space-4);
+  max-width: min(calc(var(--space-8) * 7), calc(100% - var(--space-8)));
+  position: absolute;
+  width: 100%;
+  z-index: 30;
+}
+
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.toast {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-inline-start: var(--space-1) solid var(--color-status-info-fill);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-dialog);
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.toast[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-fill);
+}
+
+.toast[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+}
+
+.icon {
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  padding-block-start: 2px;
+}
+
+.toast[data-tone="warning"] .icon {
+  color: var(--color-status-warning);
+}
+
+.toast[data-tone="danger"] .icon {
+  color: var(--color-status-danger);
+}
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.title {
+  font-weight: var(--font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.text {
+  -webkit-box-orient: vertical;
+  color: var(--color-text-default);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+}
+
+.more {
+  align-self: flex-end;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  padding: var(--space-1) var(--space-3);
+}

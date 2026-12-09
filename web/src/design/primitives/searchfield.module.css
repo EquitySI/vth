@@ -1,0 +1,57 @@
+.search {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--target-control);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  /* A width, not a flex basis: the toolbar sizes itself by this, and a basis would wrap its last filter. */
+  width: var(--layout-menu);
+}
+
+.search:focus-within {
+  border-color: var(--color-border-focus);
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: 0;
+}
+
+/* Touch: a little narrower, so that the filters of a tablet stay on one line. */
+.search[data-touch] {
+  flex-grow: 1;
+  min-height: var(--target-touch);
+  width: calc(var(--layout-menu) - var(--space-7));
+}
+
+/* A phone: a line of its own. Sharing it would leave the next filters a pixel short, and a font that arrives
+   late would move the list. */
+.search[data-phone] {
+  width: 100%;
+}
+
+.input {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  min-width: 0;
+  outline: none;
+  padding: var(--space-1) 0;
+  width: 100%;
+}
+
+.search[data-touch] .input {
+  align-self: stretch;
+  margin-block: calc(-1 * var(--border-width-thin));
+  min-height: var(--target-touch);
+}
+
+.input::placeholder {
+  color: var(--color-text-muted);
+}

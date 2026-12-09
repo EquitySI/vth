@@ -1,0 +1,132 @@
+.steps {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  column-gap: var(--space-5);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.step {
+  align-items: flex-start;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: var(--space-4) var(--space-4) minmax(0, 1fr) auto;
+  min-height: var(--target-row);
+  padding: var(--space-2) var(--space-3);
+}
+
+.steps[data-dense] .step {
+  min-height: var(--target-min);
+  padding-block: var(--space-1);
+}
+
+.step[data-state="running"] {
+  background: var(--color-bg-highlight);
+  box-shadow: inset 3px 0 0 var(--color-status-info-fill);
+}
+
+.step[data-state="failed"] {
+  background: var(--color-status-danger-bg);
+  box-shadow: inset 3px 0 0 var(--color-status-danger-fill);
+}
+
+.marker {
+  align-items: center;
+  color: var(--color-text-faint);
+  display: inline-flex;
+  height: var(--space-5);
+  justify-content: center;
+}
+
+.step[data-state="done"] .marker {
+  color: var(--color-status-success);
+}
+
+.step[data-state="failed"] .marker {
+  color: var(--color-status-danger);
+}
+
+.step[data-state="skipped"] .marker {
+  color: var(--color-status-warning);
+}
+
+.spinner {
+  animation: spin 800ms linear infinite;
+  border: 2px solid var(--color-status-info-fill);
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  height: var(--space-4);
+  width: var(--space-4);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.number {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--space-5);
+  text-align: end;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  line-height: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.step[data-state="waiting"] .label {
+  color: var(--color-text-muted);
+}
+
+.error {
+  color: var(--color-status-danger);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.state {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--space-5);
+  white-space: nowrap;
+}
+
+.step[data-state="running"] .state {
+  color: var(--color-status-info);
+}
+
+.step[data-state="done"] .state {
+  color: var(--color-status-success);
+}
+
+.step[data-state="failed"] .state {
+  color: var(--color-status-danger);
+}
+
+.step[data-state="skipped"] .state {
+  color: var(--color-status-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}

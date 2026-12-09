@@ -1,0 +1,759 @@
+.tableWrap {
+  container-type: inline-size;
+  min-width: 0;
+  position: relative;
+}
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+}
+
+/* Clipping does not make a scroll box, so the sticky header holds on to the page's scroll. */
+.scroll[data-fits] {
+  overflow: clip;
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-md);
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+.caption {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.visuallyHidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0.02em;
+  padding: var(--space-1) var(--space-3);
+  position: sticky;
+  text-align: start;
+  top: 0;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+}
+
+.sortButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  padding: 0;
+}
+
+.table[data-touch] .sortButton {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.row:hover {
+  background: var(--color-bg-hover);
+}
+
+.row[data-selected] {
+  background: var(--color-bg-highlight);
+}
+
+.row[data-highlight] {
+  background: var(--color-bg-highlight);
+}
+
+.row[data-highlight] > :first-child {
+  box-shadow: inset 3px 0 0 var(--color-status-info-fill);
+}
+
+.row[data-muted] {
+  color: var(--color-text-muted);
+}
+
+/* `height` on a table cell is its least height: one line of text makes a 30 px row. */
+.cell,
+.row > .selectCell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  height: var(--target-row);
+}
+
+.row:last-child > td {
+  border-block-end: 0;
+}
+
+.cell {
+  overflow-wrap: anywhere;
+  padding: var(--space-1) var(--space-3);
+  vertical-align: middle;
+}
+
+/* A table with many columns: less room at the sides of a cell, so they fit without a sideways scroll. */
+.table[data-dense] .cell {
+  padding-block: 2px;
+}
+
+.table[data-dense] .cell,
+.table[data-dense] .head {
+  padding-inline: var(--space-2);
+}
+
+/* A name and its badge get their own width, up to 34 characters; a longer one wraps there. */
+.cell[data-keep] > * {
+  display: inline-flex;
+  max-width: 34ch;
+  width: max-content;
+}
+
+/* A link in a cell must not make its row taller than the others. */
+.table:not([data-touch]) .cell button[data-variant="link"] {
+  margin-block: -2px;
+  min-height: var(--target-min);
+}
+
+.selectCell {
+  padding-inline: var(--space-3) 0;
+  width: 1%;
+}
+
+/* A select mode: the row is the positioned ancestor of its checkbox's label, which covers it. */
+.row[data-pick] {
+  position: relative;
+}
+
+.openButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  margin-block: -2px;
+  min-height: var(--target-min);
+  padding: 0;
+  text-align: start;
+}
+
+.table[data-touch] .openButton {
+  min-height: var(--target-touch);
+}
+
+.openButton:hover {
+  color: var(--color-text-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@container (min-width: 640px) and (max-width: 999px) {
+  .head[data-hide="wide"],
+  .cell[data-hide="wide"] {
+    display: none;
+  }
+}
+
+@container (min-width: 640px) and (max-width: 1199px) {
+  .head[data-hide="full"],
+  .cell[data-hide="full"] {
+    display: none;
+  }
+}
+
+/* A narrow container: every row is a card, the primary cell its title, the other cells label and value. */
+@container (max-width: 639px) {
+  .scroll,
+  .scroll[data-fits] {
+    border: 0;
+    overflow: visible;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  .table thead {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    width: 1px;
+  }
+
+  .row {
+    background: var(--color-bg-surface);
+    border: var(--border-width-thin) solid var(--color-border-default);
+    border-radius: var(--radius-lg);
+    display: grid;
+    gap: var(--space-1) var(--space-3);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-block-end: var(--space-2);
+    padding: var(--space-3);
+  }
+
+  .row[data-highlight] {
+    box-shadow: inset 3px 0 0 var(--color-status-info-fill);
+  }
+
+  .row[data-highlight] > :first-child {
+    box-shadow: none;
+  }
+
+  .cell,
+  .row > .selectCell {
+    border-block-end: 0;
+    height: auto;
+  }
+
+  /* The label sits before its value, and takes its own line only when the two do not fit beside each other. */
+  .cell,
+  .table[data-dense] .cell {
+    align-content: start;
+    align-items: baseline;
+    display: flex;
+    flex-flow: row wrap;
+    gap: 0 var(--space-2);
+    padding: 0;
+  }
+
+  .cell[data-align="end"] {
+    text-align: start;
+  }
+
+  .cell::before {
+    color: var(--color-text-muted);
+    content: attr(data-label);
+    font-size: var(--font-size-xs);
+  }
+
+  .cell[data-primary] {
+    font-size: var(--font-size-lg);
+    grid-column: 1 / -1;
+  }
+
+  .cell[data-keep] > * {
+    max-width: 100%;
+    width: auto;
+  }
+
+  /* The targets stay 44 px; they reach into the card's padding and gaps instead of making it taller. The padding
+     equals what the margin takes back, so a name of several lines does not slide under its neighbours. */
+  .table[data-touch] .openButton {
+    margin-block: calc(-1 * var(--space-2));
+    padding-block: var(--space-2);
+  }
+
+  .table[data-touch] .cell button[data-variant="link"] {
+    margin-block: calc(-1 * var(--space-3));
+    padding-block: var(--space-3);
+  }
+
+  .cell[data-primary]::before {
+    content: none;
+  }
+
+  .cell[data-wide] {
+    grid-column: 1 / -1;
+  }
+
+  /* A line of figures scrolls inside the card instead of widening it. */
+  .cell[data-line] {
+    min-width: 0;
+  }
+
+  .cell[data-line]::before {
+    content: none;
+  }
+
+  .cell[data-line] > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* The second selector out-ranks the dense cell's `display: flex` above. */
+  .cell[data-optional],
+  .table[data-dense] .cell[data-optional] {
+    display: none;
+  }
+
+  .cell[data-select],
+  .selectCell {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+
+  .cell[data-select]::before {
+    content: none;
+  }
+
+  /* In a card the box sits right above the title's link: it is a whole target by itself. */
+  .selectCell input[type="checkbox"] {
+    height: var(--target-min);
+    margin: 0;
+    width: var(--target-min);
+  }
+
+  /* A card in a select mode: the box sits in the title line, and only the title is indented for it; the
+     facts under it keep the card's whole width. The box takes no row of its own. */
+  .row[data-pick] .cell[data-select] {
+    grid-column: 1;
+    grid-row: 1;
+    height: 0;
+  }
+
+  .row[data-pick] .cell[data-primary] {
+    grid-row: 1;
+    padding-inline-start: calc(var(--target-min) + var(--space-2));
+  }
+
+  .row[data-pick] input[type="checkbox"] {
+    inset-block-start: var(--space-3);
+    inset-inline-start: var(--space-3);
+    position: absolute;
+  }
+}
+
+.keyValue {
+  display: grid;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.keyValue[data-columns="auto"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+}
+
+/* The app: two short facts share a line of a phone's card. */
+.keyValue[data-columns="auto"][data-platform="app"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
+}
+
+.pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.term {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.definition {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.definition[data-mono] {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.keyValue[data-columns="1"] {
+  gap: var(--space-1);
+}
+
+.keyValue[data-columns="1"] .pair {
+  align-items: baseline;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+
+.keyValue[data-columns="1"] .term {
+  flex: 0 0 10rem;
+}
+
+.keyValue[data-columns="1"] .definition {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.keyValue[data-columns="line"] {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+}
+
+/* Centred, not on the baseline: a value that is a link is taller than the words beside it. */
+.keyValue[data-columns="line"] .pair {
+  align-items: center;
+  flex-direction: row;
+  gap: var(--space-2);
+}
+
+/* On the app the pairs sit in a grid, label beside value: its height does not hang on how wide the words are,
+   so a font that arrives late does not move the page, and a 44 px link does not space out a line of words. */
+.keyValue[data-columns="line"][data-platform="app"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+}
+
+.keyValue[data-columns="line"][data-platform="app"] .term {
+  flex: 0 0 6rem;
+}
+
+.keyValue[data-columns="line"][data-platform="app"] .definition {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stat {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.statHead {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.statLabel {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.statValue {
+  font-size: var(--font-size-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.statValue[data-tone="success"] { color: var(--color-status-success); }
+.statValue[data-tone="danger"] { color: var(--color-status-danger); }
+.statValue[data-tone="warning"] { color: var(--color-status-warning); }
+.statValue[data-tone="muted"] { color: var(--color-text-muted); }
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+/* Room for the top axis label, which sits half above the plot. */
+.plotRow {
+  display: flex;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.yAxis {
+  flex: none;
+  position: relative;
+  width: 56px;
+}
+
+.yTick {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  position: absolute;
+  right: 0;
+  text-align: end;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.plot {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+}
+
+.svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.grid {
+  stroke: var(--color-chart-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.mark {
+  stroke: var(--color-border-default);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.baseline {
+  stroke: var(--color-border-strong);
+  stroke-dasharray: 4 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.line[data-dashed] {
+  stroke-dasharray: 6 4;
+}
+
+.fill {
+  opacity: 0.16;
+  stroke: none;
+}
+
+.xAxis {
+  display: flex;
+  justify-content: space-between;
+  margin-inline-start: 64px;
+}
+
+.xTick {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-inline-start: 64px;
+}
+
+.legendItem {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+}
+
+.swatch {
+  border-radius: var(--radius-pill);
+  height: 4px;
+  width: 16px;
+}
+
+.picture {
+  height: 100%;
+}
+
+/* Over the plot: it takes the pointer and the focus. A finger dragging up or down still scrolls the page; one
+   that rests reads the point under it, so a long press must not select text or open a menu. */
+.scrub {
+  -webkit-touch-callout: none;
+  cursor: crosshair;
+  inset: 0;
+  position: absolute;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+
+.nothing {
+  align-items: center;
+  border: var(--border-width-thin) dashed var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  justify-content: center;
+}
+
+.crosshair {
+  border-inline-start: var(--border-width-thin) solid var(--color-border-strong);
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+}
+
+.marker {
+  border: 2px solid var(--color-bg-surface);
+  border-radius: var(--radius-pill);
+  height: calc(var(--space-3) + 2px);
+  margin-block-start: calc(var(--space-3) / -2 - 1px);
+  margin-inline-start: calc(var(--space-3) / -2 - 1px);
+  pointer-events: none;
+  position: absolute;
+  width: calc(var(--space-3) + 2px);
+}
+
+/* `translateX(-x%)` set by the chart keeps the box inside the plot at both ends. */
+.readout {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  pointer-events: none;
+  position: absolute;
+  width: max-content;
+  z-index: 3;
+}
+
+.readout[data-side="top"] {
+  top: 0;
+}
+
+.readout[data-side="bottom"] {
+  bottom: 0;
+}
+
+.readoutPoint {
+  color: var(--color-text-muted);
+}
+
+.readoutRow {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.readoutKey {
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: var(--space-1);
+  width: var(--space-3);
+}
+
+.readoutName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readoutValue {
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.spark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sparkPlot {
+  height: var(--space-7);
+  position: relative;
+}
+
+.sparkPlot[data-touch] {
+  height: var(--target-touch);
+}
+
+.sparkline {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.sparkValue {
+  color: var(--color-text-muted);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Room for the time and the value, so picking a point does not move what is under the line. */
+.sparkValue[data-timed] {
+  min-height: calc(2em * var(--line-height-normal));
+}
+
+/* A list that is a narrow column: a name takes the card's whole width instead of half of it. */
+@container (max-width: 279px) {
+  .cell[data-keep] {
+    grid-column: 1 / -1;
+  }
+}
+
+/* The app's table on a narrow container: one grouped card with hairlines, no box per row. */
+@container (max-width: 639px) {
+  .table[data-touch] tbody {
+    background: var(--color-bg-surface);
+    border-radius: var(--app-card-radius);
+    overflow: hidden;
+  }
+
+  .table[data-touch] .row {
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+    padding: var(--space-4) var(--space-5);
+  }
+
+  .table[data-touch] .row + .row {
+    border-block-start: var(--border-width-thin) solid var(--color-app-line);
+  }
+
+  :global([data-grouped]) .table[data-touch] .row {
+    padding-inline: 0;
+  }
+}
+
+:global([data-platform="app"]) .stat {
+  border: 0;
+  border-radius: var(--app-card-radius);
+  padding: var(--space-3) var(--space-5);
+}
+
+:global([data-grouped]) .stat {
+  padding-inline: 0;
+}

@@ -1,0 +1,338 @@
+/* The app's surfaces: a page behind its cards. Set here, so the PC keeps its own. */
+.app {
+  --color-bg-canvas: var(--color-app-page);
+  --color-bg-surface: var(--color-app-card);
+  background: var(--color-bg-canvas);
+  color: var(--color-text-default);
+  display: flex;
+  min-height: 100dvh;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  width: 100%;
+  --app-dock-bottom: env(safe-area-inset-bottom);
+}
+
+/* A tablet's rail and two panes keep clear of the status bar and the home indicator. */
+.app .sideRail {
+  padding-block: calc(var(--space-3) + env(safe-area-inset-top)) calc(var(--space-3) + env(safe-area-inset-bottom));
+}
+
+.app[data-width="phone"] {
+  --app-dock-bottom: calc(var(--layout-tab-bar) + var(--border-width-thin) + env(safe-area-inset-bottom));
+}
+
+.column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  padding-block-start: env(safe-area-inset-top);
+}
+
+.content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.content:has(> [data-large]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.sideRail {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-sidebar);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  flex: none;
+  padding: var(--space-3) var(--space-1);
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
+  width: var(--layout-app-rail);
+}
+
+.tabBar {
+  background: var(--color-bg-surface);
+  border-block-start: var(--border-width-thin) solid var(--color-app-line);
+  bottom: 0;
+  padding-block-end: env(safe-area-inset-bottom);
+  position: sticky;
+  z-index: 10;
+}
+
+.navList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.navList[data-direction="row"] {
+  flex-direction: row;
+  gap: 0;
+}
+
+.navItem {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.navButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 2px;
+  justify-content: center;
+  min-height: var(--layout-tab-bar);
+  padding: var(--space-1) var(--space-1);
+  position: relative;
+  width: 100%;
+}
+
+/* The open place: the strong text colour and a heavier icon, not a colour alone. */
+.navButton[data-active] {
+  color: var(--color-text-default);
+}
+
+.navButton[data-active] svg {
+  stroke-width: 2.5;
+}
+
+.navButton[data-active] .navLabel {
+  font-weight: var(--font-weight-bold);
+}
+
+.sideRail .navButton[data-active] {
+  background: var(--color-bg-highlight);
+}
+
+.navIcon {
+  align-items: center;
+  display: inline-flex;
+  position: relative;
+}
+
+/* A tint with a border of the fill colour, like a Badge: its text colour is the one the tokens check on the tint. */
+.navBadge {
+  background: var(--color-status-danger-bg);
+  border: var(--border-width-thin) solid var(--color-status-danger-fill);
+  border-radius: var(--radius-pill);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  inset-block-start: var(--space-1);
+  inset-inline-start: calc(50% + var(--space-1));
+  line-height: 1.2;
+  padding: 0 var(--space-1);
+  position: absolute;
+}
+
+.navBadge[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-fill);
+  color: var(--color-status-warning);
+}
+
+.navBadge[data-tone="info"] {
+  background: var(--color-status-info-bg);
+  border-color: var(--color-status-info-fill);
+  color: var(--color-status-info);
+}
+
+/* The last count of a connection that is down: no colour, so it cannot pass for a live one. */
+.navBadge[data-tone="muted"] {
+  background: var(--color-bg-raised);
+  border-color: var(--color-border-default);
+  color: var(--color-text-muted);
+}
+
+/* The bell sits above the system menu, centred in the rail. */
+.railBell {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  margin-block-end: var(--space-2);
+}
+
+/* Read out after the label and the count; never drawn. */
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* A long name ("Nghiên cứu") takes a second line before it would be cut off. */
+.navLabel {
+  font-size: var(--app-tab-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  max-width: 100%;
+  text-align: center;
+}
+
+/* Five on a phone's bar: the names have the whole width of their button. */
+.tabBar .navButton {
+  padding-inline: 0;
+}
+
+/* The bell and the system menu sit at the bottom left of the rail. */
+.railFoot {
+  margin-block-start: auto;
+}
+
+/* The views of the destination, as a segmented control: they scroll inside their own row, never the page. */
+.views {
+  background: var(--color-bg-canvas);
+  min-width: 0;
+  overflow-x: auto;
+  padding: var(--space-3) var(--space-5);
+  position: sticky;
+  scrollbar-width: none;
+  top: 0;
+  z-index: 9;
+}
+
+.views[data-under] {
+  padding: 0;
+  position: static;
+}
+
+.viewList {
+  background: var(--color-app-fill);
+  border-radius: var(--radius-xl);
+  display: flex;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  min-width: 100%;
+  padding: 2px;
+  width: max-content;
+}
+
+.viewList li {
+  display: flex;
+  flex: 1 1 auto;
+}
+
+.viewLink {
+  align-items: center;
+  border-radius: var(--radius-lg);
+  color: var(--color-text-muted);
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  justify-content: center;
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+  padding: 0 var(--space-4);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.viewLink:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.viewLink[aria-current] {
+  background: var(--color-app-card);
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-bold);
+}
+
+.viewCount {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--space-2);
+}
+
+.viewCount[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+  color: var(--color-status-danger);
+}
+
+.viewCount[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-fill);
+  color: var(--color-status-warning);
+}
+
+.chatPanel {
+  background: var(--color-bg-surface);
+  border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 100dvh;
+  position: sticky;
+  top: 0;
+  width: var(--layout-dock-default);
+}
+
+/* Two panes that scroll on their own, as a tablet's mail or files app does. */
+.listDetail {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  height: 100dvh;
+}
+
+.listPane {
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.detailPane {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* A tablet: two fifths cut a card's figures, so the list keeps a phone's width where there is room. */
+.app .listDetail {
+  grid-template-columns: minmax(min(var(--layout-app-list), 50%), 2fr) minmax(0, 3fr);
+  height: calc(100dvh - env(safe-area-inset-top));
+}
+
+/* Under the row of views, two panes have that much less of the window. */
+.app[data-views] .listDetail {
+  height: calc(100dvh - var(--target-touch) - 2 * var(--space-3) - 4px - env(safe-area-inset-top));
+}
+
+.listPane:has(> [data-large]),
+.detailPane:has(> [data-large]) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The gallery lays a screen out whole (html[data-capture]): the bars sit in the flow, not over the content. */
+:global(:root[data-capture]) .views {
+  position: static;
+}
+
+:global(:root[data-capture]) .tabBar {
+  position: static;
+}
+
+:global(:root[data-capture]) .sideRail {
+  align-self: stretch;
+  height: auto;
+  position: static;
+}

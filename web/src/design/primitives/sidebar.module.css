@@ -1,0 +1,367 @@
+.sidebar {
+  background: var(--color-bg-sidebar);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 100%;
+  max-width: 100%;
+  min-height: 0;
+  position: relative;
+}
+
+.sidebar[data-over] {
+  box-shadow: var(--elevation-dialog);
+  inset-block: 0;
+  inset-inline-start: 0;
+  max-width: calc(100% - var(--space-8));
+  position: absolute;
+  z-index: 40;
+}
+
+.scrim {
+  background: var(--elevation-scrim);
+  border: 0;
+  cursor: default;
+  inset: 0;
+  position: absolute;
+  z-index: 39;
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  height: var(--layout-top-bar);
+  padding: 0 var(--space-3);
+}
+
+.mark {
+  align-items: center;
+  background: var(--color-action-primary);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-on-action);
+  display: inline-flex;
+  flex: none;
+  height: var(--target-min);
+  justify-content: center;
+  width: var(--target-min);
+}
+
+.product {
+  flex: 1 1 auto;
+  font-weight: var(--font-weight-bold);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-control);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-control);
+}
+
+.headButton:hover,
+.headButton[aria-pressed="true"] {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-2);
+}
+
+.entry,
+.view,
+.leaf,
+.botLink {
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  display: flex;
+  min-width: 0;
+  text-decoration: none;
+}
+
+.entry,
+.view,
+.sectionToggle {
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target-row);
+  padding: 0 var(--space-3);
+}
+
+/* A view's words start where its section's do. */
+.view {
+  min-height: var(--target-control);
+  padding-inline-start: calc(var(--space-3) * 2 + var(--space-5));
+}
+
+.entry:hover,
+.view:hover,
+.sectionToggle:hover,
+.leaf:hover,
+.bot:hover {
+  background: var(--color-bg-hover);
+}
+
+.entry[aria-current],
+.view[aria-current],
+.leaf[aria-current="page"],
+.bot[data-current] {
+  background: var(--color-bg-highlight);
+  font-weight: var(--font-weight-medium);
+}
+
+.nav {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-block-end: var(--space-3);
+  position: relative;
+}
+
+.pinned {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.sectionHead {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+}
+
+.sectionToggle {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: flex;
+  flex: 1 1 auto;
+  font: inherit;
+  min-width: 0;
+  text-align: start;
+}
+
+.sectionToggle svg:last-child {
+  color: var(--color-text-muted);
+  flex: none;
+}
+
+.sectionBody,
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sectionBody[hidden] {
+  display: none;
+}
+
+.block {
+  padding: var(--space-2) var(--space-2);
+}
+
+.count {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.count[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.count[data-tone="warning"] {
+  color: var(--color-status-warning);
+}
+
+.count[data-tone="info"] {
+  color: var(--color-status-info);
+}
+
+.search {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  display: block;
+  font: inherit;
+  margin: 0 var(--space-3) var(--space-2);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+  width: calc(100% - 2 * var(--space-3));
+}
+
+.bot {
+  align-items: center;
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+}
+
+.botLink {
+  align-items: center;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+}
+
+.botName,
+.leafTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.botName,
+.leafTitle {
+  flex: 1 1 auto;
+  text-align: start;
+}
+
+.meta {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+  white-space: nowrap;
+}
+
+.meta[data-busy] {
+  color: var(--color-status-info);
+  font-weight: var(--font-weight-medium);
+}
+
+.chevron {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-min);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-min);
+}
+
+.leaves {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  list-style: none;
+  margin: 1px 0 var(--space-2);
+  padding: 0;
+}
+
+.leaves[hidden] {
+  display: none;
+}
+
+.leaf {
+  align-items: center;
+  /* The icon sits under the bot's avatar and the words start where the bot's name does. */
+  gap: var(--space-4);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3) 0 var(--space-5);
+}
+
+.leaf svg {
+  color: var(--color-text-muted);
+  flex: none;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.more {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3) 0 calc(var(--space-7) + var(--space-3) + var(--space-1) / 2);
+  text-align: start;
+  width: 100%;
+}
+
+.more:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  padding: var(--space-1) var(--space-3) var(--space-1) calc(var(--space-7) + var(--space-3) + var(--space-1) / 2);
+}
+
+.foot {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+}
+
+/* The edge that widens the sidebar: a thin strip inside its right border. */
+.edge {
+  cursor: col-resize;
+  inset-block: 0;
+  inset-inline-end: 0;
+  position: absolute;
+  touch-action: none;
+  width: var(--space-2);
+}
+
+.edge:hover,
+.edge:focus-visible {
+  background: var(--color-border-strong);
+}

@@ -1,0 +1,282 @@
+.wrap {
+  container-type: inline-size;
+  min-width: 0;
+  position: relative;
+}
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+}
+
+.scroll:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-sm);
+  width: 100%;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  height: var(--target-row);
+  padding: 0 calc(var(--space-3) / 2);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+}
+
+/* A right-aligned number next to a left-aligned word would read as one: "5 No". */
+.head[data-align="end"] + .head:not([data-align="end"]),
+.cell[data-align="end"] + .cell:not([data-align="end"]) {
+  padding-inline-start: var(--space-3);
+}
+
+.head[data-pick],
+.cell[data-pick] {
+  padding-inline: var(--space-3) var(--space-1);
+  width: 1%;
+}
+
+.sortButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: 2px;
+  min-height: var(--target-min);
+  padding: 0;
+}
+
+.sortButton:hover {
+  color: var(--color-text-default);
+}
+
+/* The row is the positioned box its name button stretches over, so a press anywhere on it opens it. */
+.row {
+  position: relative;
+}
+
+.row[data-press]:hover {
+  background: var(--color-bg-hover);
+}
+
+.row[data-picked] {
+  background: var(--color-bg-raised);
+}
+
+.row[data-current] {
+  background: var(--color-bg-highlight);
+}
+
+.cell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-regular);
+  height: var(--target-row);
+  padding: 0 calc(var(--space-3) / 2);
+  text-align: start;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.row:last-child .cell {
+  border-block-end: 0;
+}
+
+.cell[data-primary] {
+  font-weight: var(--font-weight-medium);
+}
+
+.row[data-current] .cell:first-child {
+  box-shadow: inset var(--border-width-focus) 0 0 var(--color-border-focus);
+}
+
+.cell[data-control] > * {
+  position: relative;
+  z-index: 1;
+}
+
+.cell[data-clip] {
+  max-width: 0;
+  width: 40%;
+}
+
+.clip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: var(--target-min);
+  padding: 0;
+  text-align: start;
+}
+
+.openButton::after {
+  content: "";
+  inset: 0;
+  position: absolute;
+}
+
+.openButton:focus-visible {
+  outline: none;
+}
+
+.openButton:focus-visible::after {
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.detail {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  padding: var(--space-3) var(--space-4);
+  white-space: normal;
+}
+
+.detailRow:last-child .detail {
+  border-block-end: 0;
+}
+
+.head[data-column] {
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.columnButton {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-link);
+  cursor: pointer;
+  font: inherit;
+  min-height: var(--target-min);
+  overflow-wrap: anywhere;
+  padding: 0;
+  text-align: start;
+}
+
+.columnButton:hover {
+  text-decoration: underline;
+}
+
+.ruleCell,
+.valueCell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.ruleCell {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+}
+
+.valueCell {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.diffRow:last-child .ruleCell,
+.diffRow:last-child .valueCell {
+  border-block-end: 0;
+}
+
+.diffRow[data-differs] {
+  background: var(--color-bg-highlight);
+}
+
+.diffRow[data-differs] .ruleCell,
+.diffRow[data-differs] .valueCell {
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.diffRow[data-differs] .ruleCell {
+  box-shadow: inset var(--border-width-focus) 0 0 var(--color-status-info-fill);
+}
+
+.mark {
+  color: var(--color-status-info);
+  font-weight: var(--font-weight-bold);
+}
+
+@container (max-width: 759px) {
+  .head[data-drop="1"],
+  .cell[data-drop="1"] {
+    display: none;
+  }
+}
+
+@container (max-width: 619px) {
+  .head[data-drop="2"],
+  .cell[data-drop="2"] {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .cell {
+    height: var(--target-touch);
+  }
+
+  .openButton,
+  .sortButton,
+  .columnButton {
+    min-height: var(--target-touch);
+  }
+}
+
+/* The app (under the PC's width): a short column name is still a whole touch target. */
+@media (max-width: 1023px) {
+  .openButton,
+  .sortButton,
+  .columnButton {
+    min-height: var(--target-touch);
+    min-width: var(--target-touch);
+  }
+
+  [data-align="end"] .sortButton {
+    justify-content: flex-end;
+  }
+}

@@ -1,0 +1,12 @@
+.swatch {
+  display: block;
+  flex: none;
+  height: var(--space-3);
+  width: var(--space-6);
+}
+
+.line {
+  fill: none;
+  stroke-linecap: butt;
+  stroke-width: 2.5;
+}

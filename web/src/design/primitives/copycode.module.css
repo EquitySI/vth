@@ -1,0 +1,56 @@
+.box {
+  container-type: inline-size;
+  min-width: 0;
+  position: relative;
+}
+
+.row {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.code {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  flex: 1 1 auto;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  padding: var(--space-3);
+  white-space: pre;
+}
+
+.code[data-wrap] {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.row > button {
+  flex: 0 0 auto;
+}
+
+/* The status line is read out, never drawn: its words are in the button and the text above. */
+.live {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+@container (max-width: 380px) {
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .row > button {
+    align-self: flex-start;
+  }
+}

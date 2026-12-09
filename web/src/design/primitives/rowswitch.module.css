@@ -1,0 +1,79 @@
+.target {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  min-height: var(--target-min);
+  padding: 0;
+}
+
+.target[data-touch] {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.target:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  display: block;
+  height: 18px;
+  position: relative;
+  width: 32px;
+}
+
+.target[aria-checked="true"] .track {
+  background: var(--color-action-primary);
+  border-color: var(--color-action-primary);
+}
+
+.thumb {
+  background: var(--color-text-default);
+  border-radius: var(--radius-pill);
+  height: 12px;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  position: absolute;
+  transition: transform var(--duration-fast);
+  width: 12px;
+}
+
+.target[aria-checked="true"] .thumb {
+  background: var(--color-text-on-action);
+  transform: translateX(14px);
+}
+
+/* The change is on its way: a ring turns on the thumb, where the person pressed. */
+.target[aria-busy="true"] {
+  cursor: progress;
+}
+
+.target[aria-busy="true"] .thumb::after {
+  animation: spin 800ms linear infinite;
+  border: 2px solid var(--color-text-faint);
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  content: "";
+  inset: 1px;
+  position: absolute;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .target[aria-busy="true"] .thumb::after {
+    animation: none;
+  }
+}

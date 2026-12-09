@@ -19,6 +19,246 @@
   --color-bad-bg: var(--bad-bg);
   --color-warn-bg: var(--warn-bg);
 }
+/* The design's tokens (src/design/tokens/tokens.ts) as CSS variables, written by tokensCss(); tests/design-kit.test.tsx
+   fails when this block and tokensCss() differ. They come before the rules below, so the colour scheme of :root stays as it was. */
+/* tokens:start */
+:root {
+  color-scheme: light dark;
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+  --border-width-thin: 1px;
+  --border-width-focus: 2px;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 14px;
+  --font-size-xl: 16px;
+  --font-size-xxl: 22px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.45;
+  --font-family-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --duration-slow: 320ms;
+  --target-min: 24px;
+  --target-touch: 44px;
+  --target-control: 28px;
+  --target-row: 30px;
+  --breakpoint-phone: 700px;
+  --breakpoint-window: 900px;
+  --breakpoint-desktop: 1024px;
+  --breakpoint-tablet-wide: 1100px;
+  --breakpoint-two-pane: 1280px;
+  --layout-content: 1600px;
+  --layout-chat: 760px;
+  --layout-sidebar-min: 208px;
+  --layout-sidebar-default: 256px;
+  --layout-sidebar-max: 400px;
+  --layout-top-bar: 40px;
+  --layout-menu: 240px;
+  --layout-rail-wide: 256px;
+  --layout-rail-slim: 48px;
+  --layout-app-rail: 72px;
+  --layout-app-list: 360px;
+  --layout-tab-strip: 36px;
+  --layout-status-bar: 24px;
+  --layout-tab-bar: 56px;
+  --layout-app-bar: 44px;
+  --layout-dock-min: 320px;
+  --layout-dock-default: 380px;
+  --layout-dock-max: 640px;
+  --layout-panel-default: 220px;
+  --layout-sheet: 560px;
+  --layout-dialog: 520px;
+  --elevation-popover: 0 8px 24px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2);
+  --elevation-dialog: 0 16px 48px rgba(0, 0, 0, 0.36);
+  --elevation-sheet: 0 -8px 32px rgba(0, 0, 0, 0.3);
+  --elevation-scrim: rgba(0, 0, 0, 0.56);
+  --app-title: 28px;
+  --app-context: 14px;
+  --app-section: 15px;
+  --app-row-title: 16px;
+  --app-sheet-title: 17px;
+  --app-tab-label: 11px;
+  --app-tab-icon: 24px;
+  --app-card-radius: 20px;
+  --app-sheet-radius: 26px;
+  --app-round: 40px;
+  --app-fab: 56px;
+  --app-search: 48px;
+  --app-field: 16px;
+  --app-lead: 40px;
+  --app-dot: 8px;
+  --app-grab-width: 36px;
+  --app-grab-height: 5px;
+  --app-dock-bottom: 0px;
+  --color-bg-canvas: #ffffff;
+  --color-bg-sidebar: #f5f5f5;
+  --color-bg-surface: #ffffff;
+  --color-bg-raised: #f6f6f6;
+  --color-bg-hover: #eeeeee;
+  --color-bg-highlight: #e7e7e7;
+  --color-text-default: #1a1a1a;
+  --color-text-muted: #595959;
+  --color-text-faint: #8a8a8a;
+  --color-text-on-action: #ffffff;
+  --color-text-link: #1b57c0;
+  --color-border-default: #e4e4e4;
+  --color-border-strong: #878787;
+  --color-border-focus: #2563eb;
+  --color-action-primary: #1f1f1f;
+  --color-action-primary-active: #3d3d3d;
+  --color-action-secondary: #f6f6f6;
+  --color-action-secondary-active: #eeeeee;
+  --color-action-danger: #b22427;
+  --color-action-danger-active: #8f1b1e;
+  --color-status-success: #0a7440;
+  --color-status-success-fill: #0e9a58;
+  --color-status-success-bg: #e5f5ec;
+  --color-status-warning: #855300;
+  --color-status-warning-fill: #b9780b;
+  --color-status-warning-bg: #fbf1dc;
+  --color-status-danger: #b22427;
+  --color-status-danger-fill: #d63c3f;
+  --color-status-danger-bg: #fcebeb;
+  --color-status-info: #1b57c0;
+  --color-status-info-fill: #2563eb;
+  --color-status-info-bg: #e8effc;
+  --color-chart-s1: #2e62d8;
+  --color-chart-s2: #b9780b;
+  --color-chart-s3: #0e9a58;
+  --color-chart-s4: #8a43d6;
+  --color-chart-s5: #cc4f22;
+  --color-chart-s6: #0b7f92;
+  --color-chart-grid: #e4e4e4;
+  --color-app-page: #f2f2f5;
+  --color-app-card: #ffffff;
+  --color-app-fill: #e8e8ec;
+  --color-app-line: #e3e3e7;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg-canvas: #161616;
+  --color-bg-sidebar: #202020;
+  --color-bg-surface: #1b1b1b;
+  --color-bg-raised: #242424;
+  --color-bg-hover: #2b2b2b;
+  --color-bg-highlight: #323232;
+  --color-text-default: #ececec;
+  --color-text-muted: #a3a3a3;
+  --color-text-faint: #707070;
+  --color-text-on-action: #161616;
+  --color-text-link: #7cacf8;
+  --color-border-default: #2e2e2e;
+  --color-border-strong: #6e6e6e;
+  --color-border-focus: #7cacf8;
+  --color-action-primary: #ececec;
+  --color-action-primary-active: #cfcfcf;
+  --color-action-secondary: #242424;
+  --color-action-secondary-active: #2b2b2b;
+  --color-action-danger: #f4787a;
+  --color-action-danger-active: #ff9a9c;
+  --color-status-success: #4ac786;
+  --color-status-success-fill: #4ac786;
+  --color-status-success-bg: #17271e;
+  --color-status-warning: #e5b454;
+  --color-status-warning-fill: #e5b454;
+  --color-status-warning-bg: #2b2415;
+  --color-status-danger: #f4787a;
+  --color-status-danger-fill: #f4787a;
+  --color-status-danger-bg: #2f1b1c;
+  --color-status-info: #7cacf8;
+  --color-status-info-fill: #7cacf8;
+  --color-status-info-bg: #182335;
+  --color-chart-s1: #6b9bff;
+  --color-chart-s2: #e9b350;
+  --color-chart-s3: #34c47c;
+  --color-chart-s4: #c58bff;
+  --color-chart-s5: #ff8f6b;
+  --color-chart-s6: #4fd0e0;
+  --color-chart-grid: #2e2e2e;
+  --color-app-page: #0b0b0c;
+  --color-app-card: #1c1c1e;
+  --color-app-fill: #2c2c2e;
+  --color-app-line: #343437;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+  --color-bg-canvas: #161616;
+  --color-bg-sidebar: #202020;
+  --color-bg-surface: #1b1b1b;
+  --color-bg-raised: #242424;
+  --color-bg-hover: #2b2b2b;
+  --color-bg-highlight: #323232;
+  --color-text-default: #ececec;
+  --color-text-muted: #a3a3a3;
+  --color-text-faint: #707070;
+  --color-text-on-action: #161616;
+  --color-text-link: #7cacf8;
+  --color-border-default: #2e2e2e;
+  --color-border-strong: #6e6e6e;
+  --color-border-focus: #7cacf8;
+  --color-action-primary: #ececec;
+  --color-action-primary-active: #cfcfcf;
+  --color-action-secondary: #242424;
+  --color-action-secondary-active: #2b2b2b;
+  --color-action-danger: #f4787a;
+  --color-action-danger-active: #ff9a9c;
+  --color-status-success: #4ac786;
+  --color-status-success-fill: #4ac786;
+  --color-status-success-bg: #17271e;
+  --color-status-warning: #e5b454;
+  --color-status-warning-fill: #e5b454;
+  --color-status-warning-bg: #2b2415;
+  --color-status-danger: #f4787a;
+  --color-status-danger-fill: #f4787a;
+  --color-status-danger-bg: #2f1b1c;
+  --color-status-info: #7cacf8;
+  --color-status-info-fill: #7cacf8;
+  --color-status-info-bg: #182335;
+  --color-chart-s1: #6b9bff;
+  --color-chart-s2: #e9b350;
+  --color-chart-s3: #34c47c;
+  --color-chart-s4: #c58bff;
+  --color-chart-s5: #ff8f6b;
+  --color-chart-s6: #4fd0e0;
+  --color-chart-grid: #2e2e2e;
+  --color-app-page: #0b0b0c;
+  --color-app-card: #1c1c1e;
+  --color-app-fill: #2c2c2e;
+  --color-app-line: #343437;
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+[data-platform="app"] {
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-md: 14px;
+  --font-size-lg: 15px;
+  --font-size-xl: 17px;
+  --font-size-xxl: 24px;
+  font-size: var(--font-size-md);
+}
+/* tokens:end */
+
 :root {
   --bg: #0b0e13; --panel: #11151c; --panel-2: #171c26; --hover: #1b2230;
   --border: #222a38; --border-2: #2b3547; --text: #e7eaf0; --muted: #8c96a8; --faint: #5d6678;
@@ -52,6 +292,9 @@ body { background: var(--bg); color: var(--text); font: 13px/1.45 ui-sans-serif,
 button { cursor: pointer; font: inherit; }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); }
+
+/* Tailwind's font-bold is 700; the design's --font-weight-bold is 600 and its controls read that. The pages keep 700. */
+.font-bold { font-weight: 700; }
 
 .btn { @apply inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] hover:border-line2 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50; }
 .btn-primary { @apply border-accent bg-accent text-white hover:opacity-90 hover:bg-accent; }

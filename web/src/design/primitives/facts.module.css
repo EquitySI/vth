@@ -1,0 +1,126 @@
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  gap: var(--space-1) var(--space-3);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.term {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.definition {
+  font-size: var(--font-size-sm);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.definition[data-mono] {
+  font-family: var(--font-family-mono);
+}
+
+.note {
+  color: var(--color-text-muted);
+  display: block;
+  font-family: var(--font-family-sans);
+}
+
+.section {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  min-width: 0;
+}
+
+.heading {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  margin: 0;
+}
+
+.toggle {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  padding: 0;
+  text-align: start;
+  width: 100%;
+}
+
+.toggle[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-block-end: var(--space-4);
+}
+
+.body[hidden] {
+  display: none;
+}
+
+.frame {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.panes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@container (min-width: 700px) {
+  .side[data-columns] {
+    display: grid;
+    gap: 0 var(--space-6);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+@container (min-width: 900px) {
+  .panes[data-placement="side"] {
+    align-items: flex-start;
+    flex-direction: row;
+  }
+
+  .panes[data-placement="side"] .main {
+    flex: 1 1 0;
+  }
+
+  .panes[data-placement="side"] .side {
+    border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+    flex: 0 0 var(--layout-dock-min);
+    padding-inline-start: var(--space-4);
+  }
+}

@@ -1,0 +1,522 @@
+.button {
+  align-items: center;
+  background: var(--color-action-secondary);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-2);
+  justify-content: center;
+  line-height: var(--line-height-tight);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--color-action-secondary-active);
+}
+
+.button[data-size="sm"] {
+  font-size: var(--font-size-sm);
+  min-height: var(--target-min);
+  padding: 0 var(--space-2);
+}
+
+.button[data-touch] {
+  min-height: var(--target-touch);
+  padding: 0 var(--space-4);
+}
+
+.button[data-touch][data-icon-only] {
+  min-width: var(--target-touch);
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .button {
+    min-height: var(--target-touch);
+  }
+}
+
+.button[data-variant="primary"] {
+  background: var(--color-action-primary);
+  border-color: var(--color-action-primary);
+  color: var(--color-text-on-action);
+}
+
+.button[data-variant="primary"]:hover:not(:disabled) {
+  background: var(--color-action-primary-active);
+  border-color: var(--color-action-primary-active);
+}
+
+.button[data-variant="danger"] {
+  background: var(--color-action-danger);
+  border-color: var(--color-action-danger);
+  color: var(--color-text-on-action);
+}
+
+.button[data-variant="danger"]:hover:not(:disabled) {
+  background: var(--color-action-danger-active);
+  border-color: var(--color-action-danger-active);
+}
+
+.button[data-variant="ghost"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+.button[data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+/* A link is a name in running content: it starts at the edge and wraps inside its cell, so a long or unbroken name cannot push the page wider. */
+.button[data-variant="link"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-text-link);
+  justify-content: flex-start;
+  /* The padding of its focus ring takes no room: both margins give it back, and the width allows for them,
+     so a shrink-to-fit parent does not wrap the last letter of a name. */
+  margin-inline: calc(-1 * var(--space-1));
+  max-width: calc(100% + 2 * var(--space-1));
+  overflow-wrap: anywhere;
+  padding: 0 var(--space-1);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: normal;
+}
+
+.button[aria-pressed="true"] {
+  background: var(--color-bg-highlight);
+  border-color: var(--color-border-focus);
+}
+
+.button[data-icon-only] {
+  min-width: var(--target-control);
+  padding: 0;
+}
+
+.button[data-fill] {
+  width: 100%;
+}
+
+.button:disabled {
+  color: var(--color-text-faint);
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.button[data-variant="primary"]:disabled,
+.button[data-variant="danger"]:disabled {
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-default);
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.buttonLabel {
+  min-width: 0;
+}
+
+/* Working: the same button, a spinner in place of its icon and no second press. */
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* A button with no icon makes room for the spinner inside its own width. */
+.button[data-bare][aria-busy="true"] {
+  gap: var(--space-1);
+  padding-inline: calc(var(--space-3) - 6px);
+}
+
+.button[data-bare][data-size="sm"][aria-busy="true"] {
+  padding-inline: calc(var(--space-2) - 6px);
+}
+
+.button[data-bare][data-touch][aria-busy="true"] {
+  padding-inline: calc(var(--space-4) - 6px);
+}
+
+.button[data-bare][aria-busy="true"] .spinner {
+  flex: none;
+  height: 8px;
+  width: 8px;
+}
+
+.button[data-touch]:not([data-bare])[aria-busy="true"] .spinner {
+  height: 16px;
+  width: 16px;
+}
+
+.spinner {
+  animation: spin 800ms linear infinite;
+  border: 2px solid currentcolor;
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  height: 14px;
+  width: 14px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* A toolbar field takes a share of the line and never more than a menu's width. */
+.field[data-compact] {
+  flex: 0 1 var(--layout-menu);
+  min-width: min(100%, calc(var(--space-8) * 3));
+  width: var(--layout-menu);
+}
+
+/* On the app it shares its line with a button instead of taking one of its own. */
+.field[data-compact][data-touch] {
+  flex: 1 1 calc(var(--space-8) * 3);
+  width: auto;
+}
+
+.field[data-compact] .label {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* The same quiet label a Select has, so a form reads as one. */
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.error {
+  align-items: flex-start;
+  color: var(--color-status-danger);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+}
+
+.input {
+  align-items: center;
+  position: relative;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  display: flex;
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+}
+
+.input[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.input:focus-within {
+  border-color: var(--color-border-focus);
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: 0;
+}
+
+.input[data-invalid] {
+  border-color: var(--color-status-danger-fill);
+}
+
+.input[data-disabled] {
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+}
+
+.input[data-large] {
+  min-height: calc(var(--target-touch) + var(--space-2));
+}
+
+.input[data-large] .inputControl {
+  font-size: var(--font-size-xl);
+  letter-spacing: 0.08em;
+}
+
+/* Touch: the field itself fills its box, so a tap anywhere in the box is a tap on the field. */
+.input[data-touch] .inputControl {
+  align-self: stretch;
+  margin-block: calc(-1 * var(--border-width-thin));
+  min-height: var(--target-touch);
+}
+
+.inputControl {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  flex: 1 1 auto;
+  font: inherit;
+  min-width: 0;
+  outline: none;
+  padding: 0;
+  width: 100%;
+}
+
+.inputControl[data-mono] {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.inputControl::placeholder {
+  color: var(--color-text-muted);
+}
+
+.suffix {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.segmented {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+}
+
+.segment {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  min-height: calc(var(--target-control) - 6px);
+  padding: 0 var(--space-3);
+}
+
+.segmented[data-touch] {
+  padding-block: 0;
+}
+
+.segmented[data-touch] .segment {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.segment[aria-checked="true"] {
+  background: var(--color-bg-surface);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-border-default);
+  color: var(--color-text-default);
+}
+
+.segment:disabled {
+  color: var(--color-text-faint);
+  cursor: not-allowed;
+}
+
+.toggle {
+  align-items: flex-start;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.toggle[data-switch] .toggleText {
+  justify-content: center;
+  min-height: var(--target-min);
+}
+
+.toggle[data-switch][data-touch] .toggleText {
+  min-height: var(--target-touch);
+}
+
+.toggleText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toggleLabel {
+  font-size: var(--font-size-md);
+}
+
+/* The button is the target (24 px, 44 on the app); the track inside it is the drawing. */
+.switch {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-min);
+  justify-content: center;
+  padding: 0;
+  width: calc(var(--target-min) + var(--space-3));
+}
+
+.toggle[data-touch] .switch {
+  height: var(--target-touch);
+  width: var(--target-touch);
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  display: block;
+  height: calc(var(--space-5) + 2px);
+  position: relative;
+  transition: background var(--duration-fast);
+  width: calc(var(--target-min) + var(--space-3));
+}
+
+.switch[aria-checked="true"] .track {
+  background: var(--color-action-primary);
+  border-color: var(--color-action-primary);
+}
+
+.thumb {
+  background: var(--color-text-default);
+  border-radius: var(--radius-pill);
+  height: var(--space-4);
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  position: absolute;
+  transition: transform var(--duration-fast);
+  width: var(--space-4);
+}
+
+.switch[aria-checked="true"] .thumb {
+  background: var(--color-text-on-action);
+  transform: translateX(calc(var(--space-4) + 2px));
+}
+
+.checkbox {
+  accent-color: var(--color-action-primary);
+  flex: none;
+  height: var(--space-5);
+  margin: 1px 0 0;
+  width: var(--space-5);
+}
+
+/* A select mode: the checkbox label covers the row or card (the one positioned ancestor), so a press
+   anywhere on it toggles the box. On the app the box is the smallest target and the card is the touch target. */
+.toggle[data-fill] {
+  display: block;
+}
+
+.toggle[data-touch] .checkbox {
+  height: var(--target-min);
+  margin: 0;
+  width: var(--target-min);
+}
+
+.fillLabel {
+  cursor: pointer;
+  inset: 0;
+  position: absolute;
+}
+
+.checkbox:disabled + .fillLabel {
+  cursor: not-allowed;
+}
+
+.fillText {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.progress {
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-pill);
+  height: 6px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.progressBar {
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  display: block;
+  height: 100%;
+}
+
+.progressBar[data-tone="success"] { background: var(--color-status-success-fill); }
+.progressBar[data-tone="warning"] { background: var(--color-status-warning-fill); }
+.progressBar[data-tone="danger"] { background: var(--color-status-danger-fill); }
+
+.progressBar[data-indeterminate] {
+  animation: slide 1.4s ease-in-out infinite;
+  width: 40%;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+/* Still under reduced motion: the ring and a full, quiet bar. */
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+
+  .progressBar[data-indeterminate] {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
+/* The app's choice of a view: the same control as a tab's views under its title. */
+.segmented[data-touch] {
+  background: var(--color-app-fill);
+  border: 0;
+  border-radius: var(--radius-xl);
+  padding: 2px;
+}
+
+.segmented[data-touch] .segment {
+  border-radius: var(--radius-lg);
+  padding-inline: var(--space-5);
+}
+
+.segmented[data-touch] .segment[aria-checked="true"] {
+  background: var(--color-app-card);
+  box-shadow: none;
+  font-weight: var(--font-weight-bold);
+}

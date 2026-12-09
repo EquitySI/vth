@@ -1,0 +1,95 @@
+.view {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  overflow: auto;
+  padding-block: var(--space-2);
+}
+
+.lines {
+  list-style: none;
+  margin: 0;
+  min-width: max-content;
+  padding: 0;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 5ch var(--space-5) minmax(0, 1fr);
+  padding-inline-end: var(--space-3);
+}
+
+/* The wash stays this faint: the words of the syntax colours keep 4.5:1 on it (WCAG 1.4.3). The bar and the icon carry the severity. */
+.line[data-severity="error"] {
+  background: color-mix(in srgb, var(--color-status-danger-fill) 4%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-status-danger-fill);
+}
+
+.line[data-severity="warning"] {
+  background: color-mix(in srgb, var(--color-status-warning-fill) 4%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-status-warning-fill);
+}
+
+.line[data-chosen] {
+  background: var(--color-bg-highlight);
+  box-shadow: inset 3px 0 0 var(--color-status-info-fill);
+}
+
+.number {
+  color: var(--color-text-muted);
+  padding-inline-end: var(--space-2);
+  text-align: end;
+  user-select: none;
+}
+
+.mark {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  user-select: none;
+}
+
+.line[data-severity="error"] .mark {
+  color: var(--color-status-danger);
+}
+
+.line[data-severity="warning"] .mark {
+  color: var(--color-status-warning);
+}
+
+.code {
+  font: inherit;
+  white-space: pre;
+}
+
+.code [data-kind="comment"] {
+  color: var(--color-text-muted);
+}
+
+.code [data-kind="string"] {
+  color: var(--color-status-success);
+}
+
+.code [data-kind="keyword"] {
+  color: var(--color-chart-s4);
+}
+
+.code [data-kind="number"] {
+  color: var(--color-status-warning);
+}
+
+.code [data-kind="decorator"] {
+  color: var(--color-status-info);
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}

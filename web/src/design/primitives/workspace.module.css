@@ -1,0 +1,306 @@
+.workspace {
+  background: var(--color-bg-canvas);
+  color: var(--color-text-default);
+  container-type: inline-size;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+
+.column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.banner {
+  flex: none;
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.view {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  /* The containing block of what a screen positions: it scrolls with the view and never extends the page. */
+  position: relative;
+}
+
+.dock {
+  background: var(--color-bg-surface);
+  border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  width: var(--layout-dock-default);
+}
+
+/* Below the window breakpoint (900 px) the dock is a sheet over the view. */
+@container (max-width: 899px) {
+  .dock {
+    border-inline-start: 0;
+    inset: 0;
+    position: absolute;
+    width: auto;
+    z-index: 35;
+  }
+}
+
+.bar {
+  align-items: center;
+  position: relative;
+  background: var(--color-bg-canvas);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  container-type: inline-size;
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  height: var(--layout-top-bar);
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.barButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-control);
+  justify-content: center;
+  padding: 0;
+  position: relative;
+  width: var(--target-control);
+}
+
+.barButton[aria-pressed="true"] {
+  background: var(--color-bg-highlight);
+  color: var(--color-text-default);
+}
+
+.busy {
+  background: var(--color-status-info-fill);
+  border-radius: var(--radius-pill);
+  height: var(--space-2);
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  position: absolute;
+  width: var(--space-2);
+}
+
+.barButton:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.copyBox {
+  display: inline-flex;
+  flex: none;
+  position: relative;
+}
+
+.copyAnswer {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-popover);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-end: 0;
+  padding: var(--space-2) var(--space-3);
+  position: absolute;
+  white-space: nowrap;
+  z-index: 40;
+}
+
+.copyValue {
+  background: var(--color-bg-canvas);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  direction: ltr;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  min-height: var(--target-control);
+  padding: 0 var(--space-2);
+  width: var(--layout-sidebar-default);
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.end {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+
+.barItem {
+  align-items: center;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  min-height: var(--target-control);
+  min-width: var(--target-control);
+  justify-content: center;
+  padding: 0 var(--space-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.barItem:hover {
+  background: var(--color-bg-hover);
+}
+
+.tone {
+  align-items: center;
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+}
+
+.tone[data-tone="success"] svg {
+  color: var(--color-status-success);
+}
+
+.tone[data-tone="warning"] {
+  color: var(--color-status-warning);
+}
+
+.tone[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.note {
+  align-items: center;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+.note[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger);
+}
+
+.note[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning);
+}
+
+.group {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.groupText {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.barShort {
+  display: none;
+}
+
+/* A narrow bar: a short word beside each icon; the whole words stay in the accessible names. */
+@container (max-width: 760px) {
+  .barText {
+    display: none;
+  }
+
+  .barShort {
+    display: inline;
+  }
+}
+
+/* A window as narrow as a phone. */
+@container (max-width: 560px) {
+  /* The answer hangs from the bar's end, so it stays on the screen. */
+  .copyBox {
+    position: static;
+  }
+
+  .groupText {
+    display: none;
+  }
+}
+
+/* As tall as the view at least, so the line between two columns reaches its foot. */
+.sidesFrame {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.sides {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.side {
+  min-width: 0;
+}
+
+.sides[data-split] > .side + .side {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+}
+
+@container (min-width: 880px) {
+  .sides[data-split] {
+    align-items: flex-start;
+    flex-direction: row;
+  }
+
+  /* The page (a list, an account) takes three fifths, so a table stays a table; what sits beside it, two. */
+  .sides[data-split] > .side {
+    flex: 3 1 0;
+  }
+
+  .sides[data-split] > .side + .side {
+    flex-grow: 2;
+  }
+
+  .sides[data-split] > .side + .side {
+    border-block-start: 0;
+    border-inline-start: var(--border-width-thin) solid var(--color-border-default);
+    align-self: stretch;
+  }
+}

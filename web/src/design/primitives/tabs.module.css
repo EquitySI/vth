@@ -1,0 +1,78 @@
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.list {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+.list[data-touch] .tab {
+  justify-content: center;
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.tab:hover {
+  color: var(--color-text-default);
+}
+
+.tab[aria-selected="true"] {
+  border-block-end-color: var(--color-status-info-fill);
+  color: var(--color-text-default);
+}
+
+.count {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-2);
+}
+
+.panel {
+  min-width: 0;
+}
+
+/* The app: a segmented control, not an underlined strip. */
+.list[data-touch] {
+  background: var(--color-app-fill);
+  border: 0;
+  border-radius: var(--radius-xl);
+  gap: 2px;
+  padding: 2px;
+}
+
+.list[data-touch] .tab {
+  border: 0;
+  border-radius: var(--radius-lg);
+  flex: 1 0 auto;
+}
+
+.list[data-touch] .tab[aria-selected="true"] {
+  background: var(--color-app-card);
+  font-weight: var(--font-weight-bold);
+}

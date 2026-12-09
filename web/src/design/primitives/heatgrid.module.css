@@ -1,0 +1,155 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The box hugs a small grid and scrolls a large one. */
+.view {
+  align-self: flex-start;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  overflow: auto;
+  /* Holds the hidden words of far cells inside the scroll box, so they cannot widen the page. */
+  position: relative;
+}
+
+.readout {
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.rest {
+  color: var(--color-text-muted);
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-sm);
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.corner,
+.columnHead {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  inset-block-start: 0;
+  position: sticky;
+  z-index: 2;
+}
+
+.columnHead {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  min-width: calc(var(--target-row) * 1.4);
+  padding: var(--space-1) var(--space-2);
+  text-align: center;
+}
+
+.corner {
+  inset-inline-start: 0;
+  z-index: 3;
+}
+
+.rowHead {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  inset-inline-start: 0;
+  max-width: calc(var(--layout-dialog) * 0.55);
+  min-width: calc(var(--layout-dialog) * 0.35);
+  padding: var(--space-1) var(--space-3);
+  position: sticky;
+  text-align: start;
+  z-index: 1;
+}
+
+.rowInner {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.index {
+  color: var(--color-text-muted);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+}
+
+.name {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.cell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-default);
+  font-variant-numeric: tabular-nums;
+  height: var(--target-row);
+  padding: 0 var(--space-2);
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* "with" and "against" draw their tint inline (the share of the colour depends on the value). */
+.cell[data-kind="self"] {
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+}
+
+.cell[data-kind="none"] {
+  color: var(--color-text-muted);
+}
+
+.columnHead[data-lit],
+.rowHead[data-lit] {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.cell[data-picked] {
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+/* A pair to look at: a sign in the cell and a dashed frame, so it does not rest on the tint. */
+.cell[data-flagged] {
+  font-weight: var(--font-weight-bold);
+  outline: var(--border-width-thin) dashed var(--color-text-default);
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.cell[data-flagged][data-picked] {
+  outline: var(--border-width-focus) solid var(--color-border-focus);
+}
+
+.flag {
+  font-weight: var(--font-weight-regular);
+}
+
+.table[data-compact] .columnHead {
+  min-width: var(--target-row);
+  padding-inline: var(--space-1);
+}
+
+.table[data-compact] .cell {
+  font-size: var(--font-size-xs);
+  padding-inline: var(--space-1);
+}

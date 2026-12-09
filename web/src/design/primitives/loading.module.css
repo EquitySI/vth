@@ -1,0 +1,359 @@
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.drawing {
+  min-width: 0;
+}
+
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* One bar: a quiet fill with a soft light that passes over it. */
+.bar {
+  animation: shimmer 1.8s ease-in-out infinite;
+  background-color: var(--color-bg-hover);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-text-default) 6%, transparent), transparent);
+  background-repeat: no-repeat;
+  background-size: 40% 100%;
+  border-radius: var(--radius-sm);
+  display: block;
+  flex: none;
+}
+
+:global([data-platform="app"]) .bar {
+  background-color: var(--color-app-fill);
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -70% 0;
+  }
+
+  to {
+    background-position: 170% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+    background-image: none;
+  }
+}
+
+/* One figure on its way, where its number will be: as high as the line it stands in. */
+.bar.figureBar {
+  display: inline-block;
+  height: 0.7em;
+  vertical-align: baseline;
+  width: 3.5em;
+}
+
+.w50 { width: 50%; }
+.w60 { width: 60%; }
+.w70 { width: 70%; }
+.w80 { width: 80%; }
+.w90 { width: 90%; }
+
+.line { height: 12px; }
+.small { height: 9px; }
+.value { height: 20px; }
+
+/* Rows: a short list or the fields of a form. */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rows .row {
+  height: calc(var(--target-row) - var(--space-2));
+}
+
+/* Table rows: a heading line, then cells under it. */
+.table {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tableRow {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
+  min-height: var(--target-row);
+  padding-inline: var(--space-2);
+}
+
+.tableRow[data-head] .bar {
+  height: 9px;
+}
+
+/* Grouped rows: the phone's and the tablet's rounded list. */
+.grouped {
+  background: var(--color-bg-surface);
+  border-radius: var(--app-card-radius);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Inside a card that is already there, the rows are only its content. */
+:global([data-group-card]) .grouped {
+  background: transparent;
+}
+
+.groupedRow {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  min-height: 60px;
+  padding-inline: var(--space-4);
+}
+
+.groupedRow + .groupedRow {
+  border-block-start: var(--border-width-thin) solid var(--color-app-line, var(--color-border-default));
+}
+
+.dot {
+  border-radius: var(--radius-pill);
+  height: var(--app-dot);
+  width: var(--app-dot);
+}
+
+.groupedText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.trail {
+  height: 9px;
+  width: 40px;
+}
+
+/* Figures strip: a label over a number, side by side. */
+.figures {
+  border-block: var(--border-width-thin) solid var(--color-border-default);
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 40%), 1fr));
+  padding-block: var(--space-3);
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+:global([data-platform="app"]) .figures {
+  background: var(--color-bg-surface);
+  border-block: 0;
+  border-radius: var(--app-card-radius);
+  padding: var(--space-4);
+}
+
+/* Cards: a title and a few lines each. */
+.cards {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+
+.card {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+:global([data-platform="app"]) .card {
+  border: 0;
+  border-radius: var(--app-card-radius);
+}
+
+/* Detail header with facts: a name, a line under it, then label and value pairs. */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.title {
+  height: 22px;
+  width: min(280px, 60%);
+}
+
+.subtitle {
+  width: min(420px, 80%);
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 40%), 1fr));
+  padding-block-start: var(--space-3);
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* Chart: the value axis, grid lines, the area under a curve and the dates. */
+.chart {
+  display: grid;
+  gap: var(--space-2) var(--space-3);
+  grid-template-columns: 32px 1fr;
+  grid-template-rows: 180px 9px;
+}
+
+.axis,
+.plot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.plot {
+  position: relative;
+}
+
+.gridline {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.tick {
+  height: 9px;
+  width: 32px;
+}
+
+.plot .area {
+  clip-path: polygon(0 72%, 12% 60%, 22% 66%, 36% 42%, 48% 50%, 61% 30%, 73% 38%, 86% 16%, 100% 22%, 100% 100%, 0 100%);
+  inset: 0;
+  position: absolute;
+}
+
+.dates {
+  display: flex;
+  grid-column: 2;
+  justify-content: space-between;
+}
+
+/* Text: paragraph lines, the last one short. */
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* Code: a gutter and indented lines. */
+.code {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.codeLine {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.codeLine:nth-child(3n + 2) .small:last-child,
+.codeLine:nth-child(3n) .small:last-child {
+  margin-inline-start: var(--space-5);
+}
+
+.gutter {
+  height: 9px;
+  width: 14px;
+}
+
+/* Chat transcript: what was asked on the right, the reply on the left. */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.asked {
+  align-self: flex-end;
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-lg);
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3);
+  width: min(320px, 70%);
+}
+
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(480px, 90%);
+}
+
+.slow {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+}
+
+.slowDot {
+  background: var(--color-status-warning-fill);
+  border-radius: var(--radius-pill);
+  height: 8px;
+  width: 8px;
+}
+
+.spinner {
+  animation: spin 800ms linear infinite;
+  border: 2px solid var(--color-border-strong);
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  height: 16px;
+  width: 16px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
