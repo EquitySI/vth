@@ -294,6 +294,10 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.data.validate.v1": ("data", "validate", "sample_panel"),
     "vt.data.list.v1": ("data", "list"),
     "vt.data.show.v1": ("data", "show", "sample_panel"),
+    # a home whose lists are saved (_seed_market_lists), and DNSE's futures, which read no network
+    "vt.data.markets.v1": ("data", "markets", "list"),
+    "vt.data.markets.market.v1": ("data", "markets", "set", "dnse_futures", "VN30F1M,VN30F1Q"),
+    "vt.data.markets.find.v1": ("data", "markets", "find", "dnse_futures", "1q"),
     "vt.data.preview.v1": ("data", "preview", "sample_panel", "--limit", "3"),
     "vt.data.anomalies.v1": (
         "data", "anomalies", "sample_panel", "--a", "BTCUSDT", "--b", "ETHUSDT",
@@ -344,12 +348,40 @@ def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     return Cli(home)
 
 
+def _seed_market_lists(home: Path) -> None:
+    """The symbol list file of every broker market, so that ``data markets list`` ranks none."""
+    from vector_trading.services import markets
+
+    folder = home / "data" / "markets"
+    folder.mkdir(parents=True, exist_ok=True)
+    for market in markets.MARKETS:
+        entry = {
+            "symbol": "AAA",
+            "name": "AAA",
+            "category": None,
+            "rank": 1,
+            "value_per_day": 12.5,
+            "source_market": market.source_markets[0],
+        }
+        content = {
+            "schema": "vt.data.market.v1",
+            "id": market.id,
+            "ranked": "2026-12-08T09:00:00Z",
+            "default": ["AAA"],
+            "symbols": [entry],
+            "changed": None,
+        }
+        (folder / f"{market.id}.json").write_text(json.dumps(content))
+
+
 @pytest.mark.parametrize("schema_id", sorted(SCHEMA_RUNS))
 def test_the_output_validates_against_its_schema_file(
     schema_id: str, sample: dict[str, Any], fresh: Cli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if schema_id == "vt.paper.status.v1":
         fresh.data(*PAPER_START)
+    if schema_id.startswith("vt.data.markets."):
+        _seed_market_lists(fresh.home)
     if schema_id == "vt.profiles.validate.v1":
         (fresh.home / "profiles").mkdir(exist_ok=True)
         shutil.copy(PROFILE_FILE, fresh.home / "profiles" / PROFILE_FILE.name)
@@ -462,6 +494,10 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "data query": (("sample_panel", "--columns", "symbol,close", "--limit", "2"), None),
     "data bars": (("sample_panel", "--symbol", "BTCUSDT", "--max-points", "20"), None),
     "data stats": (("sample_panel",), None),
+    "data markets list": ((), None),
+    "data markets set": (("dnse_futures", "VN30F1M"), None),
+    "data markets reset": (("dnse_futures",), None),
+    "data markets find": (("dnse_futures", "1q"), None),
     "data sql": (("sample_panel", "SELECT count(*) AS n FROM data"), None),
     "data export": (("sample_panel", "--stdout", "--base64"), None),
     "data anomalies": (("sample_panel", "--a", "BTCUSDT", "--b", "ETHUSDT"), None),
