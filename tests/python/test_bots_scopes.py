@@ -1710,3 +1710,27 @@ def test_no_bot_head_or_father_runs_the_desktop_worker(argv: list[str]) -> None:
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+# -- the account trail (Spec 33 section 14.6, CCR-33-7) ---------------------------------------------
+
+
+def test_the_father_reads_the_account_trail_as_it_reads_connectors_show() -> None:
+    """``connectors log`` is a read for the Father alone: no bot scope, no phone."""
+    root_command()
+    assert runner.REGISTRY["connectors log"].gateway is True
+    assert "connectors log" in FATHER_ALLOWED
+    for other in (FATHER_CONFIRM, FATHER_DENY, PLATFORM_READ, REMOTE_ALLOWED):
+        assert "connectors log" not in other
+    assert "connectors show" in FATHER_ALLOWED
+    assert check_father(["connectors", "log", "fake:main"], "local") == "connectors log"
+    assert check_father(["connectors", "show", "fake"], "local") == "connectors show"
+
+
+@pytest.mark.parametrize("access", ["none", "read"])
+def test_no_bot_or_head_reads_the_account_trail(access: str) -> None:
+    argv = ["connectors", "log", "fake:main"]
+    with pytest.raises(BotForbidden):
+        check_bot(argv, _make_bot("analyst", platform_access=access))
+    with pytest.raises(BotForbidden):
+        check_head(argv, "lead", "research", ["analyst"], "local")

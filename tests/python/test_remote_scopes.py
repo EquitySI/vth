@@ -557,6 +557,17 @@ def test_the_phone_can_stop_an_account_and_never_start_one(path: str) -> None:
     assert exc.value.command == full
 
 
+def test_the_phone_is_refused_the_account_trail() -> None:
+    """``connectors log`` is a gateway command for the PC, and no phone may read it (D-134)."""
+    root_command()
+    assert runner.REGISTRY["connectors log"].gateway is True
+    assert "connectors log" in REFUSED
+    assert "connectors log" not in MOBILE
+    with pytest.raises(CommandForbidden) as exc:
+        check(["connectors", "log", "--", "binance:main"])
+    assert (exc.value.reason, exc.value.command) == ("command", "connectors log")
+
+
 def test_the_connector_writes_of_the_phone_are_halt_alone() -> None:
     writes = {p for p in (*MOBILE, *REFUSED) if p.startswith("connectors ")} - {
         "connectors list",
@@ -567,6 +578,7 @@ def test_the_connector_writes_of_the_phone_are_halt_alone() -> None:
         "connectors instruments",
         "connectors orders",
         "connectors fills",
+        "connectors log",  # a read, refused to the phone by name (CCR-33-7)
     }
     assert writes & set(MOBILE) == {"connectors halt"}
     assert writes - set(MOBILE) == {

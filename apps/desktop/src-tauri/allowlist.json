@@ -380,6 +380,10 @@
     "stream": false
   },
   {
+    "name": "connectors log",
+    "stream": false
+  },
+  {
     "name": "connectors orders",
     "stream": false
   },

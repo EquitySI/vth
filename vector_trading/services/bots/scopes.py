@@ -601,6 +601,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "update check",
         "connectors list",
         "connectors show",
+        "connectors log",
         "connectors accounts",
         "connectors doctor",
         "connectors account",
