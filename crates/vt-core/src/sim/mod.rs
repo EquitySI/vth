@@ -6,8 +6,11 @@
 
 pub mod config;
 pub mod fills;
+pub mod future;
 mod history;
+pub mod kinds;
 pub mod ledger;
 pub mod result;
 pub mod step;
+pub mod stock;
 pub mod summary;

@@ -129,6 +129,12 @@ impl RiskEngine {
         self.state.peak_equity = self.state.last_equity;
     }
 
+    /// Halts the account from outside: every decision from now on is flat, as after the drawdown
+    /// breaker (a book's drawdown breaker, Spec 09, section 12.4). The caller records the event.
+    pub fn halt(&mut self) {
+        self.state.halted = true;
+    }
+
     /// Takes the events recorded since the last call.
     pub fn take_events(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.events)
