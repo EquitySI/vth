@@ -1,0 +1,381 @@
+import type { ReactNode } from "react";
+import type { Alert, Severity } from "../../design/contract/alerts";
+import type { ScreenState } from "../../design/contract/common";
+import type { JobRow, ShellFailures, ShellView, SidebarBot as Bot } from "../../design/contract/workspace";
+import {
+  BarCopy,
+  BarLink,
+  BarNote,
+  BarToggle,
+  Menu,
+  Notice,
+  Popover,
+  Sidebar,
+  SidebarBot,
+  SidebarBlock,
+  SidebarLeaf,
+  SidebarLink,
+  SidebarMore,
+  SidebarNote,
+  SidebarSection,
+  SidebarTree,
+  Skeleton,
+  ToastStack,
+  TopBar,
+  WindowFrame,
+  Workspace,
+  type ToastItem,
+  useLang,
+} from "../../design/primitives";
+import { layout } from "../../design/tokens/tokens";
+import { SEVERITY_ICON, SEVERITY_WORD } from "../alerts/format";
+import { useNow } from "../shared/clock";
+import { JobsList } from "./JobsList";
+import { pathOf, placeOf, type Sections } from "./places";
+import {
+  SIDEBAR_STEP,
+  botMeta,
+  botPageAddress,
+  chatAddress,
+  markOf,
+  scheduleAddress,
+  scheduleMeta,
+  sectionOpen,
+  sidebarShown,
+  span,
+  treeOf,
+  type BotNode,
+  type GroupId,
+  type SidebarAction,
+  type SidebarMark,
+  type SidebarModel,
+} from "./sidebar";
+import { systemMenu, systemPick, type ReviewAid, type ThemeChoice } from "./systemMenu";
+import { moreLine } from "./toasts";
+import { jobsButton, paperState, viewCount } from "./topbar";
+
+// S-01: the workspace shell (Spec 16 section 14, as UX-01 changed it): the sidebar with its sections, their
+// views, the bots and the system menu, a top bar with the state of the PC, and one view. A pure view of the shell's data; the prototype's container drives it.
+
+export interface WorkspaceViewProps {
+  /** The open address: path and query, without the prototype's own parameters. */
+  address: string;
+  /** Names the view, so that another one starts at its top; the address when left out. */
+  viewKey?: string | undefined;
+  /** An address as a link carries it. */
+  href?: ((address: string) => string) | undefined;
+  shell: ScreenState<ShellView>;
+  failures?: ShellFailures | undefined;
+  /** The alerts' count is read from its own store and has not answered yet. */
+  alertsChecking?: boolean | undefined;
+  bots: ScreenState<Bot[]>;
+  /** The answer of the address's Copy button drawn from the start: the gallery draws it so. */
+  copyAnswer?: "copied" | "failed" | undefined;
+  /** The sections and their views, from the routes that have a `handle` (Spec 16 section 13.1). */
+  sections: Sections;
+  /** Whether the screen of a system menu page exists. */
+  hasPage?: ((address: string) => boolean) | undefined;
+  sidebar: SidebarModel;
+  onSidebar: (action: SidebarAction) => void;
+  /** Below 900 px: the sidebar is hidden until asked and opens over the page. */
+  narrow: boolean;
+  jobs: ScreenState<JobRow[]>;
+  freshJobs?: readonly string[] | undefined;
+  jobsOpen: boolean;
+  onJobsOpen: (open: boolean) => void;
+  onCancelJob: (id: string) => void;
+  /** The top bar's place for the accounts that trade, with their Halt (Spec 16 section 14.1 item 2): empty until the
+   * package that builds Halt fills it. */
+  topBarLive?: ReactNode;
+  /** The top bar's place for the alerts bell: empty until the package that builds Alerts fills it. */
+  topBarAlerts?: ReactNode;
+  /** The toasts of new warning and critical alerts (Spec 16 section 18.34): at most three, and how many more. */
+  toasts?: { alerts: readonly Alert[]; more: number; onOpen: (alert: Alert) => void; onDismiss: (id: string) => void } | undefined;
+  dock?: ReactNode;
+  dockOpen: boolean;
+  dockBusy?: boolean | undefined;
+  onToggleDock: () => void;
+  /** A press on a bot's name in the tree, besides opening its page. */
+  onBot?: ((id: string) => void) | undefined;
+  /** Pressing "New bot" opens the dialog in place; the address `/bots?new=1` stays the link. */
+  onNewBot?: (() => void) | undefined;
+  /** The system menu open from the start: the gallery draws it so. */
+  menuOpen?: boolean | undefined;
+  onTheme: (theme: ThemeChoice) => void;
+  /** The design review's switches, in the system menu. */
+  review?: ReviewAid | undefined;
+  onOpen: (address: string) => void;
+  onPalette: () => void;
+  /** Read the PC's state, the bots and the jobs again. */
+  onRetry: () => void;
+  /** A window narrower than the screen: the gallery draws the narrow windows with it. */
+  windowWidth?: number | undefined;
+  children: ReactNode;
+}
+
+const TOAST_TONE: Record<Severity, ToastItem["tone"]> = { info: "info", warning: "warning", critical: "danger" };
+
+/** The toasts of the alerts as the stack draws them: severity word and icon, the subject, the message, Open. */
+export function toastItems(
+  alerts: readonly Alert[],
+  onOpen: (alert: Alert) => void,
+  onDismiss: (id: string) => void,
+): ToastItem[] {
+  return alerts.map((alert) => ({
+    id: alert.id,
+    tone: TOAST_TONE[alert.severity],
+    icon: SEVERITY_ICON[alert.severity],
+    title: `${SEVERITY_WORD[alert.severity]}: ${alert.subject}`,
+    text: alert.message,
+    actionLabel: "Open",
+    onAction: () => onOpen(alert),
+    onDismiss: () => onDismiss(alert.id),
+  }));
+}
+
+interface TreeProps {
+  node: BotNode;
+  mark: SidebarMark;
+  now: Date;
+  link: (address: string) => { href: string; onPress: () => void };
+  onSidebar: (action: SidebarAction) => void;
+  /** A press on a bot's name: it opens its page, and the shell points the Bot Dock at it. */
+  onBot?: ((id: string) => void) | undefined;
+}
+
+function Tree({ node, mark, now, link, onSidebar, onBot }: TreeProps) {
+  const { bot, chats, schedules, open } = node;
+  const target = link(botPageAddress(bot.id));
+  return (
+    <SidebarBot
+      href={target.href}
+      onPress={() => {
+        target.onPress();
+        onBot?.(bot.id);
+      }}
+      name={bot.name}
+      meta={botMeta(bot, now)}
+      busy={bot.busy}
+      current={mark?.kind === "bot" && mark.id === bot.id}
+      open={open}
+      onToggle={() => onSidebar({ type: "bot", id: bot.id, open: !open })}
+    >
+      {chats.map((chat) => (
+        <SidebarLeaf
+          key={chat.id}
+          {...link(chatAddress(chat.id))}
+          icon={chat.home ? "home" : "message"}
+          kind="Chat"
+          title={chat.home ? "Home chat" : chat.title}
+          meta={span(new Date(chat.updated_at), now)}
+          current={mark?.kind === "chat" && mark.id === chat.id}
+        />
+      ))}
+      {node.moreChats > 0 ? <SidebarMore label={`${node.moreChats} more chats`} onPress={() => onSidebar({ type: "whole", key: `${bot.id}:chats` })} /> : null}
+      {schedules.map((item) => (
+        <SidebarLeaf
+          key={item.id}
+          {...link(scheduleAddress(bot.id, item.id))}
+          icon="clock"
+          kind="Schedule"
+          title={item.name}
+          meta={scheduleMeta(item, now)}
+          current={mark?.kind === "schedule" && mark.id === `${bot.id}:${item.id}`}
+        />
+      ))}
+      {node.moreSchedules > 0 ? (
+        <SidebarMore label={`${node.moreSchedules} more schedules`} onPress={() => onSidebar({ type: "whole", key: `${bot.id}:schedules` })} />
+      ) : null}
+      {chats.length === 0 && schedules.length === 0 ? <SidebarNote>No chats or schedules yet</SidebarNote> : null}
+    </SidebarBot>
+  );
+}
+
+export function WorkspaceView(props: WorkspaceViewProps) {
+  const { address, shell, failures = {}, bots, sidebar, onSidebar, narrow, sections } = props;
+  const now = useNow();
+  const { lang, setLang } = useLang();
+  const data = shell.data;
+  const href = props.href ?? ((to: string) => to);
+  const path = pathOf(address);
+  const place = placeOf(sections, address);
+  const shown = sidebarShown(sidebar, narrow);
+  const mark = markOf(address);
+  // A press in the sidebar that lies over the page puts it away, so the page can be seen.
+  const open = (to: string) => {
+    if (narrow) {
+      onSidebar({ type: "close-over" });
+    }
+    props.onOpen(to);
+  };
+  const link = (to: string) => ({ href: href(to), onPress: () => open(to) });
+  const plain = (to: string) => ({ href: href(to), onPress: () => props.onOpen(to) });
+
+  const entry = (section: "home" | "schedules", icon: "home" | "calendar") => (
+    <SidebarLink
+      icon={icon}
+      label={sections[section].label}
+      current={place.section !== section ? false : path === sections[section].address ? "page" : "true"}
+      {...link(sections[section].address)}
+    />
+  );
+  const group = (id: GroupId) => ({
+    title: sections[id].label,
+    open: sectionOpen(sidebar, id, place.section),
+    onToggle: () => onSidebar({ type: "section", id, open: !sectionOpen(sidebar, id, place.section) }),
+  });
+  // A bot, a chat or a schedule of the tree that is marked leaves its list entry unmarked.
+  const marked = mark !== null && (bots.data ?? []).some((bot) => (mark.kind === "bot" ? bot.id === mark.id : mark.kind === "chat" && bot.chats.some((chat) => chat.id === mark.id)));
+  const views = (id: GroupId) =>
+    sections[id].views.map((view) => (
+      <SidebarLink
+        key={view.id}
+        label={view.label}
+        current={place.view !== view.id || (id === "bots" && marked) ? false : path === view.address ? "page" : "true"}
+        count={viewCount(view.id, data)}
+        {...link(view.address)}
+      />
+    ));
+
+  const menu = systemMenu(data, data?.theme ?? "auto", lang, "pc", props.review, props.hasPage);
+  const tree = treeOf(bots.data ?? [], sidebar);
+  const offline = (data !== null && !data.server.ok) || failures.server !== undefined;
+  const jobs = jobsButton(data, failures.jobs);
+  const paper = paperState(data, failures.paper);
+  const onChat = path === "/chat";
+
+  const side = shown ? (
+    <Sidebar
+      productName="Vector Trading"
+      width={sidebar.width}
+      min={layout.sidebarMin}
+      max={layout.sidebarMax}
+      step={SIDEBAR_STEP}
+      onWidth={(width) => onSidebar({ type: "width", width })}
+      onHide={() => onSidebar({ type: "toggle", narrow })}
+      over={narrow}
+      pinned={entry("schedules", "calendar")}
+      foot={
+        <Menu
+          label="System"
+          icon="settings"
+          look="row"
+          side="top"
+          header={menu.header}
+          groups={menu.groups}
+          badge={menu.badge}
+          defaultOpen={props.menuOpen}
+          onPick={(id) => {
+            const pick = systemPick(id);
+            if (pick?.type === "open") {
+              open(pick.address);
+            } else if (pick?.type === "theme") {
+              props.onTheme(pick.theme);
+            } else if (pick?.type === "language") {
+              setLang(pick.lang);
+            } else if (pick?.type === "slow") {
+              props.review?.onSlow(!props.review.slow);
+            } else if (pick?.type === "palette") {
+              props.onPalette();
+            }
+          }}
+        />
+      }
+    >
+      {entry("home", "home")}
+      <SidebarSection icon="flask" {...group("research")}>
+        {views("research")}
+      </SidebarSection>
+      <SidebarSection icon="zap" {...group("live")}>
+        {views("live")}
+      </SidebarSection>
+      <SidebarSection
+        icon="bot"
+        {...group("bots")}
+        search={{ text: sidebar.search, label: "Search bots", onSearch: (text) => onSidebar({ type: "search", text }) }}
+        add={{ label: "New bot", href: href("/bots?new=1"), onPress: () => (props.onNewBot ? props.onNewBot() : open("/bots?new=1")) }}
+      >
+        {views("bots")}
+        {bots.status === "loading" ? (
+          <SidebarBlock>
+            <Skeleton label="Loading bots" rows={4} slow={bots.slow} />
+          </SidebarBlock>
+        ) : !bots.data ? (
+          <SidebarBlock>
+            <Notice tone="danger" title="Bots did not load" action={{ label: "Try again", onPress: props.onRetry }}>
+              {bots.error?.message ?? "The bots list did not answer."}
+            </Notice>
+          </SidebarBlock>
+        ) : (
+          <SidebarTree>
+            {tree.nodes.map((node) => (
+              <Tree key={node.bot.id} node={node} mark={mark} now={now} link={link} onSidebar={onSidebar} onBot={props.onBot} />
+            ))}
+            {tree.more > 0 ? <SidebarMore label={`Show ${Math.min(tree.more, 50)} more bots`} onPress={() => onSidebar({ type: "more-bots" })} /> : null}
+            {tree.nodes.length === 0 ? <SidebarNote>{sidebar.search ? "No bot, chat or schedule matches" : "No bots yet"}</SidebarNote> : null}
+          </SidebarTree>
+        )}
+      </SidebarSection>
+    </Sidebar>
+  ) : undefined;
+
+  const bar = (
+    <TopBar onShowSidebar={shown && !narrow ? undefined : () => onSidebar({ type: "toggle", narrow })}>
+      <BarCopy key={address} label="Copy address" value={address} defaultAnswer={props.copyAnswer} />
+      {offline ? <BarNote icon="wifiOff" text="Offline" tone="danger" title={failures.server ?? "The server does not answer"} /> : null}
+      <Popover
+        label={jobs.label}
+        icon="terminal"
+        text="Jobs"
+        value={jobs.value}
+        title="Jobs"
+        open={props.jobsOpen}
+        onOpenChange={props.onJobsOpen}
+      >
+        <JobsList state={props.jobs} fresh={props.freshJobs} onOpen={props.onOpen} onCancel={props.onCancelJob} onRetry={props.onRetry} />
+      </Popover>
+      {paper ? <BarLink icon="paper" text={paper.text} short={paper.short} tone={paper.tone} title={paper.title} {...plain("/paper")} /> : null}
+      {props.topBarLive}
+      {props.topBarAlerts}
+      {onChat ? null : (
+        <BarToggle
+          icon="panelRight"
+          label={props.dockBusy ? "Bot Dock, a bot is answering" : "Bot Dock"}
+          pressed={props.dockOpen}
+          busy={props.dockBusy}
+          onPress={props.onToggleDock}
+        />
+      )}
+    </TopBar>
+  );
+
+  const items = [
+    ...(props.toasts ? toastItems(props.toasts.alerts, props.toasts.onOpen, props.toasts.onDismiss) : []),
+  ];
+
+  return (
+    <WindowFrame width={props.windowWidth}>
+      <Workspace
+        sidebar={side}
+        topBar={bar}
+        banner={
+          offline && bots.data ? (
+            <Notice tone="warning" title="The server stopped answering" action={{ label: "Try again", onPress: props.onRetry }}>
+              What you see is from before it stopped. Check that vth is running on the PC.
+            </Notice>
+          ) : undefined
+        }
+        viewKey={props.viewKey ?? address}
+        dock={props.dockOpen && !onChat ? props.dock : undefined}
+        toasts={
+          props.toasts ? (
+            <ToastStack label="New alerts" toasts={items} more={moreLine(props.toasts?.more ?? 0) ?? undefined} />
+          ) : undefined
+        }
+      >
+        {props.children}
+      </Workspace>
+    </WindowFrame>
+  );
+}
+

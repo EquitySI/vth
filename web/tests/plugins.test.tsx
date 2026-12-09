@@ -625,10 +625,10 @@ describe("the Plugins page", () => {
 });
 
 describe("the nav item", () => {
-  it("sits after Connectors and opens /plugins", async () => {
+  it("sits after Connections in the System menu and opens /plugins", async () => {
     fake(() => listed(LIST));
     const router = createMemoryRouter(
-      [{ element: <Layout />, children: [{ path: "/", element: <p>home</p> }, { path: "/plugins", element: <Plugins /> }] }],
+      [{ element: <Layout />, children: [{ path: "/", element: <p>home</p> }, { path: "/connections", element: <p>connections</p> }, { path: "/plugins", element: <Plugins /> }] }],
       { initialEntries: ["/"] },
     );
     render(
@@ -638,9 +638,10 @@ describe("the nav item", () => {
         </QueryClientProvider>
       </I18nProvider>,
     );
-    const links = within(screen.getByRole("navigation")).getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links.indexOf("/plugins")).toBe(links.indexOf("/connectors") + 1);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Plugins" }));
+    fireEvent.click(screen.getByRole("button", { name: /^System/ }));
+    const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items.findIndex((text) => text?.startsWith("Plugins"))).toBe(items.findIndex((text) => text?.startsWith("Connections")) + 1);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Plugins" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/plugins");
     expect(await screen.findByRole("region", { name: "vector-trading-exec" })).toBeInTheDocument();

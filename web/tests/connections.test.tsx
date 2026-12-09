@@ -190,8 +190,11 @@ describe("export key calls", () => {
 
 describe("Connections page", () => {
   it("is in the menu and lists the keys with their usage", async () => {
-    setup();
-    expect(screen.getByRole("link", { name: "Connections" })).toHaveAttribute("href", "/connections");
+    const { router } = setup();
+    // The page is an entry of the System menu at the bottom of the sidebar (Spec 16 section 13.1).
+    fireEvent.click(screen.getByRole("button", { name: /^System/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Connections" }));
+    expect(router.state.location.pathname).toBe("/connections");
     const table = within(await screen.findByRole("table", { name: "Keys" }));
     const row = within((await table.findByText("dashboard")).closest("tr")!);
     for (const cell of ["vtk_…wxyz", "orders, runs", "http://localhost:3000", "active", "127.0.0.1", "7"]) expect(row.getAllByText(cell).length).toBeGreaterThan(0);

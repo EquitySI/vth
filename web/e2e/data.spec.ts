@@ -49,8 +49,9 @@ test("jobs tray shows a running download on another page", async ({ page }) => {
   await page.locator('input[type="date"]').first().fill("2024-01-01");
   await page.locator('input[type="date"]').nth(1).fill("2024-03-01");
   await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
-  await page.getByRole("link", { name: "Runs" }).click();
-  await expect(page.getByText("Jobs", { exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Runs" }).click();
+  // The jobs of the browser are in the top bar's Jobs list.
+  await page.getByRole("button", { name: /^Jobs/ }).click();
   await expect(page.getByText(/download synthetic/).first()).toBeVisible();
   await shot(page, "jobs-tray");
   await cli(page.request, ["data", "delete", "synthetic_random-walk_1m"]);
@@ -99,9 +100,12 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
   const panel = page.getByLabel("download progress");
   await expect(panel.getByText("Realtime feed running")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("● realtime feed")).toBeVisible();
+  // The running feed is a job: the top bar's Jobs list shows it.
+  await page.getByRole("button", { name: /^Jobs/ }).click();
+  await expect(page.getByRole("dialog", { name: /jobs/i }).getByText(/live/i).first()).toBeVisible();
+  await page.keyboard.press("Escape");
   await shot(page, "live-running");
-  await page.getByRole("link", { name: "Datasets" }).first().click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Data" }).click();
   await expect(page.getByText("● live").first()).toBeVisible();
   await page.getByRole("link", { name: "synthetic_random-walk_1d", exact: true }).click();
   await page.getByRole("button", { name: "live", exact: true }).click();

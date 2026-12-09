@@ -17,9 +17,22 @@ const runtimeAsSource: Plugin = {
   },
 };
 
+// The built page's stylesheet does not hold back the first paint: index.html draws its own placeholder, the build makes
+// the stylesheet a preload, and src/main.tsx turns it into a stylesheet and draws once it has loaded (src/boot.ts). No
+// `onload` attribute does the switch: the desktop app's content security policy (`script-src 'self'`) blocks it.
+const stylesAfterFirstPaint: Plugin = {
+  name: "styles-after-first-paint",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (html) =>
+      html.replace(/<link rel="stylesheet"( crossorigin)? href="([^"]+)">/g, `<link rel="preload" as="style"$1 href="$2" data-app-css>`),
+  },
+};
+
 export default defineConfig({
   // The JSX goes through src/i18n, which translates what each element shows from the design's catalogs.
-  plugins: [react({ jsxImportSource: "@lang" }), runtimeAsSource, tailwindcss()],
+  plugins: [react({ jsxImportSource: "@lang" }), runtimeAsSource, tailwindcss(), stylesAfterFirstPaint],
   resolve: { alias: { "@lang": fileURLToPath(new URL("./src/i18n", import.meta.url)) } },
   // What our runtime wraps is CommonJS, so it is the one pre-bundled.
   optimizeDeps: { include: ["react/jsx-runtime", "react/jsx-dev-runtime"] },

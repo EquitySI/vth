@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("Tutorial navigation", () => {
-  it("shows a Tutorial item in the Layout nav and opens /tutorial", async () => {
+  it("shows a Tutorial item in the System menu and opens /tutorial", async () => {
     const transport: Transport = {
       async run() {
         return { ok: true, schema: "vt.ok.v1", data: { version: "0", engine: "x", python: "3" } };
@@ -66,14 +66,13 @@ describe("Tutorial navigation", () => {
       </QueryClientProvider>,
     );
     expect(screen.getByText("home page")).toBeInTheDocument();
-    const link = screen.getByRole("link", { name: /Tutorial/ });
-    expect(link).toHaveAttribute("href", "/tutorial");
+    fireEvent.click(screen.getByRole("button", { name: /^System/ }));
+    const item = screen.getByRole("menuitem", { name: /Tutorial/ });
 
-    fireEvent.click(link);
+    fireEvent.click(item);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Tutorial" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/tutorial");
-    expect(link).toHaveAttribute("aria-current", "page");
     expect(outlineTitles()).toHaveLength(LESSONS.length);
   });
 });

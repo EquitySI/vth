@@ -241,8 +241,9 @@ describe("Bot Dock on every page", () => {
 
   it("opens the dock on a bot from the nav", async () => {
     renderApp("/");
-    const nav = await screen.findByTestId("dock-nav-bots");
-    fireEvent.click(await within(nav).findByRole("button", { name: "Analyst" }));
+    // The bots are in the sidebar's tree (Spec 16 section 13.1); a press on a bot's name points the dock at it.
+    const nav = await screen.findByRole("navigation", { name: "Main navigation" });
+    fireEvent.click(await within(nav).findByRole("link", { name: /Analyst/ }));
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "home", "--bot", "analyst"]));
     expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").bot).toBe("analyst");
   });
