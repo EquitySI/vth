@@ -748,3 +748,15 @@ def test_every_command_of_the_data_markets_group_has_a_scope() -> None:
     assert runner.REGISTRY["data markets set"].schema == "vt.data.markets.market.v1"
     assert runner.REGISTRY["data markets reset"].schema == "vt.data.markets.market.v1"
     assert runner.REGISTRY["data markets find"].schema == "vt.data.markets.find.v1"
+
+
+def test_the_phone_is_refused_the_desktop_worker() -> None:
+    """``worker --stdio`` is the desktop app's pipe, not a gateway command (Spec 28 APP-08)."""
+    root_command()
+    assert runner.REGISTRY["worker"].gateway is False
+    assert "worker" in REFUSED
+    assert "worker" not in MOBILE
+    for argv in (["worker"], ["worker", "--stdio"], ["worker", "--stdio", "--json"]):
+        with pytest.raises(CommandForbidden) as phone:
+            check(argv)
+        assert phone.value.reason == "command"

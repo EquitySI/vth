@@ -1691,3 +1691,22 @@ def test_set_and_reset_need_the_user_and_no_other_bot_runs_them(argv: list[str])
             with pytest.raises(BotForbidden) as refused:
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
             assert refused.value.reason == "command"
+
+
+# -- the desktop app's worker (Spec 28 APP-08) -------------------------------------------------------
+
+
+@pytest.mark.parametrize("argv", [["worker"], ["worker", "--stdio"]], ids=["bare", "stdio"])
+def test_no_bot_head_or_father_runs_the_desktop_worker(argv: list[str]) -> None:
+    root_command()
+    assert runner.REGISTRY["worker"].gateway is False
+    assert "worker" in FATHER_DENY
+    assert "worker" not in FATHER_ALLOWED | FATHER_CONFIRM
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)

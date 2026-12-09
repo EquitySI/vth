@@ -350,6 +350,7 @@ REFUSED: frozenset[str] = frozenset(
         "doctor",
         "config show",
         "serve",
+        "worker",
         "ui",
         "tui",
         "remote pair",

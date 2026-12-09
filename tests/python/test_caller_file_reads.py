@@ -740,6 +740,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("backtest", "book"): "--book FILE: common.local_file_text (NEXT-24; tests/python/test_book_cmd.py)",
     ("backtest", "book_json"): "@FILE: common._option_file (NEXT-24; tests/python/test_book_cmd.py)",
     ("optimize", "experiment"): "stdin only",
+    ("worker", "stdio"): "a switch for its own stdin and stdout; opens no file; gateway=False (NEXT-26)",
     ("alphas new", "data"): "@FILE: common._option_file (issue 456)",
     ("alphas save", "data"): "@FILE: common._option_file (NEXT-27; tests/python/test_alpha_universe.py)",
     ("data query", "filters"): "@FILE: common._option_file (issue 456)",
