@@ -11,7 +11,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -422,6 +424,47 @@ def test_an_unknown_kind_or_severity_is_not_written(box: AlertStore) -> None:
     assert record(box, kind="surprise") is None
     assert record(box, severity="loud") is None
     assert box.list()["total"] == 0
+
+
+def lock_after_migrate(path: Path, monkeypatch: pytest.MonkeyPatch) -> sqlite3.Connection:
+    """Another opener takes the write lock of the new file right after this one migrated it,
+    which is what a second process does when its own ``migrate`` runs then."""
+    path.parent.mkdir(parents=True)
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    migrate = alerts.migrate
+
+    def migrate_then_lock(db: Path) -> None:
+        migrate(db)
+        other.execute("BEGIN IMMEDIATE")
+
+    monkeypatch.setattr(alerts, "migrate", migrate_then_lock)
+    return other
+
+
+def test_the_first_write_waits_for_another_opener_of_a_new_file(
+    box: AlertStore, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(lock_after_migrate(path, monkeypatch)) as other:
+        release = threading.Timer(0.3, other.execute, ("COMMIT",))
+        release.start()
+        try:
+            assert record(box) == "al_1"
+        finally:
+            release.join()
+        assert other.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+def test_the_first_write_stops_waiting_after_the_busy_time(
+    box: AlertStore,
+    path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(alerts, "BUSY_SECONDS", 0.2)
+    caplog.set_level(logging.WARNING, logger="vector_trading.alerts")
+    with closing(lock_after_migrate(path, monkeypatch)):
+        assert record(box) is None
+    assert "database is locked" in caplog.text
 
 
 def test_two_processes_write_at_once(path: Path) -> None:
