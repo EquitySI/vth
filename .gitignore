@@ -16,6 +16,10 @@ data/*.meta.json
 data/store/
 data/.lock/
 data/.dataset-v2.json
+data/settings.json
+data/.cache/
+data/markets/
+data/.downloads/
 /locks/
 .DS_Store
 .coverage
