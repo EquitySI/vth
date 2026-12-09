@@ -17,6 +17,7 @@ use crate::profile::MarketProfile;
 use crate::risk::book::BookRisk;
 use crate::risk::config::RiskConfig;
 use crate::rules::Instruments;
+use crate::schema::COL_SYMBOL;
 use crate::sim::config::BacktestConfig;
 
 /// The keys of a book mapping (the legs are passed apart; a `legs` key is ignored).
@@ -94,12 +95,12 @@ impl HedgeRule {
         let empty = Map::new();
         let mut r = DictReader::new(value, &empty, "hedge");
         r.reject_unknown(
-            &["leg", "ratio", "symbol"],
+            &["leg", "ratio", COL_SYMBOL],
             &[],
             &[],
             "Spec 10, section 13.2",
         );
-        let rule = (r.req_str("leg"), r.req_f64("ratio"), r.req_str("symbol"));
+        let rule = (r.req_str("leg"), r.req_f64("ratio"), r.req_str(COL_SYMBOL));
         let problems = std::mem::take(&mut r.problems);
         match rule {
             (Some(leg), Some(ratio), Some(symbol)) if problems.is_empty() => {
