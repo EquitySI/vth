@@ -309,6 +309,11 @@ REFUSED: frozenset[str] = frozenset(
         "data cache clear",
         "data sql",
         "data export",
+        # Spec 27 section 15.6: the lists are the PC's, and list and find may reach the network.
+        "data markets list",
+        "data markets set",
+        "data markets reset",
+        "data markets find",
         "runs delete",
         "runs export",
         # Spec 40 section 10.4: no strategy command joins the mobile scope.
