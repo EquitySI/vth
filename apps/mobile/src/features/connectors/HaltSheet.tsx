@@ -178,7 +178,13 @@ export function HaltSheet({ model, account, onCancel, onConfirm }: HaltSheetProp
               testID="halt-sheet-cancel"
             />
             <Button
-              title={sending ? t.connectors.haltingButton : t.connectors.haltConfirm(key)}
+              title={
+                sending
+                  ? t.connectors.haltingButton
+                  : model.phase === "failed"
+                  ? t.connectors.haltTryAgain
+                  : t.connectors.haltConfirm(key)
+              }
               variant="danger"
               disabled={sending}
               onPress={onConfirm}

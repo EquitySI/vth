@@ -103,6 +103,7 @@ describe("HaltSheet", () => {
     expect(getByText("the PC is busy")).toBeTruthy();
     expect(getByText("Code: BUSY")).toBeTruthy();
     expect(getByText(/It may still be trading\./)).toBeTruthy();
+    expect(getByText("Try again")).toBeTruthy();
 
     await fireEvent.press(getByTestId("halt-sheet-confirm"));
     expect(onConfirm).toHaveBeenCalledTimes(1);
