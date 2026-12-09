@@ -3,6 +3,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { appStatus, isDesktop } from "./api/desktop";
+import { stylesheetReady } from "./boot";
 import { I18nBridge } from "./i18n";
 import { I18nProvider } from "./lib/i18n";
 import { appRoutes } from "./routes";
@@ -24,7 +25,9 @@ const desktopStart = async () => {
 
 const router = createBrowserRouter(appRoutes);
 
-void desktopStart().then(() =>
+// The built page's stylesheet does not hold back the first paint: `index.html` draws its own placeholder, and the app
+// draws once the stylesheet has loaded (src/boot.ts).
+void Promise.all([desktopStart(), stylesheetReady()]).then(() =>
   createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <I18nProvider>
