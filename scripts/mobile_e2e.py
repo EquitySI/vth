@@ -57,6 +57,13 @@ DEVICE_RE = re.compile(r"^d_[0-9a-f]{10}$")
 E2E_DEPARTMENT_ID = "research"
 E2E_BOT_ID = "analyst"
 
+#: The fake sandbox account the Node runner halts (Spec 30 section 13.2): no venue, no money.
+E2E_ACCOUNT_ID = "main"
+E2E_ACCOUNT_KEY = f"fake:{E2E_ACCOUNT_ID}"
+
+#: The name the first Node device pairs with; the halt's reason is "halted from <name>".
+E2E_DEVICE_NAME = "Mobile E2E phone"
+
 FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the mobile E2E check (stream-json, Spec 29 section 6.1)."""
 
@@ -192,6 +199,24 @@ def _prepare_home(home: Path) -> None:
     if info.status != "ready":
         raise E2EFailure("the fake claude harness is not ready")
     print("  fake claude harness configured")
+
+    print(f"  connector account {E2E_ACCOUNT_KEY} (fake, sandbox)")
+    # The fake connector asks for two fields; these are made-up values for a connector that calls no
+    # venue, so the process list may show them.
+    _cli(
+        home,
+        "connectors",
+        "add",
+        "fake",
+        "--account",
+        E2E_ACCOUNT_ID,
+        "--env",
+        "sandbox",
+        "--field",
+        "api_key=e2e-fake-key",
+        "--field",
+        "api_secret=e2e-fake-secret",
+    )
 
     print(f"  department {E2E_DEPARTMENT_ID}")
     _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
@@ -340,10 +365,11 @@ def _node_env(
             "VT_E2E_APP_LINK": app_link,
             "VT_E2E_CHAT_TEXT": chat_text,
             "VT_E2E_SLOW_TEXT": slow_text,
-            "VT_E2E_DEVICE_NAME": "Mobile E2E phone",
+            "VT_E2E_DEVICE_NAME": E2E_DEVICE_NAME,
             "VT_E2E_PLATFORM": "android",
             "VT_E2E_SERVER_NAME": server_name,
             "VT_E2E_BOT": E2E_BOT_ID,
+            "VT_E2E_ACCOUNT": E2E_ACCOUNT_KEY,
         }
     )
     return env
@@ -564,6 +590,36 @@ def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
     )
 
 
+def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
+    """Spec 30 section 13.2: the phone halted the account, and could not resume it."""
+    halt = milestones.get("halt")
+    if not halt or halt.get("key") != E2E_ACCOUNT_KEY:
+        raise E2EFailure("the runner did not halt the fake account")
+    reason = f"halted from {E2E_DEVICE_NAME}"
+    if halt.get("reason") != reason:
+        raise E2EFailure("the halt answer does not carry the device's name in its reason")
+    refused = milestones.get("halt_refused", {}).get("commands")
+    expected = [
+        f"connectors {name}" for name in ("resume", "enable", "disable", "submit", "cancel")
+    ]
+    if refused != expected:
+        raise E2EFailure(f"the phone's refused commands are {refused}, not {expected}")
+
+    accounts = _cli(home, "connectors", "accounts")["data"]["accounts"]
+    account = next((item for item in accounts if item["key"] == E2E_ACCOUNT_KEY), None)
+    if account is None or account.get("halted") is not True:
+        raise E2EFailure("connectors accounts on the PC does not show the account halted")
+    log = _cli(home, "connectors", "log", E2E_ACCOUNT_KEY)["data"]["items"]
+    halts = [item for item in log if item.get("kind") == "halt"]
+    if len(halts) != 1 or halts[0].get("reason") != reason:
+        raise E2EFailure("the account's log does not hold one halt with the device's name")
+    if not str(halts[0].get("actor", "")).startswith("device:"):
+        raise E2EFailure("the halt in the account's log is not by a device")
+    if any(item.get("kind") == "resume" for item in log):
+        raise E2EFailure("the account's log holds a resume")
+    print(f"  halt: {E2E_ACCOUNT_KEY} halted from the phone ({reason}); resume refused")
+
+
 def _check_server_json_gone(home: Path) -> None:
     path = home / "remote" / "server.json"
     if path.exists():
@@ -668,6 +724,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             with_link_check,
         )
         _check_detached(home, milestones)
+        _check_halt(home, milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])

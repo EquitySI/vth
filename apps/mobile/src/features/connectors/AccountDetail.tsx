@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
@@ -22,9 +22,10 @@ import { useConnection } from "../../connection/provider";
 import { useTheme } from "../../theme/ThemeProvider";
 import { useI18n } from "../../i18n";
 import { formatMoney, formatTime } from "../runs/format";
-import { getAccount, getOrders } from "./api";
+import { getAccount, getOrders, haltAccount } from "./api";
 import { errorLine, errorView } from "./errors";
 import { FillsNotice } from "./FillsNotice";
+import { HaltSheet, IDLE_HALT, haltReducer } from "./HaltSheet";
 import {
   accountStatus,
   environmentColor,
@@ -60,6 +61,13 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [snapshotError, setSnapshotError] = useState<unknown>(null);
   const [ordersError, setOrdersError] = useState<unknown>(null);
+
+  // The halt (Spec 30 section 13.2): the account as the PC last reported it, after a confirmed halt.
+  const [haltedView, setHaltedView] = useState<ConnectorAccount | null>(null);
+  const [halt, dispatchHalt] = useReducer(haltReducer, IDLE_HALT);
+  const haltInFlight = useRef(false);
+  const current = haltedView?.key === account.key ? haltedView : account;
+  const deviceName = connection?.pairing?.deviceName ?? "";
 
   const load = useCallback(async () => {
     if (!transport) {
@@ -115,7 +123,38 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
     });
   }, []);
 
-  const status = accountStatus(account);
+  const askHalt = useCallback(() => {
+    dispatchHalt({ type: "ask", key: account.key });
+  }, [account.key]);
+
+  // One confirmation sends one call: the ref closes the gap before the screen draws "Halting...".
+  const confirmHalt = useCallback(async () => {
+    if (haltInFlight.current || (halt.phase !== "asking" && halt.phase !== "failed")) {
+      return;
+    }
+    haltInFlight.current = true;
+    dispatchHalt({ type: "send" });
+    try {
+      if (!transport) {
+        dispatchHalt({
+          type: "failed",
+          error: { message: t.connectors.unpairedAccountError, problems: [] },
+        });
+        return;
+      }
+      const change = await haltAccount(transport, account.key, deviceName);
+      if (change.account) {
+        setHaltedView(change.account);
+      }
+      dispatchHalt({ type: "done" });
+    } catch (error) {
+      dispatchHalt({ type: "failed", error: errorView(error) });
+    } finally {
+      haltInFlight.current = false;
+    }
+  }, [halt.phase, transport, account.key, deviceName, t]);
+
+  const status = accountStatus(current);
   const statusLabelText =
     status.label === "Halted"
       ? t.connectors.statusHalted
@@ -161,6 +200,44 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
         </View>
         <Badge label={statusLabelText} color={status.color} testID="account-status" />
       </View>
+      {current.halted ? (
+        <View style={{ marginTop: spacing.sm }} testID="account-halted-note">
+          <Text style={[typography.caption, { color: colors.text, fontWeight: "600" }]}>
+            {t.connectors.haltedNote}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            {t.connectors.haltedResumeAtPc(account.key)}
+          </Text>
+        </View>
+      ) : (
+        <View style={{ marginTop: spacing.sm }}>
+          <Button
+            title={
+              halt.phase === "sending" ? t.connectors.haltingButton : t.connectors.haltButton
+            }
+            variant="danger"
+            disabled={halt.phase === "sending"}
+            onPress={askHalt}
+            testID="halt-button"
+          />
+          {current.session.present ? null : (
+            <Text
+              style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}
+            >
+              {t.connectors.haltNoSession}
+            </Text>
+          )}
+          <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
+            {t.connectors.haltAtPcOnly}
+          </Text>
+        </View>
+      )}
+      <HaltSheet
+        model={halt}
+        account={current}
+        onCancel={() => dispatchHalt({ type: "cancel" })}
+        onConfirm={() => void confirmHalt()}
+      />
     </View>
   );
 

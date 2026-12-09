@@ -383,7 +383,7 @@ export const en: Translations = {
     unpairedDescription: "Pair it with the PC to read connector accounts.",
     unpairedAccountError: "This phone is not paired with the PC",
     title: "Connectors",
-    subtitle: "Read-only on the phone · tap an account",
+    subtitle: "Tap an account · the phone can only halt one",
     noAccountsTitle: "No connector accounts on the PC",
     noAccountsDescription:
       "Add one at the PC with: vth connectors add <id> --account <name>",
@@ -418,6 +418,27 @@ export const en: Translations = {
     statusAuthPending: "Auth pending",
     statusAuthenticated: "Authenticated",
     statusNotAuthenticated: "Not authenticated",
+    haltButton: "Halt account",
+    haltingButton: "Halting...",
+    haltNoSession:
+      "It has no session, so it sends no orders now. A halt still holds after the next sign-in.",
+    haltAtPcOnly:
+      "Resuming, enabling trading and changing the limits are done at the PC.",
+    haltTitle: (key: string) => `Halt ${key}?`,
+    haltStops: "New orders stop until someone resumes it on the PC.",
+    haltOpenOrders:
+      "Orders already open stay on the book. Cancelling them at the PC still works.",
+    haltLive: "This is a live account: real money.",
+    haltSandbox: "This is a sandbox account: test money.",
+    haltConfirm: (key: string) => `Halt ${key}`,
+    haltFailedTitle: (key: string) => `${key} was not halted`,
+    haltFailedNote:
+      "It may still be trading. If it keeps failing, halt it at the PC.",
+    haltTryAgain: "Try again",
+    haltedNote:
+      "New orders on this account are refused until someone resumes it on the PC.",
+    haltedResumeAtPc: (key: string) =>
+      `To resume it, open Accounts at the PC, choose ${key} and press Resume.`,
   },
   bots: {
     loadingBots: "Loading bots...",

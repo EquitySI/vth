@@ -9,7 +9,14 @@ import { argv } from "../src/api/argv";
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
-import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
+import type {
+  BotsList,
+  ChatSession,
+  ConnectorAccounts,
+  SchedulesList,
+  SendResult,
+} from "../src/api/types";
+import type { ConnectorChange } from "../src/features/connectors/api";
 import {
   formatCodeInput,
   normalizeCrockfordCode,
@@ -41,6 +48,19 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new Error(message);
   }
+}
+
+/** The error of a command the PC's scope must refuse; a command that goes through is a failure. */
+async function expectRefused(transport: Transport, args: string[]): Promise<RemoteError> {
+  try {
+    await transport.run(args);
+  } catch (error) {
+    if (error instanceof RemoteError) {
+      return error;
+    }
+    throw error;
+  }
+  throw new Error(`${args.slice(0, 2).join(" ")} was not refused`);
 }
 
 /** The code as the person types it and as the Pair screen then sends it. */
@@ -290,6 +310,40 @@ async function main(): Promise<void> {
     command: forbidden.details.command,
     reason: forbidden.details.reason,
   });
+
+  // The live halt (Spec 30 section 13.2): the app's own builder halts the fake account, and the
+  // phone still cannot resume, enable, disable, submit or cancel.
+  const haltKey = process.env.VT_E2E_ACCOUNT;
+  if (haltKey) {
+    const listed = async () =>
+      unwrap((await transport.run(argv.connectorsAccounts())) as Envelope<ConnectorAccounts>)
+        .accounts;
+    const before = (await listed()).find((account) => account.key === haltKey);
+    check(before !== undefined, `connectors accounts does not list ${haltKey}`);
+    check(before.halted === false, `${haltKey} is halted before the phone halts it`);
+
+    const change = unwrap(
+      (await transport.run(argv.connectorsHalt(haltKey, deviceName))) as Envelope<ConnectorChange>
+    );
+    check(change.action === "halt", "the halt answered another action");
+    check(change.key === haltKey, "the halt answered another account");
+    check(change.account?.halted === true, "the halt answer does not show the account halted");
+    check(change.reason === `halted from ${deviceName}`, "the halt answer has another reason");
+    milestone("halt", { key: change.key, reason: change.reason, halted: change.account?.halted });
+
+    const after = (await listed()).find((account) => account.key === haltKey);
+    check(after?.halted === true, `connectors accounts does not show ${haltKey} halted`);
+
+    const refused: string[] = [];
+    for (const name of ["resume", "enable", "disable", "submit", "cancel"]) {
+      const error = await expectRefused(transport, ["connectors", name, "--", haltKey]);
+      check(error.kind === "FORBIDDEN_COMMAND", `connectors ${name} returned another error`);
+      check(error.status === 403, `connectors ${name} returned another status`);
+      check(error.details.command === `connectors ${name}`, `connectors ${name} was not named`);
+      refused.push(error.details.command);
+    }
+    milestone("halt_refused", { commands: refused });
+  }
 
   const e2eBot = process.env.VT_E2E_BOT;
   if (e2eBot) {

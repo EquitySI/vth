@@ -382,6 +382,21 @@ export interface Translations {
     statusAuthPending: string;
     statusAuthenticated: string;
     statusNotAuthenticated: string;
+    haltButton: string;
+    haltingButton: string;
+    haltNoSession: string;
+    haltAtPcOnly: string;
+    haltTitle: (key: string) => string;
+    haltStops: string;
+    haltOpenOrders: string;
+    haltLive: string;
+    haltSandbox: string;
+    haltConfirm: (key: string) => string;
+    haltFailedTitle: (key: string) => string;
+    haltFailedNote: string;
+    haltTryAgain: string;
+    haltedNote: string;
+    haltedResumeAtPc: (key: string) => string;
   };
   bots: {
     loadingBots: string;
