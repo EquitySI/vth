@@ -44,6 +44,42 @@ export const ACCOUNT_HALTED: ConnectorAccount = {
   halted: true,
 };
 
+/** An account that is not signed in: a halt is a local file on the PC and needs no session. */
+export const ACCOUNT_SIGNED_OUT: ConnectorAccount = {
+  ...ACCOUNT,
+  key: "fake:out",
+  account: "out",
+  session: { present: false, expires_at: null },
+  authenticated_at: null,
+};
+
+/** The change document `connectors halt` answers (`vt.connectors.change.v1`). */
+export function haltAnswer(account: ConnectorAccount, reason: string | null) {
+  return {
+    action: "halt",
+    key: account.key,
+    account: { ...account, halted: true },
+    removed: false,
+    canceled: false,
+    client_order_id: null,
+    reason,
+  };
+}
+
+/** An `ok: false` envelope as the CLI answers it, with the message the person must read. */
+export function commandFailure(code: string, message: string, problems: string[] = []) {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({
+      ok: false,
+      schema: "vt.error.v1",
+      error: { code, message, details: { problems } },
+    }),
+  };
+}
+
 export const SNAPSHOT: ConnectorSnapshot = {
   key: "fake:main",
   account_id: "main",

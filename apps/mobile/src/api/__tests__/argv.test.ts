@@ -113,6 +113,38 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
     expect(argv.botsMemoryShow("analyst", "weekly.md")).toEqual(["bots", "memory", "show", "--", "analyst", "weekly.md"]);
   });
 
+  it("builds the one connectors write the phone has: halt (Spec 30 section 13.2, D-111)", () => {
+    expect(argv.connectorsHalt("binance:main", "Work phone")).toEqual([
+      "connectors",
+      "halt",
+      "--reason",
+      "halted from Work phone",
+      "--",
+      "binance:main",
+    ]);
+    // The reason is one clean line: a control character in a name becomes a space.
+    expect(argv.connectorsHalt("fake:main", "  My\nphone\t ")).toEqual([
+      "connectors",
+      "halt",
+      "--reason",
+      "halted from My phone",
+      "--",
+      "fake:main",
+    ]);
+    // A name that looks like an option stays the value of --reason, after a word.
+    expect(argv.connectorsHalt("fake:main", "--db")[3]).toBe("halted from --db");
+  });
+
+  it("has no builder for resume, enable, disable, add, auth, remove, submit or cancel", () => {
+    const writes = Object.keys(argv).filter((name) =>
+      /^connectors(Resume|Enable|Disable|Add|Auth|Remove|Submit|Cancel)/.test(name)
+    );
+    expect(writes).toEqual([]);
+    expect(Object.keys(argv).filter((name) => /^connectors/.test(name) && /Halt/.test(name))).toEqual([
+      "connectorsHalt",
+    ]);
+  });
+
   it("builds version command", () => {
     expect(argv.version()).toEqual(["version"]);
   });

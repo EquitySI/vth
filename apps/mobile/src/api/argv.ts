@@ -266,7 +266,9 @@ export const argv = {
     return ["bots", "schedules", "status"];
   },
 
-  // Connectors (read surface only, Spec 33 D11). A write path never gets a builder here.
+  // Connectors: the read surface (Spec 33 D11) and one write, `connectorsHalt` (Spec 30 section
+  // 13.2, D-111). No other write path gets a builder here: resume, enable, disable, add, auth,
+  // remove, submit and cancel stay refused by the PC's scope and absent from the app.
   connectorsList(): string[] {
     return ["connectors", "list", "--json"];
   },
@@ -312,6 +314,23 @@ export const argv = {
     }
     args.push("--json", "--", key);
     return args;
+  },
+
+  /**
+   * Stop one account: write its halt file on the PC, which refuses every submit until a person
+   * resumes it there. The reason is "halted from <device name>", one line with no control
+   * character; the answer is the change document (`vt.connectors.change.v1`).
+   */
+  connectorsHalt(key: string, deviceName: string): string[] {
+    const name = deviceName.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").trim();
+    return [
+      "connectors",
+      "halt",
+      "--reason",
+      `halted from ${name || "an unnamed device"}`,
+      "--",
+      key,
+    ];
   },
 
   /** Read-only drift of one account: the order audit and the paper state, no venue call. */
