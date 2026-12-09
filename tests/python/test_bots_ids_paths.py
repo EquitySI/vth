@@ -604,10 +604,16 @@ def test_atomic_write_leaves_no_temp_file_on_failure(
     assert leftovers == []
 
 
+#: The longest a spawned Python process may take to start, import and take the lock. It is a
+#: limit, not a delay: the test goes on the moment the process holds the lock. A few seconds on an
+#: idle machine, more than 5 s when every core is busy.
+SPAWN_WAIT = 60.0
+
+
 def _hold_lock_worker(root_str: str, ready: MpEvent, release: MpEvent) -> None:
     with bots_lock(Path(root_str), timeout=5.0):
         ready.set()
-        release.wait(timeout=10.0)
+        release.wait(timeout=SPAWN_WAIT)
 
 
 def test_bots_lock_times_out_with_bot_busy_across_processes(tmp_path: Path) -> None:
@@ -618,14 +624,14 @@ def test_bots_lock_times_out_with_bot_busy_across_processes(tmp_path: Path) -> N
     proc = ctx.Process(target=_hold_lock_worker, args=(str(root), ready, release))
     proc.start()
     try:
-        assert ready.wait(timeout=5.0), "worker process did not acquire lock in time"
+        assert ready.wait(timeout=SPAWN_WAIT), "worker process did not acquire lock in time"
         with pytest.raises(BotBusy) as exc, bots_lock(root, timeout=0.15):
             pass
         assert exc.value.code == "BOT_BUSY"
         assert str(exc.value) == "another vth process is changing bots; try again"
     finally:
         release.set()
-        proc.join(timeout=5.0)
+        proc.join(timeout=SPAWN_WAIT)
         if proc.is_alive():
             proc.terminate()
             proc.join(timeout=2.0)

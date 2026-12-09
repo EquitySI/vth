@@ -285,20 +285,29 @@ def _watch(
 
 def child_main() -> None:
     """The child: read one request from stdin, bound this process, run the query, write the
-    reply to stdout."""
+    reply to stdout.
+
+    The reply goes through a copy of the stdout pipe made first, and the child's own stdout is
+    then pointed at nothing: whatever DuckDB or a library prints there (a progress bar, for one)
+    can never mix with the reply.
+    """
     try:
+        reply_fd = os.dup(1)
+        quiet = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(quiet, 1)
+        os.close(quiet)
         request = json.loads(sys.stdin.buffer.readline())
         import duckdb
 
         con = _connect(duckdb, request["memory_mb"])
         # DuckDB's threads and their stacks are in the process now: the limit is set above them
         _limit_memory((request["memory_mb"] + HEADROOM_MB) << 20)
-        os.write(1, _READY)
+        os.write(reply_fd, _READY)
         signal.alarm(request["timeout_s"] + 30)  # ends a child whose parent died
         reply = _answer(duckdb, con, request)
         payload = memoryview(json.dumps(reply, allow_nan=False).encode())
         while payload:
-            payload = payload[os.write(1, payload) :]
+            payload = payload[os.write(reply_fd, payload) :]
     except MemoryError:
         os._exit(_OUT_OF_MEMORY)
     except BaseException:
@@ -378,6 +387,7 @@ def _connect(duckdb: Any, memory_mb: int) -> Any:
         },
     )
     con.execute("SET TimeZone = 'UTC'")
+    con.execute("SET enable_progress_bar = false")
     con.execute("SELECT 1").fetchall()  # starts its threads
     return con
 

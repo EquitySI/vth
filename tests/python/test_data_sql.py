@@ -579,6 +579,42 @@ def test_no_query_runs_without_the_limit() -> None:
     assert done.returncode == 0, done.stderr
 
 
+#: What DuckDB writes to the child's stdout while its progress bar is on, as it did in a full
+#: check on a loaded machine.
+_PROGRESS_BAR = (
+    "\r 88% ▕█████████████████████████████████▍    ▏ (<1 second remaining)     \r100% ▕███▏"
+)
+#: A child that prints the progress bar as its query starts, then goes on as the real child.
+_BAR_CHILD_CODE = (
+    "import json, os, sys\n"
+    "sys.path[:] = json.loads(sys.stdin.buffer.readline())\n"
+    "from vector_trading.services import data_sql\n"
+    "answer = data_sql._answer\n"
+    "def noisy(duckdb, con, request):\n"
+    f"    os.write(1, {_PROGRESS_BAR!r}.encode())\n"
+    "    return answer(duckdb, con, request)\n"
+    "data_sql._answer = noisy\n"
+    "data_sql.child_main()\n"
+)
+
+
+@linux
+def test_a_progress_bar_on_the_child_stdout_is_no_part_of_the_reply(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ohlcv.ingest(settings, _bars(), source="here", market="spot", interval="1m")
+    sql = "SELECT * FROM data ORDER BY symbol, datetime"
+    quiet_file = data_sql.query(settings, "bars", sql)
+    quiet_store = data_sql.query_store(settings, "here", "spot", "1m", sql)
+    monkeypatch.setattr(data_sql, "_CHILD_CODE", _BAR_CHILD_CODE)
+
+    filed = data_sql.query(settings, "bars", sql)
+    stored = data_sql.query_store(settings, "here", "spot", "1m", sql)
+
+    assert filed["rows"] == quiet_file["rows"] and filed["columns"] == quiet_file["columns"]
+    assert stored["rows"] == quiet_store["rows"] and stored["columns"] == quiet_store["columns"]
+
+
 # ---- a store dataset -------------------------------------------------------------------------
 
 
