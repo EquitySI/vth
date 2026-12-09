@@ -22,6 +22,7 @@ import { Profiles } from "../src/pages/Profiles";
 import { RunDetail } from "../src/pages/RunDetail";
 import { Runs } from "../src/pages/Runs";
 import { Schedules } from "../src/pages/Schedules";
+import { ScheduleRuns } from "../src/pages/ScheduleRuns";
 import { Settings } from "../src/pages/Settings";
 import { Setup } from "../src/pages/Setup";
 import { Studio } from "../src/pages/Studio";
@@ -70,6 +71,7 @@ const TODAY: [string, string, ComponentType][] = [
   ["/profiles", "/profiles", Profiles],
   ["/bots", "/bots", Bots],
   ["/bots/schedules", "/bots/schedules", Schedules],
+  ["/bots/schedules/runs", "/bots/schedules/runs", ScheduleRuns],
   ["/bots/ada", "/bots/:id", BotWorkspace],
   ["/chat", "/chat", Chat],
   ["/tutorial", "/tutorial", Tutorial],
