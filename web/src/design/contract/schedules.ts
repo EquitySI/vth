@@ -1,7 +1,8 @@
 import type { IsoTime } from "./common";
 
 // The data of Schedules (S-23, Spec 16 section 18.23): the types of `bots schedules` (Spec 32 section 10),
-// field for field. A field the specs lack is marked GAP and goes to the pull request as a data-contract gap.
+// field for field. The screens read the board and the list of `bots schedules` (Spec 32 sections 10.3 and 10.15); the
+// bot's name and the harness list come from their own commands (`bots list`, `chat harnesses`).
 
 export type Repeat = "daily" | "weekdays" | "weekly" | "monthly";
 
@@ -35,15 +36,15 @@ export interface LastRun {
 
 export interface ScheduleItem {
   bot_id: string;
-  /** GAP: `bots schedules list` carries the bot's id only; the table writes its name. */
+  /** `bots schedules list` carries the bot's id only; the client adds the name from `bots list`. */
   bot_name: string;
   id: string;
   name: string;
   /** The prompt a run sends; at most 8 000 characters. */
   prompt: string;
   trigger: ScheduleTrigger;
-  /** `Every weekday at 08:00`, `Every 30 minutes`, `Once on 2026-12-10 at 09:00`; the time zone is the trigger's.
-   * GAP: Spec 32 words it `cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)`, `every 30m`. */
+  /** The server's words with the time zone: `Every weekday at 08:00 (Asia/Ho_Chi_Minh)`, `Every hour`,
+   * `Cron 0 9 * * 1-5 (UTC)`. */
   trigger_text: string;
   enabled: boolean;
   status: ScheduleStatus;
@@ -56,7 +57,7 @@ export interface ScheduleItem {
   fires_per_day: number;
   next_run_at: IsoTime | null;
   last_run: LastRun | null;
-  /** GAP: the list's strip of the latest runs, oldest first, at most 8; `bots schedules list` has `last_run` only. */
+  /** The strip of the latest runs, oldest first, skips included: at most 8. */
   recent_runs: LastRun[];
   created_at: IsoTime;
   updated_at: IsoTime;
@@ -96,13 +97,12 @@ export interface SchedulesRuns {
   total: number;
 }
 
-/** Every run opens a chat session of its own: there is no session to reuse (GAP: Spec 32 has `session: reuse`;
- * it has to go). */
+/** Every run opens a chat session of its own: there is no session to reuse (D-129). */
 export interface SchedulesView {
   scheduler: { enabled: boolean; running: boolean };
   items: ScheduleItem[];
   total: number;
-  /** GAP: the filter names bots; the real client reads `bots list` too. */
+  /** The filter names bots; the client reads `bots list` for them. */
   bots: { id: string; name: string }[];
 }
 
@@ -209,7 +209,7 @@ export interface SchedulesApi {
   /** PC: the next fire times of a trigger, for the form. A trigger the specs refuse rejects with SCHEDULE_INVALID. */
   preview(trigger: TriggerInput, signal?: AbortSignal): Promise<SchedulePreview>;
   status(signal?: AbortSignal): Promise<SchedulerStatus>;
-  /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). GAP: the form needs them; no schedules command lists them. */
+  /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). The form needs them; no schedules command lists them. */
   harnesses(signal?: AbortSignal): Promise<string[]>;
   subscribe(onEvent: (event: SchedulesEvent) => void): () => void;
 }
