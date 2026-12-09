@@ -1,17 +1,18 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 /**
- * The schedules page against a real backend (Spec 32 sections 12.5 and 14.4).
+ * The schedules screens against a real backend (Spec 16 section 18.23, Spec 32 sections 12.2 and 14.4).
  *
- * The spec seeds its own department, bot and schedule through the gateway. The fake `claude`
- * harness is set up by `make web-e2e SPECS="e2e/schedules.spec.ts"` on a temporary home: a harness
- * program can only be chosen on a person's own terminal, never through the gateway. It lists the schedule, filters by department, pauses and resumes it, opens the detail pane,
- * runs it now and pauses and resumes every schedule.
+ * The spec seeds its own department and bot through the gateway; the bot's id is made by `bots create` from its name
+ * (D-130). The fake `claude` harness is set up by `make web-e2e SPECS="e2e/schedules.spec.ts"` on a temporary home: a
+ * harness program can only be chosen on a person's own terminal, never through the gateway. In the browser it adds a
+ * repeating schedule (no id typed), runs it now, opens the new session from the run, and finds the run on the runs
+ * board (with the next fire time) and on the bot's page.
  */
 
 const DEPARTMENT = "schedwork";
-const BOT = "schedbot";
-const SCHEDULE = "daily";
+const BOT_NAME = "Schedule Bot";
+const BOT = "schedule-bot";
 const SCHEDULE_NAME = "Daily note";
 const PROMPT = "Write the daily note.";
 
@@ -48,36 +49,18 @@ test.beforeAll(async ({ request }) => {
   const items = harnesses.items as { name: string; status: string }[];
   expect(items.find((item) => item.name === "claude")?.status).toBe("ready");
   await ok(request, ["departments", "create", DEPARTMENT, "--name", "Schedule Work", "--json"]);
-  await ok(request, [
+  const bot = await ok(request, [
     "bots",
     "create",
-    BOT,
     "--name",
-    "Schedule Bot",
+    BOT_NAME,
     "--department",
     DEPARTMENT,
     "--harness",
     "claude",
     "--json",
   ]);
-  await ok(
-    request,
-    [
-      "bots",
-      "schedules",
-      "add",
-      "--name",
-      SCHEDULE_NAME,
-      "--every",
-      "1h",
-      "--json",
-      "--",
-      BOT,
-      SCHEDULE,
-      "-",
-    ],
-    PROMPT
-  );
+  expect(bot.id).toBe(BOT);
 });
 
 test.afterAll(async ({ request }) => {
@@ -85,64 +68,67 @@ test.afterAll(async ({ request }) => {
   await quietly(request, ["departments", "delete", DEPARTMENT, "--force"]);
 });
 
-test("schedules: list, filter, pause, resume, run now, pause and resume all", async ({
+test("schedules: add a repeating schedule, run it now, open its session, see it on the board and on the bot page", async ({
   page,
 }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
-  const row = page.getByTestId(`schedule-row-${BOT}-${SCHEDULE}`);
-
   await page.goto("/bots/schedules");
-  await expect(page.getByRole("heading", { name: "Schedules" })).toBeVisible();
-  await expect(page.getByTestId("schedules-page")).toBeVisible();
-  await expect(row).toBeVisible();
-  await expect(row).toContainText(SCHEDULE_NAME);
-  await expect(row).toContainText("Every hour");
-  await expect(row).toContainText("Active");
+  await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
 
-  // The department filter narrows the list to the seeded department and bot.
-  await page.goto(`/bots/schedules?department=${DEPARTMENT}`);
-  await expect(row).toBeVisible();
-  await page.getByRole("combobox", { name: /^Bot/ }).selectOption(BOT);
-  await expect(page).toHaveURL(new RegExp(`bot=${BOT}`));
-  await expect(row).toBeVisible();
+  // The form asks for no id, and offers Once, Every and Repeats, never an expression to type.
+  await page.getByRole("button", { name: "New schedule" }).first().click();
+  const form = page.getByRole("dialog", { name: "New schedule" });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel(/^id$/i)).toHaveCount(0);
+  await expect(form.getByLabel(/cron/i)).toHaveCount(0);
 
-  // Pause and resume one schedule from its row menu (no confirmation).
-  await page.getByRole("button", { name: `Actions for ${SCHEDULE_NAME}` }).click();
-  await page.getByRole("menuitem", { name: "Pause" }).click();
-  await expect(row).toContainText("Paused");
-  await page.getByRole("button", { name: `Actions for ${SCHEDULE_NAME}` }).click();
-  await page.getByRole("menuitem", { name: "Resume" }).click();
-  await expect(row).toContainText("Active");
+  await form.getByRole("combobox", { name: "Bot" }).click();
+  await page.getByRole("option", { name: BOT_NAME }).click();
+  await form.getByLabel("Name").fill(SCHEDULE_NAME);
+  await form.getByLabel("Task").fill(PROMPT);
+  await form.getByRole("radio", { name: "Repeats" }).click();
+  await form.getByRole("combobox", { name: "Repeats" }).click();
+  await page.getByRole("option", { name: "Daily" }).click();
+  await form.getByLabel("Time", { exact: true }).fill("09:00");
+  await form.getByLabel("Time zone").fill("UTC");
+  await expect(form.getByText("Next runs: Every day at 09:00 (UTC)")).toBeVisible();
+  await form.getByRole("button", { name: "Create" }).click();
+  await expect(form).toHaveCount(0);
 
-  // The detail pane shows the stored prompt and the next fire times.
-  await row.getByText(SCHEDULE_NAME).click();
-  const detail = page.getByRole("region", { name: `Schedule ${SCHEDULE}` });
-  await expect(detail).toBeVisible();
-  await expect(detail).toContainText(PROMPT);
-  await expect(page.getByTestId("next-runs").locator("li").first()).toBeVisible();
+  // Saving opens the new schedule: its words (the zone once), its next run and no run yet.
+  await expect(page).toHaveURL(new RegExp(`schedule=${BOT}/daily-note`));
+  await expect(page.getByRole("heading", { name: SCHEDULE_NAME, level: 1 })).toBeVisible();
+  await expect(page.getByText("Every day at 09:00 (UTC)", { exact: true })).toBeVisible();
+  await expect(page.getByText("It has not run yet.")).toBeVisible();
 
-  // Run now goes through the real scheduler runner and the fake harness.
-  await page.getByRole("button", { name: `Actions for ${SCHEDULE_NAME}` }).click();
-  await page.getByRole("menuitem", { name: "Run now" }).click();
-  await expect(page.getByTestId("run-history")).toContainText("Ok", { timeout: 30_000 });
-  await expect(row).toContainText("Ok");
+  // Run now goes through the real runner and the fake harness; the run and its chat appear in the schedule's runs.
+  await page.getByRole("button", { name: "Run now", exact: true }).first().click();
+  const runs = page.getByRole("table", { name: "Runs" });
+  await expect(runs.getByText("OK").first()).toBeVisible({ timeout: 30_000 });
 
-  // Pause all stops every schedule and shows the banner; Resume all starts them again.
-  await page.getByTestId("pause-all").click();
-  await expect(page.getByTestId("scheduler-banner")).toContainText("All schedules are paused.");
-  await expect(row).toContainText("All paused");
-  await page.getByTestId("resume-all").click();
-  await expect(page.getByTestId("scheduler-banner")).toHaveCount(0);
-  await expect(row).toContainText("Active");
+  // The chat the run opened, with the line that says which schedule opened it.
+  await page.getByRole("button", { name: /^Open chat/ }).first().click();
+  await expect(page).toHaveURL(/\/chat\?session=s_/);
+  await expect(page.getByTestId("scheduled-line")).toContainText(`Run of ${SCHEDULE_NAME}`);
+  await expect(page.getByText("echo:", { exact: false }).first()).toBeVisible();
 
-  // The settings dialog reads the scheduler status and the home settings.
-  // The side navigation has a "Settings" button too; this one is the page's own.
-  await page.getByRole("main").getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("scheduler-status")).toContainText("Scheduler: running in vth");
-  await expect(dialog.getByLabel("Max concurrent runs")).toHaveValue("2");
-  await expect(dialog.getByLabel("Default time zone")).toHaveValue("UTC");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
+  // The list: the schedule in words with the strip of its latest runs.
+  await page.goto("/bots/schedules");
+  const row = page.getByRole("table", { name: "Schedules" }).locator("tr", { hasText: SCHEDULE_NAME });
+  await expect(row).toContainText("Every day at 09:00 (UTC)");
+  await expect(row.getByRole("switch", { name: `${SCHEDULE_NAME} is on` })).toBeVisible();
+  await expect(row.getByText(/Latest runs, oldest first: OK/)).toBeVisible();
+
+  // The runs board: the run, and the next fire time.
+  await page.goto("/bots/schedules/runs");
+  await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
+  const board = page.getByRole("table", { name: "Runs" });
+  await expect(board.getByText(SCHEDULE_NAME).first()).toBeVisible();
+  await expect(board.getByText("OK").first()).toBeVisible();
+  await expect(page.getByLabel("Runs on a timeline, 24 hours")).toBeVisible();
+  await expect(page.locator('[data-state="upcoming"]').first()).toBeAttached();
+
+  // The bot's page: its latest runs.
+  await page.goto(`/bots/${BOT}`);
+  const botRuns = page.getByTestId("bot-runs");
+  await expect(botRuns.getByRole("table", { name: "Schedule runs" }).getByText(SCHEDULE_NAME)).toBeVisible();
 });
