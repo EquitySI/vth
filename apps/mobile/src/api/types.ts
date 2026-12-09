@@ -398,7 +398,7 @@ export type ScheduleStatus =
   | "bot-disabled"
   | "scheduler-paused";
 
-export type ScheduleSession = "new" | "reuse";
+export type ScheduleRepeat = "daily" | "weekdays" | "weekly" | "monthly";
 
 export type ScheduleMisfire = "run-once" | "skip";
 
@@ -420,9 +420,21 @@ export interface ScheduleCronTrigger {
   timezone: string;
 }
 
+/** A time of day that comes back (Spec 32 section 7.3). `days` are 0 (Sunday) to 6 (Saturday) in ascending order for
+ * `weekly` and `[]` for the others; `month_day` is 1 to 31 for `monthly` and null for the others. */
+export interface ScheduleRepeatTrigger {
+  kind: "repeat";
+  repeat: ScheduleRepeat;
+  time: string;
+  days: number[];
+  month_day: number | null;
+  timezone: string;
+}
+
 export type ScheduleTrigger =
   | ScheduleOnceTrigger
   | ScheduleIntervalTrigger
+  | ScheduleRepeatTrigger
   | ScheduleCronTrigger;
 
 export type RunStatus = "running" | "ok" | "failed" | "timeout" | "skipped";
@@ -443,7 +455,6 @@ export interface ScheduleInfo {
   trigger_text: string;
   enabled: boolean;
   status: ScheduleStatus;
-  session: ScheduleSession;
   harness: string | null;
   model: string | null;
   reasoning: string | null;
@@ -453,7 +464,8 @@ export interface ScheduleInfo {
   fires_per_day: number;
   next_run_at: string | null;
   last_run: ScheduleLastRun | null;
-  session_id: string | null;
+  /** The latest runs, oldest first, skips included: at most 8. */
+  recent_runs: ScheduleLastRun[];
   created_at: string;
   updated_at: string;
   created_by: string;
