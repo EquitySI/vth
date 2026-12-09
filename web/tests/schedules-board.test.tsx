@@ -5,6 +5,7 @@ import type { SchedulesBoard } from "../src/api/schedules-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { DeviceProvider } from "../src/design/primitives";
 import { pickValue } from "../src/design/primitives/testing";
+import { translate } from "../src/i18n/translate";
 import { ScheduleRuns } from "../src/pages/ScheduleRuns";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
@@ -138,5 +139,14 @@ describe("the runs board", () => {
     await screen.findByRole("table", { name: "Runs" });
     fireEvent.click(screen.getByRole("tab", { name: "Schedules" }));
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/schedules"));
+  });
+});
+
+describe("the words of the schedules screens in Vietnamese", () => {
+  it("has the words the design's catalog lacks", () => {
+    expect(translate("1,000 runs shown", "vi")).toBe("Hiển thị 1.000 lượt chạy");
+    expect(translate("No scheduled runs in the last 7 days.", "vi")).toBe("Không có lượt chạy theo lịch nào trong 7 ngày qua.");
+    expect(translate("Run of Morning report, 2026-11-23 02:00 UTC", "vi")).toBe("Lượt chạy của Morning report, 2026-11-23 02:00 UTC");
+    expect(translate("Set at the terminal. It stays as it is unless you pick another kind.", "vi")).not.toMatch(/terminal\. It stays/);
   });
 });
