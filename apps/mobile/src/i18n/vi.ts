@@ -382,7 +382,7 @@ export const vi: Translations = {
     unpairedDescription: "Hãy ghép nối với PC để xem các tài khoản connector.",
     unpairedAccountError: "Điện thoại này chưa được ghép nối với PC",
     title: "Connectors",
-    subtitle: "Chỉ đọc trên điện thoại · chạm vào tài khoản để xem",
+    subtitle: "Chạm vào tài khoản · điện thoại chỉ có thể halt",
     noAccountsTitle: "Chưa có tài khoản connector trên PC",
     noAccountsDescription:
       "Thêm tài khoản trên PC bằng lệnh: vth connectors add <id> --account <name>",
@@ -417,6 +417,27 @@ export const vi: Translations = {
     statusAuthPending: "Đang chờ xác thực",
     statusAuthenticated: "Đã xác thực",
     statusNotAuthenticated: "Chưa xác thực",
+    haltButton: "Halt tài khoản",
+    haltingButton: "Đang halt...",
+    haltNoSession:
+      "Tài khoản chưa có phiên đăng nhập nên hiện không gửi lệnh. Halt vẫn được giữ sau lần đăng nhập tiếp theo.",
+    haltAtPcOnly:
+      "Resume, bật giao dịch và đổi hạn mức chỉ làm được trên PC.",
+    haltTitle: (key: string) => `Halt ${key}?`,
+    haltStops: "Lệnh mới sẽ bị chặn cho đến khi có người resume trên PC.",
+    haltOpenOrders:
+      "Các lệnh đang mở vẫn nằm trên sổ lệnh. Vẫn có thể hủy chúng trên PC.",
+    haltLive: "Đây là tài khoản live: tiền thật.",
+    haltSandbox: "Đây là tài khoản sandbox: tiền thử nghiệm.",
+    haltConfirm: (key: string) => `Halt ${key}`,
+    haltFailedTitle: (key: string) => `${key} chưa được halt`,
+    haltFailedNote:
+      "Tài khoản có thể vẫn đang giao dịch. Nếu vẫn lỗi, hãy halt trên PC.",
+    haltTryAgain: "Thử lại",
+    haltedNote:
+      "Lệnh mới của tài khoản này bị từ chối cho đến khi có người resume trên PC.",
+    haltedResumeAtPc: (key: string) =>
+      `Để resume, mở Accounts trên PC, chọn ${key} rồi nhấn Resume.`,
   },
   bots: {
     loadingBots: "Đang tải danh sách bots...",
