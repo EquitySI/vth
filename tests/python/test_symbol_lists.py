@@ -78,11 +78,14 @@ class Vendors:
         self.pairs = pairs or {f"C{i:03d}USDT": 1000.0 + i for i in range(130)}
         self.requests: list[httpx.Request] = []
         self.down = False
+        self.status: int | None = None  # a status the source answers with, never retried
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.down:
             return httpx.Response(503, text="the source is down")
+        if self.status:
+            return httpx.Response(self.status, text="the source refuses")
         path, query = request.url.path, request.url.params
         if path == "/api/v3/exchangeInfo":
             rows = [
@@ -647,3 +650,112 @@ def test_the_list_file_is_the_list_a_download_without_symbols_uses(small: Home) 
     assert [e["symbol"] for e in symbol_lists.entries(home.settings, "binance_spot")] == ["CCCUSDT"]
     download(home)
     assert set(home.vendors.asked()) == {"CCCUSDT"}
+
+
+# -- the commands as a person runs them: no client injected, the real Http ---------------------------
+
+
+class Person(Home):
+    """A person's run: nothing injects a client, so every command builds the real ``Http``,
+    whose transport here answers from the recorded vendors. A socket cannot be opened."""
+
+    def run(self, *argv: str) -> dict[str, Any]:
+        shared = runner.Shared(settings=self.settings)
+        assert shared.http_factory is None
+        return runner.run_in_process(root_command(), list(argv), shared=shared)
+
+
+@pytest.fixture
+def person(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Person]:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_cache.clear()
+    found = Person(settings, Vendors())
+
+    def answer(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        return found.vendors(request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+    yield found
+    data_cache.clear()
+
+
+HOSTS = {host for host, _ in READS}
+
+
+def test_a_person_s_list_ranks_every_market_through_the_real_client(person: Person) -> None:
+    items = person.ok("data", "markets", "list")["items"]
+    by_id = {m["id"]: m for m in items}
+    assert symbols_of(by_id["binance_spot"]) == DEFAULT
+    assert by_id["binance_spot"]["default_count"] == 100
+    assert all(m["default_count"] > 0 and m["symbols"] for m in items)
+    assert person.vendors.reads() <= READS and person.sent() > 0
+    assert {r.url.host for r in person.vendors.requests} <= HOSTS
+    assert {r.headers["user-agent"] for r in person.vendors.requests} == {USER_AGENT}
+    person.quiet()
+    assert person.ok("data", "markets", "list")["items"] == items
+    assert person.sent() == 0  # a market with a list reads no network
+
+
+def test_a_person_s_set_sends_nothing_unless_it_adds_a_symbol(person: Person) -> None:
+    person.ok("data", "markets", "list")
+    person.quiet()
+    kept = person.ok("data", "markets", "set", "binance_spot", "C129USDT,C128USDT")
+    assert symbols_of(kept) == ["C129USDT", "C128USDT"] and person.sent() == 0
+    added = person.ok("data", "markets", "set", "binance_spot", "C129USDT,C000USDT")
+    assert added["added"] == ["C000USDT"]
+    assert person.vendors.tickers() == 1 and person.vendors.reads() <= BINANCE_SPOT
+    assert {r.url.host for r in person.vendors.requests} == {"data-api.binance.vision"}
+    assert {r.headers["user-agent"] for r in person.vendors.requests} == {USER_AGENT}
+
+
+def test_a_person_s_set_on_a_market_without_a_list_ranks_it_first(person: Person) -> None:
+    stock = person.ok("data", "markets", "set", "dnse_stock", "ACB")
+    assert symbols_of(stock) == ["ACB"] and stock["removed"] == ["FPT", "VNM"]
+    assert [r.url.params["type"] for r in person.vendors.requests] == ["VN100"]
+    assert {r.url.host for r in person.vendors.requests} == {"api.dnse.com.vn"}
+
+
+def test_a_person_s_reset_and_find_reach_only_the_named_reads(person: Person) -> None:
+    person.ok("data", "markets", "list")
+    person.ok("data", "markets", "set", "binance_spot", "C129USDT")
+    person.quiet()
+    spot = person.ok("data", "markets", "reset", "binance_spot")
+    assert len(spot["symbols"]) == 100 and spot["changed"] is None
+    assert person.vendors.tickers() == 1 and person.vendors.reads() <= BINANCE_SPOT
+    person.quiet()
+    found = person.ok("data", "markets", "find", "binance_spot", "c12")["items"]
+    assert found[0]["symbol"] == "C129USDT" and found[0]["rank"] == 1
+    assert person.vendors.tickers() == 1 and person.vendors.reads() <= BINANCE_SPOT
+    assert {r.headers["user-agent"] for r in person.vendors.requests} == {USER_AGENT}
+    person.quiet()
+    futures = person.ok("data", "markets", "find", "dnse_futures", "1q")["items"]
+    assert [e["symbol"] for e in futures] == ["VN30F1Q"] and person.sent() == 0
+
+
+def test_the_command_line_of_a_person_finds_a_symbol_through_the_real_client(
+    person: Person,
+) -> None:
+    out = CliRunner().invoke(
+        app,
+        [
+            "data",
+            "markets",
+            "find",
+            "binance_spot",
+            "c129",
+            "--json",
+            "--home",
+            str(person.settings.home),
+        ],
+    )
+    assert out.exit_code == 0, out.output
+    assert json.loads(out.stdout)["data"]["items"][0]["symbol"] == "C129USDT"
+    assert person.vendors.reads() <= BINANCE_SPOT and person.sent() > 0
+    assert {r.headers["user-agent"] for r in person.vendors.requests} == {USER_AGENT}
+
+
+def test_a_person_whose_network_is_down_gets_the_source_named_and_no_list(person: Person) -> None:
+    person.vendors.status = 403
+    error = person.error("data", "markets", "reset", "binance_spot")
+    assert error["code"] != "INTERNAL" and error["message"]
+    assert not person.file("binance_spot").exists()

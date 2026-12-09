@@ -5,6 +5,8 @@ Importing this module adds the ``markets`` group under ``data``. The commands on
 source's public market data.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any
 
 import typer
@@ -14,6 +16,7 @@ from vector_trading.cli.commands import common as c
 from vector_trading.cli.commands.data import data_app
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+from vector_trading.services.sources import Http
 
 __all__: list[str] = []
 
@@ -24,6 +27,22 @@ markets_app = typer.Typer(
 data_app.add_typer(markets_app, name="markets")
 
 _MARKET = Annotated[str, typer.Argument(help="The broker market, such as binance_spot.")]
+
+
+@contextmanager
+def _http(env: Env) -> Iterator[Http]:
+    """The client of the source reads: a host's own when it injected one (the gateway's
+    tests), else a real one, as ``data download`` builds it. ``symbol_lists`` reads ``None``
+    as "no network", so a command that may reach a source never passes ``None``."""
+    injected = env.http()
+    if injected is not None:
+        yield injected
+        return
+    own = Http(cancel=env.cancel, log=env.notice)
+    try:
+        yield own
+    finally:
+        own.close()
 
 
 def _value(value: float | None) -> str:
@@ -97,8 +116,8 @@ def markets_list(env: Env) -> Result:
     """Show every broker market with its symbol list; a market without one is ranked now."""
     from vector_trading.services import markets, symbol_lists
 
-    http = env.http()
-    items = [symbol_lists.get(env.settings, m.id, http) for m in markets.MARKETS]
+    with _http(env) as http:
+        items = [symbol_lists.get(env.settings, m.id, http) for m in markets.MARKETS]
     return Result("vt.data.markets.v1", {"items": items}, lambda: _list_text(items))
 
 
@@ -116,7 +135,8 @@ def markets_set(
     names = c.csv(symbols)
     if not names:
         raise ConfigError(f"give the symbols of {market} as a comma-separated list.")
-    found = symbol_lists.save(env.settings, market, names, env.http())
+    with _http(env) as http:
+        found = symbol_lists.save(env.settings, market, names, http)
     return Result("vt.data.markets.market.v1", found, lambda: _market_text(found))
 
 
@@ -125,7 +145,8 @@ def markets_reset(env: Env, market: _MARKET) -> Result:
     """Go back to a market's default list: its top 100 by traded value, ranked again."""
     from vector_trading.services import symbol_lists
 
-    found = symbol_lists.reset(env.settings, market, env.http())
+    with _http(env) as http:
+        found = symbol_lists.reset(env.settings, market, http)
     return Result("vt.data.markets.market.v1", found, lambda: _market_text(found))
 
 
@@ -138,6 +159,7 @@ def markets_find(
     """Find up to 50 symbols the broker lists, by traded value, to add to the list."""
     from vector_trading.services import symbol_lists
 
-    items = symbol_lists.find(env.settings, market, query, env.http())
+    with _http(env) as http:
+        items = symbol_lists.find(env.settings, market, query, http)
     text = _entries_table(items) if items else f"No symbol of {market} holds that text."
     return Result("vt.data.markets.find.v1", {"items": items}, text)
