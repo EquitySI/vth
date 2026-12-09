@@ -1213,4 +1213,44 @@ mod tests {
         let again = run(&book(6, json!({})), &legs).unwrap();
         assert_eq!(result, again, "a book run twice gives the same result");
     }
+
+    /// A stop cannot sell what has not settled either: the exit is cut to the settled shares.
+    #[test]
+    fn a_stop_on_a_stock_leg_sells_only_what_has_settled() {
+        // 500 shares fill on day 1 at 100 and settle on day 3. Day 2 falls through the 5 % stop
+        // at 95; the stop cannot sell the unsettled shares and says so.
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 100.0),
+            (2, 100.0, 90.0),
+            (3, 90.0, 90.0),
+            (4, 90.0, 90.0),
+        ];
+        let leg = TestLeg::alpha(
+            "s",
+            stock(json!({})),
+            frame("A", END, &bars, None),
+            &[0.5, 0.5, 0.0, 0.0, 0.0],
+            1.0,
+        )
+        .risk(&json!({"stop_loss_pct": 0.05}));
+        let result = run(&book(5, json!({})), &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        let cut: Vec<&Rejection> = leg
+            .rejections
+            .iter()
+            .filter(|r| r.code == RejectCode::Unsettled)
+            .collect();
+        assert!(!cut.is_empty(), "{:?}", leg.rejections);
+        assert_eq!((cut[0].datetime, cut[0].allowed_qty), (at(2), 0.0));
+        let sold: f64 = leg
+            .trades
+            .iter()
+            .filter(|t| t.fill.signed_qty() < 0.0)
+            .map(|t| t.fill.qty)
+            .sum();
+        let held: f64 = leg.trades.iter().map(|t| t.fill.signed_qty()).sum();
+        assert!(sold <= 500.0 && held >= 0.0, "sold {sold}, held {held}");
+        assert!(leg.trades.iter().all(|t| t.fill.timestamp != at(2)));
+    }
 }
