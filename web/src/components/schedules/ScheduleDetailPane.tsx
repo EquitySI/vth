@@ -5,18 +5,13 @@ import { scheduleShow } from "../../api/schedules";
 import { type MessageKey, useI18n } from "../../lib/i18n";
 import { Loading } from "../ui";
 import { RunHistory } from "./RunHistory";
-import { formatInZone, formatMinutes, triggerZone } from "./TriggerPicker";
+import { formatInZone, formatMinutes, triggerZone } from "./time";
 
 export interface ScheduleDetailPaneProps {
   bot: string;
   scheduleId: string;
   onClose?: () => void;
 }
-
-const SESSION_TEXT = {
-  new: "schedules.sessionNew",
-  reuse: "schedules.sessionReuse",
-} as const satisfies Record<string, MessageKey>;
 
 const MISFIRE_TEXT = {
   "run-once": "schedules.misfireRunOnce",
@@ -88,7 +83,7 @@ export function ScheduleDetailPane({ bot, scheduleId, onClose }: ScheduleDetailP
       <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
         <div>
           <dt className="text-muted">{t("schedules.session")}</dt>
-          <dd>{t(SESSION_TEXT[schedule.session])}</dd>
+          <dd>{t("schedules.sessionNew")}</dd>
         </div>
         <div>
           <dt className="text-muted">{t("bots.harness")}</dt>

@@ -4,7 +4,7 @@ import { errorText } from "../../api/cli";
 import { type RunInfo, scheduleRuns } from "../../api/schedules";
 import { EvalCell } from "../evals/EvalDeltaCard";
 import { useI18n } from "../../lib/i18n";
-import { formatLocalTime } from "./TriggerPicker";
+import { formatLocalTime } from "./time";
 import { RunStatusBadge } from "./ScheduleStatusBadge";
 
 export interface RunHistoryProps {
@@ -73,7 +73,7 @@ export function RunHistory({ bot, scheduleId }: RunHistoryProps) {
                   <td className="whitespace-nowrap font-mono text-xs">{durationText(run, t("schedules.durationRunning"))}</td>
                   <td className="whitespace-nowrap text-xs">
                     {run.session_id ? (
-                      <Link to={`/bots/${run.bot_id}?tab=chat&session=${run.session_id}`}>{t("schedules.openChat")}</Link>
+                      <Link to={`/chat?session=${encodeURIComponent(run.session_id)}`}>{t("schedules.openChat")}</Link>
                     ) : (
                       "-"
                     )}

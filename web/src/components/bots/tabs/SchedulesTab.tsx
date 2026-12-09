@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BotInfo } from "../../../api/bots-types";
 import { errorText } from "../../../api/cli";
+import { chatHarnessesList } from "../../../api/commands";
 import {
   scheduleDelete,
   schedulePause,
@@ -11,12 +12,18 @@ import {
   schedulesList,
 } from "../../../api/schedules";
 import type { ScheduleDetail, ScheduleInfo } from "../../../api/schedules-types";
+import { Skeleton, UpdatingMark } from "../../../design/primitives";
+import { startUpdating } from "../../../design/primitives/updating";
+import { createSchedulesApi } from "../../../screens/schedules/client";
+import { ScheduleFormHost } from "../../../screens/schedules/ScheduleFormHost";
+import { emptyForm, formOf } from "../../../screens/schedules/schedules";
 import { ScheduleDetailPane } from "../../schedules/ScheduleDetailPane";
-import { ScheduleForm } from "../../schedules/ScheduleForm";
 import { ScheduleList, scheduleKey } from "../../schedules/ScheduleList";
 import { SchedulerBanner } from "../../schedules/SchedulerBanner";
+import { browserTimeZone } from "../../schedules/time";
+import { isReady } from "../../chat/harness";
 import { useI18n } from "../../../lib/i18n";
-import { Empty, Loading } from "../../ui";
+import { Empty } from "../../ui";
 
 export interface SchedulesTabProps {
   bot: BotInfo;
@@ -24,7 +31,9 @@ export interface SchedulesTabProps {
 
 type Editor = { mode: "create" } | { mode: "edit"; detail: ScheduleDetail };
 
-/** The Schedules tab of the bot workspace (Spec 32 12.4). */
+/** The Schedules tab of the bot workspace (Spec 32 12.4, with the changes of D-129 and D-130): the bot's schedules with
+ * the strip of their latest runs, one schedule below, and the design's form, which asks for no id and shows a cron
+ * trigger read only. */
 export function SchedulesTab({ bot }: SchedulesTabProps) {
   const { t } = useI18n();
   const qc = useQueryClient();
@@ -32,6 +41,10 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [runningKeys, setRunningKeys] = useState<Set<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+  const api = useMemo(() => createSchedulesApi(), []);
+  const harnessesQuery = useQuery({ queryKey: ["chat-harnesses"], queryFn: chatHarnessesList, staleTime: 60_000 });
+  // Run now takes no second press while its run is on the way.
+  const running = useRef<Set<string>>(new Set());
 
   const listQuery = useQuery({
     queryKey: ["schedules", "list", bot.id],
@@ -45,8 +58,14 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
     ]);
   };
 
+  // A second read with the rows on the page says "Updating"; a first read draws the loading parts.
+  const rereading = listQuery.isFetching && !listQuery.isLoading;
+  useEffect(() => (rereading ? startUpdating() : undefined), [rereading]);
+
   const runNow = async (item: ScheduleInfo) => {
     const key = scheduleKey(item);
+    if (running.current.has(key)) return;
+    running.current.add(key);
     setActionError(null);
     setRunningKeys((prev) => new Set(prev).add(key));
     try {
@@ -56,6 +75,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
     } catch (err) {
       setActionError(errorText(err));
     } finally {
+      running.current.delete(key);
       setRunningKeys((prev) => {
         const next = new Set(prev);
         next.delete(key);
@@ -98,7 +118,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
     }
   };
 
-  if (listQuery.isLoading) return <Loading label={t("schedules.loading")} />;
+  if (listQuery.isLoading) return <Skeleton label="Loading the schedules" shape="table" rows={4} />;
 
   if (listQuery.isError) {
     return (
@@ -117,6 +137,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
 
   return (
     <div className="flex flex-col gap-4">
+      <UpdatingMark />
       {data?.scheduler && <SchedulerBanner scheduler={data.scheduler} />}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -136,7 +157,6 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
       ) : (
         <ScheduleList
           items={items}
-          showBot={false}
           selectedKey={selectedKey}
           runningKeys={runningKeys}
           onSelect={(item) => setSelectedKey(scheduleKey(item))}
@@ -156,10 +176,12 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
       )}
 
       {editor && (
-        <ScheduleForm
+        <ScheduleFormHost
           key={editor.mode === "edit" ? editor.detail.id : "new"}
-          bot={bot.id}
-          schedule={editor.mode === "edit" ? editor.detail : undefined}
+          api={api}
+          form={editor.mode === "edit" ? formOf({ ...editor.detail, bot_name: bot.name }) : emptyForm(bot.id, browserTimeZone())}
+          bots={[{ id: bot.id, name: bot.name }]}
+          harnesses={(harnessesQuery.data ?? []).filter(isReady).map((harness) => harness.name)}
           onClose={() => setEditor(null)}
           onSaved={(result) => {
             setEditor(null);
