@@ -695,6 +695,11 @@ mod tests {
         assert!((last.equity - 99_850.0).abs() < EPS);
         // The tax is not a fee: only the two fees are in `fees_paid`.
         assert_eq!(leg.metrics.get("fees_paid"), Some(100.0));
+        assert!(
+            leg.assumptions()[1].starts_with("Settlement T+2, sell tax 10 bps"),
+            "{:?}",
+            leg.assumptions()
+        );
     }
 
     /// The cash of a sell is not usable for a buy before it settles.
@@ -906,6 +911,8 @@ mod tests {
                 (at(3), 50.0, 110.0)
             ]
         );
+        assert!(leg.assumptions()[1]
+            .starts_with("Daily settlement, margin 10% to open and 5% to keep, rolled at expiry"));
         let roll = leg.events.iter().find(|e| e["type"] == "ROLL").unwrap();
         assert_eq!(roll["from"], "F1");
         assert_eq!(roll["to"], "F2");

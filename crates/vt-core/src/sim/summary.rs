@@ -1,6 +1,7 @@
 //! Human-readable summary and the assumptions block of a backtest (Spec 10, section 6.1).
 
 use crate::panel::format_ns;
+use crate::profile::{AtExpiry, ProfileKind};
 use crate::risk::config::RiskConfig;
 use crate::sim::result::BacktestResult;
 use crate::types::{FillAt, PositionMode, StopExecution};
@@ -132,6 +133,34 @@ impl BacktestResult {
         )
     }
 
+    /// What the profile's kind does and does not model (Spec 10, section 13.4).
+    fn kind_rules(&self) -> String {
+        let profile = &self.profile;
+        match profile.kind {
+            ProfileKind::Spot => {
+                "No taxes, funding, borrow cost, margin calls or price limits are \
+                                  modelled. Shorts (if enabled) are free to hold."
+                    .to_owned()
+            }
+            ProfileKind::Stock => format!(
+                "Settlement T+{}, sell tax {} bps; no borrow cost, funding, margin calls or price \
+                 limits are modelled.",
+                profile.settlement_days.unwrap_or(0),
+                trimmed(profile.sell_tax_bps.unwrap_or(0.0))
+            ),
+            ProfileKind::Future => format!(
+                "Daily settlement, margin {} to open and {} to keep, {}; no forced liquidation, \
+                 funding or price limits are modelled.",
+                percent(profile.initial_margin_pct.unwrap_or(0.0)),
+                percent(profile.maintenance_margin_pct.unwrap_or(0.0)),
+                match profile.at_expiry {
+                    Some(AtExpiry::Roll) => "rolled at expiry",
+                    _ => "closed at expiry",
+                }
+            ),
+        }
+    }
+
     /// The assumptions the numbers rest on, one sentence per line.
     pub fn assumptions(&self) -> Vec<String> {
         let fill = match self.config.fill_at {
@@ -162,9 +191,7 @@ impl BacktestResult {
                 self.profile.min_notional,
                 self.profile.currency
             ),
-            "No taxes, funding, borrow cost, margin calls or price limits are modelled. \
-             Shorts (if enabled) are free to hold."
-                .to_owned(),
+            self.kind_rules(),
             self.risk_rules(),
             check,
         ]
