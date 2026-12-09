@@ -2546,7 +2546,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   section 8.2; D-128 to D-130.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0, and
   `cd web && npx playwright test e2e/schedules.spec.ts` passes against `vth serve`.
-- [ ] ORG-18
+- [x] ORG-18
 
 ### ORG-19 Mobile: schedule types and fixtures without sessions (frontend, medium)
 
@@ -2555,4 +2555,4 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   tests only).
 - Spec: 10.3, 10.13, 11.2; D-129. The phone's screens are not redesigned: they keep working.
 - Done when: `cd apps/mobile && npm run check` exit 0.
-- [ ] ORG-19
+- [x] ORG-19
