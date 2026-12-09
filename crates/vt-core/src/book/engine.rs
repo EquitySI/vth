@@ -631,3 +631,579 @@ pub(crate) fn book_metrics(
     );
     Metrics::compute(&input)
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::book::fixtures::{
+        book, date, flat, frame, future, problems, run, spot, stock, TestLeg,
+    };
+    use crate::error::Problem;
+    use crate::schema::COL_SYMBOL;
+    use crate::types::RejectCode;
+
+    const END: &str = "15:00:00";
+    const EPS: f64 = 1e-6;
+
+    fn at(day: u32) -> i64 {
+        crate::panel::parse_iso_utc(&format!("{}T{END}Z", date(day))).unwrap()
+    }
+
+    fn codes(rows: &[Rejection]) -> Vec<(i64, String)> {
+        rows.iter()
+            .map(|r| (r.datetime, r.code.as_str().to_owned()))
+            .collect()
+    }
+
+    /// Spec 10, section 13.4: bought shares cannot be sold before `settlement_days` have passed,
+    /// and a sell is reduced to the settled quantity (`UNSETTLED`); the proceeds, after the fee
+    /// and the sell tax, are cash all the same.
+    #[test]
+    fn a_stock_leg_cannot_sell_what_has_not_settled_and_pays_the_tax() {
+        // 100 USD all days. Day 0 decides a buy of half the equity: 500 shares fill on day 1.
+        // Day 1 decides a sell that fills on day 2, before the shares settle on day 3: cut to 0.
+        // Day 2 decides it again; it fills on day 3 and sells all 500.
+        let leg = TestLeg::alpha(
+            "s",
+            stock(json!({})),
+            frame("A", END, &flat(100.0, 7), None),
+            &[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            1.0,
+        );
+        let result = run(&book(7, json!({})), &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        assert_eq!(
+            codes(&leg.rejections),
+            vec![(at(2), RejectCode::Unsettled.as_str().to_owned())],
+            "{:?}",
+            leg.rejections
+        );
+        assert_eq!(leg.rejections[0].wanted_qty, -500.0);
+        assert_eq!(leg.rejections[0].allowed_qty, 0.0);
+        let fills: Vec<(i64, f64, f64)> = leg
+            .trades
+            .iter()
+            .map(|t| (t.fill.timestamp, t.fill.signed_qty(), t.fill.fee))
+            .collect();
+        assert_eq!(fills, vec![(at(1), 500.0, 50.0), (at(3), -500.0, 50.0)]);
+        // 100 000 - (50 000 + 50) + (50 000 - 50 fee - 50 tax) = 99 850; the proceeds count as
+        // cash at once, they are only unusable until day 5.
+        let last = leg.equity.last().unwrap();
+        assert!((last.cash - 99_850.0).abs() < EPS, "{last:?}");
+        assert!((last.equity - 99_850.0).abs() < EPS);
+        // The tax is not a fee: only the two fees are in `fees_paid`.
+        assert_eq!(leg.metrics.get("fees_paid"), Some(100.0));
+    }
+
+    /// The cash of a sell is not usable for a buy before it settles.
+    #[test]
+    fn a_stock_leg_cannot_spend_the_proceeds_of_a_sell_before_they_settle() {
+        // Day 0 buys all (it fills on day 1). The sell decided on day 3 fills on day 4; its cash
+        // settles on day 6. The decisions of days 4 and 5 find no settled cash (`NO_CASH`); the
+        // one of day 6 does, and its buy fills on day 7.
+        let weights = [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let leg = TestLeg::alpha(
+            "s",
+            stock(json!({"taker_fee_bps": 0, "sell_tax_bps": 0})),
+            frame("A", END, &flat(100.0, 8), None),
+            &weights,
+            1.0,
+        );
+        let result = run(&book(8, json!({})), &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        let buys: Vec<i64> = leg
+            .trades
+            .iter()
+            .filter(|t| t.fill.signed_qty() > 0.0)
+            .map(|t| t.fill.timestamp)
+            .collect();
+        assert_eq!(buys, vec![at(1), at(7)], "{:?}", leg.trades);
+        let no_cash: Vec<i64> = leg
+            .rejections
+            .iter()
+            .filter(|r| r.code == RejectCode::NoCash)
+            .map(|r| r.datetime)
+            .collect();
+        assert_eq!(no_cash, vec![at(4), at(5)], "{:?}", leg.rejections);
+    }
+
+    fn event_kinds(events: &[Value]) -> Vec<(String, String)> {
+        events
+            .iter()
+            .map(|e| {
+                (
+                    e["type"].as_str().unwrap_or("?").to_owned(),
+                    e[COL_DATETIME].as_str().unwrap_or("?").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn iso(day: u32) -> String {
+        format!("{}T{END}Z", date(day))
+    }
+
+    /// Spec 10, section 13.4: a futures leg opens for the fee only, every close settles the gain
+    /// or loss into cash, and the equity of the leg is its cash (trap f).
+    #[test]
+    fn a_future_leg_settles_every_day_and_its_equity_is_its_cash() {
+        // 50 contracts of 1 000 USD (100 points x 10) open on day 1 at 100 points, fee 250.
+        // Day 1 closes at 102 points: +50 x 20 = 1 000. Day 2 closes at 101: -50 x 10 = -500.
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 102.0),
+            (2, 102.0, 101.0),
+            (3, 101.0, 101.0),
+        ];
+        let leg = TestLeg::alpha(
+            "f",
+            future(json!({})),
+            frame("F", END, &bars, Some(&["F1"; 4])),
+            &[0.5; 4],
+            1.0,
+        );
+        let result = run(&book(4, json!({})), &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        let equity: Vec<f64> = leg.equity.iter().map(|r| r.equity).collect();
+        let want = [100_000.0, 100_750.0, 100_250.0, 100_250.0];
+        for (got, want) in equity.iter().zip(want) {
+            assert!((got - want).abs() < EPS, "{equity:?}");
+        }
+        for row in &leg.equity {
+            assert_eq!(row.positions_value, 0.0);
+            assert_eq!(row.equity, row.cash);
+        }
+        assert_eq!(leg.trades.len(), 1);
+        let fill = &leg.trades[0].fill;
+        assert_eq!(
+            (fill.signed_qty(), fill.price, fill.fee),
+            (50.0, 100.0, 250.0)
+        );
+        // The exposure is the contracts' value: 50 x 1 020 on day 1.
+        let share = leg.equity[1].gross_exposure;
+        assert!((share - 51_000.0 / 100_750.0).abs() < 1e-9, "{share}");
+    }
+
+    /// An opening order needs `initial_margin_pct` of its value in cash (`NO_MARGIN`).
+    #[test]
+    fn a_future_fill_without_the_margin_is_cut_to_what_the_cash_carries() {
+        // 10 000 USD, 10 % margin: 100 contracts at 1 000 USD fit on day 0's close. The next open
+        // gaps to 110 points (1 100 USD): 10 000 / 110 = 90.9 contracts have their margin.
+        let bars = [(0, 100.0, 100.0), (1, 110.0, 110.0), (2, 110.0, 110.0)];
+        let leg = TestLeg::alpha(
+            "f",
+            future(json!({"fee_per_contract": 0})),
+            frame("F", END, &bars, Some(&["F1"; 3])),
+            &[10.0; 3],
+            1.0,
+        )
+        .risk(&json!({"max_gross_leverage": 20.0}));
+        let book = book(3, json!({"initial_cash": 10_000.0}));
+        let result = run(&book, &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        let cut: Vec<&Rejection> = leg
+            .rejections
+            .iter()
+            .filter(|r| r.code == RejectCode::NoMargin)
+            .collect();
+        assert_eq!(cut.len(), 1, "{:?}", leg.rejections);
+        assert_eq!(
+            (cut[0].datetime, cut[0].wanted_qty, cut[0].allowed_qty),
+            (at(1), 100.0, 90.0)
+        );
+        assert_eq!(leg.trades[0].fill.signed_qty(), 90.0);
+        assert_eq!(leg.trades[0].fill.price, 110.0);
+    }
+
+    /// After a mark, cash below `maintenance_margin_pct` of the position value is a shortfall;
+    /// it is an event, and it ends when the cash is back above the maintenance margin.
+    #[test]
+    fn a_future_leg_records_a_shortfall_and_its_cure() {
+        // 100 contracts of 1 000 USD on 10 000 USD. Day 2 closes at 92 points: cash 2 000 against
+        // 5 % of 92 000 = 4 600. The leg then sells down to 21 contracts at day 3's open and day
+        // 3 closes at 97: cash 3 050 against 5 % of 20 370 = 1 018.5.
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 100.0),
+            (2, 100.0, 92.0),
+            (3, 92.0, 97.0),
+            (4, 97.0, 97.0),
+        ];
+        let leg = TestLeg::alpha(
+            "f",
+            future(json!({"fee_per_contract": 0})),
+            frame("F", END, &bars, Some(&["F1"; 5])),
+            &[10.0; 5],
+            1.0,
+        )
+        .risk(&json!({"max_gross_leverage": 20.0}));
+        let book = book(5, json!({"initial_cash": 10_000.0}));
+        let result = run(&book, &[leg]).unwrap();
+        let leg = &result.legs[0].result;
+        let kinds = event_kinds(&leg.events);
+        assert_eq!(
+            kinds,
+            vec![
+                ("SHORTFALL".to_owned(), iso(2)),
+                ("SHORTFALL_CURED".to_owned(), iso(3))
+            ]
+        );
+        assert!((leg.events[0]["equity"].as_f64().unwrap() - 2_000.0).abs() < EPS);
+        assert!((leg.events[0]["required_margin"].as_f64().unwrap() - 4_600.0).abs() < EPS);
+        let cash = leg.equity[3].equity;
+        assert!((cash - 3_050.0).abs() < EPS, "{cash}");
+    }
+
+    fn rolling(at_expiry: &str) -> (BookResult, Vec<f64>) {
+        // F1 trades on days 0 to 2 at 100 points, F2 from day 3 at 110: a 10 % jump between the
+        // contracts. 50 contracts open on day 1 (fee 250 each way).
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 100.0),
+            (2, 100.0, 100.0),
+            (3, 110.0, 110.0),
+            (4, 110.0, 110.0),
+        ];
+        let leg = TestLeg::alpha(
+            "f",
+            future(json!({"at_expiry": at_expiry})),
+            frame("F", END, &bars, Some(&["F1", "F1", "F1", "F2", "F2"])),
+            &[0.5; 5],
+            1.0,
+        );
+        let result = run(&book(5, json!({})), &[leg]).unwrap();
+        let equity = result.legs[0]
+            .result
+            .equity
+            .iter()
+            .map(|r| r.equity)
+            .collect();
+        (result, equity)
+    }
+
+    /// Spec 10, section 13.4: a position held across the end of a contract closes at the old
+    /// contract's last mark and opens again at the new contract's fill price; the jump between
+    /// the contracts is neither a gain nor a loss.
+    #[test]
+    fn a_roll_books_no_profit_from_the_jump_between_contracts() {
+        let (result, equity) = rolling("roll");
+        let leg = &result.legs[0].result;
+        // 100 000 - 250 (open) - 250 (close) - 250 (open again): the 5 000 of the jump is not in.
+        assert!((equity[3] - 99_250.0).abs() < EPS, "{equity:?}");
+        let fills: Vec<(i64, f64, f64)> = leg
+            .trades
+            .iter()
+            .take(3)
+            .map(|t| (t.fill.timestamp, t.fill.signed_qty(), t.fill.price))
+            .collect();
+        assert_eq!(
+            fills,
+            vec![
+                (at(1), 50.0, 100.0),
+                (at(2), -50.0, 100.0),
+                (at(3), 50.0, 110.0)
+            ]
+        );
+        let roll = leg.events.iter().find(|e| e["type"] == "ROLL").unwrap();
+        assert_eq!(roll["from"], "F1");
+        assert_eq!(roll["to"], "F2");
+        assert_eq!(roll["qty"], 50.0);
+        let shown = &result.summary_dict()["legs"][0]["events"][0];
+        assert_eq!(shown["kind"], "ROLL");
+        assert_eq!(shown["t"], iso(3));
+        assert_eq!(shown["detail"]["to"], "F2");
+    }
+
+    /// With `at_expiry: close` the position is closed at the old contract's last mark and stays
+    /// closed (event `EXPIRY_CLOSE`).
+    #[test]
+    fn an_expiry_close_ends_the_position_without_a_jump_either() {
+        let (result, equity) = rolling("close");
+        let leg = &result.legs[0].result;
+        assert!((equity[3] - 99_500.0).abs() < EPS, "{equity:?}");
+        let fills: Vec<(i64, f64)> = leg
+            .trades
+            .iter()
+            .take(2)
+            .map(|t| (t.fill.timestamp, t.fill.signed_qty()))
+            .collect();
+        assert_eq!(fills, vec![(at(1), 50.0), (at(2), -50.0)]);
+        let kinds = event_kinds(&leg.events);
+        assert_eq!(kinds, vec![("EXPIRY_CLOSE".to_owned(), iso(3))]);
+        assert_eq!(leg.equity[3].gross_exposure, 0.0);
+    }
+
+    /// A spot leg that holds 800 shares of 100 USD (80 % of the book) and a futures leg that
+    /// hedges it with `ratio` on a contract of 970 USD (97 points).
+    fn hedged(ratio: f64, base_risk: &Value, base_bars: &[(u32, f64, f64)]) -> [TestLeg; 2] {
+        let days = base_bars.len();
+        let hedge_bars = flat(97.0, days as u32);
+        [
+            TestLeg::alpha(
+                "s",
+                spot(json!({})),
+                frame("A", END, base_bars, None),
+                &vec![1.0; days],
+                0.8,
+            )
+            .risk(base_risk),
+            TestLeg::hedge(
+                "h",
+                future(json!({})),
+                frame("F", END, &hedge_bars, Some(&vec!["F1"; days])),
+                ("s", ratio, "F"),
+                0.2,
+            ),
+        ]
+    }
+
+    fn signed(leg: &LegResult) -> Vec<(i64, f64)> {
+        leg.result
+            .trades
+            .iter()
+            .map(|t| (t.fill.timestamp, t.fill.signed_qty()))
+            .collect()
+    }
+
+    /// Spec 10, section 13.3, step 4: the target is `round(-ratio * E / (price * m))` lots, and
+    /// the realized ratio `-qty * price * m / E` is recorded.
+    #[test]
+    fn a_hedge_leg_is_sized_in_lots_and_records_its_realized_ratio() {
+        // E = 80 000 USD, one contract = 970 USD: 82.47 lots, so 82, a ratio of 0.99425.
+        let legs = hedged(1.0, &json!({}), &flat(100.0, 6));
+        let result = run(&book(6, json!({})), &legs).unwrap();
+        let hedge = result.leg("h").unwrap();
+        assert_eq!(signed(hedge)[0], (at(1), -82.0));
+        assert_eq!(hedge.result.trades[0].fill.price, 97.0);
+        let stats = hedge.hedge_ratio.as_ref().unwrap();
+        let (mean, min, max) = stats.summary().unwrap();
+        let want = 82.0 * 970.0 / 80_000.0;
+        for got in [mean, min, max] {
+            assert!((got - want).abs() < 1e-12, "{got}");
+        }
+        let shown = &result.summary_dict()["legs"][1];
+        assert_eq!(
+            shown["hedge"],
+            json!({"leg": "s", "ratio": 1.0, COL_SYMBOL: "F"})
+        );
+        assert_eq!(shown["hedge_ratio"]["target"], 1.0);
+        assert!((shown["hedge_ratio"]["mean"].as_f64().unwrap() - want).abs() < 1e-12);
+        assert_eq!(shown["alpha"], Value::Null);
+        assert_eq!(shown["kind"], "future");
+    }
+
+    /// Spec 09, section 12.3: the book check scales every alpha leg by one factor and the hedge
+    /// follows its scaled base leg, so its ratio stays within one lot of the target.
+    #[test]
+    fn the_book_scale_keeps_the_hedge_ratio_within_one_lot() {
+        // G = (80 000 + 82 x 970) / 100 000 = 1.5954 against a limit of 1.0: f = 0.6268.
+        let legs = hedged(1.0, &json!({}), &flat(100.0, 6));
+        let book = book(6, json!({"risk": {"max_gross_leverage": 1.0}}));
+        let result = run(&book, &legs).unwrap();
+        let scale: Vec<&Value> = result
+            .events
+            .iter()
+            .filter(|e| e["type"] == "BOOK_SCALE")
+            .collect();
+        assert_eq!(scale.len(), 5, "one for each decision");
+        let factor = scale[0]["factor"].as_f64().unwrap();
+        assert!((factor - 1.0 / 1.5954).abs() < 1e-9, "{factor}");
+        assert!(scale[0]["gross"].as_f64().unwrap() > 1.5);
+        // What lot rounding leaves over is reported: 52 lots overshoot the limit by a little.
+        let after = scale[0]["gross_after"].as_f64().unwrap();
+        assert!(after > 1.0 && after < 1.01, "{after}");
+        let base = &result.leg("s").unwrap().result;
+        let rows = base.positions.as_ref().unwrap();
+        assert!((rows[0].target_weight - factor).abs() < 1e-12);
+        assert_eq!(rows[0].rule, RuleCode::BookScale);
+        let exposure = factor * 80_000.0;
+        let ratio = result.leg("h").unwrap().hedge_ratio.as_ref().unwrap();
+        let (mean, _, _) = ratio.summary().unwrap();
+        assert!(
+            (mean - 1.0).abs() <= 0.5 * 970.0 / exposure + 1e-9,
+            "{mean}"
+        );
+        assert_eq!(signed(result.leg("h").unwrap())[0], (at(1), -52.0));
+    }
+
+    /// Spec 09, section 12.1: a leg limit and a book limit both apply; the stricter wins.
+    #[test]
+    fn the_stricter_of_the_leg_and_the_book_limit_wins() {
+        let leg_limit = json!({"max_gross_leverage": 0.5});
+        let weight_of = |risk: Value| -> (f64, RuleCode) {
+            let legs = hedged(1.0, &leg_limit, &flat(100.0, 6));
+            let result = run(&book(6, json!({"risk": risk})), &legs).unwrap();
+            let rows = result.leg("s").unwrap().result.positions.clone().unwrap();
+            (rows[0].target_weight, rows[0].rule)
+        };
+        // The leg's 0.5 is the stricter: the book check does not touch it.
+        assert_eq!(
+            weight_of(json!({"max_gross_leverage": 2.0})),
+            (0.5, RuleCode::GrossScale)
+        );
+        // G = (40 000 + 41 x 970) / 100 000 = 0.79770 against 0.6: the book is the stricter.
+        let (weight, rule) = weight_of(json!({"max_gross_leverage": 0.6}));
+        assert!((weight - 0.5 * 0.6 / 0.7977).abs() < 1e-9, "{weight}");
+        assert_eq!(rule, RuleCode::BookScale);
+    }
+
+    /// The book never relaxes anything and caps the net exposure the same way.
+    #[test]
+    fn the_net_exposure_limit_scales_the_alpha_legs() {
+        // Half hedged: N = (80 000 - 41 x 970) / 100 000 = 0.4023 against 0.2.
+        let legs = hedged(0.5, &json!({}), &flat(100.0, 6));
+        let book = book(6, json!({"risk": {"max_net_exposure": 0.2}}));
+        let result = run(&book, &legs).unwrap();
+        let factor = result.events[0]["factor"].as_f64().unwrap();
+        assert!((factor - 0.2 / 0.4023).abs() < 1e-9, "{factor}");
+    }
+
+    /// Spec 09, section 12.4: a leg breaker on the base leg closes the hedge, whose base is flat.
+    #[test]
+    fn a_leg_breaker_on_the_base_leg_closes_its_hedge() {
+        // The base falls 20 % on day 2: its 10 % drawdown breaker halts it and its target is 0.
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 100.0),
+            (2, 100.0, 80.0),
+            (3, 80.0, 80.0),
+            (4, 80.0, 80.0),
+            (5, 80.0, 80.0),
+        ];
+        let legs = hedged(1.0, &json!({"max_portfolio_dd_pct": 0.1}), &bars);
+        let result = run(&book(6, json!({})), &legs).unwrap();
+        let base = result.leg("s").unwrap();
+        assert_eq!(signed(base), vec![(at(1), 800.0), (at(3), -800.0)]);
+        let hedge = result.leg("h").unwrap();
+        assert_eq!(signed(hedge), vec![(at(1), -82.0), (at(3), 82.0)]);
+        let breaker = &base.result.events[0];
+        assert_eq!(breaker["type"], "BREAKER");
+        assert_eq!(breaker["breaker"], "max_portfolio_dd_pct");
+        assert_eq!(breaker[COL_DATETIME], iso(2));
+    }
+
+    /// Spec 09, section 12.4: the book drawdown flattens both legs and halts the book; the run
+    /// goes on flat.
+    #[test]
+    fn a_book_drawdown_flattens_both_legs() {
+        let bars = [
+            (0, 100.0, 100.0),
+            (1, 100.0, 100.0),
+            (2, 100.0, 80.0),
+            (3, 80.0, 80.0),
+            (4, 80.0, 80.0),
+            (5, 80.0, 80.0),
+        ];
+        let legs = hedged(1.0, &json!({}), &bars);
+        let book = book(6, json!({"risk": {"max_drawdown_pct": 0.1}}));
+        let result = run(&book, &legs).unwrap();
+        let halt = &result.events[0];
+        assert_eq!(halt["type"], "BREAKER");
+        assert_eq!(halt["breaker"], "book_max_drawdown_pct");
+        assert_eq!(halt[COL_DATETIME], iso(2));
+        assert_eq!(halt["effect"], "halted");
+        for leg in &result.legs {
+            let net: f64 = signed(leg).iter().map(|(_, q)| q).sum();
+            assert_eq!(net, 0.0, "{} ends flat", leg.id);
+            assert_eq!(leg.result.trades.len(), 2, "{}", leg.id);
+        }
+        let hedge = result.leg("h").unwrap().result.positions.as_ref().unwrap();
+        assert_eq!(hedge[2].rule, RuleCode::Halted);
+        assert_eq!(result.equity.len(), 6);
+    }
+
+    /// Spec 10, section 13.3: the book decides at the latest bar end of the day; every input is
+    /// at or before it and every fill after it, with the legs in two time zones.
+    #[test]
+    fn the_decision_time_is_the_latest_close_and_nothing_fills_before_it() {
+        // New York 09:30-16:00 closes at 21:00 UTC; Tokyo 09:00-15:00 closes at 06:00 UTC of the
+        // same date.
+        let ny = spot(json!({"timezone": "America/New_York", "trading_sessions": ["09:30-16:00"]}));
+        let tokyo = future(json!({"timezone": "Asia/Tokyo", "trading_sessions": ["09:00-15:00"]}));
+        let legs = [
+            TestLeg::alpha(
+                "n",
+                ny,
+                frame("A", "21:00:00", &flat(100.0, 5), None),
+                &[1.0; 5],
+                0.8,
+            ),
+            TestLeg::hedge(
+                "t",
+                tokyo,
+                frame("F", "06:00:00", &flat(97.0, 5), Some(&["F1"; 5])),
+                ("n", 1.0, "F"),
+                0.2,
+            ),
+        ];
+        let result = run(&book(5, json!({})), &legs).unwrap();
+        let decision =
+            |day: u32| crate::panel::parse_iso_utc(&format!("{}T21:00:00Z", date(day))).unwrap();
+        let times: Vec<i64> = result.equity.iter().map(|r| r.datetime).collect();
+        assert_eq!(times, (0..5).map(decision).collect::<Vec<_>>());
+        for leg in &result.legs {
+            let first = leg.result.trades.first().unwrap().fill.timestamp;
+            assert!(first > decision(0), "{} fills at {first}", leg.id);
+            // Every fill is after the decision of the day before it.
+            for trade in &leg.result.trades {
+                let before = (0..5)
+                    .map(decision)
+                    .filter(|t| *t < trade.fill.timestamp)
+                    .count();
+                assert!(before >= 1, "{} fills at {}", leg.id, trade.fill.timestamp);
+            }
+            // Every input of a decision is at or before the decision time.
+            for row in leg.result.positions.as_ref().unwrap() {
+                let day = (0..5).map(decision).find(|t| *t >= row.datetime).unwrap();
+                assert!(row.price_time <= row.datetime && row.datetime <= day);
+            }
+        }
+        assert_eq!(problems(&book(5, json!({})), &legs), Vec::<Problem>::new());
+    }
+
+    /// A day that only one leg trades is not a common open day: nothing is filled forward, the
+    /// book writes no row for it, and the leg that trades keeps marking.
+    #[test]
+    fn a_holiday_on_one_leg_leaves_a_day_the_book_does_not_decide() {
+        let a_bars = flat(100.0, 6);
+        let mut b_bars = flat(50.0, 6);
+        b_bars.remove(3);
+        let legs = [
+            TestLeg::alpha(
+                "a",
+                spot(json!({})),
+                frame("A", END, &a_bars, None),
+                &[1.0; 6],
+                0.5,
+            ),
+            TestLeg::alpha(
+                "b",
+                spot(json!({})),
+                frame("B", END, &b_bars, None),
+                &[1.0; 5],
+                0.5,
+            ),
+        ];
+        let result = run(&book(6, json!({})), &legs).unwrap();
+        assert_eq!(result.common_days, 5);
+        let times: Vec<i64> = result.equity.iter().map(|r| r.datetime).collect();
+        assert_eq!(times, vec![at(0), at(1), at(2), at(4), at(5)]);
+        assert_eq!(result.leg("a").unwrap().days, 6);
+        assert_eq!(result.leg("b").unwrap().days, 5);
+        let marks: Vec<i64> = result
+            .leg("a")
+            .unwrap()
+            .result
+            .equity
+            .iter()
+            .map(|r| r.datetime)
+            .collect();
+        assert!(marks.contains(&at(3)));
+        // The order that `b` decided on day 2 fills on its own next day, day 4.
+        assert_eq!(signed(result.leg("b").unwrap())[0].0, at(1));
+        let again = run(&book(6, json!({})), &legs).unwrap();
+        assert_eq!(result, again, "a book run twice gives the same result");
+    }
+}

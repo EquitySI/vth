@@ -8,6 +8,8 @@ pub mod check;
 pub mod config;
 pub(crate) mod data;
 pub mod engine;
+#[cfg(test)]
+mod fixtures;
 pub mod hedge;
 pub mod result;
 

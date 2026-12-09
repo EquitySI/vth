@@ -422,3 +422,354 @@ fn timing_problems(
     }
     problems
 }
+
+#[cfg(test)]
+mod tests {
+    use polars::prelude::{Column, NamedFrom, Series};
+    use serde_json::json;
+
+    use super::*;
+    use crate::book::fixtures::{book, flat, frame, future, problems, spot, TestLeg};
+    use crate::schema::COL_ADJ_FACTOR;
+
+    const END: &str = "15:00:00";
+
+    fn base() -> Vec<TestLeg> {
+        vec![
+            TestLeg::alpha(
+                "s",
+                spot(json!({})),
+                frame("A", END, &flat(100.0, 4), None),
+                &[1.0; 4],
+                0.8,
+            ),
+            TestLeg::hedge(
+                "h",
+                future(json!({})),
+                frame("F", END, &flat(97.0, 4), Some(&["F1"; 4])),
+                ("s", 1.0, "F"),
+                0.2,
+            ),
+        ]
+    }
+
+    fn found(problems: &[Problem], field: &str, needle: &str) -> bool {
+        problems
+            .iter()
+            .any(|(f, m)| f == field && m.contains(needle))
+    }
+
+    #[test]
+    fn a_complete_book_has_no_problem() {
+        assert_eq!(
+            problems(&book(4, json!({})), &base()),
+            Vec::<Problem>::new()
+        );
+    }
+
+    #[test]
+    fn a_book_has_one_or_two_legs() {
+        let mut legs = base();
+        legs.push(TestLeg::alpha(
+            "x",
+            spot(json!({})),
+            frame("B", END, &flat(10.0, 4), None),
+            &[0.0; 4],
+            0.0,
+        ));
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(&found_problems, "legs", "one or two legs"),
+            "{found_problems:?}"
+        );
+        assert!(problems(&book(4, json!({})), &[])
+            .iter()
+            .any(|(f, _)| f == "legs"));
+    }
+
+    #[test]
+    fn the_weights_of_the_legs_add_up_to_one() {
+        let mut legs = base();
+        legs[0].weight = 0.7;
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs",
+                "Leg weights add up to 0.9; they must add up to 1.0."
+            ),
+            "{found_problems:?}"
+        );
+    }
+
+    #[test]
+    fn every_leg_trades_in_the_book_currency() {
+        let mut legs = base();
+        legs[1].profile = future(json!({"currency": "EUR"}));
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs[1].currency",
+                "Leg 'h' trades in EUR; this book is in USD. Every leg uses the book currency in \
+                 this version."
+            ),
+            "{found_problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_hedge_names_an_alpha_leg_and_a_symbol_of_its_own_dataset() {
+        let mut legs = base();
+        legs[1].hedge.as_mut().unwrap().leg = "stock".to_owned();
+        legs[1].hedge.as_mut().unwrap().symbol = "G".to_owned();
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs[1].hedge.leg",
+                "Leg 'h' hedges 'stock', which is not an alpha leg of this book."
+            ),
+            "{found_problems:?}"
+        );
+        assert!(
+            found(
+                &found_problems,
+                "legs[1].hedge.symbol",
+                "Symbol 'G' is not in the dataset of leg 'h'."
+            ),
+            "{found_problems:?}"
+        );
+        let mut legs = base();
+        legs[1].hedge.as_mut().unwrap().leg = "h".to_owned();
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[1].hedge.leg",
+            "not an alpha leg"
+        ));
+    }
+
+    #[test]
+    fn a_hedge_needs_a_ratio_and_a_profile_that_may_go_short() {
+        let mut legs = base();
+        legs[1].hedge.as_mut().unwrap().ratio = 0.0;
+        legs[1].profile = future(json!({"allow_short": false}));
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(found(&found_problems, "legs[1].hedge.ratio", "must be > 0"));
+        assert!(found(
+            &found_problems,
+            "legs[1].hedge.symbol",
+            "does not allow short positions"
+        ));
+    }
+
+    #[test]
+    fn a_leg_has_an_alpha_or_a_hedge_rule_and_a_valid_id() {
+        let mut legs = base();
+        legs[0].weights = None;
+        legs[1].weights = Some(vec![Some(0.0); 4]);
+        legs[1].id = "s".to_owned();
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(found(
+            &found_problems,
+            "legs[0].alpha",
+            "needs an alpha or a hedge rule"
+        ));
+        assert!(found(
+            &found_problems,
+            "legs[1].hedge",
+            "an alpha or a hedge rule, not both"
+        ));
+        assert!(found(&found_problems, "legs[1].id", "used twice"));
+        let mut legs = base();
+        legs[0].id = "Stocks!".to_owned();
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[0].id",
+            "^[a-z0-9_]{1,32}$"
+        ));
+    }
+
+    #[test]
+    fn books_take_daily_bars() {
+        let found_problems = problems(&book(4, json!({"interval": "1h"})), &base());
+        assert!(
+            found(
+                &found_problems,
+                "interval",
+                "Books take daily bars (1d) in this version."
+            ),
+            "{found_problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_dataset_must_cover_the_start_and_the_end() {
+        let mut legs = base();
+        legs[0].panel = frame("A", END, &flat(100.0, 4)[1..], None);
+        legs[0].weights = Some(vec![Some(1.0); 3]);
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs[0].dataset",
+                "The dataset of leg 's' starts on 2026-01-06, after the book's start 2026-01-05."
+            ),
+            "{found_problems:?}"
+        );
+        let mut legs = base();
+        legs[0].panel = frame("A", END, &flat(100.0, 3), None);
+        legs[0].weights = Some(vec![Some(1.0); 3]);
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[0].dataset",
+            "ends on 2026-01-07, before the book's end 2026-01-08."
+        ));
+    }
+
+    #[test]
+    fn a_futures_leg_needs_a_contract_on_every_bar() {
+        let mut legs = base();
+        legs[1].panel = frame("F", END, &flat(97.0, 4), None);
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[1].dataset",
+            "has no contract column; a futures leg needs one."
+        ));
+    }
+
+    #[test]
+    fn books_use_raw_prices() {
+        let mut legs = base();
+        legs[0]
+            .panel
+            .with_column(Column::from(Series::new(
+                COL_ADJ_FACTOR.into(),
+                [1.0, 1.0, 0.5, 0.5],
+            )))
+            .unwrap();
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[0].dataset",
+            "has adj_factor values other than 1.0; books use raw prices."
+        ));
+    }
+
+    #[test]
+    fn the_legs_need_a_common_open_day() {
+        // Both cover the book's days 4 to 7, but one trades on days 4 and 6 and the other on 5
+        // and 7: no date has a bar of both.
+        let a = [(4, 100.0, 100.0), (6, 100.0, 100.0), (9, 100.0, 100.0)];
+        let b = [(0, 97.0, 97.0), (5, 97.0, 97.0), (7, 97.0, 97.0)];
+        let legs = [
+            TestLeg::alpha(
+                "s",
+                spot(json!({})),
+                frame("A", END, &a, None),
+                &[1.0; 3],
+                0.8,
+            ),
+            TestLeg::hedge(
+                "h",
+                future(json!({})),
+                frame("F", END, &b, Some(&["F1"; 3])),
+                ("s", 1.0, "F"),
+                0.2,
+            ),
+        ];
+        let book = book(8, json!({"start": crate::book::fixtures::date(4)}));
+        let found_problems = problems(&book, &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs",
+                "The legs have no common open day between the book's start and end."
+            ),
+            "{found_problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_dataset_has_one_bar_time_per_date() {
+        let mut legs = base();
+        let second = frame("B", "14:00:00", &flat(10.0, 4), None);
+        legs[0].panel = legs[0].panel.vstack(&second).unwrap();
+        legs[0].weights = Some(vec![Some(0.0); 8]);
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[0].dataset",
+            "has several bar times on 2026-01-05"
+        ));
+    }
+
+    #[test]
+    fn the_risk_a_leg_takes_is_limited_by_its_kind() {
+        let legs = base();
+        let legs = [
+            legs.into_iter().next().unwrap(),
+            TestLeg::hedge(
+                "h",
+                future(json!({})),
+                frame("F", END, &flat(97.0, 4), Some(&["F1"; 4])),
+                ("s", 1.0, "F"),
+                0.2,
+            )
+            .risk(&json!({"stop_loss_pct": 0.05})),
+        ];
+        assert!(found(
+            &problems(&book(4, json!({})), &legs),
+            "legs[1].risk",
+            "A hedge leg takes only max_portfolio_dd_pct and daily_loss_limit_pct"
+        ));
+        let alpha_future = TestLeg::alpha(
+            "f",
+            future(json!({})),
+            frame("F", END, &flat(97.0, 4), Some(&["F1"; 4])),
+            &[0.1; 4],
+            1.0,
+        )
+        .risk(&json!({"trailing_stop_pct": 0.05}));
+        assert!(found(
+            &problems(&book(4, json!({})), &[alpha_future]),
+            "legs[0].risk",
+            "Price stops on a futures leg are not modelled"
+        ));
+    }
+
+    /// A leg that would fill its next session before the book decides is refused: the decision
+    /// would then be taken after that fill, in an order that never happened.
+    #[test]
+    fn a_leg_that_fills_before_the_book_decides_is_refused() {
+        // Kiritimati (UTC+14) closes at 01:00 UTC and opens its next session at 19:00 UTC of the
+        // same date; New York closes at 21:00 UTC. The book decides at 21:00.
+        let early = spot(json!({"timezone": "Pacific/Kiritimati"}));
+        let new_york =
+            spot(json!({"timezone": "America/New_York", "trading_sessions": ["09:30-16:00"]}));
+        let legs = [
+            TestLeg::alpha(
+                "k",
+                early,
+                frame("A", "01:00:00", &flat(100.0, 4), None),
+                &[1.0; 4],
+                0.5,
+            ),
+            TestLeg::alpha(
+                "n",
+                new_york,
+                frame("B", "21:00:00", &flat(100.0, 4), None),
+                &[1.0; 4],
+                0.5,
+            ),
+        ];
+        let found_problems = problems(&book(4, json!({})), &legs);
+        assert!(
+            found(
+                &found_problems,
+                "legs[0].dataset",
+                "before the book decides on 2026-01-05"
+            ),
+            "{found_problems:?}"
+        );
+        assert!(!found_problems.iter().any(|(f, _)| f == "legs[1].dataset"));
+    }
+}
