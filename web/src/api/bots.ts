@@ -116,7 +116,7 @@ export async function botShow(id: string): Promise<BotInfo> {
   return run<BotInfo>(["bots", "show", "--", id]);
 }
 
-/** `vth bots create <bot_id> [...]` */
+/** `vth bots create [<bot_id>] [...]`: without an id the command makes it from the name (D-130). */
 export async function botCreate(input: BotCreateInput): Promise<BotInfo> {
   const argv = [
     "bots",
@@ -129,8 +129,7 @@ export async function botCreate(input: BotCreateInput): Promise<BotInfo> {
     ...opt("reasoning", input.reasoning),
     ...opt("platform-access", input.platformAccess),
     ...(input.args ?? []).flatMap((a) => ["--arg", a]),
-    "--",
-    input.id,
+    ...(input.id === undefined ? [] : ["--", input.id]),
   ];
   return run<BotInfo>(argv);
 }

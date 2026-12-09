@@ -1,9 +1,7 @@
 import React, { useState } from "react";
-import { defaultName, validateBotId } from "../../api/bots";
 import type { BotCreateInput, Department } from "../../api/bots-types";
 import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
-import { idError } from "./idError";
 
 export interface NewBotDialogProps {
   departments: Department[];
@@ -13,9 +11,7 @@ export interface NewBotDialogProps {
 
 export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogProps) {
   const { t } = useI18n();
-  const [id, setId] = useState("");
   const [name, setName] = useState("");
-  const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [description, setDescription] = useState("");
   const [department, setDepartment] = useState("");
   const [harness, setHarness] = useState("");
@@ -23,24 +19,17 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const idValidation = id ? validateBotId(id) : "ID is required";
-
-  const handleIdChange = (newId: string) => {
-    setId(newId);
-    if (!nameManuallyEdited) {
-      setName(defaultName(newId));
-    }
-  };
+  // The command makes the id from the name, so the name is what it needs (D-130).
+  const nameMissing = name.trim() === "";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (idValidation) return;
+    if (nameMissing || busy) return;
     setBusy(true);
     setError(null);
     try {
       await onSubmit({
-        id,
-        name: name.trim() || undefined,
+        name: name.trim(),
         description: description.trim() || undefined,
         department: department || undefined,
         harness: harness || undefined,
@@ -68,7 +57,7 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
             type="submit"
             form="new-bot-form"
             className="btn btn-primary"
-            disabled={Boolean(idValidation) || busy}
+            disabled={nameMissing || busy}
           >
             {t(busy ? "bots.creating" : "bots.createBot")}
           </button>
@@ -80,34 +69,15 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
 
         <div>
           <label className="block text-xs font-medium text-muted mb-1">
-            {t("bots.botId")} <span className="text-bad">*</span>
+            {t("bots.displayName")} <span className="text-bad">*</span>
           </label>
-          <input
-            type="text"
-            className="input font-mono"
-            placeholder={t("bots.botIdExample")}
-            value={id}
-            onChange={(e) => handleIdChange(e.target.value)}
-            autoFocus
-          />
-          {id && idValidation && (
-            <p className="mt-1 text-xs text-bad" role="alert">
-              {idError(t, idValidation)}
-            </p>
-          )}
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-muted mb-1">{t("bots.displayName")}</label>
           <input
             type="text"
             className="input"
             placeholder={t("bots.displayNameExample")}
             value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameManuallyEdited(true);
-            }}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
           />
         </div>
 

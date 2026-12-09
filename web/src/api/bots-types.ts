@@ -241,7 +241,8 @@ export interface DepartmentDeleteResponse {
 }
 
 export interface BotCreateInput {
-  id: string;
+  /** Left out, the command makes the id from the name (D-130). */
+  id?: string;
   name?: string;
   description?: string;
   department?: string;
