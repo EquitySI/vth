@@ -501,11 +501,11 @@ def add(export_app: typer.Typer) -> None:
                 store = _store(env)
                 names = {key.id: key.name for key in _keys(env).list()}
                 done = _run(
-                    env,
-                    lambda service: act_send.confirm(
+                    env, lambda service: act_send.confirm(
                         store, service, proposal_id, read_code=tty.read_code, show=tty.show,
                         clock=_now, key_name=names.get,
                     ),
+                    actor="export",
                 )  # fmt: skip
         except Exception as error:
             act_send.printable(error)

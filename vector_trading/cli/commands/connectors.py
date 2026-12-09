@@ -124,11 +124,15 @@ def _overrides() -> dict[str, dict[str, str]]:
     }
 
 
-def _service(env: Env, clock: Callable[[], datetime] | None = None) -> "ConnectorService":
+def _service(
+    env: Env, clock: Callable[[], datetime] | None = None, actor: str | None = None
+) -> "ConnectorService":
     """The service of the home, with the key and field overrides of the process environment.
 
     ``clock`` is passed by a caller that owns a second reader of time (the executor runtime), so
-    the service's ``created_at``, the journal and the report agree (Spec 35 section 5).
+    the service's ``created_at``, the journal and the report agree (Spec 35 section 5). ``actor``
+    is who the call is for, in the audit and the account trail (Spec 33 section 14.6): the
+    command's own (``env.actor``) unless the caller names one, as ``export actions confirm`` does.
     """
     from vector_trading.connectors.credentials import FileStore
     from vector_trading.connectors.service import ConnectorService, utc_now
@@ -142,12 +146,24 @@ def _service(env: Env, clock: Callable[[], datetime] | None = None) -> "Connecto
     # The alerts of a halt and of a lost sign-in (Spec 30 section 14.5): the connector package
     # imports nothing outside itself, so the service is given the way to record them.
     on_alert = connector_alerts(AlertStore(env.settings.db_path, clock or utc_now))
+    who = actor if actor is not None else env.actor
     if clock is None:
         return ConnectorService(
-            home, store=store, overrides=_overrides(), abandoned=gone, on_alert=on_alert
+            home,
+            store=store,
+            overrides=_overrides(),
+            abandoned=gone,
+            on_alert=on_alert,
+            actor=who,
         )
     return ConnectorService(
-        home, store=store, clock=clock, overrides=_overrides(), abandoned=gone, on_alert=on_alert
+        home,
+        store=store,
+        clock=clock,
+        overrides=_overrides(),
+        abandoned=gone,
+        on_alert=on_alert,
+        actor=who,
     )
 
 
@@ -165,6 +181,7 @@ def _run(
     work: Callable[["ConnectorService"], Awaitable[T]],
     *,
     clock: Callable[[], datetime] | None = None,
+    actor: str | None = None,
 ) -> T:
     """Run one service coroutine; the cancel token (Ctrl-C, ``VT_CANCEL_FILE``) stops it."""
     import asyncio  # not at module level: ``vth --help`` imports this module
@@ -172,7 +189,7 @@ def _run(
     token = env.cancel
 
     async def main() -> T:
-        async with _service(env, clock) as service:
+        async with _service(env, clock, actor) as service:
             task = asyncio.ensure_future(work(service))
             while True:
                 done, _ = await asyncio.wait({task}, timeout=_CANCEL_POLL)
@@ -1142,6 +1159,41 @@ def add(app: typer.Typer) -> None:
             return render.join(*blocks)
 
         return Result("vt.connectors.orders.v1", data, text)
+
+    @cmd(connectors_app, "log", "vt.connectors.log.v1", group="connectors")
+    def connectors_log(
+        env: Env,
+        target: Target,
+        limit: Annotated[
+            int, typer.Option("--limit", help="At most N items, 1 to 500 (100), newest first.")
+        ] = 100,
+    ) -> Result:
+        """The account's orders and events in one log, newest first: who did what, and when."""
+        from vector_trading.connectors import trail
+        from vector_trading.connectors.service import AccountRef
+
+        ref = AccountRef.parse(target)
+        root = Path(env.settings.home) / "connectors"
+        data = trail.read_log(root, ref.connector, ref.account, limit)
+        columns = [
+            ("at", "At", "l"),
+            ("kind", "Kind", "l"),
+            ("actor", "Actor", "l"),
+            ("client_order_id", "Client id", "l"),
+            ("symbol", "Symbol", "l"),
+            ("side", "Side", "l"),
+            ("order_value", "Value", "r"),
+            ("currency", "Currency", "l"),
+            ("price_source", "Price", "l"),
+            ("error", "Error", "l"),
+            ("reason", "Reason", "l"),
+        ]
+
+        def text() -> str:
+            shown = f"{len(data['items'])} of {data['total']}"
+            return render.join(data["key"], render.table(data["items"], columns), shown)
+
+        return Result("vt.connectors.log.v1", data, text)
 
     @cmd(connectors_app, "fills", "vt.connectors.fills.v1", group="connectors")
     def connectors_fills(
