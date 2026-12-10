@@ -158,15 +158,13 @@ describe("Eval Delta card mounts", () => {
       return undefined;
     });
     renderAt(<Alphas />, "/alphas");
-    const box = await screen.findByRole("checkbox", { name: "Auto-eval alpha changes" });
+    const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
     await waitFor(() => expect(box).toBeEnabled());
     expect(box).not.toBeChecked();
-    expect(screen.getByTestId("auto-eval-state")).toHaveTextContent("off");
     expect(screen.getByText("Evaluating runs the alpha code an AI changed, as you, on this computer.")).toBeInTheDocument();
     fireEvent.click(box);
-    await waitFor(() => expect(screen.getByTestId("auto-eval-state")).toHaveTextContent("on"));
+    await waitFor(() => expect(box).toBeChecked());
     expect(runs).toContainEqual(["alphas", "auto-eval", "on"]);
-    expect(box).toBeChecked();
   });
 
   it("the switch shows a refusal and stays off", async () => {
@@ -179,10 +177,10 @@ describe("Eval Delta card mounts", () => {
       return undefined;
     });
     renderAt(<Alphas />, "/alphas");
-    const box = await screen.findByRole("checkbox", { name: "Auto-eval alpha changes" });
+    const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
     await waitFor(() => expect(box).toBeEnabled());
     fireEvent.click(box);
-    expect(await screen.findByTestId("auto-eval-error")).toHaveTextContent("only a person turns evaluation on");
-    expect(screen.getByTestId("auto-eval-state")).toHaveTextContent("off");
+    expect(await screen.findByText("The setting did not change. only a person turns evaluation on")).toBeInTheDocument();
+    expect(box).not.toBeChecked();
   });
 });

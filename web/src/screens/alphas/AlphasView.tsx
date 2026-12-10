@@ -159,10 +159,14 @@ function LibraryPanel(props: AlphasViewProps) {
     );
   }
   if (state.status === "empty") {
+    // The switch stays on an empty library: the first alpha a chat writes is the one it evaluates.
     return (
-      <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/alphas/new") }}>
-        <Text tone="muted">Create one with New alpha. It appears here with its results once it has a backtest.</Text>
-      </EmptyState>
+      <Stack gap={3}>
+        <AutoEval {...props} enabled={loaded.auto_eval} />
+        <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/alphas/new") }}>
+          <Text tone="muted">Create one with New alpha. It appears here with its results once it has a backtest.</Text>
+        </EmptyState>
+      </Stack>
     );
   }
   return <LibraryBody {...props} view={loaded} stale={state.stale ? state.error : null} fetchedAt={state.fetched_at} />;
