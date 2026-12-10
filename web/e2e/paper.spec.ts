@@ -24,12 +24,18 @@ test.beforeAll(async ({ request }) => {
   await cli(request, ["data", "sample", "--bars", "240"]);
   before = { datasets: await stored(request), alphas: await alphas(request) };
   expect((await cli(request, ["examples", "generate"])).ok()).toBeTruthy();
+  if (!(await stored(request)).includes(DATASET) || !(await alphas(request)).includes(ALPHA)) {
+    // An earlier spec made the examples and removed them again, and the marker stays: run the steps again.
+    const again = await (await cli(request, ["examples", "generate", "--force"])).json();
+    expect(again.ok).toBe(true);
+    expect(again.data.failed).toBe(0);
+  }
   // The last weeks of the dataset only, so the replay is short; `--new-session` archives a state of an earlier spec.
   const started = await cli(request, [
     "paper", "start", "--alpha", ALPHA, "--feed", `dataset:${DATASET}`, "--profile", PROFILE,
     "--from", "2024-11-01", "--max-order-value", "100000", "--new-session",
   ]);
-  expect(started.ok()).toBeTruthy();
+  expect((await started.json()).ok).toBe(true);
 });
 
 // The examples leave a dataset, bars and demo alphas that the other specs would find in the same home: they go when the file is done.
