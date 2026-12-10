@@ -48,7 +48,7 @@ export function startJob(
   kind: string,
   label: string,
   argv: (string | number | null | undefined | false)[],
-  options: { stdin?: string; meta?: Record<string, unknown>; onDone?: (job: Job) => void } = {},
+  options: { stdin?: string; meta?: Record<string, unknown>; onDone?: (job: Job) => void; onEvent?: (event: CliEvent) => void } = {},
 ): string {
   const id = `j_${++counter}_${Date.now().toString(36)}`;
   const job: Job = {
@@ -60,6 +60,7 @@ export function startJob(
   emit();
 
   const onEvent = (e: CliEvent) => {
+    options.onEvent?.(e);
     patch(id, (j) => {
       const view = { ...j.view };
       let next: Job = j;

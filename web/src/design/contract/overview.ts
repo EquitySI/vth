@@ -1,22 +1,23 @@
-import type { AlertsList, AlertsQuery } from "./alerts";
 import type { ErrorView, IsoTime } from "./common";
-import type { ShellView } from "./workspace";
 
 // The data of the Overview and Home (Spec 16 section 18.3, S-03), of Generate examples (18.32, S-35;
 // Spec 18 section 8) and of the Book backtest form (18.33, S-36; Spec 10 section 13). Field names and
 // types are the schemas'. Where the design needs a field the schemas lack, it is marked GAP: and listed
 // in the design PR as a gap of the data contract.
+//
+// Home as the PC builds it (D-128, Spec 16 section 13.4): `counts` holds only `alphas`, `runs` and `datasets`
+// (`alphas_with_runs` and `bars` are rejected), `paper` has no `curve` and Home lists no venues. The alerts figure
+// and the Halt parts come with their own packages (NEXT-36, NEXT-34).
 
 // ---------------------------------------------------------------------------------------------
 // Overview and Home (S-03)
 // ---------------------------------------------------------------------------------------------
 
+/** Read only to tell a new home; Home does not show them. */
 export interface OverviewCounts {
   alphas: number;
-  alphas_with_runs: number;
   runs: number;
   datasets: number;
-  bars: number;
 }
 
 export interface RecentRun {
@@ -43,8 +44,6 @@ export interface PaperSummary {
   last_bar: IsoTime | null;
   /** `session.alpha` of `paper status`. */
   alpha: string | null;
-  /** The newest 60 rows of `paper table equity`, oldest first; null without a session. */
-  curve: { t: IsoTime; v: number }[] | null;
 }
 
 export interface LiveAccount {
@@ -53,55 +52,34 @@ export interface LiveAccount {
   status: "needs_auth" | "ready" | "halted" | "live";
 }
 
-/** The whole answer of Spec 16 section 18.3, as UX-01 cut it: the Home keeps the figures and the latest runs. The
- * screen loads it as one source per card, so one slow or failed source never empties the others. The jobs are the
- * status bar's (section 18.1). */
+/** The whole answer of Spec 16 section 18.3 for the PC: the figures, the live accounts and the latest runs. The screen
+ * loads it as one source per card, so one slow or failed source never empties the others. The jobs are the shell's
+ * (section 18.1). */
 export interface OverviewView {
-  /** Read only to tell a new store; Home does not show them. */
   counts: OverviewCounts;
   recent_runs: RecentRun[];
   paper: PaperSummary;
   live: LiveAccount[];
 }
 
-/** The server, its address and how the link is (Spec 30 section 6.10.2). Home no longer draws it: the app's banner
- * says when the link is down. */
-export interface ConnectionInfo {
-  server_name: string;
-  host: string;
-  state: "connected" | "reconnecting" | "unreachable";
-  version: string | null;
-  update: ShellView["update"];
+/** The jobs the shell holds, counted. */
+export interface JobCounts {
+  running: number;
+  queued: number;
 }
 
-/** A change the server pushes while the screen is open. The alerts are not one of them (D-118: no push): the
- * screen learns of a new alert from the `AlertsApi`'s poll, which it is given beside the `OverviewApi`. */
-export type OverviewEvent =
-  | { type: "paper_tick"; paper: PaperSummary }
-  | { type: "run_finished"; run: RecentRun; counts: OverviewCounts }
-  /** An account as `connectors accounts` has it at the next read, or as a halt sent from this window answered it. */
-  | { type: "account"; account: LiveAccount };
-
-/** What the Home asks of `alerts list` on every device: the counts only, for the figure and the phone's bell. */
-export const OVERVIEW_ALERTS_QUERY: Pick<AlertsQuery, "unread" | "limit"> = { unread: false, limit: 0 };
-
 export interface OverviewApi {
+  /** `alphas library`, `data list` and the `total` of `runs list`: only to tell a home with nothing in it. */
   counts(signal?: AbortSignal): Promise<OverviewCounts>;
+  /** `runs list --page-size 5`. */
   recentRuns(signal?: AbortSignal): Promise<RecentRun[]>;
+  /** `paper status`: no session is `none`, not a failure. */
   paper(signal?: AbortSignal): Promise<PaperSummary>;
+  /** `connectors accounts`. */
   live(signal?: AbortSignal): Promise<LiveAccount[]>;
-  /** PC only: `jobs` of the status bar. */
-  jobs(signal?: AbortSignal): Promise<ShellView["jobs"]>;
-  /** App only. */
-  connection(signal?: AbortSignal): Promise<ConnectionInfo>;
-  /** `alerts list` (`OVERVIEW_ALERTS_QUERY`): the PC's figure, the phone's bell (Spec 16 section 18.3). Rejects
-   * with FORBIDDEN_COMMAND when the PC runs a vth without alerts: the bell and the figure are hidden. */
-  alerts(signal?: AbortSignal): Promise<AlertsList>;
-  /** `connectors halt KEY`: the answer is the account, halted. Allowed on every platform (D-111) for every account
-   * that is not halted, asked from the Home's Halt sheet. */
-  halt(key: string, signal?: AbortSignal): Promise<LiveAccount>;
+  /** The shell's jobs, counted. */
+  jobs(signal?: AbortSignal): Promise<JobCounts>;
   examples: ExamplesApi;
-  subscribe(onEvent: (event: OverviewEvent) => void): () => void;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -166,14 +144,21 @@ export interface ExamplesApi {
   status(signal?: AbortSignal): Promise<ExamplesView>;
   /** `examples generate`, streamed: `onStep` gets each `vt.examples.step.v1` line, the promise the result.
    * It rejects with EXAMPLES_BUSY when a generate runs already. */
-  generate(options: { force: boolean; onStep: (step: ExamplesStep) => void; signal?: AbortSignal }): Promise<ExamplesResult>;
+  generate(options: {
+    force: boolean;
+    /** The command has begun: the first step arrived, or it answered at once. */
+    onStart: () => void;
+    onStep: (step: ExamplesStep) => void;
+    /** Asks the job to stop. */
+    signal?: AbortSignal;
+  }): Promise<ExamplesResult>;
 }
 
-/** The 14 steps of Spec 18 section 8.2, in order. The stream names a step only when it starts, so the
+/** The 15 steps of Spec 18 section 8.2, in order, as `vth examples generate` words them. The stream names a step only when it starts, so the
  * screen draws the waiting ones from this list. */
 export const EXAMPLE_STEPS: readonly string[] = [
   "copy the demo alphas",
-  "make the simulated dataset example_sim",
+  "download the simulated dataset example_sim",
   "backtest demo_momentum",
   "backtest demo_reversion",
   "backtest demo_trend",
@@ -185,6 +170,7 @@ export const EXAMPLE_STEPS: readonly string[] = [
   "create the bot demo-researcher",
   "create the bot demo-backtester",
   "create the bot demo-risk",
+  "backtest the example book example_hedged",
   "write the guide EXAMPLES.md",
 ];
 
