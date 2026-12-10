@@ -129,12 +129,20 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
       return undefined;
     }
     const controller = new AbortController();
+    // The person asked for this read, with the rows on the page: "Updating" says so until it answers.
+    const stop = startUpdating();
     setEntries((current) => ({ ...current, [head.key]: reading(current[head.key]) }));
-    api.read(head, parts, controller.signal).then(
-      (answer) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "done", answer } })),
-      (error: unknown) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "failed", error: toErrorView(error) } })),
-    );
-    return () => controller.abort();
+    api
+      .read(head, parts, controller.signal)
+      .then(
+        (answer) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "done", answer } })),
+        (error: unknown) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "failed", error: toErrorView(error) } })),
+      )
+      .finally(stop);
+    return () => {
+      controller.abort();
+      stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, only, partsKey]);
 

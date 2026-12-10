@@ -27,6 +27,9 @@ import { ScheduleRuns } from "../src/pages/ScheduleRuns";
 import { Settings } from "../src/pages/Settings";
 import { Setup } from "../src/pages/Setup";
 import { Studio } from "../src/pages/Studio";
+import { Trading } from "../src/pages/Trading";
+import { TradingOrders } from "../src/pages/TradingOrders";
+import { TradingPositions } from "../src/pages/TradingPositions";
 import { Tutorial } from "../src/pages/Tutorial";
 import { alertsRoutes } from "../src/routes/alerts";
 import { alphasRoutes } from "../src/routes/alphas";
@@ -63,6 +66,9 @@ const TODAY: [string, string, ComponentType][] = [
   ["/paper", "/paper", Paper],
   ["/alerts", "/alerts", Alerts],
   ["/connectors", "/connectors", Connectors],
+  ["/trading", "/trading", Trading],
+  ["/trading/orders", "/trading/orders", TradingOrders],
+  ["/trading/positions", "/trading/positions", TradingPositions],
   ["/plugins", "/plugins", Plugins],
   ["/connections", "/connections", Connections],
   ["/runs", "/runs", Runs],
@@ -97,7 +103,7 @@ describe("the routes", () => {
     expect(type(matches?.[0]?.route)).toBe(Layout);
   });
 
-  it("keep every address and add none", () => {
+  it("keep every address and add only the three of live trading", () => {
     const paths = areaRoutes.map((route) => route.path).sort();
     expect(paths).toEqual(TODAY.map(([, pattern]) => pattern).sort());
     expect(areaRoutes).toHaveLength(TODAY.length);
@@ -129,7 +135,7 @@ describe("the routes", () => {
     expect(new Set(all).size).toBe(all.length);
     expect(byArea.strategies).toEqual([]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
-    expect(byArea.trading?.map((route) => route.path)).toEqual(["/connectors"]);
+    expect(byArea.trading?.map((route) => route.path)).toEqual(["/trading", "/connectors", "/trading/orders", "/trading/positions"]);
     expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id"]);
   });
 
