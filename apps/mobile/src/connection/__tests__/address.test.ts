@@ -35,6 +35,19 @@ describe("Address Classification and Encryption Badge (Spec 30 Section 6.7 & 6.1
     expect(badgeInfo.requiresConfirm).toBe(false);
   });
 
+  it("says Encrypted, pinned only for HTTPS with a valid fingerprint in a build with the module", () => {
+    for (const host of ["127.0.0.1", "100.101.102.103", "192.168.1.20", "pc.local", "8.8.8.8"]) {
+      const badgeInfo = getEncryptionBadge(host, "https", "ab".repeat(32), true);
+      expect(badgeInfo.badge).toBe("Encrypted, pinned");
+      expect(badgeInfo.color).toBe("green");
+      expect(badgeInfo.requiresConfirm).toBe(false);
+    }
+    expect(getEncryptionBadge("8.8.8.8", "https", "ab".repeat(32), false).badge).toBe("Encrypted, not pinned");
+    expect(getEncryptionBadge("8.8.8.8", "https", undefined, true).badge).toBe("Public address, not encrypted");
+    expect(getEncryptionBadge("8.8.8.8", "https", "not-a-pin", true).badge).toBe("Public address, not encrypted");
+    expect(getEncryptionBadge("100.101.102.103", "http", "ab".repeat(32), true).badge).toBe("VPN");
+  });
+
   it("does not call an HTTPS target pinned without a valid fingerprint", () => {
     expect(getEncryptionBadge("8.8.8.8", "https").badge).toBe(
       "Public address, not encrypted"

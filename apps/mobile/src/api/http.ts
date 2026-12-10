@@ -2,6 +2,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import type { CliEvent, Envelope, RunOptions, StreamHandle, Transport } from "./transport";
 import { RemoteError } from "./errors";
 import { parseNdjsonStream } from "./ndjson";
+import { createPinnedFetch, getPinnedHttpNative, normalizeFingerprint } from "./tls";
 
 export interface HttpTransportOptions {
   baseUrl: string;
@@ -10,7 +11,42 @@ export interface HttpTransportOptions {
   onCommandSuccess?: () => void;
   onTransportFailure?: (err: RemoteError, argv?: string[]) => void;
   timeoutMs?: number;
+  /** Sends every request when given (tests); by default `http` uses `expo/fetch` and `https` the pinning module. */
   fetchFn?: typeof fetch;
+  /** The pinned PC's certificate fingerprint; an `https` target needs it. */
+  fp?: string;
+  /** Sends `https` targets (default: the native pinning module, pinned to `fp`); jest passes a fake module's fetch. */
+  pinnedFetchFn?: typeof fetch;
+}
+
+/**
+ * The fetch for one target. A `fetchFn` passed in wins (tests and the Node end-to-end runner use it, with
+ * their own certificate check). Otherwise `https` goes only through the pinning module, so the platform
+ * trust store never decides about a PC's certificate, and `http` goes through `expo/fetch`. An `https`
+ * target the build cannot pin fails before any request is made.
+ */
+export function selectFetch(
+  scheme: "http" | "https",
+  fp: string | undefined,
+  fetchFn?: typeof fetch,
+  pinnedFetchFn?: typeof fetch
+): typeof fetch {
+  if (scheme === "https" && pinnedFetchFn) return pinnedFetchFn;
+  if (fetchFn) return fetchFn;
+  if (scheme === "http") return expoFetch as unknown as typeof fetch;
+  const native = getPinnedHttpNative();
+  if (native && fp && normalizeFingerprint(fp) !== null) {
+    return createPinnedFetch(native, fp);
+  }
+  const refuse = async (): Promise<Response> => {
+    throw new RemoteError(
+      "NETWORK",
+      native
+        ? "The encrypted pairing target has no valid certificate fingerprint."
+        : "This build cannot check the PC's certificate. Install the development build of the app."
+    );
+  };
+  return refuse as unknown as typeof fetch;
 }
 
 export function formatBaseUrl(
@@ -108,8 +144,13 @@ export function isChatSend(argv: string[]): boolean {
 
 export function createHttpTransport(options: HttpTransportOptions): Transport {
   const { baseUrl, getToken, onUnauthorized } = options;
-  const fetchFn = options.fetchFn || expoFetch;
   const base = baseUrl.replace(/\/+$/, "");
+  const fetchFn = selectFetch(
+    base.startsWith("https://") ? "https" : "http",
+    options.fp,
+    options.fetchFn,
+    options.pinnedFetchFn
+  );
 
   const getHeaders = async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {
@@ -188,6 +229,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         if (
           remoteErr.kind === "NETWORK" ||
           remoteErr.kind === "TIMEOUT" ||
+          remoteErr.kind === "CERTIFICATE" ||
           (remoteErr.kind === "SERVER" && (remoteErr.status ?? 500) >= 500)
         ) {
           options.onTransportFailure?.(remoteErr, argv);
@@ -323,6 +365,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           if (
             remoteErr.kind === "NETWORK" ||
             remoteErr.kind === "TIMEOUT" ||
+            remoteErr.kind === "CERTIFICATE" ||
             (remoteErr.kind === "SERVER" && (remoteErr.status ?? 500) >= 500)
           ) {
             options.onTransportFailure?.(remoteErr, argv);

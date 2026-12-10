@@ -13,7 +13,12 @@ export type RemoteErrorKind =
   | "BAD_RESPONSE"
   | "TIMEOUT"
   | "NETWORK"
-  | "ABORTED";
+  | "ABORTED"
+  | "CERTIFICATE";
+
+/** Shown when the PC's certificate is not the one saved at pairing (Spec 30 section 5.9.4). */
+export const CERTIFICATE_MESSAGE =
+  "The PC presented a different certificate. If its addresses changed or its certificate was renewed, pair again.";
 
 export class RemoteError extends Error {
   constructor(
