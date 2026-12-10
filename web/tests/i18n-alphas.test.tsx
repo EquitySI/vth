@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
@@ -160,7 +160,7 @@ function inCatalog(text: string): boolean {
 }
 
 function missing(texts: readonly string[]): string[] {
-  return texts.map((text) => text.replace(/​/g, "")).filter((text) => !exempt(text) && !DATA.some((item) => text.includes(item)) && !inCatalog(text)).sort();
+  return texts.map((text) => text.replace(/\u200b/g, "")).filter((text) => !exempt(text) && !DATA.some((item) => text.includes(item)) && !inCatalog(text)).sort();
 }
 
 const findings = async (address: string, ready: () => Promise<unknown>, library?: Record<string, unknown>[]) => {
