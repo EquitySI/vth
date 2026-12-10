@@ -1,6 +1,5 @@
-import React from "react";
-import { SettingsScreen } from "../../src/features/settings/SettingsScreen";
+import { Settings } from "../../src/screens/settings/Settings";
 
 export default function SettingsRoute() {
-  return <SettingsScreen />;
+  return <Settings />;
 }
