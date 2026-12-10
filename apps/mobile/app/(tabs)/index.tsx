@@ -1,6 +1,7 @@
 import React from "react";
-import { HomeScreen } from "../../src/features/home/HomeScreen";
+import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
+import { Overview } from "../../src/screens/overview/Overview";
 
 export default function HomeRoute() {
-  return <HomeScreen />;
+  return <Overview onOpen={useOpenAddress()} />;
 }

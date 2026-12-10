@@ -6,7 +6,7 @@ import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { I18nProvider, useI18n } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { ConnectionBanner } from "../src/connection/ConnectionBanner";
-import { Loading } from "../src/components/Loading";
+import { ShellShape } from "../src/screens/app-shell/ShellShape";
 import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
 
 function RootNavigation() {
@@ -15,8 +15,9 @@ function RootNavigation() {
   const { t } = useI18n();
   const segments = useSegments();
 
+  // The shape of the shell, not a spinner, while the connection is checked (Spec 16 section 17.6).
   if (state === "checking") {
-    return <Loading title={t.tabs.connecting} />;
+    return <ShellShape />;
   }
 
   const isPairRoute = segments[0] === "pair";
@@ -27,7 +28,8 @@ function RootNavigation() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={isDark ? "light" : "dark"} />
-      <ConnectionBanner />
+      {/* The shell draws its own banner on the tabs; the screens outside them keep this one. */}
+      {segments[0] === "(tabs)" ? null : <ConnectionBanner />}
       <Stack
         screenOptions={{
           headerStyle: {
