@@ -376,6 +376,12 @@ describe("the optimization page", () => {
     expect(shown()).toBe(done);
   });
 
+  it("says every bar was used when the request names no period", async () => {
+    open("/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null, request: { alpha: "ema_cross", grid: { fast: "[8,10]" }, objective: "sharpe_ratio" } }) });
+    await screen.findByRole("progressbar", { name: "Combinations tried" });
+    expect(screen.getByText("Every bar of the dataset")).toBeInTheDocument();
+  });
+
   it("says a missing optimization does not exist, and shows a failed one with its error", async () => {
     open("/optimize/o_gone0000");
     await screen.findByText("This optimization does not exist");

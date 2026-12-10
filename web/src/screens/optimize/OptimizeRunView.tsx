@@ -178,7 +178,7 @@ function SettingsList({ view }: { view: OptimizeView }) {
   const items = [
     { label: "Alpha", value: softWrap(view.alpha), mono: true },
     { label: "Data", value: view.dataset, mono: true },
-    { label: "Period", value: `${view.start} to ${view.end}` },
+    { label: "Period", value: view.start === "" && view.end === "" ? "Every bar of the dataset" : `${view.start} to ${view.end}` },
     { label: "Profile", value: view.profile, mono: true },
     { label: "Objective", value: humanize(view.objective) },
     ...view.grid.map((row) => ({ label: softWrap(row.param), value: formatGridRow(row), mono: true })),

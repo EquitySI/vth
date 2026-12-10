@@ -5,6 +5,7 @@ export const runs: Readonly<Record<string, string>> = {
   "none": "không có",
   "Equity and metrics": "Equity và metrics",
   "Loading the setup and checks": "Đang tải thiết lập và kiểm tra",
+  "Every bar of the dataset": "Mọi bar của dataset",
   // the folds of an optimization started with --walk-forward
   "Walk-forward folds": "Các fold walk-forward",
   "{}, window {n} bars, step {n}, embargo {n}": "{}, cửa sổ {} bar, bước {}, embargo {}",
