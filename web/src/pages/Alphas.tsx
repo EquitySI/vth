@@ -1,71 +1,120 @@
-import { Plus } from "lucide-react";
-import { useEffect } from "react";
-import { Link } from "react-router-dom";
-import { errorText } from "../api/client";
-import { useLibrary } from "../api/hooks";
-import { Dossier } from "../components/alphas/Dossier";
-import { AutoEvalSwitch } from "../components/evals/EvalDeltaCard";
-import { Library } from "../components/alphas/Library";
-import { PoolPanel } from "../components/alphas/PoolPanel";
-import { Page } from "../components/Layout";
-import { Loading, Tabs } from "../components/ui";
-import { useI18n } from "../lib/i18n";
-import { useQs } from "../lib/query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Combiner } from "../components/alphas/Combiner";
+import { UpdatingMark } from "../design/primitives";
+import { createPoolApi } from "../screens/alpha-pool/client";
+import { createAlphasApi, createUniverseApi } from "../screens/alphas/client";
+import { alphasPlaceOf } from "../screens/alphas/address";
+import { Alphas as AlphasScreen } from "../screens/alphas/Alphas";
+import { appAddress, pathOf, queryOf } from "../screens/runs/links";
+import { NowProvider } from "../screens/shared/clock";
 
-type Tab = "library" | "pool";
+/** Where the pool is remembered for the next visit, as built. */
 const KEY = "vt-pool";
 
-export function Alphas() {
-  const { t } = useI18n();
-  const lib = useLibrary();
-  const q = useQs();
-  const tab = (q.get("tab") || "library") as Tab;
-  const open = q.get("open");
-  // the pool lives in the address (a link shares it) and is remembered for the next visit
-  const fromUrl = q.list("pool");
+/** The time "ago" is measured against: it moves on every minute while the library is open. */
+function useMinute(): Date {
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    if (fromUrl.length === 0) {
-      try {
-        const saved = (localStorage.getItem(KEY) ?? "").split(",").filter(Boolean);
-        if (saved.length) q.set({ pool: saved.join(",") });
-      } catch { /* no storage */ }
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+const nowIso = () => new Date().toISOString();
+
+function remembered(): string {
+  try {
+    return localStorage.getItem(KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function remember(pool: string): void {
+  try {
+    localStorage.setItem(KEY, pool);
+  } catch {
+    /* no storage: the pool lives in the address alone */
+  }
+}
+
+/** The address the design writes names the open alpha `alpha`; this app has always called it `open`. */
+const placeParams = (params: URLSearchParams): URLSearchParams => {
+  const next = new URLSearchParams(params);
+  const open = next.get("open");
+  if (open !== null) {
+    next.delete("open");
+    next.set("alpha", open);
+  }
+  return next;
+};
+
+/** Alphas (S-04 to S-06, `/alphas`): the design's library over `alphas library`, the detail of the alpha in `?open=` as a
+ * dialog, and the pool of the alphas in `?pool=` under `?view=pool`. The search, the sort, the view, the ticks and the open
+ * alpha live in the address, so reload, Back and a copied link bring the same view; `?tab=pool` of the earlier pages lands
+ * on `?view=pool`. The weighted pool of the ticked alphas, as built, sits under the pool. */
+export function Alphas() {
+  const api = useMemo(() => createAlphasApi(), []);
+  const poolApi = useMemo(() => createPoolApi(), []);
+  const universe = useMemo(() => createUniverseApi(), []);
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const minute = useMinute();
+  const fromTab = params.get("tab");
+  const noPool = params.get("pool") === null;
+
+  // The pool of the last visit comes back when the address names none.
+  useEffect(() => {
+    const saved = remembered();
+    if (noPool && fromTab === null && saved !== "") {
+      const next = new URLSearchParams(params);
+      next.set("pool", saved);
+      navigate({ pathname: "/alphas", search: `?${next.toString().replaceAll("%2C", ",")}` }, { replace: true });
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const setPool = (ids: string[]) => {
-    q.set({ pool: ids.join(",") });
-    try { localStorage.setItem(KEY, ids.join(",")); } catch { /* no storage */ }
-  };
-  const rows = lib.data ?? [];
-  const names = new Set(rows.map((r) => r.name));
-  const pool = fromUrl.filter((n) => names.has(n) || !lib.data);
-  const row = open ? rows.find((r) => r.name === open) : undefined;
+
+  const onNavigate = useCallback(
+    (to: string) => {
+      if (pathOf(to) === "/alphas") {
+        const query = queryOf(to);
+        remember(query.get("pool") ?? "");
+        const open = query.get("alpha");
+        if (open !== null) {
+          query.delete("alpha");
+          query.set("open", open);
+        }
+        // A list stays comma-separated in the address (Spec 16 section 13.2).
+        navigate({ pathname: "/alphas", search: `?${query.toString().replaceAll("%2C", ",")}` });
+        return;
+      }
+      navigate(appAddress(to));
+    },
+    [navigate],
+  );
+
+  if (fromTab !== null) {
+    const next = new URLSearchParams(params);
+    next.delete("tab");
+    if (fromTab === "pool") {
+      next.set("view", "pool");
+    }
+    return <Navigate to={`/alphas${next.size > 0 ? `?${next.toString().replaceAll("%2C", ",")}` : ""}`} replace />;
+  }
 
   return (
-    <Page
-      title={t("nav.alphas")}
-      sub={t("alphas.sub")}
-      actions={<Link className="btn btn-primary" to="/alphas/new"><Plus size={14} /> {t("alphas.new")}</Link>}
-    >
-      <div className="flex flex-wrap items-center gap-3">
-        <Tabs<Tab> value={tab} onChange={(v) => q.set({ tab: v === "library" ? null : v })} options={[{ id: "library", label: t("alphas.tabLibrary"), n: rows.length }, { id: "pool", label: t("alphas.tabPool"), n: pool.length }]} />
-        {pool.length > 0 && tab === "library" && (
-          <span className="flex items-center gap-2 text-muted">{t("alphas.inPool", { n: pool.length })}<button className="chip on" onClick={() => q.set({ tab: "pool" })}>{t("alphas.compare")}</button><button className="chip" onClick={() => setPool([])}>{t("shared.clear")}</button></span>
-        )}
-      </div>
-      <AutoEvalSwitch />
-      {lib.isLoading && <Loading label={t("shared.loading")} />}
-      {lib.isError && <pre className="whitespace-pre-wrap text-bad">{errorText(lib.error)}</pre>}
-      {lib.data && tab === "library" && <Library rows={rows} pool={pool} onPool={setPool} onOpen={(n) => q.set({ open: n })} />}
-      {lib.data && tab === "pool" && <PoolPanel pool={pool} onPool={setPool} onOpen={(n) => q.set({ open: n })} />}
-      {row && (
-        <Dossier
-          row={row}
-          inPool={pool.includes(row.name)}
-          onPool={(add) => setPool(add ? [...pool, row.name] : pool.filter((x) => x !== row.name))}
-          onClose={() => q.set({ open: null })}
-          onDeleted={() => q.set({ open: null })}
-        />
-      )}
-    </Page>
+    <NowProvider now={minute}>
+      <UpdatingMark />
+      <AlphasScreen
+        api={api}
+        poolApi={poolApi}
+        universe={universe}
+        now={nowIso}
+        onNavigate={onNavigate}
+        place={alphasPlaceOf(placeParams(params))}
+        weighted={(view) => (view.alphas.length >= 2 ? <Combiner base={view} /> : null)}
+      />
+    </NowProvider>
   );
 }
