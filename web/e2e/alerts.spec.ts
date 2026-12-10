@@ -31,20 +31,21 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
   // The window has recorded its start: an old alert never pops up, and the bell has no count.
   await expect(bell(page, "Alerts, none unread")).toBeVisible();
 
-  // Add a `fake` account as the connectors spec does, from the sidebar so that the window, and its mark, stay.
+  // Add a `fake` account as the accounts spec does, from the sidebar so that the window, and its mark, stay.
   const nav = page.getByRole("navigation", { name: /Main navigation|Điều hướng chính/ });
   const section = nav.getByRole("button", { name: "Live trading", exact: true });
   if ((await section.getAttribute("aria-expanded")) !== "true") await section.click();
   await nav.getByRole("link", { name: "Accounts", exact: true }).click();
-  const list = page.getByRole("list", { name: "Connectors" });
-  await list.getByRole("button", { name: /fake · v/ }).first().click();
-  await page.getByRole("button", { name: "Add account" }).click();
+  await page.getByRole("button", { name: "Add account" }).first().click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Venue" }).click();
+  await page.getByRole("option", { name: /^Fake connector, test connector/ }).click();
   await dialog.getByLabel("Account name").fill("e2e-alerts");
-  for (const input of await dialog.locator("input[name]").all()) await input.fill("fake-value");
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByRole("status")).toContainText("Authenticated");
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByLabel("API key").fill("fake-value");
+  await dialog.getByLabel("API secret").fill("fake-value");
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByText(`${ACCOUNT} is signed in`)).toBeVisible();
+  await page.keyboard.press("Escape");
 
   // Halt it as another client would: through the command.
   const halted = await cli(request, ["connectors", "halt", ACCOUNT, "--reason", "halted by the e2e"]);
@@ -82,9 +83,8 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
   await row.getByRole("button", { name: `Open ${ACCOUNT} halted` }).click();
   await expect(page).toHaveURL(/\/connectors\?account=fake(%3A|:)e2e-alerts/);
   await expect(bell(page, "Alerts, none unread")).toBeVisible({ timeout: 20_000 });
-  // The account center opens at the account's address. It does not read `account` from the address yet, so the page
-  // shown is the center's own.
-  await expect(page.getByRole("region", { name: "Accounts" })).toBeVisible();
+  // The account center opens the account that the address names.
+  await expect(page.getByText("Balances and positions")).toBeVisible();
   const counts = await (await cli(request, ["alerts", "list", "--limit", "0"])).json();
   expect(counts.data.unread).toBe(0);
 
