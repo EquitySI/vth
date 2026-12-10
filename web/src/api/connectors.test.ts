@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkOrder, enableAccount, haltAccount, type Instrument, submitOrder } from "./connectors";
+import { checkOrder, driftOf, enableAccount, haltAccount, haltApi, type Instrument, submitOrder, watchAccounts } from "./connectors";
 import { setTransport, type Envelope, type Transport } from "./transport";
 
 let calls: { argv: string[]; stdin?: string }[] = [];
@@ -65,5 +65,52 @@ describe("connectors api", () => {
       ["connectors", "halt", "fake:a", "--reason=--yes --live", "--json"],
       ["connectors", "halt", "fake:a", "--json"],
     ]);
+  });
+
+  it("driftOf leaves what it does not know as null with its reason, never 0", () => {
+    expect(driftOf({ audit_found: false })).toBeNull();
+    expect(driftOf({ audit_found: true, alert: { state: "ok" }, summary: { orders: 3, sent: 2, arrival_slippage_bps: { weighted_bps: 1.5 } }, fills: { fill_rate: 0.5 } })).toEqual({
+      alert: "ok", weighted_bps: 1.5, fill_rate: 0.5, orders: 3, sent: 2, reason: null,
+    });
+    const unknown = driftOf({ audit_found: true, summary: { orders: 1, sent: 0 }, fills: { fill_rate: null, reason: "no fills yet" } });
+    expect(unknown).toMatchObject({ alert: "unknown", weighted_bps: null, fill_rate: null, reason: "no fills yet" });
+  });
+
+  it("haltApi.halt makes exactly one halt call, with the key as one argument and no --live", async () => {
+    const answers: Transport = {
+      async run(argv, stdin): Promise<Envelope> {
+        calls.push({ argv, stdin });
+        if (argv[1] === "halt") return { ok: true, schema: "x", data: { action: "halt", key: "fake:a", account: null } };
+        if (argv[1] === "list") return { ok: true, schema: "x", data: { connectors: [], venues: [] } };
+        return { ok: true, schema: "x", data: { accounts: [] } };
+      },
+      stream() { throw new Error("no streams here"); },
+    };
+    setTransport(answers);
+    await haltApi.halt("fake:a").catch(() => undefined);
+    const halts = calls.filter((c) => c.argv[1] === "halt");
+    expect(halts.map((c) => c.argv.filter((word) => word !== "--json"))).toEqual([["connectors", "halt", "fake:a"]]);
+    expect(calls.some((c) => c.argv.includes("--live") || c.argv[1] === "resume")).toBe(false);
+  });
+
+  it("watchAccounts reads the PC's account list only, and stops when told", async () => {
+    let now = 0;
+    const seen: string[] = [];
+    const watching: Transport = {
+      async run(argv): Promise<Envelope> {
+        calls.push({ argv });
+        return { ok: true, schema: "x", data: { accounts: [] } };
+      },
+      stream() { throw new Error("no streams here"); },
+    };
+    setTransport(watching);
+    const stop = watchAccounts((row) => seen.push(row.key), 5);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    stop();
+    now = calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(calls.length).toBe(now);
+    expect(calls.every((c) => c.argv[0] === "connectors" && c.argv[1] === "accounts")).toBe(true);
+    expect(seen).toEqual([]);
   });
 });
