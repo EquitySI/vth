@@ -3,6 +3,7 @@ import type {
   FitCandidate,
   FitData,
   Stage,
+  StrategyAccount,
   StrategyDiff,
   StrategyFit,
   StrategyJob,
@@ -15,7 +16,7 @@ import { formatCount, formatPercent, formatRatio, plural } from "../shared/forma
 import { dayText, membersText, methodName, outcomeText, versionName } from "../strategy-shared/words";
 
 // What the detail of a strategy (Spec 16 section 18.38) says, as pure functions: the header line, the members
-// and candidates, Compare, the stages, and the one job it runs at a time.
+// and candidates, Compare, the stages, the accounts that can run it, and the one job it runs at a time.
 
 /** "binance spot, 1d", or the bar size of a dataset with no venue. */
 export function venueText(data: Pick<FitData, "venue" | "interval">): string {
@@ -228,6 +229,25 @@ export function meetsText(meets: Stage["meets"]): string {
   }
   const targets = meets.map((target) => (target === "live" ? "a live" : "a sandbox"));
   return `Meets the gate for ${targets.join(" and ")} account`;
+}
+
+// ------------------------------------------------------------------------------------------------ accounts
+
+/** The accounts a version can be put on: those of its venue's connector, live or sandbox.
+ * GAP: Spec 40 does not say which accounts `assign` offers; the design offers those of the dataset's venue. */
+export function venueAccounts(accounts: readonly StrategyAccount[], data: Pick<FitData, "venue">): StrategyAccount[] {
+  const venue = data.venue?.source;
+  return accounts.filter((account) => !venue || (account.key.split(":")[0] ?? "").replace(/-sandbox$/, "") === venue);
+}
+
+export function accountDetailText(account: StrategyAccount): string {
+  const active = account.strategy?.active;
+  const pending = account.strategy?.pending;
+  const runs = active ? `Runs ${versionName(active.name, active.version)}` : "Runs no version";
+  if (!pending) {
+    return runs;
+  }
+  return `${runs}, ${pending.name && pending.version !== null ? versionName(pending.name, pending.version) : "unassign"} pending`;
 }
 
 // ----------------------------------------------------------------------------------------------- the forms

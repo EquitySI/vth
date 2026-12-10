@@ -326,3 +326,37 @@ test("the version line shows on the account center and the account detail from t
   await expect(page.getByRole("button", { name: /^Unassign/ })).toBeEnabled();
   await shot(page, "version-line-detail");
 });
+
+test("the strategy detail's buttons open the dialog through the address and send nothing themselves", async ({ page }) => {
+  const sent = watchCommands(page);
+  // The real answer with a row put on the runs view: this home cannot hold an account that runs a version (a confirm waits for its bar).
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv[0] !== "strategies" || argv[1] !== "show") return route.continue();
+    const answer = await route.fetch();
+    const body = (await answer.json()) as { data: { accounts: unknown[] } };
+    body.data.accounts = [{ account: ACCOUNT, environment: "SANDBOX", version: 1, state: "active", since: "2026-12-01T00:00:00Z" }];
+    return route.fulfill({ response: answer, body: JSON.stringify(body) });
+  });
+  await page.goto(`/strategies/${NAME}?view=runs`);
+  const accounts = page.getByRole("table", { name: `Accounts on a version of ${NAME}` });
+  await expect(accounts).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Switch an account" })).toBeVisible();
+  expect(sent.filter((argv) => argv[0] === "strategies" && (argv[1] === "assign" || argv[1] === "unassign"))).toEqual([]);
+
+  // More > Unassign opens the dialog through the address; its preview is the only change-family command sent, and it is not a confirm.
+  await accounts.getByRole("button", { name: `More changes of ${ACCOUNT}` }).click();
+  await expect(page.getByRole("menuitem", { name: /Roll back/ })).toBeVisible();
+  await shot(page, "strategy-detail-switch");
+  await page.getByRole("menuitem", { name: /Unassign/ }).click();
+  await expect(page).toHaveURL(new RegExp(`assign=none&account=${ACCOUNT}`));
+  const dialog = page.getByRole("dialog", { name: `Unassign ${ACCOUNT}` });
+  await expect(dialog).toBeVisible({ timeout: 60_000 });
+  // The account runs no version on this server, so the command may answer with its own words instead of the gates: either way it is the preview.
+  const family = () => sent.filter((argv) => argv[0] === "strategies" && (argv[1] === "assign" || argv[1] === "unassign"));
+  await expect.poll(() => family().length, { timeout: 60_000 }).toBe(1);
+  expect(family()).toEqual([["strategies", "unassign", ACCOUNT]]);
+  await expect(dialog.getByRole("button", { name: /^Confirm/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(new RegExp(`/strategies/${NAME}\\?view=runs$`));
+});

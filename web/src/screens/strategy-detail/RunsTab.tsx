@@ -1,14 +1,16 @@
 import type { Stage, StrategyShow } from "../../design/contract/strategies";
-import { Badge, Button, Card, Columns, Divider, Stack, Table, Text, type Column } from "../../design/primitives";
+import { Badge, Button, Card, Columns, Divider, Menu, Stack, Table, Text, type Column } from "../../design/primitives";
 import { ModeBadge } from "../connectors/badges";
 import { barTimeText, dayText } from "../strategy-shared/words";
 import { STAGE_WORD, meetsText, stageFacts, stageState } from "./model";
 
 // The `runs` view (Spec 16 section 18.38): the accounts and paper sessions on any version, and the stages of the
-// one shown with what each still lacks. Switching an account and starting paper are not built here.
+// one shown with what each still lacks. A switch is asked for here and previewed in the dialog (18.39); starting paper is not built here.
 
 export interface RunsTabProps {
   show: StrategyShow;
+  /** `target` is the `assign` of the address: "NAME@V", "rollback" or "none". It opens the dialog; nothing is sent from here. */
+  onSwitch: (account: string, target: string) => void;
   onNavigate: (address: string) => void;
 }
 
@@ -32,8 +34,8 @@ export function RunsTab(props: RunsTabProps) {
   );
 }
 
-function Accounts({ show, onNavigate }: RunsTabProps) {
-  const { strategy } = show.version;
+function Accounts({ show, onSwitch, onNavigate }: RunsTabProps) {
+  const { strategy, version } = show.version;
   const columns: Column<AccountRun>[] = [
     {
       key: "account",
@@ -53,13 +55,45 @@ function Accounts({ show, onNavigate }: RunsTabProps) {
         <Text size="sm">{row.state === "active" ? `Active since ${dayText(row.since)}` : `Pending, from ${barTimeText(row.since)}`}</Text>
       ),
     },
+    {
+      key: "actions",
+      header: "Change",
+      wide: true,
+      keep: true,
+      cell: (row) =>
+        row.state === "pending" ? (
+          <Text size="sm" tone="muted">At the next bar</Text>
+        ) : (
+          <Stack direction="row" gap={2} align="center" wrap>
+            {row.version === version ? null : (
+              <Button label={`Switch to @${version}`} context={row.account} variant="secondary" size="sm" popup="dialog" onPress={() => onSwitch(row.account, `${strategy}@${version}`)} />
+            )}
+            <Menu
+              label={`More changes of ${row.account}`}
+              text="More"
+              look="ghost"
+              align="end"
+              groups={[
+                {
+                  id: "changes",
+                  items: [
+                    { id: "rollback", label: "Roll back", detail: "To the version it ran before" },
+                    { id: "none", label: "Unassign", detail: "It runs no version; its positions stay" },
+                  ],
+                },
+              ]}
+              onPick={(target) => onSwitch(row.account, target)}
+            />
+          </Stack>
+        ),
+    },
   ];
   return (
     <Card title="Accounts" padding={3}>
       {show.accounts.length > 0 ? (
         <Table label={`Accounts on a version of ${strategy}`} columns={columns} rows={show.accounts} rowKey={(row) => `${row.account} ${row.state}`} dense />
       ) : (
-        <Text tone="muted">{`No account runs a version of ${strategy}.`}</Text>
+        <Text tone="muted">{`No account runs a version of ${strategy}. Switch an account puts one on it.`}</Text>
       )}
     </Card>
   );

@@ -1,7 +1,7 @@
 import { connectorsApi } from "../../api/connectors";
 import { strategiesAssign, strategiesAssignConfirm, strategiesHistory, strategiesList, strategiesShow } from "../../api/strategies";
 import { apiError } from "../../design/contract/common";
-import type { AssignHistory, AssignPreview, StrategiesApi, StrategiesView, StrategyShow } from "../../design/contract/strategies";
+import type { AssignHistory, AssignPreview, StrategiesApi, StrategiesView, StrategyAccount, StrategyShow } from "../../design/contract/strategies";
 import { asScreenError } from "../strategy-shared/client";
 
 // The design's calls of the switch (`StrategiesApi.assignPreview`, `assignConfirm`, `history`, `list`, `show`) over the
@@ -55,4 +55,12 @@ export async function accountHalted(key: string, signal?: AbortSignal): Promise<
   signal?.throwIfAborted();
   const rows = await connectorsApi.accounts();
   return rows.find((row) => row.key === key)?.halted ?? false;
+}
+
+/** The accounts of `connectors accounts` as the strategy detail's Switch menu reads them: a key, its mode, whether it is
+ * halted and the version it runs. The menu only opens the dialog; the dialog previews and confirms. */
+export async function strategyAccounts(signal?: AbortSignal): Promise<StrategyAccount[]> {
+  signal?.throwIfAborted();
+  const rows = await connectorsApi.accounts();
+  return rows.map((row) => ({ key: row.key, environment: row.environment, halted: row.halted, strategy: row.strategy ?? null }));
 }

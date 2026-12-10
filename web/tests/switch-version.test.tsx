@@ -853,19 +853,19 @@ describe("the strategy detail's runs view", () => {
     due: false,
   };
 
-  async function openRuns(addressText: string) {
-    fresh();
+  async function openRuns(addressText: string, show: typeof SHOW = SHOW, partial: Partial<Pc> = {}) {
+    fresh(partial);
     const base = transport.run;
     setTransport({
       ...transport,
       async run(argv, stdin) {
         if (words(argv) === "strategies show" && argv[2] === "crypto_core") {
           pc.calls.push(argv);
-          return ok(SHOW);
+          return ok(show);
         }
         if (words(argv) === "runs show") {
           pc.calls.push(argv);
-          return ok({ run: { id: argv[2], kind: "strategy_fit", state: "succeeded", metrics: { run: argv[2], folds: [], members: [], candidates: [], periods: {}, data: SHOW.version.data, warnings: [] } }, book: null });
+          return ok({ run: { id: argv[2], kind: "strategy_fit", state: "succeeded", metrics: { run: argv[2], folds: [], members: [], candidates: [], periods: {}, data: show.version.data, warnings: [] } }, book: null });
         }
         if (words(argv) === "runs list") return ok({ total: 0, page: 1, page_size: 10, items: [] });
         if (words(argv) === "alphas library" || words(argv) === "data list" || words(argv) === "profiles list") {
@@ -890,5 +890,112 @@ describe("the strategy detail's runs view", () => {
     press("Done", inside);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(address()).toBe("/strategies/crypto_core?view=runs");
+  });
+  // ---------------------------------------------------------------------------- the buttons that open the dialog
+
+  const RUNS = {
+    ...SHOW,
+    accounts: [
+      { account: "binance:main", environment: "LIVE", version: 2, state: "active", since: "2026-10-04T00:00:00Z" },
+      { account: "binance:alt", environment: "LIVE", version: 3, state: "active", since: "2026-11-04T00:00:00Z" },
+      { account: "binance:next", environment: "LIVE", version: 3, state: "pending", since: "2026-12-12T00:00:00Z" },
+    ],
+  } as typeof SHOW;
+  const accountsTable = async () => within(await screen.findByRole("table", { name: "Accounts on a version of crypto_core" }));
+  const assignCalls = () => pc.calls.filter((argv) => argv[0] === "strategies" && (argv[1] === "assign" || argv[1] === "unassign"));
+
+  it("Switch to @3 opens the dialog through the address with the account and the version, and the button sends no argv itself", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    const table = await accountsTable();
+    await screen.findByRole("heading", { name: "crypto_core@3" });
+    expect(assignCalls()).toHaveLength(0);
+    // Hold the dialog's preview: what is sent now is the pressing's own doing.
+    const held = gateOf();
+    pc.hold.preview = held.held;
+    fireEvent.click(table.getByRole("button", { name: /Switch to @3/ }));
+    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
+    const inside = await dialog();
+    expect(inside.getByRole("heading", { name: "Switch binance:main to crypto_core@3" })).toBeInTheDocument();
+    // The one argv is the dialog's preview (no `--confirm`), asked for by the dialog and held; nothing else of the family.
+    await waitFor(() => expect(assignCalls()).toEqual([["strategies", "assign", "binance:main", "crypto_core@3"]]));
+    expect(inside.queryByRole("button", { name: /^Confirm/ })).toBeNull();
+    held.release();
+    await previewed(inside);
+    expect(confirms()).toHaveLength(0);
+    press("Cancel", inside);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(address()).toBe("/strategies/crypto_core?view=runs");
+    expect(confirms()).toHaveLength(0);
+  });
+
+  it("Roll back and Unassign of an account open the dialog with \"rollback\" and \"none\", and only the dialog's preview is sent", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    let table = await accountsTable();
+    fireEvent.click(table.getByRole("button", { name: /More changes of binance:main/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Roll back/ }));
+    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=rollback&account=binance:main");
+    let inside = await previewed();
+    expect(inside.getByRole("heading", { name: "Roll back binance:main" })).toBeInTheDocument();
+    expect(assignCalls()).toEqual([["strategies", "assign", "binance:main", "--rollback"]]);
+    press("Cancel", inside);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    table = await accountsTable();
+    fireEvent.click(table.getByRole("button", { name: /More changes of binance:alt/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Unassign/ }));
+    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=none&account=binance:alt");
+    inside = await previewed();
+    expect(inside.getByRole("heading", { name: "Unassign binance:alt" })).toBeInTheDocument();
+    expect(assignCalls()).toEqual([
+      ["strategies", "assign", "binance:main", "--rollback"],
+      ["strategies", "unassign", "binance:alt"],
+    ]);
+    expect(confirms()).toHaveLength(0);
+    // Neither is a cancel, halt, resume or order of the account.
+    expect(pc.calls.some((argv) => ["orders", "cancel", "halt", "resume"].some((word) => words(argv).includes(word)))).toBe(false);
+  });
+
+  it("offers no Switch on the version an account already runs, and none on an account whose change waits for its bar", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    const table = await accountsTable();
+    const rows = table.getAllByRole("row");
+    const rowOf = (account: string) => within(rows.find((row) => within(row).queryByText(account)) as HTMLElement);
+    expect(rowOf("binance:main").getByRole("button", { name: /Switch to @3/ })).toBeInTheDocument();
+    expect(rowOf("binance:alt").queryByRole("button", { name: /Switch to @3/ })).toBeNull();
+    expect(rowOf("binance:alt").getByRole("button", { name: /More changes of binance:alt/ })).toBeInTheDocument();
+    expect(rowOf("binance:next").getByText("At the next bar")).toBeInTheDocument();
+    expect(rowOf("binance:next").queryByRole("button", { name: /Switch to|More changes/ })).toBeNull();
+    expect(assignCalls()).toHaveLength(0);
+  });
+
+  it("shows no change buttons when no account runs a version, and keeps Start paper out", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", { ...SHOW, accounts: [] });
+    await screen.findByText("No account runs a version of crypto_core. Switch an account puts one on it.");
+    expect(screen.queryByRole("button", { name: /Switch to|More changes|Roll back|Unassign/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Start paper/ })).toBeNull();
+    expect(assignCalls()).toHaveLength(0);
+  });
+
+  it("Switch an account lists the accounts of the venue, turns off the one that runs this version, and a pick opens the dialog", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", RUNS, { strategy: { "fake:main": strategyOf(2), "binance:main": strategyOf(2), "binance:alt": strategyOf(3) } });
+    await screen.findByRole("heading", { name: "crypto_core@3" });
+    const menu = await screen.findByRole("button", { name: /Switch an account/ });
+    await waitFor(() => expect(menu).toBeEnabled());
+    fireEvent.click(menu);
+    // The venue is binance: the fake account is not offered.
+    expect(screen.queryByRole("menuitem", { name: /fake:main/ })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /binance:alt, Live/ })).toHaveAttribute("aria-disabled", "true");
+    expect(assignCalls()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("menuitem", { name: /binance:main, Live/ }));
+    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
+    await previewed();
+    expect(assignCalls()).toEqual([["strategies", "assign", "binance:main", "crypto_core@3"]]);
+  });
+
+  it("turns Switch an account off while no account of the venue is offered, and sends nothing from the page", async () => {
+    await openRuns("/strategies/crypto_core?view=runs", RUNS, { accounts: [ACCOUNT("fake:main", "SANDBOX")] });
+    await screen.findByRole("heading", { name: "crypto_core@3" });
+    await waitFor(() => expect(callsOf("connectors accounts").length).toBeGreaterThan(0));
+    expect(screen.getByRole("button", { name: /Switch an account/ })).toBeDisabled();
+    expect(assignCalls()).toHaveLength(0);
   });
 });

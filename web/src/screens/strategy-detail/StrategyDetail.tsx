@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import type { StrategiesClient } from "../strategy-shared/client";
 import type { ScreenState } from "../../design/contract/common";
-import type { StrategyDiff, StrategyFit } from "../../design/contract/strategies";
+import type { StrategyAccount, StrategyDiff, StrategyFit } from "../../design/contract/strategies";
 import { useResource, toErrorView } from "../shared/resource";
 import { errorState, fullState, loadingState } from "../shared/state";
 import { StrategyResultsPanel } from "../strategy-shared/StrategyResultsPanel";
 import { versionName } from "../strategy-shared/words";
-import { createSwitchClient } from "../switch-version/client";
+import { createSwitchClient, strategyAccounts } from "../switch-version/client";
 import { SwitchHost } from "../switch-version/SwitchHost";
 import { detailAddress, detailPlaceOf, type DetailPlace } from "./address";
 import { RefitDialog } from "./dialogs";
@@ -104,6 +104,8 @@ function Loaded(props: LoadedProps) {
   const resource = useResource<DetailData>((signal) => loadDetail(api, name, place.version, signal), { now });
   const [dialog, dispatch] = useReducer(dialogReducer, null);
   const switching = useMemo(() => createSwitchClient(), []);
+  // The accounts the Switch menu offers; a failed read leaves the menu off (the runs view still says what each runs).
+  const accounts = useResource<StrategyAccount[]>((signal) => strategyAccounts(signal), { now });
   const refresh = resource.refresh;
   const read = useRef(changes);
   useEffect(() => {
@@ -168,7 +170,10 @@ function Loaded(props: LoadedProps) {
             accountKey={place.assign.account}
             target={place.assign.target}
             onClose={() => go({ assign: null }, { replace: true })}
-            onSwitched={props.onChanged}
+            onSwitched={() => {
+              accounts.refresh();
+              props.onChanged();
+            }}
           />
         ) : data && dialog?.kind === "refit" ? (
           <RefitDialog dialog={dialog} dataset={data.dataset} onWrite={write} onClose={close} onConfirm={submitRefit} />
@@ -177,6 +182,8 @@ function Loaded(props: LoadedProps) {
       onPlace={(next) => go(next)}
       onReproduce={reproduce}
       onRefit={askRefit}
+      accounts={accounts.state.data ?? []}
+      onSwitch={(account, target) => go({ view: "runs", compare: null, assign: { account, target } })}
       onCancelJob={job.cancel}
       onDismissJob={job.dismiss}
       onDismissNote={() => props.onNote(null)}

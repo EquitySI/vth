@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import type { DetailTab, StrategyDiff, StrategyFit, StrategyHoldout, StrategyShow } from "../../design/contract/strategies";
+import type { DetailTab, StrategyAccount, StrategyDiff, StrategyFit, StrategyHoldout, StrategyShow } from "../../design/contract/strategies";
 import {
   Badge,
   Button,
   Card,
+  Menu,
   Notice,
   ProgressBar,
   Screen,
@@ -15,10 +16,10 @@ import {
   Tabs,
   Text,
 } from "../../design/primitives";
-import { dayText, methodName, versionName } from "../strategy-shared/words";
+import { dayText, environmentWord, methodName, versionName } from "../strategy-shared/words";
 import { TABS, type DetailPlace } from "./address";
 import { MembersTab } from "./MembersTab";
-import { headerLine, isBusy, type DetailJob } from "./model";
+import { accountDetailText, headerLine, isBusy, venueAccounts, type DetailJob } from "./model";
 import { RunsTab } from "./RunsTab";
 import { VersionsTab } from "./VersionsTab";
 
@@ -49,11 +50,15 @@ export interface StrategyDetailViewProps {
   job: DetailJob | null;
   /** What an action of this page did. */
   note?: { title: string; text: string } | null | undefined;
+  /** The accounts a version can be put on (`connectors accounts`); none: the Switch menu is off. */
+  accounts: StrategyAccount[];
   /** The open dialog. */
   dialog?: ReactNode | undefined;
   onPlace: (next: Partial<DetailPlace>) => void;
   onReproduce: () => unknown;
   onRefit: () => void;
+  /** `target` is the `assign` of the address: "NAME@V", "rollback" or "none". It opens the dialog; nothing is sent here. */
+  onSwitch: (account: string, target: string) => void;
   onCancelJob: () => void;
   onDismissJob: () => void;
   onDismissNote: () => void;
@@ -169,7 +174,7 @@ export function StrategyDetailView(props: StrategyDetailViewProps) {
             onRetryDiff={props.onRetryDiff}
           />
         ) : null}
-        {place.view === "runs" ? <RunsTab show={show} onNavigate={onNavigate} /> : null}
+        {place.view === "runs" ? <RunsTab show={show} onSwitch={props.onSwitch} onNavigate={onNavigate} /> : null}
       </Tabs>
       {props.dialog}
     </Screen>
@@ -182,6 +187,7 @@ function Actions(props: StrategyDetailViewProps & { data: DetailData }) {
   const { version, reproduced } = show;
   const newest = show.versions[0]?.version;
   const ref = versionName(version.strategy, version.version);
+  const offered = venueAccounts(props.accounts, version.data);
   const busy = isBusy(props.job);
   return (
     <Stack direction="row" gap={3} align="center" justify="between" wrap>
@@ -206,6 +212,24 @@ function Actions(props: StrategyDetailViewProps & { data: DetailData }) {
       <Stack direction="row" gap={2} align="center" wrap>
         <Button label="Reproduce" context={ref} variant="secondary" disabled={busy} onPress={props.onReproduce} />
         <Button label="Refit" context={ref} variant="secondary" popup="dialog" disabled={busy} onPress={props.onRefit} />
+        <Menu
+          label="Switch an account"
+          align="end"
+          header={`Preview a switch to ${ref}. Nothing changes until you confirm.`}
+          disabled={offered.length === 0}
+          groups={[
+            {
+              id: "accounts",
+              items: offered.map((account) => ({
+                id: account.key,
+                label: `${account.key}, ${environmentWord(account.environment)}`,
+                detail: accountDetailText(account),
+                disabled: account.strategy?.active?.name === version.strategy && account.strategy.active.version === version.version,
+              })),
+            },
+          ]}
+          onPick={(account) => props.onSwitch(account, ref)}
+        />
       </Stack>
     </Stack>
   );
