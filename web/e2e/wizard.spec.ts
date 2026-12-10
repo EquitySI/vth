@@ -5,7 +5,7 @@ test("new alpha: select datasets at two resolutions, transform, generate the cod
   await download(request, "wiz_1m", ["ALPHA"], "1m", "2024-01-01", "2024-01-08");
   await download(request, "wiz_1d", ["ALPHA", "BRAVO"], "1d", "2024-01-01", "2024-03-01");
   await page.goto("/alphas");
-  await page.getByRole("link", { name: "New alpha" }).click();
+  await page.getByRole("button", { name: "New alpha" }).click();
   await expect(page).toHaveURL(/\/alphas\/new/);
 
   // 1. select datasets: the same instrument at 1m and 1d, and another at 1d
@@ -51,9 +51,9 @@ test("new alpha: select datasets at two resolutions, transform, generate the cod
   await expect(page.getByText("Sharpe", { exact: true })).toBeVisible({ timeout: 40_000 });
   void chosen;
 
-  // the library shows its data recipe
+  // the library lists it: an alpha over instruments shows no data recipe, only its name
   await page.goto("/alphas");
-  await expect(page.getByText(/data · ALPHA \+1 · 1d · clock ALPHA/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`Open alpha ${finalName}`) })).toBeVisible();
   await cli(request, ["alphas", "delete", finalName]);
   for (const id of ["wiz_1m", "wiz_1d", `data_${finalName}`]) await cli(request, ["data", "delete", id]);
   await cli(request, ["ohlcv", "delete", "--sources", "synthetic"]);
