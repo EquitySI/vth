@@ -8,6 +8,7 @@ import { LatestRunsCard } from "../runs/LatestRunsCard";
 import { LibraryCard } from "./LibraryCard";
 import { useConnection } from "../../connection/provider";
 import { Button } from "../../components/Button";
+import { Bell } from "../alerts/Bell";
 import {
   buildTutorialUrl,
   openTutorial,
@@ -32,6 +33,7 @@ export function HomeScreen() {
         testID="home-screen-scroll"
       >
         <View style={styles.docsRow}>
+          <Bell />
           <Button
             title={t.home.docsButton}
             variant="outline"
@@ -71,6 +73,7 @@ const styles = StyleSheet.create({
   docsRow: {
     flexDirection: "row",
     justifyContent: "flex-end",
+    alignItems: "center",
     marginBottom: 8,
   },
 });
