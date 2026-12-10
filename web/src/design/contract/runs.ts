@@ -164,8 +164,10 @@ export interface BookLeg {
   profile_hash: string;
   kind: "spot" | "stock" | "future";
   currency: string;
-  dataset: string;
-  dataset_fingerprint: string;
+  // `runs show` can answer a null dataset and a null figure of the hedge ratio (`$defs/book_leg` of `vt.runs.show.v1`);
+  // the screen shows them as a dash, never as 0.
+  dataset: string | null;
+  dataset_fingerprint: string | null;
   alpha: string | null;
   params: Record<string, unknown> | null;
   hedge: { leg: string; ratio: number; symbol: string } | null;
@@ -175,7 +177,7 @@ export interface BookLeg {
   metrics: Record<string, number | null>;
   rejections: Record<string, number>;
   events: BookEvent[];
-  hedge_ratio: { target: number; mean: number; min: number; max: number } | null;
+  hedge_ratio: { target: number | null; mean: number | null; min: number | null; max: number | null } | null;
 }
 
 /** Spec 10 section 13.6, as `runs show` returns it. */

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { UpdatingMark } from "../design/primitives";
+import { withBook } from "../screens/book-form/bookRun";
 import { createRunsApi } from "../screens/runs/client";
 import { appAddress } from "../screens/runs/links";
 import { RunDetail as RunDetailScreen } from "../screens/run-detail/RunDetail";
@@ -19,10 +20,10 @@ function useClock(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Run detail (S-09, `/runs/:id`): the design's screen over `runs show`, `runs series`, `runs steps` and the trades. */
+/** Run detail (S-09, `/runs/:id`): the design's screen over `runs show`, `runs series`, `runs steps` and the trades; a book run's legs are read with `runs series --leg`. */
 export function RunDetail() {
   const { id = "" } = useParams();
-  const api = useMemo(() => createRunsApi(), []);
+  const api = useMemo(() => withBook(createRunsApi()), []);
   const navigate = useNavigate();
   const now = useClock();
   // `/runs/compare?ids=a,b` is the address Compare had as a page: it opens the dialog of Runs.
