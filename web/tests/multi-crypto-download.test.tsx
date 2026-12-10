@@ -60,6 +60,20 @@ const RECIPES: Record<string, unknown> = {
   renamed: { id: "renamed", source: "binance", market: "spot", interval: "1d", symbols: ["BTCUSDT"], symbol_map: { BTCUSDT: "BTC" }, scale: null },
 };
 
+/** What `data show` answers: the listed facts, the columns and instruments, and the recipe in the shape the page reads. */
+function showOf(id: string) {
+  const listed = [COMPOSITE, SINGLE, { ...SINGLE, id: "renamed", symbols: ["BTC"] }].find((item) => item.id === id);
+  const recipe = RECIPES[id] as { legs?: Record<string, unknown>[]; symbols: string[]; source: string; market: string; interval: string; symbol_map?: Record<string, string>; scale: number | null };
+  const legs = recipe.legs ?? [
+    { source: recipe.source, market: recipe.market, symbols: recipe.symbols, symbol_map: recipe.symbol_map ?? {}, scale: recipe.scale },
+  ];
+  return {
+    ...listed, file: `${id}.parquet`, size_bytes: 1000, modified: "2026-01-02T00:00:00Z", fingerprint: "vt1:aa",
+    columns: [{ name: "close", dtype: "Float64" }], instruments: [],
+    recipe: { origin: { type: "download", request: { start: null, end: null, symbols: recipe.symbols }, legs, skipped: [], live: false }, updated: null },
+  };
+}
+
 let streamed: string[][] = [];
 
 const transport: Transport = {
@@ -69,7 +83,7 @@ const transport: Transport = {
     if (a === "sources" && b === "groups") return ok({ items: [] });
     if (a === "sources" && b === "symbols") return ok({ items: (SYMBOLS[c!] ?? []).map(symbol) });
     if (a === "data" && b === "list") return ok({ items: [COMPOSITE, SINGLE, { ...SINGLE, id: "renamed", symbols: ["BTC"] }] });
-    if (a === "data" && b === "show") return ok({ recipe: RECIPES[c!] ?? null });
+    if (a === "data" && b === "show") return ok(showOf(c!));
     if (a === "data" && b === "query") return ok({ columns: [], rows: [], total: 0 });
     return fail;
   },
@@ -349,20 +363,24 @@ describe("multi-source provenance", () => {
     renderIn(<DatasetView />, { path: "/datasets/majors" });
     const table = await screen.findByRole("table", { name: "Sources and symbol names" });
     const rows = within(table).getAllByRole("row").map((r) => r.textContent);
-    expect(rows.slice(1)).toEqual(["binance / spotBTCUSDTBTCUSDT_BINANCE–", "bybit / spotBTCUSDTBTCUSDT_BYBIT2"]);
-    expect(screen.getByText("source: multi-source (2 legs)")).toBeInTheDocument();
+    expect(rows.slice(1)).toEqual(["binance / spotBTCUSDTBTCUSDT_BINANCE-", "bybit / spotBTCUSDTBTCUSDT_BYBIT2"]);
+    expect(screen.getByText(/^Panel: binance spot, bybit spot, 1d/)).toBeInTheDocument();
+    expect(screen.getByText(/A panel of 2 venues: binance spot, bybit spot/)).toBeInTheDocument();
   });
 
   it("shows the symbol map of a renamed single-source dataset", async () => {
     renderIn(<DatasetView />, { path: "/datasets/renamed" });
     const table = await screen.findByRole("table", { name: "Sources and symbol names" });
-    expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["binance / spotBTCUSDTBTC–"]);
+    expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["binance / spotBTCUSDTBTC-"]);
   });
 
-  it("shows no provenance table for a plain single-source dataset", async () => {
+  it("shows no multi-source provenance for a plain single-source dataset: one source, no rename", async () => {
     renderIn(<DatasetView />, { path: "/datasets/btc_1d" });
-    await screen.findByText("source: binance / spot");
-    await waitFor(() => expect(screen.queryByRole("table", { name: "Sources and symbol names" })).toBeNull());
+    await screen.findByRole("heading", { name: "btc_1d" });
+    const table = await screen.findByRole("table", { name: "Sources and symbol names" });
+    expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["binance / spotBTCUSDTBTCUSDT-"]);
+    expect(screen.getByText(/^binance spot, 1d/)).toBeInTheDocument();
+    expect(screen.queryByText(/A panel of/)).toBeNull();
   });
 });
 
