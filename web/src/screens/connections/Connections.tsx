@@ -112,6 +112,12 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
     } else {
       const call = dialog.kind === "revoke-grant" ? api.revokeGrant(dialog.id) : api.revokeAllGrants();
       call.then((result) => {
+        if (dialog.kind === "revoke-grant" && result.revoked.length === 0) {
+          // Nothing was revoked: say so, never "stopped".
+          dispatch({ type: "failed", message: "No grant was revoked. It may have ended already." });
+          resource.refresh();
+          return;
+        }
         dispatch({ type: "stopped", result });
         resource.refresh();
       }, failed);

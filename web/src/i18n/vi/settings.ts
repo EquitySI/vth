@@ -41,4 +41,8 @@ export const settings: Readonly<Record<string, string>> = {
   "{n} active key, {n} acting grants": "{} key đang dùng, {} quyền đặt lệnh",
   "{n} active keys, {n} acting grant": "{} key đang dùng, {} quyền đặt lệnh",
   "{n} active key, {n} acting grant": "{} key đang dùng, {} quyền đặt lệnh",
+  "The send may have reached the venue.": "Lệnh có thể đã tới sàn.",
+  "{n} proposal already being confirmed is not stopped: {}": "{} đề xuất đang được xác nhận chưa bị dừng: {}",
+  "{n} proposals already being confirmed are not stopped: {}": "{} đề xuất đang được xác nhận chưa bị dừng: {}",
+  "No grant was revoked. It may have ended already.": "Không có quyền nào bị thu hồi. Có thể nó đã hết hạn.",
 };
