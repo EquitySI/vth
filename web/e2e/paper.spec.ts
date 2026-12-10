@@ -56,10 +56,11 @@ test("paper: /paper shows the running session with its account, its metrics line
   // the session is in the address
   await expect(page).toHaveURL(new RegExp(`[?&]session=${status.data.session.id}`));
   // the account and the metrics line, in the order of Spec 16 section 17.5
-  await expect(page.getByRole("group", { name: "Account of the session" })).toBeVisible();
-  for (const label of ["Return", "Sharpe", "MDD", "Fee rate / Turnover", "Win rate"]) {
-    await expect(page.getByRole("term").filter({ hasText: new RegExp(`^${label}$`) })).toBeVisible();
-  }
+  const account = page.getByRole("list", { name: "Account of the session" });
+  await expect(account).toBeVisible();
+  await expect(account.getByText("Equity", { exact: true })).toBeVisible();
+  const line = page.getByRole("group", { name: `Result of session ${status.data.session.id}` });
+  await expect(line.getByRole("term")).toHaveText(["Return", "Sharpe", "MDD", "Fee rate / Turnover", "Win rate", "Bars", "Fills", "Decisions"]);
   await expect(page.getByRole("table", { name: "Positions" }).or(page.getByText(/^No open positions/))).toBeVisible();
   await expect(page.getByRole("table", { name: "Fills, newest first" })).toBeVisible();
   // the table the person opens is in the address
