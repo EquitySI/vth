@@ -186,8 +186,12 @@ export interface StudioView {
   code: string;
   dirty: boolean;
   source_hash: string | null;
-  // GAP: in place of section 18.7's `dataset`, the data of the alpha (contract/universe.ts); no specification has it.
-  universe: Universe;
+  // The data of the alpha (Spec 16 section 18.7, D-131): its `universe` from `alphas show`, `null` for an alpha over
+  // `instruments` or with no data of its own, which then reads `dataset` (`null` while none is chosen).
+  universe: Universe | null;
+  dataset: string | null;
+  /** The alpha's own `data=` recipe in words ("instruments ALPHA, BRAVO at 1d"), `null` for none: such an alpha builds its panel itself. */
+  own_data: string | null;
   profile: string;
   capital: number;
   currency: string;
@@ -202,15 +206,25 @@ export interface StudioView {
 }
 
 export interface StudioOptions {
-  /** `profiles list`. */
+  /** `profiles list`: the profiles a backtest takes; after a change of data, the ones that fit it (`alphas save --data`). */
   profiles: string[];
+  /** `data list`: the datasets an alpha with no universe can read. */
+  datasets: string[];
+  /** The currency of each profile, which tells the profiles that fit a universe of one currency. */
+  currencies: Record<string, string | null>;
 }
 
+/** The answer of Change data (`alphas save NAME --data`, Spec 27 section 15.7): the file as it is now and what fits its data. */
 export interface StudioSetup {
   universe: Universe;
+  /** The profiles that fit the universe, by id. */
   profiles: string[];
-  currency: string;
+  /** The universe's currency; `null` while its markets differ. */
+  currency: string | null;
   capital: number;
+  /** The file as it is on disk after the save: only the `data=` of the decorator changed. */
+  code: string;
+  etag: string;
 }
 
 export interface StudioOpen {
@@ -250,8 +264,8 @@ export interface SaveResult {
 export interface RunRequest {
   alpha: string;
   code: string;
-  // GAP: in place of `--dataset`: a run reads every dataset of the universe.
-  universe: Universe;
+  /** The dataset of an alpha with no universe; `null` for an alpha with one, which reads its saved universe (`backtest --alpha NAME`, no `--dataset`). */
+  dataset: string | null;
   profile: string;
   capital: number;
   params: Record<string, unknown>;
@@ -259,7 +273,7 @@ export interface RunRequest {
 
 /** What the streamed backtest sends while a Studio is open. */
 export type StudioEvent =
-  | { type: "progress"; run_id: string; percent: number; line: string }
+  | { type: "progress"; run_id: string | null; percent: number; line: string }
   | { type: "finished"; run_id: string; metrics: MetricMap; line: string }
   | { type: "failed"; run_id: string; error: ErrorView; line: string };
 
@@ -305,11 +319,11 @@ export interface PoolApi {
 export interface StudioApi {
   open(name: string, signal?: AbortSignal): Promise<StudioOpen>;
   lint(name: string, code: string, signal?: AbortSignal): Promise<{ problems: Problem[] }>;
-  validate(name: string, code: string, signal?: AbortSignal): Promise<ValidateResult>;
+  /** The causality check of the code (`check`, the prefix test): `dataset` is the one chosen for an alpha with no universe. */
+  validate(name: string, code: string, dataset: string | null, signal?: AbortSignal): Promise<ValidateResult>;
   save(name: string, code: string, etag: string | null, signal?: AbortSignal): Promise<SaveResult>;
-  // GAP: no command changes the data of an alpha. "Change data" saves it at once, and the answer says which
-  // profiles and money fit the new data.
-  setUniverse(name: string, universe: Universe, signal?: AbortSignal): Promise<StudioSetup>;
+  /** "Change data": `alphas save NAME --data` with the file's etag; the answer says which profiles and money fit. */
+  setUniverse(name: string, universe: Universe, etag: string | null, signal?: AbortSignal): Promise<StudioSetup>;
   /** Starts the streamed backtest; its progress comes through `subscribe`. */
   run(request: RunRequest, signal?: AbortSignal): Promise<{ run_id: string }>;
   subscribe(onEvent: (event: StudioEvent) => void): () => void;
@@ -317,4 +331,6 @@ export interface StudioApi {
   /** The names that exist already, for the New alpha form to refuse a duplicate before it asks. */
   names(signal?: AbortSignal): Promise<string[]>;
   create(request: NewAlphaRequest, signal?: AbortSignal): Promise<NewAlphaResult>;
+  /** The file `alphas new --show` writes for a name, a template and the data chosen (`null` while no symbol is). */
+  preview(name: string, template: string, universe: Universe | null, signal?: AbortSignal): Promise<string>;
 }

@@ -246,10 +246,10 @@ describe("the four states of a row and their actions", () => {
 
   it("offers each action by the rules of the table", () => {
     expect(actionsOf(MAJORS)).toEqual(["open", "refresh", "export", "delete"]);
-    expect(actionsOf(SPOT_1D)).toEqual(["open", "refresh", "export", "delete"]);
-    expect(actionsOf(SPOT_1M)).toEqual(["download"]);
+    expect(actionsOf(SPOT_1D)).toEqual(["open", "refresh", "symbols", "export", "delete"]);
+    expect(actionsOf(SPOT_1M)).toEqual(["download", "symbols"]);
     expect(actionsOf(BYBIT_1D)).toEqual(["cancel"]);
-    expect(actionsOf(DNSE_1D)).toEqual(["download"]);
+    expect(actionsOf(DNSE_1D)).toEqual(["download", "symbols"]);
     expect(actionsOf(IMPORTED)).toEqual(["open", "export", "delete"]);
   });
 });
