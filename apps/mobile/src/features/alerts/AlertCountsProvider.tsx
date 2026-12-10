@@ -66,6 +66,11 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
   const forbidden = useRef(false);
   const latest = useRef(0);
   const mounted = useRef(true);
+  const current = useRef(transport);
+
+  useEffect(() => {
+    current.current = transport;
+  }, [transport]);
 
   useEffect(() => {
     mounted.current = true;
@@ -81,13 +86,13 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
     const mine = ++latest.current;
     try {
       const list = await listAlerts(transport, { unread: false, limit: 0 });
-      if (!mounted.current || mine !== latest.current) {
+      if (!mounted.current || mine !== latest.current || current.current !== transport) {
         return;
       }
       setCounts({ unread: list.unread, worst: list.worst, newest: list.newest });
       setState("ready");
     } catch (error) {
-      if (!mounted.current || mine !== latest.current) {
+      if (!mounted.current || mine !== latest.current || current.current !== transport) {
         return;
       }
       if (isForbidden(error)) {
@@ -123,14 +128,15 @@ export function AlertCountsProvider({ children }: { children: React.ReactNode })
     };
   }, [running, fetchCounts]);
 
-  // Unpaired: forget what the last PC said.
-  useEffect(() => {
+  // Unpaired: forget what the last PC said (state adjusted while rendering, as React documents).
+  const [owner, setOwner] = useState(transport);
+  if (owner !== transport) {
+    setOwner(transport);
     if (transport === null) {
-      latest.current += 1;
       setCounts(null);
       setState((previous) => (previous === "forbidden" ? previous : "loading"));
     }
-  }, [transport]);
+  }
 
   const value = useMemo<AlertCountsValue>(
     () => ({ counts, state, refresh: fetchCounts }),

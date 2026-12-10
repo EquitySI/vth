@@ -25,6 +25,25 @@ interface Spec {
   details: Alert["details"];
 }
 
+/** One unread info alert with the given sequence number; override what a test needs. */
+export function alert(seq: number, overrides: Partial<Alert> = {}): Alert {
+  return {
+    id: `al_${seq}`,
+    kind: "run_finished",
+    severity: "info",
+    subject: `Run r_${seq} finished`,
+    message: "A backtest took 1m 12s.",
+    time: ago(5),
+    read: false,
+    read_at: null,
+    count: 1,
+    ref: `r_${seq}`,
+    link: `/runs/r_${seq}`,
+    details: {},
+    ...overrides,
+  };
+}
+
 function alertOf(spec: Spec): Alert {
   const read = spec.read ?? false;
   return {
@@ -171,18 +190,20 @@ export function countsOf(alerts: readonly Alert[]): AlertsCounts {
   return { unread: unread.length, worst, newest: alerts[0]?.id ?? null };
 }
 
-/** An `alerts list` answer for the rows the PC holds (newest first). */
+/** An `alerts list` answer for the rows the PC holds (newest first). As on the PC, `total` counts the
+ * alerts that match the filter (`--unread`) and ignores `--before`, which only pages. */
 export function listOf(rows: Alert[], options: { unread?: boolean; limit?: number; before?: string | null } = {}): AlertsList {
-  let matching = options.unread ? rows.filter((a) => !a.read) : rows;
+  const matching = options.unread ? rows.filter((a) => !a.read) : rows;
+  let older = matching;
   if (options.before) {
     const seq = Number(options.before.replace("al_", ""));
-    matching = matching.filter((a) => Number(a.id.replace("al_", "")) < seq);
+    older = matching.filter((a) => Number(a.id.replace("al_", "")) < seq);
   }
-  const items = matching.slice(0, options.limit ?? 50);
+  const items = older.slice(0, options.limit ?? 50);
   return {
     ...countsOf(rows),
     total: matching.length,
-    next: items.length > 0 && matching.length > items.length ? (items[items.length - 1]?.id ?? null) : null,
+    next: items.length > 0 && older.length > items.length ? (items[items.length - 1]?.id ?? null) : null,
     items,
   };
 }

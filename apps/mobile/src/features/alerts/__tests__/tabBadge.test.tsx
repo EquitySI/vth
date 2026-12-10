@@ -9,8 +9,10 @@ import * as counts from "../AlertCountsProvider";
 // The Tabs of expo-router need a navigator; the test keeps the options of each screen instead.
 const screens: Record<string, Record<string, unknown>> = {};
 jest.mock("expo-router", () => {
-  const Tabs = ({ children }: { children: React.ReactNode }) => <>{children}</>;
-  Tabs.Screen = ({ name, options }: { name: string; options: Record<string, unknown> }) => {
+  const Tabs = function Tabs({ children }: { children: React.ReactNode }) {
+    return <>{children}</>;
+  };
+  Tabs.Screen = function Screen({ name, options }: { name: string; options: Record<string, unknown> }) {
     screens[name] = options;
     return null;
   };
