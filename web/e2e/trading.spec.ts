@@ -96,7 +96,7 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   // Positions loads: the account's block, with its positions or a line that it holds none.
   await page.goto("/trading/positions");
   await expect(page.getByRole("heading", { level: 1, name: "Positions" })).toBeVisible();
-  await expect(page.getByRole("button", { name: KEY })).toBeVisible();
+  await expect(page.getByRole("button", { name: KEY, exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Profit" })).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/positions.png` });
 
