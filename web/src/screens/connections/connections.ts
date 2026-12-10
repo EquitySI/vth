@@ -1,3 +1,4 @@
+import { cancelCommand as cancelOrder } from "../../api/exportAct";
 import type {
   ActingCall,
   ConnectionsView,
@@ -81,10 +82,11 @@ const slot = (name: string) => `<${name}>`;
 export const GRANT_COMMAND =
   `vth export act grant ${slot("key")} ${slot("account")} --symbol ${slot("SYMBOL=MAX_QTY")} --max-order-value ${slot("N")} --max-orders-per-day ${slot("N")} --max-notional-per-day ${slot("N")}`;
 
-export const confirmCommand = (id: string) => `vth export actions confirm ${id}`;
-export const cancelCommand = (order: RestingOrder) => `vth connectors cancel ${order.account} ${order.client_order_id}`;
-export const openOrdersCommand = (account: string) => `vth connectors orders ${account} --open`;
-export const fillsCommand = (account: string) => `vth connectors fills ${account}`;
+// A copied command is pasted into a shell, and every value in it comes from the server. Each is checked against the format
+// the store itself enforces (`api/exportAct.ts`): a value that fails gets no command, so a copied line never holds more
+// than it shows.
+export { confirmCommand, fillsCommand, openOrdersCommand } from "../../api/exportAct";
+export const cancelCommand = (order: RestingOrder): string | null => cancelOrder(order.account, order.client_order_id);
 
 /** Counts by state, for the subtitle and the tab. */
 export function keyCounts(keys: readonly ExportKeyRow[]): Record<KeyState, number> {
@@ -280,7 +282,8 @@ export type Dialog =
   | { kind: "create"; form: KeyForm; busy: boolean; problem: string | null }
   | { kind: "revoke-key"; id: string; busy: boolean }
   | { kind: "revoke-keys"; busy: boolean }
-  | { kind: "clients"; id: string }
+  /** `failed`: what the PC said when it could not read the clients of the key. */
+  | { kind: "clients"; id: string; failed: string | null }
   | { kind: "revoke-grant"; id: string; busy: boolean }
   | { kind: "revoke-grants"; busy: boolean };
 
@@ -359,7 +362,8 @@ export type ConnectionsAction =
   | { type: "log-key"; id: string }
   | { type: "deny"; id: string }
   | { type: "denied"; id: string }
-  | { type: "deny-failed"; id: string; message: string };
+  | { type: "deny-failed"; id: string; message: string }
+  | { type: "clients-failed"; id: string; message: string };
 
 const PAGE = { keys: KEYS_PAGE, history: HISTORY_PAGE, log: LOG_PAGE } as const;
 
@@ -443,6 +447,8 @@ export function connectionsUi(ui: ConnectionsUi, action: ConnectionsAction): Con
       return ui.denying.includes(action.id) ? ui : { ...ui, denying: [...ui.denying, action.id], problem: null };
     case "denied":
       return { ...ui, denying: ui.denying.filter((id) => id !== action.id) };
+    case "clients-failed":
+      return dialog?.kind === "clients" && dialog.id === action.id ? { ...ui, dialog: { ...dialog, failed: action.message } } : ui;
     case "deny-failed":
       return { ...ui, denying: ui.denying.filter((id) => id !== action.id), problem: action.message };
   }

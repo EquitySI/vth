@@ -7,6 +7,7 @@ import {
   KeyValue,
   Notice,
   Select,
+  Skeleton,
   Stack,
   Table,
   Text,
@@ -50,7 +51,7 @@ function Ask({ data, dialog, actions }: { data: ConnectionsView; dialog: DialogS
       return <CreateDialog data={data} dialog={dialog} actions={actions} />;
     case "clients": {
       const key = data.keys.find((candidate) => candidate.id === dialog.id);
-      return key ? <ClientsDialog data={data} keyRow={key} actions={actions} /> : null;
+      return key ? <ClientsDialog data={data} keyRow={key} dialog={dialog} actions={actions} /> : null;
     }
     case "revoke-key": {
       const key = data.keys.find((candidate) => candidate.id === dialog.id);
@@ -361,7 +362,17 @@ function RevokeGrantsDialog({ data, busy, actions }: { data: ConnectionsView; bu
 
 // -------------------------------------------------------------------------------------------- the clients
 
-function ClientsDialog({ data, keyRow, actions }: { data: ConnectionsView; keyRow: ExportKeyRow; actions: ConnectionsActions }) {
+function ClientsDialog({
+  data,
+  keyRow,
+  dialog,
+  actions,
+}: {
+  data: ConnectionsView;
+  keyRow: ExportKeyRow;
+  dialog: Extract<DialogState, { kind: "clients" }>;
+  actions: ConnectionsActions;
+}) {
   const now = useNow();
   const grants = grantsOfKey(data.grants, keyRow.id);
   return (
@@ -381,7 +392,13 @@ function ClientsDialog({ data, keyRow, actions }: { data: ConnectionsView; keyRo
             { label: "Grants", value: grants.length === 0 ? "None" : grants.map((grant) => `${grant.id} on ${grant.account}`).join(", ") },
           ]}
         />
-        {keyRow.uses.length === 0 ? (
+        {dialog.failed ? (
+          <Notice tone="danger" title="The clients could not be read">
+            {dialog.failed}
+          </Notice>
+        ) : keyRow.uses === null ? (
+          <Skeleton label="Loading the clients" shape="rows" rows={3} />
+        ) : keyRow.uses.length === 0 ? (
           <Text tone="muted">Nothing has used this key yet.</Text>
         ) : (
           <Table

@@ -1,5 +1,5 @@
-import { useReducer, useRef } from "react";
-import type { ConnectionsApi, ConnectionsView as ConnectionsData } from "../../design/contract/connections";
+import { useReducer, useRef, useState } from "react";
+import type { ConnectionsApi, ConnectionsView as ConnectionsData, KeyUse } from "../../design/contract/connections";
 import { useTicker } from "../devices/useTicker";
 import { useAddressSync } from "../shared/addressSync";
 import { NowProvider } from "../shared/clock";
@@ -61,6 +61,11 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
   );
   const clock = useTicker(now);
   const data = resource.state.data;
+  // The clients of a key are read when its dialog opens (`export keys show`); a read again of the list keeps them.
+  const [clients, setClients] = useState<Readonly<Record<string, KeyUse[]>>>({});
+  const shown = data ? { ...data, keys: data.keys.map((key) => (clients[key.id] ? { ...key, uses: clients[key.id] ?? null } : key)) } : null;
+  // A second press while a create is on its way is ignored here, before the next render: one press, one key.
+  const creating = useRef(false);
 
   const failed = (error: unknown) => dispatch({ type: "failed", message: toErrorView(error).message });
 
@@ -69,16 +74,24 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
     if (!data || !form) {
       return;
     }
+    if (creating.current) {
+      return;
+    }
     dispatch({ type: "submit", taken: takenNames(data.keys) });
     if (hasProblems(formProblems({ ...form, tried: true }, takenNames(data.keys)))) {
       return;
     }
+    creating.current = true;
     api.createKey(newKeyOf(form)).then(
       (key) => {
+        creating.current = false;
         dispatch({ type: "created", key });
         resource.refresh();
       },
-      (error: unknown) => dispatch({ type: "create-failed", message: toErrorView(error).message }),
+      (error: unknown) => {
+        creating.current = false;
+        dispatch({ type: "create-failed", message: toErrorView(error).message });
+      },
     );
   };
 
@@ -120,7 +133,13 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
     onDoneCreated: () => dispatch({ type: "done-created" }),
     onBackCreated: () => dispatch({ type: "back-created" }),
     onCloseCreated: () => dispatch({ type: "close-created" }),
-    onAskClients: (id) => dispatch({ type: "ask", dialog: { kind: "clients", id } }),
+    onAskClients: (id) => {
+      dispatch({ type: "ask", dialog: { kind: "clients", id, failed: null } });
+      api.clients(id).then(
+        (uses) => setClients((known) => ({ ...known, [id]: uses })),
+        (error: unknown) => dispatch({ type: "clients-failed", id, message: toErrorView(error).message }),
+      );
+    },
     onAskRevokeKey: (id) => dispatch({ type: "ask", dialog: { kind: "revoke-key", id, busy: false } }),
     onAskRevokeKeys: () => dispatch({ type: "ask", dialog: { kind: "revoke-keys", busy: false } }),
     onAskRevokeGrant: (id) => dispatch({ type: "ask", dialog: { kind: "revoke-grant", id, busy: false } }),
@@ -152,7 +171,7 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
 
   return (
     <NowProvider now={clock}>
-      <ConnectionsView state={resource.state} ui={ui} actions={actions} />
+      <ConnectionsView state={{ ...resource.state, data: shown }} ui={ui} actions={actions} />
     </NowProvider>
   );
 }

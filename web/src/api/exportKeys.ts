@@ -67,6 +67,10 @@ export interface NewKey {
   id: string;
   name: string;
   hint: string;
+  topics: Topic[];
+  origins: string[];
+  created_at: string;
+  expires_at: string | null;
   key: string;
   events: string;
   eventsWithKey: string | null;
@@ -115,10 +119,15 @@ export function parseCreated(data: unknown): NewKey {
     && text(urls.events) && text(urls.mcp) && text(d.curl) && config.url === urls.mcp
     && bearer === `Bearer ${key}` && (urls.events_with_key === undefined || text(urls.events_with_key));
   if (!valid) throw new Error("the answer to export keys create is not in the expected shape; no key was shown");
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
   return {
     id: d.id as string,
     name: d.name as string,
     hint: d.hint as string,
+    topics: strings(d.topics).filter((topic): topic is Topic => (TOPICS as readonly string[]).includes(topic)),
+    origins: strings(d.origins),
+    created_at: typeof d.created_at === "string" ? d.created_at : "",
+    expires_at: typeof d.expires_at === "string" ? d.expires_at : null,
     key,
     events: urls.events as string,
     eventsWithKey: (urls.events_with_key as string | undefined) ?? null,

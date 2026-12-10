@@ -81,6 +81,28 @@ export function ActingTab({ data, ui, actions }: { data: ConnectionsView; ui: Co
   );
 }
 
+const NO_COMMAND = "No command: the account is not in the expected form.";
+
+/** A command to copy, or the words that none can be made: a value the server sent that fails its rule goes into no command. */
+function Command({
+  label,
+  command,
+  id,
+  ui,
+  actions,
+}: {
+  label: string;
+  command: string | null;
+  id: string;
+  ui: ConnectionsUi;
+  actions: ConnectionsActions;
+}) {
+  if (command === null) {
+    return <Text tone="danger">{`No command can be made for ${label}: an id or an account is not in the expected form.`}</Text>;
+  }
+  return <CopyCode label={label} value={command} copied={ui.copied === id} onCopy={() => actions.onCopy(id, command)} />;
+}
+
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <Stack gap={3}>
@@ -228,22 +250,24 @@ function Stopped({ result, ui, actions }: { result: GrantsRevoked; ui: Connectio
           <Stack gap={3}>
             <Text weight="medium">{`${plural(left.orders.length, "order")} may still rest at the venue. Cancel each one in a terminal:`}</Text>
             {left.orders.map((order) => (
-              <CopyCode
+              <Command
                 key={order.client_order_id}
                 label={`Cancel ${order.client_order_id}`}
-                value={cancelCommand(order)}
-                copied={ui.copied === `cancel:${order.client_order_id}`}
-                onCopy={() => actions.onCopy(`cancel:${order.client_order_id}`, cancelCommand(order))}
+                command={cancelCommand(order)}
+                id={`cancel:${order.client_order_id}`}
+                ui={ui}
+                actions={actions}
               />
             ))}
             <Text weight="medium">To see every open order, and anything that is still unknown:</Text>
             {left.accounts.map((account) => (
-              <CopyCode
+              <Command
                 key={account}
                 label={`Open orders of ${account}`}
-                value={openOrdersCommand(account)}
-                copied={ui.copied === `open:${account}`}
-                onCopy={() => actions.onCopy(`open:${account}`, openOrdersCommand(account))}
+                command={openOrdersCommand(account)}
+                id={`open:${account}`}
+                ui={ui}
+                actions={actions}
               />
             ))}
           </Stack>
@@ -306,11 +330,12 @@ function WaitingCard({ proposal, ui, actions }: { proposal: ProposalRow; ui: Con
         {left > 0 ? (
           <Stack gap={2}>
             <Text weight="medium">Confirm it in a terminal on this computer</Text>
-            <CopyCode
+            <Command
               label={`Confirm command for ${proposal.id}`}
-              value={command}
-              copied={ui.copied === `confirm:${proposal.id}`}
-              onCopy={() => actions.onCopy(`confirm:${proposal.id}`, command)}
+              command={command}
+              id={`confirm:${proposal.id}`}
+              ui={ui}
+              actions={actions}
             />
             <Text size="sm" tone="muted">
               The terminal shows the order and a code to type. This page never confirms.
@@ -392,8 +417,8 @@ function Outcome({ row }: { row: ProposalRow }) {
       <Stack gap={1}>
         <Text>{message ?? "The send may have reached the venue."}</Text>
         <Text size="sm" tone="muted">Never sent again. Check it in a terminal:</Text>
-        <Text size="sm" variant="mono">{openOrdersCommand(row.account)}</Text>
-        <Text size="sm" variant="mono">{fillsCommand(row.account)}</Text>
+        <Text size="sm" variant="mono">{openOrdersCommand(row.account) ?? NO_COMMAND}</Text>
+        <Text size="sm" variant="mono">{fillsCommand(row.account) ?? NO_COMMAND}</Text>
       </Stack>
     );
   }
