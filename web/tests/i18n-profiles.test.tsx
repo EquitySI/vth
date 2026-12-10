@@ -316,7 +316,7 @@ function textsOf(root: ParentNode): string[] {
 }
 
 // Data is not translated: an id, a file name and the text a profile's own file said.
-const DATA = new Set<string>([...[SPOT, PERP, STOCK, BROKEN].flatMap((row) => [row.id, row.file]), ...BROKEN.problems, "T+2"]);
+const DATA = new Set<string>([...[SPOT, PERP, STOCK, BROKEN].flatMap((row) => [row.id, row.file]), ...BROKEN.problems, "T+2", "Binance spot", "Binance perpetual", "Vietnam stocks", PERP.profile_hash, STOCK.profile_hash]);
 
 function missing(texts: readonly string[]): string[] {
   const exempt = (text: string) => {
