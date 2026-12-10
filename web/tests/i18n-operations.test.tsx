@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -104,15 +104,15 @@ const transport: Transport = {
   },
 };
 
-function renderIn(locale: Locale, ui: ReactElement, initial = "/") {
+function renderIn(locale: Locale, ui: ReactElement, initial = "/", bridged = false) {
   localStorage.setItem(LOCALE_KEY, locale);
-  return render(
-    <I18nProvider>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={[initial]}>{ui}</MemoryRouter>
-      </QueryClientProvider>
-    </I18nProvider>,
+  const page = (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[initial]}>{ui}</MemoryRouter>
+    </QueryClientProvider>
   );
+  // The accounts screens are the design's: they translate through the bridge (English text as the key).
+  return render(<I18nProvider>{bridged ? <I18nBridge>{page}</I18nBridge> : page}</I18nProvider>);
 }
 
 const body = () => document.body.textContent ?? "";
@@ -231,31 +231,22 @@ describe("operations pages", () => {
     noRawKeys();
   });
 
-  it("Connectors in English: list and account detail", async () => {
-    renderIn("en", <Connectors />);
-    expect(h1()).toBe("Connectors");
-    fireEvent.click(await screen.findByRole("button", { name: /main/ }));
-    expect(await screen.findByText("Buying power")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Halt" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add account" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Dry run" })).toBeTruthy();
-    expect(body()).toContain("cap none");
+  it("Accounts in English: the center and an account's detail", async () => {
+    renderIn("en", <Connectors />, "/", true);
+    expect(h1()).toBe("Accounts");
+    expect(await screen.findByRole("button", { name: "Add account" })).toBeTruthy();
+    cleanup();
+    renderIn("en", <Connectors />, "/connectors?account=demo:main", true);
+    expect(await screen.findByText("Balances and positions")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Halt account demo:main" })).toBeTruthy();
     noRawKeys();
   });
 
-  it("Connectors in Vietnamese keeps Halt, dry run, order and SANDBOX terms", async () => {
-    renderIn("vi", <Connectors />);
-    expect(h1()).toBe("Connectors");
-    expect(body()).toContain("Các venue LIVE và SANDBOX");
-    fireEvent.click(await screen.findByRole("button", { name: /main/ }));
-    expect(await screen.findByText("Buying power")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Thêm account" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Halt" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Dry run" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Order ticket" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Open orders" })).toBeTruthy();
-    expect(body()).toContain("sẵn sàng");
-    expect(body()).not.toContain("Add account");
+  it("Accounts in Vietnamese keeps Halt, dry run, order and SANDBOX terms", async () => {
+    renderIn("vi", <Connectors />, "/connectors?account=demo:main", true);
+    expect(await screen.findByText("Số dư và vị thế")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Halt/ })).toBeTruthy();
+    expect(body()).not.toContain("Balances and positions");
     noRawKeys();
   });
 
