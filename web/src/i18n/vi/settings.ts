@@ -28,4 +28,17 @@ export const settings: Readonly<Record<string, string>> = {
   "No command can be copied here": "Không có lệnh nào để sao chép ở đây",
   "The path of vth here cannot go into a command safely. Type the command by hand as docs/cli/14_plugins.md shows.":
     "Đường dẫn của vth ở đây không thể đưa vào lệnh một cách an toàn. Hãy gõ lệnh bằng tay như docs/cli/14_plugins.md chỉ.",
+  // Connections: the form's problems, the key dialog and the header count in the forms the design's catalog lacks.
+  "Give the key a name.": "Hãy đặt tên cho key.",
+  "Use 1 to 64 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.":
+    "Dùng 1 đến 64 chữ cái, chữ số, khoảng trắng, dấu chấm, gạch ngang hoặc gạch dưới, bắt đầu bằng chữ cái hoặc chữ số.",
+  "\"null\" is never allowed": "\"null\" không bao giờ được phép",
+  "{}: a wildcard is not allowed": "{}: không cho dùng ký tự đại diện",
+  "{}: the scheme is http or https": "{}: scheme là http hoặc https",
+  "{}: no path, query or login, only scheme://host:port": "{}: không có path, query hay đăng nhập, chỉ scheme://host:port",
+  "{}: the host or the port is not valid": "{}: host hoặc port không hợp lệ",
+  "Every later view of this key shows only its last four characters, {}": "Những lần xem sau chỉ hiện bốn ký tự cuối của key, {}",
+  "{n} active key, {n} acting grants": "{} key đang dùng, {} quyền đặt lệnh",
+  "{n} active keys, {n} acting grant": "{} key đang dùng, {} quyền đặt lệnh",
+  "{n} active key, {n} acting grant": "{} key đang dùng, {} quyền đặt lệnh",
 };

@@ -1,5 +1,6 @@
 import type { ConnectionsView, CreatedKey, ExportKeyRow } from "../../design/contract/connections";
 import {
+  Badge,
   Button,
   Checkbox,
   CopyCode,
@@ -197,7 +198,16 @@ function CreatedDialog({ created, actions }: { created: CreatedUi; actions: Conn
           items={[
             { label: "Name", value: key.name },
             { label: "Key id", value: key.id, mono: true },
-            { label: "Topics", value: key.topics.map((topic) => TOPIC_TITLE[topic]).join(", ") },
+            {
+              label: "Topics",
+              value: (
+                <Stack direction="row" gap={1} wrap>
+                  {key.topics.map((topic) => (
+                    <Badge key={topic} quiet label={TOPIC_TITLE[topic]} />
+                  ))}
+                </Stack>
+              ),
+            },
             { label: "Web origins", value: key.origins.length === 0 ? "None: no web page can use it" : key.origins.join(", ") },
             { label: "Expires", value: key.expires_at ? `${formatDate(key.expires_at)}, ${untilText(key.expires_at, now)}` : "Never" },
             { label: "Stream address", value: key.urls.events, mono: true },
@@ -225,7 +235,7 @@ function CreatedDialog({ created, actions }: { created: CreatedUi; actions: Conn
           />
         </Stack>
         <Text size="sm" tone="muted">
-          Every later view of this key shows only its last four characters, {key.hint}.
+          {`Every later view of this key shows only its last four characters, ${key.hint}.`}
         </Text>
       </Stack>
     </Dialog>
