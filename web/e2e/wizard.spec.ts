@@ -1,60 +1,62 @@
 import { expect, test } from "@playwright/test";
-import { cli, download } from "./cli";
+import { cli } from "./cli";
 
-test("new alpha: select datasets at two resolutions, transform, generate the code, run it", async ({ page, request }) => {
-  await download(request, "wiz_1m", ["ALPHA"], "1m", "2024-01-01", "2024-01-08");
-  await download(request, "wiz_1d", ["ALPHA", "BRAVO"], "1d", "2024-01-01", "2024-03-01");
+// New alpha (S-07, Spec 16 section 18.7) on a real server with a temporary home. The server's web requests go to a closed port, so
+// no market can be ranked there: the home holds the list file of each broker market (`scripts/web_e2e.py`), and this test only
+// reads them. It picks a market, drops a symbol from the preview, and creates the alpha over what is left.
+
+const NAME = "wiz_universe";
+
+test.afterAll(async ({ request }) => {
+  await cli(request, ["alphas", "delete", NAME]);
+});
+
+test("new alpha: pick a market, tick a symbol off, choose a template, create it, and the alpha holds that universe", async ({ page, request }) => {
   await page.goto("/alphas");
   await page.getByRole("button", { name: "New alpha" }).click();
   await expect(page).toHaveURL(/\/alphas\/new/);
 
-  // 1. select datasets: the same instrument at 1m and 1d, and another at 1d
-  await expect(page.getByRole("button", { name: /Select datasets/ })).toHaveAttribute("aria-current", "step");
-  await page.getByRole("button", { name: /^Next/ }).isDisabled();
-  await page.getByLabel("ALPHA 1m", { exact: true }).check();
-  await page.getByLabel("ALPHA 1d", { exact: true }).check();
-  await page.getByLabel("BRAVO 1d", { exact: true }).check();
-  await page.getByRole("button", { name: /^Next/ }).click();
+  // the name, then the data: a bar size, a market of the lists the home holds, the symbols it picks
+  await page.getByLabel("Name of the alpha").fill(NAME);
+  await expect(page.getByRole("button", { name: "Create alpha" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: /^Binance Spot/ }).check();
+  const found = page.getByRole("table", { name: "Symbols found" });
+  await expect(found.getByText("BTCUSDT")).toBeVisible();
+  await expect(found.getByText("ETHUSDT")).toBeVisible();
+  await expect(found.getByText("SOLUSDT")).toBeVisible();
+  await expect(page.getByText("3 symbols from 1 dataset: Binance Spot")).toBeVisible();
+  // none of the lists' symbols has its bars yet: the dataset is not downloaded, and each symbol says Missing
+  await expect(page.getByText(/not downloaded/).first()).toBeVisible();
+  await expect(found.getByText("Missing")).toHaveCount(3);
 
-  // 2. transform and merge: a 1d panel, ALPHA read at 1m (resampled up), ALPHA is the clock
-  await expect(page.getByLabel("Panel bar size")).toHaveValue("1d");
-  await page.getByLabel("Clock").selectOption("ALPHA");
-  await page.getByLabel("Read ALPHA at").selectOption("1m");
-  await expect(page.getByText("resampled from 1m")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("as stored")).toBeVisible(); // BRAVO
-  await expect(page.getByText(/rows · 2 symbols · 1d bars/)).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "age_s" })).toBeVisible();
-  await page.getByRole("button", { name: /^Next/ }).click();
+  // a symbol ticked off goes to `exclude`
+  await found.getByRole("row").filter({ hasText: "ETHUSDT" }).getByRole("checkbox").uncheck();
+  await expect(page.getByText("2 symbols from 1 dataset: Binance Spot")).toBeVisible();
 
-  // 3. the alpha: a readable random name, a template, the generated data block
-  const name = page.getByLabel("Alpha name");
-  await expect(name).toHaveValue(/^[a-z]+_[a-z]+(_\d+)?$/, { timeout: 15_000 });
-  const chosen = await name.inputValue();
-  await page.getByRole("button", { name: /Another name/ }).click();
-  await expect(name).toHaveValue(/^[a-z]+_[a-z]+(_\d+)?$/);
-  await page.getByRole("button", { name: /Trend/ }).click();
-  const code = page.locator("pre").first();
-  await expect(code).toContainText("data={");
-  await expect(code).toContainText('"read_at": {"ALPHA": "1m"}');
-  await expect(code).toContainText('"align_to": "ALPHA"');
-  await expect(code).toContainText("def ");
-  const finalName = await name.inputValue();
-  await page.getByRole("button", { name: /Create alpha and open it/ }).click();
+  // the template and the file it will write, with the name and the data in it
+  await page.getByRole("radio", { name: /Trend/ }).check();
+  const preview = page.getByRole("region", { name: "Preview of the new file" });
+  await expect(preview).toContainText(NAME, { timeout: 15_000 });
+  await expect(preview).toContainText("universe");
+  await page.getByRole("button", { name: "Create alpha" }).click();
 
-  // the Studio opens on the alpha's own data and runs it without picking a dataset
-  await expect(page).toHaveURL(new RegExp(`/alphas/${finalName}$`));
+  // Studio opens on the new alpha, with its data line
+  await expect(page).toHaveURL(new RegExp(`/alphas/${NAME}$`));
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await expect(page.getByLabel("Dataset")).toHaveValue("");
-  await expect(page.getByText(/df is built from the OHLCV store/)).toBeVisible();
-  await page.locator("aside select").nth(1).selectOption("binance_perp"); // the profile: it may go short
-  await page.getByRole("button", { name: /Run backtest/ }).click();
-  await expect(page.getByText("Sharpe", { exact: true })).toBeVisible({ timeout: 40_000 });
-  void chosen;
+  await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^2 symbols\./)).toBeVisible();
 
-  // the library lists it: an alpha over instruments shows no data recipe, only its name
+  // what `alphas show` gives is the universe the screen showed
+  const shown = await (await cli(request, ["alphas", "show", NAME])).json();
+  expect(shown.data.universe).toEqual({
+    bar: "1d",
+    markets: ["binance_spot"],
+    filter: { search: "", categories: [], top: null, min_value: null },
+    include: [],
+    exclude: ["binance_spot:ETHUSDT"],
+  });
+
+  // the library lists it by its name
   await page.goto("/alphas");
-  await expect(page.getByRole("button", { name: new RegExp(`Open alpha ${finalName}`) })).toBeVisible();
-  await cli(request, ["alphas", "delete", finalName]);
-  for (const id of ["wiz_1m", "wiz_1d", `data_${finalName}`]) await cli(request, ["data", "delete", id]);
-  await cli(request, ["ohlcv", "delete", "--sources", "synthetic"]);
+  await expect(page.getByRole("button", { name: new RegExp(`Open alpha ${NAME}`) })).toBeVisible();
 });
