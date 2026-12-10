@@ -145,6 +145,29 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
     ]);
   });
 
+  it("builds the alerts commands (Spec 30 sections 14.7 and 14.8)", () => {
+    expect(argv.alertsList({ unread: false, limit: 50 })).toEqual(["alerts", "list", "--limit", "50"]);
+    expect(argv.alertsList({ unread: true, limit: 50 })).toEqual(["alerts", "list", "--unread", "--limit", "50"]);
+    // The count the badge polls: no items.
+    expect(argv.alertsList({ unread: false, limit: 0 })).toEqual(["alerts", "list", "--limit", "0"]);
+    expect(argv.alertsList({ unread: true, limit: 50, before: "al_1046" })).toEqual([
+      "alerts",
+      "list",
+      "--unread",
+      "--limit",
+      "50",
+      "--before",
+      "al_1046",
+    ]);
+    // No --before pair when it is not set, null, or empty.
+    expect(argv.alertsList({ unread: false, limit: 50, before: null })).toEqual(["alerts", "list", "--limit", "50"]);
+    expect(argv.alertsList({ unread: false, limit: 50, before: "" })).toEqual(["alerts", "list", "--limit", "50"]);
+
+    // The id is a positional, so it comes after `--`; `--through` is left out when it is false.
+    expect(argv.alertsRead("al_1047", true)).toEqual(["alerts", "read", "--through", "--", "al_1047"]);
+    expect(argv.alertsRead("al_1047", false)).toEqual(["alerts", "read", "--", "al_1047"]);
+  });
+
   it("builds version command", () => {
     expect(argv.version()).toEqual(["version"]);
   });

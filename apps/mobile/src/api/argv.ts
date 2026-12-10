@@ -343,6 +343,25 @@ export const argv = {
     return args;
   },
 
+  // Alerts (Spec 30 sections 14.7 and 14.8): the phone reads the PC's alerts and marks them read.
+  // `alerts read` is the phone's one new write and changes nothing but `read_at`.
+  alertsList(query: { unread: boolean; limit: number; before?: string | null }): string[] {
+    const args = ["alerts", "list"];
+    if (query.unread) {
+      args.push("--unread");
+    }
+    args.push("--limit", String(query.limit));
+    if (query.before) {
+      args.push("--before", query.before);
+    }
+    return args;
+  },
+
+  /** One alert, or with `through` that alert and every older unread one. */
+  alertsRead(id: string, through: boolean): string[] {
+    return through ? ["alerts", "read", "--through", "--", id] : ["alerts", "read", "--", id];
+  },
+
   // Version
   version(): string[] {
     return ["version"];
