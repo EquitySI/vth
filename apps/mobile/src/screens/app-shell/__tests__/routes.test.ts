@@ -86,10 +86,12 @@ describe("the routes of today", () => {
     const tabs = new Set(["index", "research", "live", "bots/index"]);
     for (const name of names.filter((n) => !tabs.has(n))) {
       const declared = layout.split("\n").find((line) => line.includes(`name="${name}"`)) ?? "";
-      expect(declared).toMatch(/href: null|legacy\(/);
+      expect(declared).toMatch(/\.\.\.hidden|legacy\(/);
     }
-    // legacy() is the one place that hides them.
-    expect(layout).toContain("href: null, title, headerShown: true");
+    // `hidden` is the one place that hides them, and it is not `href: null`, which expo-router 58 cannot open
+    // (legacyRoutes.test.tsx opens every one of them).
+    expect(layout).toContain("const hidden = { tabBarButton: () => null };");
+    expect(layout.replace(/^\s*\/\/.*$/gm, "")).not.toContain("href: null");
   });
 });
 
