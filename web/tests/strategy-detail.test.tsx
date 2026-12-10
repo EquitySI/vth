@@ -13,7 +13,8 @@ import { comparePair, endProblem, headerLine } from "../src/screens/strategy-det
 
 // A strategy's detail (S-41, Spec 16 section 18.38) on a fake PC: `strategies show`, the four views and Compare from the
 // address, `strategies diff`, Reproduce and Refit as one job each with a progress bar, the loading parts and "Updating".
-// Switching an account's version and starting paper are not here: no call starts with `strategies assign`.
+// Switching an account's version opens the dialog (tests/switch-version.test.tsx); starting paper is not here, and the page
+// itself sends no `strategies assign`.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -386,15 +387,15 @@ describe("the detail of a strategy", () => {
     await waitFor(() => expect(address()).toBe("/strategies/crypto_core"));
   });
 
-  it("opens Runs from the address with the accounts, their mode and version, and no way to switch one here", async () => {
+  it("opens Runs from the address with the accounts, their mode and version, and the buttons that open the switch dialog", async () => {
     open("/strategies/crypto_core?view=runs");
     await header();
     const accounts = await screen.findByRole("table", { name: "Accounts on a version of crypto_core" });
     expect(within(accounts).getByText("binance:main")).toBeInTheDocument();
     expect(within(accounts).getByText("Live")).toBeInTheDocument();
     expect(within(accounts).getByText("@2")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Switch/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Roll back|Unassign|More/ })).toBeNull();
+    expect(within(accounts).getByRole("button", { name: /Switch to @3/ })).toBeInTheDocument();
+    expect(within(accounts).getByRole("button", { name: /More changes of binance:main/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Start paper/ })).toBeNull();
   });
 
@@ -402,7 +403,7 @@ describe("the detail of a strategy", () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     const empty = show(3, { accounts: [], paper: [], stages: [] });
     open("/strategies/crypto_core?view=runs", { show: () => empty });
-    expect(await screen.findByText("Chưa tài khoản nào chạy phiên bản của crypto_core.")).toBeInTheDocument();
+    expect(await screen.findByText("Chưa tài khoản nào chạy phiên bản của crypto_core. Dùng Đổi cho tài khoản để gán.")).toBeInTheDocument();
     expect(screen.getByText("@3 chưa có giai đoạn nào.")).toBeInTheDocument();
   });
 
@@ -536,7 +537,7 @@ describe("loading and updating", () => {
 // ------------------------------------------------------------------------------------------------ no switching
 
 describe("no switching of a version", () => {
-  it("sends no `strategies assign`, `unassign`, `history`, `connectors accounts` or `paper start` in any view", async () => {
+  it("sends no `strategies assign`, `unassign`, `history` or `paper start` in any view, and offers Switch an account only once `connectors accounts` is read", async () => {
     for (const view of ["results", "members", "versions", "runs"]) {
       open(`/strategies/crypto_core?view=${view}`);
       await header();
@@ -545,9 +546,9 @@ describe("no switching of a version", () => {
       const sent = pc.calls.map((argv) => argv.slice(0, 2).join(" "));
       expect(sent.some((call) => /^strategies (assign|unassign|history)$/.test(call))).toBe(false);
       expect(pc.calls.some((argv) => argv[0] === "strategies" && argv[1] === "assign")).toBe(false);
-      expect(sent).not.toContain("connectors accounts");
       expect(sent).not.toContain("paper start");
-      expect(screen.queryByRole("button", { name: /Switch an account/ })).toBeNull();
+      // The fake PC does not serve `connectors accounts`: no account is offered, so the menu is off.
+      expect(screen.getByRole("button", { name: /Switch an account/ })).toBeDisabled();
       cleanup();
     }
   });

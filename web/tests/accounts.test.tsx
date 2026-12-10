@@ -174,6 +174,11 @@ const transport: Transport = {
       }
       case "connectors auth":
         return pc.auth(stdin ? (JSON.parse(stdin) as Record<string, string>) : null);
+      // The account detail's Strategy blocks (NEXT-50) read the account's changes and the saved strategies: none here.
+      case "strategies history":
+        return ok({ account: argv[2], items: [] });
+      case "strategies list":
+        return ok({ items: [] });
       default:
         return fail("UNEXPECTED", argv.join(" "));
     }

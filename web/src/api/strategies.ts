@@ -1,9 +1,11 @@
 /** The `vth` commands of the strategies area (Spec 40 section 11): one function per command the UI uses.
  *  Reads go through `run`, the long ones start jobs that the jobs panel shows (`startJob`).
- *  There is no `strategies assign` here: switching an account's version is NEXT-50's. */
+ *  `strategies assign` and `unassign` are the switch dialog's: a preview changes nothing, a confirm sends the preview's own id. */
 import { type CliEvent, opt, run } from "./cli";
 import { type Job, startJob } from "./jobs";
 import type {
+  AssignHistory,
+  AssignPreview,
   StrategiesView,
   StrategyDiff,
   StrategyFitRequest,
@@ -24,6 +26,44 @@ export const strategiesDiff = (a: string, b: string) => run<StrategyDiff>(["stra
 /** `strategies save RUN --name NAME --note TEXT` (`vt.strategies.version.v1`). The note may be empty. */
 export const strategiesSave = (runId: string, name: string, note: string) =>
   run<StrategyVersion>(["strategies", "save", runId, "--name", name, "--note", note]);
+
+// -- the switch of an account's version (Spec 40 section 10) -----------------------------------
+
+/** What an account is to run: "NAME@V", "rollback" (the version before the current one) or "none" (unassign). */
+export type SwitchTarget = string;
+
+/** The argv of a preview: `strategies assign KEY NAME@V`, `strategies assign KEY --rollback` or `strategies unassign KEY`.
+ *  Nothing else starts with `strategies assign` or `strategies unassign`. */
+export const assignArgv = (account: string, target: SwitchTarget): string[] =>
+  target === "none"
+    ? ["strategies", "unassign", account]
+    : target === "rollback"
+      ? ["strategies", "assign", account, "--rollback"]
+      : ["strategies", "assign", account, target];
+
+/** The confirm: the same argv with `--confirm PREVIEW_ID`. */
+export const assignConfirmArgv = (account: string, target: SwitchTarget, previewId: string): string[] => [
+  ...assignArgv(account, target),
+  "--confirm",
+  previewId,
+];
+
+/** `strategies assign|unassign KEY ...` without `--confirm` (`vt.strategies.assign.v1`): reads the account and changes nothing. */
+export const strategiesAssign = (account: string, target: SwitchTarget) => run<AssignPreview>(assignArgv(account, target));
+
+/** The same with `--confirm PREVIEW_ID`: records the change when no gate failed and nothing moved since the preview. */
+export const strategiesAssignConfirm = (account: string, target: SwitchTarget, previewId: string) =>
+  run<AssignPreview>(assignConfirmArgv(account, target, previewId));
+
+/** `strategies unassign KEY`: the preview of taking the account's version away; its positions stay as they are. */
+export const strategiesUnassign = (account: string) => strategiesAssign(account, "none");
+
+/** `strategies unassign KEY --confirm PREVIEW_ID`. */
+export const strategiesUnassignConfirm = (account: string, previewId: string) => strategiesAssignConfirm(account, "none", previewId);
+
+/** `strategies history KEY --limit N` (`vt.strategies.history.v1`), newest first. */
+export const strategiesHistory = (account: string, limit: number) =>
+  run<AssignHistory>(["strategies", "history", account, "--limit", limit]);
 
 // -- jobs -------------------------------------------------------------------------------------
 

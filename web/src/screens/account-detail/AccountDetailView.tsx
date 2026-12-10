@@ -7,11 +7,13 @@ import type {
   DriftReport,
   OpenOrder,
 } from "../../design/contract/connectors";
+import type { AssignTarget } from "../../design/contract/strategies";
 import type { ReactNode } from "react";
 import {
   Badge,
   Button,
   Card,
+  Columns,
   Dialog,
   Divider,
   EmptyState,
@@ -32,7 +34,9 @@ import { useNow } from "../shared/clock";
 import { formatAgo, formatClock, formatDateTime, plural } from "../shared/format";
 import { ModeBadge, StatusBadge, modeWords, STATUS_WORD } from "../connectors/badges";
 import { limitLines } from "../connectors/format";
+import { versionSentence } from "../switch-version/versions";
 import { Block } from "./Block";
+import { HistoryCard, StrategyCard } from "./StrategyBlocks";
 import {
   DRIFT_WORDS,
   amount,
@@ -48,7 +52,7 @@ import {
   sentOf,
   sideWord,
 } from "./format";
-import { hasMoreFills, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live } from "./screen";
+import { hasMoreFills, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live, type VersionBlocks } from "./screen";
 
 // S-19: Account detail with halt (Spec 16 section 18.19). A pure view of six ScreenStates, one for the
 // account and one for each block that loads on its own. Every platform can halt (D-111); resume is the
@@ -70,6 +74,13 @@ export interface AccountDetailViewProps {
   onNewOrder?: (() => void) | undefined;
   /** Opens the sign-in dialog; PC only: left out, the page says where to sign in. */
   onSignIn?: (() => void) | undefined;
+  /** The version's history, members and choices: the PC's Strategy blocks are drawn with them and `onSwitch`. */
+  versions?: VersionBlocks | undefined;
+  /** Opens the switch dialog for a target: "NAME@V", "rollback" or "none". PC only. */
+  onSwitch?: ((target: AssignTarget) => void) | undefined;
+  onOpenStrategy?: ((name: string, version: number) => void) | undefined;
+  /** The address asks for a switch and this device has none: it says where to do it. */
+  switchElsewhere?: boolean | undefined;
   /** The Halt sheet over the account (`components/halt`), drawn while a halt is asked. */
   dialog?: ReactNode | undefined;
 }
@@ -352,6 +363,8 @@ function AccountCard({
             { label: "Limits", value: limitLines(account).join(", ") },
             { label: "Signed in", value: account.session.present ? formatAgo(account.authenticated_at, now) : "Never" },
             { label: "Status changed", value: formatAgo(account.updated_at, now) },
+            // The PC has the Strategy card; the tablet and the phone show the version line only.
+            ...(platform === "pc" ? [] : [{ label: "Strategy", value: versionSentence(account.strategy) }]),
           ]}
         />
         <Divider />
@@ -466,7 +479,19 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           {`${amount(note.fill.qty)} ${note.fill.symbol} filled. The order left the open orders, and the balances and the drift were updated.`}
         </Notice>
       ))}
+      {props.switchElsewhere ? (
+        <Notice tone="info" icon="monitor" title="Switch versions on the PC">
+          {`Open ${accountKey} in the PC app to switch, roll back or unassign its version. Halt works from here.`}
+        </Notice>
+      ) : null}
       {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} /> : <HeadSkeleton slow={head.slow} />}
+      {pc && account && props.versions && props.onSwitch ? (
+        <Columns
+          ratio="1:2"
+          main={<StrategyCard account={account} versions={props.versions} onRetry={onRetry} onSwitch={props.onSwitch} onOpenStrategy={props.onOpenStrategy} />}
+          side={<HistoryCard versions={props.versions} onRetry={onRetry} />}
+        />
+      ) : null}
       {needsAuth && account ? (
         <Card title="Balances, orders and fills">
           <SignInOnPc account={account} onSignIn={props.onSignIn} />

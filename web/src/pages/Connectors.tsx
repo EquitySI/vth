@@ -5,6 +5,7 @@ import { ListDetail, PaneProvider, SideBySide, Text, UpdatingMark, useDevice } f
 import { AccountDetail } from "../screens/account-detail/AccountDetail";
 import { Connectors as CenterScreen } from "../screens/connectors/Connectors";
 import { SignInDialog } from "../screens/connectors/SignInDialog";
+import { createSwitchClient } from "../screens/switch-version/client";
 import { ORDER_ON_THE_PC } from "../screens/order-ticket/format";
 import { OrderTicket } from "../screens/order-ticket/OrderTicket";
 import { clientOrderId, dayOf } from "../screens/order-ticket/ticket";
@@ -40,9 +41,10 @@ function OrderTicketRoute({ accountKey, navigate }: { accountKey: string; naviga
   return <OrderTicket key={accountKey} api={ordersApi} accountKey={accountKey} now={now} initial={initial} />;
 }
 
-/** Accounts (S-18), an account's detail with Halt (S-19) and the order ticket (S-20). They are one address:
- * `/connectors` is the account center, `?account=<key>` opens the account (beside the list on a tablet), and on the PC
- * `&ticket=1` puts the order ticket beside the account. */
+/** Accounts (S-18), an account's detail with Halt (S-19), the order ticket (S-20) and the switch dialog (S-42). They are one
+ * address: `/connectors` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
+ * `&ticket=1` puts the order ticket beside the account, and `&assign=crypto_core%403`, `assign=rollback` or `assign=none` opens
+ * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing. */
 export function Connectors() {
   const navigate = useNavigate();
   const [query] = useSearchParams();
@@ -51,6 +53,7 @@ export function Connectors() {
   /** Counts the sign-ins that finished: the account is read again from the start. */
   const [signedIn, setSignedIn] = useState(0);
   const minute = useMinute();
+  const strategies = useMemo(() => createSwitchClient(), []);
   const go = (address: string, options?: { replace?: boolean | undefined }) => navigate(address, options);
   const account = query.get("account");
 
@@ -66,6 +69,12 @@ export function Connectors() {
       onBack={back}
       onNewOrder={newOrder}
       onSignIn={() => setSigningIn(key)}
+      strategies={strategies}
+      assign={query.get("assign")}
+      onAssign={(target) =>
+        target === null ? go(`/connectors?account=${key}`, { replace: true }) : go(`/connectors?account=${key}&assign=${encodeURIComponent(target)}`)
+      }
+      onOpenStrategy={(name, version) => go(`/strategies/${encodeURIComponent(name)}?version=${version}`)}
     />
   );
 
