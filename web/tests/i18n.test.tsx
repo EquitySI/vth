@@ -280,20 +280,21 @@ describe("System menu EN | VI switcher", () => {
     expect(en_).toHaveAttribute("aria-checked", "true");
     expect(vi_).toHaveAttribute("aria-checked", "false");
     expect(within(document.querySelector("header")!).queryByRole("group", { name: "Language" })).toBeNull();
-    expect(h1()).toBe("Overview");
+    expect(h1()).toBe("Home");
   });
 
   it("switches the visible labels between English and Vietnamese and remembers the choice", async () => {
     renderApp();
     expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
 
+    // Home's title is the design's, which this bridge keeps in English; the Vietnamese Home is in tests/home.test.tsx.
     switchTo("Tiếng Việt");
-    expect(h1()).toBe("Tổng quan");
+    expect(h1()).toBe("Home");
     expect(stored()).toBe("vi");
     expect(document.documentElement.lang).toBe("vi");
 
     switchTo("English");
-    expect(h1()).toBe("Overview");
+    expect(h1()).toBe("Home");
     expect(stored()).toBe("en");
     expect(document.documentElement.lang).toBe("en");
   });
@@ -301,7 +302,8 @@ describe("System menu EN | VI switcher", () => {
   it("starts in Vietnamese when that was saved", () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     renderApp();
-    expect(h1()).toBe("Tổng quan");
+    expect(h1()).toBe("Home");
+    expect(document.documentElement.lang).toBe("vi");
   });
 
   it("keeps the product names in English in the Vietnamese sidebar", () => {
@@ -322,29 +324,13 @@ describe("System menu EN | VI switcher", () => {
 });
 
 describe("pages follow the locale", () => {
-  it("Overview", async () => {
+  it("Home", async () => {
     renderApp();
-    expect(h1()).toBe("Overview");
-    expect(screen.getByText("With a backtest")).toBeInTheDocument();
-    expect(screen.getByText("Best by Sharpe")).toBeInTheDocument();
-    expect(screen.getByText("Recent runs")).toBeInTheDocument();
-    expect(screen.getByText("Market data")).toBeInTheDocument();
-    expect(screen.getByText("No backtests yet. Open an alpha and run one.")).toBeInTheDocument();
-
-    switchTo("Tiếng Việt");
-    expect(h1()).toBe("Tổng quan");
-    expect(screen.getByText(viMessages["overview.sub"])).toBeInTheDocument();
-    expect(screen.getByText("Đã có backtest")).toBeInTheDocument();
-    expect(screen.getByText("Tốt nhất theo Sharpe")).toBeInTheDocument();
-    expect(screen.getByText("Runs gần đây")).toBeInTheDocument();
-    expect(screen.getByText("Chưa có backtest nào. Hãy mở một alpha và chạy backtest.")).toBeInTheDocument();
-    expect(screen.getByText("Trạng thái")).toBeInTheDocument();
-    expect(screen.getByText("Thời gian")).toBeInTheDocument();
-    // terms stay English
-    expect(screen.getAllByText("Sharpe").length).toBeGreaterThan(0);
-    expect(screen.getByText("Max DD")).toBeInTheDocument();
-    expect(screen.getByText("OHLCV bars")).toBeInTheDocument();
-    expect(screen.queryByText("With a backtest")).not.toBeInTheDocument();
+    expect(h1()).toBe("Home");
+    // Every command fails here (the jobs are read in this window, not from a command), so each card says that and Home names no old card.
+    expect(await screen.findByText("Latest runs did not load")).toBeInTheDocument();
+    expect(screen.getByText("Live accounts did not load")).toBeInTheDocument();
+    expect(screen.queryByText("Best by Sharpe")).not.toBeInTheDocument();
   });
 
   it("Setup", async () => {
@@ -430,7 +416,7 @@ describe("pages follow the locale", () => {
     expect(h1()).toBe("Tutorial");
     expect(screen.getByLabelText("Search tutorial")).toBeInTheDocument();
     render(<MemoryRouter><Overview /></MemoryRouter>, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
-    expect(screen.getAllByText("Best by Sharpe").length).toBe(1);
+    expect(screen.getAllByText("Latest runs").length).toBe(1);
   });
 
   it("a locale change does not remount the page state", () => {

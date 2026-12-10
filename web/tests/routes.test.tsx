@@ -14,6 +14,7 @@ import { Devices } from "../src/pages/Devices";
 import { Download } from "../src/pages/Download";
 import { NewAlpha } from "../src/pages/NewAlpha";
 import { Optimize } from "../src/pages/Optimize";
+import { Examples } from "../src/pages/Examples";
 import { Overview } from "../src/pages/Overview";
 import { Paper } from "../src/pages/Paper";
 import { Plugins } from "../src/pages/Plugins";
@@ -49,9 +50,10 @@ vi.mock("../src/api/desktop", () => ({
   pickFolder: vi.fn(async () => null),
 }));
 
-// The route table as `web/src/main.tsx` had it before the split: every address and the page it shows.
+// The route table as `web/src/main.tsx` had it before the split: every address and the page it shows (and /examples, which Home opens).
 const TODAY: [string, string, ComponentType][] = [
   ["/", "/", Overview],
+  ["/examples", "/examples", Examples],
   ["/alphas", "/alphas", Alphas],
   ["/alphas/new", "/alphas/new", NewAlpha],
   ["/alphas/ema_cross", "/alphas/:name", Studio],
