@@ -70,24 +70,6 @@ export function pageOf(view: BotsView, query: string, limit: number): BotsPage {
   return { groups, matched, shown: Math.min(matched, limit), total: view.items.length };
 }
 
-/** The id of a new bot, made from its name (Spec 31 section 2.2: 2 to 32 characters of a-z, 0-9 and hyphens), numbered
- * while taken. `father` is the chief of staff's. A name with no Latin letter or digit becomes `bot`. The form never
- * asks for it. */
-export function botIdOf(name: string, taken: readonly string[]): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 28)
-    .replace(/-+$/g, "");
-  const base = slug.length >= 2 ? slug : "bot";
-  let id = base;
-  for (let at = 2; id === "father" || taken.includes(id); at += 1) {
-    id = `${base}-${at}`;
-  }
-  return id;
-}
-
 export interface NewBotForm {
   /** null while the templates load. */
   templates: BotTemplate[] | null;
@@ -179,15 +161,15 @@ export function botsReducer(ui: BotsUi, action: BotsAction): BotsUi {
   }
 }
 
-/** What Create sends: only what was filled in (Spec 39 section 8.2), with the id made here from the name, or the
- * template's name when none was typed. */
-export function inputOf(form: NewBotForm, taken: readonly string[]): { input: NewBotInput } | { problems: { field: string; message: string }[] } {
+/** What Create sends: only what was filled in (Spec 39 section 8.2). No id goes: `bots create` makes it from the name, or
+ * from the template's name when none was typed (D-130, Spec 16 section 13.4). */
+export function inputOf(form: NewBotForm): { input: NewBotInput } | { problems: { field: string; message: string }[] } {
   const template = form.templates?.find((entry) => entry.id === form.template);
   if (!template) {
     return { problems: [{ field: "template", message: "Pick what it does." }] };
   }
   const name = form.name.trim();
-  return { input: { template: template.id, id: botIdOf(name || template.name, taken), name, department: form.department, harness: form.harness } };
+  return { input: { template: template.id, name, department: form.department, harness: form.harness } };
 }
 
 /** A conversation that was added to a bot while the page was open. */

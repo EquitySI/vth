@@ -68,8 +68,7 @@ export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed,
     if (!ui.form) {
       return;
     }
-    const taken = data?.items.map((bot) => bot.id) ?? [];
-    const result = inputOf(ui.form, taken);
+    const result = inputOf(ui.form);
     if ("problems" in result) {
       dispatch({ type: "refused", error: { code: "USAGE", message: "Check the fields below.", problems: result.problems, retryable: false, command: null } });
       return;

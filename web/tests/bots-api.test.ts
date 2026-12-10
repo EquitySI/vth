@@ -476,7 +476,7 @@ describe("the bots screens' client", () => {
     await expect(api.saveProfile("x", { general: { harness: null }, files: { "SOUL.md": { text: "t", sha256: "s" } } })).rejects.toMatchObject({ view: { code: "USAGE" } });
     expect(seen).toHaveLength(0);
 
-    await api.create({ template: "quant-researcher", id: "ignored", name: "", department: null, harness: null });
+    await api.create({ template: "quant-researcher", name: "", department: null, harness: null });
     expect(seen[0]?.argv).toEqual(["bots", "create", "--template", "quant-researcher"]);
   });
 
