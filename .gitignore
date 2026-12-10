@@ -51,3 +51,7 @@ apps/tui/target/
 
 # the built web UI copied into the package by release.yml
 vector_trading/webui/
+
+# Expo prebuild output: generated, never committed (Spec 30 5.9.4 point 1)
+/apps/mobile/android
+/apps/mobile/ios

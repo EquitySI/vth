@@ -338,4 +338,38 @@ describe("Pairing API", () => {
       );
     });
   });
+  describe("https targets (Spec 30 Section 5.9.4)", () => {
+    const FP = "ab".repeat(32);
+    const secure: Target = { scheme: "https", host: "10.0.0.5", port: 8765, fp: FP };
+
+    it("never lets the platform trust store decide: no module and no injected fetch means no request", async () => {
+      const calls = jest.fn();
+      const original = globalThis.fetch;
+      globalThis.fetch = calls as unknown as typeof fetch;
+      try {
+        await expect(pair(secure, "ABCD-EFGH", "Phone", "android")).rejects.toMatchObject({ kind: "NETWORK" });
+        await expect(
+          me({ ...secure, token: "t", deviceId: "d", deviceName: "p", serverName: "s", serverVersion: "1", homeLabel: "h", pairedAt: "x" } as Pairing)
+        ).rejects.toMatchObject({ kind: "NETWORK" });
+      } finally {
+        globalThis.fetch = original;
+      }
+      expect(calls).not.toHaveBeenCalled();
+    });
+
+    it("sends the code through an injected fetch only after it is given one", async () => {
+      const fetchFn = jest.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ device_id: "d", token: "t", scope: "mobile", server: { name: "s", version: "1", home_label: "h" } }),
+            { status: 200 }
+          )
+      );
+
+      const res = await pair(secure, "abcd-efgh", "Phone", "android", { fetchFn: fetchFn as unknown as typeof fetch });
+
+      expect(res.device_id).toBe("d");
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    });
+  });
 });

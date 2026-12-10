@@ -1,6 +1,5 @@
-import { fetch as expoFetch } from "expo/fetch";
 import { RemoteError } from "./errors";
-import { formatBaseUrl } from "./http";
+import { formatBaseUrl, selectFetch } from "./http";
 import { normalizeFingerprint } from "./tls";
 import type { Pairing } from "../connection/store";
 
@@ -50,7 +49,7 @@ export async function pair(
   platform: "ios" | "android",
   options?: PairingOptions
 ): Promise<PairResponse> {
-  const fetchFn = options?.fetchFn || expoFetch;
+  const fetchFn = selectFetch(target.scheme, target.fp, options?.fetchFn);
   const timeoutMs = options?.timeoutMs ?? 10000;
   if (target.scheme === "https") {
     const fp = target.fp ? normalizeFingerprint(target.fp) : null;
@@ -167,7 +166,7 @@ export async function me(
   connection: Pairing,
   options?: PairingOptions
 ): Promise<MeResponse> {
-  const fetchFn = options?.fetchFn || expoFetch;
+  const fetchFn = selectFetch(connection.scheme, connection.fp, options?.fetchFn);
   const timeoutMs = options?.timeoutMs ?? 10000;
   const base = formatBaseUrl(connection.scheme, connection.host, connection.port);
 
@@ -220,7 +219,7 @@ export async function unpair(
   connection: Pairing,
   options?: PairingOptions
 ): Promise<void> {
-  const fetchFn = options?.fetchFn || expoFetch;
+  const fetchFn = selectFetch(connection.scheme, connection.fp, options?.fetchFn);
   const timeoutMs = options?.timeoutMs ?? 10000;
   const base = formatBaseUrl(connection.scheme, connection.host, connection.port);
 

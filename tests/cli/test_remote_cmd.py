@@ -803,10 +803,10 @@ def test_serve_banner_tls_network_line_is_the_spec_text() -> None:
     assert "pinned certificate" not in banner
     spec = (Path(__file__).resolve().parents[2] / "specs/30_MOBILE_REMOTE.md").read_text()
     section = spec.split("### 5.4 ", 1)[1].split("### 5.5 ", 1)[0]
-    assert lines[1].removeprefix("  network    ") in section
+    assert lines[1] in section.splitlines()
 
 
-def test_serve_tls_help_says_a_self_signed_certificate() -> None:
+def test_serve_tls_help_says_a_self_signed_certificate(pbt: Callable[..., Out]) -> None:
     """The --tls help no longer says "pinned" (Spec 30 §5.9.4 point 8)."""
     res = pbt("serve", "--help")
     flat = " ".join((res.stdout + res.stderr).replace("│", " ").split())

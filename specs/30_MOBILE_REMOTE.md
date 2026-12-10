@@ -803,10 +803,13 @@ pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)
 
 An IPv6 address is written in brackets in the URL lines.
 
-With `--tls` the first line says `https://`, the network line is `TLS with a self-signed
-certificate: traffic is encrypted; the phone app trusts only the fingerprint below (5.9)` whatever
-the address class, a line `  fingerprint <64 hex characters>` follows the addresses line, and the
-pairing link starts with `https://`.
+With `--tls` the first line says `https://`, the network line is the following whatever the address
+class, a line `  fingerprint <64 hex characters>` follows the addresses line, and the pairing link starts
+with `https://`:
+
+```
+  network    TLS with a self-signed certificate: traffic is encrypted; the phone app trusts only the fingerprint below
+```
 
 ### 5.5 `server.json`
 

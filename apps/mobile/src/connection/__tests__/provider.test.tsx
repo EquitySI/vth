@@ -5,7 +5,7 @@ import NetInfo, { type NetInfoState, NetInfoStateType } from "@react-native-comm
 import { ConnectionProvider, useConnection } from "../provider";
 import { connectionStore, type Pairing } from "../store";
 import * as pairingApi from "../../api/pairing";
-import { RemoteError } from "../../api/errors";
+import { CERTIFICATE_MESSAGE, RemoteError } from "../../api/errors";
 
 jest.mock("../store");
 jest.mock("../../api/pairing");
@@ -401,5 +401,86 @@ describe("ConnectionProvider", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+  it("goes to unreachable at once on a CERTIFICATE failure, shows its text, does not retry on its own and Retry tries once", async () => {
+    jest.useFakeTimers();
+    try {
+      const pinned: Pairing = { ...mockPairing, scheme: "https", fp: "ab".repeat(32) };
+      (connectionStore.load as jest.Mock).mockResolvedValue(pinned);
+      (pairingApi.me as jest.Mock).mockRejectedValue(new RemoteError("CERTIFICATE", CERTIFICATE_MESSAGE));
+
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <ConnectionProvider jitterFn={() => 1.0}>{children}</ConnectionProvider>
+      );
+      const { result } = await renderHook(() => useConnection(), { wrapper });
+
+      await waitFor(() => expect(result.current.state).toBe("unreachable"));
+      expect(result.current.error).toBe(CERTIFICATE_MESSAGE);
+      expect(result.current.recentErrors[0]).toMatchObject({ kind: "CERTIFICATE", command: "me" });
+      expect(pairingApi.me).toHaveBeenCalledTimes(1);
+
+      // Minutes pass: no timer asks the PC again.
+      await act(async () => {
+        jest.advanceTimersByTime(5 * 60 * 1000);
+        await Promise.resolve();
+      });
+      expect(result.current.state).toBe("unreachable");
+      expect(pairingApi.me).toHaveBeenCalledTimes(1);
+
+      // Retry tries once; the PC still presents another certificate.
+      await act(async () => {
+        await result.current.retry();
+      });
+      await waitFor(() => expect(result.current.state).toBe("unreachable"));
+      expect(pairingApi.me).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        jest.advanceTimersByTime(5 * 60 * 1000);
+        await Promise.resolve();
+      });
+      expect(pairingApi.me).toHaveBeenCalledTimes(2);
+
+      // The certificate is right again: Retry connects.
+      (pairingApi.me as jest.Mock).mockResolvedValue({
+        device_id: "d_123",
+        name: "Phone",
+        platform: "ios",
+        scope: "mobile",
+        created: "2026-11-22T04:30:00Z",
+        last_seen: "2026-11-22T04:45:00Z",
+        server: mockServerInfo,
+      });
+      await act(async () => {
+        await result.current.retry();
+      });
+      await waitFor(() => expect(result.current.state).toBe("connected"));
+      expect(result.current.error).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("refuses an https pairing's commands in a build without the pinning module, never using the platform trust", async () => {
+    const pinned: Pairing = { ...mockPairing, scheme: "https", fp: "ab".repeat(32) };
+    (connectionStore.load as jest.Mock).mockResolvedValue(pinned);
+    (pairingApi.me as jest.Mock).mockResolvedValue({
+      device_id: "d_123",
+      name: "Phone",
+      platform: "ios",
+      scope: "mobile",
+      created: "2026-11-22T04:30:00Z",
+      last_seen: "2026-11-22T04:45:00Z",
+      server: mockServerInfo,
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConnectionProvider>{children}</ConnectionProvider>
+    );
+
+    const { result } = await renderHook(() => useConnection(), { wrapper });
+    await waitFor(() => expect(result.current.state).toBe("connected"));
+
+    // No module in jest: the https transport refuses before any request.
+    await act(async () => {
+      await expect(result.current.transport!.run(["version"])).rejects.toMatchObject({ kind: "NETWORK" });
+    });
   });
 });
