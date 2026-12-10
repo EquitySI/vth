@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { keys as connectorKeys } from "../api/connectors";
 import { cancelJob } from "../api/jobs";
+import { announceHalted, onHaltedAnswer } from "../api/trading";
 import { isDesktop } from "../api/desktop";
+import type { AccountHead } from "../design/contract/connectors";
 import type { PaletteAction } from "../design/contract/palette";
 import { useViewportWidth } from "../design/primitives";
 import { breakpoint } from "../design/tokens/tokens";
@@ -12,11 +16,13 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
+import { HaltSheet } from "./halt/HaltSheet";
 import { useAlertsBar } from "./alerts/useAlertsBar";
 import { BotDock } from "./dock/BotDock";
 import { NewBotFromTemplateDialog } from "./dock/NewBotFromTemplateDialog";
 import { useDockState } from "./dock/useDockState";
 import { usePageContext } from "./dock/usePageContext";
+import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
 import { PaletteHost } from "./workspace/PaletteHost";
 import { hasScreen, useRouteTable } from "./workspace/routeTable";
 import { useShell } from "./workspace/useShell";
@@ -53,6 +59,16 @@ function Workspace() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Halt from the top bar (Spec 16 section 18.19): the one sheet asks first; the answer tells the views that show the account.
+  const qc = useQueryClient();
+  const [haltAsking, setHaltAsking] = useState<string | null>(null);
+  const [halted, setHalted] = useState<string | null>(null);
+  // A halt answered anywhere (Live, Home, the palette, here) changes the shell's accounts: they are read again.
+  const haltedHere = (head: AccountHead) => {
+    announceHalted(head);
+    setHalted(head.key);
+  };
+  useEffect(() => onHaltedAnswer(() => void qc.invalidateQueries({ queryKey: connectorKeys.accounts() })), [qc]);
   const [theme, setTheme] = useThemePref();
   const workspace = useWorkspace();
   const [visit, startAnew] = usePopped();
@@ -136,7 +152,9 @@ function Workspace() {
           onCancelJob={cancelJob}
           // The top bar's places of the accounts that trade with their Halt, and of the alerts bell (Spec 16 section 14.1
           // item 2): each is filled by the package that builds it, here and nowhere else.
-          topBarLive={null}
+          onHaltAsk={setHaltAsking}
+          halted={halted}
+          onDismissHalted={() => setHalted(null)}
           topBarAlerts={alerts.bell}
           toasts={alerts.toasts}
           dockOpen={dock.open}
@@ -162,14 +180,28 @@ function Workspace() {
       </div>
       {location.pathname === "/setup" ? null : <BotDock state={dock} patch={patchDock} page={page} onBusyChange={setBusyBot} />}
       {paletteOpen ? (
-        <PaletteHost
-          table={table}
-          accounts={shell.data?.accounts ?? []}
-          recent={workspace.recent}
-          onUse={workspace.use}
-          onOpen={open}
-          onAction={act}
-          onClose={() => setPaletteOpen(false)}
+        <HaltAccountsContext.Provider value={{ accounts: shell.data?.accounts ?? [], onHalted: haltedHere }}>
+          <PaletteHost
+            table={table}
+            accounts={shell.data?.accounts ?? []}
+            recent={workspace.recent}
+            onUse={workspace.use}
+            onOpen={open}
+            onAction={act}
+            onClose={() => setPaletteOpen(false)}
+          />
+        </HaltAccountsContext.Provider>
+      ) : null}
+      {haltAsking ? (
+        <HaltSheet
+          account={haltAsking}
+          environment={shell.data?.accounts.find((account) => account.key === haltAsking)?.environment}
+          onDone={(answer) => {
+            setHaltAsking(null);
+            if (answer) {
+              haltedHere(answer);
+            }
+          }}
         />
       ) : null}
       {updateOpen ? <UpdateDialog onClose={() => setUpdateOpen(false)} /> : null}

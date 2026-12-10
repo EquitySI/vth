@@ -104,7 +104,6 @@ describe("the figures", () => {
     expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("2");
     expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("1 queued");
     expect(figures().getAllByRole("listitem")).toHaveLength(4);
-    expect(screen.queryByRole("button", { name: /^Halt/ })).toBeNull();
   });
 
   it("writes the figures as the commands answered, with no total across accounts or currencies", async () => {
@@ -140,7 +139,7 @@ describe("the figures", () => {
 });
 
 describe("the accounts and the latest runs", () => {
-  it("lists each account with its status and money, and no Halt button", async () => {
+  it("lists each account with its status and money, and a Halt button on each account not halted", async () => {
     renderHome();
     const list = await screen.findByRole("list", { name: "Live accounts" });
     const rows = within(list).getAllByRole("listitem");
@@ -153,7 +152,10 @@ describe("the accounts and the latest runs", () => {
     expect(rows[1]).toHaveTextContent("Halted");
     expect(rows[2]).toHaveTextContent("Needs authorization");
     expect(screen.getByText("1 account halted")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Halt/ })).toBeNull();
+    // Halt is offered for every account that is not halted yet, whatever its status (Spec 16 section 13.1).
+    expect(within(rows[0] as HTMLElement).getByRole("button", { name: "Halt binance:main" })).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).queryByRole("button", { name: /^Halt/ })).toBeNull();
+    expect(within(rows[2] as HTMLElement).getByRole("button", { name: /^Halt/ })).toBeInTheDocument();
   });
 
   it("shows the five latest runs, each with the metrics line in its order and a dash for a missing number", async () => {
@@ -548,7 +550,8 @@ describe("every text of Home and Generate examples has a Vietnamese entry", () =
     renderHome(fakeApi({ paper: () => Promise.reject(apiError("PAPER_ERROR", "The paper file is locked.")) }));
     await screen.findByRole("list", { name: "Latest runs" });
     // The PC's own message is what it said, in its words.
-    expect(missing(textsOf(document.body))).toEqual(["The paper file is locked."]);
+    // A Halt button names its account: "Halt {}" keeps the term, so the text reads the same in both languages.
+    expect(missing(textsOf(document.body))).toEqual(["Halt binance:main", "Halt bybit:desk", "The paper file is locked."]);
   });
 
   it("Home while it loads and when it is empty", async () => {

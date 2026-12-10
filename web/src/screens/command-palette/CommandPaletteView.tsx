@@ -5,8 +5,8 @@ import { idsOf, kindWord, resultsOf, selectedOf, type PaletteUi } from "./palett
 
 // S-34: the Command palette (Spec 16 section 18.31), an overlay over every view on the PC. Type to filter the
 // screens, the commands and what the pages cached; the arrow keys move, Enter runs, Escape closes. A command that
-// halts an account asks first with the sheet of 18.19 (added by the package that builds it). It sends no command
-// while typing.
+// halts an account asks first with the sheet of 18.19, the same as the top bar and Home (the container draws it). It
+// sends no command while typing.
 
 export interface CommandPaletteViewProps {
   entries: readonly PaletteItem[];

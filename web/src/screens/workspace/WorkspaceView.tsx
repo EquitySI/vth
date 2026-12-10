@@ -4,9 +4,12 @@ import type { ScreenState } from "../../design/contract/common";
 import type { JobRow, ShellFailures, ShellView, SidebarBot as Bot } from "../../design/contract/workspace";
 import {
   BarCopy,
+  BarGroup,
+  BarGroupText,
   BarLink,
   BarNote,
   BarToggle,
+  Button,
   Menu,
   Notice,
   Popover,
@@ -52,7 +55,7 @@ import {
 } from "./sidebar";
 import { systemMenu, systemPick, type ReviewAid, type ThemeChoice } from "./systemMenu";
 import { moreLine } from "./toasts";
-import { jobsButton, paperState, viewCount } from "./topbar";
+import { jobsButton, paperState, trading, viewCount } from "./topbar";
 
 // S-01: the workspace shell (Spec 16 section 14, as UX-01 changed it): the sidebar with its sections, their
 // views, the bots and the system menu, a top bar with the state of the PC, and one view. A pure view of the shell's data; the prototype's container drives it.
@@ -84,9 +87,13 @@ export interface WorkspaceViewProps {
   jobsOpen: boolean;
   onJobsOpen: (open: boolean) => void;
   onCancelJob: (id: string) => void;
-  /** The top bar's place for the accounts that trade, with their Halt (Spec 16 section 14.1 item 2): empty until the
-   * package that builds Halt fills it. */
-  topBarLive?: ReactNode;
+  /** The list of accounts to halt open from the start: the gallery draws it so. */
+  haltChoosing?: boolean | undefined;
+  /** Halt was pressed for an account: the shell asks first with the halt sheet (Spec 16 section 18.19). */
+  onHaltAsk: (key: string) => void;
+  /** The account that was just halted: a toast says so until it is dismissed. */
+  halted?: string | null | undefined;
+  onDismissHalted?: (() => void) | undefined;
   /** The top bar's place for the alerts bell: empty until the package that builds Alerts fills it. */
   topBarAlerts?: ReactNode;
   /** The toasts of new warning and critical alerts (Spec 16 section 18.34): at most three, and how many more. */
@@ -131,6 +138,19 @@ export function toastItems(
     onAction: () => onOpen(alert),
     onDismiss: () => onDismiss(alert.id),
   }));
+}
+
+function haltedToast(key: string, onOpen: (address: string) => void, onDismiss: () => void): ToastItem {
+  return {
+    id: `halted:${key}`,
+    tone: "warning",
+    icon: "halt",
+    title: `Halted: ${key}`,
+    text: "New orders stop until someone resumes it on the PC. Orders already open stay on the book.",
+    actionLabel: "Open",
+    onAction: () => onOpen(`/connectors?account=${encodeURIComponent(key)}`),
+    onDismiss,
+  };
 }
 
 interface TreeProps {
@@ -242,6 +262,9 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const offline = (data !== null && !data.server.ok) || failures.server !== undefined;
   const jobs = jobsButton(data, failures.jobs);
   const paper = paperState(data, failures.paper);
+  const accounts = data?.accounts ?? [];
+  const live = trading(accounts);
+  const halted = data?.live.halted ?? 0;
   const onChat = path === "/chat";
 
   const side = shown ? (
@@ -335,7 +358,35 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         <JobsList state={props.jobs} fresh={props.freshJobs} onOpen={props.onOpen} onCancel={props.onCancelJob} onRetry={props.onRetry} />
       </Popover>
       {paper ? <BarLink icon="paper" text={paper.text} short={paper.short} tone={paper.tone} title={paper.title} {...plain("/paper")} /> : null}
-      {props.topBarLive}
+      {failures.live ? (
+        <BarLink icon="zap" text="Accounts -" short="-" tone="warning" title={`Accounts -, not available: ${failures.live}`} {...plain("/connectors")} />
+      ) : live.length > 0 ? (
+        <BarGroup label="Live trading">
+          <BarGroupText>{live.length === 1 ? `${live[0]?.key} live` : `${live.length} live`}</BarGroupText>
+          {live.length === 1 && live[0] ? (
+            <Button variant="danger" size="sm" icon="halt" label="Halt" context={live[0].key} popup="dialog" onPress={() => props.onHaltAsk(live[0]?.key ?? "")} />
+          ) : (
+            <Menu
+              label="Halt an account"
+              text="Halt"
+              icon="halt"
+              look="danger"
+              align="end"
+              header="Choose the account to halt"
+              defaultOpen={props.haltChoosing}
+              groups={[
+                {
+                  id: "accounts",
+                  items: live.map((account) => ({ id: account.key, label: account.key, hint: account.environment === "LIVE" ? "Live" : "Sandbox" })),
+                },
+              ]}
+              onPick={props.onHaltAsk}
+            />
+          )}
+        </BarGroup>
+      ) : halted > 0 ? (
+        <BarLink icon="halt" text={`${halted} halted`} short={String(halted)} tone="danger" {...plain("/connectors")} />
+      ) : null}
       {props.topBarAlerts}
       {onChat ? null : (
         <BarToggle
@@ -351,6 +402,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
 
   const items = [
     ...(props.toasts ? toastItems(props.toasts.alerts, props.toasts.onOpen, props.toasts.onDismiss) : []),
+    ...(props.halted ? [haltedToast(props.halted, props.onOpen, () => props.onDismissHalted?.())] : []),
   ];
 
   return (
@@ -368,7 +420,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         viewKey={props.viewKey ?? address}
         dock={props.dockOpen && !onChat ? props.dock : undefined}
         toasts={
-          props.toasts ? (
+          props.toasts || props.halted ? (
             <ToastStack label="New alerts" toasts={items} more={moreLine(props.toasts?.more ?? 0) ?? undefined} />
           ) : undefined
         }

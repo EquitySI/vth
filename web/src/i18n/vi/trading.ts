@@ -21,4 +21,15 @@ export const trading: Readonly<Record<string, string>> = {
   "Test connector: {}": "Connector thử nghiệm: {}",
   "{}, test connector": "{}, connector thử nghiệm",
   "Test money, and no network. The connector decides it.": "Tiền thử và không dùng mạng. Do connector quyết định.",
+  // Live, Orders and Positions (per-account reads)
+  "Reading...": "Đang đọc...",
+  "Reading {}...": "Đang đọc {}...",
+  "Sign in on the PC": "Đăng nhập trên PC",
+  "Retry": "Thử lại",
+  "Limit at {}": "Giới hạn tại {}",
+  "Retry {}": "Thử lại {}",
+  "{} could not be read": "Không đọc được {}",
+  "The read failed.": "Lần đọc thất bại.",
+  "Equity {}": "Vốn {}",
+  "No open positions.": "Không có vị thế đang mở.",
 };
