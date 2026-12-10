@@ -1,0 +1,355 @@
+import { Children, createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, type HostInstance, type ScrollViewInstance, Text as NativeText, View } from "react-native";
+import { app, borderWidth, layout, radius, space, target } from "../tokens/tokens";
+import { Button } from "./controls";
+import { useDevice, useShellSlots } from "./device";
+import { Icon } from "./icons";
+import { InCardContext } from "./grouped";
+import { Dot, type DotTone } from "./mobile";
+import { Heading } from "./text";
+import { size as scale, useColors, weight as weights } from "./theme";
+
+export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
+/** The scroll of the open screen: a part of it asks to be brought into view (a settings section). */
+const ScrollContext = createContext<((node: HostInstance | null) => void) | null>(null);
+
+export function useScrollTo(): (node: HostInstance | null) => void {
+  return useContext(ScrollContext) ?? (() => undefined);
+}
+
+/** Whether the screen is in the focused pane (or the only one). Only that one is the page's main. */
+const PaneContext = createContext<{ focused: boolean }>({ focused: true });
+
+export function PaneProvider({ focused, children }: { focused: boolean; children: ReactNode }) {
+  return <PaneContext.Provider value={{ focused }}>{children}</PaneContext.Provider>;
+}
+
+export interface ScreenProps {
+  title: string;
+  /** A line under the title: the object's id, a count, the time of the data. */
+  subtitle?: string | undefined;
+  /** The way back, shown before the title. */
+  back?: { label: string; onPress: () => void } | undefined;
+  /** Shown after the title: a live status or the screen's actions. */
+  aside?: ReactNode | undefined;
+  /** The phone and tablet's large page title; the PC ignores this and the three below. */
+  large?: boolean | undefined;
+  /** Under a large title: the state of what the page is about, before the subtitle. */
+  status?: { tone: DotTone; label: string; announce?: boolean | undefined } | undefined;
+  /** Under a large title: the paired PC and whether it answers. */
+  host?: boolean | undefined;
+  /** Under a large title: the open tab's views (a tab's own pages, not a page opened from them). */
+  views?: boolean | undefined;
+  /** What floats at the bottom of the screen: a FloatingBar. */
+  dock?: ReactNode | undefined;
+  children: ReactNode;
+}
+
+/** One screen: its title, the way back, the content, scrolling under them; what floats stays at the bottom. */
+export function Screen({ title, subtitle, back, aside, large, status, host, views, dock, children }: ScreenProps) {
+  const { platform, classic } = useDevice();
+  const colors = useColors();
+  const slots = useShellSlots();
+  const scroll = useRef<ScrollViewInstance>(null);
+  const scrollTo = (node: HostInstance | null) => {
+    const inner = scroll.current?.getInnerViewRef();
+    if (node && inner) {
+      node.measureLayout(inner, (_x: number, y: number) => scroll.current?.scrollTo({ y, animated: true }), () => undefined);
+    }
+  };
+  const big = platform === "app" && !classic && Boolean(large);
+  const header = big ? (
+    <View style={{ gap: space[3], minWidth: 0 }}>
+      {back ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={back.label}
+          onPress={back.onPress}
+          style={{ alignItems: "center", alignSelf: "flex-start", backgroundColor: colors.app.fill, borderRadius: radius.pill, height: target.touch, justifyContent: "center", width: target.touch }}
+        >
+          <Icon name="chevronLeft" size={22} />
+        </Pressable>
+      ) : null}
+      <View style={{ alignItems: "flex-start", flexDirection: "row", gap: space[4], justifyContent: "space-between" }}>
+        <View style={{ flexShrink: 1, gap: space[1], minWidth: 0 }}>
+          <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: app.title, fontWeight: weights.bold, lineHeight: Math.round(app.title * 1.2) }}>
+            {title}
+          </NativeText>
+          {host && slots.host ? (
+            <Dot
+              tone={slots.host.tone}
+              label={
+                <>
+                  <NativeText translate="no">{slots.host.name}</NativeText>
+                  {" · "}
+                  <NativeText>{slots.host.word}</NativeText>
+                </>
+              }
+            />
+          ) : status ? (
+            <Dot
+              tone={status.tone}
+              label={
+                <>
+                  <NativeText accessibilityLiveRegion={status.announce ? "polite" : undefined}>{status.label}</NativeText>
+                  {subtitle ? (
+                    <>
+                      {" · "}
+                      <NativeText>{subtitle}</NativeText>
+                    </>
+                  ) : null}
+                </>
+              }
+            />
+          ) : subtitle ? (
+            <NativeText style={{ color: colors.text.muted, fontSize: app.context }}>{subtitle}</NativeText>
+          ) : null}
+        </View>
+        {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
+      </View>
+      {views ? slots.views : null}
+    </View>
+  ) : (
+    <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2], minHeight: target.control }}>
+      {back ? <Button label={back.label} icon="chevronLeft" variant="ghost" onPress={back.onPress} /> : null}
+      <View style={{ alignItems: "baseline", columnGap: space[3], flex: 1, flexDirection: "row", flexWrap: "wrap", minWidth: 0 }}>
+        <NativeText accessibilityRole="header" style={{ color: colors.text.default, fontSize: scale.lg, fontWeight: weights.bold, lineHeight: Math.round(scale.lg * 1.25) }}>
+          {title}
+        </NativeText>
+        {subtitle ? <NativeText style={{ color: colors.text.muted, fontSize: scale.sm }}>{subtitle}</NativeText> : null}
+      </View>
+      {aside ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{aside}</View> : null}
+    </View>
+  );
+  return (
+    <View accessibilityLabel={title} style={{ backgroundColor: colors.bg.canvas, flex: 1, minHeight: 0 }}>
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={{
+          flexGrow: 1,
+          gap: big ? space[4] : space[3],
+          maxWidth: layout.content,
+          paddingBottom: space[5],
+          paddingHorizontal: big ? space[5] : space[4],
+          paddingTop: big ? space[4] : space[3],
+          width: "100%",
+        }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <ScrollContext.Provider value={scrollTo}>
+          {header}
+          {children}
+        </ScrollContext.Provider>
+      </ScrollView>
+      {big && dock ? (
+        <View pointerEvents="box-none" style={{ bottom: app.dockBottom, paddingBottom: space[4], paddingHorizontal: space[5], paddingTop: space[3] }}>
+          {dock}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export interface StackProps {
+  gap?: Space | undefined;
+  direction?: "column" | "row" | undefined;
+  align?: "start" | "center" | "end" | "stretch" | "baseline" | undefined;
+  justify?: "start" | "center" | "end" | "between" | undefined;
+  wrap?: boolean | undefined;
+  children: ReactNode;
+}
+
+const FLEX = {
+  start: "flex-start",
+  center: "center",
+  end: "flex-end",
+  stretch: "stretch",
+  baseline: "baseline",
+  between: "space-between",
+} as const;
+
+/** Flex layout, the same model as React Native: a column by default. */
+export function Stack(props: StackProps) {
+  const { gap = 3, direction = "column", align = "stretch", justify = "start", wrap = false, children } = props;
+  return (
+    <View
+      style={{
+        alignItems: FLEX[align] as "flex-start",
+        flexDirection: direction,
+        flexWrap: wrap ? "wrap" : "nowrap",
+        gap: space[gap],
+        justifyContent: FLEX[justify] as "flex-start",
+        minWidth: 0,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+/** Takes the room that is left, so what follows it sits at the end of a row. */
+export function Spacer() {
+  return <View accessible={false} style={{ flex: 1 }} />;
+}
+
+export interface GridProps {
+  /** The narrowest a column gets, in points; columns are added as the width allows. */
+  min: number;
+  gap?: Space | undefined;
+  children: ReactNode;
+}
+
+/** Equal columns as wide as the container allows: cards of a dashboard. */
+export function Grid({ min, gap = 3, children }: GridProps) {
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[gap], minWidth: 0 }}>
+      {Children.toArray(children).map((child, index) => (
+        <View key={index} style={{ flexBasis: min, flexGrow: 1, flexShrink: 1, maxWidth: "100%", minWidth: 0 }}>
+          {child}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const RATIOS = { "2:1": [2, 1], "1:1": [1, 1], "3:2": [3, 2], "1:2": [1, 2] } as const;
+
+/** Two columns where the container is wide enough (main, then side), one column below. */
+export function Columns({
+  main,
+  side,
+  ratio = "2:1",
+}: {
+  main: ReactNode;
+  side: ReactNode;
+  ratio?: "2:1" | "1:1" | "3:2" | "1:2" | undefined;
+}) {
+  const [width, setWidth] = useState(0);
+  const wide = width >= 760;
+  const [first, second] = RATIOS[ratio];
+  return (
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ alignItems: wide ? "flex-start" : "stretch", flexDirection: wide ? "row" : "column", gap: space[3] }}>
+      <View style={{ flex: wide ? first : undefined, gap: space[3], minWidth: 0 }}>{main}</View>
+      <View style={{ flex: wide ? second : undefined, gap: space[3], minWidth: 0 }}>{side}</View>
+    </View>
+  );
+}
+
+export interface CardProps {
+  children: ReactNode;
+  /** A heading inside the card (level 2 under the screen title, 3 inside another card). */
+  title?: string | undefined;
+  headingLevel?: 2 | 3 | undefined;
+  /** Controls at the end of the heading. */
+  actions?: ReactNode | undefined;
+  padding?: Space | undefined;
+  tone?: "default" | "raised" | "danger" | "warning" | "success" | "info" | undefined;
+  /** A card that fills the height of its row, so cards in a row end at the same line. */
+  fill?: boolean | undefined;
+}
+
+export function Card({ children, title, headingLevel = 2, actions, padding = 4, tone = "default", fill = false }: CardProps) {
+  const colors = useColors();
+  const headed = Boolean(title || actions);
+  // The app draws a card as a grouped section: its heading over it, the card around what it says.
+  const device = useDevice();
+  const grouped = device.platform === "app" && !device.classic;
+  const tones = {
+    default: { background: colors.bg.surface, border: colors.border.default },
+    raised: { background: colors.bg.raised, border: colors.border.default },
+    danger: { background: colors.status.dangerBg, border: colors.status.dangerFill },
+    warning: { background: colors.status.warningBg, border: colors.status.warningFill },
+    success: { background: colors.status.successBg, border: colors.status.successFill },
+    info: { background: colors.status.infoBg, border: colors.status.infoFill },
+  }[tone];
+  const tinted = tone !== "default" && tone !== "raised";
+  const head = headed ? (
+    <View
+      style={{
+        alignItems: "center",
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: space[1],
+        justifyContent: "space-between",
+        minHeight: grouped ? target.touch : target.min,
+        paddingBottom: grouped ? 0 : space[2],
+        paddingHorizontal: grouped ? space[5] : space[padding],
+        paddingTop: grouped ? 0 : space[2],
+      }}
+    >
+      {title ? (
+        grouped ? (
+          <NativeText accessibilityRole="header" style={{ color: colors.text.muted, fontSize: app.section, fontWeight: weights.medium }}>
+            {title}
+          </NativeText>
+        ) : (
+          <Heading level={headingLevel}>{title}</Heading>
+        )
+      ) : (
+        <View />
+      )}
+      {actions ? <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{actions}</View> : null}
+    </View>
+  ) : null;
+  const body = (
+    <View
+      style={{
+        backgroundColor: grouped ? (tinted ? tones.background : colors.bg.surface) : undefined,
+        borderColor: grouped && tinted ? tones.border : undefined,
+        borderRadius: grouped ? app.cardRadius : undefined,
+        borderWidth: grouped && tinted ? borderWidth.thin : 0,
+        flexShrink: 1,
+        gap: space[3],
+        minWidth: 0,
+        paddingBottom: grouped ? space[4] : space[padding],
+        paddingHorizontal: grouped ? space[5] : space[padding],
+        paddingTop: grouped ? space[4] : headed ? space[2] : space[padding],
+      }}
+    >
+      <InCardContext.Provider value={grouped}>{children}</InCardContext.Provider>
+    </View>
+  );
+  return (
+    <View
+      style={{
+        backgroundColor: grouped ? "transparent" : tones.background,
+        borderColor: tones.border,
+        borderRadius: radius.lg,
+        borderWidth: grouped ? 0 : borderWidth.thin,
+        flexGrow: fill ? 1 : 0,
+        minWidth: 0,
+      }}
+    >
+      {head}
+      {body}
+    </View>
+  );
+}
+
+/** A row of controls: filters at the start, actions at the end; wraps on a narrow screen. */
+export function Toolbar({ start, end, label }: { start?: ReactNode; end?: ReactNode; label: string }) {
+  return (
+    <View accessibilityRole="toolbar" accessibilityLabel={label} style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2], justifyContent: "space-between" }}>
+      <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{start}</View>
+      <View style={{ alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{end}</View>
+    </View>
+  );
+}
+
+export function Divider() {
+  const colors = useColors();
+  return <View accessible={false} style={{ backgroundColor: colors.border.default, height: borderWidth.thin, width: "100%" }} />;
+}
+
+/** A page of the phone and tablet outside their shell (pairing): the app's page tone. */
+export function AppPage({ children }: { children: ReactNode }) {
+  const colors = useColors();
+  const { classic } = useDevice();
+  return classic ? <>{children}</> : <View style={{ backgroundColor: colors.app.page, flex: 1, width: "100%" }}>{children}</View>;
+}
+
+/** The window a screen is shown in, narrower than the screen when asked: never wider than the page. */
+export function WindowFrame({ width, children }: { width?: number | undefined; children: ReactNode }) {
+  return <View style={{ alignSelf: "center", flex: 1, maxWidth: "100%", width }}>{children}</View>;
+}
