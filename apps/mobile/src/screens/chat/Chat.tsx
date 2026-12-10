@@ -237,7 +237,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onContext: (address) => navigate(chatAddress(active?.session.id ?? open, address)),
     onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
     onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
-    onSend: () => active && send(active.session.id, (ui.drafts[active.session.id] ?? "").trim()),
+    onSend: () => active && send(active.session.id, ui.drafts[active.session.id] ?? ""),
     onStop: () => running.current?.abort(),
     onSendAgain: () => ui.local && send(ui.local.session, ui.local.text),
     onRename: () => active && dispatch({ type: "openRename", id: active.session.id, title: active.session.title }),

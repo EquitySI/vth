@@ -243,6 +243,16 @@ describe("chat", () => {
   });
 });
 
+describe("an id that would be read as a flag", () => {
+  it("is refused before anything is sent", async () => {
+    const pc = botsPc();
+
+    await expect(createBotsApi(pc.transport).chatOf("--harness")).rejects.toMatchObject({ view: { code: "USAGE" } });
+    await expect(createChatReads(pc.transport).newSession({ bot_id: "-x", harness: null })).rejects.toMatchObject({ view: { code: "USAGE" } });
+    expect(pc.run).not.toHaveBeenCalled();
+  });
+});
+
 describe("how a bot's engine reads", () => {
   it("names the harness and its model, or nothing for the chat default", () => {
     expect(engineOf({ name: "claude", model: "sonnet" })).toBe("claude · sonnet");

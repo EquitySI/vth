@@ -94,6 +94,14 @@ export interface BotsApi {
   chatOf(botId: string, signal?: AbortSignal): Promise<string>;
 }
 
+/** A value that follows a flag (`--bot`, `--harness`): one that starts with a hyphen would be read as another flag. */
+function flagValue(value: string, args: string[]): string {
+  if (value.startsWith("-")) {
+    throw new ApiError({ code: "USAGE", message: `"${value}" is not an id.`, problems: [], retryable: false, command: args.slice(0, 2).join(" ") });
+  }
+  return value;
+}
+
 async function read<T>(transport: Transport, args: string[], signal: AbortSignal | undefined): Promise<T> {
   try {
     const envelope = await transport.run(args, signal ? { signal } : undefined);
@@ -159,7 +167,7 @@ function botItemOf(bot: BotInfo, sessions: readonly RealSession[]): BotListItem 
 
 export function createBotsApi(transport: Transport): BotsApi {
   const sessionsOfBot = async (id: string, signal: AbortSignal | undefined) => {
-    const data = await read<{ items: RealSession[] }>(transport, argv.chatSessionsList(BOT_SESSIONS, id), signal);
+    const data = await read<{ items: RealSession[] }>(transport, argv.chatSessionsList(BOT_SESSIONS, flagValue(id, ["chat", "sessions"])), signal);
     return data.items ?? [];
   };
   return {
@@ -247,7 +255,7 @@ export function createBotsApi(transport: Transport): BotsApi {
       if (latest) {
         return latest.id;
       }
-      const made = await read<RealSession | { session: RealSession }>(transport, argv.chatSessionsNew({ bot: botId }), signal);
+      const made = await read<RealSession | { session: RealSession }>(transport, argv.chatSessionsNew({ bot: flagValue(botId, ["chat", "sessions"]) }), signal);
       return ("session" in made ? made.session : made).id;
     },
   };
@@ -330,7 +338,10 @@ export function createChatReads(transport: Transport): ChatReads {
     },
 
     async newSession(input: NewChatInput, signal) {
-      const args = argv.chatSessionsNew({ ...(input.bot_id ? { bot: input.bot_id } : {}), ...(input.harness ? { harness: input.harness } : {}) });
+      const args = argv.chatSessionsNew({
+        ...(input.bot_id ? { bot: flagValue(input.bot_id, ["chat", "sessions"]) } : {}),
+        ...(input.harness ? { harness: flagValue(input.harness, ["chat", "sessions"]) } : {}),
+      });
       const made = await read<RealSession | { session: RealSession }>(transport, args, signal);
       return sessionOf("session" in made ? made.session : made);
     },

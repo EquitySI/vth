@@ -195,6 +195,16 @@ describe("the open chat", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
+  it("sends the text the person typed unchanged, spaces and all", async () => {
+    await open("s_scout_new");
+    await screen.findByText("Momentum in the large caps.");
+
+    await fireEvent.changeText(screen.getByLabelText("Message"), "  two  spaces\n ");
+    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(streams.streamed()).toEqual([["chat", "send", "--ndjson", "--", "s_scout_new", "  two  spaces\n "]]));
+  });
+
   it("stops the reply with Stop: the call is cancelled on the PC", async () => {
     await open("s_scout_new");
     await screen.findByText("Momentum in the large caps.");
