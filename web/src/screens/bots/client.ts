@@ -225,6 +225,10 @@ export function createBotsApi(): BotsApi {
 
     saveProfile: (id, changes: BotChanges) =>
       guard(async (): Promise<SaveResult> => {
+        // `bots edit` sets a harness and has no option to clear it: refuse before anything is written.
+        if (changes.general?.harness === null) {
+          throw apiError("USAGE", "A bot's own harness cannot be cleared here. Pick another harness.", { command: "bots edit" });
+        }
         const saved: string[] = [];
         const conflicts: ProfileFileName[] = [];
         // A file that changed on disk is flagged and never overwritten; the others of the same Save are still written.
