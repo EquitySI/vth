@@ -60,7 +60,7 @@ test("an example dataset: its Table shows rows, its Chart one symbol, and SQL co
   const editor = page.getByRole("textbox", { name: "Query" });
   await editor.fill("SELECT count(*) FROM data");
   await expect(page).not.toHaveURL(/[?&]sql=/);
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText(/^1 row in /)).toBeVisible({ timeout: 60_000 });
   const result = page.getByRole("table", { name: "Result of the query" });
   await expect(result.locator("tbody tr")).toHaveCount(1);

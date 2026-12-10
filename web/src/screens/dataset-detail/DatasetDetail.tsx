@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { DatasetsCalls } from "../../api/datasets-types";
-import type { Job } from "../../api/jobs";
+import { liveJobFor, type Job } from "../../api/jobs";
 import { SqlError, type DatasetDetail as DatasetData, type DatasetExploreCalls, type DatasetJob, type DatasetRow } from "../../design/contract/datasets";
 import { useDevice } from "../../design/primitives";
 import { DeleteDialog } from "../datasets/DeleteDialog";
@@ -62,7 +62,7 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
   const running = jobOf(jobs, id);
   const page: DatasetPage | null = detail.state.data
     ? detail.state.data.dataset
-      ? { dataset: detail.state.data.dataset, job: running }
+      ? { dataset: liveJobFor([...jobs], id) ? { ...detail.state.data.dataset, live: true } : detail.state.data.dataset, job: running }
       : { dataset: null, row: running ? { ...detail.state.data.row, state: "downloading", job: running, error: null } : detail.state.data.row }
     : null;
   const dataset = page?.dataset ?? null;

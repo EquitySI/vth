@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { barSeconds, barsOf, dataBarsArgv, dataQueryArgv, dataSqlArgv } from "../src/api/datasets";
+import { barSeconds, barsOf, dataBarsArgv, dataQueryArgv, dataSqlArgv, startLive } from "../src/api/datasets";
 import { dismissJob, useJobs } from "../src/api/jobs";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { DatasetDetail } from "../src/design/contract/datasets";
@@ -173,7 +173,7 @@ const transport: Transport = {
   stream(argv: string[], onEvent: (event: CliEvent) => void) {
     pc.streamed.push(argv);
     onEvent({ event: "start", call_id: "c1" });
-    return { cancel: () => void (pc.cancelled += 1), done: key(argv) === "data refresh" ? pc.refresh() : pc.sql() };
+    return { cancel: () => void (pc.cancelled += 1), done: key(argv) === "data refresh" ? pc.refresh() : key(argv).startsWith("data live") ? new Promise<Envelope>(() => undefined) : pc.sql() };
   },
 };
 
@@ -575,6 +575,18 @@ describe("loading", () => {
     await act(async () => release());
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
     expect(await screen.findByText(/^majors_60m was updated: 8,736 rows/)).toBeInTheDocument();
+  });
+});
+
+describe("a live feed", () => {
+  it("marks the dataset Live while the feed of it runs, and not another's", async () => {
+    open("/datasets/majors_60m");
+    await heading("majors_60m");
+    expect(screen.queryByText("Live", { exact: true })).toBeNull();
+    await act(async () => void startLive("another_dataset"));
+    expect(screen.queryByText("Live", { exact: true })).toBeNull();
+    await act(async () => void startLive("majors_60m"));
+    expect(await screen.findAllByText("Live", { exact: true })).not.toHaveLength(0);
   });
 });
 
