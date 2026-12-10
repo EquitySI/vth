@@ -717,6 +717,7 @@ def add(app: typer.Typer) -> None:
     def connectors_list(env: Env) -> Result:
         """List the connectors with their kind, fields, auth steps and capabilities."""
         from vector_trading.connectors.registry import describe_all
+        from vector_trading.connectors.venues import venue_rows
 
         items = describe_all()
 
@@ -748,7 +749,9 @@ def add(app: typer.Typer) -> None:
                 ],
             )
 
-        return Result("vt.connectors.list.v1", {"connectors": items}, text)
+        return Result(
+            "vt.connectors.list.v1", {"connectors": items, "venues": venue_rows()}, text
+        )
 
     @cmd(connectors_app, "show", "vt.connectors.show.v1", group="connectors")
     def connectors_show(
