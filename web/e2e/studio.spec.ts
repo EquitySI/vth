@@ -51,15 +51,21 @@ test("data and runs pages render", async ({ page }) => {
 });
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
-  await page.goto("/optimize");
-  const grids = page.getByPlaceholder(/8\.\.16:2/);
-  await expect(grids.first()).toBeVisible();
-  await grids.nth(0).fill("5..15:5"); // lookback
-  await grids.nth(1).fill("[20,40]"); // ema_span
-  await expect(page.getByText("6 combinations")).toBeVisible({ timeout: 10_000 });
-  await page.getByRole("button", { name: /Run optimization/ }).click();
+  await page.goto("/optimize?alpha=sample_momentum");
+  const start = page.getByRole("button", { name: /Start optimization/ });
+  await expect(start).toBeVisible({ timeout: 30_000 });
+  // lookback: 5..15 step 5, ema_span: 20 and 40
+  await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "Range" }).click();
+  await page.getByLabel("From", { exact: true }).fill("5");
+  await page.getByLabel("To", { exact: true }).fill("15");
+  await page.getByLabel("Step", { exact: true }).fill("5");
+  await page.getByRole("radiogroup", { name: "How to search ema_span" }).getByRole("radio", { name: "List" }).click();
+  await page.getByLabel("Values").fill("20, 40");
+  await expect(page.locator("[class*=_stat_]").filter({ hasText: "Combinations" })).toContainText(/Combinations6/, { timeout: 10_000 });
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page).toHaveURL(/\/optimize\/[0-9a-f]{8,}/, { timeout: 30_000 });
   await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("img", { name: "heatmap" })).toBeVisible();
-  await expect(page.locator("table.grid tbody tr")).toHaveCount(6);
+  await expect(page.getByRole("region", { name: "Optimization steps" }).locator("tbody tr")).toHaveCount(6);
   await shot(page, "optimize-result");
 });

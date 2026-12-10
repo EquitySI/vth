@@ -1,0 +1,98 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { cli } from "./cli";
+
+// Runs, Run detail, Compare and Optimize (S-08 to S-11) on the real server of `make web-e2e`: its temporary home holds the
+// sample dataset and `sample_momentum`. The runs are made here with `vth backtest`, as a terminal would.
+
+interface Listed {
+  items: { id: string; alpha: string; kind: string }[];
+}
+
+async function latest(request: APIRequestContext, count: number): Promise<string[]> {
+  const out = await (await cli(request, ["runs", "list", "--alpha", "sample_momentum", "--kind", "backtest", "--state", "succeeded", "--page-size", String(count)])).json();
+  expect(out.ok, JSON.stringify(out.error)).toBe(true);
+  return (out.data as Listed).items.map((row) => row.id);
+}
+
+async function backtest(request: APIRequestContext, lookback: number): Promise<string> {
+  const out = await (await cli(request, ["backtest", "-a", "sample_momentum", "-d", "sample_panel", "-P", `lookback=${lookback}`])).json();
+  expect(out.ok, JSON.stringify(out.error)).toBe(true);
+  return (await latest(request, 1))[0] ?? "";
+}
+
+test.beforeAll(async ({ request }) => {
+  await cli(request, ["data", "sample"]);
+  await backtest(request, 10);
+  await backtest(request, 15);
+});
+
+test("Runs lists the runs of the PC with their metrics line, and two picked runs open Compare with both curves", async ({ page, request }) => {
+  const [first, second] = await latest(request, 2);
+  expect(first).toBeTruthy();
+  expect(second).toBeTruthy();
+  await page.goto("/runs");
+  const table = page.getByRole("region", { name: "Runs" });
+  await expect(table).toBeVisible();
+  const row = table.getByRole("row").filter({ hasText: first ?? "" });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("sample_momentum");
+  await expect(row).toContainText("%");
+
+  const compare = page.getByRole("button", { name: /Compare/ });
+  await page.getByRole("checkbox", { name: `Select run ${first} for Compare` }).check();
+  await expect(compare).toBeDisabled();
+  await page.getByRole("checkbox", { name: `Select run ${second} for Compare` }).check();
+  await expect(compare).toBeEnabled();
+  await compare.click();
+
+  await expect(page).toHaveURL(/\/runs\?compare=/);
+  const dialog = page.getByRole("dialog", { name: "Compare runs" });
+  await expect(dialog.getByText("Equity, rebased to 1.00")).toBeVisible({ timeout: 30_000 });
+  const key = dialog.getByRole("list", { name: "Runs in this chart" });
+  await expect(key).toContainText(first ?? "");
+  await expect(key).toContainText(second ?? "");
+  await expect(dialog.getByRole("region", { name: "Metrics of the compared runs, one column per run" })).toBeVisible();
+  const slider = dialog.getByRole("slider", { name: "Values of Equity of the runs" });
+  await slider.focus();
+  await slider.press("End");
+  await expect(dialog.locator('[aria-live="polite"]').filter({ hasText: first ?? "" }).first()).toContainText(/\d\.\d\d/);
+});
+
+test("Run detail shows the metrics line and the value under the pointer of the equity curve", async ({ page, request }) => {
+  const [id] = await latest(request, 1);
+  await page.goto(`/runs/${id}`);
+  const line = page.getByRole("group", { name: `Result of ${id}` });
+  await expect(line).toBeVisible({ timeout: 30_000 });
+  await expect(line).toContainText("%");
+  const slider = page.getByRole("slider", { name: "Values of Equity" });
+  await expect(slider).toBeVisible();
+  await slider.focus();
+  await slider.press("End");
+  await expect(page.locator('[aria-live="polite"]').filter({ hasText: /Equity [\d,]+/ }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Trades" })).toBeVisible();
+  await expect(page.getByLabel("Request as sent to the engine")).toBeVisible();
+});
+
+test("Optimize shows the combination count the server gives for the grid", async ({ page }) => {
+  await page.goto("/optimize?alpha=sample_momentum");
+  const start = page.getByRole("button", { name: /Start optimization/ });
+  await expect(start).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "List" }).click();
+  await page.getByLabel("Values").fill("10, 15, 20");
+  const count = page.locator("[class*=_stat_]").filter({ hasText: "Combinations" });
+  await expect(count).toContainText(/Combinations3/, { timeout: 30_000 });
+  await expect(start).toBeEnabled();
+});
+
+test("deleting a run asks first, and the run is gone from `runs list`", async ({ page, request }) => {
+  const id = await backtest(request, 7);
+  await page.goto(`/runs/${id}`);
+  await expect(page.getByRole("group", { name: `Result of ${id}` })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /^Delete/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(id);
+  await dialog.getByRole("button", { name: "Delete run" }).click();
+  await expect(page).toHaveURL(/\/runs$/);
+  const after = await latest(request, 50);
+  expect(after).not.toContain(id);
+});
