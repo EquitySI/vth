@@ -6,6 +6,7 @@ import type { ConnectionState } from "../../connection/machine";
 import { useAlertCounts } from "../../features/alerts/AlertCountsProvider";
 import type { ShellView } from "../../design/contract/workspace";
 import { UpdatingMark } from "../../design/primitives";
+import { useChatPanel } from "../dock/useChatPanel";
 import { NowProvider } from "../shared/clock";
 import { useTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { AppShellView, type Connection, type ShellAlerts } from "./AppShellView";
@@ -18,7 +19,7 @@ import type { ThemeChoice } from "../workspace/systemMenu";
 
 /** The routes whose page draws the tab's views under its own large title. The tabs that list the screens of today do;
  * a page of today does not, so the shell keeps its row at the top for it. A tab that ports its views adds its route. */
-const VIEWS_UNDER_TITLE: ReadonlySet<string> = new Set(["/research", "/live"]);
+const VIEWS_UNDER_TITLE: ReadonlySet<string> = new Set(["/research", "/live", "/bots", "/chat"]);
 
 const CONNECTION: Record<ConnectionState, Connection> = {
   unpaired: "offline",
@@ -103,6 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const now = useMinuteClock();
   const [menuKey, setMenuKey] = useState<number | undefined>(undefined);
   const openMenu = useCallback(() => setMenuKey((key) => (key ?? 0) + 1), []);
+  const chatPanel = useChatPanel();
 
   const serverName = server?.name ?? pairing?.serverName ?? "the PC";
   const version = server?.version ?? pairing?.serverVersion ?? null;
@@ -150,6 +152,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         theme={THEME_OF_MODE[mode]}
         onTheme={(choice) => setMode(MODE_OF_THEME[choice])}
         viewsUnder={VIEWS_UNDER_TITLE.has(pathname)}
+        chatPanel={chatPanel}
         menuKey={menuKey}
         menuOpen={menuKey !== undefined}
       >
