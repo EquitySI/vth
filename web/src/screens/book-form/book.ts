@@ -131,6 +131,7 @@ export function configOf(form: BookForm): BookConfig {
     name: form.name.trim(),
     currency: form.currency,
     initial_cash: number(form.initialCash) ?? 0,
+    interval: "1d",
     start: form.start.trim(),
     end: form.end.trim(),
     fill_at: form.fillAt,

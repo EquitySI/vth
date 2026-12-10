@@ -14,13 +14,12 @@ async function names(request: APIRequestContext, argv: string[]): Promise<string
   return ((body.data?.items ?? []) as { id?: string; name?: string }[]).map((item) => item.id ?? item.name ?? "");
 }
 
-let before: { datasets: string[]; alphas: string[]; profiles: string[]; runs: string[] } | null = null;
+let before: { datasets: string[]; alphas: string[]; runs: string[] } | null = null;
 
 test.beforeAll(async ({ request }) => {
   before = {
     datasets: await names(request, ["data", "list", "--all"]),
     alphas: await names(request, ["alphas", "list"]),
-    profiles: await names(request, ["profiles", "list"]),
     runs: await names(request, ["runs", "list", "--page-size", "100"]),
   };
   const made = await cli(request, ["examples", "generate"]);
@@ -29,7 +28,7 @@ test.beforeAll(async ({ request }) => {
   expect(shown.ok()).toBeTruthy();
 });
 
-// The examples leave datasets, demo alphas and two profiles that the other specs would find in the same home: they go when the file is done.
+// The examples leave datasets, demo alphas and runs that the other specs would find in the same home: they go when the file is done (the two example profiles stay: `vth` has no command that deletes one, and nothing else lists them).
 test.afterAll(async ({ playwright }) => {
   const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
   if (before) {
@@ -37,7 +36,6 @@ test.afterAll(async ({ playwright }) => {
     for (const id of (await names(api, ["runs", "list", "--page-size", "100"])).filter((id) => !kept.runs.includes(id))) await cli(api, ["runs", "delete", id, "--yes"]);
     for (const id of (await names(api, ["data", "list", "--all"])).filter((id) => !kept.datasets.includes(id))) await cli(api, ["data", "delete", id]);
     for (const name of (await names(api, ["alphas", "list"])).filter((name) => !kept.alphas.includes(name))) await cli(api, ["alphas", "delete", name]);
-    for (const id of (await names(api, ["profiles", "list"])).filter((id) => !kept.profiles.includes(id))) await cli(api, ["profiles", "delete", id]);
     await cli(api, ["ohlcv", "delete", "--sources", "synthetic", "--markets", "factor-sim"]);
   }
   await api.dispose();
@@ -67,6 +65,8 @@ test("a book of two legs: the form checks it, Start makes the run, and the run s
   await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
 
   await page.getByLabel("Name", { exact: true }).fill("e2e_hedged");
+  // The book's currency is the one of its legs' profiles: every leg of a book uses it (Spec 10 section 13.1).
+  await pick(page, /^Currency/, /^USD$/);
   await page.getByLabel("Initial cash").fill("1000000");
   await page.getByLabel("Start", { exact: true }).fill("2022-01-03");
   await page.getByLabel("End", { exact: true }).fill("2024-12-30");
@@ -100,10 +100,10 @@ test("a book of two legs: the form checks it, Start makes the run, and the run s
   await expect(page.getByText("Check passed")).toBeVisible({ timeout: 60_000 });
 
   await start.click();
-  await expect(page).toHaveURL(/\/runs\/r_[0-9a-f]+$/, { timeout: 120_000 });
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f]{16}$/, { timeout: 120_000 });
 
   // The run: the book first, then a card for each leg with its profile and kind, and the hedge leg's realized ratio.
-  await expect(page.getByRole("group", { name: /^Result of the book of r_/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("group", { name: /^Result of the book of / })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 2, name: "Legs" })).toBeVisible();
   const stocks = page.getByRole("heading", { level: 3, name: "Leg leg_1" });
   const hedge = page.getByRole("heading", { level: 3, name: "Leg leg_2" });
@@ -124,6 +124,7 @@ test("a book the engine refuses: the problem is under its field and Start stays 
   await page.goto("/runs/book");
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByLabel("Name", { exact: true }).fill("e2e_refused");
+  await pick(page, /^Currency/, /^USD$/);
   await page.getByLabel("Initial cash").fill("1000000");
   await page.getByLabel("Start", { exact: true }).fill("2022-01-03");
   await page.getByLabel("End", { exact: true }).fill("2024-12-30");

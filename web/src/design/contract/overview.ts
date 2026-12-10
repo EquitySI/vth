@@ -225,6 +225,8 @@ export interface BookConfig {
   name: string;
   currency: string;
   initial_cash: number;
+  /** Daily bars only in version 1 (Spec 10 section 13.1): `--book-json` refuses a book with no `interval`. The form sends "1d". */
+  interval: "1d";
   start: string;
   end: string;
   fill_at: "NEXT_OPEN" | "NEXT_CLOSE";
