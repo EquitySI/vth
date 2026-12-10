@@ -11,13 +11,41 @@ const shot = async (page: Page, name: string) => {
 
 const EXAMPLE = "example_sim";
 
+/** The ids of the datasets on disk. */
+async function stored(request: APIRequestContext): Promise<string[]> {
+  const listed = await cli(request, ["data", "list"]);
+  return ((await listed.json()).data.items as { id: string }[]).map((item) => item.id);
+}
+
+/** The names of the alpha files. */
+async function alphas(request: APIRequestContext): Promise<string[]> {
+  const listed = await cli(request, ["alphas", "list"]);
+  return ((await listed.json()).data.items as { name: string }[]).map((item) => item.name);
+}
+
+let before: { datasets: string[]; alphas: string[] } | null = null;
+
 /** `examples generate` through the gateway: the examples include a simulated dataset. It is a no-op once they exist. */
 async function examples(request: APIRequestContext) {
+  before ??= { datasets: await stored(request), alphas: await alphas(request) };
   const made = await cli(request, ["examples", "generate"]);
   expect(made.ok()).toBeTruthy();
   const shown = await cli(request, ["data", "show", EXAMPLE]);
   expect(shown.ok()).toBeTruthy();
 }
+
+// The examples leave datasets of ALPHA to HOTEL, bars and demo alphas that the other specs would find in the same home: they go when the file is done.
+test.afterAll(async ({ playwright }) => {
+  const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
+  if (before) {
+    const kept = before;
+    for (const id of (await stored(api)).filter((id) => !kept.datasets.includes(id))) await cli(api, ["data", "delete", id]);
+    for (const name of (await alphas(api)).filter((name) => !kept.alphas.includes(name))) await cli(api, ["alphas", "delete", name]);
+    // and the bars the examples put in the store
+    await cli(api, ["ohlcv", "delete", "--sources", "synthetic", "--markets", "factor-sim"]);
+  }
+  await api.dispose();
+});
 
 /** The requests that leave for another origin than the server's. */
 function watchOutside(page: Page): string[] {
