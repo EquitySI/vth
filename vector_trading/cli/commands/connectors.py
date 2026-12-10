@@ -749,9 +749,7 @@ def add(app: typer.Typer) -> None:
                 ],
             )
 
-        return Result(
-            "vt.connectors.list.v1", {"connectors": items, "venues": venue_rows()}, text
-        )
+        return Result("vt.connectors.list.v1", {"connectors": items, "venues": venue_rows()}, text)
 
     @cmd(connectors_app, "show", "vt.connectors.show.v1", group="connectors")
     def connectors_show(

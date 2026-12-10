@@ -124,7 +124,9 @@ def test_the_rows_match_the_examples_of_section_15_5() -> None:
 def test_the_table_is_data_that_imports_no_venue_distribution() -> None:
     source = (Path(venues_package.__file__).parent / "table.py").read_text()
     imported = {
-        node.module.split(".")[0] if isinstance(node, ast.ImportFrom) and node.module else alias.name
+        node.module.split(".")[0]
+        if isinstance(node, ast.ImportFrom) and node.module
+        else alias.name
         for node in ast.walk(ast.parse(source))
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in (node.names if isinstance(node, ast.Import) else [None])
@@ -161,7 +163,9 @@ def test_connectors_list_adds_the_venues_array_and_keeps_the_rest(home: Path) ->
     assert [row["venue"] for row in data["venues"]] == list(ORDER)
     assert all(set(row) == KEYS for row in data["venues"])
     assert data["venues"] == venue_rows()
-    assert {"fake", "fake-otp", "binance-sandbox", "bybit"} <= {item["id"] for item in data["connectors"]}
+    assert {"fake", "fake-otp", "binance-sandbox", "bybit"} <= {
+        item["id"] for item in data["connectors"]
+    }
 
 
 def test_the_venues_array_holds_no_account_data(home: Path) -> None:
