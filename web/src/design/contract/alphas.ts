@@ -51,8 +51,9 @@ export interface LibraryRow {
   // LibraryRow of section 18.4 does not. The design reads them from the library row.
   lookback: number | null;
   tags: string[];
-  // GAP: the data the alpha was created with (contract/universe.ts); no specification has it.
-  universe: Universe;
+  // The data the alpha was created with (contract/universe.ts): `universe` of `alphas list` and `alphas show` (Spec 16
+  // section 13.4, Spec 27 section 15.7), read from the `data` of a library row; `null` for an alpha over `instruments`.
+  universe: Universe | null;
 }
 
 export interface LibraryView {
@@ -98,8 +99,8 @@ export interface AlphaDetailView {
   // GAP: `runs list` answers a total and the design says "20 of 35 runs" above the 20 rows; the type of
   // section 18.5 keeps only the rows.
   runs_total: number;
-  // GAP: the data the alpha was created with (contract/universe.ts); no specification has it.
-  universe: Universe;
+  // The data the alpha was created with, as on LibraryRow: `null` for an alpha over `instruments`.
+  universe: Universe | null;
 }
 
 // ------------------------------------------------------------------------------------------ the pool
@@ -117,7 +118,8 @@ export interface PoolSuggestion {
   alpha: string;
   run: string;
   sharpe: number | null;
-  total_return: number;
+  /** `null` where the schema says so (`PoolSuggestion` of `alphas pool`): shown as a dash, never as 0. */
+  total_return: number | null;
   pool_corr: number | null;
   mean_abs_corr: number | null;
   max_corr: number | null;

@@ -8,7 +8,8 @@ import { useI18n } from "../../lib/i18n";
 import { Chart, type Line } from "../Chart";
 import { Empty, Loading, Stat } from "../ui";
 
-type Base = Schemas["PoolResult"];
+/** What the weighted pool takes from a pool that was read: the alphas, the dates and the curves of each. */
+type Base = Pick<Schemas["PoolResult"], "alphas" | "dates" | "curves">;
 const GREY = "#8c96a8";
 
 /** A weight as typed: a finite number above zero, or null. */

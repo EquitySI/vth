@@ -1,6 +1,7 @@
 /** The `vth` commands of the alphas area: one function per command the UI uses. */
 import type { Schemas } from "./client";
 import { opt, run } from "./cli";
+import type { MarketSymbols, Universe } from "../design/contract/universe";
 import type { EditorKind, PoolPortfolio, WeightMethod } from "./alphas-types";
 
 type Obj = Record<string, unknown>;
@@ -13,6 +14,26 @@ export * from "./alphas-types";
 export const alphasList = async () => (await run<{ items: Schemas["AlphaModel"][] }>(["alphas", "list"])).items;
 
 export const alphaSource = (name: string) => run<Schemas["AlphaSource"]>(["alphas", "source", name]);
+
+/** `alphas show NAME` (`vt.alphas.show.v1`): the alpha with its lookback, tags and parameters, and its universe, which is
+ * `null` for an alpha over `instruments` (Spec 27 section 15.7). */
+export interface AlphaShown {
+  name: string;
+  description: string;
+  file: string | null;
+  source_hash: string | null;
+  data: Obj | null;
+  lookback: number | null;
+  tags: string[];
+  params: Schemas["ParamModel"][];
+  universe: Universe | null;
+}
+
+export const alphaShow = (name: string) => run<AlphaShown>(["alphas", "show", name]);
+
+/** `data markets list` (`vt.data.markets.v1`, Spec 27 section 15.6): every broker market with its symbol list. The PC
+ * ranks a market that has no list yet, from the source's public market data, and keeps it. */
+export const universeMarkets = async () => (await run<{ items: MarketSymbols[] }>(["data", "markets", "list"])).items;
 
 export const saveAlpha = (name: string, source: string, etag?: string) =>
   run<Schemas["SaveResult"]>(["alphas", "save", name, "-", ...opt("if-match", etag)], source);

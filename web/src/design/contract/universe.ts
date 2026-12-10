@@ -23,8 +23,12 @@ export interface SymbolEntry {
   category: string | null;
   /** Place by traded value in the default top 100; null for a symbol the user added from further down. */
   rank: number | null;
-  /** The mean traded value a day over 30 days, in the market's currency. */
-  value_per_day: number;
+  /** The traded value of the 24 hours read when the market was ranked, in the market's currency; `null` where the source
+   * serves none (Spec 16 section 13.4, D-131). A symbol with no value never passes a least value and sorts after every
+   * value (Spec 27 section 15.7). */
+  value_per_day: number | null;
+  /** The source market the entry came from (`data markets list`): a broker market can span several, as DNSE's exchanges. */
+  source_market?: string | null | undefined;
 }
 
 export interface MarketSymbols {

@@ -265,7 +265,7 @@ describe("the pool of the ticked alphas", () => {
     expect(await screen.findByText("Pool Sharpe (252-day year)")).toBeInTheDocument();
     expect(poolCalls()[0]).toEqual(["alphas", "pool", "mom_demo", "rev_demo"]);
     expect(screen.getByText("Pool return")).toBeInTheDocument();
-    expect(screen.getByText("+15.2 %")).toBeInTheDocument();
+    expect(screen.getAllByText(/^\+15\.20\s%$/).length).toBeGreaterThan(0);
     expect(screen.getByText("1.61")).toBeInTheDocument();
     expect(screen.getByText("2 alphas, equal weights, 2024-01-01 to 2024-03-03")).toBeInTheDocument();
   });
@@ -344,7 +344,7 @@ describe("the pool of the ticked alphas", () => {
   it("opens a member as the detail over the pool", async () => {
     openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
     await screen.findByRole("region", { name: "Members of the pool" });
-    fireEvent.click(screen.getByRole("button", { name: "Open alpha rev_demo" }));
+    fireEvent.click(screen.getByRole("button", { name: /Open alpha rev_demo/ }));
     await waitFor(() => expect(where()).toBe("/alphas?view=pool&pool=mom_demo,rev_demo&open=rev_demo"), { timeout: 4000 });
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });

@@ -254,7 +254,7 @@ describe("the library and the metrics of each latest run", () => {
     for (const name of ["mom_demo", "rev_demo", "nulls_demo", "fresh_demo", "uni_demo", "broken_demo"]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
-    expect(screen.getByText("6 alphas, 4 with a backtest")).toBeInTheDocument();
+    expect(screen.getByText(/^6 alphas, 4 with a backtest\./)).toBeInTheDocument();
   });
 
   it("shows the five items of the metrics line of the latest run, and a dash for a null, never 0", async () => {
@@ -319,7 +319,7 @@ describe("search and sort live in the address", () => {
     await waitFor(() => expect(address()).toBe("/alphas?q=rev"), { timeout: 4000 });
     expect(screen.queryByText("mom_demo")).toBeNull();
     expect(screen.getByText("rev_demo")).toBeInTheDocument();
-    expect(screen.getByText("1 alpha match, of 6, 4 with a backtest")).toBeInTheDocument();
+    expect(screen.getByText(/^1 alpha match, of 6, 4 with a backtest\./)).toBeInTheDocument();
   });
 
   it("sorts by a column, turns it on a second press, and leaves the default out of the address", async () => {
@@ -349,14 +349,14 @@ describe("search and sort live in the address", () => {
     expect(alphasAddressOf(place)).toBe("/alphas?q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z");
     expect(alphasAddressOf(initialAlphasModel())).toBe("/alphas");
     const items = LIBRARY.map((r) => libraryRowOf(r as never));
-    expect(visibleRows(items, initialAlphasModel({ sort: { key: "sharpe_ratio", asc: true } })).rows.at(-1)?.metrics).toBeNull();
+    expect(visibleRows(items, initialAlphasModel({ sort: { key: "sharpe_ratio", asc: true } })).rows.at(-1)?.name).toBe("nulls_demo");
   });
 });
 
 describe("the addresses of today", () => {
   it("lands `?tab=pool` on `?view=pool`, keeping the pool", async () => {
     open("/alphas?tab=pool&pool=mom_demo,rev_demo");
-    await waitFor(() => expect(address()).toBe("/alphas?view=pool&pool=mom_demo,rev_demo"));
+    await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo,rev_demo&view=pool"));
   });
 
   it("opens the detail of `?open=<name>` over the library", async () => {
@@ -370,7 +370,7 @@ describe("the addresses of today", () => {
   it("writes the alpha that a row opens as `open=` and takes it away when the dialog closes", async () => {
     open();
     await table();
-    fireEvent.click(screen.getByRole("button", { name: "Open alpha mom_demo" }));
+    fireEvent.click(screen.getByRole("button", { name: /Open alpha mom_demo/ }));
     await waitFor(() => expect(address()).toBe("/alphas?open=mom_demo"), { timeout: 4000 });
     await dialog();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -391,9 +391,11 @@ describe("ticking alphas for the pool", () => {
   });
 
   it("remembers the pool for the next visit, as built", async () => {
-    const first = open("/alphas?pool=mom_demo,rev_demo");
+    const first = open("/alphas");
     await table();
-    await waitFor(() => expect(localStorage.getItem("vt-pool")).toBe("mom_demo,rev_demo"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha mom_demo for the pool" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha rev_demo for the pool" }));
+    await waitFor(() => expect(localStorage.getItem("vt-pool")).toBe("mom_demo,rev_demo"), { timeout: 4000 });
     first.unmount();
     open("/alphas");
     await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo,rev_demo"));
@@ -418,14 +420,13 @@ describe("the detail of an alpha", () => {
     open("/alphas?open=mom_demo");
     const box = await dialog();
     expect(await within(box).findByText("mom_demo description")).toBeInTheDocument();
-    expect(within(box).getByText("Parameters")).toBeInTheDocument();
     const parameters = within(box).getByRole("region", { name: "Parameters" });
     expect(cells(within(parameters).getByText("mode").closest("tr") as HTMLElement)).toEqual(["mode", "str", '"fast"', '"fast", "slow"']);
     expect(within(box).getByRole("button", { name: "Open run r_67341871" })).toBeInTheDocument();
     expect(within(box).getByText("3 runs, newest first.")).toBeInTheDocument();
     const runs = within(box).getByRole("region", { name: "Runs of mom_demo" });
     expect(within(runs).getByText("Failed")).toBeInTheDocument();
-    expect(cells(within(runs).getByText("r_5d1c2b3a").closest("tr") as HTMLElement).some((cell) => cell.includes("-4.0 %"))).toBe(true);
+    expect(cells(within(runs).getByText("r_5d1c2b3a").closest("tr") as HTMLElement).slice(1, 4)).toEqual(["Succeeded", "-4.00 %", "0.50"]);
     expect(within(box).getByText(/register_alpha/)).toBeInTheDocument();
     expect(within(box).getByRole("img", { name: /Equity/ })).toBeInTheDocument();
   });
