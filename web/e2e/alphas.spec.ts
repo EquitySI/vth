@@ -57,8 +57,8 @@ test("the library lists the example alphas with the metrics of their latest run 
   await expect(row(page, "demo_momentum")).toBeVisible();
   for (const name of ["demo_reversion", "demo_trend", "demo_blend", "sample_momentum"]) await expect(row(page, name)).toBeVisible();
   // the five items of the metrics line: a percentage for the return, the drawdown, the fee, the win rate
-  await expect(row(page, "demo_momentum")).toContainText(/[+-]\d+\.\d %/);
-  await expect(row(page, "demo_momentum")).toContainText(/\d+ %/);
+  await expect(row(page, "demo_momentum")).toContainText(/[+-]\d+\.\d\s%/);
+  await expect(row(page, "demo_momentum")).toContainText(/\d+\s%/);
   // an alpha with a universe names its datasets; one over instruments names none; one with no backtest says so
   await expect(row(page, "e2e_universe")).toContainText("binance_spot_1d");
   await expect(row(page, "e2e_universe")).toContainText("No backtest");

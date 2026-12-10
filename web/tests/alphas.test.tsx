@@ -416,6 +416,14 @@ describe("the detail of an alpha", () => {
     expect(callsOf("data markets")).toEqual([]);
   });
 
+  it("takes the latest backtest, not a newer optimization whose figures are empty", async () => {
+    const optimization = run("r_opt00001", { kind: "optimization", metrics: { ...LINE, total_return: null, sharpe_ratio: null, max_drawdown: null } });
+    open("/alphas?open=mom_demo", { runs: [optimization, run("r_67341871")] });
+    const box = await dialog();
+    expect(await within(box).findByRole("button", { name: "Open run r_67341871" })).toBeInTheDocument();
+    expect(callsOf("runs series")).toEqual([["runs", "series", "r_67341871", "--what", "equity", "--max-points", "300"]]);
+  });
+
   it("shows the description, the parameters, the source, the latest metrics and the last runs", async () => {
     open("/alphas?open=mom_demo");
     const box = await dialog();

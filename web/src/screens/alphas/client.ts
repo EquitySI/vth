@@ -102,8 +102,8 @@ export function createAlphasApi(): AlphasApi {
         signal?.throwIfAborted();
         const [shown, source, listed] = await Promise.all([alphaShow(name), alphaSource(name), runsList({ alpha: name, page_size: RUNS_SHOWN })]);
         signal?.throwIfAborted();
-        // The newest run first: the latest backtest is the newest one that succeeded with metrics.
-        const latest = listed.runs.find((row) => row.state === "succeeded" && row.metrics !== null && row.metrics !== undefined) ?? null;
+        // The newest run first: the latest backtest is the newest backtest that succeeded with metrics (an optimization has none of its own).
+        const latest = listed.runs.find((row) => row.kind === "backtest" && row.state === "succeeded" && row.metrics !== null && row.metrics !== undefined) ?? null;
         const [table, currency] = latest
           ? await Promise.all([optional(() => runSeries(latest.id, "equity", ["--max-points", CURVE_POINTS])), latest.profile ? optional(() => currencyOf(latest.profile ?? "")) : null])
           : [null, null];
