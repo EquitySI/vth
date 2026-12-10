@@ -1,9 +1,24 @@
 /** The `vth` commands of the datasets area: one function per command the UI uses. */
 import type { Schemas } from "./client";
-import { flag, opt, run } from "./cli";
+import { ApiError as DesignError } from "../design/contract/common";
+import {
+  SqlError,
+  type BarsQuery,
+  type DataBar,
+  type DataBars,
+  type DataQuery,
+  type DataQueryRequest,
+  type DataSql,
+  type DataStats,
+  type DatasetDetail,
+  type DatasetExploreCalls,
+  type DatasetRow,
+  type SqlReason,
+  type SqlRequest,
+} from "../design/contract/datasets";
+import { ApiError, flag, opt, run, stream } from "./cli";
 import { cancelJob, type DoneHook, startJob } from "./jobs";
-import { viewed } from "./settings";
-import type { DatasetRow } from "../design/contract/datasets";
+import { asScreenError, configShow, viewed } from "./settings";
 import type { AnomaliesRequest, DatasetsCalls, DownloadBody, SpreadAnomalies } from "./datasets-types";
 
 type Obj = Record<string, unknown>;
@@ -185,4 +200,119 @@ export const datasetsApi: DatasetsCalls = {
   importFile: (file, id, venue) =>
     viewed(async () => importDataset(id, file.name, await base64Of(file), venue), "data import"),
   sample: () => viewed(() => makeSample(), "data sample"),
+};
+
+// -- the dataset page (S-13, Spec 16 section 18.13) --------------------------------------------
+
+/** `data show`: the facts of one dataset with its columns, instruments and recipe (`vt.data.show.v1`). */
+export const datasetShow = (id: string) => run<DatasetDetail>(["data", "show", id]);
+
+/** The argv of `data query` for a page of the Table view. */
+export function dataQueryArgv(id: string, request: DataQueryRequest): string[] {
+  return [
+    "data", "query", id,
+    ...opt("columns", request.columns.join(",")), ...opt("symbols", request.symbols.join(",")),
+    ...opt("from", request.from), ...opt("to", request.to),
+    ...(request.filters.length > 0 ? ["--filters", json(request.filters)] : []),
+    ...opt("sort", request.sort?.column), ...flag("desc", request.sort?.desc),
+    "--offset", String(request.offset), "--limit", String(request.limit),
+  ];
+}
+
+/** The argv of `data bars` for the Chart view. */
+export const dataBarsArgv = (id: string, query: BarsQuery): string[] => [
+  "data", "bars", id, "--symbol", query.symbol, ...opt("from", query.from), ...opt("to", query.to), "--max-points", String(query.max_points),
+];
+
+/** The argv of `data sql`: the text is one argument, never joined to anything. */
+export const dataSqlArgv = (id: string, request: SqlRequest): string[] => [
+  "data", "sql", id, request.sql, "--offset", String(request.offset), "--limit", String(request.limit),
+];
+
+/** What `data bars` answers: one entry per bucket of bars, in these series. */
+export type RawBars = Record<"datetime" | "open" | "high" | "low" | "close" | "volume", (string | number | null)[]>;
+
+/** The seconds of a bar size: "1m", "60m", "1h", "1d". */
+export function barSeconds(interval: string | null): number | null {
+  const found = /^(\d+)\s*([mhdw])$/.exec(interval ?? "");
+  if (!found) {
+    return null;
+  }
+  const unit = { m: 60, h: 3600, d: 86_400, w: 604_800 }[found[2] as "m" | "h" | "d" | "w"];
+  return Number(found[1]) * unit;
+}
+
+const num = (value: string | number | null | undefined): number | null => (typeof value === "number" ? value : null);
+
+/** The candles of `data bars`. The command thins n bars to buckets of `ceil(n / max(10, max_points))` bars and gives each
+ * bucket's last time; the first time and the count are worked out from `rows` and the bar size, which is exact where the
+ * market has no gaps (Spec 16 section 17.4). */
+export function barsOf(raw: RawBars, rows: number, maxPoints: number, symbol: string, dataset: string, interval: string | null, unit: string | null): DataBars {
+  const count = raw.datetime.length;
+  const step = Math.max(1, Math.ceil(rows / Math.max(10, maxPoints)));
+  const seconds = barSeconds(interval);
+  const points: DataBar[] = raw.datetime.map((time, at) => {
+    const last = String(time);
+    const held = at < count - 1 ? step : Math.max(1, Math.min(step, rows - step * at));
+    const first = seconds === null || held === 1 ? last : new Date(Date.parse(last) - (held - 1) * seconds * 1000).toISOString().replace(".000Z", "Z");
+    return { t: first, t_last: last, bars: held, open: num(raw.open[at]), high: num(raw.high[at]), low: num(raw.low[at]), close: num(raw.close[at]), volume: num(raw.volume[at]) };
+  });
+  return { dataset, symbol, interval, unit, volume_unit: null, rows, points };
+}
+
+/** The error of a read of the dataset page: a dataset that is not there is not worth a retry. */
+function readError(error: unknown, command: string): DesignError {
+  const shown = asScreenError(error, command);
+  return shown.view.code === "DATA_ERROR" ? new DesignError({ ...shown.view, retryable: false }) : shown;
+}
+
+const REASONS: readonly SqlReason[] = ["not_select", "syntax", "forbidden", "timeout", "memory", "too_long", "unsupported"];
+
+/** `data sql` as a call that can be cancelled: the signal asks the server to kill the query that runs. A refusal is a
+ * `SqlError` with the reason of Spec 27 section 13.4. */
+async function runSql(id: string, request: SqlRequest, signal?: AbortSignal): Promise<DataSql> {
+  const handle = await stream(dataSqlArgv(id, request), () => undefined);
+  if (signal?.aborted) {
+    handle.cancel();
+  } else {
+    signal?.addEventListener("abort", () => handle.cancel(), { once: true });
+  }
+  let envelope;
+  try {
+    envelope = await handle.done;
+  } catch (error) {
+    throw readError(error, "data sql");
+  }
+  if (!envelope.ok) {
+    const failure = envelope.error;
+    const reason = REASONS.find((item) => item === failure?.details?.reason);
+    if (failure?.code === "SQL_ERROR" && reason) {
+      throw new SqlError(reason, failure.message);
+    }
+    throw readError(new ApiError(failure?.code ?? "ERROR", failure?.message ?? "the query failed", failure?.details?.problems ?? []), "data sql");
+  }
+  return envelope.data as DataSql;
+}
+
+/** The reads of the dataset page. Each call rejects with an error the screen shows verbatim. */
+export const datasetExploreApi: DatasetExploreCalls = {
+  list: () => viewed(datasetsListAll, "data list"),
+  show: (id) => run<DatasetDetail>(["data", "show", id]).catch((error: unknown) => Promise.reject(readError(error, "data show"))),
+  query: (id, request) => viewed(() => run<DataQuery>(dataQueryArgv(id, request)), "data query"),
+  sql: runSql,
+  sqlLimits: () =>
+    viewed(async () => {
+      const config = await configShow();
+      return { timeout_s: config.sql_timeout_s, memory_mb: config.sql_memory_mb, max_rows: 1000 };
+    }, "config show"),
+  bars: (id, query) =>
+    viewed(async () => {
+      // The period's bar count tells how the command bucketed them: one `data query` page of one row counts them.
+      const [raw, count] = await Promise.all([
+        run<RawBars>(dataBarsArgv(id, query)),
+        run<DataQuery>(dataQueryArgv(id, { columns: [], symbols: [query.symbol], from: query.from, to: query.to, filters: [], sort: null, offset: 0, limit: 1 })),
+      ]);
+      return barsOf(raw, count.total, query.max_points, query.symbol, id, query.interval ?? null, query.unit ?? null);
+    }, "data bars"),
+  stats: (id) => viewed(() => run<DataStats>(["data", "stats", id]), "data stats"),
 };

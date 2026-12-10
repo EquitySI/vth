@@ -267,7 +267,7 @@ export interface SymbolStats {
   volatility_per_bar: number | null;
   max_drawdown: number | null;
   gaps: number;
-  largest_gap_seconds: number;
+  largest_gap_seconds: number | null;
   total_return: number | null;
 }
 
@@ -306,6 +306,9 @@ export interface BarsQuery {
   to: string | null;
   /** The most candles to answer with. */
   max_points: number;
+  /** The dataset's bar size and the symbol's price unit, for the labels of the chart. */
+  interval?: string | null;
+  unit?: string | null;
 }
 
 // GAP: Spec 16 section 18.13 names `data bars` (`vt.data.bars.v1`) and section 17.4 how it buckets, but gives no
