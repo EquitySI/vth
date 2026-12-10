@@ -46,23 +46,25 @@ export function loadingCards(slow = false): OverviewCards {
 
 export type OverviewMode = "loading" | "error" | "empty" | "cards";
 
+/** The sources the PC answers: the alerts' counts are the app's own poll and never decide what the screen shows. */
+const PC_SOURCES = ["live", "paper", "recent"] as const;
+
 /** What the whole screen shows: the first placeholders while every source loads, one error when every source
  * failed, the empty text when the PC has no account, no paper session and no run, and the cards. */
 export function overviewMode(cards: OverviewCards): OverviewMode {
-  const states = CARDS.map((key) => cards[key]);
+  const states = PC_SOURCES.map((key) => cards[key]);
   if (states.every((state) => state.status === "error" && state.data === null)) {
     return "error";
   }
   if (states.every((state) => state.status === "loading")) {
     return "loading";
   }
-  const empty = [cards.live, cards.paper, cards.recent].every((state) => state.status === "empty");
-  return empty ? "empty" : "cards";
+  return states.every((state) => state.status === "empty") ? "empty" : "cards";
 }
 
 /** The error to show when every source failed: the first source's. */
 export function firstError(cards: OverviewCards) {
-  for (const key of CARDS) {
+  for (const key of PC_SOURCES) {
     const error = cards[key].error;
     if (error) {
       return error;

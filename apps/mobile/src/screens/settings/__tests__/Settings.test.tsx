@@ -6,7 +6,8 @@ import * as Linking from "expo-linking";
 import * as IntentLauncher from "expo-intent-launcher";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Settings } from "../Settings";
-import { renderIn } from "../../../design/primitives/__tests__/harness";
+import { renderIn, wrap } from "../../../design/primitives/__tests__/harness";
+import { UpdateNoticeProvider, useUpdateNotice } from "../../app-shell/updateNotice";
 import { RemoteError } from "../../../api/errors";
 import * as providerModule from "../../../connection/provider";
 import { LOCALE_STORAGE_KEY } from "../../../i18n";
@@ -67,8 +68,6 @@ jest.mock("../../../connection/provider", () => {
 });
 
 
-import { wrap } from "../../../design/primitives/__tests__/harness";
-import { UpdateNoticeProvider, useUpdateNotice } from "../../app-shell/updateNotice";
 
 type Press = Parameters<typeof fireEvent.press>[0];
 

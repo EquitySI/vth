@@ -56,10 +56,10 @@ export function useOpenAddress(): (address: string) => void {
  * Accounts, so its screen can name the code). */
 function useAccountsSummary(): { hasAccount: boolean; needsAuth: number } {
   const { transport } = useConnection();
-  const [summary, setSummary] = useState({ hasAccount: false, needsAuth: 0 });
+  // What was read belongs to the transport it was read from: another PC starts from nothing.
+  const [read, setRead] = useState<{ from: unknown; hasAccount: boolean; needsAuth: number } | null>(null);
   useEffect(() => {
     if (!transport) {
-      setSummary({ hasAccount: false, needsAuth: 0 });
       return undefined;
     }
     let cancelled = false;
@@ -67,17 +67,19 @@ function useAccountsSummary(): { hasAccount: boolean; needsAuth: number } {
       .live()
       .then(
         (accounts) => {
-          if (!cancelled) setSummary({ hasAccount: accounts.length > 0, needsAuth: accounts.filter((account) => account.status === "needs_auth").length });
+          if (!cancelled) {
+            setRead({ from: transport, hasAccount: accounts.length > 0, needsAuth: accounts.filter((account) => account.status === "needs_auth").length });
+          }
         },
         () => {
-          if (!cancelled) setSummary({ hasAccount: true, needsAuth: 0 });
+          if (!cancelled) setRead({ from: transport, hasAccount: true, needsAuth: 0 });
         },
       );
     return () => {
       cancelled = true;
     };
   }, [transport]);
-  return summary;
+  return transport && read?.from === transport ? read : { hasAccount: false, needsAuth: 0 };
 }
 
 /** The time the screens measure "ago" against: the clock, moved on once a minute. It makes no request. */

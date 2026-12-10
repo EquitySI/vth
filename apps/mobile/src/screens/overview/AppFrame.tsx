@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import { GroupCard, Notice, Section, Skeleton, type SectionProps } from "../../design/primitives";
+import { GroupCard, Notice, Section, Skeleton, Text, type SectionProps } from "../../design/primitives";
 import { formatDateTime } from "../shared/format";
 import { ErrorNotice } from "./ErrorNotice";
 
@@ -55,7 +55,13 @@ export function AppFrame<T>({
           {`${state.error.message} Showing the data from ${formatDateTime(state.fetched_at)} UTC.`}
         </Notice>
       ) : null}
-      {state.status === "empty" ? <GroupCard>{empty}</GroupCard> : children(state.data)}
+      {state.status === "empty" ? (
+        <GroupCard>
+          <Text tone="muted">{empty}</Text>
+        </GroupCard>
+      ) : (
+        children(state.data)
+      )}
     </Section>
   );
 }

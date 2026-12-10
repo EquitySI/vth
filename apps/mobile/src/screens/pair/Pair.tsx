@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
@@ -48,23 +48,14 @@ export function Pair() {
   const [state, dispatch] = useReducer(pairReducer, undefined, () =>
     initialPair(Device.deviceName || Device.modelName || "Mobile Remote"),
   );
-  // The tick of the fingerprint comparison belongs to one address: a new address or link clears it.
-  const [fingerprintConfirmed, setFingerprintConfirmed] = useState(false);
   const sending = useRef(false);
-
-  const send = useCallback((action: PairAction) => {
-    if (action.type === "address" || action.type === "link" || action.type === "back") {
-      setFingerprintConfirmed(false);
-    }
-    dispatch(action);
-  }, []);
 
   const handleIncomingLink = useCallback(
     (url: string) => {
       clearNotice?.();
-      send({ type: "link", url });
+      dispatch({ type: "link", url });
     },
-    [clearNotice, send],
+    [clearNotice],
   );
 
   // The link passed through the route (from +native-intent).
@@ -99,7 +90,7 @@ export function Pair() {
     normalizeCrockfordCode(state.code) !== null &&
     validDeviceName(state.device_name) &&
     seconds === 0 &&
-    (target.scheme !== "https" || (fingerprint !== null && fingerprintConfirmed)) &&
+    (target.scheme !== "https" || (fingerprint !== null && state.fp_confirmed)) &&
     (!badge?.requiresConfirm || state.public_ack);
   const busy = state.step === "pairing" || state.step === "paired";
 
@@ -152,7 +143,7 @@ export function Pair() {
       replaces={pairing?.serverName ?? null}
       lockSeconds={seconds}
       fingerprint={fingerprint}
-      fingerprintConfirmed={fingerprintConfirmed}
+      fingerprintConfirmed={state.fp_confirmed}
       canPair={canPair}
       canNext={canNext(state)}
       addressError={addressError}
@@ -160,16 +151,16 @@ export function Pair() {
       confirmError={confirmError}
       busy={busy}
       confirming={onConfirmStep(state)}
-      onAddress={(text) => send({ type: "address", text })}
-      onCode={(text) => send({ type: "code", text })}
-      onDeviceName={(text) => send({ type: "device-name", text })}
-      onAck={(checked) => send({ type: "ack", checked })}
-      onFingerprintConfirmed={setFingerprintConfirmed}
+      onAddress={(text) => dispatch({ type: "address", text })}
+      onCode={(text) => dispatch({ type: "code", text })}
+      onDeviceName={(text) => dispatch({ type: "device-name", text })}
+      onAck={(checked) => dispatch({ type: "ack", checked })}
+      onFingerprintConfirmed={(checked) => dispatch({ type: "fp-confirm", checked })}
       onNext={() => {
         clearNotice?.();
-        send({ type: "next" });
+        dispatch({ type: "next" });
       }}
-      onBack={() => send({ type: "back" })}
+      onBack={() => dispatch({ type: "back" })}
       onPair={handlePair}
     />
   );

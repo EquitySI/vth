@@ -42,13 +42,18 @@ export function Overview({ onOpen }: OverviewProps) {
 
   const controls: Record<Exclude<CardKey, "alerts">, Pick<Resource<unknown>, "retry" | "refresh">> = { live, paper, recent };
 
-  // The tab came back to the front or the app to the foreground: read again at once (not on the first open).
-  const was = useRef(active);
+  // The tab came back to the front or the app to the foreground: read again at once. The first time the tab is
+  // active is the open itself, which has just read every source.
+  const was = useRef(false);
+  const opened = useRef(false);
   useEffect(() => {
-    if (active && !was.current) {
+    if (active && !was.current && opened.current) {
       live.refresh();
       paper.refresh();
       recent.refresh();
+    }
+    if (active) {
+      opened.current = true;
     }
     was.current = active;
     // eslint-disable-next-line react-hooks/exhaustive-deps
