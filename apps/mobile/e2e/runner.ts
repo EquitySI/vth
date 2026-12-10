@@ -6,6 +6,7 @@
 // step on stdout, and waits on stdin for a second code and for the orchestrator to revoke the
 // device. The token and the pairing code never appear in a milestone or in the runner's stderr.
 import { argv } from "../src/api/argv";
+import { createHomeApi, HOME_RUNS } from "../src/api/home";
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
@@ -136,6 +137,39 @@ async function main(): Promise<void> {
   check(page.total >= 1, "runs list is empty; the backtest step did not store a run");
   check(page.items.length >= 1, "runs list returned no items");
   milestone("runs", { total: page.total, items: page.items.length, first: page.items[0].id });
+
+  // Home's three sources as the phone reads them (Spec 30 section 6.10.2), with the app's own API: the live accounts,
+  // paper, and the five latest runs, which hold the run the backtest step stored.
+  const homeApi = createHomeApi(transport);
+  const homeLive = await homeApi.live();
+  const rawAccounts = unwrap(
+    (await transport.run(argv.connectorsAccounts())) as Envelope<ConnectorAccounts>
+  ).accounts;
+  check(
+    homeLive.map((account) => account.key).join() === rawAccounts.map((account) => account.key).join(),
+    "Home's live accounts differ from connectors accounts"
+  );
+  check(
+    homeLive.every((account) => ["live", "ready", "halted", "needs_auth"].includes(account.status)),
+    "Home gave an account a status it does not have"
+  );
+  const homePaper = await homeApi.paper();
+  check(
+    ["none", "running", "paused", "stopped"].includes(homePaper.state),
+    "Home's paper has a state it does not have"
+  );
+  const homeRuns = await homeApi.recentRuns();
+  check(homeRuns.length >= 1 && homeRuns.length <= HOME_RUNS, "Home's latest runs are not one to five");
+  check(
+    homeRuns.some((run) => run.id === page.items[0].id),
+    "Home's latest runs do not hold the run the backtest step stored"
+  );
+  milestone("home", {
+    accounts: homeLive.length,
+    paper: homePaper.state,
+    runs: homeRuns.length,
+    first: homeRuns[0].id,
+  });
 
   // The harness list as the phone's picker reads it (Spec 30 §6.10.9): `data.items`, every
   // harness with its readiness, and the fake `claude` is the one the choice rule picks.
