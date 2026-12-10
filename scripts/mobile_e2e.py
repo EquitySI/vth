@@ -634,7 +634,12 @@ def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
     ):
         raise E2EFailure(f"the runner did not find the halt alert first: {listed}")
     read = milestones.get("alerts_read")
-    if not read or read.get("marked") != 2 or read.get("unread") != 0 or read.get("id") != listed["first"]:
+    if (
+        not read
+        or read.get("marked") != 2
+        or read.get("unread") != 0
+        or read.get("id") != listed["first"]
+    ):
         raise E2EFailure(f"the runner did not mark both alerts read: {read}")
     refused = milestones.get("alerts_before_refused")
     if (
@@ -643,7 +648,9 @@ def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
         or refused.get("kind") != "FORBIDDEN_COMMAND"
         or refused.get("command") != "alerts read"
     ):
-        raise E2EFailure(f"alerts read --before was not refused with 403 FORBIDDEN_COMMAND: {refused}")
+        raise E2EFailure(
+            f"alerts read --before was not refused with 403 FORBIDDEN_COMMAND: {refused}"
+        )
 
     # The PC sees the same: the halt alert is read, and nothing is unread.
     data = _cli(home, "alerts", "list")["data"]
@@ -662,13 +669,17 @@ def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
     if not isinstance(device_id, str) or not DEVICE_RE.match(device_id):
         raise E2EFailure("the runner did not report its device id")
     audit = home / "remote" / "audit.log"
-    lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = [
+        json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
     reads = [
         line
         for line in lines
         if line.get("command") == "alerts read" and line.get("device_id") == device_id
     ]
-    if not any(line["route"] == "cli" and line["status"] == 200 and line["ok"] is True for line in reads):
+    if not any(
+        line["route"] == "cli" and line["status"] == 200 and line["ok"] is True for line in reads
+    ):
         raise E2EFailure("the audit log has no alerts read line with the device's id")
     if not any(line["status"] == 403 and line.get("code") == "FORBIDDEN_COMMAND" for line in reads):
         raise E2EFailure("the audit log has no refused alerts read line with the device's id")
