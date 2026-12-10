@@ -1,7 +1,6 @@
 import { render, screen } from "@testing-library/react-native";
 import { Text, TextInput, View } from "react-native";
 import { I18nProvider } from "../../../i18n";
-import { translate } from "../translate";
 import { useT } from "../context";
 
 function Said({ words }: { words: string[] }) {
