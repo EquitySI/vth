@@ -36,7 +36,8 @@ async function stored(request: APIRequestContext) {
 
 test.beforeAll(async ({ request }) => {
   before = await stored(request);
-  await ok(request, ["examples", "generate"]);
+  // A run of the examples before this file (the dataset spec) leaves its marker and takes the data away: --force makes them again.
+  await ok(request, ["examples", "generate", "--force"]);
 });
 
 // The examples leave a dataset, demo alphas, bots and a department that the other specs would find in the same home: they go when the file is done.
@@ -71,7 +72,7 @@ async function choose(page: Page, label: RegExp, option: string) {
 }
 
 test("build a strategy of two example alphas, run Correlation and Combine, look at the holdout, save it; the list and the detail show it", async ({ page, request }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(300_000);
   const outside = watchOutside(page);
 
   // Nothing is saved yet: the list says so.
@@ -83,9 +84,11 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await expect(page).toHaveURL(/\/strategies\/new$/);
 
   // Candidates: the dataset and the profile, then a tick on each alpha.
-  await expect(page.getByRole("checkbox", { name: `Tick ${ALPHAS[0]}` })).toBeVisible({ timeout: 60_000 });
+  // The list shows the alphas that ran on the chosen dataset, and other specs leave datasets of their own: choose first.
+  await expect(page.getByRole("combobox", { name: /^Dataset/ })).toBeVisible({ timeout: 60_000 });
   await choose(page, /^Dataset/, DATASET);
   await choose(page, /^Profile/, PROFILE);
+  await expect(page.getByRole("checkbox", { name: `Tick ${ALPHAS[0]}` })).toBeVisible({ timeout: 60_000 });
   for (const alpha of ALPHAS) await page.getByRole("checkbox", { name: `Tick ${alpha}` }).check();
   await expect(page.getByText("2 of 40 ticked")).toBeVisible();
   await shot(page, "strategy-builder-candidates");
@@ -171,7 +174,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
 });
 
 test("a second version: Refit opens the builder's results with a fit of the version, and Reproduce runs one job", async ({ page, request }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(300_000);
   await page.goto(`/strategies/${NAME}?view=versions`);
   await expect(page.getByRole("heading", { name: `${NAME}@1` })).toBeVisible({ timeout: 60_000 });
 
