@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { barSeconds, barsOf, dataBarsArgv, dataQueryArgv, dataSqlArgv } from "../src/api/datasets";
 import { dismissJob, useJobs } from "../src/api/jobs";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
-import type { DatasetDetail, DatasetRow } from "../src/design/contract/datasets";
+import type { DatasetDetail } from "../src/design/contract/datasets";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
 import { datasetsRoutes } from "../src/routes/datasets";
@@ -145,7 +145,6 @@ interface Pc {
 
 let pc: Pc;
 const key = (argv: string[]) => argv.slice(0, 2).join(" ");
-const flagOf = (argv: string[], name: string) => argv[argv.indexOf(name) + 1];
 
 const transport: Transport = {
   async run(argv) {
@@ -637,4 +636,3 @@ describe("the pure parts", () => {
   });
 });
 
-export type { DatasetRow };
