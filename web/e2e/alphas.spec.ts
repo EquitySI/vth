@@ -2,8 +2,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { cli } from "./cli";
 
 // The alpha library, an alpha's detail and the pool (S-04 to S-06) on a real server with a temporary home. The home holds
-// `sample_momentum` and the example alphas of `examples generate`, each with a backtest, and one alpha over a universe that
-// has none. The screens call only the server they came from; `VT_SHOTS` writes a screenshot of each state.
+// `sample_momentum` with a backtest; this file adds two alphas with a backtest each on the sample dataset, and one alpha over a
+// universe that has none. The screens call only the server they came from; `VT_SHOTS` writes a screenshot of each state.
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -17,23 +17,32 @@ async function names(request: APIRequestContext, command: string[], key: string)
   return ((await listed.json()).data.items as Record<string, string>[]).map((item) => item[key] ?? "");
 }
 
-let before: { datasets: string[]; alphas: string[] } | null = null;
+const MOMENTUM = "e2e_momentum";
+const REVERSION = "e2e_reversion";
+const SEEDED = [
+  { name: MOMENTUM, template: "momentum" },
+  { name: REVERSION, template: "mean_reversion" },
+];
+
+let before: { alphas: string[]; runs: string[] } | null = null;
 
 test.beforeAll(async ({ request }) => {
   test.setTimeout(600_000);
-  before = { datasets: await names(request, ["data", "list"], "id"), alphas: await names(request, ["alphas", "list"], "name") };
-  expect((await cli(request, ["examples", "generate"])).ok()).toBeTruthy();
+  before = { alphas: await names(request, ["alphas", "list"], "name"), runs: await names(request, ["runs", "list", "--page-size", "200"], "id") };
+  for (const { name, template } of SEEDED) {
+    expect((await cli(request, ["alphas", "new", name, "--template", template])).ok()).toBeTruthy();
+    expect((await cli(request, ["backtest", "--alpha", name, "--dataset", "sample_panel"])).ok()).toBeTruthy();
+  }
   expect((await cli(request, ["alphas", "new", "e2e_universe", "--template", "cross_sectional", "--data", JSON.stringify(UNIVERSE)])).ok()).toBeTruthy();
 });
 
-// The examples leave datasets, bars and demo alphas that the other specs would find in the same home: they go when the file is done.
+// The alphas and runs this file made go when it is done, so the other specs find the home as it was.
 test.afterAll(async ({ playwright }) => {
   const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
   if (before) {
     const kept = before;
-    for (const id of (await names(api, ["data", "list"], "id")).filter((id) => !kept.datasets.includes(id))) await cli(api, ["data", "delete", id]);
+    for (const id of (await names(api, ["runs", "list", "--page-size", "200"], "id")).filter((id) => !kept.runs.includes(id))) await cli(api, ["runs", "delete", id, "--yes"]);
     for (const name of (await names(api, ["alphas", "list"], "name")).filter((name) => !kept.alphas.includes(name))) await cli(api, ["alphas", "delete", name]);
-    await cli(api, ["ohlcv", "delete", "--sources", "synthetic", "--markets", "factor-sim"]);
   }
   await api.dispose();
 });
@@ -51,18 +60,18 @@ function watchOutside(page: Page): string[] {
 const table = (page: Page) => page.getByRole("region", { name: "Alphas", exact: true });
 const row = (page: Page, name: string) => table(page).locator("tbody tr").filter({ hasText: name });
 
-test("the library lists the example alphas with the metrics of their latest run and the data line of a universe", async ({ page }) => {
+test("the library lists the seeded alphas with the metrics of their latest run and the data line of a universe", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto("/alphas");
-  await expect(row(page, "demo_momentum")).toBeVisible();
-  for (const name of ["demo_reversion", "demo_trend", "demo_blend", "sample_momentum"]) await expect(row(page, name)).toBeVisible();
+  await expect(row(page, "e2e_momentum")).toBeVisible();
+  for (const name of ["e2e_reversion", "sample_momentum"]) await expect(row(page, name)).toBeVisible();
   // the five items of the metrics line: a percentage for the return, the drawdown, the fee, the win rate
-  await expect(row(page, "demo_momentum")).toContainText(/[+-]\d+\.\d\s%/);
-  await expect(row(page, "demo_momentum")).toContainText(/\d+\s%/);
+  await expect(row(page, "e2e_momentum")).toContainText(/[+-]\d+\.\d\s%/);
+  await expect(row(page, "e2e_momentum")).toContainText(/\d+\s%/);
   // an alpha with a universe names its datasets; one over instruments names none; one with no backtest says so
   await expect(row(page, "e2e_universe")).toContainText("binance_spot_1d");
   await expect(row(page, "e2e_universe")).toContainText("No backtest");
-  await expect(row(page, "demo_trend")).not.toContainText("_1d");
+  await expect(row(page, "sample_momentum")).not.toContainText("_1d");
   await expect(page.getByText(/\d+ alphas, \d+ with a backtest\./)).toBeVisible();
   await shot(page, "library");
   expect(outside).toEqual([]);
@@ -70,34 +79,34 @@ test("the library lists the example alphas with the metrics of their latest run 
 
 test("search and sort stay in the address, and the addresses of today still work", async ({ page }) => {
   await page.goto("/alphas");
-  await page.getByRole("textbox", { name: "Search alphas" }).fill("demo_rev");
-  await expect(page).toHaveURL(/\/alphas\?q=demo_rev$/);
-  await expect(row(page, "demo_reversion")).toBeVisible();
-  await expect(row(page, "demo_momentum")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Search alphas" }).fill("e2e_rev");
+  await expect(page).toHaveURL(/\/alphas\?q=e2e_rev$/);
+  await expect(row(page, "e2e_reversion")).toBeVisible();
+  await expect(row(page, "e2e_momentum")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("textbox", { name: "Search alphas" })).toHaveValue("demo_rev");
+  await expect(page.getByRole("textbox", { name: "Search alphas" })).toHaveValue("e2e_rev");
   await page.getByRole("textbox", { name: "Search alphas" }).fill("");
   await table(page).getByRole("button", { name: /^Sharpe/ }).click();
   await expect(page).toHaveURL(/\/alphas\?sort=sharpe_ratio&dir=desc$/);
   // `?tab=pool` lands on `?view=pool`, and `?open=<name>` opens the detail
-  await page.goto("/alphas?tab=pool&pool=demo_momentum,demo_reversion");
-  await expect(page).toHaveURL(/\/alphas\?pool=demo_momentum,demo_reversion&view=pool$/);
-  await page.goto("/alphas?open=demo_trend");
+  await page.goto("/alphas?tab=pool&pool=e2e_momentum,e2e_reversion");
+  await expect(page).toHaveURL(/\/alphas\?pool=e2e_momentum,e2e_reversion&view=pool$/);
+  await page.goto("/alphas?open=e2e_reversion");
   await expect(page.getByRole("dialog").getByText("Latest backtest")).toBeVisible();
 });
 
 test("the detail shows the description, the latest run with its curve, the parameters, the source and the runs", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto("/alphas");
-  await page.getByRole("button", { name: /Open alpha demo_momentum/ }).click();
-  await expect(page).toHaveURL(/\/alphas\?open=demo_momentum$/);
+  await page.getByRole("button", { name: /Open alpha e2e_momentum/ }).click();
+  await expect(page).toHaveURL(/\/alphas\?open=e2e_momentum$/);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Latest backtest")).toBeVisible();
   await expect(dialog.getByRole("img", { name: /Equity/ })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first()).toBeVisible();
   await expect(dialog.getByRole("region", { name: "Parameters" })).toBeVisible();
   await expect(dialog.getByText("register_alpha").first()).toBeVisible();
-  await expect(dialog.getByRole("region", { name: "Runs of demo_momentum" })).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "Runs of e2e_momentum" })).toBeVisible();
   await shot(page, "detail");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -120,8 +129,8 @@ test("an alpha with no backtest says so, with Open in Studio, and one with a uni
 test("two alphas added to the pool show the heat map, the members and the weighted pool", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto("/alphas");
-  await page.getByRole("checkbox", { name: "Tick alpha demo_momentum for the pool" }).check();
-  await page.getByRole("checkbox", { name: "Tick alpha demo_reversion for the pool" }).check();
+  await page.getByRole("checkbox", { name: "Tick alpha e2e_momentum for the pool" }).check();
+  await page.getByRole("checkbox", { name: "Tick alpha e2e_reversion for the pool" }).check();
   await expect(page.getByText("2 of 40 ticked for the pool")).toBeVisible();
   await page.getByRole("button", { name: /Open pool/ }).click();
   await expect(page).toHaveURL(/view=pool/);
@@ -132,14 +141,14 @@ test("two alphas added to the pool show the heat map, the members and the weight
   await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 30_000 });
   await shot(page, "pool");
   // a member opens its detail over the pool
-  await page.getByRole("button", { name: /Open alpha demo_reversion/ }).click();
+  await page.getByRole("button", { name: /Open alpha e2e_reversion/ }).click();
   await expect(page.getByRole("dialog").getByText("Latest backtest")).toBeVisible();
   await page.keyboard.press("Escape");
   expect(outside).toEqual([]);
 });
 
 test("the pool of one alpha has its figures and no heat map, and an empty pool says so", async ({ page }) => {
-  await page.goto("/alphas?view=pool&pool=demo_momentum");
+  await page.goto("/alphas?view=pool&pool=e2e_momentum");
   await expect(page.getByText("Pool Sharpe (252-day year)")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("One alpha is in the pool")).toBeVisible();
   await expect(page.getByRole("region", { name: "Correlation of the pool" })).toHaveCount(0);
@@ -151,32 +160,32 @@ test("the pool of one alpha has its figures and no heat map, and an empty pool s
 });
 
 test("Add to pool in the detail puts the alpha in the address", async ({ page }) => {
-  await page.goto("/alphas?open=demo_momentum");
+  await page.goto("/alphas?open=e2e_momentum");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Latest backtest")).toBeVisible();
   await dialog.getByRole("button", { name: "Add to pool" }).click();
-  await expect(page).toHaveURL(/pool=demo_momentum/);
+  await expect(page).toHaveURL(/pool=e2e_momentum/);
   await expect(dialog.getByRole("button", { name: "Remove from pool" })).toBeVisible();
 });
 
 test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }) => {
-  await page.goto("/alphas?view=pool&pool=demo_momentum,demo_reversion");
+  await page.goto("/alphas?view=pool&pool=e2e_momentum,e2e_reversion");
   const combiner = page.getByTestId("combiner");
   await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 30_000 });
   await expect(combiner.getByText("Diversification ratio", { exact: true })).toBeVisible();
-  await expect(combiner.getByLabel("Weight of demo_momentum")).toHaveValue("50.0");
+  await expect(combiner.getByLabel("Weight of e2e_momentum")).toHaveValue("50.0");
   await expect(combiner.getByText(/Turnover reduction is not shown/)).toBeVisible();
   // the preset fills the editor with the weights the server fitted, and says they are in-sample
   await combiner.getByRole("button", { name: "Inverse Vol" }).click();
   await expect(combiner.getByText(/in-sample, not out of sample/)).toBeVisible({ timeout: 30_000 });
-  await expect(combiner.getByLabel("Weight of demo_momentum")).not.toHaveValue("50.0");
+  await expect(combiner.getByLabel("Weight of e2e_momentum")).not.toHaveValue("50.0");
   // own weights: a bad one is refused before asking, a good one is applied
-  await combiner.getByLabel("Weight of demo_momentum").fill("-1");
+  await combiner.getByLabel("Weight of e2e_momentum").fill("-1");
   await expect(combiner.getByRole("button", { name: "Apply custom weights" })).toBeDisabled();
-  await combiner.getByLabel("Weight of demo_momentum").fill("3");
-  await combiner.getByLabel("Weight of demo_reversion").fill("1");
+  await combiner.getByLabel("Weight of e2e_momentum").fill("3");
+  await combiner.getByLabel("Weight of e2e_reversion").fill("1");
   await combiner.getByRole("button", { name: "Apply custom weights" }).click();
-  await expect(combiner.locator("table.grid tbody tr").filter({ hasText: "demo_momentum" })).toContainText("75.0%", { timeout: 30_000 });
+  await expect(combiner.locator("table.grid tbody tr").filter({ hasText: "e2e_momentum" })).toContainText("75.0%", { timeout: 30_000 });
   await expect(combiner.getByText(/in-sample, not out of sample/)).toHaveCount(0);
 });
 
