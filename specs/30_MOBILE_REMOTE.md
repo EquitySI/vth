@@ -804,10 +804,9 @@ pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)
 An IPv6 address is written in brackets in the URL lines.
 
 With `--tls` the first line says `https://`, the network line is `TLS with a self-signed
-certificate: encrypted; the phone app does not pin it (5.9)` whatever the address class, a line
-`  fingerprint <64 hex characters>` follows the addresses line, and the pairing link starts with
-`https://`. (The merged code still prints the network line "TLS with a pinned certificate:
-traffic is encrypted"; issue #78 changes it to the text above.)
+certificate: traffic is encrypted; the phone app trusts only the fingerprint below (5.9)` whatever
+the address class, a line `  fingerprint <64 hex characters>` follows the addresses line, and the
+pairing link starts with `https://`.
 
 ### 5.5 `server.json`
 

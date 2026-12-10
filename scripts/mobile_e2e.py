@@ -236,6 +236,23 @@ def _prepare_home(home: Path) -> None:
     print(f"  bot {E2E_BOT_ID} in {E2E_DEPARTMENT_ID} with the claude harness")
 
 
+def _check_plain_http_gets_no_answer(port: int) -> None:
+    """Plain HTTP on the TLS port gets no HTTP answer (Spec 30 section 5.9.1)."""
+    request = b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=3.0) as plain:
+            plain.settimeout(3.0)
+            plain.sendall(request)
+            try:
+                answer = plain.recv(4096)
+            except (ConnectionError, TimeoutError):
+                answer = b""
+    except (ConnectionError, TimeoutError):
+        answer = b""
+    if answer.startswith(b"HTTP/") or b"healthz" in answer:
+        raise E2EFailure("plain HTTP to the TLS port got an HTTP answer")
+
+
 def _wait_health(
     port: int,
     proc: subprocess.Popen[bytes],
@@ -822,6 +839,8 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             server = _start_server(home, tls_port, tls_out_path, tls_err_path, tls=True)
             tls_health = _wait_health(tls_port, server, scheme="https", cafile=cert_path)
             print(f"  /healthz https {json.dumps(tls_health, sort_keys=True)}")
+            _check_plain_http_gets_no_answer(tls_port)
+            print("  plain HTTP to the TLS port got no answer")
 
             info_path = home / "remote" / "server.json"
             try:
