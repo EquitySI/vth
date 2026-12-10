@@ -5,6 +5,10 @@ export const profiles: Readonly<Record<string, string>> = {
   "Check a profile": "Kiểm tra hồ sơ",
   "No backtest can use it. Fix the fields below, then check the profile again.":
     "Không backtest nào dùng được hồ sơ này. Sửa các trường bên dưới rồi kiểm tra lại hồ sơ.",
+  "Profile (YAML)": "Hồ sơ (YAML)",
+  "Paste the YAML of a profile.": "Dán YAML của một hồ sơ.",
+  "Reads the YAML of one profile and lists every problem in it, field by field. It changes nothing.":
+    "Đọc YAML của một hồ sơ và liệt kê mọi vấn đề trong đó, theo từng trường. Không thay đổi gì.",
   // The label of a problem that names no field: the profile itself.
   "profile": "profile",
 };
