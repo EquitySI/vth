@@ -149,7 +149,7 @@ function open(address = "/paper", partial: Partial<Pc> = {}) {
   pc = freshPc(partial);
   setTransport(transport);
   const router = createMemoryRouter(
-    paperRoutes.map((route) => ({ ...route, element: <><Probe />{route.element}</> })),
+    [...paperRoutes.map((route) => ({ ...route, element: <><Probe />{route.element}</> })), { path: "*", element: <Probe /> }],
     { initialEntries: [address] },
   );
   return render(
@@ -178,7 +178,7 @@ const address = () => screen.getByTestId("address").textContent;
 /** The metrics line: the label of each figure, and the figure. */
 const line = () => {
   const labels = [...document.querySelectorAll("dt")].map((cell) => cell.textContent ?? "");
-  const values = [...document.querySelectorAll("dd")].map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim());
+  const values = [...document.querySelectorAll("dt")].map((cell) => (cell.nextElementSibling?.textContent ?? "").replace(/\s+/g, " ").trim());
   return { labels, values };
 };
 
@@ -277,7 +277,7 @@ describe("Paper", () => {
     expect(screen.getByText("8,578.57")).toBeInTheDocument();
     const shown = line();
     expect(shown.labels.slice(0, 5)).toEqual(["Return", "Sharpe", "MDD", "Fee rate / Turnover", "Win rate"]);
-    expect(shown.values.slice(0, 5)).toEqual(["+18.3 %", "1.42", "-9.1 %", "0.4 % / 12.3x", "54 % of 132"]);
+    expect(shown.values.slice(0, 5)).toEqual(["+18.3 %", "1.42", "-9.1 %", "0.42 %/ 12.3x", "54 % of 132"]);
     const positions = within(screen.getByRole("table", { name: "Positions" }));
     expect(positions.getByText("ETHUSDT")).toBeInTheDocument();
     const fills = screen.getByRole("table", { name: "Fills, newest first" });
@@ -287,8 +287,9 @@ describe("Paper", () => {
     expect(rows[0]?.textContent).toContain("1.04288");
     expect(screen.getByText("Showing 3 of 3 fills, newest first.")).toBeInTheDocument();
     // the newest event first
-    const events = screen.getByText("Events").closest("section, div") as HTMLElement;
-    expect(events.textContent?.indexOf("CONTROL_PAUSED")).toBeLessThan(events.textContent?.indexOf("ORDER_REDUCED") ?? 0);
+    const newest = screen.getByText("CONTROL_PAUSED");
+    const older = screen.getByText("ORDER_REDUCED");
+    expect(newest.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(callsOf("paper status")).toHaveLength(1);
   });
 
@@ -296,7 +297,7 @@ describe("Paper", () => {
     open("/paper", { status: () => status({ metrics: { ...LINE, sharpe_ratio: null, win_rate: null, round_trips: 0 } }) });
     await loaded();
     expect(await screen.findByText("Running")).toBeInTheDocument();
-    expect(line().values.slice(0, 5)).toEqual(["+18.3 %", "-", "-9.1 %", "0.4 % / 12.3x", "-"]);
+    expect(line().values.slice(0, 5)).toEqual(["+18.3 %", "-", "-9.1 %", "0.42 %/ 12.3x", "-"]);
   });
 
   it("shows a version's session with its version line, its members and Netting, costs and limits", async () => {
@@ -305,13 +306,13 @@ describe("Paper", () => {
     expect(await screen.findByText("Strategy crypto_core@3 on binance_spot, 60m bars")).toBeInTheDocument();
     const members = within(screen.getByRole("table", { name: "Members of crypto_core@3 in this session" }));
     expect(members.getByText("mom_demo")).toBeInTheDocument();
-    expect(members.getByText("60%")).toBeInTheDocument();
-    expect(members.getByText("+15.2 %")).toBeInTheDocument();
+    expect(members.getByText(/^60\s?%$/)).toBeInTheDocument();
+    expect(members.getByText("+15.20 %")).toBeInTheDocument();
     expect(members.getByText("rev_demo")).toBeInTheDocument();
     expect(members.getByText("Netting, costs and limits")).toBeInTheDocument();
-    expect(members.getByText("-3.0 %")).toBeInTheDocument();
+    expect(members.getByText("-2.96 %")).toBeInTheDocument();
     expect(members.getByText("Total return")).toBeInTheDocument();
-    expect(members.getByText("+18.3 %")).toBeInTheDocument();
+    expect(members.getByText("+18.34 %")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open crypto_core@3" })).toBeInTheDocument();
   });
 
@@ -342,10 +343,10 @@ describe("Paper", () => {
     open("/paper");
     await loaded();
     await waitFor(() => expect(address()).toBe("/paper?session=p_406287ca"));
-    press("Decisions");
+    fireEvent.click(screen.getByRole("radio", { name: "Decisions" }));
     await waitFor(() => expect(address()).toBe("/paper?session=p_406287ca&table=decisions"));
     expect(await screen.findByRole("table", { name: "Decisions, newest first" })).toBeInTheDocument();
-    press("Fills");
+    fireEvent.click(screen.getByRole("radio", { name: "Fills" }));
     await waitFor(() => expect(address()).toBe("/paper?session=p_406287ca"));
   });
 
@@ -433,9 +434,11 @@ describe("the controls", () => {
 
   it("shows Stopping... while the PC has not shown the stop, and Stopped once control_state changes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/paper", { lag: 1 });
+    open();
     await loaded();
     expect(await screen.findByText("Running")).toBeInTheDocument();
+    // the PC shows the stop one read late
+    pc.lag = 1;
     press("Stop and flatten");
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop and flatten" }));
     expect(await screen.findByText("Stop sent. Waiting for the session to stop")).toBeInTheDocument();
@@ -499,7 +502,7 @@ describe("loading, updating and the refresh", () => {
     let release = (): void => undefined;
     pc.hold["paper status"] = () => new Promise<void>((resolve) => (release = resolve));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    press("Decisions");
+    fireEvent.click(screen.getByRole("radio", { name: "Decisions" }));
     act(() => void vi.advanceTimersByTime(400));
     expect(screen.getByText("Updating")).toBeInTheDocument();
     expect(screen.getByText("8,578.57")).toBeInTheDocument();

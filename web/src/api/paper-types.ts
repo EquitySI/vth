@@ -1,15 +1,43 @@
 /** The types of the `paper` calls (`paper.ts`). */
 type Obj = Record<string, unknown>;
 
+/** The metrics line of a session so far (`metrics` of `paper status`; Spec 16 section 17.5). */
+export interface PaperMetrics {
+  total_return: number | null;
+  sharpe_ratio: number | null;
+  max_drawdown: number | null;
+  fee_rate: number | null;
+  turnover: number | null;
+  win_rate: number | null;
+  round_trips: number | null;
+}
+
+/** `vt.paper.status.v1`. The figures `metrics`, `members` and `residual` come with `paper status` only: the answer of a
+ *  control has none, and a server older than D-126 and D-127 sends none either. */
 export interface PaperStatus {
-  session: { id: string; alpha: string; profile: string; feed: string } | null;
+  session: {
+    id: string;
+    alpha: string;
+    profile: string;
+    feed: string;
+    started_at?: string;
+    interval?: string;
+    max_order_value?: number | null;
+    max_orders_per_bar?: number | null;
+    /** The version a session runs; null for an alpha's session. */
+    strategy?: { name: string; version: number } | null;
+  } | null;
   control_state: string;
+  flatten_on_stop?: boolean;
   stop_file: boolean;
   last_bar: string | null;
   equity: number | null;
   cash: number | null;
   drawdown: number | null;
-  positions: { symbol: string; qty: number; avg_price: number; market_value: number }[];
+  metrics?: PaperMetrics | null;
+  members?: { alpha: string; weight: number; contribution: number | null }[];
+  residual?: number | null;
+  positions: { symbol: string; qty: number; avg_price: number; market_value: number | null }[];
   counts: { bars: number; fills: number; decisions: number };
   events: { at: string; code: string; details: Obj }[];
 }
