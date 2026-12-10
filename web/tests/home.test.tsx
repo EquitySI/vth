@@ -550,7 +550,8 @@ describe("every text of Home and Generate examples has a Vietnamese entry", () =
     renderHome(fakeApi({ paper: () => Promise.reject(apiError("PAPER_ERROR", "The paper file is locked.")) }));
     await screen.findByRole("list", { name: "Latest runs" });
     // The PC's own message is what it said, in its words.
-    expect(missing(textsOf(document.body))).toEqual(["The paper file is locked."]);
+    // A Halt button names its account: "Halt {}" keeps the term, so the text reads the same in both languages.
+    expect(missing(textsOf(document.body))).toEqual(["Halt binance:main", "Halt bybit:desk", "The paper file is locked."]);
   });
 
   it("Home while it loads and when it is empty", async () => {

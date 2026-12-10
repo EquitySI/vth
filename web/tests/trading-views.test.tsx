@@ -8,7 +8,7 @@ import type { LiveAccount } from "../src/design/contract/overview";
 import type { PaletteItem } from "../src/design/contract/palette";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
-import { translate } from "../src/i18n/translate";
+import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { tradingRoutes } from "../src/routes/trading";
@@ -657,7 +657,16 @@ function textsOf(root: ParentNode): string[] {
   }
   return [...found];
 }
-const missing = (texts: readonly string[]) => texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
+/** A text the catalog holds, even when its Vietnamese reads the same ("Halt {}" keeps its term), is not missing: the
+ * translator traces every entry it uses. */
+function held(text: string): boolean {
+  const seen = new Set<string>();
+  traceTranslations(seen);
+  translate(text, "vi");
+  traceTranslations(null);
+  return seen.size > 0;
+}
+const missing = (texts: readonly string[]) => texts.filter((text) => !exempt(text) && !held(text)).sort();
 
 describe("every text of Live, Orders and Positions has a Vietnamese entry", () => {
   // The data of the PC (account keys, symbols, ids, the PC's own messages) is shown as it is.
