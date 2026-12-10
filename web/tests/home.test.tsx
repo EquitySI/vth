@@ -173,6 +173,14 @@ describe("the accounts and the latest runs", () => {
     expect(rows[0]).toHaveTextContent("demo_momentum, 1 h ago");
   });
 
+  it("shows dashes for a finished run with none of the five numbers, as an optimization in `runs list` has", async () => {
+    const none = { total_return: null, sharpe_ratio: null, max_drawdown: null, fee_rate: null, turnover: null, win_rate: null, round_trips: null };
+    renderHome(fakeApi({ recentRuns: async () => [{ ...RUNS[0]!, id: "r_6", kind: "optimization" as const, ...none }] }));
+    const row = within(await screen.findByRole("list", { name: "Latest runs" })).getAllByRole("listitem")[0]!;
+    const figures = [...within(row).getByRole("group", { name: "Result of r_6" }).querySelectorAll("dd:nth-of-type(1)")].map((node) => node.textContent?.replace(/\s+/g, " ").trim());
+    expect(figures).toEqual(["-", "-", "-", "-/ -", "-"]);
+  });
+
   it("opens a run and All runs", async () => {
     const { open } = renderHome();
     const list = await screen.findByRole("list", { name: "Latest runs" });

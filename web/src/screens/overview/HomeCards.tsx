@@ -36,7 +36,7 @@ export function HomeRunsCard({ state, onRetry, onOpen }: { state: ScreenState<Re
             secondary: `${run.alpha}, ${formatAgo(run.created, now)}`,
             onPress: () => onOpen(`/runs/${encodeURIComponent(run.id)}`),
             openLabel: `Open run ${run.id}`,
-            below: run.total_return === null ? undefined : <ResultLine label={`Result of ${run.id}`} metrics={{ ...run }} />,
+            below: run.total_return === null && run.state !== "succeeded" ? undefined : <ResultLine label={`Result of ${run.id}`} metrics={{ ...run }} />,
           }))}
         />
       )}
