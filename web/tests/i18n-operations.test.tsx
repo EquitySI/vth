@@ -20,7 +20,7 @@ import { Chat } from "../src/pages/Chat";
 import { Connectors } from "../src/pages/Connectors";
 import { Paper } from "../src/pages/Paper";
 import { Schedules } from "../src/pages/Schedules";
-import { FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST } from "./fixtures/bots";
+import { FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST, FIXTURE_MEMORY_LIST } from "./fixtures/bots";
 import { FIXTURE_SCHEDULE_HOURLY, FIXTURE_SCHEDULE_MORNING } from "./fixtures/schedules";
 
 vi.mock("../src/components/Chart", () => ({ Chart: () => null }));
@@ -97,7 +97,11 @@ const transport: Transport = {
     if (a === "connectors" && b === "instruments") return ok({ instruments: [] });
     if (a === "connectors" && b === "doctor") return ok({ key: "demo:main", ok: true, checks: [] });
     if (a === "bots" && b === "list") return ok(FIXTURE_BOTS_LIST);
-    if (a === "bots" && b === "show") return ok(FIXTURE_BOTS_LIST.items[0]);
+    if (a === "bots" && b === "show") return ok(FIXTURE_BOTS_LIST.items.find((bot) => bot.id === argv.at(-1)) ?? FIXTURE_BOTS_LIST.items[0]);
+    if (a === "bots" && b === "memory" && c === "list") return ok(FIXTURE_MEMORY_LIST);
+    if (a === "bots" && b === "profile") return ok({ bot: "father", template: null, files: { "AGENTS.md": { text: "# Father", bytes: 8, sha256: "a".repeat(64), default: false }, "SOUL.md": { text: "Calm.", bytes: 5, sha256: "b".repeat(64), default: true }, "MEMORY.md": { text: "# Memory", bytes: 8, sha256: "c".repeat(64), default: true } }, skills: [] });
+    if (a === "bots" && b === "skills") return ok({ bot_id: "father", items: [] });
+    if (a === "bots" && b === "templates") return ok({ items: [{ id: "quant-researcher", version: 1, name: "Quant Researcher", description: "Finds, writes and tunes alphas; explains runs", skills: [] }], total: 1 });
     if (a === "departments" && b === "list") return ok(FIXTURE_DEPARTMENTS_LIST);
     if (a === "bots" && b === "schedules" && c === "list") {
       const items = [FIXTURE_SCHEDULE_MORNING, FIXTURE_SCHEDULE_HOURLY];
@@ -330,30 +334,36 @@ describe("operations pages", () => {
   });
 
   it("Bots in Vietnamese", async () => {
-    renderIn("vi", <Bots />);
-    expect(await screen.findByTestId("father-card")).toBeTruthy();
+    renderIn("vi", <Bots />, "/bots", true);
+    expect(await screen.findByRole("heading", { level: 2, name: "Chief of staff" })).toBeTruthy();
     expect(h1()).toBe("Bots");
     expect(screen.getByRole("button", { name: "Bot mới" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Department mới" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Schedules" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: "Chief of staff" })).toBeTruthy();
-    expect(body()).toContain("Quản lý mọi bot, department và schedule");
+    expect(screen.getByRole("button", { name: "Lịch chạy" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Chưa có phòng ban" })).toBeTruthy();
+    expect(body()).toContain("4 bot trong 1 phòng ban");
+    expect(body()).toContain("Không chat được");
+    expect(body()).not.toContain("No department");
     fireEvent.click(screen.getByRole("button", { name: "Bot mới" }));
-    expect(screen.getByRole("button", { name: "Tạo bot" })).toBeTruthy();
-    expect(screen.getByText("Tên hiển thị")).toBeTruthy();
-    expect(body()).not.toContain("New department");
+    expect(await screen.findByRole("button", { name: "Tạo bot" })).toBeTruthy();
+    expect(await screen.findByText("Việc bot làm")).toBeTruthy();
+    expect(body()).not.toContain("Create bot");
     noRawKeys();
   });
 
-  it("BotWorkspace translates its tabs", async () => {
+  it("BotWorkspace translates its tabs, its buttons and the words of Enable and Disable", async () => {
     renderIn(
       "vi",
       <Routes><Route path="/bots/:id" element={<BotWorkspace />} /></Routes>,
-      "/bots/father",
+      "/bots/helper",
+      true,
     );
-    expect(await screen.findByRole("tab", { name: "Cài đặt" })).toBeTruthy();
-    for (const name of ["Chat", "Skills", "Memory", "Schedules", "Hoạt động"]) expect(screen.getByRole("tab", { name }), name).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Chat mới/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "Tổng quan" })).toBeTruthy();
+    for (const name of [/^Hồ sơ/, /^Kỹ năng/, /^Bộ nhớ/, /^File/]) expect(screen.getByRole("tab", { name }), String(name)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cài đặt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bật Helper" })).toBeTruthy();
+    expect(body()).toContain("Helper đang tắt");
+    expect(body()).toContain("Bật lại bằng nút Bật.");
+    expect(body()).not.toContain("is off");
     noRawKeys();
   });
 

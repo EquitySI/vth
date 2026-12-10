@@ -4,7 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { BotChatPane } from "../src/components/bots/BotChatPane";
-import { ChatTab } from "../src/components/bots/tabs/ChatTab";
 import { Chat } from "../src/pages/Chat";
 import {
   FIXTURE_BOT_ANALYST,
@@ -71,7 +70,7 @@ afterEach(() => {
 });
 
 describe("Bot chat & Chat page bot select (BOT-11)", () => {
-  describe("BotChatPane / ChatTab", () => {
+  describe("BotChatPane", () => {
     it("renders empty state 'No chats with this bot yet.' when no sessions exist", async () => {
       setTransport(
         makeTransport({
@@ -88,7 +87,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       render(
         <QueryClientProvider client={qc}>
           <MemoryRouter>
-            <ChatTab bot={FIXTURE_BOT_ANALYST} />
+            <BotChatPane bot={FIXTURE_BOT_ANALYST} />
           </MemoryRouter>
         </QueryClientProvider>,
       );

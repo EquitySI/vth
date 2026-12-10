@@ -149,7 +149,7 @@ export interface HarnessOption {
 
 export interface NewBotInput {
   template: string;
-  id: string;
+  // No id (D-130, Spec 16 section 13.4): `bots create` makes it from the name, and names may repeat.
   /** Empty keeps the template's name. */
   name: string;
   department: string | null;

@@ -1,384 +1,314 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
-import { setTransport, type Transport } from "../src/api/transport";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DockSession } from "../src/api/dock-types";
+import { type Envelope, setTransport, type Transport } from "../src/api/transport";
+import { DeviceProvider } from "../src/design/primitives";
+import { pickValue } from "../src/design/primitives/testing";
 import { Bots } from "../src/pages/Bots";
 import {
+  FIXTURE_BOT_ANALYST,
+  FIXTURE_BOT_HELPER,
   FIXTURE_BOTS_LIST,
   FIXTURE_BOTS_LIST_ONLY_FATHER,
   FIXTURE_DEPARTMENTS_LIST,
   FIXTURE_DEPARTMENTS_LIST_EMPTY,
 } from "./fixtures/bots";
 
-function createTestQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-        staleTime: 0,
-      },
-    },
-  });
+// The Bots page (Spec 16 section 18.21): the design's list over `bots list`, `departments list` and `chat sessions list`,
+// by department, with New bot as the dialog of Spec 39 section 8.2: no id is asked.
+
+const ok = <T,>(data: T): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
+const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+const starts = (argv: string[], ...prefix: string[]) => prefix.every((part, index) => argv[index] === part);
+
+const SESSION: DockSession = {
+  id: "s_analyst_1",
+  harness: "claude",
+  model: "sonnet",
+  reasoning: null,
+  conversation_id: null,
+  title: "Morning check",
+  created_at: "2026-11-23T01:00:00Z",
+  updated_at: "2026-11-23T01:30:00Z",
+  message_count: 4,
+  bot_id: "analyst",
+  schedule_id: null,
+  home: true,
+  home_until: null,
+};
+
+const TEMPLATES = [
+  { id: "quant-researcher", version: 1, name: "Quant Researcher", description: "Writes and tests alphas.", skills: ["alpha-ideas"] },
+  { id: "ops-watch", version: 1, name: "Ops Watch", description: "Watches the live accounts.", skills: [] },
+];
+const HARNESSES = [
+  { name: "claude", display_name: "Claude", status: "ready", detected: true, path: null, version: null, enabled: true, default_model: "", extra_args: [] },
+  { name: "codex", display_name: "Codex", status: "not_detected", detected: false, path: null, version: null, enabled: true, default_model: "", extra_args: [] },
+];
+
+const seen: { argv: string[]; stdin?: string | undefined }[] = [];
+const callsOf = (...prefix: string[]) => seen.filter((call) => starts(call.argv, ...prefix)).map((call) => call.argv);
+
+interface Options {
+  bots?: unknown;
+  departments?: unknown;
+  /** Answers a call itself; return undefined to fall through to the fixtures. */
+  answer?: (argv: string[]) => Envelope | Promise<Envelope> | undefined;
 }
 
-const seen: string[][] = [];
-
-function fakeTransport(
-  botsData: unknown = FIXTURE_BOTS_LIST,
-  deptsData: unknown = FIXTURE_DEPARTMENTS_LIST,
-): Transport {
+function transport(options: Options): Transport {
   return {
-    async run(argv) {
-      seen.push(argv);
-      if (argv[0] === "bots" && argv[1] === "list") {
-        return { ok: true, schema: "vt.bots.list.v1", data: botsData };
-      }
-      if (argv[0] === "departments" && argv[1] === "list") {
-        return { ok: true, schema: "vt.departments.list.v1", data: deptsData };
-      }
-      return { ok: true, schema: "vt.ok.v1", data: {} };
+    async run(argv, stdin) {
+      seen.push({ argv, stdin });
+      const own = options.answer?.(argv);
+      if (own !== undefined) return own;
+      if (starts(argv, "bots", "list")) return ok(options.bots ?? FIXTURE_BOTS_LIST);
+      if (starts(argv, "departments", "list")) return ok(options.departments ?? FIXTURE_DEPARTMENTS_LIST);
+      if (starts(argv, "chat", "sessions", "list")) return ok({ items: [SESSION], total: 1 });
+      if (starts(argv, "bots", "templates", "list")) return ok({ items: TEMPLATES, total: 2 });
+      if (starts(argv, "chat", "harnesses")) return ok({ items: HARNESSES });
+      if (starts(argv, "bots", "create")) return ok({ ...FIXTURE_BOT_ANALYST, id: "quant-researcher", name: "Quant Researcher", department: null, is_head: false });
+      return ok({});
     },
     stream() {
-      throw new Error("not implemented");
+      throw new Error("no stream");
     },
   };
 }
 
+function Probe() {
+  const location = useLocation();
+  return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
+}
+
+function renderBots(initial = "/bots", options: Options = {}, platform: "pc" | "app" = "pc") {
+  setTransport(transport(options));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  render(
+    <QueryClientProvider client={queryClient}>
+      <DeviceProvider value={platform === "pc" ? { platform: "pc", widthClass: "tabletWide" } : { platform: "app", widthClass: "phone" }}>
+        <MemoryRouter initialEntries={[initial]}>
+          <Bots />
+          <Probe />
+        </MemoryRouter>
+      </DeviceProvider>
+    </QueryClientProvider>,
+  );
+  return { invalidate };
+}
+
 afterEach(() => {
+  cleanup();
   seen.length = 0;
   setTransport(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-describe("Bots org view page", () => {
-  it("renders the chief of staff first without destructive actions", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+describe("the Bots page", () => {
+  it("draws its loading part with its name on the first read, then the bots", async () => {
+    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(ok(FIXTURE_BOTS_LIST)), 50)) : undefined) });
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    // Wait for bots to load
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Chief of staff", level: 2 })).toBeInTheDocument();
-    });
-
-    const fatherCard = screen.getByTestId("father-card");
-    expect(fatherCard).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Chief of staff" })).toBe(fatherCard);
-    expect(fatherCard).toHaveTextContent("Manages every bot, department and schedule");
-
-    // Chat button exists
-    const chatBtn = screen.getByRole("link", { name: /Chat with the chief of staff/i });
-    expect(chatBtn).toBeInTheDocument();
-    expect(chatBtn).toHaveAttribute("href", "/bots/father");
-
-    // Destructive actions (Delete, Disable, Move) MUST NOT be present on the chief's card
-    expect(fatherCard).not.toHaveTextContent("Delete");
-    expect(fatherCard).not.toHaveTextContent("Disable");
-    expect(fatherCard).not.toHaveTextContent("Move");
+    const part = screen.getByLabelText("Loading the bots");
+    expect(part).toHaveAttribute("role", "status");
+    expect(part).toHaveAttribute("data-shape", "table");
+    expect(await screen.findByRole("heading", { name: "Chief of staff" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the bots")).not.toBeInTheDocument();
   });
 
-  it("renders departments in order with head first and unassigned last", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+  it("lists the chief first, then each department with its head first, then the bots without one", async () => {
+    renderBots();
+    await screen.findByRole("heading", { name: "Chief of staff" });
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings).toEqual(["Chief of staff", "Research", "No department"]);
+    expect(screen.getByText("4 bots in 1 department")).toBeInTheDocument();
+    expect(screen.getByText(/2 bots · head: Analyst/)).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
-    });
-
-    // Check department cards in order
-    const researchCard = screen.getByTestId("department-card-research");
-    const opsCard = screen.getByTestId("department-card-ops");
-    const unassignedCard = screen.getByTestId("department-card-unassigned");
-
-    expect(researchCard).toBeInTheDocument();
-    expect(opsCard).toBeInTheDocument();
-    expect(unassignedCard).toBeInTheDocument();
-
-    // Verify ordering in document: Father first, then Research, Ops, then No department last
-    expect(researchCard.compareDocumentPosition(opsCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(opsCard.compareDocumentPosition(unassignedCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    // In Research department, head (analyst) is first with Head badge
-    const memberRows = researchCard.querySelectorAll("li[data-testid]");
-    expect(memberRows.length).toBe(2);
-    expect(memberRows[0]).toHaveTextContent("Analyst");
-    expect(memberRows[0]).toHaveTextContent("Head");
-    expect(memberRows[1]).toHaveTextContent("Scout");
-    expect(memberRows[1]).not.toHaveTextContent("Head");
-
-    // Unassigned card lists helper bot
-    const unassignedRows = unassignedCard.querySelectorAll("li[data-testid]");
-    expect(unassignedRows.length).toBe(1);
-    expect(unassignedRows[0]).toHaveTextContent("Helper");
+    const research = screen.getByRole("list", { name: "Research bots" });
+    const names = within(research).getAllByRole("listitem").map((item) => within(item).getAllByText(/^(Analyst|Scout)$/)[0]?.textContent);
+    expect(names).toEqual(["Analyst", "Scout"]);
+    // Where each bot answers from, whether it is on and its newest conversation.
+    expect(within(research).getByText("claude · sonnet")).toBeInTheDocument();
+    expect(within(research).getByText(/Last conversation: Morning check/)).toBeInTheDocument();
+    expect(within(research).getByText(/No conversation yet/)).toBeInTheDocument();
+    expect(within(research).getAllByText("Idle")).toHaveLength(2);
   });
 
-  it("renders empty state when only Father exists", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST_ONLY_FATHER, FIXTURE_DEPARTMENTS_LIST_EMPTY));
-    const qc = createTestQueryClient();
-
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("No other bots yet. Ask the chief of staff to create one, or use New bot.")).toBeInTheDocument();
-    });
+  it("shows no id: a row names the bot and says what it does", async () => {
+    renderBots();
+    await screen.findByRole("heading", { name: "Research" });
+    expect(screen.queryByText("analyst")).not.toBeInTheDocument();
+    expect(screen.queryByText("@analyst")).not.toBeInTheDocument();
+    expect(screen.getByText(/Reads the runs and writes weekly notes/)).toBeInTheDocument();
   });
 
-  it("renders error state with errorText and Retry button", async () => {
-    setTransport({
-      async run() {
-        return {
-          ok: false,
-          schema: "vt.error.v1",
-          error: { code: "CONFIG_ERROR", message: "Failed to load bots configuration" },
-        };
-      },
-      stream() {
-        throw new Error("not implemented");
-      },
-    });
-
-    const qc = createTestQueryClient();
-
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText("Failed to load bots configuration")).toBeInTheDocument();
-    });
-
-    const retryBtn = screen.getByRole("button", { name: "Retry" });
-    expect(retryBtn).toBeInTheDocument();
+  it("mutes a disabled bot and says it cannot be chatted with", async () => {
+    renderBots();
+    const group = await screen.findByRole("list", { name: "No department bots" });
+    const row = within(group).getAllByRole("listitem")[0]!;
+    expect(within(row).getByText("Cannot be chatted with")).toBeInTheDocument();
+    expect(within(row).getByText("Off")).toBeInTheDocument();
+    // The name is drawn in the muted tone.
+    expect(within(row).getByText("Helper")).toHaveAttribute("data-tone", "muted");
+    const analyst = within(screen.getByRole("list", { name: "Research bots" })).getAllByRole("listitem")[0]!;
+    expect(within(analyst).getByText("Analyst")).toHaveAttribute("data-tone", "default");
   });
 
-  it("asks for no id in the New bot dialog: the name is what Create needs, and no id is sent", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+  it("opens a bot's page from its row", async () => {
+    renderBots();
+    const research = await screen.findByRole("list", { name: "Research bots" });
+    fireEvent.click(within(research).getByRole("button", { name: /Open Scout/ }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/bots/scout");
+  });
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+  it("names the Schedules page from its button", async () => {
+    renderBots();
+    await screen.findByRole("heading", { name: "Chief of staff" });
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules");
+  });
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "New bot" })).toBeInTheDocument();
-    });
+  it("says a PC with only the chief has no bots yet", async () => {
+    renderBots("/bots", { bots: FIXTURE_BOTS_LIST_ONLY_FATHER, departments: FIXTURE_DEPARTMENTS_LIST_EMPTY });
+    expect(await screen.findByText("No bots yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Chief of staff" })).toBeInTheDocument();
+  });
 
-    // Open New bot dialog
+  it("shows the refusal with Try again when the list does not load, and loads it again", async () => {
+    let failing = true;
+    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") && failing ? fail("INTERNAL", "The bot store is locked.") : undefined) });
+    expect(await screen.findByText("The bots did not load")).toBeInTheDocument();
+    expect(screen.getByText("The bot store is locked.")).toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Chief of staff" })).toBeInTheDocument();
+  });
+
+  it("draws the app's grouped list on a phone, which creates no bot", async () => {
+    renderBots("/bots", {}, "app");
+    expect(await screen.findByRole("list", { name: "Research bots" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New bot" })).not.toBeInTheDocument();
+    expect(screen.getByText("Create and edit bots on the PC.")).toBeInTheDocument();
+  });
+});
+
+describe("New bot", () => {
+  async function openDialog(initial = "/bots") {
+    const view = renderBots(initial);
+    await screen.findByRole("heading", { name: "Chief of staff" });
+    return view;
+  }
+
+  it("asks a name and what the bot does, with no id, and sends no id", async () => {
+    const { invalidate } = await openDialog();
     fireEvent.click(screen.getByRole("button", { name: "New bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Name")).toBeInTheDocument());
 
-    expect(screen.getByRole("heading", { name: "New bot" })).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("e.g. analyst-2")).not.toBeInTheDocument();
-    const nameInput = screen.getByPlaceholderText("e.g. Analyst 2");
-    const createBtn = screen.getByRole("button", { name: "Create bot" });
+    expect(within(dialog).queryByLabelText(/^(Bot )?id$/i)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/\bid\b/i)).not.toBeInTheDocument();
+    // The first template is picked; the rest of the choices wait under More.
+    expect(within(dialog).getByText("Writes and tests alphas.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Department")).not.toBeInTheDocument();
 
-    // Initially create is disabled (the command makes the id from the name, so a name is needed)
-    expect(createBtn).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Scout 2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create bot" }));
 
-    fireEvent.change(nameInput, { target: { value: "Trader desk" } });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(createBtn).not.toBeDisabled();
-
-    fireEvent.click(createBtn);
-    await waitFor(() => {
-      expect(seen.find((argv) => argv[0] === "bots" && argv[1] === "create")).toEqual(["bots", "create", "--name", "Trader desk"]);
-    });
+    await waitFor(() => expect(callsOf("bots", "create")).toHaveLength(1));
+    expect(callsOf("bots", "create")[0]).toEqual(["bots", "create", "--template", "quant-researcher", "--name", "Scout 2"]);
+    // The page of the new bot opens, by the id the command made, and the other lists read again.
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/bots/quant-researcher"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
   });
 
-  it("opens the Make head dialog from the row menu and saves the head", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+  it("sends only what was filled in: the template alone for an empty name", async () => {
+    await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "New bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Name")).toBeInTheDocument());
+    pickValue("What it does", "ops-watch", dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create bot" }));
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Scout" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Make head" }));
-
-    expect(screen.getByTestId("make-head-dialog")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Make Scout the head of Research?" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Scout will manage the bots of Research: read and change their instructions/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/A head cannot touch other departments or the chief of staff/),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Analyst stops being the head.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Make head" }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("make-head-dialog")).not.toBeInTheDocument();
-    });
-    expect(seen).toContainEqual(["departments", "edit", "--head", "scout", "--", "research"]);
+    await waitFor(() => expect(callsOf("bots", "create")).toHaveLength(1));
+    expect(callsOf("bots", "create")[0]).toEqual(["bots", "create", "--template", "ops-watch"]);
   });
 
-  it("opens the Clear head dialog from the row menu", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+  it("sends the department and the harness from More, and offers only ready harnesses", async () => {
+    await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "New bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Name")).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: "More" }));
+    pickValue("Department", "research", dialog);
+    pickValue("Answers with", "claude", dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create bot" }));
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Analyst" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Clear head" }));
-
-    expect(screen.getByTestId("make-head-dialog")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Stop Analyst being the head of Research?" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Analyst keeps its own data and chats but can no longer manage the other bots of Research\./,
-      ),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear head" }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("make-head-dialog")).not.toBeInTheDocument();
-    });
-    expect(seen).toContainEqual(["departments", "edit", "--clear-head", "--", "research"]);
+    await waitFor(() => expect(callsOf("bots", "create")).toHaveLength(1));
+    expect(callsOf("bots", "create")[0]).toEqual(["bots", "create", "--template", "quant-researcher", "--department", "research", "--harness", "claude"]);
   });
 
-  it("manages a department from the card menu", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
+  it("writes once for a double press on Create bot", async () => {
+    await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "New bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Name")).toBeInTheDocument());
+    const create = within(dialog).getByRole("button", { name: "Create bot" });
 
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    fireEvent.click(create);
+    fireEvent.click(create);
 
-    await waitFor(() => {
-      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Research" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Manage" }));
-
-    expect(screen.getByTestId("manage-department-research")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Manage Research" })).toBeInTheDocument();
-
-    const headSelect = screen.getByLabelText("Head");
-    expect(headSelect).toHaveValue("analyst");
-    expect(screen.getByRole("link", { name: "Chat with the head" })).toHaveAttribute(
-      "href",
-      "/bots/analyst?tab=chat",
-    );
-    expect(screen.getByRole("link", { name: "Schedules of this department" })).toHaveAttribute(
-      "href",
-      "/bots/schedules?department=research",
-    );
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-
-    fireEvent.change(headSelect, { target: { value: "scout" } });
-
-    expect(
-      screen.getByRole("heading", { name: "Make Scout the head of Research?" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Analyst stops being the head.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Chat with the head" })).toHaveAttribute(
-      "href",
-      "/bots/scout?tab=chat",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("manage-department-research")).not.toBeInTheDocument();
-    });
-    expect(seen).toContainEqual(["departments", "edit", "--head", "scout", "--", "research"]);
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/bots/quant-researcher"));
+    expect(callsOf("bots", "create")).toHaveLength(1);
   });
 
-  it("shows the Clear head text in the Manage dialog when No head is chosen", async () => {
-    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
-    const qc = createTestQueryClient();
-
+  it("shows what the command refused and keeps the dialog open", async () => {
+    setTransport(transport({ answer: (argv) => (starts(argv, "bots", "create") ? fail("BOT_INVALID", "the department 'nowhere' does not exist") : undefined) }));
     render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter>
-          <Bots />
-        </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
+          <MemoryRouter initialEntries={["/bots"]}>
+            <Bots />
+          </MemoryRouter>
+        </DeviceProvider>
       </QueryClientProvider>,
     );
+    await screen.findByRole("heading", { name: "Chief of staff" });
+    fireEvent.click(screen.getByRole("button", { name: "New bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Name")).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create bot" }));
 
-    await waitFor(() => {
-      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
-    });
+    expect(await within(dialog).findByText("The bot was not created")).toBeInTheDocument();
+    expect(within(dialog).getByText("the department 'nowhere' does not exist")).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Research" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Manage" }));
+  it("opens from /bots?new=1, which the sidebar's New bot links to, and drops the key when it closes", async () => {
+    await openDialog("/bots?new=1");
+    const dialog = await screen.findByRole("dialog", { name: "New bot" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New bot" })).not.toBeInTheDocument());
+    expect(screen.getByTestId("location").textContent).toBe("/bots");
+  });
+});
 
-    fireEvent.change(screen.getByLabelText("Head"), { target: { value: "" } });
+describe("loading and reading again", () => {
+  it("reads the list again on a timer with no mark and keeps the rows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = FIXTURE_BOTS_LIST;
+    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") ? ok(list) : undefined) });
+    await screen.findByRole("heading", { name: "Chief of staff" });
+    expect(callsOf("bots", "list")).toHaveLength(1);
 
-    expect(
-      screen.getByRole("heading", { name: "Stop Analyst being the head of Research?" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Analyst keeps its own data and chats but can no longer manage the other bots of Research\./,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Chat with the head" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("manage-department-research")).not.toBeInTheDocument();
-    });
-    expect(seen).toContainEqual(["departments", "edit", "--clear-head", "--", "research"]);
+    list = { ...FIXTURE_BOTS_LIST, items: [...FIXTURE_BOTS_LIST.items, { ...FIXTURE_BOT_HELPER, id: "newcomer", name: "Newcomer", enabled: true }], total: 5 };
+    await vi.advanceTimersByTimeAsync(15_100);
+    await waitFor(() => expect(callsOf("bots", "list")).toHaveLength(2));
+    expect(await screen.findByText("Newcomer")).toBeInTheDocument();
+    expect(screen.queryByText("Updating")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the bots")).not.toBeInTheDocument();
   });
 });

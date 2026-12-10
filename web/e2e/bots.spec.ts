@@ -1,80 +1,111 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { cli } from "./cli";
 
-test.beforeAll(async ({ request }) => {
-  await cli(request, ["bots", "delete", "scout", "--purge"]).catch(() => undefined);
-  await cli(request, ["departments", "delete", "research", "--force"]).catch(() => undefined);
+// The Bots page and the bot workspace (Spec 16 sections 18.21 and 18.22, Spec 39 section 8): New bot asks no id, the
+// workspace edits the profile and a memory file, and `bots profile show` finds the change.
+
+const DEPARTMENT = "e2e-lab";
+const DEPARTMENT_NAME = "E2E Lab";
+// The id the command makes from the name `Scout E2E` (D-130): nothing in the page asks for it.
+const BOT = "scout-e2e";
+
+interface Profile {
+  files: Record<"AGENTS.md" | "SOUL.md" | "MEMORY.md", { text: string }>;
+}
+
+async function data<T>(request: APIRequestContext, argv: string[]): Promise<T> {
+  const body = await (await cli(request, argv)).json();
+  expect(body.ok, JSON.stringify(body.error)).toBe(true);
+  return body.data as T;
+}
+
+async function clean(request: APIRequestContext) {
+  await cli(request, ["bots", "delete", "--purge", "--", BOT]).catch(() => undefined);
+  await cli(request, ["departments", "delete", "--force", "--", DEPARTMENT]).catch(() => undefined);
+}
+
+test.beforeEach(async ({ request }) => {
+  await clean(request);
+  await data(request, ["departments", "create", "--name", DEPARTMENT_NAME, "--", DEPARTMENT]);
 });
 
-test.afterAll(async ({ request }) => {
-  await cli(request, ["bots", "delete", "scout", "--purge"]).catch(() => undefined);
-  await cli(request, ["departments", "delete", "research", "--force"]).catch(() => undefined);
+test.afterEach(async ({ request }) => {
+  await clean(request);
 });
 
-test("bots: create department and bot, edit AGENT.md, add memory note, see in org view, delete bot", async ({
-  page,
-}) => {
+test("bots: New bot asks no id, the workspace edits the profile and a memory file, and the list shows it by department", async ({ page, request }) => {
   await page.goto("/bots");
-  await expect(page.getByRole("heading", { name: "Bots" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Chief of staff" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Chief of staff", level: 2 })).toBeVisible();
 
-  // Create department "research"
-  await page.getByRole("button", { name: "New department" }).click();
-  const deptDialog = page.getByRole("dialog");
-  await expect(deptDialog).toBeVisible();
-  await deptDialog.getByPlaceholder("e.g. ops").fill("research");
-  await deptDialog.getByRole("button", { name: "Create" }).click();
-  await expect(deptDialog).toHaveCount(0);
-
-  // Create bot "scout" in department "research"
+  // New bot: a name and what it does; the department is under More, and there is no id field.
   await page.getByRole("button", { name: "New bot", exact: true }).click();
-  const botDialog = page.getByRole("dialog");
-  await expect(botDialog).toBeVisible();
-  await botDialog.getByPlaceholder("e.g. Analyst 2").fill("Scout");
-  await botDialog.locator("select").first().selectOption("research");
-  await botDialog.getByRole("button", { name: "Create bot" }).click();
-  await expect(botDialog).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "New bot" });
+  await dialog.getByLabel("Name").fill("Scout E2E");
+  await expect(dialog.getByLabel(/\bid\b/i)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "More", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Department" }).click();
+  await page.getByRole("option", { name: DEPARTMENT_NAME }).click();
+  await dialog.getByRole("button", { name: "Create bot" }).click();
 
-  // Both the department and the bot are now visible in the org grid
-  await expect(page.getByRole("heading", { name: "Research" })).toBeVisible();
-  await expect(page.locator('[data-testid="bot-row-scout"]')).toBeVisible();
-  await expect(page.locator('[data-testid="bot-row-scout"]').getByText("Scout", { exact: true })).toBeVisible();
+  // The page of the new bot opens by the id the command made from the name.
+  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}$`));
+  await expect(page.getByRole("heading", { name: "Scout E2E", level: 1 })).toBeVisible();
+  const made = await data<{ name: string; department: string | null }>(request, ["bots", "show", "--", BOT]);
+  expect(made).toMatchObject({ name: "Scout E2E", department: DEPARTMENT });
 
-  // Open bot workspace
-  await page.locator('[data-testid="bot-row-scout"]').click();
-  await expect(page).toHaveURL(/\/bots\/scout/);
-  await expect(page.getByRole("heading", { name: "Scout" })).toBeVisible();
+  // Settings: the profile and the memory index, each written with its own command.
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await expect(settings).toBeEnabled();
+  await settings.click();
+  const popup = page.getByRole("dialog", { name: "Settings of Scout E2E" });
+  await popup.getByRole("tab", { name: "AGENTS.md" }).click();
+  const agents = popup.getByRole("textbox", { name: "AGENTS.md" });
+  await agents.fill(`${await agents.inputValue()}\nRule: answer in one paragraph.\n`);
+  await popup.getByRole("tab", { name: "MEMORY.md" }).click();
+  await popup.getByRole("textbox", { name: "MEMORY.md" }).fill("# Memory\n- 2026-12-08: the owner reads short answers\n");
+  await popup.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(popup).toHaveCount(0);
 
-  // Edit AGENT.md
-  await page.getByRole("tab", { name: "Instructions" }).click();
-  const textarea = page.getByLabel("AGENT.md instructions");
-  await expect(textarea).toBeVisible();
-  await textarea.fill("# Scout\n\nCustom instructions for scout.\n");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved")).toBeVisible();
+  const profile = await data<Profile>(request, ["bots", "profile", "show", "--", BOT]);
+  expect(profile.files["AGENTS.md"].text).toContain("Rule: answer in one paragraph.");
+  expect(profile.files["MEMORY.md"].text).toContain("the owner reads short answers");
 
-  // Add a memory note
-  await page.getByRole("tab", { name: "Memory" }).click();
-  const noteInput = page.getByPlaceholder("Add a note...");
-  await expect(noteInput).toBeVisible();
-  await noteInput.fill("Discovered new momentum signal");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByLabel("memory/MEMORY.md editor")).toHaveValue(
-    /Discovered new momentum signal/
-  );
+  // The Profile and Memory tabs read the same text back, and the tab is in the address.
+  await page.getByRole("tab", { name: "Profile" }).click();
+  await expect(page).toHaveURL(/tab=profile/);
+  await expect(page.getByText("Rule: answer in one paragraph.")).toBeVisible();
+  await page.getByRole("tab", { name: /^Memory/ }).click();
+  await expect(page).toHaveURL(/tab=memory/);
+  await expect(page.getByText("the owner reads short answers")).toBeVisible();
 
-  // See them in org view
-  await page.getByRole("main").getByRole("link", { name: "Bots" }).click();
-  await expect(page).toHaveURL("/bots");
-  await expect(page.getByRole("heading", { name: "Research" })).toBeVisible();
-  await expect(page.locator('[data-testid="bot-row-scout"]')).toBeVisible();
+  // An address of the old workspace lands on the view that took its place.
+  await page.goto(`/bots/${BOT}?tab=instructions`);
+  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}\\?tab=profile$`));
 
-  // Delete the bot
-  await page.getByRole("button", { name: "Actions for Scout" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
-  const deleteDialog = page.getByRole("dialog");
-  await expect(deleteDialog).toBeVisible();
-  await deleteDialog.getByRole("button", { name: "Delete bot" }).click();
-  await expect(deleteDialog).toHaveCount(0);
-  await expect(page.locator('[data-testid="bot-row-scout"]')).toHaveCount(0);
+  // Disable and Enable turn the bot off and on from its page.
+  await page.getByRole("button", { name: "Disable Scout E2E" }).click();
+  await expect(page.getByText("Scout E2E is off")).toBeVisible();
+  expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", BOT])).enabled).toBe(false);
+  await page.getByRole("button", { name: "Enable Scout E2E" }).click();
+  await expect(page.getByText("Scout E2E is off")).toHaveCount(0);
+  expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", BOT])).enabled).toBe(true);
+
+  // The list shows the bot under its department, by name.
+  await page.goto("/bots");
+  await expect(page.getByRole("heading", { name: DEPARTMENT_NAME, level: 2 })).toBeVisible();
+  const row = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` }).getByRole("button", { name: /Open Scout E2E/ });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}$`));
+});
+
+test("bots: a disabled bot is muted in the list", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
+  await data(request, ["bots", "disable", "--", BOT]);
+  await page.goto("/bots");
+  const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
+  const item = group.getByRole("listitem").filter({ hasText: "Scout E2E" });
+  await expect(item.getByText("Cannot be chatted with")).toBeVisible();
+  await expect(item.getByText("Off", { exact: true })).toBeVisible();
 });
