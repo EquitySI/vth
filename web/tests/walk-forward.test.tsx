@@ -1,11 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTransport, type Transport } from "../src/api/transport";
-import { WALK_DEFAULT, walkBody, walkOf, walkProblem } from "../src/components/WalkForward";
-import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
-import { RunDetail } from "../src/pages/RunDetail";
+import { type Envelope, type Transport, setTransport } from "../src/api/transport";
+import { I18nBridge } from "../src/i18n";
+import { I18nProvider } from "../src/lib/i18n";
+import { runsRoutes } from "../src/routes/runs";
+import { walkOf } from "../src/screens/run-detail/walkForward";
+
+// An optimization that was started with `--walk-forward` from the terminal keeps its folds in its metrics: the run detail
+// of S-09 shows them with the in-sample and the out-of-sample figure of each fold, never the training figure alone.
+// (The form of S-11 does not start one; WalkForward.tsx and Heatmap.tsx were deleted with the old pages: no file imports them.)
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -15,16 +20,7 @@ vi.mock("../src/api/desktop", () => ({
   pickFolder: vi.fn(async () => null),
 }));
 
-const charts: unknown[] = [];
-vi.mock("../src/components/Chart", () => ({
-  Chart: (props: unknown) => {
-    charts.push(props);
-    return null;
-  },
-}));
-
-const ok = (data: unknown) => ({ ok: true, schema: "vt.ok.v1", data });
-
+const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const FOLDS = [
   {
     fold: 1, train_start: "2024-01-01T00:00:00Z", train_end: "2024-01-10T00:00:00Z",
@@ -44,19 +40,16 @@ const WALK = {
 };
 const RUN = {
   id: "o_12345678", kind: "optimization", alpha: "ema_cross", dataset: "btc_1d", profile: "binance_spot",
-  state: "succeeded", created: "2024-02-01T00:00:00Z", duration_ms: 10, error: null,
-  request: { alpha: "ema_cross" }, metrics: { objective: "sharpe_ratio", walk_forward: WALK },
-  diagnostics: {}, events: [],
+  state: "succeeded", created: "2024-02-01T00:00:00Z", duration_ms: 10, error: null, source_hash: null, dataset_fingerprint: null,
+  request: { alpha: "ema_cross" }, metrics: { objective: "sharpe_ratio", combinations: 2, in_sample_only: false, walk_forward: WALK },
+  diagnostics: null, events: null, book: null,
 };
 
 const transport: Transport = {
   async run(argv) {
-    const [a, b] = argv;
-    if (a === "runs" && b === "show") return ok({ run: RUN });
-    if (a === "runs" && b === "series" && argv.includes("equity")) {
-      return ok({ datetime: ["2024-01-12T00:00:00Z", "2024-01-29T00:00:00Z"], equity: [10000, 11000], drawdown: [0, 0], gross_exposure: [1, 1] });
-    }
-    if (a === "runs" && b === "series") return ok({ total: 0, page: 1, page_size: 25, columns: [], rows: [] });
+    const key = argv.slice(0, 2).join(" ");
+    if (key === "runs show") return ok({ run: RUN, book: null });
+    if (key === "runs steps") return ok({ total: 0, page: 1, page_size: 25, objective: "sharpe_ratio", steps: [] });
     return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
   },
   stream() {
@@ -66,33 +59,16 @@ const transport: Transport = {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem(LOCALE_KEY, "en");
-  charts.length = 0;
   setTransport(transport);
 });
 
 afterEach(() => {
+  cleanup();
   setTransport(null);
 });
 
-describe("walk-forward form", () => {
-  it("sends nothing for a single split and the four options for walk-forward", () => {
-    expect(walkBody(WALK_DEFAULT)).toBeUndefined();
-    expect(walkBody({ ...WALK_DEFAULT, enabled: true, mode: "expanding" })).toEqual({
-      mode: "expanding", window_bars: 500, step_bars: 100, embargo_bars: 0,
-    });
-  });
-
-  it("names the field the server would refuse", () => {
-    expect(walkProblem(WALK_DEFAULT)).toBeNull();
-    const on = { ...WALK_DEFAULT, enabled: true };
-    expect(walkProblem(on)).toBeNull();
-    expect(walkProblem({ ...on, window_bars: 9 })).toBe("window_bars");
-    expect(walkProblem({ ...on, step_bars: 2.5 })).toBe("step_bars");
-    expect(walkProblem({ ...on, embargo_bars: -1 })).toBe("embargo_bars");
-  });
-
-  it("reads the walk-forward summary only when it has folds", () => {
+describe("the walk-forward summary of a run", () => {
+  it("is read only when it has folds", () => {
     expect(walkOf({ objective: "sharpe_ratio" })).toBeNull();
     expect(walkOf(null)).toBeNull();
     expect(walkOf({ walk_forward: WALK })?.folds).toHaveLength(2);
@@ -100,27 +76,27 @@ describe("walk-forward form", () => {
 });
 
 describe("run detail of a walk-forward optimization", () => {
-  it("shows the folds, the stability and the stitched out-of-sample curve", async () => {
+  it("shows the folds with both figures, the stability and the positive folds", async () => {
+    const router = createMemoryRouter(runsRoutes, { initialEntries: ["/runs/o_12345678"] });
     render(
       <I18nProvider>
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <MemoryRouter initialEntries={["/runs/o_12345678"]}>
-            <Routes><Route path="/runs/:id" element={<RunDetail />} /></Routes>
-          </MemoryRouter>
-        </QueryClientProvider>
+        <I18nBridge>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </I18nBridge>
       </I18nProvider>,
     );
-    const panel = await screen.findByTestId("walk-forward");
-    expect(within(panel).getByText(/rolling/)).toBeInTheDocument();
-    const rows = within(panel).getAllByRole("row");
+    const table = await screen.findByRole("region", { name: "Walk-forward folds" });
+    const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(3);
-    expect(within(rows[1]!).getByText("fast=5")).toBeInTheDocument();
-    expect(within(rows[1]!).getByText("-0.500")).toHaveClass("text-bad");
-    expect(within(rows[2]!).getByText("No eligible step")).toBeInTheDocument();
-    expect(within(panel).getByText("50%")).toBeInTheDocument();
-    expect(within(panel).getByText("0/2")).toBeInTheDocument();
-    expect(screen.getByText("Out-of-sample equity (stitched folds)")).toBeInTheDocument();
-    const foldChart = charts.find((c) => (c as { height: number }).height === 200) as { lines: { values: unknown[] }[] };
-    expect(foldChart.lines.map((l) => l.values)).toEqual([[1.25, null], [-0.5, null]]);
+    expect(within(rows[1] as HTMLElement).getByText(/fast.5/)).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("-0.50")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("1.25")).toBeInTheDocument();
+    expect(within(rows[2] as HTMLElement).getByText("No eligible step")).toBeInTheDocument();
+    const columns = within(table).getAllByRole("columnheader").map((cell) => cell.textContent);
+    expect(columns).toEqual(expect.arrayContaining(["In-sample", "Out-of-sample"]));
+    expect(screen.getByText("0/2")).toBeInTheDocument();
+    expect(screen.getByText("50 %")).toBeInTheDocument();
   });
 });

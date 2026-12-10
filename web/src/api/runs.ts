@@ -2,7 +2,7 @@
 import type { Schemas } from "./client";
 import { flag, opt, params, run } from "./cli";
 import { type DoneHook, startJob } from "./jobs";
-import type { OptimizeBody, Rerun, RunBody, RunsFilter } from "./runs-types";
+import type { OptimizeBody, Rerun, RunBody, RunRow, RunsFilter } from "./runs-types";
 
 type Obj = Record<string, unknown>;
 const json = (v: unknown) => JSON.stringify(v);
@@ -77,14 +77,20 @@ export const startCompare = (b: RunBody & { benchmark?: string }, label: string,
 // -- runs -------------------------------------------------------------------------------------
 
 export const runsList = async (f: RunsFilter) => {
-  const out = await run<{ total: number; page: number; page_size: number; items: Schemas["RunModel"][] }>([
-    "runs", "list", ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("state", f.state), ...opt("kind", f.kind),
+  const out = await run<{ total: number; page: number; page_size: number; items: RunRow[] }>([
+    "runs", "list", ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("profile", f.profile), ...opt("state", f.state), ...opt("kind", f.kind),
     ...opt("sort", f.sort), ...flag("asc", f.desc === false), ...opt("page", f.page), ...opt("page-size", f.page_size),
   ]);
   return { total: out.total, page: out.page, page_size: out.page_size, runs: out.items };
 };
 
 export const getRun = async (id: string) => (await run<{ run: Schemas["RunModel"] }>(["runs", "show", id])).run;
+
+/** `runs show`: the run with the seven keys of the metrics line, and `book` for a book run (`vt.runs.show.v1`). */
+export const showRun = async (id: string) => (await run<{ run: RunRow; book: Record<string, unknown> | null }>(["runs", "show", id]));
+
+/** `runs delete ID --yes`: the caller asked the person first. */
+export const deleteRun = (id: string) => run<{ deleted: string }>(["runs", "delete", id, "--yes"]);
 
 export const runSeries = <T = Record<string, (string | number | null)[]>>(id: string, what: string, extra: (string | number)[] = []) =>
   run<T>(["runs", "series", id, "--what", what, ...extra]);
@@ -97,5 +103,5 @@ export const tradesOf = (id: string, page: number, pageSize: number) =>
 export const compareRuns = (ids: string[], maxPoints = 1500) =>
   run<{ equity: Record<string, (string | number | null)[]>; metrics: Record<string, Obj> }>(["runs", "compare", ...ids, "--max-points", maxPoints]);
 
-export const optimizationSteps = (id: string, sort: string, pageSize: number) =>
-  run<Schemas["OptimizationResults"]>(["runs", "steps", id, "--sort", sort, "--page-size", pageSize]);
+export const optimizationSteps = (id: string, sort: string, pageSize: number, page = 1) =>
+  run<Schemas["OptimizationResults"]>(["runs", "steps", id, "--sort", sort, "--page", page, "--page-size", pageSize]);
