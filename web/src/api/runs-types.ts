@@ -241,9 +241,17 @@ export interface OptimizeBody extends RunBody {
   walk_forward?: { mode: "rolling" | "expanding"; window_bars: number; step_bars: number; embargo_bars: number } | null;
 }
 
+/** A row of `runs list` and `runs show`: the run, with the seven keys of the metrics line in `metrics` and, for a book run,
+ * `book` (its name and how many legs it has). `progress` is the share done of a running run, when the engine says it. */
+export type RunRow = components["schemas"]["RunModel"] & {
+  book?: { name: string; legs: number } | null;
+  progress?: number | null;
+};
+
 export interface RunsFilter {
   alpha?: string;
   dataset?: string;
+  profile?: string;
   state?: string;
   kind?: string;
   sort?: string;
