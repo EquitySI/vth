@@ -1,6 +1,4 @@
-import React from "react";
-import { BotMemoryScreen } from "../../../../src/features/bots/BotMemoryScreen";
+import BotDetailRoute from "./index";
 
-export default function BotMemoryRoute() {
-  return <BotMemoryScreen />;
-}
+// `/bots/<id>/memory`: a link of today. The bot's page lists its memory files, read only.
+export default BotDetailRoute;
