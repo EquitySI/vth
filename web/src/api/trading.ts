@@ -1,4 +1,4 @@
-/** The reads of the live trading views (Live, Orders, Positions; Spec 16 sections 18.40 to 18.42).
+/** The reads of the live trading views (Live, Orders, Positions, Logs; Spec 16 sections 18.40 to 18.43).
  *
  *  Every account is read on its own and never as one document, so a slow venue holds back only its own row. The
  *  reads are the commands `connectors accounts`, `account`, `orders`, `fills` and `cancel` of the PC's own server;
@@ -6,7 +6,23 @@
  *  exact: `BigInt` over the decimal strings, never a float. */
 import { ApiError as DesignError } from "../design/contract/common";
 import type { AccountHead } from "../design/contract/connectors";
-import type { AccountAnswer, LastOrder, ReadParts, TradingApi, TradingOrder, TradingPosition } from "../design/contract/trading";
+import type {
+  AccountAnswer,
+  AccountLog,
+  LastOrder,
+  LogEntry,
+  LogNames,
+  LogRowKind,
+  LogsApi,
+  ReadParts,
+  StrategyChange,
+  TradingApi,
+  TradingOrder,
+  TradingPosition,
+} from "../design/contract/trading";
+import { botsList } from "./bots";
+import { run } from "./cli";
+import { remoteDevices } from "./devices";
 import {
   type AccountStatus,
   type AccountView,
@@ -307,4 +323,139 @@ export const tradingApi: TradingApi = {
     await ordersApi.cancel(key, clientOrderId);
   },
   onHalted: onHaltedAnswer,
+};
+
+// -- the account log (Logs, Spec 16 section 18.43) ----------------------------------------------------------------------
+
+/** Show 100 more raises the limit by this much, up to `LOG_MAX`; the first read takes this many. */
+export const LOG_PAGE = 100;
+/** The most `connectors log` gives for an account (Spec 33 section 14.6). */
+export const LOG_MAX = 500;
+/** The version switches read for each account. */
+export const HISTORY_LIMIT = 100;
+
+/** `connectors log KEY --limit N`: the account's orders and events, newest first, read from two files of the PC. */
+export const logArgv = (key: string, limit: number): (string | number)[] => ["connectors", "log", key, "--limit", limit];
+
+/** `strategies history KEY --limit 100`: the account's version switches, newest first. */
+export const historyArgv = (key: string): (string | number)[] => ["strategies", "history", key, "--limit", String(HISTORY_LIMIT)];
+
+/** An item of `vt.connectors.log.v1`: a field the item lacks is null. */
+export interface LogItem {
+  at: string;
+  kind: Exclude<LogRowKind, "switch">;
+  actor: string | null;
+  client_order_id: string | null;
+  symbol: string | null;
+  side: "BUY" | "SELL" | null;
+  order_value: string | null;
+  currency: string | null;
+  price_source: "limit" | "bid" | "ask" | "reference_price" | null;
+  error: string | null;
+  reason: string | null;
+}
+
+/** An item of `vt.strategies.history.v1`. */
+export interface AssignmentItem {
+  action: StrategyChange["action"];
+  strategy: string | null;
+  version: number | null;
+  effective_from: string;
+  by: string;
+  at: string;
+}
+
+/** The instant of a row; a time that does not read puts its row last. */
+const instant = (at: string): number => {
+  const value = Date.parse(at);
+  return Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value;
+};
+
+/** One account's rows: the items of `connectors log` and the switches of `strategies history`, newest first by `at`.
+ * Rows of one instant keep the order the files gave (an event before an order, a log row before a switch). The id of
+ * a row is its account, its time, its kind and its client order id, and a number when two rows are alike. */
+export function entriesOf(account: string, items: readonly LogItem[], history: readonly AssignmentItem[]): LogEntry[] {
+  const rows: LogEntry[] = [
+    ...items.map((item) => ({
+      at: item.at,
+      account,
+      kind: item.kind,
+      actor: item.actor ?? null,
+      client_order_id: item.client_order_id ?? null,
+      symbol: item.symbol ?? null,
+      side: item.side ?? null,
+      order_value: item.order_value ?? null,
+      currency: item.currency ?? null,
+      price_source: item.price_source ?? null,
+      error: item.error ?? null,
+      reason: item.reason ?? null,
+      id: "",
+      change: null,
+    })),
+    ...history.map(
+      (row): LogEntry => ({
+        at: row.at,
+        account,
+        kind: "switch",
+        actor: row.by ?? null,
+        client_order_id: null,
+        symbol: null,
+        side: null,
+        order_value: null,
+        currency: null,
+        price_source: null,
+        error: null,
+        reason: null,
+        id: "",
+        change: { action: row.action, strategy: row.strategy ?? null, version: row.version ?? null, effective_from: row.effective_from },
+      }),
+    ),
+  ];
+  rows.sort((a, b) => instant(b.at) - instant(a.at));
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const base = `${account}|${row.at}|${row.kind}|${row.client_order_id ?? ""}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return { ...row, id: n === 0 ? base : `${base}|${n}` };
+  });
+}
+
+/** The rows of several accounts as one list, newest first; rows of one instant keep their account's order. */
+export function mergeEntries(logs: readonly (readonly LogEntry[])[]): LogEntry[] {
+  return logs.flat().sort((a, b) => instant(b.at) - instant(a.at));
+}
+
+const NO_PARTS: ReadParts = { snapshot: false, orders: false, fills: false };
+
+/** The trail of one account: its two reads, side by side. An account in status `needs_auth` is never read (the rule of
+ * `accountReads`): no command goes out for it. Both reads are the PC's own files; nothing reaches a venue. */
+export async function accountLog(head: AccountHead, limit: number): Promise<AccountLog> {
+  const gate = await accountReads(head.key, NO_PARTS, head.status);
+  if (gate.status === "needs_auth") {
+    return { entries: [], total: 0, read: 0 };
+  }
+  const [log, history] = await Promise.all([
+    viewed(() => run<{ key: string; items: LogItem[]; total: number }>(logArgv(head.key, limit)), "connectors log"),
+    viewed(() => run<{ account: string; items: AssignmentItem[] }>(historyArgv(head.key)), "strategies history"),
+  ]);
+  return { entries: entriesOf(head.key, log.items, history.items), total: log.total, read: log.items.length };
+}
+
+/** The names of the bots and of the paired devices: a read that fails gives none, and a row then shows the id. */
+async function readNames(): Promise<LogNames> {
+  const [bots, devices] = await Promise.allSettled([botsList(), remoteDevices()]);
+  return {
+    bots: bots.status === "fulfilled" ? Object.fromEntries(bots.value.items.map((bot) => [bot.id, bot.name])) : {},
+    devices: devices.status === "fulfilled" ? Object.fromEntries(devices.value.map((device) => [device.id, device.name])) : {},
+  };
+}
+
+/** The Logs view's calls (`LogsApi` of the contract). They read only, and call only the PC's own server. */
+export const logsApi: LogsApi = {
+  async accounts() {
+    return (await viewed(listAccounts, "connectors accounts")).map(headOf);
+  },
+  log: accountLog,
+  names: readNames,
 };
