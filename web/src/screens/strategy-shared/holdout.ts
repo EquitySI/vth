@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useReducer } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { StrategiesClient } from "./client";
 import type { ErrorView } from "../../design/contract/common";
 import type { StrategyHoldout, StrategyJob, StrategyJobEvent } from "../../design/contract/strategies";
@@ -73,6 +73,14 @@ export function useHoldoutLook(api: StrategiesClient, fitRun: string, known: Str
   const follow = useEffectEvent((id: string) => api.subscribe(id, (event) => dispatch({ type: "event", event })));
   useEffect(() => (jobId === undefined ? undefined : follow(jobId)), [jobId]);
   const look = { ...state, holdout: state.holdout ?? known };
+  // The look is recorded: a second press while the first is on its way sends nothing.
+  const sent = useRef(false);
+  const idle = !state.sending && state.job === null;
+  useEffect(() => {
+    if (idle) {
+      sent.current = false;
+    }
+  }, [idle]);
   return {
     look,
     actions: {
@@ -83,6 +91,10 @@ export function useHoldoutLook(api: StrategiesClient, fitRun: string, known: Str
       },
       close: () => dispatch({ type: "close" }),
       confirm: () => {
+        if (sent.current) {
+          return;
+        }
+        sent.current = true;
         dispatch({ type: "send" });
         api.holdout(fitRun).then(
           (job) => dispatch({ type: "started", job }),

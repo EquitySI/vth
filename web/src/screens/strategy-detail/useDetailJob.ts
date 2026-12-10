@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useReducer } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { StrategiesClient } from "../strategy-shared/client";
 import type { StrategyFit, StrategyJob } from "../../design/contract/strategies";
 import { toErrorView } from "../shared/resource";
@@ -18,10 +18,20 @@ export function useDetailJob(api: StrategiesClient, onDone: (kind: "reproduce" |
   );
   useEffect(() => (jobId === undefined ? undefined : follow(jobId)), [jobId]);
 
+  // One at a time: a second press while the first is on its way sends nothing, even before the page has drawn it.
+  const started = useRef(false);
+  const busy = isBusy(state);
+  useEffect(() => {
+    if (!busy) {
+      started.current = false;
+    }
+  }, [busy]);
+
   const start = (kind: "reproduce" | "refit", ref: string, send: () => Promise<StrategyJob>) => {
-    if (isBusy(state)) {
+    if (busy || started.current) {
       return undefined;
     }
+    started.current = true;
     dispatch({ type: "send", kind, ref });
     return send().then(
       (job) => dispatch({ type: "started", job }),

@@ -107,10 +107,13 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
     },
   );
 
+  // A second press while the first request is on its way sends nothing, even before the page has drawn it.
+  const sending = useRef(false);
   const run = (kind: JobStep) => {
-    if (busy(model)) {
+    if (busy(model) || sending.current) {
       return;
     }
+    sending.current = true;
     // The correlation check reads the candidates and the threshold; what the Combine step holds does not stop it.
     const asked = kind === "correlation" ? { ...model, settings: { ...DEFAULTS, threshold: model.settings.threshold } } : model;
     const { request, problems } = requestOf(asked, choices.datasets);
@@ -118,11 +121,18 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
     if (problems.length > 0) {
       const message = problems.map((problem) => problem.message).join(" ");
       dispatch({ type: "refused", error: { code: "STRATEGY_INVALID", message, problems, retryable: false, command: "strategies fit" } });
+      sending.current = false;
       return;
     }
     (kind === "correlation" ? api.fitCorrelation(request) : api.fit(request)).then(
-      (job) => dispatch({ type: "started", job }),
-      (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }),
+      (job) => {
+        sending.current = false;
+        dispatch({ type: "started", job });
+      },
+      (error: unknown) => {
+        sending.current = false;
+        dispatch({ type: "refused", error: toErrorView(error) });
+      },
     );
   };
 
@@ -177,9 +187,11 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
     return () => controller.abort();
   }, [wanted, attempt]);
 
+  // A double press on Save sends one `strategies save`, even before the page has drawn the first press.
+  const saving = useRef(false);
   const confirmSave = () => {
     const fit = model.fit;
-    if (!fit || save.saving) {
+    if (!fit || save.saving || saving.current) {
       return;
     }
     const problems = nameProblems(save);
@@ -187,10 +199,14 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
       dispatchSave({ type: "invalid", problems });
       return;
     }
+    saving.current = true;
     dispatchSave({ type: "send" });
     api.save(fit.run, nameOf(save), save.note.trim()).then(
       (version) => navigate(`/strategies/${encodeURIComponent(version.strategy)}?version=${version.version}`),
-      (error: unknown) => dispatchSave({ type: "refused", error: toErrorView(error) }),
+      (error: unknown) => {
+        saving.current = false;
+        dispatchSave({ type: "refused", error: toErrorView(error) });
+      },
     );
   };
 
