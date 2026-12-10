@@ -125,9 +125,14 @@ export function dayText(date: string): string {
 /** "4 Oct 2021 to 31 May 2026, 1,701 days" */
 export const periodText = (period: Period) => `${dayText(period.start)} to ${dayText(period.end)}, ${plural(period.days, "day")}`;
 
-/** A time of day the viewer's way and in UTC: "08 Dec 2026 07:00 ICT / 00:00 UTC" (Spec 16 section 18.39). The
- * mock viewer is in ICT (UTC+7) so a screenshot does not depend on the machine; the port reads the viewer's zone. */
-export function barTimeText(iso: string, zone: { name: string; minutes: number } = { name: "ICT", minutes: 420 }): string {
+/** The viewer's zone as the clock of their machine has it: "ICT" and 420 minutes east of UTC. */
+export function viewerZone(at: Date): { name: string; minutes: number } {
+  const name = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value ?? "UTC";
+  return { name, minutes: -at.getTimezoneOffset() };
+}
+
+/** A time of day the viewer's way and in UTC: "08 Dec 2026 07:00 ICT / 00:00 UTC" (Spec 16 section 18.39). */
+export function barTimeText(iso: string, zone: { name: string; minutes: number } = viewerZone(new Date(iso))): string {
   const utc = new Date(iso);
   const local = new Date(utc.getTime() + zone.minutes * 60_000);
   const two = (n: number) => String(n).padStart(2, "0");

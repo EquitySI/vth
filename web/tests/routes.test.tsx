@@ -28,6 +28,9 @@ import { Schedules } from "../src/pages/Schedules";
 import { ScheduleRuns } from "../src/pages/ScheduleRuns";
 import { Settings } from "../src/pages/Settings";
 import { Setup } from "../src/pages/Setup";
+import { Strategies } from "../src/pages/Strategies";
+import { StrategyBuilder } from "../src/pages/StrategyBuilder";
+import { StrategyDetail } from "../src/pages/StrategyDetail";
 import { Studio } from "../src/pages/Studio";
 import { Trading } from "../src/pages/Trading";
 import { TradingLogs } from "../src/pages/TradingLogs";
@@ -66,6 +69,9 @@ const TODAY: [string, string, ComponentType][] = [
   ["/alphas/ema_cross", "/alphas/:name", Studio],
   ["/optimize", "/optimize", Optimize],
   ["/optimize/job_1", "/optimize/:id", Optimize],
+  ["/strategies", "/strategies", Strategies],
+  ["/strategies/new", "/strategies/new", StrategyBuilder],
+  ["/strategies/crypto_core", "/strategies/:name", StrategyDetail],
   ["/paper", "/paper", Paper],
   ["/alerts", "/alerts", Alerts],
   ["/connectors", "/connectors", Connectors],
@@ -139,7 +145,7 @@ describe("the routes", () => {
     expect(Object.keys(byArea)).toHaveLength(13);
     const all = Object.values(byArea).flatMap((routes) => routes.map((route) => route.path));
     expect(new Set(all).size).toBe(all.length);
-    expect(byArea.strategies).toEqual([]);
+    expect(byArea.strategies?.map((route) => route.path)).toEqual(["/strategies", "/strategies/new", "/strategies/:name"]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
     expect(byArea.trading?.map((route) => route.path)).toEqual(["/trading", "/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
     expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id", "/runs/book"]);
