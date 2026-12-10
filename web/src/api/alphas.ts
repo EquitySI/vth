@@ -38,6 +38,20 @@ export const universeMarkets = async () => (await run<{ items: MarketSymbols[] }
 export const saveAlpha = (name: string, source: string, etag?: string) =>
   run<Schemas["SaveResult"]>(["alphas", "save", name, "-", ...opt("if-match", etag)], source);
 
+/** `alphas save NAME --data '{"universe": {...}}' [--if-match ETAG]` (`vt.alphas.save.v1`, Spec 27 section 15.7): rewrites only the
+ * `data=` of the alpha and answers with the new etag, the universe, the profiles that fit it and its currency (`null` while its
+ * markets differ). */
+export interface UniverseSaved {
+  name: string;
+  etag: string;
+  universe: Universe;
+  profiles: string[];
+  currency: string | null;
+}
+
+export const saveUniverse = (name: string, universe: Universe, etag?: string | null) =>
+  run<UniverseSaved>(["alphas", "save", name, "--data", json({ universe }), ...opt("if-match", etag)]);
+
 export const deleteAlpha = (name: string) => run(["alphas", "delete", name]);
 
 export const lintSource = (source: string) =>
