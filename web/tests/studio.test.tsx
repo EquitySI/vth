@@ -122,6 +122,10 @@ const transport: Transport = {
     const done = (async () => {
       await pc.gates[check ? "check" : "backtest"]?.();
       if (check) return ok({ causal: true, message: "No look-ahead found", rows_checked: 12 });
+      if (argv[0] === "compare") {
+        const line = (total: number, events: { type: string }[]) => ({ metrics: { total_return: total, cagr: total, sharpe_ratio: 1.2, max_drawdown: -0.1, trades: 7 }, events });
+        return ok({ benchmark: "buy_and_hold", variants: { raw: line(0.2, []), managed: line(0.15, [{ type: "stop_loss" }]), benchmark: line(0.1, []) } });
+      }
       onEvent({ event: "progress", percent: 40, stage: "run", label: "bars" });
       if (!pc.runEnds.ok) return fail("CONFIG_ERROR", pc.runEnds.message ?? "refused");
       return ok({ run_id: "r_new" });
@@ -333,6 +337,57 @@ describe("Change data", () => {
     await screen.findByRole("heading", { name: "momo" });
     await type("typed text");
     expect(await screen.findByRole("button", { name: "Change data" })).toBeDisabled();
+  });
+});
+
+describe("risk controls", () => {
+  const openPanel = async () => {
+    open();
+    await ready();
+    await screen.findByRole("heading", { name: "momo" });
+    fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
+    fireEvent.change(screen.getByLabelText("Stop loss %"), { target: { value: "3" } });
+  };
+
+  it("Compare with risk controls is off until a control is set, and a run carries the controls", async () => {
+    open();
+    await ready();
+    await screen.findByRole("heading", { name: "momo" });
+    expect(screen.getByRole("button", { name: "Compare with risk controls" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
+    fireEvent.change(screen.getByLabelText("Stop loss %"), { target: { value: "3" } });
+    expect(screen.getByRole("button", { name: "Compare with risk controls" })).toBeEnabled();
+    press("Run backtest");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    const argv = pc.streamed[0]?.argv ?? [];
+    expect(JSON.parse(argv[argv.indexOf("--risk") + 1] ?? "{}")).toEqual({ stop_loss_pct: 0.03 });
+  });
+
+  it("compares raw, managed and benchmark in Result, sends no --dataset for a universe, and saves no run", async () => {
+    await openPanel();
+    await type("typed text");
+    press("Compare with risk controls");
+    expect(await screen.findByRole("columnheader", { name: "managed" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "raw" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "benchmark" })).toBeInTheDocument();
+    const { argv, stdin } = pc.streamed[0] ?? { argv: [], stdin: undefined };
+    expect(argv[0]).toBe("compare");
+    expect(argv).not.toContain("--dataset");
+    expect(stdin).toBe("typed text");
+    expect(JSON.parse(argv[argv.indexOf("--risk") + 1] ?? "{}")).toEqual({ stop_loss_pct: 0.03 });
+    expect(address()).toBe("/alphas/momo");
+  });
+
+  it("takes no second press while the comparison is out", async () => {
+    let release = () => {};
+    await openPanel();
+    pc.gates["backtest"] = () => new Promise<void>((resolve) => { release = resolve; });
+    press("Compare with risk controls");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    press("Compare with risk controls");
+    expect(pc.streamed).toHaveLength(1);
+    release();
+    expect(await screen.findByRole("columnheader", { name: "managed" })).toBeInTheDocument();
   });
 });
 

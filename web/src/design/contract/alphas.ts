@@ -269,6 +269,14 @@ export interface RunRequest {
   profile: string;
   capital: number;
   params: Record<string, unknown>;
+  /** The risk controls typed (`--risk`), `{}` when none is set. */
+  risk: Record<string, unknown>;
+}
+
+/** The answer of `compare`: the same run with and without the risk controls, and a benchmark. */
+export interface CompareResult {
+  benchmark: string;
+  variants: Record<string, { metrics: Record<string, number | null>; events: { type: string }[] }>;
 }
 
 /** What the streamed backtest sends while a Studio is open. */
@@ -326,6 +334,8 @@ export interface StudioApi {
   setUniverse(name: string, universe: Universe, etag: string | null, signal?: AbortSignal): Promise<StudioSetup>;
   /** Starts the streamed backtest; its progress comes through `subscribe`. */
   run(request: RunRequest, signal?: AbortSignal): Promise<{ run_id: string }>;
+  /** `compare`: raw, managed and benchmark runs of this setup; it saves no run. */
+  compare(request: RunRequest, signal?: AbortSignal): Promise<CompareResult>;
   subscribe(onEvent: (event: StudioEvent) => void): () => void;
   templates(signal?: AbortSignal): Promise<TemplateOption[]>;
   /** The names that exist already, for the New alpha form to refuse a duplicate before it asks. */

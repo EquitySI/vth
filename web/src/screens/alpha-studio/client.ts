@@ -3,8 +3,9 @@ import { ApiError as CliApiError } from "../../api/cli";
 import { datasetsList } from "../../api/datasets";
 import { startJob, type Job } from "../../api/jobs";
 import { profilesList } from "../../api/profiles";
-import { backtestArgv, runsList, showRun, startCheck } from "../../api/runs";
+import { backtestArgv, runsList, showRun, startCheck, startCompare } from "../../api/runs";
 import type {
+  CompareResult,
   MetricMap,
   Problem,
   StudioApi,
@@ -167,6 +168,7 @@ export function createStudioApi(): StudioApi {
           profile: request.profile,
           params: request.params,
           config: { initial_cash: request.capital },
+          risk: request.risk,
         };
         const id = startJob("backtest", `backtest ${request.alpha}`, backtestArgv(body), {
           stdin: request.code,
@@ -192,6 +194,26 @@ export function createStudioApi(): StudioApi {
         });
         return { run_id: id };
       }, "backtest"),
+
+    compare: (request, signal) =>
+      guard(
+        () =>
+          new Promise<CompareResult>((resolve, reject) => {
+            signal?.throwIfAborted();
+            startCompare(
+              { alpha: request.alpha, source: request.code, dataset: request.dataset ?? undefined, profile: request.profile, params: request.params, config: { initial_cash: request.capital }, risk: request.risk },
+              `compare ${request.alpha}`,
+              (job) => {
+                if (job.state === "succeeded" && job.result) {
+                  resolve(job.result as unknown as CompareResult);
+                } else {
+                  reject(new Error(job.error?.message ?? "The comparison did not finish."));
+                }
+              },
+            );
+          }),
+        "compare",
+      ),
 
     subscribe: (onEvent) => {
       listeners.add(onEvent);

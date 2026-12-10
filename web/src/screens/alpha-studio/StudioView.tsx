@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Problem, StudioRun, ValidateResult } from "../../design/contract/alphas";
+import type { CompareResult, Problem, StudioRun, ValidateResult } from "../../design/contract/alphas";
 import type { ScreenState } from "../../design/contract/common";
 import type { Universe } from "../../design/contract/universe";
 import {
@@ -26,6 +26,7 @@ import {
   type Column,
   type StepItem,
 } from "../../design/primitives";
+import { RiskPanel, riskBody } from "../../components/RiskPanel";
 import { formatDefault } from "../alphas/format";
 import { ErrorText, MetricStats } from "../alphas/parts";
 import { formatCount, plural } from "../shared/format";
@@ -74,6 +75,8 @@ export interface StudioViewProps {
   onLint: () => void;
   onValidate: () => void;
   onRun: () => void;
+  onRisk: (value: Record<string, string>) => void;
+  onCompare: () => void;
   onAskDiscard: () => void;
   onConfirmDiscard: () => void;
   onCancelDiscard: () => void;
@@ -161,7 +164,7 @@ function Studio(props: StudioViewProps & { model: StudioModel; refreshing: boole
   );
 }
 
-const CALL_WORD = { lint: "Lint", validate: "Validate", save: "Save", run: "Run backtest", data: "Change data" } as const;
+const CALL_WORD = { lint: "Lint", validate: "Validate", save: "Save", run: "Run backtest", data: "Change data", compare: "Compare with risk controls" } as const;
 
 function Notices(props: StudioViewProps & { model: StudioModel }) {
   const { notice } = props.local;
@@ -286,7 +289,7 @@ function Checks(props: StudioViewProps & { model: StudioModel }) {
       ) : local.tab === "output" ? (
         <Output run={view.run} />
       ) : (
-        <Result run={view.run} onAddress={props.onAddress} />
+        local.compare ? <CompareTable result={local.compare} /> : <Result run={view.run} onAddress={props.onAddress} />
       )}
     </Tabs>
   );
@@ -393,6 +396,34 @@ function Output({ run }: { run: StudioRun }) {
   );
 }
 
+const COMPARE_KEYS = ["total_return", "cagr", "sharpe_ratio", "max_drawdown", "trades"];
+const COMPARE_PERCENT = new Set(["total_return", "cagr", "max_drawdown"]);
+
+/** The same setup raw, with the risk controls and as a benchmark, one column each. */
+function CompareTable({ result }: { result: CompareResult }) {
+  const names = Object.keys(result.variants);
+  const show = (key: string, value: number | null | undefined) =>
+    value === null || value === undefined ? "-" : COMPARE_PERCENT.has(key) ? `${(value * 100).toFixed(2)}%` : Number(value).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  const rows = [...COMPARE_KEYS, "risk events"];
+  const columns: Column<string>[] = [
+    { key: "metric", header: "Metric", primary: true, cell: (key) => <Text>{key}</Text> },
+    ...names.map((name) => ({
+      key: name,
+      header: name,
+      cell: (key: string) => {
+        const variant = result.variants[name];
+        return <Text variant="number">{key === "risk events" ? String(variant?.events.length ?? 0) : show(key, variant?.metrics[key])}</Text>;
+      },
+    })),
+  ];
+  return (
+    <Stack gap={2}>
+      <Text size="sm" tone="muted">{`Compared with the benchmark ${result.benchmark}. No run is saved.`}</Text>
+      <Table label="Raw, managed and benchmark" columns={columns} rows={rows} rowKey={(key) => key} dense />
+    </Stack>
+  );
+}
+
 function Result({ run, onAddress }: { run: StudioRun; onAddress: (address: string) => void }): ReactNode {
   switch (run.state) {
     case "idle":
@@ -490,6 +521,20 @@ function Setup(props: StudioViewProps & { model: StudioModel }) {
               />
             );
           })}
+        </Stack>
+      </Card>
+      <Card title="Risk">
+        <Stack gap={2}>
+          <RiskPanel value={local.risk} onChange={props.onRisk} />
+          <Button
+            label="Compare with risk controls"
+            variant="secondary"
+            fill
+            disabled={running || Object.keys(riskBody(local.risk)).length === 0 || Object.keys(errors).length > 0}
+            busy={local.busy.compare}
+            onPress={props.onCompare}
+          />
+          <Text size="sm" tone="muted">Runs the setup raw, with the controls and as a benchmark. It saves no run.</Text>
         </Stack>
       </Card>
       <Card title="Run">

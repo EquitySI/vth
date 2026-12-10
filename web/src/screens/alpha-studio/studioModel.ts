@@ -1,4 +1,5 @@
-import type { AlphaParam, Problem, RunRequest, SaveResult, StudioEvent, StudioOpen, StudioOptions, StudioRun, StudioSetup, StudioView, ValidateResult } from "../../design/contract/alphas";
+import type { RiskForm } from "../../components/RiskPanel";
+import type { AlphaParam, CompareResult, Problem, RunRequest, SaveResult, StudioEvent, StudioOpen, StudioOptions, StudioRun, StudioSetup, StudioView, ValidateResult } from "../../design/contract/alphas";
 import type { ErrorView } from "../../design/contract/common";
 import type { MarketSymbols, Universe } from "../../design/contract/universe";
 import type { CodeMark } from "../../design/primitives";
@@ -228,7 +229,7 @@ export function formErrors(view: StudioView, form: FormValues): Record<string, s
 }
 
 /** The request Run backtest sends, or null while the setup has an error. */
-export function runRequest(view: StudioView, form: FormValues): RunRequest | null {
+export function runRequest(view: StudioView, form: FormValues, risk: Record<string, unknown> = {}): RunRequest | null {
   if (Object.keys(formErrors(view, form)).length > 0) {
     return null;
   }
@@ -246,6 +247,7 @@ export function runRequest(view: StudioView, form: FormValues): RunRequest | nul
     profile: form.profile,
     capital: capital.ok && typeof capital.value === "number" ? capital.value : view.capital,
     params,
+    risk,
   };
 }
 
@@ -258,6 +260,8 @@ export interface Busy {
   run: boolean;
   /** Change data is out: "Use this data" is saving the universe. */
   data: boolean;
+  /** Compare with risk controls is running. */
+  compare: boolean;
 }
 
 /** Why Run backtest is off, in words, or null when it can start. A lint error blocks it (Spec 16 section 18.7). */
@@ -279,7 +283,7 @@ export function runBlock(view: StudioView, form: FormValues, busy: Busy): string
 export type StudioNotice =
   | { kind: "saved" }
   | { kind: "conflict"; message: string }
-  | { kind: "failed"; what: "lint" | "validate" | "save" | "run" | "data"; error: ErrorView };
+  | { kind: "failed"; what: "lint" | "validate" | "save" | "run" | "data" | "compare"; error: ErrorView };
 
 export interface StudioLocal {
   /** The text in the editor, once it differs from the loaded file by a key; null until then. The editor shows the loaded file. */
@@ -295,6 +299,10 @@ export interface StudioLocal {
   confirmDiscard: boolean;
   /** The data being chosen in the "Change data" dialog; null while it is shut. */
   picking: Universe | null;
+  /** The risk controls as typed (percent fields as percent text). */
+  risk: RiskForm;
+  /** The answer of the last Compare with risk controls; null until it was asked. */
+  compare: CompareResult | null;
 }
 
 export type StudioAction =
@@ -306,6 +314,8 @@ export type StudioAction =
   | { type: "chooseLine"; line: number | null }
   | { type: "pickData"; value: Universe }
   | { type: "closeData" }
+  | { type: "risk"; value: RiskForm }
+  | { type: "compared"; result: CompareResult }
   | { type: "newSetup" }
   | { type: "profile"; value: string }
   | { type: "capital"; value: string }
@@ -314,7 +324,7 @@ export type StudioAction =
   | { type: "done"; what: keyof Busy }
   | { type: "saved" }
   | { type: "conflict"; message: string }
-  | { type: "failed"; what: "lint" | "validate" | "save" | "run" | "data"; error: ErrorView }
+  | { type: "failed"; what: "lint" | "validate" | "save" | "run" | "data" | "compare"; error: ErrorView }
   | { type: "clearNotice" }
   | { type: "askDiscard" }
   | { type: "cancelDiscard" };
@@ -326,10 +336,12 @@ export function initialStudioLocal(tab: StudioTab = "problems"): StudioLocal {
     problemPages: 1,
     chosenLine: null,
     form: { params: {} },
-    busy: { lint: false, validate: false, save: false, run: false, data: false },
+    busy: { lint: false, validate: false, save: false, run: false, data: false, compare: false },
     notice: null,
     confirmDiscard: false,
     picking: null,
+    risk: {},
+    compare: null,
   };
 }
 
@@ -352,6 +364,10 @@ export function studioReducer(local: StudioLocal, action: StudioAction): StudioL
       return { ...local, picking: action.value };
     case "closeData":
       return { ...local, picking: null };
+    case "risk":
+      return { ...local, risk: action.value };
+    case "compared":
+      return { ...local, compare: action.result, tab: "result", busy: { ...local.busy, compare: false } };
     case "newSetup":
       // The profile and capital typed were for other money.
       return { ...local, form: { params: local.form.params } };
@@ -362,7 +378,7 @@ export function studioReducer(local: StudioLocal, action: StudioAction): StudioL
     case "param":
       return { ...local, form: { ...local.form, params: { ...local.form.params, [action.name]: action.value } } };
     case "started":
-      return { ...local, busy: { ...local.busy, [action.what]: true }, notice: action.what === "save" ? null : local.notice };
+      return { ...local, busy: { ...local.busy, [action.what]: true }, notice: action.what === "save" ? null : local.notice, compare: action.what === "run" ? null : local.compare };
     case "done":
       return { ...local, busy: { ...local.busy, [action.what]: false } };
     case "saved":

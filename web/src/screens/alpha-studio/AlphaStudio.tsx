@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { MetricMap, StudioApi, StudioEvent } from "../../design/contract/alphas";
 import type { Universe, UniverseApi } from "../../design/contract/universe";
 import { useResource, toErrorView } from "../shared/resource";
+import { riskBody } from "../../components/RiskPanel";
 import { StudioView } from "./StudioView";
 import {
   applyStudioEvent,
@@ -172,7 +173,7 @@ export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPan
     if (!model || out.current.has("run")) {
       return;
     }
-    const request = runRequest({ ...model.view, code }, formOf(model.view, local.form));
+    const request = runRequest({ ...model.view, code }, formOf(model.view, local.form), riskBody(local.risk));
     if (!request) {
       return;
     }
@@ -187,6 +188,25 @@ export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPan
           patch(resetRun);
           dispatch({ type: "failed", what: "run", error: toErrorView(error) });
         },
+      ),
+    );
+  };
+
+  /** Compare with risk controls: the same setup run raw, managed and as a benchmark; it saves no run. */
+  const compare = () => {
+    if (!model || out.current.has("compare")) {
+      return;
+    }
+    const request = runRequest({ ...model.view, code }, formOf(model.view, local.form), riskBody(local.risk));
+    if (!request || Object.keys(request.risk).length === 0) {
+      return;
+    }
+    dispatch({ type: "started", what: "compare" });
+    dispatch({ type: "tab", tab: "result" });
+    once("compare", () =>
+      api.compare(request).then(
+        (result) => dispatch({ type: "compared", result }),
+        (error: unknown) => dispatch({ type: "failed", what: "compare", error: toErrorView(error) }),
       ),
     );
   };
@@ -243,6 +263,8 @@ export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPan
       onLint={lint}
       onValidate={validate}
       onRun={run}
+      onRisk={(value) => dispatch({ type: "risk", value })}
+      onCompare={compare}
       onAskDiscard={() => dispatch({ type: "askDiscard" })}
       onConfirmDiscard={reload}
       onCancelDiscard={() => dispatch({ type: "cancelDiscard" })}
