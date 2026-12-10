@@ -88,8 +88,41 @@ export interface DatasetList {
 
 export interface Instrument {
   name: string;
+  /** The venue of the instrument (Spec 27 section 10.5); null for a sample or a file imported without one. */
+  source?: string | null;
+  market?: string | null;
   vendor_symbol: string | null;
   unit: string | null;
+  scale?: number | null;
+}
+
+/** One leg of a download recipe: a source and market with the symbols it gave and the names they got. */
+export interface RecipeLeg {
+  source: string;
+  market: string;
+  symbols: string[];
+  symbol_map?: Record<string, string>;
+  scale?: number | null;
+}
+
+/** How a dataset was made (`recipe.origin` of the `vt.dataset.v2` sidecar, Spec 27 section 10.5). */
+export interface DatasetOrigin {
+  type: string;
+  request?: { start?: string | null; end?: string | null; symbols?: string[] } | null;
+  legs?: RecipeLeg[];
+  skipped?: unknown[];
+  live?: boolean;
+  [key: string]: unknown;
+}
+
+/** The part of the sidecar the page shows: the recipe. Older sidecars keep `legs` and `symbol_map` at the top. */
+export interface DatasetRecipe {
+  origin?: DatasetOrigin | null;
+  legs?: RecipeLeg[];
+  symbol_map?: Record<string, string>;
+  created?: string;
+  updated?: string;
+  [key: string]: unknown;
 }
 
 /** `vt.data.show.v1`: DatasetShow of Spec 30 section 6.10.7. A dataset not downloaded has none. */
@@ -104,6 +137,8 @@ export interface DatasetDetail extends Dataset {
   instruments: Instrument[];
   memory_bytes: number;
   cached: boolean;
+  /** The sidecar of the file; null for a file without one (an import, a copy). */
+  recipe?: DatasetRecipe | null | undefined;
 }
 
 export type Cell = string | number | boolean | null;
@@ -191,7 +226,8 @@ export interface DataSql {
   limits: SqlLimits;
 }
 
-export type SqlReason = "not_select" | "syntax" | "forbidden" | "timeout" | "memory" | "too_long";
+/** The seven reasons of Spec 27 section 13.4; `unsupported` is the system that is not Linux. */
+export type SqlReason = "not_select" | "syntax" | "forbidden" | "timeout" | "memory" | "too_long" | "unsupported";
 
 /** The error of `data sql`: one code, `SQL_ERROR`, with `details.reason`. */
 export class SqlError extends ApiError {
@@ -310,4 +346,23 @@ export interface DatasetsApi {
   remove(id: string, signal?: AbortSignal): Promise<{ deleted: string }>;
   /** Live changes of the data jobs while a screen is open; returns the function that stops them. */
   subscribe(onEvent: (event: DatasetEvent) => void): () => void;
+}
+
+/** The reads of the dataset page (S-13), as the web app has them: the page's calls over `vth` commands. A running
+ * data job is the app's own (its job list), not a call of this page. A failed call rejects with an `ApiError`. */
+export interface DatasetExploreCalls {
+  /** `data list --all`: the page reads its row first, and a row with no file is "Not downloaded yet". */
+  list(signal?: AbortSignal): Promise<DatasetRow[]>;
+  /** `data show`. */
+  show(id: string, signal?: AbortSignal): Promise<DatasetDetail>;
+  /** `data query`. */
+  query(id: string, request: DataQueryRequest, signal?: AbortSignal): Promise<DataQuery>;
+  /** `data sql`: a refusal rejects with a `SqlError`; the signal cancels the call that runs. */
+  sql(id: string, request: SqlRequest, signal?: AbortSignal): Promise<DataSql>;
+  /** The limits of the SQL box (`config show`), said above the text. */
+  sqlLimits(signal?: AbortSignal): Promise<SqlLimits>;
+  /** `data bars`: one symbol's bars of a period, thinned to `max_points`. */
+  bars(id: string, query: BarsQuery, signal?: AbortSignal): Promise<DataBars>;
+  /** `data stats`: it can take 30 s. */
+  stats(id: string, signal?: AbortSignal): Promise<DataStats>;
 }

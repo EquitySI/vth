@@ -1,10 +1,11 @@
 /** The `vth` commands of the settings area: one function per command the UI uses. */
 import { ApiError as DesignError, type ErrorView } from "../design/contract/common";
-import type { InstallEvent, InstallResult, InstallState, VersionInfo } from "../design/contract/settings";
+import { DATA_SETTINGS, type DataCacheStatus, type DataSettingKey, type DataSettings, type DataSettingsView, type InstallEvent, type InstallResult, type InstallState, type SettingFrom, type VersionInfo } from "../design/contract/settings";
 import { ApiError, errorText, flag, run, stream } from "./cli";
 import { appInstallUpdate, isDesktop } from "./desktop";
 import { type DoneHook, startJob } from "./jobs";
 import type { UpdateCheck, UpdateOutcome } from "./settings-types";
+import { transport } from "./transport";
 
 export * from "./settings-types";
 
@@ -137,4 +138,54 @@ export function installUpdate(onEvent: (event: InstallEvent) => void): Promise<I
   };
   job.then(clear, clear);
   return job;
+}
+
+// -- the data settings and the cache (S-38, Spec 27 section 12.7) -----------------------------
+
+/** `data cache status` (`vt.data.cache.status.v1`): the cache of the answering process and of the other live ones. */
+export const dataCacheStatus = () => run<DataCacheStatus>(["data", "cache", "status"]);
+
+/** What `config show` says of the three settings of the data section: the value and where it comes from. */
+type ConfigShow = DataSettings & { from: Record<DataSettingKey, SettingFrom> };
+
+export const configShow = () => run<ConfigShow>(["config", "show"]);
+
+/** The data section as the screen reads it: the cache of every process, the three values and each one's source. */
+export async function dataSettingsView(): Promise<DataSettingsView> {
+  const [status, config] = await Promise.all([dataCacheStatus(), configShow()]);
+  const settings: DataSettings = { cache_budget_mb: config.cache_budget_mb, sql_memory_mb: config.sql_memory_mb, sql_timeout_s: config.sql_timeout_s };
+  return { status, settings, from: config.from, saving: false };
+}
+
+/** The argv of `data cache set` for the values that changed. */
+export const dataCacheSetArgv = (change: Partial<DataSettings>): string[] => [
+  "data",
+  "cache",
+  "set",
+  ...(Object.keys(DATA_SETTINGS) as DataSettingKey[]).flatMap((key) => (change[key] === undefined ? [] : [DATA_SETTINGS[key].option, String(change[key])])),
+];
+
+/** `data cache set`, then the section read again. A value out of range is refused with `CONFIG_ERROR`: the error's problem
+ * names the option, so the screen says it under its field. */
+export async function setDataSettings(change: Partial<DataSettings>): Promise<DataSettingsView> {
+  const envelope = await (await transport()).run(dataCacheSetArgv(change));
+  if (!envelope.ok) {
+    const error = envelope.error;
+    const option = typeof error?.details?.option === "string" ? error.details.option : null;
+    const message = error?.message ?? "the settings were not saved";
+    throw new DesignError({
+      code: error?.code ?? "ERROR",
+      message,
+      problems: option ? [{ field: option, message }] : [],
+      retryable: false,
+      command: "data cache set",
+    });
+  }
+  return dataSettingsView();
+}
+
+/** `data cache clear`: the cache of the process that answers, then the section read again. */
+export async function clearDataCache(): Promise<DataSettingsView> {
+  await run(["data", "cache", "clear"]);
+  return dataSettingsView();
 }
