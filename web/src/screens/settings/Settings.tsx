@@ -144,7 +144,8 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, on
     onRestart,
     onDataType: (key, text) => dispatch({ type: "data-type", key, text }),
     onDataSave: saveData,
-    onDataRetry: cache.retry,
+    // With the figures on the page, a retry reads again beside them ("Updating"); with none it draws the loading rows.
+    onDataRetry: cache.state.data ? cache.refresh : cache.retry,
     onAskClear: () => dispatch({ type: "ask-clear" }),
     onClearCache: clearCache,
     onMoreCached: () => dispatch({ type: "data-more" }),
