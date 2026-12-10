@@ -24,9 +24,9 @@ test("the Symbols link of a market row opens its list, with the header, the valu
   await expect(page.getByRole("heading", { name: "DNSE Futures symbols" })).toBeVisible();
   await expect(page.getByText(/Default, all 2\./)).toBeVisible();
   const table = page.getByRole("table", { name: "Symbols" });
-  await expect(table.getByText("VN30F2512")).toBeVisible();
+  await expect(table.getByText("VN30F2512").first()).toBeVisible();
   // DNSE serves no traded value: a dash, never 0
-  await expect(table.getByRole("row").filter({ hasText: "VN30F2512" }).getByText("-").first()).toBeVisible();
+  await expect(table.getByRole("row").filter({ hasText: "VN30F2512" }).getByText("-", { exact: true }).locator("visible=true").first()).toBeVisible();
   // neither dataset is downloaded in this home
   await expect(page.getByText("dnse_futures_1d: not downloaded")).toBeVisible();
   await expect(page.getByText("dnse_futures_1m: not downloaded")).toBeVisible();

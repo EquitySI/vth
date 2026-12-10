@@ -28,8 +28,8 @@ test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ 
   await page.getByRole("button", { name: /Run backtest/ }).click();
   await expect(page.getByText("Sharpe", { exact: true })).toBeVisible({ timeout: 40_000 });
   // the run stays in the address
-  await expect(page).toHaveURL(/\/alphas\/sample_momentum\?run=r_[0-9a-f]+/);
-  await expect(page.getByRole("button", { name: /^Open run r_/ })).toBeVisible();
+  await expect(page).toHaveURL(/\/alphas\/sample_momentum\?run=[0-9a-f]+/);
+  await expect(page.getByRole("button", { name: /^Open run [0-9a-f]+/ })).toBeVisible();
   await shot(page, "studio-result");
 });
 

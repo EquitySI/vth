@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // New alpha (S-07, Spec 16 section 18.7) on a real server with a temporary home. The server's web requests go to a closed port, so
@@ -6,6 +6,10 @@ import { cli } from "./cli";
 // reads them. It picks a market, drops a symbol from the preview, and creates the alpha over what is left.
 
 const NAME = "wiz_universe";
+const shots = process.env.VT_SHOTS ?? "";
+const shot = async (page: Page, name: string) => {
+  if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+};
 
 test.afterAll(async ({ request }) => {
   await cli(request, ["alphas", "delete", NAME]);
@@ -38,6 +42,7 @@ test("new alpha: pick a market, tick a symbol off, choose a template, create it,
   const preview = page.getByRole("region", { name: "Preview of the new file" });
   await expect(preview).toContainText(NAME, { timeout: 15_000 });
   await expect(preview).toContainText("universe");
+  await shot(page, "new-alpha-universe");
   await page.getByRole("button", { name: "Create alpha" }).click();
 
   // Studio opens on the new alpha, with its data line
