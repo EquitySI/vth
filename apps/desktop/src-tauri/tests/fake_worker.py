@@ -29,7 +29,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 SLOW_S = 0.6
 
@@ -49,6 +49,11 @@ def option(argv: list[str], name: str) -> str | None:
 def ok(argv: list[str], **data: Any) -> dict[str, Any]:
     body = {"pid": os.getpid(), "argv": argv, "via": "worker", **data}
     return {"ok": True, "schema": "vt.fake.v1", "data": body}
+
+
+def say(stream: TextIO, text: str) -> None:
+    stream.write(text + "\n")
+    stream.flush()
 
 
 def cancelled() -> dict[str, Any]:
@@ -134,9 +139,9 @@ def worker(argv: list[str]) -> int:
     home = home_of(argv)
     me = Worker(home)
     me.log("starts.log", f"{os.getpid()}")
-    print(f"fake worker: pid {os.getpid()}", file=sys.stderr, flush=True)
+    say(sys.stderr, f"fake worker: pid {os.getpid()}")
     if (home / "refuse-worker").exists():
-        print("Error: no such command 'worker'", file=sys.stderr, flush=True)
+        say(sys.stderr, "Error: no such command 'worker'")
         return 2
     return me.serve()
 
@@ -145,10 +150,10 @@ def one_command(argv: list[str]) -> int:
     """What the app's spawn path reads: an envelope with ``--json``, events with ``--ndjson``."""
     body = ok(argv, via="spawn")
     if argv[-1] == "--ndjson":
-        print(json.dumps({"event": "start", "command": "x"}))
-        print(json.dumps({"event": "result", **body}))
+        say(sys.stdout, json.dumps({"event": "start", "command": "x"}))
+        say(sys.stdout, json.dumps({"event": "result", **body}))
     else:
-        print(json.dumps(body))
+        say(sys.stdout, json.dumps(body))
     return 0
 
 
