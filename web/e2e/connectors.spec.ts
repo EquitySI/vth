@@ -24,7 +24,8 @@ test.afterAll(async ({ request }) => {
 
 test("the app names itself Vector Trading Harness and its command vth", async ({ page }) => {
   await page.goto("/connectors");
-  await expect(page).toHaveTitle("Vector Trading Harness");
+  // The design's screens title the tab "<screen> - Vector Trading".
+  await expect(page).toHaveTitle(/^Accounts - Vector Trading$/);
   await expect(page.getByRole("complementary", { name: "Sidebar" }).getByText("Vector Trading", { exact: false }).first()).toBeVisible();
   await page.getByRole("button", { name: /^System/ }).click();
   await expect(page.getByRole("menu", { name: "System" }).locator("xpath=..").getByText(/vth \d/).first()).toBeVisible();
@@ -44,7 +45,8 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   await dialog.getByRole("combobox", { name: "Venue" }).click();
   await page.getByRole("option", { name: /^Fake connector, test connector/ }).click();
   await dialog.getByLabel("Account name").fill("e2e-one");
-  for (const input of await dialog.locator("input[name]").all()) await input.fill("fake-value");
+  await dialog.getByLabel("API key").fill("fake-value");
+  await dialog.getByLabel("API secret").fill("fake-value");
   await dialog.getByRole("button", { name: "Add account" }).click();
   await expect(page.getByText(`${KEY} is signed in`)).toBeVisible();
   expect(page.url()).not.toContain("fake-value");
@@ -54,6 +56,10 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   await page.goto(`/connectors?account=${KEY}`);
   await expect(page.getByText("Balances and positions")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/account-detail.png` });
+
+  // The service's guard wants a cap and its currency before any order passes (a command, as on the PC).
+  const enabled = await (await cli(request, ["connectors", "enable", KEY, "--max-order-value=1000", "--caps-currency=USDT", "--json"])).json();
+  expect(enabled.ok).toBe(true);
 
   // The order ticket: Submit stays off until a dry run passed for exactly these values.
   await page.goto(`/connectors?account=${KEY}&ticket=1`);
