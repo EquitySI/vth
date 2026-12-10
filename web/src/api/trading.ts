@@ -94,13 +94,14 @@ export interface AuditRow {
   dry_run: boolean;
   sent: boolean;
   request?: {
+    client_order_id?: string;
     symbol?: string;
     side?: "BUY" | "SELL";
     type?: "MARKET" | "LIMIT";
     qty?: string;
     limit_price?: string | null;
   } | null;
-  result?: { status?: string; canceled?: boolean } | null;
+  result?: { status?: string; canceled?: boolean; [field: string]: unknown } | null;
   error?: { code: string; message: string } | null;
 }
 

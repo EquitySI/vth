@@ -96,7 +96,7 @@ const HEAD: AccountHead = {
   connector_name: "Fake",
 };
 
-const request = (id: string, extra: Record<string, unknown> = {}) => ({
+const request = (id: string, extra: Partial<NonNullable<AuditRow["request"]>> = {}): NonNullable<AuditRow["request"]> => ({
   client_order_id: id,
   symbol: "BTCUSDT",
   side: "BUY",
