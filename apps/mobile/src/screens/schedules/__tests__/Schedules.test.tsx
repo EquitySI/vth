@@ -65,7 +65,8 @@ describe("a bot's schedules", () => {
     expect(await screen.findByRole("button", { name: /Open Schedule morning$/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Open Evening wrap$/ })).toBeTruthy();
     expect(screen.getByText("Analyst")).toBeTruthy();
-    expect(screen.getAllByText(/Every weekday at 08:00/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Every weekday at 08:00 \(UTC\)/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\(UTC\) \(UTC\)/)).toBeNull();
     expect(screen.getAllByText(/Last: OK/)).toHaveLength(2);
     expect(screen.getByRole("switch", { name: "Schedule morning is on" }).props.accessibilityState).toMatchObject({ checked: true });
     expect(screen.getByRole("switch", { name: "Evening wrap is on" }).props.accessibilityState).toMatchObject({ checked: false });
@@ -152,6 +153,7 @@ describe("one schedule", () => {
 
     expect(await screen.findByText("Next runs")).toBeTruthy();
     expect(screen.getByText("Summarise the open positions.")).toBeTruthy();
+    expect(screen.getByText("Every weekday at 08:00 (UTC)")).toBeTruthy();
     expect(screen.getByText("Last runs")).toBeTruthy();
     expect(screen.getByText("The harness did not answer.")).toBeTruthy();
     expect(pc.sent().filter((argv) => argv[1] === "schedules").map((argv) => argv.slice(0, 3).join(" "))).toEqual(expect.arrayContaining(["bots schedules show", "bots schedules runs"]));

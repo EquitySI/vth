@@ -2,7 +2,7 @@ import type { BotSchedules } from "../../api/bots";
 import type { ScheduleInfo } from "../../api/types";
 import type { ScreenState } from "../../design/contract/common";
 import { Dot, EmptyState, GroupCard, GroupList, Notice, Parts, RowSwitch, Screen, Skeleton, Text, type DotTone, type GroupRow } from "../../design/primitives";
-import { RUN_LABEL, STATUS_LABEL, STATUS_TONE, nextText, zoneOf } from "./format";
+import { RUN_LABEL, STATUS_LABEL, STATUS_TONE, nextText } from "./format";
 
 // S-23 on the phone and tablet, one bot's schedules: when each runs, whether it is on, what it did lately. A switch on
 // each row pauses and resumes it, with no question, and shows its ring until the PC has answered. Adding, editing
@@ -23,13 +23,12 @@ export interface SchedulesViewProps {
 }
 
 function rowOf(item: ScheduleInfo, props: SchedulesViewProps): GroupRow {
-  const zone = zoneOf(item.trigger);
   return {
     id: item.id,
     title: item.name,
     muted: item.status === "paused" || item.status === "done",
     wrap: true,
-    second: <Parts items={[<Dot key="state" tone={TONE[STATUS_TONE[item.status]] ?? "muted"} label={STATUS_LABEL[item.status]} />, `${item.trigger_text}${zone ? ` (${zone})` : ""}`]} />,
+    second: <Parts items={[<Dot key="state" tone={TONE[STATUS_TONE[item.status]] ?? "muted"} label={STATUS_LABEL[item.status]} />, item.trigger_text]} />,
     meta: (
       <Parts
         items={[

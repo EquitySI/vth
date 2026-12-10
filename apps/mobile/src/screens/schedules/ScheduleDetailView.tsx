@@ -74,7 +74,6 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
     );
   }
   const { detail, runs, bot } = view;
-  const zone = detail.trigger.kind === "interval" ? null : detail.trigger.timezone;
   return (
     <>
       <Screen
@@ -108,7 +107,7 @@ export function ScheduleDetailView(props: ScheduleDetailViewProps) {
                     <RowSwitch label={`${detail.name} is on`} checked={detail.enabled && detail.status !== "done"} disabled={detail.status === "done"} onChange={props.onToggle} />
                   ),
                 },
-                { id: "when", title: "When", value: `${detail.trigger_text}${zone ? ` (${zone})` : ""}` },
+                { id: "when", title: "When", value: detail.trigger_text },
                 { id: "next", title: "Next run", value: detail.status === "paused" ? "Paused" : nextText(detail) },
                 { id: "last", title: "Last run", value: lastRunText(detail.last_run) },
                 { id: "answers", title: "Answers with", value: harnessText(detail) },

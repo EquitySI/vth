@@ -1,4 +1,4 @@
-import type { RunInfo, RunStatus, ScheduleInfo as ScheduleItem, ScheduleLastRun as LastRun, ScheduleStatus, ScheduleTrigger } from "../../api/types";
+import type { RunInfo, RunStatus, ScheduleInfo as ScheduleItem, ScheduleLastRun as LastRun, ScheduleStatus } from "../../api/types";
 import { EMPTY, formatDateTime, formatDuration } from "../shared/format";
 
 // How schedules read: the words of Spec 32 section 11.2 for statuses and run statuses, times in UTC, and the
@@ -76,9 +76,4 @@ export function harnessText(item: Pick<ScheduleItem, "harness" | "model">): stri
     return "The bot's own";
   }
   return item.model ? `${item.harness} · ${item.model}` : item.harness;
-}
-
-/** The trigger's own time zone, or null for an interval. */
-export function zoneOf(trigger: ScheduleTrigger): string | null {
-  return trigger.kind === "interval" ? null : trigger.timezone;
 }

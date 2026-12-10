@@ -84,7 +84,7 @@ export function schedule(id: string, overrides: Partial<ScheduleInfo> = {}): Sch
     name: `Schedule ${id}`,
     prompt: "Summarise the open positions.",
     trigger: { kind: "repeat", repeat: "weekdays", time: "08:00", days: [], month_day: null, timezone: "Asia/Ho_Chi_Minh" },
-    trigger_text: "Every weekday at 08:00",
+    trigger_text: "Every weekday at 08:00 (UTC)",
     enabled: true,
     status: "active",
     harness: null,
