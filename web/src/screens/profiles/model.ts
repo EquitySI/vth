@@ -54,46 +54,6 @@ function isSortKey(value: string): value is SortKey {
   return (SORT_KEYS as readonly string[]).includes(value);
 }
 
-/** The address a query asks for; anything it does not know is left out. */
-export function readAddress(query: URLSearchParams): ProfilesAddress {
-  const kind = query.get("kind") ?? "all";
-  const sort = query.get("sort") ?? "";
-  const compare = (query.get("compare") ?? "").split(",").filter(Boolean);
-  return {
-    profile: query.get("profile"),
-    compare: [...new Set(compare)].slice(0, COMPARE_LIMIT),
-    q: query.get("q") ?? "",
-    kind: isKind(kind) ? kind : "all",
-    sort: isSortKey(sort) ? sort : null,
-    asc: query.get("dir") !== "desc",
-  };
-}
-
-export function writeAddress(address: ProfilesAddress): string {
-  const query = new URLSearchParams();
-  if (address.profile !== null) {
-    query.set("profile", address.profile);
-  }
-  if (address.compare.length > 0) {
-    query.set("compare", address.compare.join(","));
-  }
-  if (address.q !== "") {
-    query.set("q", address.q);
-  }
-  if (address.kind !== "all") {
-    query.set("kind", address.kind);
-  }
-  if (address.sort !== null) {
-    query.set("sort", address.sort);
-    if (!address.asc) {
-      query.set("dir", "desc");
-    }
-  }
-  // A comma keeps its look in the address bar: it is the separator of the picked ids.
-  const text = query.toString().replaceAll("%2C", ",");
-  return text === "" ? "/profiles" : `/profiles?${text}`;
-}
-
 /** Pick or unpick a profile. The open one is closed, so the differences take its place once there are two. */
 export function togglePick(address: ProfilesAddress, id: string): ProfilesAddress {
   const picked = address.compare.includes(id)
@@ -245,24 +205,27 @@ export function counts(items: readonly ProfileRow[]): { builtin: number; custom:
 // ------------------------------------------------------------------------------------------------ local state
 
 export interface ValidatorState {
-  path: string;
+  /** The YAML text of a profile, as typed or pasted. */
+  text: string;
   status: "idle" | "busy" | "done" | "failed";
-  /** The person pressed Validate: an empty path now says so. */
+  /** The person pressed Validate: an empty text now says so. */
   attempted: boolean;
   result: ProfileValidation | null;
-  /** What the server said when it could not read the file, verbatim. */
+  /** The text the answer in `result` is for. */
+  checked: string | null;
+  /** What the server said when it could not check the text, verbatim. */
   failure: string | null;
 }
 
 export interface ProfilesLocal {
   /** How many rows of the list are drawn. */
   shown: number;
-  /** The Check a profile file dialog is open. Closing it keeps what it said. */
+  /** The Check a profile dialog is open. Closing it keeps what it said. */
   validatorOpen: boolean;
   validator: ValidatorState;
 }
 
-export const INITIAL_VALIDATOR: ValidatorState = { path: "", status: "idle", attempted: false, result: null, failure: null };
+export const INITIAL_VALIDATOR: ValidatorState = { text: "", status: "idle", attempted: false, result: null, checked: null, failure: null };
 
 export function initialLocal(): ProfilesLocal {
   return { shown: PAGE_SIZE, validatorOpen: false, validator: INITIAL_VALIDATOR };
@@ -274,13 +237,11 @@ export type ProfilesAction =
   | { type: "firstPage" }
   | { type: "openValidator" }
   | { type: "closeValidator" }
-  | { type: "path"; text: string }
+  | { type: "text"; text: string }
   | { type: "attempt" }
   | { type: "validating" }
-  | { type: "validated"; result: ProfileValidation }
-  | { type: "validateFailed"; path: string; message: string }
-  /** The open profile's own file is validated: the dialog opens with its path in the field. */
-  | { type: "checkFile"; path: string };
+  | { type: "validated"; text: string; result: ProfileValidation }
+  | { type: "validateFailed"; text: string; message: string };
 
 export function profilesReducer(local: ProfilesLocal, action: ProfilesAction): ProfilesLocal {
   switch (action.type) {
@@ -292,42 +253,61 @@ export function profilesReducer(local: ProfilesLocal, action: ProfilesAction): P
       return { ...local, validatorOpen: true };
     case "closeValidator":
       return { ...local, validatorOpen: false };
-    case "path":
-      return { ...local, validator: { ...INITIAL_VALIDATOR, path: action.text } };
+    case "text":
+      return { ...local, validator: { ...INITIAL_VALIDATOR, text: action.text } };
     case "attempt":
       return { ...local, validator: { ...local.validator, attempted: true } };
     case "validating":
-      return { ...local, validator: { ...local.validator, status: "busy", attempted: true, result: null, failure: null } };
+      return { ...local, validator: { ...local.validator, status: "busy", attempted: true, result: null, checked: null, failure: null } };
     case "validated":
-      // An answer for a path the person has since changed is not the answer to what is on screen.
-      return local.validator.path.trim() !== action.result.path
+      // An answer for a text the person has since changed is not the answer to what is on screen.
+      return local.validator.text !== action.text
         ? local
-        : { ...local, validator: { ...local.validator, status: "done", result: action.result, failure: null } };
+        : { ...local, validator: { ...local.validator, status: "done", result: action.result, checked: action.text, failure: null } };
     case "validateFailed":
-      return local.validator.path.trim() !== action.path
+      return local.validator.text !== action.text
         ? local
-        : { ...local, validator: { ...local.validator, status: "failed", result: null, failure: action.message } };
-    case "checkFile":
-      return { ...local, validatorOpen: true, validator: { ...INITIAL_VALIDATOR, path: action.path } };
+        : { ...local, validator: { ...local.validator, status: "failed", result: null, checked: null, failure: action.message } };
   }
 }
 
-const FILE_RULE = /\.ya?ml$/i;
-
-/** What is wrong with the path, in words that say what to do; undefined when it can be sent. */
-export function pathProblem(validator: Pick<ValidatorState, "path" | "attempted">): string | undefined {
-  const path = validator.path.trim();
-  if (path === "") {
-    return validator.attempted ? "Enter the path of a profile file, such as profiles/my_exchange.yaml." : undefined;
-  }
-  return FILE_RULE.test(path) ? undefined : "A profile file ends in .yaml or .yml.";
+/** What is wrong with the text, in words that say what to do; undefined when it can be sent. */
+export function textProblem(validator: Pick<ValidatorState, "text" | "attempted">): string | undefined {
+  return validator.text.trim() === "" && validator.attempted ? "Paste the YAML of a profile." : undefined;
 }
 
-export function canValidate(validator: Pick<ValidatorState, "path" | "status">): boolean {
-  return validator.status !== "busy" && validator.path.trim() !== "" && FILE_RULE.test(validator.path.trim());
+export function canValidate(validator: Pick<ValidatorState, "text" | "status">): boolean {
+  return validator.status !== "busy" && validator.text.trim() !== "";
 }
 
-/** The path to a profile's file as the validator takes it. */
-export function pathOf(row: Pick<ProfileRow, "id" | "file">): string {
-  return row.file.includes("/") ? row.file : `profiles/${row.file}`;
+// ---------------------------------------------------------------------------------------------- the address
+
+/** The address a view keeps in the query (Spec 16 section 13.2): `useAddressState` holds these keys, and a value at
+ * its default is left out. */
+export const ADDRESS_DEFAULTS = { profile: "", compare: [] as string[], q: "", kind: "all", sort: "", dir: "asc" };
+
+export type ProfilesQuery = { profile: string; compare: string[]; q: string; kind: string; sort: string; dir: string };
+
+/** The view an address state asks for: anything this screen does not know is left out. */
+export function addressOf(state: ProfilesQuery): ProfilesAddress {
+  return {
+    profile: state.profile === "" ? null : state.profile,
+    compare: [...new Set(state.compare.filter(Boolean))].slice(0, COMPARE_LIMIT),
+    q: state.q,
+    kind: isKind(state.kind) ? state.kind : "all",
+    sort: isSortKey(state.sort) ? state.sort : null,
+    asc: state.dir !== "desc",
+  };
+}
+
+/** The keys to write for a view, for `useAddressState`'s setter. */
+export function queryOf(address: ProfilesAddress): ProfilesQuery {
+  return {
+    profile: address.profile ?? "",
+    compare: address.compare,
+    q: address.q,
+    kind: address.kind,
+    sort: address.sort ?? "",
+    dir: address.asc ? "asc" : "desc",
+  };
 }

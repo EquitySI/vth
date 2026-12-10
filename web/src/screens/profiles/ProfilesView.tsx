@@ -64,9 +64,9 @@ export interface ProfilesViewProps {
   onSearch: (text: string) => void;
   onMore: () => void;
   onBacktest: (id: string) => void;
-  onCheckFile: (row: ProfileRow) => void;
+  onCheck: () => void;
   onCloseValidator: () => void;
-  onPath: (text: string) => void;
+  onText: (text: string) => void;
   onValidate: () => void;
   onRetry: () => void;
 }
@@ -182,13 +182,13 @@ export function ProfilesView(props: ProfilesViewProps) {
               heading
               readOnly={false}
               onBacktest={props.onBacktest}
-              onCheckFile={props.onCheckFile}
+              onCheck={props.onCheck}
             />
           ) : null
         }
       />
       {props.validatorOpen ? (
-        <Validator validator={props.validator} onPath={props.onPath} onValidate={props.onValidate} onClose={props.onCloseValidator} />
+        <Validator validator={props.validator} onText={props.onText} onValidate={props.onValidate} onClose={props.onCloseValidator} />
       ) : null}
     </Screen>
   );
@@ -312,7 +312,7 @@ function AppProfiles(props: ProfilesViewProps & { items: ProfileRow[]; subtitle:
       heading={!phone}
       readOnly
       onBacktest={props.onBacktest}
-      onCheckFile={props.onCheckFile}
+      onCheck={props.onCheck}
     />
   ) : null;
 

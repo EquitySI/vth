@@ -1,10 +1,10 @@
 import { useReducer, useState } from "react";
-import type { ProfileRow, ProfilesApi, ProfilesContent } from "../../design/contract/profiles";
+import type { ProfilesApi, ProfilesContent } from "../../design/contract/profiles";
 import { toErrorView, useResource } from "../shared/resource";
-import { canValidate, initialLocal, pathOf, profilesReducer, type ProfilesAddress } from "./model";
+import { canValidate, initialLocal, profilesReducer, type ProfilesAddress } from "./model";
 import { ProfilesView } from "./ProfilesView";
 
-// S-16 as a container: loads the profiles and runs the validator. What the person chose is the address the route gives; every change goes back through it. All the
+// S-16 as a container: loads the profiles and runs the validator (the YAML text goes to `profiles validate -`). What the person chose is the address the route gives; every change goes back through it. All the
 // looks are in ProfilesView.
 
 export interface ProfilesProps {
@@ -29,24 +29,12 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
     setSearch({ from: address.q, text: address.q });
   }
 
-  const validate = (path: string) => {
-    const sent = path.trim();
+  const validate = (text: string) => {
     dispatch({ type: "validating" });
-    api.validate(sent).then(
-      (result) => dispatch({ type: "validated", result }),
-      (error: unknown) => dispatch({ type: "validateFailed", path: sent, message: toErrorView(error).message }),
+    api.validate(text).then(
+      (result) => dispatch({ type: "validated", text, result }),
+      (error: unknown) => dispatch({ type: "validateFailed", text, message: toErrorView(error).message }),
     );
-  };
-
-  /** A custom profile's own file is put in the field and checked at once; a built-in one has none to check. */
-  const checkFile = (row: ProfileRow) => {
-    if (row.builtin) {
-      dispatch({ type: "openValidator" });
-      return;
-    }
-    const path = pathOf(row);
-    dispatch({ type: "checkFile", path });
-    validate(path);
   };
 
   return (
@@ -72,10 +60,10 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
       }}
       onMore={() => dispatch({ type: "more" })}
       onBacktest={onBacktest}
-      onCheckFile={checkFile}
+      onCheck={() => dispatch({ type: "openValidator" })}
       onCloseValidator={() => dispatch({ type: "closeValidator" })}
-      onPath={(text) => dispatch({ type: "path", text })}
-      onValidate={() => (canValidate(local.validator) ? validate(local.validator.path) : dispatch({ type: "attempt" }))}
+      onText={(text) => dispatch({ type: "text", text })}
+      onValidate={() => (canValidate(local.validator) ? validate(local.validator.text) : dispatch({ type: "attempt" }))}
       onRetry={resource.retry}
     />
   );

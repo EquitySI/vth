@@ -17,10 +17,10 @@ export interface ProfileSheetProps {
   /** Backtests start at the PC: the tablet and the phone read only. */
   readOnly: boolean;
   onBacktest: (id: string) => void;
-  onCheckFile: (row: ProfileRow) => void;
+  onCheck: () => void;
 }
 
-export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheckFile }: ProfileSheetProps) {
+export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheck }: ProfileSheetProps) {
   const profile = row.valid ? row.profile : null;
   const limits = limitsOf(row.id);
   const own: FactGroup[] =
@@ -56,7 +56,7 @@ export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheckFile }
           {row.valid ? null : (
             <Stack gap={2}>
               <Notice tone="danger" title={`The file does not load (${problemCount(row)})`}>
-                No backtest can use it. Fix the fields below, then check the file again.
+                No backtest can use it. Fix the fields below, then check the profile again.
               </Notice>
               <ProblemList problems={row.problems} label="Problems, by field" />
             </Stack>
@@ -66,12 +66,12 @@ export function ProfileSheet({ row, heading, readOnly, onBacktest, onCheckFile }
       actions={
         readOnly ? (
           <Text size="sm" tone="muted">
-            Backtests start and files are checked on the PC.
+            Backtests start and profiles are checked on the PC.
           </Text>
         ) : (
           <>
             {row.valid ? <Button label="Backtest with this profile" icon="play" size="sm" onPress={() => onBacktest(row.id)} /> : null}
-            <Button label="Check a file" icon="check" variant="secondary" size="sm" popup="dialog" onPress={() => onCheckFile(row)} />
+            <Button label="Check a profile" icon="check" variant="secondary" size="sm" popup="dialog" onPress={onCheck} />
           </>
         )
       }
