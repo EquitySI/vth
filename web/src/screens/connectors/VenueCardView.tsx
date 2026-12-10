@@ -1,5 +1,6 @@
 import { Badge, Button, Card, Divider, Heading, Mark, Stack, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
+import { VersionLine } from "../switch-version/VersionLine";
 import { ModeBadge, StateBadge, StatusBadge } from "./badges";
 import { capabilityWords, markOf, marketDataLine, type GroupKey, type PlacedCard } from "./center";
 import { INSTALL_STEP } from "./AddAccountDialog";
@@ -49,11 +50,27 @@ function AccountList({ card, changed, selected, onOpenAccount }: Pick<VenueCardV
                   {account.key === selected ? <Badge label="Open" tone="info" quiet /> : null}
                   <Button variant="link" label="Details" context={account.key} onPress={() => onOpenAccount(account.key)} />
                 </Stack>
+                <VersionLine strategy={account.strategy} />
               </Stack>
             ))}
           </Stack>
         );
       })}
+    </Stack>
+  );
+}
+
+/** What the venue's accounts run, on the closed card; an open card says it on each account's row. */
+function Versions({ card }: { card: PlacedCard }) {
+  const running = card.accounts.filter((account) => account.strategy !== null);
+  return running.length === 0 ? null : (
+    <Stack gap={1}>
+      {running.map((account) => (
+        <Stack key={account.key} direction="row" gap={2} align="center" wrap>
+          <Text size="sm" tone="muted">{account.key}</Text>
+          <VersionLine strategy={account.strategy} />
+        </Stack>
+      ))}
     </Stack>
   );
 }
@@ -151,6 +168,7 @@ export function VenueCardView(props: VenueCardViewProps) {
             {card.sandbox === null ? <Text size="sm" tone="muted">No test environment: live only</Text> : null}
           </Stack>
         )}
+        {known && !props.open ? <Versions card={card} /> : null}
         <Divider />
         {known ? (
           <Footer {...props} />

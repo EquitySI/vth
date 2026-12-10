@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import type { StrategiesClient } from "../strategy-shared/client";
 import type { ScreenState } from "../../design/contract/common";
 import type { StrategyDiff, StrategyFit } from "../../design/contract/strategies";
@@ -6,14 +6,16 @@ import { useResource, toErrorView } from "../shared/resource";
 import { errorState, fullState, loadingState } from "../shared/state";
 import { StrategyResultsPanel } from "../strategy-shared/StrategyResultsPanel";
 import { versionName } from "../strategy-shared/words";
+import { createSwitchClient } from "../switch-version/client";
+import { SwitchHost } from "../switch-version/SwitchHost";
 import { detailAddress, detailPlaceOf, type DetailPlace } from "./address";
 import { RefitDialog } from "./dialogs";
 import { comparePair, dialogReducer, endProblem } from "./model";
 import { StrategyDetailView, type DetailData } from "./StrategyDetailView";
 import { useDetailJob } from "./useDetailJob";
 
-// S-41 as a container. The version, the view and Compare are the address; this loads what they need and runs the
-// reproduce and the refit. Start paper and the switch dialog are not here.
+// S-41 as a container. The version, the view, Compare and the switch dialog are the address; this loads what they need and
+// runs the reproduce and the refit. Start paper is not here.
 
 export interface StrategyDetailProps {
   api: StrategiesClient;
@@ -101,6 +103,7 @@ function Loaded(props: LoadedProps) {
   const { api, now, name, place, navigate, job, changes } = props;
   const resource = useResource<DetailData>((signal) => loadDetail(api, name, place.version, signal), { now });
   const [dialog, dispatch] = useReducer(dialogReducer, null);
+  const switching = useMemo(() => createSwitchClient(), []);
   const refresh = resource.refresh;
   const read = useRef(changes);
   useEffect(() => {
@@ -159,7 +162,15 @@ function Loaded(props: LoadedProps) {
       job={job.job}
       note={props.note && props.note.ref === ref ? props.note : null}
       dialog={
-        data && dialog?.kind === "refit" ? (
+        place.assign ? (
+          <SwitchHost
+            api={switching}
+            accountKey={place.assign.account}
+            target={place.assign.target}
+            onClose={() => go({ assign: null }, { replace: true })}
+            onSwitched={props.onChanged}
+          />
+        ) : data && dialog?.kind === "refit" ? (
           <RefitDialog dialog={dialog} dataset={data.dataset} onWrite={write} onClose={close} onConfirm={submitRefit} />
         ) : null
       }
