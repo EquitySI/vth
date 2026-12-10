@@ -11,6 +11,8 @@ import { JobsTray } from "../src/components/JobsTray";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider, LOCALE_KEY, translate, type Locale, type MessageKey, type Translate } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
+import { TERMS } from "../src/i18n/terms";
+import { traceTranslations, translate as translateWords } from "../src/i18n/translate";
 import { vi as viMessages } from "../src/locales/vi";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
@@ -26,17 +28,24 @@ vi.mock("../src/components/Chart", () => ({ Chart: () => null }));
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 
 const PAPER_STATUS = {
-  session: { id: "s1", alpha: "ema_cross", profile: "binance_spot", feed: "dataset:btc_1d" },
+  session: { id: "s1", started_at: "2026-01-01T00:00:00Z", alpha: "ema_cross", profile: "binance_spot", feed: "dataset:btc_1d", interval: "1d", max_order_value: 2000, max_orders_per_bar: 50, strategy: null },
   control_state: "running",
+  flatten_on_stop: false,
   stop_file: false,
   last_bar: "2026-01-01T00:00:00Z",
   equity: 100000,
   cash: 90000,
   drawdown: -0.01,
-  counts: { fills: 0 },
+  metrics: { total_return: 0.0234, sharpe_ratio: 1.4, max_drawdown: -0.03, fee_rate: 0.001, turnover: 4.2, win_rate: 0.5, round_trips: 8 },
+  members: [],
+  residual: null,
+  counts: { bars: 12, fills: 0, decisions: 0 },
   positions: [],
   events: [],
 };
+
+/** What `paper status` answers: null is a PC with no session. */
+let paperAnswer: typeof PAPER_STATUS | null = PAPER_STATUS;
 
 const CONNECTOR = {
   id: "demo",
@@ -78,7 +87,7 @@ const SNAPSHOT = { key: "demo:main", account_id: "a", environment: "SANDBOX", cu
 const transport: Transport = {
   async run(argv) {
     const [a, b, c] = argv;
-    if (a === "paper" && b === "status") return ok(PAPER_STATUS);
+    if (a === "paper" && b === "status") return paperAnswer === null ? { ok: false, schema: "vt.error.v1", error: { code: "PAPER_ERROR", message: "there is no paper state" } } : ok(paperAnswer);
     if (a === "paper" && b === "table") return ok({ name: c, columns: {} });
     if (a === "connectors" && b === "list") return ok({ connectors: [CONNECTOR] });
     if (a === "connectors" && b === "accounts") return ok({ accounts: [ACCOUNT] });
@@ -210,25 +219,95 @@ describe("operations dictionaries", () => {
   });
 });
 
+const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+/** Every text a person can read or hear in `root`; the words of one element are one text, as the translator reads them. */
+function textsOf(root: ParentNode): string[] {
+  const found = new Set<string>();
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no], script, style")) continue;
+    const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent ?? "").join("").replace(/\s+/g, " ").trim();
+    if (own !== "") found.add(own);
+    for (const name of NAMED) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
+    }
+  }
+  return [...found];
+}
+
+/** Nothing to translate: figures, terms, ids and the values of the fake PC. */
+const PAPER_DATA = ["ema_cross", "rev_demo", "crypto_core", "binance_spot", "dataset:btc_1d", "BTCUSDT", "ORDER_REDUCED", "s1"];
+function wordsMissing(texts: readonly string[]): string[] {
+  return texts
+    .map((text) => text.replace(/\u200b/g, ""))
+    .filter((text) => {
+      const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text.replace(/\d[\d.,]*x\b/g, " "));
+      if (!/\p{L}/u.test(rest) || PAPER_DATA.some((item) => text.includes(item))) return false;
+      const seen = new Set<string>();
+      traceTranslations(seen);
+      try {
+        translateWords(text, "vi");
+      } finally {
+        traceTranslations(null);
+      }
+      return seen.size === 0;
+    })
+    .sort();
+}
+
 describe("operations pages", () => {
   it("Paper stays English by default", async () => {
-    renderIn("en", <Paper />);
-    expect(h1()).toBe("Paper trading");
-    expect(await screen.findByText("Recent events")).toBeTruthy();
+    renderIn("en", <Paper />, "/", true);
+    expect(await screen.findByRole("heading", { level: 1, name: "Paper" })).toBeTruthy();
+    expect(await screen.findByText("Events")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Stop and flatten" })).toBeTruthy();
-    expect(body()).toContain("last bar 2026-01-01T00:00:00Z");
+    expect(body()).toContain("ema_cross on binance_spot, 1d bars");
     noRawKeys();
   });
 
   it("Paper switches to Vietnamese and keeps trading terms", async () => {
-    renderIn("vi", <Paper />);
-    expect(h1()).toBe("Paper trading");
-    expect(await screen.findByText("Sự kiện gần đây")).toBeTruthy();
-    expect(screen.getByText("Bắt đầu một session")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Dừng và flatten" })).toBeTruthy();
-    for (const term of ["Equity", "Drawdown", "Fills", "Cash"]) expect(screen.getByText(term), term).toBeTruthy();
-    expect(body()).not.toContain("Recent events");
+    renderIn("vi", <Paper />, "/", true);
+    expect(await screen.findByRole("heading", { level: 1, name: "Paper" })).toBeTruthy();
+    expect(await screen.findByText("Sự kiện")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dừng và đóng vị thế" })).toBeTruthy();
+    for (const text of ["Drawdown hiện tại", "Tiền mặt"]) expect(screen.getByText(text), text).toBeTruthy();
+    expect(body()).toContain("Sharpe");
+    expect(body()).not.toContain("Events");
     noRawKeys();
+  });
+
+  it("every text of Paper has a Vietnamese entry, in each of its states", async () => {
+    const states: [string, Partial<typeof PAPER_STATUS> | "none"][] = [
+      ["running with positions and events", {
+        positions: [{ symbol: "BTCUSDT", qty: 1, avg_price: 100, market_value: 110 }],
+        counts: { bars: 12, fills: 2, decisions: 1 },
+        events: [{ at: "2026-01-01T00:00:00Z", code: "ORDER_REDUCED", details: { symbol: "BTCUSDT", limit: 2000 } }],
+      } as never],
+      ["a version's session", {
+        session: { ...PAPER_STATUS.session, alpha: "crypto_core@3", strategy: { name: "crypto_core", version: 3 } },
+        members: [{ alpha: "ema_cross", weight: 0.6, contribution: 0.02 }, { alpha: "rev_demo", weight: 0.4, contribution: null }],
+        residual: 0.003,
+      } as never],
+      ["paused", { control_state: "paused" }],
+      ["stopped", { control_state: "stopped", stop_file: true, flatten_on_stop: true }],
+      ["too short to compute", { metrics: { total_return: 0.01, sharpe_ratio: null, max_drawdown: 0, fee_rate: 0, turnover: 0, win_rate: null, round_trips: 0 } } as never],
+      ["no session", "none"],
+    ];
+    for (const [name, over] of states) {
+      paperAnswer = over === "none" ? null : { ...PAPER_STATUS, ...over };
+      renderIn("en", <Paper />, "/", true);
+      await screen.findByRole("heading", { level: 1, name: "Paper" });
+      await screen.findByText(over === "none" ? "No paper session" : "Events");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      // The drift card under the screen is the app's own component and reads the app's `t()` catalog.
+      const screenOnly = document.body.cloneNode(true) as HTMLElement;
+      screenOnly.querySelector('section[aria-label="Drift & slippage"]')?.remove();
+      expect(wordsMissing(textsOf(screenOnly)).map((text) => `${name}: ${text}`)).toEqual([]);
+      cleanup();
+    }
+    paperAnswer = PAPER_STATUS;
   });
 
   it("Accounts in English: the center and an account's detail", async () => {

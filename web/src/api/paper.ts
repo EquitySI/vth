@@ -17,7 +17,7 @@ export const paperControl = (action: "pause" | "resume" | "stop", flatten = fals
   run<PaperStatus>(["paper", action, ...flag("flatten", flatten)]);
 
 export const paperTable = (name: "equity" | "fills" | "decisions" | "events", limit = 500) =>
-  run<{ name: string; columns: Record<string, (string | number | null)[]> }>(["paper", "table", name, "--limit", limit]);
+  run<{ name: string; columns: Record<string, (string | number | null)[]> }>(["paper", "table", "--limit", limit, "--", name]);
 
 export const liveDrift = (account: string, thresholdBps: number) =>
   run<LiveDrift>(["live", "drift", account, "--threshold-bps", thresholdBps]);
