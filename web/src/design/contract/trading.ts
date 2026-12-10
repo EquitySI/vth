@@ -44,22 +44,66 @@ export interface TradingPosition extends AccountPosition {
 
 export type LogKind = "sent" | "dry_run" | "refused" | "cancel" | "halt" | "resume" | "switch" | "sign_in";
 
-/** GAP: the audit file holds submits and cancels only (Spec 33 D8); halts, resumes, version switches and
- * sign-ins, and who did each, need one trail the PC can list. */
-export interface LogLine {
-  id: string;
+/** The kinds of the Logs view (Spec 16 section 18.43): `connectors log` gives the first nine, and the rows of
+ * `strategies history` are the `switch`. */
+export type LogRowKind = LogKind | "enable" | "disable";
+
+/** One row of the account trail, as Spec 16 section 18.43 writes it: an item of `connectors log KEY` (Spec 33 section
+ * 14.6) with its account, or a row of `strategies history KEY` as a `switch`. A field the row lacks is null. */
+export interface LogRow {
   at: IsoTime;
   account: string;
-  kind: LogKind;
-  /** GAP: a person, a device or the version that ran. */
-  who: string;
-  text: string;
+  kind: LogRowKind;
+  /** `user`, `bot:<id>`, `device:<id>`, `live` or `export`; null on a row written before CCR-33-7; for a switch, its
+   * `by`. */
+  actor: string | null;
   client_order_id: string | null;
+  symbol: string | null;
+  side: "BUY" | "SELL" | null;
   order_value: Decimal | null;
   currency: string | null;
   price_source: PriceSource | null;
-  /** The audit file of the line; null for what no file holds yet. */
-  file: string | null;
+  /** The error code of a refused row, never its message. */
+  error: string | null;
+  reason: string | null;
+}
+
+/** A row of `strategies history`: what the account runs from `effective_from`. */
+export interface StrategyChange {
+  action: "assign" | "rollback" | "unassign";
+  strategy: string | null;
+  version: number | null;
+  effective_from: IsoTime;
+}
+
+/** A row as the screen holds it: `id` tells it from the others of the list, and `change` is set for a `switch`. */
+export interface LogEntry extends LogRow {
+  id: string;
+  change: StrategyChange | null;
+}
+
+/** What one account's two reads gave, merged newest first. `total` counts every item of `connectors log`, whatever
+ * the limit; `read` is how many of them this read holds. */
+export interface AccountLog {
+  entries: LogEntry[];
+  total: number;
+  read: number;
+}
+
+/** The names of whoever acted: bots by id, paired devices by id. */
+export interface LogNames {
+  bots: Record<string, string>;
+  devices: Record<string, string>;
+}
+
+export interface LogsApi {
+  /** `connectors accounts`: every account, read from the PC's own files. */
+  accounts: (signal?: AbortSignal) => Promise<AccountHead[]>;
+  /** One account's trail: `connectors log KEY --limit N` and `strategies history KEY --limit 100`, merged. Never for an
+   * account in status `needs_auth`; a failure rejects for this account only. */
+  log: (head: AccountHead, limit: number, signal?: AbortSignal) => Promise<AccountLog>;
+  /** `bots list` and `remote devices`, for the names of who acted; an answer that fails gives no names. */
+  names: (signal?: AbortSignal) => Promise<LogNames>;
 }
 
 /** What the three views draw: the accounts, and the orders and positions of the accounts read so far. The rows are
