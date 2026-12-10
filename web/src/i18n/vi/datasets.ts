@@ -89,4 +89,9 @@ export const datasets: Readonly<Record<string, string>> = {
   "The sources did not load": "Không tải được các nguồn",
   "The symbols did not load": "Không tải được các symbol",
   "Progress of the download of {}": "Tiến độ tải {}",
+  // a market's symbol list
+  "Go back to the top 100?": "Quay về top 100?",
+  "Reading the list. A market with no list is ranked first, which takes a few seconds.": "Đang đọc danh sách. Thị trường chưa có danh sách phải xếp hạng trước, mất vài giây.",
+  "Taken off the default list": "Đã bỏ khỏi danh sách mặc định",
+  "The default is ranked again from the broker's public market data.": "Danh sách mặc định được xếp hạng lại từ dữ liệu thị trường công khai của broker.",
 };

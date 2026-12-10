@@ -1,3 +1,26 @@
 // Words of the alphas screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
-export const alphas: Readonly<Record<string, string>> = {};
+export const alphas: Readonly<Record<string, string>> = {
+  "Choose a dataset": "Chọn một dataset",
+  "Choose a profile": "Chọn một profile",
+  "No errors": "Không có lỗi",
+  "No profile fits": "Không có profile phù hợp",
+  "This alpha has no data of its own. It reads the dataset chosen below.": "Alpha này không có dữ liệu riêng. Nó đọc dataset chọn bên dưới.",
+  "Validate checks the imports, the signature, the output, a look-ahead and the lookback. Press Validate to run it on this version of the file.": "Validate kiểm tra import, chữ ký hàm, đầu ra, look-ahead và lookback. Bấm Validate để chạy trên bản này của tệp.",
+  "No look-ahead: each bar read alone gives what the whole run gave": "Không có look-ahead: mỗi thanh đọc riêng cho kết quả như cả lần chạy",
+  "The check did not finish.": "Lần kiểm tra chưa xong.",
+  "The run failed.": "Lần chạy thất bại.",
+  "A number above 0, for example 10000.": "Một số lớn hơn 0, ví dụ 10000.",
+  "A number, for example 0.5.": "Một số, ví dụ 0.5.",
+  "A whole number, for example 24.": "Một số nguyên, ví dụ 24.",
+  "Choose a dataset.": "Chọn một dataset.",
+  "No profile fits the data of this alpha.": "Không có profile nào phù hợp với dữ liệu của alpha này.",
+  "A flat position until you write the rule": "Vị thế phẳng cho đến khi bạn viết quy tắc",
+  "Fade the stretch of each symbol from its recent mean": "Đánh ngược đoạn lệch của mỗi mã khỏi mức trung bình gần đây",
+  "Follow the EMA trend of each symbol, long or short": "Theo xu hướng EMA của mỗi mã, mua hoặc bán",
+  "Long the strongest, short the weakest of every symbol": "Mua mã mạnh nhất, bán mã yếu nhất trong mọi mã",
+  "Mean reversion": "Hồi quy về trung bình",
+  "Blank": "Trống",
+  "Trend": "Xu hướng",
+  "Cross-section": "Cắt ngang",
+};
