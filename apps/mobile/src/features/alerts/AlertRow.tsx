@@ -9,7 +9,8 @@ import type { Alert } from "../../api/types";
 import { useI18n } from "../../i18n";
 import { useTheme } from "../../theme/ThemeProvider";
 import { formatTime } from "../runs/format";
-import { SEVERITY_GLYPH, countMark, severityWord } from "./format";
+import { countMark, severityWord } from "./format";
+import { SeverityIcon } from "./SeverityIcon";
 import { appRouteOf } from "./links";
 import { useSeverityColor } from "./severityColor";
 
@@ -58,12 +59,15 @@ export function AlertRow({ alert, fresh = false, selected = false, dimmed = fals
       ]}
     >
       <View style={styles.top}>
-        <Text
-          testID={`alert-severity-${alert.id}`}
-          style={[typography.caption, { color: severityColor(alert.severity), fontWeight: "700" }]}
-        >
-          {`${SEVERITY_GLYPH[alert.severity]} ${word}`}
-        </Text>
+        <View style={styles.severity}>
+          <SeverityIcon severity={alert.severity} color={severityColor(alert.severity)} />
+          <Text
+            testID={`alert-severity-${alert.id}`}
+            style={[typography.caption, { color: severityColor(alert.severity), fontWeight: "700", marginLeft: spacing.xs }]}
+          >
+            {word}
+          </Text>
+        </View>
         <View style={styles.marks}>
           {fresh ? (
             <Text style={[typography.caption, { color: colors.info, fontWeight: "700", marginRight: spacing.sm }]}>
@@ -122,6 +126,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  severity: {
+    flexDirection: "row",
+    alignItems: "center",
   },
   marks: {
     flexDirection: "row",

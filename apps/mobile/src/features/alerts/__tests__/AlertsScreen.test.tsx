@@ -122,13 +122,17 @@ describe("AlertsScreen (Spec 30 sections 14.9 and 14.10)", () => {
       expect(screen.getByText("5 unread, 8 alerts")).toBeTruthy();
     });
 
-    it("shows the severity as a word with its glyph, never a colour alone", async () => {
+    it("shows the severity as a word with its own icon, never a colour alone", async () => {
       await opened();
-      expect(screen.getByTestId("alert-severity-al_1046")).toHaveTextContent(/Critical/);
-      expect(screen.getByTestId("alert-severity-al_1045")).toHaveTextContent(/Warning/);
-      expect(screen.getByTestId("alert-severity-al_1047")).toHaveTextContent(/Info/);
-      const glyphs = ["al_1046", "al_1045", "al_1047"].map((id) => screen.getByTestId(`alert-severity-${id}`).props.children);
-      expect(new Set(glyphs).size).toBe(3);
+      const HIDDEN = { includeHiddenElements: true };
+      for (const [id, severity, word] of [
+        ["al_1046", "critical", /Critical/],
+        ["al_1045", "warning", /Warning/],
+        ["al_1047", "info", /Info/],
+      ] as const) {
+        expect(screen.getByTestId(`alert-severity-${id}`)).toHaveTextContent(word);
+        expect(within(screen.getByTestId(`alert-row-${id}`)).getByTestId(`severity-icon-${severity}`, HIDDEN)).toBeTruthy();
+      }
     });
 
     it("shows the subject, up to four lines of the message, the local time, x2 above one event and a dot while unread", async () => {

@@ -7,12 +7,6 @@ import type { Alert, Severity } from "../../api/types";
 import type { Translations } from "../../i18n";
 import { formatCount, formatMoney, formatPercent, formatRatio } from "../runs/format";
 
-export const SEVERITY_GLYPH: Record<Severity, string> = {
-  info: "ⓘ",
-  warning: "⚠",
-  critical: "⛔",
-};
-
 export function severityWord(t: Translations, severity: Severity): string {
   return severity === "critical"
     ? t.alerts.severityCritical

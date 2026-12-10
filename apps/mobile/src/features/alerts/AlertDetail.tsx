@@ -10,7 +10,8 @@ import { Button } from "../../components/Button";
 import { useI18n } from "../../i18n";
 import { useTheme } from "../../theme/ThemeProvider";
 import { formatTime } from "../runs/format";
-import { SEVERITY_GLYPH, countMark, detailLines, severityWord } from "./format";
+import { countMark, detailLines, severityWord } from "./format";
+import { SeverityIcon } from "./SeverityIcon";
 import { appRouteOf } from "./links";
 import { useSeverityColor } from "./severityColor";
 
@@ -36,10 +37,14 @@ export function AlertDetail({ alert, dimmed = false, onOpen }: AlertDetailProps)
       contentContainerStyle={{ padding: spacing.md }}
       style={{ backgroundColor: colors.background }}
     >
-      <Text style={[typography.caption, { color: severityColor(alert.severity), fontWeight: "700" }]}>
-        {`${SEVERITY_GLYPH[alert.severity]} ${severityWord(t, alert.severity)}`}
-        {alert.read ? `  ·  ${t.alerts.read}` : `  ·  ${t.alerts.unread}`}
-      </Text>
+      <View style={styles.severity}>
+        <SeverityIcon severity={alert.severity} color={severityColor(alert.severity)} size={16} />
+        <Text
+          style={[typography.caption, { color: severityColor(alert.severity), fontWeight: "700", marginLeft: spacing.xs }]}
+        >
+          {`${severityWord(t, alert.severity)}  ·  ${alert.read ? t.alerts.read : t.alerts.unread}`}
+        </Text>
+      </View>
       <Text style={[typography.title, { color: text, marginTop: spacing.xs }]}>{alert.subject}</Text>
       <Text
         testID="alert-detail-message"
@@ -85,6 +90,10 @@ function Line({ label, value, testID }: { label: string; value: string; testID?:
 }
 
 const styles = StyleSheet.create({
+  severity: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
   lines: {
     borderTopWidth: 1,
   },
