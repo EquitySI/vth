@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Menu, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { botsList } from "../api/bots";
+import { schedulesList } from "../api/schedules";
 import {
   chatHarnessesList,
   chatModels,
@@ -21,11 +22,37 @@ import { Transcript } from "../components/chat/Transcript";
 import { useChatTurn } from "../components/chat/useChatTurn";
 import { Page } from "../components/Layout";
 import { useI18n } from "../lib/i18n";
+import { formatDateTime } from "../screens/shared/format";
 import { EvalDeltaCard } from "../components/evals/EvalDeltaCard";
+
+/** The line above the messages of a session a schedule opened (Spec 16 section 18.24): "Run of <schedule name>,
+ * <created_at>", the name from `bots schedules list` (the id while the schedule is deleted), linking to the schedule. */
+function ScheduledLine({ session }: { session: { bot_id: string | null; schedule_id: string | null; created_at: string } }) {
+  const bot = session.bot_id;
+  const id = session.schedule_id;
+  const list = useQuery({
+    queryKey: ["schedules", "list", bot],
+    queryFn: () => schedulesList({ bot: bot ?? undefined }),
+    enabled: Boolean(bot && id),
+    staleTime: 30_000,
+  });
+  if (!bot || !id) return null;
+  const name = list.data?.items.find((item) => item.id === id)?.name ?? id;
+  return (
+    <div data-testid="scheduled-line" className="border-b border-line bg-panel2 px-3 py-1.5 text-xs text-muted md:px-4">
+      <Link className="text-accent hover:underline" to={`/bots/schedules?schedule=${encodeURIComponent(bot)}/${encodeURIComponent(id)}`}>
+        {`Run of ${name}, ${formatDateTime(session.created_at)} UTC`}
+      </Link>
+    </div>
+  );
+}
 
 export function Chat() {
   const { t, locale } = useI18n();
   const qc = useQueryClient();
+  // `/chat?session=<id>` opens that session: it is how the link of a run reaches its chat (D-129).
+  const [address] = useSearchParams();
+  const addressed = address.get("session");
 
   const botsQuery = useQuery({ queryKey: ["bots"], queryFn: () => botsList(), staleTime: 30_000 });
   const bots = botsQuery.data?.items ?? [];
@@ -72,9 +99,18 @@ export function Chat() {
 
   const sessionsQuery = useQuery({ queryKey: ["chat-sessions"], queryFn: () => chatSessionsList(100), staleTime: 5_000 });
   const sessions = sessionsQuery.data ?? [];
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const sessionRef = useRef<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(addressed);
+  const sessionRef = useRef<string | null>(addressed);
   sessionRef.current = sessionId;
+  useEffect(() => {
+    if (addressed && addressed !== sessionRef.current) {
+      sessionRef.current = addressed;
+      clear();
+      setSessionId(addressed);
+    }
+    // `clear` comes from the hook below and is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressed]);
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryResult = useQuery({
     queryKey: ["chat-search", searchQuery],
@@ -280,6 +316,8 @@ export function Chat() {
             </button>
             {sessionId && <span className="hidden text-muted md:inline">{t("botChat.session", { id: sessionId })}</span>}
           </div>
+
+          {sessionId && sessionDetail?.session?.schedule_id ? <ScheduledLine session={sessionDetail.session} /> : null}
 
           <Transcript
             messages={sessionId ? sessionDetail?.messages ?? [] : []}

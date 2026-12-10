@@ -32,6 +32,7 @@ import {
   mockMorningSchedule,
   mockMorningRuns,
   mockHourlySchedule,
+  mockRepeatSchedule,
   mockSchedulesList,
   mockSchedulesRuns,
 } from "./fixtures";
@@ -199,7 +200,7 @@ describe("BotSchedulesScreen (Spec 32 Section 11.3)", () => {
       expect(getByTestId("bot-schedules-list")).toBeTruthy();
       expect(getByTestId("schedule-row-morning-report")).toBeTruthy();
       expect(getByText("Morning report")).toBeTruthy();
-      expect(getByText("cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeTruthy();
+      expect(getByText("Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeTruthy();
       expect(getByTestId("schedule-status-morning-report")).toBeTruthy();
       expect(
         getByText(`Next: ${localTime("2026-11-23T02:00:00Z")}`)
@@ -217,6 +218,29 @@ describe("BotSchedulesScreen (Spec 32 Section 11.3)", () => {
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/schedule/[sid]",
       params: { id: "analyst", sid: "morning-report" },
+    });
+  });
+
+  it("renders a schedule with a repeat trigger by its words", async () => {
+    (mockTransport.run as jest.Mock).mockResolvedValue({
+      ok: true,
+      data: {
+        ...mockSchedulesList,
+        items: [mockRepeatSchedule],
+        total: 1,
+      },
+    });
+
+    const { getByTestId, getByText } = await renderWithTheme(
+      <BotSchedulesScreen />
+    );
+
+    await waitFor(() => {
+      expect(getByTestId("schedule-row-weekly-digest")).toBeTruthy();
+      expect(getByText("Weekly digest")).toBeTruthy();
+      expect(
+        getByText("Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)")
+      ).toBeTruthy();
     });
   });
 
@@ -317,7 +341,7 @@ describe("ScheduleScreen (Spec 32 Section 11.3)", () => {
     await waitFor(() => {
       expect(getByTestId("schedule-detail")).toBeTruthy();
       expect(getByText("Morning report")).toBeTruthy();
-      expect(getByText("cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeTruthy();
+      expect(getByText("Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeTruthy();
       expect(getByText("Active")).toBeTruthy();
       expect(
         getByText(
@@ -343,6 +367,39 @@ describe("ScheduleScreen (Spec 32 Section 11.3)", () => {
     );
     expect(getByTestId("resume-button")).toBeTruthy();
     expect(getByText("Paused")).toBeTruthy();
+  });
+
+  it("renders a repeat schedule with its recent_runs, and no fixture holds a session field", async () => {
+    mockParams = { id: "analyst", sid: "weekly-digest" };
+    mockScheduleReads(mockRepeatSchedule, {
+      ...mockMorningRuns,
+      schedule_id: "weekly-digest",
+    });
+
+    const { getByTestId, getByText } = await renderWithTheme(<ScheduleScreen />);
+
+    await waitFor(() => {
+      expect(getByText("Weekly digest")).toBeTruthy();
+      expect(getByTestId("schedule-trigger")).toBeTruthy();
+      expect(
+        getByText("Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)")
+      ).toBeTruthy();
+    });
+
+    expect(mockRepeatSchedule.trigger.kind).toBe("repeat");
+    expect(mockRepeatSchedule.recent_runs.map((run) => run.status)).toEqual([
+      "failed",
+      "skipped",
+      "ok",
+    ]);
+    for (const schedule of [
+      mockMorningSchedule,
+      mockHourlySchedule,
+      mockRepeatSchedule,
+    ]) {
+      expect(Object.keys(schedule)).not.toContain("session");
+      expect(Object.keys(schedule)).not.toContain("session_id");
+    }
   });
 
   it("shows the paused schedule, resumes it and shows a failed run error", async () => {
@@ -374,7 +431,7 @@ describe("ScheduleScreen (Spec 32 Section 11.3)", () => {
 
     await waitFor(() => {
       expect(getByText("Hourly scan")).toBeTruthy();
-      expect(getByText("every 1h")).toBeTruthy();
+      expect(getByText("Every hour")).toBeTruthy();
       expect(getByText("Paused")).toBeTruthy();
       expect(getByText("Not scheduled")).toBeTruthy();
       expect(getByTestId("resume-button")).toBeTruthy();

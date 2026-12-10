@@ -5,6 +5,7 @@ import {
   scheduleEdit,
   schedulePause,
   schedulePreview,
+  schedulesBoard,
   scheduleResume,
   scheduleRun,
   scheduleRuns,
@@ -96,8 +97,6 @@ describe("schedules API wrapper", () => {
       prompt: "Scan the new runs.",
       name: "Scan",
       trigger: { cron: "0 9 * * 1-5", tz: "UTC" },
-      // The form still carries it (ORG-18 redraws the form); the client must not send it.
-      session: "new",
       harness: "claude",
       model: "sonnet",
       reasoning: "high",
@@ -183,6 +182,71 @@ describe("schedules API wrapper", () => {
     ]);
   });
 
+  it("adds without an id: the command makes it from the name", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleAdd({ bot: "analyst", prompt: "Report.", name: "Daily report", trigger: { every: "2h" } });
+
+    expect(call(0).argv).toEqual(["bots", "schedules", "add", "--name", "Daily report", "--every", "2h", "--", "analyst", "-"]);
+    expect(call(0).stdin).toBe("Report.");
+  });
+
+  it("builds the repeat form: --repeat weekly --time 09:00 --days mon,wed --tz", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleAdd({
+      bot: "analyst",
+      prompt: "Report.",
+      name: "Report",
+      trigger: { repeat: "weekly", time: "09:00", days: "mon,wed", tz: "Asia/Ho_Chi_Minh" },
+    });
+    expect(call(0).argv).toEqual([
+      "bots", "schedules", "add", "--name", "Report",
+      "--repeat", "weekly", "--time", "09:00", "--days", "mon,wed", "--tz", "Asia/Ho_Chi_Minh",
+      "--", "analyst", "-",
+    ]);
+
+    await scheduleAdd({ bot: "analyst", prompt: "Report.", name: "Bills", trigger: { repeat: "monthly", time: "08:00", monthDay: 15, tz: "UTC" } });
+    expect(call(1).argv).toEqual([
+      "bots", "schedules", "add", "--name", "Bills",
+      "--repeat", "monthly", "--time", "08:00", "--month-day", "15", "--tz", "UTC",
+      "--", "analyst", "-",
+    ]);
+
+    await scheduleEdit("analyst", "report", { trigger: { repeat: "weekdays", time: "07:30", tz: "UTC" } });
+    expect(call(2).argv).toEqual([
+      "bots", "schedules", "edit", "--repeat", "weekdays", "--time", "07:30", "--tz", "UTC", "--", "analyst", "report",
+    ]);
+  });
+
+  it("previews a repeat trigger and reads the board with its range, bot and status", async () => {
+    setTransport(fakeTransport());
+
+    await schedulePreview({ repeat: "weekly", time: "09:00", days: "mon,wed", tz: "UTC" }, 3);
+    expect(call(0).argv).toEqual([
+      "bots", "schedules", "preview", "--repeat", "weekly", "--time", "09:00", "--days", "mon,wed", "--tz", "UTC", "--count", "3",
+    ]);
+
+    await schedulesBoard();
+    expect(call(1).argv).toEqual(["bots", "schedules", "board", "--range", "24h"]);
+
+    await schedulesBoard("7d", { bot: "analyst", status: "failed" });
+    expect(call(2).argv).toEqual(["bots", "schedules", "board", "--range", "7d", "--bot", "analyst", "--status", "failed"]);
+  });
+
+  it("never sends --session", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleAdd({ bot: "analyst", prompt: "p", name: "n", trigger: { every: "5m" } });
+    await scheduleEdit("analyst", "n", { name: "m" });
+    await scheduleRun("analyst", "n", () => {});
+    await schedulesList({ bot: "analyst" });
+
+    const argvs = [...seen.map((entry) => entry.argv), ...streamed.map((entry) => entry.argv)];
+    expect(argvs.length).toBeGreaterThan(3);
+    expect(argvs.flat().some((part) => part.includes("session"))).toBe(false);
+  });
+
   it("edits a schedule with clear flags and the prompt on stdin", async () => {
     setTransport(fakeTransport());
 
@@ -190,7 +254,6 @@ describe("schedules API wrapper", () => {
       prompt: "A new prompt.",
       name: "Morning report",
       trigger: { at: "2026-12-01T02:00:00Z", tz: "UTC" },
-      session: "reuse",
       harness: "codex",
       model: "gpt",
       reasoning: "low",

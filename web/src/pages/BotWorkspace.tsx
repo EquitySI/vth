@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useMemo } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { botShow, departmentsList } from "../api/bots";
 import { ApiError, errorText } from "../api/cli";
 import { Page } from "../components/Layout";
@@ -8,6 +9,8 @@ import { BotAvatar } from "../components/bots/BotAvatar";
 import { BOT_TABS, ChatTab } from "../components/bots/tabs";
 import { Badge, Loading, Tabs } from "../components/ui";
 import { type MessageKey, useI18n } from "../lib/i18n";
+import { BotRuns } from "../screens/schedules/BotRuns";
+import { createSchedulesApi } from "../screens/schedules/client";
 
 const TAB_LABELS: Record<string, MessageKey> = {
   chat: "botWs.tab.chat",
@@ -24,6 +27,8 @@ export function BotWorkspace() {
   const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const schedulesApi = useMemo(() => createSchedulesApi(), []);
 
   const botQuery = useQuery({
     queryKey: ["bots", id],
@@ -151,6 +156,18 @@ export function BotWorkspace() {
       </div>
 
       {/* Tab content */}
+      {activeTab === "chat" && (
+        <div data-testid="bot-runs">
+          <BotRuns
+            api={schedulesApi}
+            now={() => new Date().toISOString()}
+            bot={bot.id}
+            onOpenSession={(session) => navigate(`/chat?session=${encodeURIComponent(session)}`)}
+            onAllRuns={() => navigate(`/bots/schedules/runs?range=7d&bot=${encodeURIComponent(bot.id)}`)}
+          />
+        </div>
+      )}
+
       <div className="min-h-[400px]">
         <TabComponent bot={bot} />
       </div>

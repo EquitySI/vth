@@ -6,15 +6,13 @@ import type { ChatSession } from "../src/api/commands";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { BotChatPane } from "../src/components/bots/BotChatPane";
 import { SchedulesTab } from "../src/components/bots/tabs/SchedulesTab";
-import { ScheduleForm } from "../src/components/schedules/ScheduleForm";
-import { browserTimeZone } from "../src/components/schedules/TriggerPicker";
+import { pickValue } from "../src/design/primitives/testing";
 import { Chat } from "../src/pages/Chat";
 import { FIXTURE_BOT_ANALYST, FIXTURE_BOTS_LIST } from "./fixtures/bots";
 import {
   FIXTURE_RUN,
   FIXTURE_SCHEDULE_DELETE,
   FIXTURE_SCHEDULE_DETAIL,
-  FIXTURE_SCHEDULE_HOURLY,
   FIXTURE_SCHEDULE_PREVIEW,
   FIXTURE_SCHEDULE_SAVE,
   FIXTURE_SCHEDULE_STATE,
@@ -115,20 +113,6 @@ function renderTab(options: FakeOptions = {}) {
   );
 }
 
-function renderForm(
-  options: FakeOptions & { schedule?: typeof FIXTURE_SCHEDULE_DETAIL },
-  onSaved = vi.fn(),
-) {
-  setTransport(makeTransport(options));
-  return render(
-    <QueryClientProvider client={createTestQueryClient()}>
-      <MemoryRouter>
-        <ScheduleForm bot="analyst" schedule={options.schedule} onClose={vi.fn()} onSaved={onSaved} />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
-
 afterEach(() => {
   seen.length = 0;
   streams.length = 0;
@@ -151,12 +135,14 @@ describe("Schedules tab (ORG-12)", () => {
     const morning = await screen.findByTestId("schedule-row-analyst-morning-report");
     expect(within(morning).getByText("Morning report")).toBeInTheDocument();
     expect(within(morning).getByText("morning-report")).toBeInTheDocument();
-    expect(within(morning).getByText("cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeInTheDocument();
+    expect(within(morning).getByText("Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeInTheDocument();
     expect(within(morning).getByText("Active")).toBeInTheDocument();
 
     const hourly = screen.getByTestId("schedule-row-scout-hourly-scan");
     expect(within(hourly).getByText("Paused")).toBeInTheDocument();
-    expect(within(hourly).getByText("Failed")).toBeInTheDocument();
+    expect(within(hourly).getAllByText("Failed").length).toBeGreaterThan(0);
+    // The strip of the latest runs, oldest first, in words for a screen reader.
+    expect(within(hourly).getByText(/Latest runs, oldest first: Failed/)).toBeInTheDocument();
 
     const banner = screen.getByTestId("scheduler-banner");
     expect(banner).toHaveTextContent("No scheduler is running, so schedules do not fire.");
@@ -190,7 +176,7 @@ describe("Schedules tab (ORG-12)", () => {
     ).toBeInTheDocument();
     expect(await within(history).findByRole("link", { name: "Open chat" })).toHaveAttribute(
       "href",
-      "/bots/scout?tab=chat&session=s_1b2c3d4e",
+      "/chat?session=s_1b2c3d4e",
     );
 
     const runsCall = seen.find((call) => starts(call.argv, "bots", "schedules", "runs"));
@@ -341,6 +327,63 @@ describe("Schedules tab (ORG-12)", () => {
     });
   });
 
+  it("draws the loading part with its name on the first read", async () => {
+    renderTab({
+      run: async (argv) => {
+        if (starts(argv, "bots", "schedules", "list")) await new Promise((resolve) => setTimeout(resolve, 40));
+        return tabRun(argv);
+      },
+    });
+    const part = screen.getByLabelText("Loading the schedules");
+    expect(part).toHaveAttribute("role", "status");
+    expect(await screen.findByTestId("schedule-row-analyst-morning-report")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the schedules")).not.toBeInTheDocument();
+  });
+
+  it("keeps the rows on a second read and says Updating when it is slow", async () => {
+    let reads = 0;
+    renderTab({
+      run: async (argv) => {
+        if (starts(argv, "bots", "schedules", "list")) {
+          reads += 1;
+          if (reads > 1) await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+        return tabRun(argv);
+      },
+    });
+    await screen.findByTestId("schedule-row-analyst-morning-report");
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Morning report" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pause" }));
+
+    expect(await screen.findByText("Updating", {}, { timeout: 1500 })).toBeInTheDocument();
+    expect(screen.getByTestId("schedule-row-analyst-morning-report")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the schedules")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Updating")).not.toBeInTheDocument(), { timeout: 2000 });
+  });
+
+  it("sends one bots schedules run for a double press on Run now", async () => {
+    const { promise: done, resolve: finishRun } = promiseApi.withResolvers<Envelope>();
+    renderTab({ run: tabRun, stream: () => done });
+    await screen.findByTestId("schedule-row-analyst-morning-report");
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Morning report" }));
+    const item = screen.getByRole("menuitem", { name: "Run now" });
+    fireEvent.click(item);
+    fireEvent.click(item);
+    await waitFor(() => expect(streams).toHaveLength(1));
+
+    // Pressed again while the run is on the way, from a fresh menu: still one.
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Morning report" }));
+    const again = screen.queryByRole("menuitem", { name: "Run now" });
+    if (again) fireEvent.click(again);
+    expect(streams).toHaveLength(1);
+
+    await act(async () => {
+      finishRun(ok(FIXTURE_RUN));
+    });
+  });
+
   it("shows the SCHEDULE_BUSY message as an error line", async () => {
     renderTab({
       run: tabRun,
@@ -380,167 +423,73 @@ describe("Schedules tab (ORG-12)", () => {
     ).toEqual(["bots", "schedules", "delete", "--", "analyst", "morning-report"]);
   });
 
-  describe("ScheduleForm", () => {
-    it("fills the trigger picker from a trigger and previews after 400 ms", async () => {
-      vi.useFakeTimers();
-      renderForm({ run: tabRun });
+  describe("the schedule form", () => {
+    const openNew = async () => {
+      renderTab({ run: tabRun });
+      await screen.findByTestId("schedule-row-analyst-morning-report");
+      fireEvent.click(screen.getByRole("button", { name: "New schedule" }));
+      return screen.findByRole("dialog", { name: "New schedule" });
+    };
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(500);
-      });
-
-      expect(screen.getByRole("radio", { name: "Every" })).toHaveAttribute("aria-checked", "true");
-      expect(screen.getByLabelText("Every")).toHaveValue(30);
-      expect(screen.getByLabelText("Every unit")).toHaveValue("m");
-      expect(screen.getByText("At least 5 minutes")).toBeInTheDocument();
-      expect(screen.getByTestId("form-next-runs").children).toHaveLength(5);
-
-      const initialPreview = seen.filter((call) => starts(call.argv, "bots", "schedules", "preview"));
-      expect(initialPreview[0]?.argv).toEqual([
-        "bots",
-        "schedules",
-        "preview",
-        "--every",
-        "30m",
-        "--count",
-        "5",
-      ]);
-
-      fireEvent.click(screen.getByRole("radio", { name: "Cron" }));
-      expect(screen.getByLabelText("Cron expression")).toHaveValue("");
-      fireEvent.change(screen.getByLabelText("Cron expression"), {
-        target: { value: "0 9 * * 1-5" },
-      });
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(400);
-      });
-
-      const previews = seen.filter((call) => starts(call.argv, "bots", "schedules", "preview"));
-      expect(previews.at(-1)?.argv).toEqual([
-        "bots",
-        "schedules",
-        "preview",
-        "--cron",
-        "0 9 * * 1-5",
-        "--tz",
-        browserTimeZone(),
-        "--count",
-        "5",
-      ]);
-      expect(screen.getByTestId("form-next-runs").children).toHaveLength(5);
-      expect(screen.getByText("minute hour day month weekday, for example 0 9 * * 1-5")).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole("radio", { name: "Once" }));
-      expect(screen.getByLabelText("Once at")).toHaveAttribute("type", "datetime-local");
-      expect(screen.getByLabelText("Time zone")).toBeInTheDocument();
+    it("asks for no id, no session choice, and no cron expression", async () => {
+      const dialog = await openNew();
+      expect(within(dialog).queryByLabelText(/^id$/i)).not.toBeInTheDocument();
+      expect(within(dialog).queryByText(/session/i)).not.toBeInTheDocument();
+      expect(within(dialog).queryByLabelText(/cron/i)).not.toBeInTheDocument();
+      expect(within(dialog).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Once", "Every", "Repeats"]);
     });
 
-    it("shows an interval trigger of an existing schedule as its unit", async () => {
-      const schedule = { ...FIXTURE_SCHEDULE_HOURLY, next_runs: [] };
-      renderForm({ run: tabRun, schedule });
+    it("creates a repeating schedule: the id comes from the command, the bot is this tab's", async () => {
+      const dialog = await openNew();
+      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Weekly digest" } });
+      fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Write the digest." } });
+      pickValue("Repeats", "weekly", dialog);
+      fireEvent.change(within(dialog).getByLabelText("Time"), { target: { value: "09:00" } });
+      fireEvent.change(within(dialog).getByLabelText("Time zone"), { target: { value: "Asia/Ho_Chi_Minh" } });
+      fireEvent.click(within(dialog).getByLabelText("Wed"));
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Create" })).not.toBeDisabled());
 
-      await screen.findByDisplayValue("Hourly scan");
-      expect(screen.getByRole("radio", { name: "Every" })).toHaveAttribute("aria-checked", "true");
-      expect(screen.getByLabelText("Every")).toHaveValue(1);
-      expect(screen.getByLabelText("Every unit")).toHaveValue("h");
-    });
-
-    it("shows a SCHEDULE_INVALID preview message under the picker and disables Create", async () => {
-      vi.useFakeTimers();
-      renderForm({
-        run: (argv) => {
-          if (
-            starts(argv, "bots", "schedules", "preview") &&
-            argv.includes("--cron") &&
-            argv.includes("bad")
-          ) {
-            return fail("SCHEDULE_INVALID", "cron syntax: expected 5 fields");
-          }
-          return tabRun(argv);
-        },
-      });
-
-      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Evening review" } });
-      expect(screen.getByLabelText("Id")).toHaveValue("evening-review");
-      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Write the evening review." } });
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(500);
-      });
-      const create = screen.getByRole("button", { name: "Create" });
-      expect(create).not.toBeDisabled();
-
-      fireEvent.click(screen.getByRole("radio", { name: "Cron" }));
-      fireEvent.change(screen.getByLabelText("Cron expression"), { target: { value: "bad" } });
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(400);
-      });
-
-      expect(screen.getByRole("alert")).toHaveTextContent("cron syntax: expected 5 fields");
-      expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
-
-      fireEvent.change(screen.getByLabelText("Cron expression"), {
-        target: { value: "0 9 * * 1-5" },
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(400);
-      });
-      expect(screen.queryByText("cron syntax: expected 5 fields")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Create" })).not.toBeDisabled();
-    });
-
-    it("creates a schedule from the visible defaults and derives the id from the name", async () => {
-      const onSaved = vi.fn();
-      renderForm({ run: tabRun }, onSaved);
-
-      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Evening review" } });
-      expect(screen.getByLabelText("Id")).toHaveValue("evening-review");
-      fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Write the evening review." } });
-      expect(screen.getByText("25 / 8 000 characters")).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole("button", { name: "Create" }));
-
-      await waitFor(() => {
-        expect(seen.some((call) => starts(call.argv, "bots", "schedules", "add"))).toBe(true);
-      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(seen.some((call) => starts(call.argv, "bots", "schedules", "add"))).toBe(true));
       const add = seen.find((call) => starts(call.argv, "bots", "schedules", "add"));
       expect(add?.argv).toEqual([
-        "bots",
-        "schedules",
-        "add",
-        "--name",
-        "Evening review",
-        "--every",
-        "30m",
-        "--misfire",
-        "run-once",
-        "--catchup",
-        "6h",
-        "--timeout",
-        "30m",
-        "--",
-        "analyst",
-        "evening-review",
-        "-",
+        "bots", "schedules", "add", "--name", "Weekly digest",
+        "--repeat", "weekly", "--time", "09:00", "--days", "mon,wed", "--tz", "Asia/Ho_Chi_Minh",
+        "--", "analyst", "-",
       ]);
-      expect(add?.stdin).toBe("Write the evening review.");
-      expect(onSaved).toHaveBeenCalledWith(FIXTURE_SCHEDULE_SAVE);
+      expect(add?.stdin).toBe("Write the digest.");
+      expect(add?.argv.some((part) => part.includes("session"))).toBe(false);
     });
 
-    it("edits only the changed field compared with the loaded detail", async () => {
-      renderForm({ run: tabRun, schedule: FIXTURE_SCHEDULE_DETAIL });
-
-      await screen.findByDisplayValue("Morning report");
-      fireEvent.change(screen.getByLabelText("Prompt"), {
-        target: { value: "Write the morning report into memory/reports/." },
+    it("shows a SCHEDULE_INVALID preview message under the trigger and keeps Create off", async () => {
+      renderTab({
+        run: (argv) =>
+          starts(argv, "bots", "schedules", "preview") ? fail("SCHEDULE_INVALID", "the time is not a time of day") : tabRun(argv),
       });
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByTestId("schedule-row-analyst-morning-report");
+      fireEvent.click(screen.getByRole("button", { name: "New schedule" }));
+      const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Evening" } });
+      fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Review." } });
+      pickValue("Repeats", "daily", dialog);
+      fireEvent.change(within(dialog).getByLabelText("Time zone"), { target: { value: "UTC" } });
+      expect((await within(dialog).findAllByText("the time is not a time of day")).length).toBeGreaterThan(0);
+      expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
+    });
 
-      await waitFor(() => {
-        expect(seen.some((call) => starts(call.argv, "bots", "schedules", "edit"))).toBe(true);
-      });
+    it("shows a cron schedule by its words with no editor, and saves a new name alone", async () => {
+      renderTab({ run: tabRun });
+      await screen.findByTestId("schedule-row-analyst-morning-report");
+      fireEvent.click(screen.getByRole("button", { name: "Actions for Morning report" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+      const dialog = await screen.findByRole("dialog", { name: "Edit schedule" });
+
+      expect(within(dialog).getByText("Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeInTheDocument();
+      expect(within(dialog).queryByRole("textbox", { name: /cron|expression/i })).not.toBeInTheDocument();
+      fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Write the morning report into memory/reports/." } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(seen.some((call) => starts(call.argv, "bots", "schedules", "edit"))).toBe(true));
       const edit = seen.find((call) => starts(call.argv, "bots", "schedules", "edit"));
       expect(edit?.argv).toEqual(["bots", "schedules", "edit", "--", "analyst", "morning-report", "-"]);
       expect(edit?.stdin).toBe("Write the morning report into memory/reports/.");

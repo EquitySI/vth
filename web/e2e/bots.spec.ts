@@ -30,7 +30,7 @@ test("bots: create department and bot, edit AGENT.md, add memory note, see in or
   await page.getByRole("button", { name: "New bot", exact: true }).click();
   const botDialog = page.getByRole("dialog");
   await expect(botDialog).toBeVisible();
-  await botDialog.getByPlaceholder("e.g. analyst-2").fill("scout");
+  await botDialog.getByPlaceholder("e.g. Analyst 2").fill("Scout");
   await botDialog.locator("select").first().selectOption("research");
   await botDialog.getByRole("button", { name: "Create bot" }).click();
   await expect(botDialog).toHaveCount(0);

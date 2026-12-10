@@ -3,6 +3,7 @@
 import { type CliEvent, flag, opt, run, stream } from "./cli";
 import type { StreamHandle } from "./transport";
 import type {
+  BoardRange,
   RunStatus,
   ScheduleAddInput,
   ScheduleDeleteResult,
@@ -13,6 +14,7 @@ import type {
   SchedulesList,
   SchedulesRuns,
   ScheduleState,
+  SchedulesBoard,
   ScheduleStatus,
   SchedulerConfig,
   SchedulerStatus,
@@ -21,11 +23,21 @@ import type {
 
 export * from "./schedules-types";
 
+/** The option that says when (Spec 32 section 10.2): `--at`, `--every`, `--cron`, or `--repeat` with its time and days. */
 const triggerArgs = (trigger?: TriggerInput): string[] => {
   if (!trigger) return [];
   if (trigger.at !== undefined) return ["--at", trigger.at];
   if (trigger.every !== undefined) return ["--every", trigger.every];
   if (trigger.cron !== undefined) return ["--cron", trigger.cron];
+  if (trigger.repeat !== undefined) {
+    return [
+      "--repeat",
+      trigger.repeat,
+      ...opt("time", trigger.time),
+      ...opt("days", trigger.days),
+      ...opt("month-day", trigger.monthDay),
+    ];
+  }
   return [];
 };
 
@@ -56,7 +68,7 @@ export async function scheduleShow(bot: string, id: string): Promise<ScheduleDet
   return run<ScheduleDetail>(["bots", "schedules", "show", "--", bot, id]);
 }
 
-/** `vth bots schedules add <bot_id> <schedule_id> - [options]` */
+/** `vth bots schedules add <bot_id> [<schedule_id>] - [options]`; without an id the command makes it from the name. */
 export async function scheduleAdd(input: ScheduleAddInput): Promise<ScheduleSaveResult> {
   const argv = [
     "bots",
@@ -74,7 +86,7 @@ export async function scheduleAdd(input: ScheduleAddInput): Promise<ScheduleSave
     ...flag("dry-run", input.dryRun),
     "--",
     input.bot,
-    input.id,
+    ...(input.id ? [input.id] : []),
     "-",
   ];
   return run<ScheduleSaveResult>(argv, input.prompt);
@@ -163,7 +175,7 @@ export async function scheduleRuns(
   return run<SchedulesRuns>(argv);
 }
 
-/** `vth bots schedules preview (--at T | --every D | --cron E) [--tz Z] [--count N]` */
+/** `vth bots schedules preview (--at T | --every D | --repeat R --time HH:MM [--days L] [--month-day N] | --cron E) [--tz Z] [--count N]` */
 export async function schedulePreview(
   trigger: TriggerInput,
   count = 5,
@@ -174,6 +186,21 @@ export async function schedulePreview(
     "preview",
     ...triggerOptionArgs(trigger),
     ...opt("count", count),
+  ]);
+}
+
+/** `vth bots schedules board [--range 24h|7d] [--bot B] [--status S]`: the runs of every schedule and the fire times to come. */
+export async function schedulesBoard(
+  range: BoardRange = "24h",
+  filter?: { bot?: string; status?: RunStatus },
+): Promise<SchedulesBoard> {
+  return run<SchedulesBoard>([
+    "bots",
+    "schedules",
+    "board",
+    ...opt("range", range),
+    ...opt("bot", filter?.bot),
+    ...opt("status", filter?.status),
   ]);
 }
 

@@ -28,14 +28,14 @@ async function openConfig(page: Page, botLabel: RegExp) {
 }
 
 test("create bot from template: the nav lists it, the dock opens on its Home", async ({ page, request }) => {
-  const id = "qr-e2e";
+  // No id is typed: the command makes it from the template's name (D-130).
+  const id = "quant-researcher";
   await purge(request, id);
   try {
     await page.goto("/");
     await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New bot" }).click();
     await page.getByRole("radio", { name: /Quant Researcher/ }).click();
-    const idField = page.getByLabel("Bot id");
-    await idField.fill(id);
+    await expect(page.getByLabel("Bot id")).toHaveCount(0);
     await page.getByRole("button", { name: "Create bot" }).click();
 
     const dock = page.getByTestId("bot-dock");

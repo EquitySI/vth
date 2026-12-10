@@ -1,18 +1,15 @@
-import { Link } from "react-router-dom";
 import type { ScheduleInfo } from "../../api/schedules-types";
+import { RunStrip } from "../../design/primitives";
 import { useI18n } from "../../lib/i18n";
 import { ActionMenu, type MenuItem } from "../bots/BotRow";
 import { Badge } from "../ui";
-import { formatLocalTime } from "./TriggerPicker";
+import { formatLocalTime } from "./time";
 import { RunStatusBadge, ScheduleStatusBadge } from "./ScheduleStatusBadge";
 
 export interface ScheduleListProps {
   items: ScheduleInfo[];
-  /** Adds the Bot column of the overview page (Spec 32 12.5). */
-  showBot: boolean;
   selectedKey?: string | null;
   runningKeys?: ReadonlySet<string>;
-  botNames?: Record<string, string>;
   onSelect: (item: ScheduleInfo) => void;
   onRun: (item: ScheduleInfo) => void;
   onTogglePause: (item: ScheduleInfo) => void;
@@ -22,13 +19,12 @@ export interface ScheduleListProps {
 
 export const scheduleKey = (item: { bot_id: string; id: string }) => `${item.bot_id}/${item.id}`;
 
-/** The schedule rows of Spec 32 12.4; the overview page of 12.5 reuses them with `showBot`. */
+/** The schedule rows of the bot's Schedules tab (Spec 32 12.4 and D-129): the words of the trigger, the status, the next
+ * run and the strip of the latest runs. */
 export function ScheduleList({
   items,
-  showBot,
   selectedKey,
   runningKeys,
-  botNames,
   onSelect,
   onRun,
   onTogglePause,
@@ -41,12 +37,12 @@ export function ScheduleList({
       <table className="grid">
         <thead>
           <tr>
-            {showBot && <th scope="col">{t("schedules.bot")}</th>}
             <th scope="col">{t("bots.name")}</th>
             <th scope="col">{t("schedules.trigger")}</th>
             <th scope="col">{t("schedules.statusLabel")}</th>
             <th scope="col">{t("schedules.nextRun")}</th>
             <th scope="col">{t("schedules.lastRun")}</th>
+            <th scope="col">Latest runs</th>
             <th scope="col" className="r">
               {t("bots.actions")}
             </th>
@@ -80,17 +76,6 @@ export function ScheduleList({
                   }
                 }}
               >
-                {showBot && (
-                  <td className="whitespace-nowrap">
-                    <Link
-                      to={`/bots/${item.bot_id}?tab=schedules`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="text-accent hover:underline"
-                    >
-                      {botNames?.[item.bot_id] ?? item.bot_id}
-                    </Link>
-                  </td>
-                )}
                 <td className="min-w-40">
                   <div className="font-medium text-fg">{item.name}</div>
                   <div className="font-mono text-xs text-muted">{item.id}</div>
@@ -121,6 +106,9 @@ export function ScheduleList({
                   ) : (
                     "-"
                   )}
+                </td>
+                <td className="whitespace-nowrap">
+                  <RunStrip runs={item.recent_runs.map((run) => ({ id: run.run_id, state: run.status, label: `${run.status}, ${formatLocalTime(run.started_at)}` }))} />
                 </td>
                 <td className="r">
                   <ActionMenu items={menu} label={t("bots.actionsFor", { name: item.name })} />

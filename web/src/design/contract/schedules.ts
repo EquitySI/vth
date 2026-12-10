@@ -1,26 +1,28 @@
 import type { IsoTime } from "./common";
 
 // The data of Schedules (S-23, Spec 16 section 18.23): the types of `bots schedules` (Spec 32 section 10),
-// field for field. A field the specs lack is marked GAP and goes to the pull request as a data-contract gap.
+// field for field. The screens read the board and the list of `bots schedules` (Spec 32 sections 10.3 and 10.15); the
+// bot's name and the harness list come from their own commands (`bots list`, `chat harnesses`).
 
 export type Repeat = "daily" | "weekdays" | "weekly" | "monthly";
 
-/** A time of day that comes back. `weekdays` are 0 (Sunday) to 6, used by `weekly`; `month_day` 1 to 31, by `monthly`. */
+/** A time of day that comes back (Spec 32 section 7.3). `days` are 0 (Sunday) to 6, ascending, for `weekly` and `[]`
+ * for the other kinds; `month_day` is 1 to 31 for `monthly` and null for the others. Names as the spec has them. */
 export interface RepeatRule {
   repeat: Repeat;
   /** `08:00`, in `timezone`. */
   time: string;
-  weekdays: number[];
-  month_day: number;
+  days: number[];
+  month_day: number | null;
   timezone: string;
 }
 
-/** GAP: Spec 32 section 7 has `once`, `interval` and `cron` (an expression and a time zone). The screens have no
- * expression: they need `repeat` with these fields, or the client has to translate both ways. */
+/** `cron` is made at the terminal or by a bot and shown read only (D-133); the form offers the other three. */
 export type ScheduleTrigger =
   | { kind: "once"; at: IsoTime; timezone: string }
   | { kind: "interval"; minutes: number; anchor: IsoTime }
-  | ({ kind: "repeat" } & RepeatRule);
+  | ({ kind: "repeat" } & RepeatRule)
+  | { kind: "cron"; cron: string; timezone: string };
 
 export type ScheduleStatus = "active" | "paused" | "done" | "bot-disabled" | "scheduler-paused";
 export type RunStatus = "running" | "ok" | "failed" | "timeout" | "skipped";
@@ -34,15 +36,15 @@ export interface LastRun {
 
 export interface ScheduleItem {
   bot_id: string;
-  /** GAP: `bots schedules list` carries the bot's id only; the table writes its name. */
+  /** `bots schedules list` carries the bot's id only; the client adds the name from `bots list`. */
   bot_name: string;
   id: string;
   name: string;
   /** The prompt a run sends; at most 8 000 characters. */
   prompt: string;
   trigger: ScheduleTrigger;
-  /** `Every weekday at 08:00`, `Every 30 minutes`, `Once on 2026-12-10 at 09:00`; the time zone is the trigger's.
-   * GAP: Spec 32 words it `cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)`, `every 30m`. */
+  /** The server's words with the time zone: `Every weekday at 08:00 (Asia/Ho_Chi_Minh)`, `Every hour`,
+   * `Cron 0 9 * * 1-5 (UTC)`. */
   trigger_text: string;
   enabled: boolean;
   status: ScheduleStatus;
@@ -55,7 +57,7 @@ export interface ScheduleItem {
   fires_per_day: number;
   next_run_at: IsoTime | null;
   last_run: LastRun | null;
-  /** GAP: the list's strip of the latest runs, oldest first, at most 8; `bots schedules list` has `last_run` only. */
+  /** The strip of the latest runs, oldest first, skips included: at most 8. */
   recent_runs: LastRun[];
   created_at: IsoTime;
   updated_at: IsoTime;
@@ -95,13 +97,12 @@ export interface SchedulesRuns {
   total: number;
 }
 
-/** Every run opens a chat session of its own: there is no session to reuse (GAP: Spec 32 has `session: reuse`;
- * it has to go). */
+/** Every run opens a chat session of its own: there is no session to reuse (D-129). */
 export interface SchedulesView {
   scheduler: { enabled: boolean; running: boolean };
   items: ScheduleItem[];
   total: number;
-  /** GAP: the filter names bots; the real client reads `bots list` too. */
+  /** The filter names bots; the client reads `bots list` for them. */
   bots: { id: string; name: string }[];
 }
 
@@ -122,7 +123,7 @@ export interface BoardRun extends RunInfo {
   bot_name: string;
 }
 
-/** GAP: the Runs view and a bot's runs read every schedule at once; `bots schedules runs` is one schedule's, and no
+/** The Runs view and a bot's runs read every schedule at once; `bots schedules runs` is one schedule's, and no
  * command gives the fire times to come of a window. */
 export interface RunsBoard {
   range: RunRange;
@@ -131,9 +132,11 @@ export interface RunsBoard {
   to: IsoTime;
   now: IsoTime;
   schedules: { bot_id: string; bot_name: string; id: string; name: string }[];
-  /** Newest first. */
+  /** Newest first, at most 1 000. */
   runs: BoardRun[];
   upcoming: { bot_id: string; schedule_id: string; due_at: IsoTime }[];
+  /** True when more than 1 000 runs matched (Spec 32 section 10.15). */
+  more: boolean;
   bots: { id: string; name: string }[];
 }
 
@@ -143,7 +146,8 @@ export function withRun<T extends ScheduleItem>(item: T, run: LastRun): T {
   return { ...item, last_run: last, recent_runs: [...item.recent_runs.filter((entry) => entry.run_id !== last.run_id), last].slice(-8) };
 }
 
-/** What the form sends for a trigger (`--at`, `--every` and `--tz`; GAP: `repeat` has no option). */
+/** What the form sends for a trigger (`--at`, `--every`, `--repeat` with `--time`, `--days` or `--month-day`, and `--tz`).
+ * A `cron` trigger is never sent: the form keeps it as it is. */
 export type TriggerInput =
   | { kind: "once"; at: string; timezone: string }
   | { kind: "interval"; every: string }
@@ -157,10 +161,12 @@ export interface SchedulePreview {
 
 export interface ScheduleInput {
   bot: string;
-  id: string;
+  /** The schedule being edited; null for a new one, whose id the command makes from the name (D-130). */
+  id: string | null;
   name: string;
   prompt: string;
-  trigger: TriggerInput;
+  /** Null keeps the trigger a schedule has: a cron trigger, which the form does not offer. */
+  trigger: TriggerInput | null;
   harness: string | null;
   misfire: "run-once" | "skip";
   /** `6h`, `30m`. */
@@ -187,8 +193,8 @@ export interface SchedulesApi {
   list(filters: SchedulesFilters, signal?: AbortSignal): Promise<SchedulesView>;
   show(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
   runs(botId: string, id: string, signal?: AbortSignal): Promise<SchedulesRuns>;
-  /** The runs and the fire times to come of every schedule, or of one bot's. */
-  board(range: RunRange, botId: string | null, signal?: AbortSignal): Promise<RunsBoard>;
+  /** The runs and the fire times to come of every schedule, or of one bot's; `status` keeps one run status of `runs`. */
+  board(range: RunRange, botId: string | null, status: RunStatus | null, signal?: AbortSignal): Promise<RunsBoard>;
   pause(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
   resume(botId: string, id: string, signal?: AbortSignal): Promise<ScheduleDetail>;
   /** PC: every schedule stops firing, or fires again. Runs in flight finish. */
@@ -198,12 +204,12 @@ export interface SchedulesApi {
   run(botId: string, id: string, signal?: AbortSignal): Promise<RunInfo>;
   /** PC. */
   remove(botId: string, id: string, signal?: AbortSignal): Promise<{ bot_id: string; id: string; deleted: true }>;
-  /** PC: `add` and `edit`. */
-  save(input: ScheduleInput, signal?: AbortSignal): Promise<ScheduleDetail>;
+  /** PC: `add`, or `edit` with only what changed from `base`, the input the form was opened with (null for a new one). */
+  save(input: ScheduleInput, base: ScheduleInput | null, signal?: AbortSignal): Promise<ScheduleDetail>;
   /** PC: the next fire times of a trigger, for the form. A trigger the specs refuse rejects with SCHEDULE_INVALID. */
   preview(trigger: TriggerInput, signal?: AbortSignal): Promise<SchedulePreview>;
   status(signal?: AbortSignal): Promise<SchedulerStatus>;
-  /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). GAP: the form needs them; no schedules command lists them. */
+  /** PC: the harnesses a schedule can name (`chat harnesses list`, status ready). The form needs them; no schedules command lists them. */
   harnesses(signal?: AbortSignal): Promise<string[]>;
   subscribe(onEvent: (event: SchedulesEvent) => void): () => void;
 }

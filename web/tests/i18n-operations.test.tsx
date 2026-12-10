@@ -8,6 +8,7 @@ import { type Envelope, setTransport, type Transport } from "../src/api/transpor
 import { idError } from "../src/components/bots/idError";
 import { orderProblem } from "../src/components/connectors/orderProblem";
 import { JobsTray } from "../src/components/JobsTray";
+import { I18nBridge } from "../src/i18n";
 import { I18nProvider, LOCALE_KEY, translate, type Locale, type MessageKey, type Translate } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
 import { vi as viMessages } from "../src/locales/vi";
@@ -287,15 +288,12 @@ describe("operations pages", () => {
   });
 
   it("Schedules in Vietnamese", async () => {
-    renderIn("vi", <Schedules />);
-    expect(await screen.findByTestId("schedule-list")).toBeTruthy();
-    expect(h1()).toBe("Schedules");
-    expect(screen.getByTestId("pause-all").textContent).toBe("Tạm dừng tất cả");
-    expect(screen.getByRole("option", { name: "Mọi department" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Lần chạy tới" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Trigger" })).toBeTruthy();
-    expect(screen.getByTestId("scheduler-banner").textContent).toContain("vth serve");
-    expect(screen.getByTestId("scheduler-banner").textContent).toContain("Không có scheduler nào đang chạy");
+    renderIn("vi", <I18nBridge><Schedules /></I18nBridge>);
+    expect(await screen.findByRole("table", { name: "Lịch chạy" })).toBeTruthy();
+    expect(h1()).toBe("Lịch chạy");
+    expect(screen.getByRole("button", { name: "Tạm dừng hết" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lịch mới" })).toBeTruthy();
+    expect(screen.getByText("Trình lập lịch không chạy, nên lịch chạy không được kích hoạt.")).toBeTruthy();
     expect(body()).not.toContain("Pause all");
     noRawKeys();
   });

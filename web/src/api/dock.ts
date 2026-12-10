@@ -87,11 +87,11 @@ export const templatesList = async () =>
 
 export const templatesShow = (tid: string) => run<BotTemplateDetail>(["bots", "templates", "show", "--", tid]);
 
-/** The argv of `bots create <id> --template <tid> ...`; only the options that are given are sent. */
-export const botFromTemplateArgv = (input: BotFromTemplateInput): string[] => [
+/** The argv of `bots create --template <tid> ...` (Spec 39 section 8.2): no id, the command makes it from the name
+ * (D-130); only the options that are given are sent. */
+export const botFromTemplateArgv = (input: Omit<BotFromTemplateInput, "id">): string[] => [
   "bots",
   "create",
-  input.id,
   "--template",
   input.template,
   ...opt("name", input.name),
@@ -102,17 +102,8 @@ export const botFromTemplateArgv = (input: BotFromTemplateInput): string[] => [
   ...opt("reasoning", input.reasoning),
 ];
 
-export const botCreateFromTemplate = (input: BotFromTemplateInput) => run<BotInfo>(botFromTemplateArgv(input));
-
-/** The id a client proposes for a template: the template id, then `<tid>-2`, `<tid>-3` while the id is taken. */
-export function proposeBotId(templateId: string, taken: ReadonlySet<string>): string {
-  if (!taken.has(templateId)) return templateId;
-  for (let n = 2; n < 1000; n++) {
-    const id = `${templateId}-${n}`;
-    if (!taken.has(id)) return id;
-  }
-  return templateId;
-}
+/** Makes the bot and answers it, with the id the command made. */
+export const botCreateFromTemplate = (input: Omit<BotFromTemplateInput, "id">) => run<BotInfo>(botFromTemplateArgv(input));
 
 export const sharedSkillsList = async () =>
   (await run<{ items: SharedSkillItem[]; total: number }>(["bots", "shared-skills", "list"])).items;

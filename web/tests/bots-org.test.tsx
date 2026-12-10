@@ -176,7 +176,7 @@ describe("Bots org view page", () => {
     expect(retryBtn).toBeInTheDocument();
   });
 
-  it("validates bot id live in New bot dialog", async () => {
+  it("asks for no id in the New bot dialog: the name is what Create needs, and no id is sent", async () => {
     setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
     const qc = createTestQueryClient();
 
@@ -196,50 +196,21 @@ describe("Bots org view page", () => {
     fireEvent.click(screen.getByRole("button", { name: "New bot" }));
 
     expect(screen.getByRole("heading", { name: "New bot" })).toBeInTheDocument();
-    const idInput = screen.getByPlaceholderText("e.g. analyst-2");
+    expect(screen.queryByPlaceholderText("e.g. analyst-2")).not.toBeInTheDocument();
     const nameInput = screen.getByPlaceholderText("e.g. Analyst 2");
     const createBtn = screen.getByRole("button", { name: "Create bot" });
 
-    // Initially create is disabled (id is empty)
+    // Initially create is disabled (the command makes the id from the name, so a name is needed)
     expect(createBtn).toBeDisabled();
 
-    // Invalid id: starts with a digit
-    fireEvent.change(idInput, { target: { value: "1bad" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID must start with a lowercase letter");
-    expect(createBtn).toBeDisabled();
-
-    // Invalid id: uppercase letter
-    fireEvent.change(idInput, { target: { value: "Bad" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID must start with a lowercase letter");
-    expect(createBtn).toBeDisabled();
-
-    // Invalid id: ends with hyphen
-    fireEvent.change(idInput, { target: { value: "bad-" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID must not end with a hyphen");
-    expect(createBtn).toBeDisabled();
-
-    // Invalid id: consecutive hyphens
-    fireEvent.change(idInput, { target: { value: "bad--bot" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID must not contain consecutive hyphens");
-    expect(createBtn).toBeDisabled();
-
-    // Reserved id: father
-    fireEvent.change(idInput, { target: { value: "father" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID 'father' is reserved");
-    expect(createBtn).toBeDisabled();
-
-    // Reserved id: admin
-    fireEvent.change(idInput, { target: { value: "admin" } });
-    expect(screen.getByRole("alert")).toHaveTextContent("ID 'admin' is reserved");
-    expect(createBtn).toBeDisabled();
-
-    // Valid id: trader-desk
-    fireEvent.change(idInput, { target: { value: "trader-desk" } });
+    fireEvent.change(nameInput, { target: { value: "Trader desk" } });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(createBtn).not.toBeDisabled();
 
-    // Name should be auto-prefilled
-    expect(nameInput).toHaveValue("Trader desk");
+    fireEvent.click(createBtn);
+    await waitFor(() => {
+      expect(seen.find((argv) => argv[0] === "bots" && argv[1] === "create")).toEqual(["bots", "create", "--name", "Trader desk"]);
+    });
   });
 
   it("opens the Make head dialog from the row menu and saves the head", async () => {
