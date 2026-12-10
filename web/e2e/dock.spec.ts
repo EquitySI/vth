@@ -26,8 +26,8 @@ async function openBot(page: Page, stay = false) {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: new RegExp(BOT.split("-")[0]!, "i") }).first().click();
   if (stay) await page.goBack();
   const dock = page.getByTestId("bot-dock");
-  await expect(dock.getByRole("combobox", { name: "Session" }).locator("option").first()).toHaveText("Home");
-  await expect(dock.getByLabel("Message to the bot")).toBeEnabled();
+  await expect(dock.getByRole("combobox", { name: "Session" })).toContainText("Home");
+  await expect(dock.getByLabel("Message", { exact: true })).toBeEnabled();
   return dock;
 }
 
@@ -35,7 +35,7 @@ test("renew Home: the old Home goes to History, Home cannot be deleted", async (
   await page.goto("/");
   const dock = await openBot(page);
 
-  await dock.getByLabel("Message to the bot").fill("hello");
+  await dock.getByLabel("Message", { exact: true }).fill("hello");
   await dock.getByRole("button", { name: "Send" }).click();
   await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(dock.getByRole("button", { name: "Send" })).toBeVisible();
@@ -44,12 +44,14 @@ test("renew Home: the old Home goes to History, Home cannot be deleted", async (
   await dock.getByRole("button", { name: "Renew Home" }).click();
 
   // the feed is empty, and the old Home is listed under History with its message
-  const picker = dock.getByRole("combobox", { name: "Session" });
-  await expect(picker.locator("optgroup[label='History'] option")).toHaveCount(1);
-  await expect(picker.locator("optgroup[label='History'] option").first()).toContainText("Home until");
   await expect(dock.getByText("echo:", { exact: false })).toHaveCount(0);
-  const old = await picker.locator("optgroup[label='History'] option").first().getAttribute("value");
-  await picker.selectOption(old!);
+  const listed = await data<{ items: { id: string; title: string; home: boolean; home_until: string | null }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
+  const history = listed.items.filter((s) => s.home_until !== null);
+  expect(history).toHaveLength(1);
+  const old = history[0]!.id;
+  await dock.getByRole("combobox", { name: "Session" }).click();
+  const sessions = page.getByRole("listbox", { name: "Session" });
+  await sessions.locator(`[data-value="${old}"]`).click();
   await expect(dock.getByText("hello").first()).toBeVisible();
 
   const list = await data<{ items: { id: string; home: boolean }[] }>(request, ["chat", "sessions", "list", "--bot", BOT]);
@@ -60,7 +62,7 @@ test("renew Home: the old Home goes to History, Home cannot be deleted", async (
   const refused = await (await cli(request, ["chat", "sessions", "delete", homes[0]!.id])).json();
   expect(refused.ok).toBe(false);
   expect(refused.error.code).toBe("BOT_FORBIDDEN");
-  const removed = await (await cli(request, ["chat", "sessions", "delete", old!])).json();
+  const removed = await (await cli(request, ["chat", "sessions", "delete", old])).json();
   expect(removed.ok).toBe(true);
 });
 
@@ -73,17 +75,20 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
   await expect(page.getByRole("button", { name: "Copy address" })).toBeVisible();
   const dock = await openBot(page, true);
   await expect(page).toHaveURL(url);
-  await expect(dock.getByTestId("dock-context-line")).toContainText(`Context: ${url}`);
+  await expect(dock.getByRole("link", { name: `Sends the page ${url}` })).toBeVisible();
 
   const question = "What does this alpha do?";
-  await dock.getByLabel("Message to the bot").fill(question);
+  await dock.getByLabel("Message", { exact: true }).fill(question);
   await dock.getByRole("button", { name: "Send" }).click();
 
-  const card = dock.getByTestId("context-card");
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  await expect(card).toContainText(`page: ${url}`);
-  await expect(card).toContainText("alpha: sample_momentum");
-  await expect(card).toContainText("run:");
+  // the message says what went with it: the page, and the lines that describe it
+  const mine = dock.getByRole("article", { name: /^You,/ }).filter({ hasText: question });
+  const toggle = mine.getByRole("button", { name: "What was sent" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(mine.getByRole("link", { name: `Sent with this message: ${url}` })).toBeVisible();
+  await expect(mine.getByText(/alpha: sample_momentum/)).toBeVisible();
+  await expect(mine.getByText(/run: /)).toBeVisible();
   await expect(dock.getByText(question).first()).toBeVisible();
 
   // what is stored: the typed text, the block beside it, and a reply that echoes the prompt word
@@ -100,15 +105,15 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
 test("the switch sends no page context", async ({ page, request }) => {
   await page.goto("/alphas/sample_momentum");
   const dock = await openBot(page);
-  await dock.getByRole("switch", { name: "Send page context" }).uncheck();
-  await expect(dock.getByTestId("dock-context-line")).toContainText("Page context is off");
-  // Home is shared with the other scenarios, so count the cards that are already there.
-  const before = await dock.getByTestId("context-card").count();
-  await dock.getByLabel("Message to the bot").fill("no context please");
+  await dock.getByRole("button", { name: /^Remove \// }).click();
+  await expect(dock.getByRole("link", { name: /^Sends the page/ })).toHaveCount(0);
+  // Home is shared with the other scenarios, so count the messages that already say what they sent.
+  const before = await dock.getByText("What was sent").count();
+  await dock.getByLabel("Message", { exact: true }).fill("no context please");
   await dock.getByRole("button", { name: "Send" }).click();
   await expect(dock.getByText("no context please").first()).toBeVisible();
   await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
-  await expect(dock.getByTestId("context-card")).toHaveCount(before);
+  await expect(dock.getByText("What was sent")).toHaveCount(before);
   const home = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
   const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home.session.id]);
   const reply = shown.messages.filter((m) => m.role === "assistant").at(-1)!;

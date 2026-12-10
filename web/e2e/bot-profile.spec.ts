@@ -40,7 +40,7 @@ test("create bot from template: the nav lists it, the dock opens on its Home", a
 
     const dock = page.getByTestId("bot-dock");
     await expect(dock).toBeVisible();
-    await expect(dock.getByRole("combobox", { name: "Session" }).locator("option").first()).toHaveText("Home");
+    await expect(dock.getByRole("combobox", { name: "Session" })).toContainText("Home");
     await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: /Quant Researcher/ })).toBeVisible();
 
     const profile = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
