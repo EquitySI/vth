@@ -129,8 +129,7 @@ pub fn run_stream(
             let Ok(event) = serde_json::from_str::<Value>(line.trim()) else {
                 continue;
             };
-            let name = event.get("event").and_then(Value::as_str).unwrap_or("");
-            if name == "result" || name == "error" {
+            if is_final(&event) {
                 final_event = Some(event.clone());
             }
             on_event(event);
@@ -139,12 +138,28 @@ pub fn run_stream(
     let _ = child.wait();
     let stderr = errors.join().unwrap_or_default();
     Ok(match final_event {
-        Some(Value::Object(mut map)) => {
+        Some(event) => envelope_of(event),
+        None => failure("INTERNAL", stderr.trim()),
+    })
+}
+
+/// Whether an event ends a streaming call: its `result` or its `error`.
+pub fn is_final(event: &Value) -> bool {
+    matches!(
+        event.get("event").and_then(Value::as_str),
+        Some("result" | "error")
+    )
+}
+
+/// The envelope a final event carries: the event without its `event` name.
+pub fn envelope_of(event: Value) -> Value {
+    match event {
+        Value::Object(mut map) => {
             map.remove("event");
             Value::Object(map)
         }
-        _ => failure("INTERNAL", stderr.trim()),
-    })
+        other => other,
+    }
 }
 
 /// Ends a process at once (`SIGTERM` on Unix, `taskkill` on Windows). Only a last resort.
