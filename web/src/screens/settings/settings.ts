@@ -8,10 +8,12 @@ import type {
   ThemePref,
   UpdateInfo,
 } from "../../design/contract/settings";
+import { dataReducer, initialDataUi, type DataAction, type DataUi } from "./data";
 
 // The words and the rules of Settings (S-31) that the view draws and the container drives. Everything here is
-// pure: the update flow and the reducer of what is open or busy. The design also holds the phone's pairing data, the
-// harness table and the Data section (S-38); the packages that build those take them over.
+// pure: the update flow, the address and the reducer of what is open or busy. The Data section (S-38) has its own
+// rules in `data.ts`. The design also holds the phone's pairing data and the harness table; the packages that
+// build those take them over.
 
 export const THEME_OPTIONS: { value: ThemePref; label: string }[] = [
   { value: "auto", label: "Auto" },
@@ -87,16 +89,42 @@ export function isWorking(flow: UpdateFlow): boolean {
   return flow.step === "checking" || flow.step === "installing";
 }
 
+// ------------------------------------------------------------------------------------------------ address
+
+export type SectionId = "general" | "data";
+
+export const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: "general", label: "General" },
+  { id: "data", label: "Data" },
+];
+
+/** What the address keeps: the section it jumps to (`/settings?section=data`, Spec 16 section 13.2). */
+export interface SettingsAddress {
+  section: SectionId | null;
+}
+
+export const NO_ADDRESS: SettingsAddress = { section: null };
+
+export function isSection(value: string | null): value is SectionId {
+  return SECTIONS.some((section) => section.id === value);
+}
+
+export function readSettingsAddress(query: URLSearchParams): SettingsAddress {
+  const section = query.get("section");
+  return { section: isSection(section) ? section : null };
+}
+
 // ------------------------------------------------------------------------------------------------ reducer
 
-export type Dialog = "install";
+export type Dialog = "install" | "clear-cache";
 
 export interface SettingsUi {
   update: UpdateFlow;
   dialog: Dialog | null;
+  data: DataUi;
 }
 
-export const initialSettingsUi: SettingsUi = { update: { step: "idle" }, dialog: null };
+export const initialSettingsUi: SettingsUi = { update: { step: "idle" }, dialog: null, data: initialDataUi };
 
 /** What the shell's one check per page load has said (Spec 16 section 18.1): Settings sends no check of its own. */
 export type ShellCheck =
@@ -115,7 +143,9 @@ export type SettingsAction =
   | { type: "install" }
   | { type: "install-event"; event: InstallEvent }
   | { type: "installed"; result: InstallResult }
-  | { type: "install-failed"; error: ErrorView };
+  | { type: "install-failed"; error: ErrorView }
+  | { type: "ask-clear" }
+  | DataAction;
 
 export function settingsUi(ui: SettingsUi, action: SettingsAction): SettingsUi {
   const { update } = ui;
@@ -156,5 +186,18 @@ export function settingsUi(ui: SettingsUi, action: SettingsAction): SettingsUi {
       return update.step === "installing"
         ? { ...ui, update: { step: "install-failed", error: action.error, info: update.info } }
         : ui;
+    case "ask-clear":
+      return { ...ui, dialog: "clear-cache" };
+    case "data-clearing":
+      return { ...ui, dialog: null, data: dataReducer(ui.data, action) };
+    case "data-type":
+    case "data-saving":
+    case "data-saved":
+    case "data-refused":
+    case "data-save-failed":
+    case "data-cleared":
+    case "data-clear-failed":
+    case "data-more":
+      return { ...ui, data: dataReducer(ui.data, action) };
   }
 }

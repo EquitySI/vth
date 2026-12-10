@@ -18,4 +18,5 @@ export const settings: Readonly<Record<string, string>> = {
   "The app downloads {n} checks its signature and installs it over {n}": "App tải bản {}, kiểm tra chữ ký rồi cài đè lên {}",
   "The app updated to {n} Restart the app to run the new version.": "App đã cập nhật lên {} Khởi động lại app để chạy bản mới.",
   "The desktop app": "App máy tính",
+  "The budget is 0, so the cache is off: every run reads from disk.": "Ngân sách bằng 0 nên bộ nhớ đệm đã tắt: mỗi lần chạy đều đọc từ đĩa.",
 };

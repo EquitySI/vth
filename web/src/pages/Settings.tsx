@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { installState, installUpdate, versionInfo, viewed, asScreenError } from "../api/settings";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { clearDataCache, dataSettingsView, installState, installUpdate, setDataSettings, versionInfo, viewed, asScreenError } from "../api/settings";
 import { appRestart, isDesktop } from "../api/desktop";
 import type { SettingsView, UpdateInfo } from "../design/contract/settings";
 import { UpdatingMark } from "../design/primitives";
 import { type SettingsCalls, Settings as SettingsScreen } from "../screens/settings/Settings";
-import type { ShellCheck } from "../screens/settings/settings";
+import { readSettingsAddress, type SectionId, type ShellCheck } from "../screens/settings/settings";
+import { datasetAddress } from "../screens/datasets/entries";
 import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../components/UpdateDialog";
 import { useI18n } from "../lib/i18n";
 import { useThemePref } from "../lib/theme";
@@ -22,12 +24,17 @@ const viewOf = (info: ShellUpdate): UpdateInfo => ({
   notes: info.notes,
 });
 
-/** Settings and update (S-31, Spec 16 section 18.28): the version, the update, the theme and the language. It sends no
- * check when it opens: it shows the answer of the shell's one check per page load (`useUpdateCheck`, without `--force`). */
+/** Settings and update (S-31, Spec 16 section 18.28): the version, the update, the theme and the language, and the Data
+ * section (S-38, 18.35, `/settings?section=data`): what the data cache holds in each process, its budget and the SQL limits.
+ * It sends no check when it opens: it shows the answer of the shell's one check per page load (`useUpdateCheck`, without
+ * `--force`). */
 export function Settings() {
   const [theme, setTheme] = useThemePref();
   const { locale, setLocale } = useI18n();
   const queries = useQueryClient();
+  const navigate = useNavigate();
+  const [query, setQuery] = useSearchParams();
+  const address = useMemo(() => readSettingsAddress(query), [query]);
   // The shell's query, read without starting it: `enabled: false` never fetches, not even again after a failure.
   const check = useQuery({ queryKey: UPDATE_KEY, queryFn: () => checkForUpdate(false), enabled: false, staleTime: Infinity });
   const shell: ShellCheck = useMemo(
@@ -59,6 +66,9 @@ export function Settings() {
         return viewOf(info);
       },
       installUpdate,
+      dataSettings: () => viewed(dataSettingsView, "data cache status"),
+      setDataSettings,
+      clearDataCache: () => viewed(clearDataCache, "data cache clear"),
     }),
     [queries, theme, locale],
   );
@@ -76,6 +86,9 @@ export function Settings() {
         onLocale={setLocale}
         shell={shell}
         onRestart={isDesktop() ? () => void appRestart().catch(() => undefined) : undefined}
+        address={address}
+        onSection={(section: SectionId) => setQuery(section === "general" ? {} : { section }, { replace: true })}
+        onDataset={(id) => navigate(datasetAddress(id))}
       />
     </>
   );

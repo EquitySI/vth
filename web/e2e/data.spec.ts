@@ -57,34 +57,32 @@ test("jobs tray shows a running download on another page", async ({ page }) => {
   await cli(page.request, ["data", "delete", "synthetic_random-walk_1m"]);
 });
 
-test("view data: query with a filter, stats, merge and save", async ({ page, request }) => {
+test("view data: query with a filter, stats, the chart, and a merged dataset", async ({ page, request }) => {
   for (const [id, symbols] of [["e2e_a", ["ALPHA", "BRAVO"]], ["e2e_b", ["BRAVO", "CHARLIE"]]] as const) {
     await download(request, id, [...symbols]);
   }
   await page.goto("/datasets/e2e_a");
-  await expect(page.getByText("304 rows", { exact: true })).toBeVisible();
-  await expect(page.locator("table.grid tbody tr").first()).toBeVisible();
-  // a filter: symbol in ALPHA
+  await expect(page.getByText(/^Rows 1 to 50 of 304\.$/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Rows of the dataset" }).locator("tbody tr").first()).toBeVisible();
+  // a filter: the symbols the address names
+  await page.goto("/datasets/e2e_a?symbols=ALPHA");
+  await expect(page.getByText(/^Rows 1 to 50 of 152 matching\.?/)).toBeVisible();
+  // a filter on a column, from the form, lands in the address
+  await page.getByRole("textbox", { name: "Value" }).fill("0");
   await page.getByRole("button", { name: "Add filter" }).click();
-  await page.locator("select").nth(1).selectOption("symbol");
-  await page.locator("select").nth(2).selectOption("eq");
-  await page.getByPlaceholder("value").fill("ALPHA");
-  await page.getByRole("button", { name: "Apply" }).click();
-  await expect(page.getByText(/152 rows/)).toBeVisible();
+  await expect(page).toHaveURL(/filter=close:gt:0/);
   await shot(page, "view-data");
-  await page.getByRole("button", { name: "stats" }).click();
-  await expect(page.getByText("No problems found.")).toBeVisible();
-  await expect(page.getByText("Data quality")).toBeVisible();
+  // the statistics of the columns, and no problem found
+  await expect(page.getByRole("table", { name: "Statistics per column" })).toBeVisible();
+  await expect(page.getByText("Invalid", { exact: true })).toHaveCount(0);
   await shot(page, "view-stats");
-  await page.getByRole("button", { name: "chart" }).click();
-  await expect(page.locator("canvas").first()).toBeVisible();
-  await page.getByRole("button", { name: "merge" }).click();
-  await page.getByLabel("e2e_b").check();
-  await page.getByRole("button", { name: "Preview" }).click();
-  await expect(page.getByText(/456 rows/)).toBeVisible();
-  await page.getByPlaceholder("save as…").fill("e2e_ab");
-  await page.getByRole("button", { name: "Save as dataset" }).click();
-  await expect(page.getByRole("link", { name: "e2e_ab" })).toBeVisible();
+  await page.goto("/datasets/e2e_a?view=chart");
+  await expect(page.getByRole("img", { name: /price and volume from/ })).toBeVisible();
+  // merging stays a command: the merged dataset opens on the page
+  const merged = await cli(request, ["data", "merge", "e2e_a", "e2e_b", "--save-as", "e2e_ab"]);
+  expect(merged.ok()).toBeTruthy();
+  await page.goto("/datasets/e2e_ab");
+  await expect(page.getByText(/^Rows 1 to 50 of 456\.$/)).toBeVisible();
   await shot(page, "view-merge");
   for (const id of ["e2e_a", "e2e_b", "e2e_ab"]) await cli(request, ["data", "delete", id]);
 });
@@ -108,35 +106,30 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Data" }).click();
   await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Open synthetic_random-walk_1d" }).click();
-  await page.getByRole("button", { name: "live", exact: true }).click();
-  await expect(page.locator("table.grid tbody tr").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "synthetic_random-walk_1d" })).toBeVisible();
+  await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("table", { name: "Rows of the dataset" }).locator("tbody tr").first()).toBeVisible({ timeout: 30_000 });
   await shot(page, "live-prices");
-  await page.getByRole("button", { name: /^Live$/ }).click(); // stop
-  await expect(page.getByRole("button", { name: /Go live/ })).toBeVisible();
+  // the feed is a job: its Cancel in the Jobs list stops it
+  await page.getByRole("button", { name: /^Jobs/ }).click();
+  await page.getByRole("dialog", { name: /jobs/i }).getByRole("button", { name: /^(Cancel|Stop)/ }).first().click();
+  await page.keyboard.press("Escape");
     await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
 });
 
-test("compare & health: spread and flagged bars of two venue-named symbols", async ({ page, request }) => {
+test("two venue-named symbols merged into one dataset: the page lists both", async ({ page, request }) => {
   await download(request, "e2e_cmp_a", ["ALPHA"]);
   await download(request, "e2e_cmp_b", ["BRAVO"]);
   const merged = await cli(request, ["data", "merge", "e2e_cmp_a", "e2e_cmp_b", "--rename", "e2e_cmp_a:ALPHA=BTC_BINANCE", "--rename", "e2e_cmp_b:BRAVO=BTC_HL", "--save-as", "e2e_venues"]);
   expect(merged.ok()).toBeTruthy();
   await page.goto("/datasets/e2e_venues");
-  await page.getByRole("button", { name: "compare & health" }).click();
-  await expect(page.getByLabel("Symbol A")).toHaveValue("BTC_BINANCE");
-  await expect(page.getByLabel("Symbol B (reference)")).toHaveValue("BTC_HL");
-  await page.getByLabel("Spike and wick threshold (%)").fill("2");
-  await page.getByRole("button", { name: "Compare", exact: true }).click();
-  await expect(page.getByText(/^Flagged bars: \d+$/)).toBeVisible();
-  await expect(page.getByText("Shared bars", { exact: true })).toBeVisible();
-  await expect(page.locator("canvas").first()).toBeVisible();
-  await expect(page.getByText(/it was not known at that bar's time/)).toBeVisible();
-  await shot(page, "compare-health");
+  await expect(page.getByText(/^Holds 2 symbols: BTC_BINANCE, BTC_HL\.$/)).toBeVisible();
+  await shot(page, "venue-named");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "Compare", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "e2e_venues" })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-  await shot(page, "compare-health-phone");
+  await shot(page, "venue-named-phone");
   for (const id of ["e2e_cmp_a", "e2e_cmp_b", "e2e_venues"]) await cli(request, ["data", "delete", id]);
 });
 

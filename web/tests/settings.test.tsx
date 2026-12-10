@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetInstall } from "../src/api/settings";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
@@ -46,6 +47,18 @@ const CHECK = {
   release_url: "https://github.com/example/vth/releases/tag/v0.3.1",
   published_at: "2026-12-04T10:00:00Z",
   notes: "Fixes the drift report.",
+};
+
+const CACHE = {
+  budget_bytes: 500_000_000, budget_from: "default", machine_bytes: 17_179_869_184, total_bytes: 0,
+  processes: [{
+    pid: 41822, kind: "server", answering: true, started: "2026-12-07T07:58:02Z", updated: "2026-12-07T07:58:02Z",
+    budget_bytes: 500_000_000, used_bytes: 0, hits: 0, misses: 0, evictions: 0, too_large: 0, load_ms: 0, entries: [],
+  }],
+};
+const CONFIG = {
+  cache_budget_mb: 500, sql_memory_mb: 256, sql_timeout_s: 10,
+  from: { cache_budget_mb: "default", sql_memory_mb: "default", sql_timeout_s: "default" },
 };
 
 /** What the shell's check found, as `useUpdateCheck` keeps it. */
@@ -97,6 +110,9 @@ function install(state: Pc): void {
       if (state.delay > 0) await new Promise((done) => setTimeout(done, state.delay));
       if (failing) return failing;
       if (argv[0] === "version") return ok(VERSION);
+      // The Data section (S-38) reads these two; its own cases are in data-settings.test.tsx.
+      if (argv.join(" ") === "data cache status") return ok(CACHE);
+      if (argv.join(" ") === "config show") return ok(CONFIG);
       if (argv[0] === "update" && argv[1] === "check") return state.check;
       return fail("UNEXPECTED", argv.join(" "));
     },
@@ -133,8 +149,8 @@ async function open(state: Pc, shell: Shell = { data: SHELL }, client = new Quer
     <I18nProvider>
       <I18nBridge>
         <QueryClientProvider client={client}>
-          <Settings />
-          </QueryClientProvider>
+          <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
+        </QueryClientProvider>
       </I18nBridge>
     </I18nProvider>,
   );
@@ -203,7 +219,7 @@ describe("loading", () => {
     install(pc({ delay: 500 }));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     expect(screen.getByRole("status", { name: "Loading settings" })).toBeInTheDocument();
@@ -217,7 +233,7 @@ describe("loading", () => {
     install(pc({ delay: 12_000 }));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     await pass(10_100);
@@ -234,7 +250,7 @@ describe("loading", () => {
     client.setQueryData(UPDATE_KEY, SHELL);
     const first = render(
       <QueryClientProvider client={client}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     await pass(50);
@@ -245,7 +261,7 @@ describe("loading", () => {
 
     render(
       <QueryClientProvider client={client}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     await pass(50);
@@ -466,7 +482,7 @@ describe("Install", () => {
     // Back on Settings, the install that runs is shown and cannot be started again.
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     await pass(50);
@@ -554,7 +570,7 @@ describe("Vietnamese", () => {
     install(pc({ delay: 200 }));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     note();
@@ -606,12 +622,12 @@ describe("Vietnamese", () => {
     install(pc({ failing: { version: fail("STORE_ERROR", "cannot read the home") } }));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <Settings />
+        <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
       </QueryClientProvider>,
     );
     await pass(50);
     note();
-    const own = /^(Fixes the drift report\.|The app's notes\.|bad|offline|cannot read the home|Installed vth 0\.3\.1|0\.3\.|3\.12\.3|Version|Engine|Python|verifying: )/;
+    const own = /^(Fixes the drift report\.|The app's notes\.|bad|offline|cannot read the home|Installed vth 0\.3\.1|0\.3\.|3\.12\.3|Version|Engine|Python|verifying: |Server \d+ MB$)/;
     expect(missing([...found].filter((text) => !own.test(text)))).toEqual([]);
   });
 });
