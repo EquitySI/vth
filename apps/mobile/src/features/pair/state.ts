@@ -38,6 +38,8 @@ export interface PairState {
   device_name: string;
   /** The "not encrypted" tick of a public address. */
   public_ack: boolean;
+  /** The tick of an encrypted link: the person compared the certificate fingerprint with the PC's by eye. */
+  fp_confirmed: boolean;
   error: PairFailure | null;
   /** The pairing lock of one PC (429): it outlasts a step back and an edit. */
   lock: { address: string; seconds: number } | null;
@@ -49,6 +51,7 @@ export type PairAction =
   | { type: "code"; text: string }
   | { type: "device-name"; text: string }
   | { type: "ack"; checked: boolean }
+  | { type: "fp-confirm"; checked: boolean }
   | { type: "next" }
   | { type: "back" }
   | { type: "pair" }
@@ -65,6 +68,7 @@ export function initialPair(deviceName: string): PairState {
     code: "",
     device_name: deviceName,
     public_ack: false,
+    fp_confirmed: false,
     error: null,
     lock: null,
   };
@@ -113,6 +117,7 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
         target: null,
         code: "",
         public_ack: false,
+        fp_confirmed: false,
         error: valid ? null : { kind: "BAD_ADDRESS", message: "", link: true },
       };
     }
@@ -125,6 +130,7 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
             address_text: action.text,
             target: null,
             public_ack: false,
+            fp_confirmed: false,
             error: null,
           };
     case "code":
@@ -135,6 +141,8 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
       return busy ? state : { ...state, device_name: action.text };
     case "ack":
       return busy ? state : { ...state, public_ack: action.checked };
+    case "fp-confirm":
+      return busy ? state : { ...state, fp_confirmed: action.checked };
     case "next": {
       if (busy || !canNext(state)) return state;
       const parsed = parseAddress(state.address_text);
@@ -151,11 +159,12 @@ export function pairReducer(state: PairState, action: PairAction): PairState {
         step: "confirm",
         target: parsed.target,
         public_ack: false,
+        fp_confirmed: false,
         error: null,
       };
     }
     case "back":
-      return busy ? state : { ...state, step: "enter", public_ack: false, error: null };
+      return busy ? state : { ...state, step: "enter", public_ack: false, fp_confirmed: false, error: null };
     case "pair":
       return busy ? state : { ...state, step: "pairing", error: null };
     case "paired":

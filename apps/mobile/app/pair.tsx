@@ -1,6 +1,5 @@
-import React from "react";
-import { PairScreen } from "../src/features/pair/PairScreen";
+import { Pair } from "../src/screens/pair/Pair";
 
 export default function PairRoute() {
-  return <PairScreen />;
+  return <Pair />;
 }

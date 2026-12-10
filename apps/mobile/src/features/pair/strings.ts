@@ -23,6 +23,10 @@ const en = {
   pair: "Pair",
   notSent: "Nothing has been sent yet. Pair sends the code to this address only.",
   change: "Change the address or the code",
+  sending: "Pairing with the PC...",
+  lockedHint:
+    "Pairing is paused for this phone so the code cannot be guessed. If the code on the PC has " +
+    "expired, make a new one there.",
   badAddress: "This is not the address shown on your PC",
   badLink: "This is not a Vector Trading Harness pairing link",
   httpsNoFingerprint:
@@ -54,6 +58,10 @@ const vi: PairStrings = {
   pair: "Ghép nối",
   notSent: "Chưa có gì được gửi đi. Ghép nối chỉ gửi mã đến địa chỉ này.",
   change: "Đổi địa chỉ hoặc mã",
+  sending: "Đang ghép nối với PC...",
+  lockedHint:
+    "Ghép nối tạm dừng trên điện thoại này để không ai đoán được mã. Nếu mã trên PC đã hết hạn, " +
+    "hãy tạo mã mới ở đó.",
   badAddress: "Đây không phải địa chỉ hiện trên PC của bạn",
   badLink: "Đây không phải liên kết ghép nối của Vector Trading Harness",
   httpsNoFingerprint:
