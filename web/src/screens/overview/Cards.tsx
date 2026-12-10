@@ -1,7 +1,8 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { LiveAccount } from "../../design/contract/overview";
 import { Badge, Button, Card, Grid, Notice, RowList, Stack, StatBar, Text, type BarStat } from "../../design/primitives";
-import { formatMoney, formatPercent, plural } from "../shared/format";
+import { formatCount, formatMoney, formatPercent, plural } from "../shared/format";
+import { alertsForbidden } from "./alertsModel";
 import { CardFrame } from "./CardFrame";
 import { ErrorNotice } from "./ErrorNotice";
 import { liveSummary } from "./home";
@@ -25,8 +26,8 @@ function figure<T>(label: string, state: ScreenState<T>, read: (data: T) => Pick
   return state.status === "loading" ? { label, value: "...", loading: true } : { label, value: "-", note: "did not load" };
 }
 
-/** What matters now, each opening where it is explained: the accounts that trade, paper, the jobs. The Unread alerts
- * figure joins them with the alerts page (D-128). */
+/** What matters now, each opening where it is explained: the accounts that trade, paper, the jobs and the unread alerts
+ * (D-128). The alerts figure is hidden while the PC answers `FORBIDDEN_COMMAND` for `alerts list` (Spec 16 section 18.3). */
 export function Figures({
   cards,
   liveAddress,
@@ -41,8 +42,9 @@ export function Figures({
   onShowJobs: () => void;
   onRetry: (card: CardKey) => void;
 }) {
+  const alerts = !alertsForbidden(cards.alerts);
   // The accounts have their card under the figures, which says its own failure.
-  const failed = (["paper", "jobs"] as const).filter((key) => cards[key].data === null && cards[key].status === "error");
+  const failed = (["paper", "jobs", "alerts"] as const).filter((key) => cards[key].data === null && cards[key].status === "error" && (key !== "alerts" || alerts));
   const items: BarStat[] = [
     {
       ...figure("Live accounts", cards.live, (accounts) => ({
@@ -66,6 +68,19 @@ export function Figures({
       onPress: onShowJobs,
       openLabel: "Show jobs",
     },
+    ...(alerts
+      ? [
+          {
+            ...figure("Unread alerts", cards.alerts, (counts) => ({
+              value: formatCount(counts.unread),
+              note: counts.worst ? `worst ${counts.worst}` : undefined,
+              tone: counts.worst === "critical" ? ("danger" as const) : undefined,
+            })),
+            onPress: () => onOpen("/alerts"),
+            openLabel: "Open Alerts",
+          },
+        ]
+      : []),
   ];
   return (
     <Stack gap={2}>

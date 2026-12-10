@@ -1,15 +1,19 @@
 import { useEffect } from "react";
+import type { AlertsCounts } from "../../design/contract/alerts";
 import type { JobCounts, OverviewApi } from "../../design/contract/overview";
 import { useExamples } from "../generate-examples/useExamples";
 import { useResource, type Resource } from "../shared/resource";
 import { OverviewView } from "./OverviewView";
-import { CARDS, LIVE_REFRESH_MS, PAPER_REFRESH_MS, RECENT_LIMIT, RECENT_REFRESH_MS, type CardKey, type OverviewCards } from "./overview";
+import { ALERTS_REFRESH_MS, CARDS, LIVE_REFRESH_MS, PAPER_REFRESH_MS, RECENT_LIMIT, RECENT_REFRESH_MS, type CardKey, type OverviewCards } from "./overview";
 
 // S-03: loads Home card by card (so a slow or failed card never empties the others), keeps the live ones fresh with
 // timed re-reads that show no mark, and runs Generate examples' flow for the cards that report it.
 
 export interface OverviewProps {
-  api: OverviewApi;
+  api: OverviewApi & {
+    /** `alerts list --limit 0`: the counts of the Unread alerts figure. Rejects with FORBIDDEN_COMMAND on a PC without alerts. */
+    alerts(signal?: AbortSignal): Promise<AlertsCounts>;
+  };
   /** The time of the data. */
   now: () => string;
   /** Go to an address of the app. */
@@ -36,9 +40,10 @@ export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shown
   const paper = useResource((signal) => api.paper(signal), { now, refreshMs: PAPER_REFRESH_MS });
   const live = useResource((signal) => api.live(signal), { now, refreshMs: LIVE_REFRESH_MS, isEmpty: (accounts) => accounts.length === 0 });
   const jobs = useResource((signal) => api.jobs(signal), { now });
+  const alerts = useResource((signal) => api.alerts(signal), { now, refreshMs: ALERTS_REFRESH_MS });
 
-  const controls: Record<CardKey, Pick<Resource<unknown>, "retry" | "refresh">> = { counts, recent, paper, live, jobs };
-  const cards: OverviewCards = { counts: counts.state, recent: recent.state, paper: paper.state, live: live.state, jobs: jobs.state };
+  const controls: Record<CardKey, Pick<Resource<unknown>, "retry" | "refresh">> = { counts, recent, paper, live, jobs, alerts };
+  const cards: OverviewCards = { counts: counts.state, recent: recent.state, paper: paper.state, live: live.state, jobs: jobs.state, alerts: alerts.state };
 
   // The jobs of the shell change while the screen is open: the figure follows them.
   const patchJobs = jobs.patch;

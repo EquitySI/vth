@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHomeApi } from "../src/api/home";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { useAlertsBar } from "../src/components/alerts/useAlertsBar";
-import type { Alert, AlertsCounts } from "../src/design/contract/alerts";
+import type { Alert } from "../src/design/contract/alerts";
 import { UpdatingMark } from "../src/design/primitives";
 import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";

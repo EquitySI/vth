@@ -6,6 +6,7 @@
 
 mod allowlist;
 mod config;
+mod notify;
 mod runner;
 mod updater;
 
@@ -261,6 +262,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
@@ -280,6 +282,7 @@ pub fn run() {
             pbt_cancel,
             app_status,
             app_set_config,
+            notify::app_notify,
             updater::app_check_update,
             updater::app_install_update,
             updater::app_restart

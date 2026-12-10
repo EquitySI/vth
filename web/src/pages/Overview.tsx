@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { ALERT_COUNTS_KEY } from "../api/alerts";
 import { createHomeApi, countJobs } from "../api/home";
 import { useJobs } from "../api/jobs";
+import { readAlertCounts } from "../api/shell";
+import { viewed } from "../api/settings";
 import { UpdatingMark } from "../design/primitives";
 import { hasScreen, useRouteTable } from "../components/workspace/routeTable";
 import { NowProvider } from "../screens/shared/clock";
@@ -28,7 +32,15 @@ export function Overview() {
   useEffect(() => {
     latest.current = jobs;
   }, [jobs]);
-  const api = useMemo(() => createHomeApi(() => latest.current), []);
+  const qc = useQueryClient();
+  // The figure's counts are the shell's own read (`alerts list --limit 0`, every 15 s): a fresh answer of the shell is used, not asked again.
+  const api = useMemo(
+    () => ({
+      ...createHomeApi(() => latest.current),
+      alerts: () => viewed(() => qc.fetchQuery({ queryKey: ALERT_COUNTS_KEY, queryFn: readAlertCounts, staleTime: 5_000 }), "alerts list"),
+    }),
+    [qc],
+  );
   const minute = useMinute();
   return (
     <NowProvider now={minute}>
