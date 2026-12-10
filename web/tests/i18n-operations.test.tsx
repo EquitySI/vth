@@ -292,7 +292,7 @@ describe("operations pages", () => {
       } as never],
       ["paused", { control_state: "paused" }],
       ["stopped", { control_state: "stopped", stop_file: true, flatten_on_stop: true }],
-      ["too short to compute", { metrics: { total_return: 0.01, sharpe_ratio: null, max_drawdown: 0, fee_rate: 0, turnover: 0, win_rate: null, round_trips: 0 } }],
+      ["too short to compute", { metrics: { total_return: 0.01, sharpe_ratio: null, max_drawdown: 0, fee_rate: 0, turnover: 0, win_rate: null, round_trips: 0 } } as never],
       ["no session", "none"],
     ];
     for (const [name, over] of states) {
