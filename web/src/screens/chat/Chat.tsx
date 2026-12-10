@@ -1,0 +1,293 @@
+import { useEffect, useEffectEvent, useReducer, useRef } from "react";
+import type { ChatApi, ChatMessageRow, ChatSession } from "../../design/contract/chat";
+import { ListDetail, PaneProvider, useDevice } from "../../design/primitives";
+import { toErrorView, useResource } from "../shared/resource";
+import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
+import { ChatSessions } from "./ChatSessions";
+import type { ConversationProps } from "./Conversation";
+import { ChatView, type ChatHandlers } from "./ChatView";
+import { chatAddress, contextOf } from "./context";
+import { scheduleAddress } from "../schedules/addresses";
+import { engineOf } from "./pickers";
+import {
+  SEARCH_DELAY_MS,
+  chatReducer,
+  refusalText,
+  rememberedUi,
+  searchWanted,
+  sendProblem,
+  titleProblem,
+  withMessage,
+  withSession,
+  withTurn,
+  withoutSession,
+  type ChatMemory,
+} from "./chat";
+
+// The container of S-24: loads the chats and the open conversation, sends a message and streams the reply into it,
+// applies what another client does while the page is open, and runs search, New chat, Rename and Delete. The open
+// chat and the attached page are read from the address and written to it. It gets the API and the clock as props,
+// so it never imports a mock.
+
+export interface ChatProps {
+  api: ChatApi;
+  now: () => string;
+  /** Go to an address of this app. */
+  navigate: (address: string) => void;
+  /** The chat in the address: the `session` of `/chat?session=…`. */
+  selected?: string | undefined;
+  /** The page in the address, as it came: `context`. */
+  context?: string | undefined;
+  /** Keeps the drafts and picked models while the person looks at another page. */
+  memory?: { read: () => ChatMemory | undefined; write: (memory: ChatMemory) => void } | undefined;
+  /** A turn of a bot streams in this window; the answer is called when it ends. */
+  onStream?: ((bot: string) => () => void) | undefined;
+  /** What each bot answers with, for the phone's New chat sheet. */
+  engines?: Readonly<Record<string, string>> | undefined;
+  /** What the PC adds under a message of the open chat. */
+  after?: ConversationProps["after"];
+  /** How often the chats are read again while the page is open, with no mark: the PC pushes no event. Not while a reply streams. */
+  refreshMs?: number | undefined;
+}
+
+export function Chat({ api, now, navigate, selected, context: asked, memory, onStream, engines, refreshMs, after }: ChatProps) {
+  const { platform, widthClass } = useDevice();
+  const [ui, dispatch] = useReducer(chatReducer, undefined, () => rememberedUi(memory?.read()));
+  const open = selected ?? null;
+  const context = contextOf(asked);
+  const streams = ui.local?.turn.state === "sending" || ui.local?.turn.state === "streaming";
+  const list = useResource((signal) => api.view(open, signal), {
+    now,
+    isEmpty: (view) => view.sessions.length === 0,
+    ...(refreshMs === undefined || streams ? {} : { refreshMs }),
+  });
+  const { patch, refresh } = list;
+  const data = list.state.data;
+  const active = data?.active ?? null;
+  const running = useRef<AbortController | null>(null);
+  const sent = useRef(0);
+
+  // Another chat opened: load it, keeping the list on screen.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    refresh();
+  }, [open, refresh]);
+
+  // What another client does: a message, a turn that streams in, a chat that changed.
+  const onEvent = useEffectEvent((event: Parameters<Parameters<ChatApi["subscribe"]>[0]>[0]) => {
+    if (event.type === "message") {
+      patch((view) => withMessage(view, event.session_id, event.message));
+    } else if (event.type === "turn") {
+      if (ui.local?.session !== event.session_id) {
+        patch((view) => withTurn(view, event.session_id, event.turn));
+      }
+    } else {
+      patch((view) => withSession(view, event.session));
+    }
+  });
+  useEffect(() => api.subscribe(onEvent), [api]);
+
+  // The search runs 300 ms after the last key, for two characters or more.
+  useEffect(() => {
+    const query = ui.query.trim();
+    if (!searchWanted(query)) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api.search(query, controller.signal).then(
+        (hits) => dispatch({ type: "found", query, hits }),
+        (error: unknown) => {
+          if (!controller.signal.aborted) {
+            dispatch({ type: "searchFailed", query, message: toErrorView(error).message });
+          }
+        },
+      );
+    }, SEARCH_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [api, ui.query]);
+
+  useEffect(
+    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, receipts: ui.receipts }),
+    [memory, ui.drafts, ui.engines, ui.receipts],
+  );
+
+  // The client counts a turn's time from its start (Spec 16 section 18.24).
+  useEffect(() => {
+    if (!streams) {
+      return undefined;
+    }
+    const timer = setInterval(() => dispatch({ type: "tick" }), 1_000);
+    return () => clearInterval(timer);
+  }, [streams]);
+
+  // Leaving the page stops the reply it is waiting for.
+  useEffect(() => () => running.current?.abort(), []);
+
+  const send = (sessionId: string, text: string) => {
+    if (!active || sendProblem(text) !== null) {
+      return;
+    }
+    const controller = new AbortController();
+    running.current = controller;
+    sent.current += 1;
+    const engine = engineOf(active.session, ui.engines);
+    // Only the PC sends a page (Spec 16 section 12.2); until the server answers, the message shows its address.
+    const page = platform === "pc" ? context : null;
+    const message: ChatMessageRow = {
+      id: `m_local_${String(sent.current).padStart(3, "0")}`,
+      role: "user",
+      content: text,
+      created_at: now(),
+      harness: engine.harness,
+      model: engine.model,
+      context: page ? { url: page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: engine.harness } : null,
+    };
+    dispatch({ type: "sending", session: sessionId, text });
+    patch((view) => withMessage(view, sessionId, message));
+    const options = { context_url: page, ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}) };
+    const bot = active.session.bot_id;
+    const finished = bot ? onStream?.(bot) : undefined;
+    api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options).then(
+      (result) => {
+        finished?.();
+        dispatch({ type: "done", reply: result.message.id, usage: result.usage });
+        patch((view) => withMessage(view, sessionId, result.message));
+        refresh();
+      },
+      (error: unknown) => {
+        finished?.();
+        dispatch(controller.signal.aborted ? { type: "cancelled" } : { type: "failed", message: toErrorView(error).message });
+        refresh();
+      },
+    );
+  };
+
+  const openNew = () => {
+    const bot = active?.session.bot_id ?? "";
+    const enabled = data?.bots.find((entry) => entry.id === bot)?.enabled === true;
+    dispatch({ type: "openNew", bot: enabled ? bot : "" });
+    api.harnesses().then(
+      (harnesses) => dispatch({ type: "harnesses", harnesses }),
+      (error: unknown) => dispatch({ type: "dialogRefused", message: refusalText(toErrorView(error)) }),
+    );
+  };
+
+  const refused = (error: unknown) => dispatch({ type: "dialogRefused", message: refusalText(toErrorView(error)) });
+
+  // New chat: with a bot, or "" for a plain chat with the harness of the form.
+  const start = (bot: string, harness: string) => {
+    dispatch({ type: "dialogSending" });
+    api.newSession({ bot_id: bot === "" ? null : bot, harness: bot === "" ? harness : null }).then((session: ChatSession) => {
+      patch((view) => withSession(view, session));
+      dispatch({ type: "closeDialog" });
+      navigate(chatAddress(session.id, context));
+    }, refused);
+  };
+
+  const confirm = () => {
+    const form = ui.dialog;
+    if (!form) {
+      return;
+    }
+    if (form.kind === "new") {
+      start(form.bot, form.harness);
+    } else if (form.kind === "rename") {
+      if (titleProblem(form.title) !== null) {
+        return;
+      }
+      dispatch({ type: "dialogSending" });
+      api.rename(form.id, form.title.trim()).then((session) => {
+        patch((view) => withSession(view, session));
+        dispatch({ type: "closeDialog" });
+      }, refused);
+    } else {
+      dispatch({ type: "dialogSending" });
+      api.remove(form.id).then(() => {
+        patch((view) => withoutSession(view, form.id));
+        dispatch({ type: "closeDialog" });
+        if (open === form.id) {
+          navigate(chatAddress(null, context));
+        } else {
+          refresh();
+        }
+      }, refused);
+    }
+  };
+
+  const handlers: ChatHandlers = {
+    onRetry: list.retry,
+    onSearch: (value) => dispatch({ type: "query", value }),
+    onNew: openNew,
+    onOpen: (id) => navigate(chatAddress(id, context)),
+    onNavigate: navigate,
+    onContext: (address) => navigate(chatAddress(active?.session.id ?? open, address)),
+    onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
+    onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
+    onSend: () => active && send(active.session.id, (ui.drafts[active.session.id] ?? "").trim()),
+    onStop: () => running.current?.abort(),
+    onSendAgain: () => ui.local && send(ui.local.session, ui.local.text),
+    onRename: () => active && dispatch({ type: "openRename", id: active.session.id, title: active.session.title }),
+    onDelete: () => active && dispatch({ type: "openDelete", id: active.session.id, title: active.session.title, messages: active.session.message_count }),
+    onOpenSchedule: (session) => session.bot_id !== null && session.schedule_id !== null && navigate(scheduleAddress(session.bot_id, session.schedule_id)),
+  };
+  const dialog: ChatDialogHandlers = {
+    onBot: (bot) => dispatch({ type: "newBot", bot }),
+    onHarness: (harness) => dispatch({ type: "newHarness", harness }),
+    onTitle: (title) => dispatch({ type: "renameTitle", title }),
+    onConfirm: confirm,
+    onStart: (bot) => {
+      if (ui.dialog?.kind === "new") {
+        dispatch({ type: "newBot", bot });
+        start(bot, ui.dialog.harness);
+      }
+    },
+    onClose: () => dispatch({ type: "closeDialog" }),
+  };
+  const conversation = (
+    <ChatView
+      state={list.state}
+      ui={ui}
+      selected={open}
+      context={context}
+      engines={engines}
+      after={after}
+      onBack={platform === "app" && widthClass === "phone" ? () => navigate("/chat") : undefined}
+      handlers={handlers}
+      dialog={dialog}
+    />
+  );
+  if (platform !== "app") {
+    return conversation;
+  }
+  const sessions = (
+    <ChatSessions
+      state={list.state}
+      ui={ui}
+      current={widthClass === "phone" ? undefined : (open ?? active?.session.id)}
+      onRetry={handlers.onRetry}
+      onSearch={handlers.onSearch}
+      onNew={handlers.onNew}
+      onOpen={handlers.onOpen}
+    />
+  );
+  // A phone shows the list, then the chat that was picked; a tablet shows them side by side.
+  if (widthClass === "phone") {
+    return open !== null ? (
+      conversation
+    ) : (
+      <>
+        {sessions}
+        <ChatDialogs dialog={ui.dialog} bots={data?.bots ?? []} engines={engines} handlers={dialog} />
+      </>
+    );
+  }
+  return <ListDetail widthClass={widthClass} list={<PaneProvider focused={false}>{sessions}</PaneProvider>} detail={conversation} />;
+}

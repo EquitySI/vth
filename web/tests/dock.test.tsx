@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, RouterProvider, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DockContextRecord, DockSession } from "../src/api/dock-types";
 import { setTransport, type CliEvent, type Envelope, type Transport } from "../src/api/transport";
@@ -8,6 +8,7 @@ import { Layout } from "../src/components/Layout";
 import { ContextCard } from "../src/components/dock/ContextCard";
 import { contextUrlOf } from "../src/components/dock/usePageContext";
 import { DOCK_KEY, readDockState, useDockState } from "../src/components/dock/useDockState";
+import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
 import { I18nProvider } from "../src/lib/i18n";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
@@ -54,6 +55,13 @@ let runs: string[][] = [];
 let streams: string[][] = [];
 let streamEvents: CliEvent[] = [];
 let messages: Record<string, unknown[]> = {};
+/** The harnesses are listed as not signed in. */
+let notReady = false;
+/** What the stream ends with: null is a result with the message the harness wrote. */
+let streamEnd: Envelope | null = null;
+/** The stream waits for `release` before it ends. */
+let hold = false;
+let release: (() => void) | null = null;
 
 function fakeTransport(): Transport {
   return {
@@ -63,7 +71,10 @@ function fakeTransport(): Transport {
       const bot = argv[argv.indexOf("--bot") + 1];
       if (a === "version") return ok({ version: "0", engine: "x", python: "3" });
       if (a === "bots" && b === "list") return ok(FIXTURE_BOTS_LIST);
-      if (a === "chat" && b === "harnesses") return ok({ items: HARNESSES });
+      if (a === "remote" && b === "status") return ok({ running: true, server: { name: "workstation" }, devices: { active: 0 }, pending_codes: 0 });
+      if (a === "chat" && b === "harnesses") {
+        return ok({ items: notReady ? HARNESSES.map((h) => ({ ...h, status: "detected", login_hint: `${h.name} login` })) : HARNESSES });
+      }
       if (a === "chat" && b === "models") return ok({ harness: c, items: [{ id: "m1", name: "M1", is_default: true }], source: "static" });
       if (a === "chat" && b === "reasoning") return ok({ harness: c, items: [], source: "static" });
       if (a === "chat" && b === "sessions" && c === "home") {
@@ -81,6 +92,11 @@ function fakeTransport(): Transport {
         const made = session(`home2-${bot}`, { bot_id: bot, home: true, title: "Home" });
         sessions.push(made);
         return ok({ home: made, previous: old });
+      }
+      if (a === "chat" && b === "sessions" && c === "new") {
+        const made = session("made-1", { bot_id: bot });
+        sessions.push(made);
+        return ok(made);
       }
       if (a === "chat" && b === "sessions" && c === "harness") {
         const target = sessions.find((s) => s.id === argv[3])!;
@@ -104,18 +120,30 @@ function fakeTransport(): Transport {
       const done = (async () => {
         await Promise.resolve();
         for (const ev of streamEvents) onEvent(ev);
-        return ok({});
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        const text = streamEvents.map((ev) => (ev.event === "delta" ? String(ev.text) : "")).join("") || "ok";
+        const message = { id: `m_reply_${streams.length}`, session_id: "home-father", role: "assistant", content: text, created_at: NOW };
+        return streamEnd ?? ok({ session: {}, message, usage: null });
       })();
       return { cancel() {}, done };
     },
   };
 }
 
+function Where() {
+  const location = useLocation();
+  return <span data-testid="where">{`${location.pathname}${location.search}`}</span>;
+}
+
 function renderApp(initial: string) {
   const router = createMemoryRouter(
     [{
       element: <Layout />,
-      children: ["/alphas/:name", "/runs/:id", "/setup", "/"].map((path) => ({ path, element: <div>page {path}</div> })),
+      children: ["/alphas/:name", "/runs/:id", "/setup", "/chat", "/"].map((path) => ({ path, element: <div>page {path}<Where /></div> })),
     }],
     { initialEntries: [initial] },
   );
@@ -135,6 +163,10 @@ beforeEach(() => {
   streams = [];
   streamEvents = [];
   messages = {};
+  notReady = false;
+  streamEnd = null;
+  hold = false;
+  release = null;
   setTransport(fakeTransport());
 });
 afterEach(() => {
@@ -143,10 +175,16 @@ afterEach(() => {
 });
 
 const dock = () => screen.findByTestId("bot-dock");
-const prompt = () => screen.getByLabelText("Message to the bot");
+const prompt = () => screen.getByRole("textbox", { name: "Message" });
 const type = (text: string) => fireEvent.change(prompt(), { target: { value: text } });
 const sendClick = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
 const sendArgv = () => streams.at(-1) ?? [];
+/** The dock is ready to send: Home is open and the composer takes text. */
+const ready = async () => {
+  await dock();
+  await waitFor(() => expect(selectControl("Session")).toHaveTextContent("Home"));
+  await waitFor(() => expect(prompt()).toBeEnabled());
+};
 
 describe("Bot Dock on every page", () => {
   it("shows on an alpha page and a run page, and not on /setup", async () => {
@@ -155,7 +193,7 @@ describe("Bot Dock on every page", () => {
     view.unmount();
     renderApp("/runs/y");
     expect(await dock()).toBeInTheDocument();
-    expect(screen.getByText("Context: /runs/y")).toBeInTheDocument();
+    expect(await screen.findByText("/runs/y", { selector: "[class*=chip] *" })).toBeInTheDocument();
   });
 
   it("is hidden on /setup", async () => {
@@ -169,22 +207,75 @@ describe("Bot Dock on every page", () => {
     renderApp("/alphas/x");
     await dock();
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "home", "--bot", "father"]));
-    expect(await screen.findByRole("option", { name: "Home" })).toBeInTheDocument();
+    await waitFor(() => expect(selectControl("Session")).toHaveTextContent("Home"));
   });
 
-  it("sends the page as context, and nothing when the switch is off", async () => {
-    renderApp("/alphas/x?run=r");
+  it("never opens by itself: a closed dock is the button, and a click opens it", async () => {
+    localStorage.setItem(DOCK_KEY, JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true }));
+    renderApp("/alphas/x");
+    await screen.findByText("page /alphas/:name");
+    expect(screen.queryByTestId("bot-dock")).toBeNull();
+    expect(runs.some((argv) => argv[0] === "chat" && ["home", "show"].includes(argv[2] ?? ""))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Open Bot Dock" }));
+    expect(await dock()).toBeInTheDocument();
+    await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "home", "--bot", "father"]));
+  });
+
+  it("reads the first time with the loading part of the messages, and a read again keeps the data and says Updating", async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = fakeTransport();
+    setTransport({
+      ...inner,
+      async run(argv, stdin) {
+        if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "show") {
+          await held;
+        }
+        return inner.run(argv, stdin);
+      },
+    });
+    renderApp("/alphas/x");
     await dock();
-    await screen.findByRole("option", { name: "Home" });
-    await waitFor(() => expect(screen.getByLabelText("Message to the bot")).toBeEnabled());
+    expect(await screen.findByLabelText("Loading messages")).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(screen.queryByLabelText("Loading messages")).toBeNull());
+    await waitFor(() => expect(prompt()).toBeEnabled());
+    // A second read: a turn that ends reads the session again, with its messages on the page.
+    let again: () => void = () => undefined;
+    const second = new Promise<void>((resolve) => {
+      again = resolve;
+    });
+    setTransport({
+      ...inner,
+      async run(argv, stdin) {
+        if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "show") {
+          await second;
+        }
+        return inner.run(argv, stdin);
+      },
+    });
+    type("hello");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(await screen.findByText("Updating", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading messages")).toBeNull();
+    again();
+    await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
+  });
+
+  it("sends the page as context, and nothing once its chip is removed", async () => {
+    renderApp("/alphas/x?run=r");
+    await ready();
     type("Why is Sharpe negative?");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/alphas/x?run=r", "--", "home-father", "Why is Sharpe negative?"]);
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDisabled());
-    fireEvent.click(screen.getByRole("switch", { name: "Send page context" }));
-    expect(screen.getByText("Page context is off")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Remove/ }));
+    expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").sendContext).toBe(false);
     type("again");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     sendClick();
@@ -192,10 +283,21 @@ describe("Bot Dock on every page", () => {
     expect(sendArgv()).toEqual(["chat", "send", "--", "home-father", "again"]);
   });
 
-  it("names the receiving harness before sending", async () => {
+  it("shows the address of the main view as its context line, without the account key", async () => {
+    renderApp("/alphas/x?run=r&account=binance%3Amain");
+    await ready();
+    expect(screen.getByText("/alphas/x?run=r", { selector: "[class*=chip] *" })).toBeInTheDocument();
+    expect((await dock()).textContent).not.toContain("binance");
+    type("hi");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/alphas/x?run=r", "--", "home-father", "hi"]);
+  });
+
+  it("names the server and the harness under the composer", async () => {
     renderApp("/alphas/x");
-    await dock();
-    expect(await screen.findByText("Context: /alphas/x · sent to claude")).toBeInTheDocument();
+    await ready();
+    expect(await screen.findByText(/workstation/)).toHaveTextContent("claude");
   });
 
   it("lists Home first, then the other sessions, then History", async () => {
@@ -205,38 +307,74 @@ describe("Bot Dock on every page", () => {
       session("newer", { title: "Newer chat", updated_at: "2026-12-01T09:00:00Z" }),
     ];
     renderApp("/");
-    const picker = await screen.findByRole("combobox", { name: "Session" });
-    await waitFor(() => expect(within(picker).getAllByRole("option").length).toBe(4));
-    expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Home", "Newer chat", "Older chat", "Home until 2026-11-30 10:00 UTC"]);
-    expect(within(picker).getByRole("group", { name: "History" })).toBeInTheDocument();
+    await ready();
+    const options = openOptions("Session");
+    expect(options.map((option) => option.getAttribute("data-value"))).toEqual(["home-father", "newer", "older", "old-home"]);
+    expect(options.map((option) => option.textContent)).toEqual(expect.arrayContaining([expect.stringContaining("Home until 2026-11-30 10:00 UTC")]));
+    expect(screen.getByText("History")).toBeInTheDocument();
   });
 
   it("renews Home with --if-home after the person confirms", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     renderApp("/");
-    await screen.findByRole("option", { name: "Home" });
+    await ready();
     fireEvent.click(await screen.findByRole("button", { name: "Renew Home" }));
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "renew", "--bot", "father", "--if-home", "home-father"]));
     // the old Home is now in History, and the new one is open
-    await waitFor(() => expect(screen.getByRole("group", { name: "History" })).toBeInTheDocument());
+    await waitFor(() => expect(openOptions("Session").map((option) => option.getAttribute("data-value"))).toEqual(["home2-father", "home-father"]));
   });
 
   it("does not renew when the person declines", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     renderApp("/");
-    await screen.findByRole("option", { name: "Home" });
+    await ready();
     fireEvent.click(await screen.findByRole("button", { name: "Renew Home" }));
     expect(runs.some((r) => r[2] === "renew")).toBe(false);
   });
 
-  it("changes the harness of the session and warns that earlier messages are not seen", async () => {
+  it("starts a session with New session and opens it", async () => {
     renderApp("/");
-    await screen.findByRole("option", { name: "Home" });
-    const pill = await screen.findByRole("combobox", { name: "Harness" });
-    await waitFor(() => expect(within(pill).getAllByRole("option").length).toBe(2));
-    fireEvent.change(pill, { target: { value: "codex" } });
-    await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "harness", "home-father", "--harness", "codex"]));
-    expect(await screen.findByText(/does not see the earlier messages/)).toBeInTheDocument();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "new", "--bot", "father"]));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").sessionByBot).toEqual({ father: "made-1" }));
+  });
+
+  it("sends with the harness and model picked under the composer", async () => {
+    renderApp("/");
+    await ready();
+    expect(openOptions("Harness and model").map((option) => option.getAttribute("data-value"))).toEqual(expect.arrayContaining(["claude:default", "codex:default", "codex:m1"]));
+    pickValue("Harness and model", "codex:m1");
+    type("hello");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(sendArgv()).toEqual(["chat", "send", "--harness", "codex", "--model", "m1", "--context-url", "/", "--", "home-father", "hello"]);
+  });
+
+  it("a harness that is not ready shows its reason and keeps Send closed", async () => {
+    notReady = true;
+    renderApp("/");
+    await dock();
+    expect(await screen.findByText("The harness claude is not ready.")).toBeInTheDocument();
+    type("hello");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("shows a reply while it streams, then what the PC stored, and keeps the partial text of a failed one", async () => {
+    streamEvents = [{ event: "delta", text: "echo: " }, { event: "delta", text: "hi" }];
+    streamEnd = { ok: false, schema: "vt.error.v1", error: { code: "HARNESS", message: "claude exited with code 1" } };
+    renderApp("/");
+    await ready();
+    type("hi");
+    sendClick();
+    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
+    expect(screen.getByText("claude exited with code 1")).toBeInTheDocument();
+    expect(screen.getByText("echo: hi")).toBeInTheDocument();
+    streamEnd = null;
+    streamEvents = [{ event: "delta", text: "again" }];
+    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(streams[1]).toEqual(streams[0]);
   });
 
   it("opens the dock on a bot from the nav", async () => {
@@ -248,15 +386,47 @@ describe("Bot Dock on every page", () => {
     expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").bot).toBe("analyst");
   });
 
-  it("shows the context card of a stored message", async () => {
+  it("shows what was sent with a stored message", async () => {
     messages["home-father"] = [
-      { id: "m1", session_id: "home-father", role: "user", content: "What does this do?", created_at: NOW, context: contextRecord },
+      { id: "m1", session_id: "home-father", role: "user", content: "What does this do?", created_at: NOW, harness: "claude", context: contextRecord },
     ];
     renderApp("/alphas/x");
-    const card = await screen.findByTestId("context-card");
-    expect(within(card).getByText("Context sent to claude")).toBeInTheDocument();
-    expect(within(card).getByText("page: /alphas/x?run=r")).toBeInTheDocument();
-    expect(within(card).getByText("alpha: x · lookback 20")).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("What was sent"));
+    expect(screen.getByText("alpha: x · lookback 20")).toBeInTheDocument();
+    expect(screen.getByText("run: r · sharpe 1.2")).toBeInTheDocument();
+    expect(screen.getByText(/321.*bytes to claude · nothing redacted/)).toBeInTheDocument();
+  });
+
+  it("Open in Chat opens the session with the page attached", async () => {
+    renderApp("/alphas/x?run=r");
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Chat" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=home-father&context=%2Falphas%2Fx%3Frun%3Dr"));
+  });
+
+  it("Ctrl+Shift+D hides the dock and shows it again", async () => {
+    renderApp("/alphas/x");
+    await ready();
+    fireEvent.keyDown(document.body, { code: "KeyD", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.queryByTestId("bot-dock")).toBeNull());
+    expect(JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}").open).toBe(false);
+    fireEvent.keyDown(document.body, { code: "KeyD", ctrlKey: true, shiftKey: true });
+    expect(await dock()).toBeInTheDocument();
+  });
+
+  it("marks the Bot Dock button while a turn runs in a hidden dock", async () => {
+    hold = true;
+    renderApp("/alphas/x");
+    await ready();
+    type("hello");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Bot Dock" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { code: "KeyD", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.queryByTestId("bot-dock")).toBeNull());
+    expect(screen.getByRole("button", { name: "Bot Dock, a bot is answering" })).toBeInTheDocument();
+    release?.();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Bot Dock" })).toBeInTheDocument());
   });
 });
 

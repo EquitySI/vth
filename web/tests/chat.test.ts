@@ -14,6 +14,9 @@ import {
   startChatSend,
 } from "../src/api/commands";
 import { dismissJob } from "../src/api/jobs";
+import { hitsOf, messageOf as chatMessageOf, sendMessage, sessionOf, usageOf } from "../src/screens/chat/client";
+import { type DockLoad, HIDDEN, inPickerOrder } from "../src/screens/dock/client";
+import { composeDock } from "../src/screens/dock/useDock";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
 
 const seen: string[][] = [];
@@ -350,5 +353,102 @@ describe("chat command wrappers", () => {
       "new",
       "hello",
     ]);
+  });
+});
+
+describe("the Chat and Bot Dock clients", () => {
+  const raw = { id: "s_1", harness: "claude", model: "m1", reasoning: null, conversation_id: null, title: "T", created_at: "2026-11-30T09:00:00Z", updated_at: "2026-11-30T09:30:00Z", message_count: 2, bot_id: "analyst", schedule_id: "morning-report", home: false, home_until: null };
+
+  it("sessionOf adds the schedule run only for a scheduled session", () => {
+    expect(sessionOf(raw, { name: "Morning report" }).schedule_run).toEqual({ schedule_name: "Morning report", started_at: "2026-11-30T09:00:00Z", trigger: "schedule" });
+    expect(sessionOf(raw).schedule_run).toBeUndefined();
+    expect(sessionOf({ ...raw, schedule_id: null }, { name: "x" }).schedule_run).toBeUndefined();
+    expect(sessionOf({ ...raw, home: true }).home).toBe(true);
+  });
+
+  it("messageOf keeps the facts of the page that went with a message and never its text", () => {
+    const context = { url: "/paper", kind: "page", summary: ["page /paper"], bytes: 4, truncated: false, redacted: 1, sent_to: "claude", text: "secret page text" };
+    const row = chatMessageOf({ id: "m", session_id: "s_1", role: "user", content: "hi", created_at: "2026-11-30T09:00:00Z", context } as never);
+    expect(row.context).toEqual({ url: "/paper", kind: "page", summary: ["page /paper"], bytes: 4, truncated: false, redacted: 1, sent_to: "claude" });
+    expect(JSON.stringify(row)).not.toContain("secret page text");
+    expect(chatMessageOf({ id: "m", session_id: "s_1", role: "assistant", content: "x", created_at: "2026-11-30T09:00:00Z" } as never).context).toBeNull();
+  });
+
+  it("usageOf keeps the three figures and nothing else", () => {
+    expect(usageOf({ input_tokens: 10, output_tokens: 5, total_cost_usd: 0.01, other: 1 })).toEqual({ input_tokens: 10, output_tokens: 5, total_cost_usd: 0.01 });
+    expect(usageOf({ input_tokens: "10" })).toBeNull();
+    expect(usageOf(null)).toBeNull();
+    expect(usageOf({ output_tokens: Number.NaN })).toBeNull();
+  });
+
+  it("hitsOf lists a chat once, with its newest matching line and its bot", () => {
+    const found = [
+      { session_id: "s_1", session_title: "A", content: "old   line", created_at: "2026-11-01T00:00:00Z" },
+      { session_id: "s_1", session_title: "A", content: "new\nline", created_at: "2026-11-02T00:00:00Z" },
+      { session_id: "s_2", session_title: "B", content: "x", created_at: "2026-11-03T00:00:00Z" },
+    ];
+    const hits = hitsOf(found, new Map([["s_1", "analyst"]]));
+    expect(hits).toEqual([
+      { session_id: "s_1", title: "A", bot_id: "analyst", updated_at: "2026-11-02T00:00:00Z", snippet: "new line" },
+      { session_id: "s_2", title: "B", bot_id: null, updated_at: "2026-11-03T00:00:00Z", snippet: "x" },
+    ]);
+  });
+
+  it("sendMessage sends the harness, the model and the page before the text, and streams the text so far", async () => {
+    const message = { id: "m_2", session_id: "s_1", role: "assistant", content: "echo: hi", created_at: "2026-11-30T09:00:01Z" };
+    setTransport(
+      fake(() => ({ ok: true, schema: "vt.chat.send.v1", data: { session: raw, message, usage: { input_tokens: 3 } } }), [
+        { event: "delta", text: "echo" },
+        { event: "delta", text: ": hi" },
+      ]),
+    );
+    const parts: string[] = [];
+    const result = await sendMessage("s_1", "hi", (text) => parts.push(text), undefined, { harness: "claude", model: "m1", context_url: "/paper" });
+    expect(seen[0]).toEqual(["chat", "send", "--harness", "claude", "--model", "m1", "--context-url", "/paper", "--", "s_1", "hi"]);
+    expect(parts).toEqual(["echo", "echo: hi"]);
+    expect(result.message.content).toBe("echo: hi");
+    expect(result.usage).toEqual({ input_tokens: 3, output_tokens: undefined, total_cost_usd: undefined });
+  });
+
+  it("sendMessage leaves the model to the harness for 'default' and rejects a reply without a message", async () => {
+    setTransport(fake(() => ({ ok: true, schema: "vt.chat.send.v1", data: {} })));
+    await expect(sendMessage("s_1", "hi", () => {}, undefined, { model: "default" })).rejects.toBeDefined();
+    expect(seen[0]).toEqual(["chat", "send", "--", "s_1", "hi"]);
+  });
+
+  it("inPickerOrder puts Home first, the other sessions newest first and History last", () => {
+    const at = (id: string, updated: string, home_until: string | null = null) => ({ ...raw, id, updated_at: updated, home_until });
+    const home = at("h", "2026-11-01T00:00:00Z");
+    const order = inPickerOrder(home, [at("old", "2026-11-02T00:00:00Z"), home, at("hist", "2026-11-09T00:00:00Z", "2026-11-09T00:00:00Z"), at("new", "2026-11-05T00:00:00Z")]);
+    expect(order.map((session) => session.id)).toEqual(["h", "new", "old", "hist"]);
+  });
+});
+
+describe("composeDock", () => {
+  const bot = { id: "father", name: "Father", enabled: true, harness: "claude" };
+  const stored = { bot, sessions: [], active_session: "s_1", messages: [{ id: "m_1", role: "user" as const, content: "earlier", created_at: "2026-11-30T09:00:00Z", harness: "claude", context: null }], harness_ready: true };
+  const load: DockLoad = { view: stored, harnesses: [{ name: "claude", display_name: "Claude", ready: true, models: ["default"] }] as never, server_name: null };
+  const turn = (change: Partial<Record<string, unknown>> = {}) => ({ id: 1, bot: "father", session: "s_1", text: "hi", base: 1, page: "/paper", at: "2026-11-30T09:01:00Z", state: "streaming", streamed: "ec", error: null, seconds: 0, reply: null, ...change }) as never;
+
+  it("shows nothing while the dock is hidden", () => {
+    expect(composeDock(HIDDEN, null, { sendContext: true, page: "/paper" }, null)).toBeNull();
+  });
+
+  it("lays the running turn over the stored messages and keeps the page it was sent with", () => {
+    const view = composeDock(load, turn(), { sendContext: false, page: "/data" }, null);
+    expect(view?.messages.map((message) => message.content)).toEqual(["earlier", "hi"]);
+    expect(view?.turn).toEqual({ state: "streaming", text: "ec", error: null });
+    expect(view?.context_line).toEqual({ on: true, url: "/paper", sent_to: "claude" });
+  });
+
+  it("does not show the message twice once the PC stored it", () => {
+    const two: DockLoad = { ...load, view: { ...stored, messages: [...stored.messages, { ...stored.messages[0]!, id: "m_2", content: "hi" }] } };
+    expect(composeDock(two, turn(), { sendContext: true, page: "/paper" }, null)?.messages).toHaveLength(2);
+  });
+
+  it("follows the switch and the page when no turn runs", () => {
+    const view = composeDock(load, null, { sendContext: false, page: "/data" }, null);
+    expect(view?.turn).toBeNull();
+    expect(view?.context_line).toEqual({ on: false, url: "/data", sent_to: "claude" });
   });
 });

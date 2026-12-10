@@ -14,6 +14,7 @@ import { en } from "../src/locales/en";
 import { TERMS } from "../src/i18n/terms";
 import { traceTranslations, translate as translateWords } from "../src/i18n/translate";
 import { vi as viMessages } from "../src/locales/vi";
+import { BotDock } from "../src/components/dock/BotDock";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
 import { Chat } from "../src/pages/Chat";
@@ -379,25 +380,90 @@ describe("operations pages", () => {
   });
 
   it("Chat in English and Vietnamese", async () => {
-    const first = renderIn("en", <Chat />);
-    expect(h1()).toBe("Agent Chat");
-    expect(screen.getByRole("button", { name: /New Session/ })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Search messages...")).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "Bot" })).toBeTruthy();
-    expect(body()).toContain("Ready to chat with agent");
+    const first = renderIn("en", <Chat />, "/", true);
+    expect(await screen.findByText("No conversations yet")).toBeTruthy();
+    expect(h1()).toBe("Chat");
+    expect(screen.getByRole("button", { name: "New chat" })).toBeTruthy();
     noRawKeys();
     first.unmount();
 
-    renderIn("vi", <Chat />);
-    expect(h1()).toBe("Agent Chat");
-    expect(screen.getByRole("button", { name: /Session mới/ })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Tìm tin nhắn...")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Chief of staff" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Không dùng bot (chat thường)" })).toBeTruthy();
-    expect(body()).toContain("Sẵn sàng chat với agent");
-    expect(await screen.findByText(/Chưa có session nào/)).toBeTruthy();
-    expect(body()).not.toContain("New Session");
+    renderIn("vi", <Chat />, "/", true);
+    expect(await screen.findByText("Chưa có hội thoại nào")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Chat mới" })).toBeTruthy();
+    expect(body()).not.toContain("No conversations yet");
     noRawKeys();
+  });
+
+  it("every text of Chat and the Bot Dock has a Vietnamese entry", async () => {
+    const session = { id: "s_1", harness: "claude", model: "m1", reasoning: null, conversation_id: null, title: "Morning check", created_at: "2026-11-30T09:00:00Z", updated_at: "2026-11-30T09:30:00Z", message_count: 2, bot_id: "analyst", schedule_id: "morning-report", home: false, home_until: null };
+    const stored = [
+      { id: "m_1", session_id: "s_1", role: "user", content: "How did paper do overnight?", created_at: "2026-11-30T09:29:40Z", harness: "claude", context: { url: "/paper", kind: "page", summary: ["page /paper"], bytes: 420, truncated: false, redacted: 0, sent_to: "claude", text: "x" } },
+      { id: "m_2", session_id: "s_1", role: "assistant", content: "Equity is up.", created_at: "2026-11-30T09:30:00Z" },
+    ];
+    const harness = { name: "claude", display_name: "Claude", status: "ready", detected: true, path: "/bin/claude", version: "1", enabled: true, default_model: "m1", extra_args: [], login_hint: null };
+    const chatTransport: Transport = {
+      async run(argv) {
+        const [a, b, c] = argv;
+        if (a === "bots" && b === "list") return ok(FIXTURE_BOTS_LIST);
+        if (a === "chat" && b === "harnesses") return ok({ items: [harness, { ...harness, name: "codex", display_name: "Codex", status: "not_detected", detected: false }] });
+        if (a === "chat" && b === "models") return ok({ harness: c, items: [{ id: "m1", name: "M1", is_default: true }], source: "static" });
+        if (a === "chat" && b === "sessions" && c === "list") return ok({ items: [session] });
+        if (a === "chat" && b === "sessions" && c === "show") return ok({ session, messages: stored });
+        if (a === "chat" && b === "sessions" && c === "home") return ok({ session: { ...session, home: true, title: "Home" }, created: false });
+        if (a === "remote" && b === "status") return ok({ running: true, server: { name: "workstation" }, devices: { active: 0 }, pending_codes: 0 });
+        if (a === "runs" && b === "list") return ok({ total: 1, page: 1, page_size: 5, items: [{ id: "r_1", alpha: "mom_demo", dataset: "sample_panel", kind: "backtest" }] });
+        if (a === "data" && b === "list") return ok({ items: [{ id: "sample_panel", interval: "1m", rows: 7500 }] });
+        if (a === "bots" && b === "schedules") return ok({ items: [{ bot_id: "analyst", id: "morning-report", name: "Morning report" }], total: 1, scheduler: { enabled: true, running: true } });
+        return ok({});
+      },
+      stream() {
+        throw new Error("no stream");
+      },
+    };
+    setTransport(chatTransport);
+    const { unmount } = renderIn("en", <Chat />, "/chat?session=s_1", true);
+    await screen.findByText("Equity is up.");
+    const seen: string[] = [...textsOf(document.body)];
+    fireEvent.click(document.querySelector("button[aria-expanded=false]") as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    seen.push(...textsOf(document.body));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    unmount();
+    expect(wordsMissing(seen.filter((text) => !/Morning check|Morning report|workstation|analyst|Analyst|^\d|bytes to claude|^claude · m1$/i.test(text)))).toEqual([]);
+  });
+
+  it("every text of the Bot Dock has a Vietnamese entry", async () => {
+    const session = { id: "s_1", harness: "claude", model: "m1", reasoning: null, conversation_id: null, title: "Home", created_at: "2026-11-30T09:00:00Z", updated_at: "2026-11-30T09:30:00Z", message_count: 2, bot_id: "father", schedule_id: null, home: true, home_until: "2026-12-01T09:00:00Z" };
+    const stored = [
+      { id: "m_1", session_id: "s_1", role: "user", content: "How did paper do overnight?", created_at: "2026-11-30T09:29:40Z", harness: "claude", context: { url: "/paper", kind: "page", summary: ["page /paper"], bytes: 420, truncated: false, redacted: 0, sent_to: "claude", text: "x" } },
+      { id: "m_2", session_id: "s_1", role: "assistant", content: "Equity is up.", created_at: "2026-11-30T09:30:00Z" },
+    ];
+    const harness = { name: "claude", display_name: "Claude", status: "ready", detected: true, path: "/bin/claude", version: "1", enabled: true, default_model: "m1", extra_args: [], login_hint: null };
+    setTransport({
+      async run(argv) {
+        const [a, b, c] = argv;
+        if (a === "bots" && b === "list") return ok(FIXTURE_BOTS_LIST);
+        if (a === "chat" && b === "harnesses") return ok({ items: [harness] });
+        if (a === "chat" && b === "models") return ok({ harness: c, items: [{ id: "m1", name: "M1", is_default: true }], source: "static" });
+        if (a === "chat" && b === "sessions" && c === "home") return ok({ session, created: false });
+        if (a === "chat" && b === "sessions" && c === "list") return ok({ items: [session] });
+        if (a === "chat" && b === "sessions" && c === "show") return ok({ session, messages: stored });
+        if (a === "remote" && b === "status") return ok({ running: true, server: { name: "workstation" }, devices: { active: 0 }, pending_codes: 0 });
+        return ok({});
+      },
+      stream() {
+        throw new Error("no stream");
+      },
+    });
+    const state = { open: true, width: 380, bot: "father", sessionByBot: {}, sendContext: true };
+    const { unmount } = renderIn("en", <BotDock state={state} patch={() => {}} page={{ url: "/paper", contextUrl: "/paper" }} onBusyChange={() => {}} />, "/paper", true);
+    await screen.findByText("Equity is up.");
+    const seen: string[] = [...textsOf(document.body)];
+    const closed = document.querySelector("button[aria-expanded=false]");
+    if (closed) fireEvent.click(closed);
+    seen.push(...textsOf(document.body));
+    unmount();
+    expect(wordsMissing(seen.filter((text) => !/Home|workstation|Father|^F$|^Resize the dock$|^\d|bytes to claude|^claude · m1$/i.test(text)))).toEqual([]);
   });
 
   it("JobsTray in English and Vietnamese", async () => {

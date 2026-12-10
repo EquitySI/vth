@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { BotChatPane } from "../src/components/bots/BotChatPane";
-import { Chat } from "../src/pages/Chat";
+import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
+import { Chat, forgetChatMemory } from "../src/pages/Chat";
 import {
   FIXTURE_BOT_ANALYST,
   FIXTURE_BOT_HELPER,
@@ -64,6 +65,7 @@ function makeTransport(opts: FakeTransportOptions = {}): Transport {
 }
 
 afterEach(() => {
+  forgetChatMemory();
   seenRuns.length = 0;
   seenStreams.length = 0;
   setTransport(null);
@@ -309,254 +311,117 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
     });
   });
 
-  describe("Chat page bot select & session chips", () => {
-    it("Bot select defaults to Father and includes enabled bots and 'No bot (plain chat)'", async () => {
-      setTransport(
-        makeTransport({
-          runHandler: (argv) => {
-            if (argv[0] === "bots" && argv[1] === "list") {
-              return { ok: true, schema: "vt.bots.list.v1", data: FIXTURE_BOTS_LIST };
-            }
-            if (argv[0] === "chat" && argv[1] === "harnesses") {
-              return {
-                ok: true,
-                schema: "vt.chat.harnesses.v1",
-                data: {
-                  items: [
-                    { name: "agy", display_name: "Antigravity", status: "ready", detected: true, path: "/bin/agy", version: "1.0", enabled: true, default_model: "gemini", extra_args: [] },
-                  ],
-                },
-              };
-            }
-            if (argv[0] === "chat" && argv[1] === "models") {
-              return { ok: true, schema: "vt.chat.models.v1", data: { harness: "agy", items: [{ id: "m1", name: "Model 1", is_default: true }] } };
-            }
-            if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "list") {
-              return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: [] } };
-            }
-            return { ok: true, schema: "vt.ok.v1", data: {} };
-          },
-        }),
-      );
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryRouter>
-            <Chat />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        const select = screen.getByRole("combobox", { name: "Bot" }) as HTMLSelectElement;
-        expect(select).toBeInTheDocument();
-        expect(select.options.length).toBeGreaterThan(2);
-      });
-
-      const botSelect = screen.getByRole("combobox", { name: "Bot" }) as HTMLSelectElement;
-      // Default option is Father
-      expect(botSelect.value).toBe("father");
-
-      // Check options in order: Father, enabled bots by name (Analyst, Scout; helper is disabled so excluded), No bot
-      const options = Array.from(botSelect.options).map((o) => ({ value: o.value, text: o.text }));
-      expect(options[0]).toEqual({ value: "father", text: "Chief of staff" });
-      expect(options).toContainEqual({ value: "analyst", text: "Analyst" });
-      expect(options).toContainEqual({ value: "scout", text: "Scout" });
-      // Disabled bot helper must NOT be in the select
-      expect(options.some((o) => o.value === "helper")).toBe(false);
-      // Last option is "No bot (plain chat)"
-      expect(options[options.length - 1]).toEqual({ value: "", text: "No bot (plain chat)" });
+  describe("Chat page bot select & session groups", () => {
+    const AGY = { name: "agy", display_name: "Antigravity", status: "ready", detected: true, path: "/bin/agy", version: "1.0", enabled: true, default_model: "gemini", extra_args: [] };
+    const sessionOf = (id: string, over: Record<string, unknown> = {}) => ({
+      id,
+      harness: "agy",
+      model: "m1",
+      conversation_id: null,
+      title: id,
+      created_at: "2026-11-22T05:00:00Z",
+      updated_at: "2026-11-22T05:05:00Z",
+      message_count: 1,
+      bot_id: null,
+      schedule_id: null,
+      home: false,
+      ...over,
     });
 
-    it("sends with Father sends --bot father, and 'No bot' sends old argv without --bot", async () => {
-      setTransport(
-        makeTransport({
-          runHandler: (argv) => {
-            if (argv[0] === "bots" && argv[1] === "list") {
-              return { ok: true, schema: "vt.bots.list.v1", data: FIXTURE_BOTS_LIST };
-            }
-            if (argv[0] === "chat" && argv[1] === "harnesses") {
-              return {
-                ok: true,
-                schema: "vt.chat.harnesses.v1",
-                data: {
-                  items: [
-                    { name: "agy", display_name: "Antigravity", status: "ready", detected: true, path: "/bin/agy", version: "1.0", enabled: true, default_model: "gemini", extra_args: [] },
-                  ],
-                },
-              };
-            }
-            if (argv[0] === "chat" && argv[1] === "models") {
-              return { ok: true, schema: "vt.chat.models.v1", data: { harness: "agy", items: [{ id: "m1", name: "Model 1", is_default: true }] } };
-            }
-            if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "list") {
-              return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: [] } };
-            }
-            return { ok: true, schema: "vt.ok.v1", data: {} };
-          },
-          streamEvents: [{ event: "delta", text: "done" }],
-        }),
-      );
+    function chatBackend(listed: unknown[], extra: Partial<FakeTransportOptions> = {}) {
+      const sessions = [...listed];
+      return makeTransport({
+        runHandler: (argv) => {
+          if (argv[0] === "bots" && argv[1] === "list") return { ok: true, schema: "vt.bots.list.v1", data: FIXTURE_BOTS_LIST };
+          if (argv[0] === "chat" && argv[1] === "harnesses") return { ok: true, schema: "vt.chat.harnesses.v1", data: { items: [AGY] } };
+          if (argv[0] === "chat" && argv[1] === "models") {
+            return { ok: true, schema: "vt.chat.models.v1", data: { harness: "agy", items: [{ id: "m1", name: "Model 1", is_default: true }] } };
+          }
+          if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
+          if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "show") {
+            return { ok: true, schema: "vt.chat.sessions.show.v1", data: { session: sessions.find((one) => (one as { id: string }).id === argv[3]), messages: [] } };
+          }
+          if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "new") {
+            const bot = argv.includes("--bot") ? argv[argv.indexOf("--bot") + 1] : null;
+            const made = sessionOf(`s_new_${seenRuns.filter((one) => one.argv[2] === "new").length}`, { bot_id: bot, title: "New chat", message_count: 0 });
+            sessions.unshift(made);
+            return { ok: true, schema: "vt.chat.sessions.new.v1", data: made };
+          }
+          return { ok: true, schema: "vt.ok.v1", data: {} };
+        },
+        ...extra,
+      });
+    }
 
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryRouter>
+    function renderChat(at = "/chat") {
+      return render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <MemoryRouter initialEntries={[at]}>
             <Chat />
           </MemoryRouter>
         </QueryClientProvider>,
       );
+    }
 
-      await waitFor(() => {
-        expect(screen.getByRole("combobox", { name: "Bot" })).toBeInTheDocument();
-        expect(screen.getByText("Model 1")).toBeInTheDocument();
-      });
-
-      // 1. Send with default (Father)
-      const input = screen.getByPlaceholderText(/type a message/i);
-      fireEvent.change(input, { target: { value: "father question" } });
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-      await waitFor(() => {
-        expect(seenStreams.length).toBe(1);
-      });
-
-      expect(seenStreams[0]).toEqual([
-        "chat",
-        "send",
-        "--new",
-        "--bot",
-        "father",
-        "--harness",
-        "agy",
-        "--model",
-        "m1",
-        "--",
-        "new",
-        "father question",
-      ]);
-
-      // Click New Session to reset
-      fireEvent.click(screen.getByRole("button", { name: /new session/i }));
-
-      // 2. Select "No bot (plain chat)"
-      const botSelect = screen.getByRole("combobox", { name: "Bot" });
-      fireEvent.change(botSelect, { target: { value: "" } });
-
-      fireEvent.change(screen.getByPlaceholderText(/type a message/i), { target: { value: "plain chat prompt" } });
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-      await waitFor(() => {
-        expect(seenStreams.length).toBe(2);
-      });
-
-      // No bot: no --bot, and the same `--` before the positionals
-      expect(seenStreams[1]).toEqual([
-        "chat",
-        "send",
-        "--new",
-        "--harness",
-        "agy",
-        "--model",
-        "m1",
-        "--",
-        "new",
-        "plain chat prompt",
-      ]);
-      expect(seenStreams[1]).not.toContain("--bot");
+    it("the bot select of New chat lists 'No bot (plain chat)' first, then the bots, and a bot that is off cannot be picked", async () => {
+      setTransport(chatBackend([]));
+      renderChat();
+      fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
+      const options = openOptions("Bot", await screen.findByRole("dialog"));
+      expect(options.map((option) => option.getAttribute("data-value"))).toEqual(["", "father", "analyst", "scout", "helper"]);
+      expect(options[0]).toHaveTextContent("No bot (plain chat)");
+      expect(options[1]).toHaveTextContent("Father");
+      expect(options[4]).toHaveAttribute("aria-disabled", "true");
     });
 
-    it("displays small session chip linking to /bots/<id>?tab=chat&session=<session>", async () => {
-      const mockSessions = [
-        {
-          id: "s_analyst_1",
-          harness: "claude",
-          model: "sonnet",
-          conversation_id: "c-1",
-          title: "Analyst Chat",
-          created_at: "2026-11-22T05:00:00Z",
-          updated_at: "2026-11-22T05:05:00Z",
-          message_count: 3,
-          bot_id: "analyst",
-        },
-        {
-          id: "s_deleted_2",
-          harness: "claude",
-          model: "haiku",
-          conversation_id: "c-2",
-          title: "Old Chat",
-          created_at: "2026-11-22T04:00:00Z",
-          updated_at: "2026-11-22T04:05:00Z",
-          message_count: 1,
-          bot_id: "deleted_legacy_bot",
-        },
-        {
-          id: "s_plain_3",
-          harness: "agy",
-          model: "m1",
-          conversation_id: "c-3",
-          title: "Plain Chat",
-          created_at: "2026-11-22T03:00:00Z",
-          updated_at: "2026-11-22T03:05:00Z",
-          message_count: 5,
-          bot_id: null,
-        },
-      ];
+    it("New chat with a bot starts it with --bot, and with no bot starts it with the harness, then the message goes to that session", async () => {
+      setTransport(chatBackend([sessionOf("s_old")], { streamEvents: [{ event: "delta", text: "done" }], streamResult: { ok: true, schema: "vt.chat.send.v1", data: { message: { id: "m_r", role: "assistant", content: "done", created_at: "2026-11-22T05:06:00Z" } } } }));
+      renderChat("/chat?session=s_old");
+      await screen.findByRole("textbox", { name: "Message" });
 
+      // 1. A chat with the chief of staff
+      fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      const dialog = await screen.findByRole("dialog");
+      pickValue("Bot", "father", dialog);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Start chat" }));
+      await waitFor(() => expect(seenRuns.map((one) => one.argv)).toContainEqual(["chat", "sessions", "new", "--bot", "father"]));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      // The new chat is open once the address has moved and its messages are read.
+      await waitFor(() => expect(selectControl("Chat")).toHaveTextContent("New chat"));
+      await waitFor(() => expect(screen.queryByLabelText("Loading the messages")).toBeNull());
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "father question" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(seenStreams.length).toBe(1));
+      expect(seenStreams[0]).toEqual(["chat", "send", "--", "s_new_1", "father question"]);
+
+      // 2. A plain chat
+      await waitFor(() => expect(screen.getByRole("button", { name: "New chat" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+      const second = await screen.findByRole("dialog");
+      pickValue("Bot", "", second);
+      await waitFor(() => expect(within(second).getByRole("button", { name: "Start chat" })).toBeEnabled());
+      fireEvent.click(within(second).getByRole("button", { name: "Start chat" }));
+      await waitFor(() => expect(seenRuns.map((one) => one.argv)).toContainEqual(["chat", "sessions", "new", "--harness", "agy"]));
+      // No bot: no --bot on the command that starts the chat
+      expect(seenRuns.map((one) => one.argv).filter((argv) => argv[2] === "new")[1]).not.toContain("--bot");
+    });
+
+    it("groups the chats by bot in the dropdown: a known bot by its name, a deleted one by its id, plain chats last", async () => {
       setTransport(
-        makeTransport({
-          runHandler: (argv) => {
-            if (argv[0] === "bots" && argv[1] === "list") {
-              return { ok: true, schema: "vt.bots.list.v1", data: FIXTURE_BOTS_LIST };
-            }
-            if (argv[0] === "chat" && argv[1] === "harnesses") {
-              return {
-                ok: true,
-                schema: "vt.chat.harnesses.v1",
-                data: {
-                  items: [
-                    { name: "agy", display_name: "Antigravity", status: "ready", detected: true, path: "/bin/agy", version: "1.0", enabled: true, default_model: "gemini", extra_args: [] },
-                  ],
-                },
-              };
-            }
-            if (argv[0] === "chat" && argv[1] === "models") {
-              return { ok: true, schema: "vt.chat.models.v1", data: { harness: "agy", items: [{ id: "m1", name: "Model 1", is_default: true }] } };
-            }
-            if (argv[0] === "chat" && argv[1] === "sessions" && argv[2] === "list") {
-              return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: mockSessions } };
-            }
-            return { ok: true, schema: "vt.ok.v1", data: {} };
-          },
-        }),
+        chatBackend([
+          sessionOf("s_analyst_1", { title: "Analyst Chat", bot_id: "analyst", updated_at: "2026-11-22T05:05:00Z" }),
+          sessionOf("s_deleted_2", { title: "Old Chat", bot_id: "deleted_legacy_bot", updated_at: "2026-11-22T04:05:00Z" }),
+          sessionOf("s_plain_3", { title: "Plain Chat", updated_at: "2026-11-22T03:05:00Z" }),
+        ]),
       );
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryRouter>
-            <Chat />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("Analyst Chat")).toBeInTheDocument();
-        expect(screen.getByText("Old Chat")).toBeInTheDocument();
-        expect(screen.getByText("Plain Chat")).toBeInTheDocument();
-      });
-
-      // 1. Session with known bot (analyst) -> chip "Analyst" linking to /bots/analyst?tab=chat&session=s_analyst_1
-      const analystChip = screen.getByRole("link", { name: "Analyst" });
-      expect(analystChip).toHaveAttribute("href", "/bots/analyst?tab=chat&session=s_analyst_1");
-
-      // 2. Session with unknown/deleted bot -> chip "deleted bot" linking to /bots/deleted_legacy_bot?tab=chat&session=s_deleted_2
-      const deletedChip = screen.getByRole("link", { name: "deleted bot" });
-      expect(deletedChip).toHaveAttribute("href", "/bots/deleted_legacy_bot?tab=chat&session=s_deleted_2");
-
-      // 3. Plain session without bot_id -> no bot chip
-      expect(screen.queryByRole("link", { name: "Plain Chat" })).not.toBeInTheDocument();
+      renderChat();
+      expect(await screen.findByRole("heading", { level: 1, name: "Analyst" })).toBeInTheDocument();
+      const options = openOptions("Chat");
+      expect(options.map((option) => option.getAttribute("data-value"))).toEqual(["s_analyst_1", "s_deleted_2", "s_plain_3"]);
+      const list = document.getElementById(selectControl("Chat").getAttribute("aria-controls") ?? "") as HTMLElement;
+      expect(within(list).getByText("Analyst")).toBeInTheDocument();
+      expect(within(list).getByText("deleted_legacy_bot")).toBeInTheDocument();
+      expect(within(list).getByText("Plain chats")).toBeInTheDocument();
     });
   });
 });

@@ -1,0 +1,312 @@
+import { ApiError as CliApiError, opt, stream } from "../../api/cli";
+import { botsList } from "../../api/bots";
+import {
+  chatHarnessesList,
+  chatModels,
+  chatSearch,
+  chatSessionDelete,
+  chatSessionNew,
+  chatSessionRename,
+  chatSessionShow,
+  chatSessionsList,
+  type ChatMessage,
+  type ChatSession as CliSession,
+  type HarnessInfo,
+} from "../../api/chat";
+import { datasetsList } from "../../api/datasets";
+import type { DockContextEvent, DockMessage, DockSession } from "../../api/dock-types";
+import { runsList } from "../../api/runs";
+import { schedulesList } from "../../api/schedules";
+import { readRemote } from "../../api/shell";
+import type {
+  ChatApi,
+  ChatBotChoice,
+  ChatContext,
+  ChatMessageRow,
+  ChatSearchHit,
+  ChatSession,
+  ChatView,
+  HarnessChoice,
+  NewChatInput,
+  PageContextChoice,
+  SendResult,
+  TurnUsage,
+} from "../../design/contract/chat";
+import { IDLE_TURN } from "../../design/contract/chat";
+import { apiError } from "../../design/contract/common";
+import { NBSP } from "./format";
+
+// The design's `ChatApi` over the commands of Chat (Spec 16 section 18.24, Spec 29): `chat sessions list|show|new|
+// rename|delete`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send`. Nothing here is mock
+// data. The PC pushes no events, so `subscribe` never calls back: a message another client writes arrives with the next
+// read of the page.
+
+/** The newest rows of `runs list` and `data list` that Attach offers. */
+export const ATTACH_ROWS = 5;
+/** The sessions the list shows (Spec 16 section 18.24). */
+export const SESSION_LIMIT = 100;
+
+/** The error of a call as the screens show it: the CLI's code and message stay. */
+export function asChatError(error: unknown): unknown {
+  if (error instanceof CliApiError) {
+    return apiError(error.kind, error.message, { problems: error.problems.map((message) => ({ field: "", message })), command: "chat" });
+  }
+  if (error instanceof Error && error.name === "ApiError") {
+    return error;
+  }
+  return apiError("NETWORK", "Cannot reach the PC.", { retryable: true });
+}
+
+async function guard<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw asChatError(error);
+  }
+}
+
+/** A session of the CLI as the design's `ChatSession`. A session list item carries `home` of the Home change. */
+export function sessionOf(item: CliSession | DockSession, schedule?: { name: string } | null): ChatSession {
+  const home = "home" in item ? item.home === true : false;
+  return {
+    id: item.id,
+    title: item.title,
+    harness: item.harness,
+    model: item.model,
+    bot_id: item.bot_id,
+    updated_at: item.updated_at,
+    message_count: item.message_count,
+    home,
+    schedule_id: item.schedule_id,
+    ...(item.schedule_id && schedule ? { schedule_run: { schedule_name: schedule.name, started_at: item.created_at, trigger: "schedule" as const } } : {}),
+  };
+}
+
+/** What `start` and the stored message say about the page that went with a message: the facts, never the text. */
+export function contextOf(value: DockContextEvent | null | undefined): ChatContext | null {
+  if (!value) {
+    return null;
+  }
+  return {
+    url: value.url,
+    kind: value.kind,
+    summary: value.summary,
+    bytes: value.bytes,
+    truncated: value.truncated,
+    redacted: value.redacted,
+    sent_to: value.sent_to,
+  };
+}
+
+export function messageOf(message: ChatMessage | DockMessage): ChatMessageRow {
+  const stored = message as DockMessage;
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    created_at: message.created_at,
+    harness: stored.harness ?? null,
+    model: stored.model ?? null,
+    context: contextOf(stored.context),
+  };
+}
+
+const number = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+
+/** The usage a harness reports; only the three figures the screens show. */
+export function usageOf(value: unknown): TurnUsage | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  const usage: TurnUsage = { input_tokens: number(raw.input_tokens), output_tokens: number(raw.output_tokens), total_cost_usd: number(raw.total_cost_usd) };
+  return usage.input_tokens === undefined && usage.output_tokens === undefined && usage.total_cost_usd === undefined ? null : usage;
+}
+
+const isReady = (harness: HarnessInfo): boolean => harness.status === "ready";
+
+function reasonOf(harness: HarnessInfo): string | null {
+  if (isReady(harness)) {
+    return null;
+  }
+  if (harness.status === "disabled" || harness.enabled === false) {
+    return "Turned off in Settings";
+  }
+  if (!harness.detected || harness.status === "not_detected") {
+    return "Not found on this PC";
+  }
+  return harness.login_hint ? "Sign-in needed" : "Not ready";
+}
+
+/** The harnesses with their models: "default" first, then the ids of `chat models` for a harness that can answer. */
+export async function harnessChoices(): Promise<HarnessChoice[]> {
+  const harnesses = await chatHarnessesList();
+  return Promise.all(
+    harnesses.map(async (harness): Promise<HarnessChoice> => {
+      const ids = isReady(harness)
+        ? await chatModels(harness.name).then(
+            (found) => found.items.map((model) => model.id).filter((id) => id !== "default"),
+            () => [],
+          )
+        : [];
+      return {
+        name: harness.name,
+        display_name: harness.display_name,
+        ready: isReady(harness),
+        reason: reasonOf(harness),
+        login_hint: harness.login_hint ?? null,
+        models: ["default", ...ids],
+      };
+    }),
+  );
+}
+
+async function pageContexts(): Promise<PageContextChoice[]> {
+  const [runs, datasets] = await Promise.all([
+    runsList({ page_size: ATTACH_ROWS }).then((found) => found.runs, () => []),
+    datasetsList().then((found) => found, () => []),
+  ]);
+  return [
+    ...runs.slice(0, ATTACH_ROWS).map((row): PageContextChoice => ({
+      kind: "run",
+      url: `/runs/${encodeURIComponent(row.id)}`,
+      label: row.id,
+      detail: [row.alpha, row.dataset].filter((part) => part).join(" on ") || row.kind,
+    })),
+    ...datasets.slice(0, ATTACH_ROWS).map((row): PageContextChoice => ({
+      kind: "dataset",
+      url: `/datasets/${encodeURIComponent(row.id)}`,
+      label: row.id,
+      detail: [row.interval, row.rows === null ? null : `${row.rows.toLocaleString("en-US").replaceAll(",", NBSP)}${NBSP}rows`].filter((part) => part).join(", ") || "dataset",
+    })),
+  ];
+}
+
+async function botChoices(): Promise<ChatBotChoice[]> {
+  const found = await botsList();
+  return found.items.map((bot) => ({ id: bot.id, name: bot.name, enabled: bot.enabled }));
+}
+
+/** The schedule a session was opened by, by the name `bots schedules list` has; the id while the schedule is deleted. */
+async function scheduleOf(session: CliSession): Promise<{ name: string } | null> {
+  if (!session.schedule_id || !session.bot_id) {
+    return null;
+  }
+  const id = session.schedule_id;
+  const found = await schedulesList({ bot: session.bot_id }).then(
+    (list) => list.items.find((item) => item.id === id) ?? null,
+    () => null,
+  );
+  return { name: found?.name ?? id };
+}
+
+/** The chats and the open one. `sessionId` null opens the newest; an id past the newest 100 is read on its own. */
+async function view(sessionId: string | null, owners: Map<string, string | null>): Promise<ChatView> {
+  const [listed, harnesses, bots, remote, contexts] = await Promise.all([
+    chatSessionsList(SESSION_LIMIT),
+    harnessChoices().catch(() => [] as HarnessChoice[]),
+    botChoices().catch(() => [] as ChatBotChoice[]),
+    readRemote().then((found) => found.server?.name ?? null, () => null),
+    pageContexts().catch(() => [] as PageContextChoice[]),
+  ]);
+  const openId = sessionId ?? listed[0]?.id ?? null;
+  const shown = openId === null ? null : await chatSessionShow(openId);
+  const schedule = shown ? await scheduleOf(shown.session) : null;
+  const sessions = listed.map((item) => sessionOf(item));
+  for (const item of sessions) {
+    owners.set(item.id, item.bot_id);
+  }
+  const active = shown ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf) } : null;
+  const own = active ? harnesses.find((harness) => harness.name === active.session.harness) : undefined;
+  const sessionsShown = active && !sessions.some((item) => item.id === active.session.id) ? [active.session, ...sessions] : sessions;
+  return {
+    sessions: sessionsShown,
+    active,
+    turn: IDLE_TURN,
+    harness_ready: harnesses.length === 0 || own?.ready === true,
+    harness: { name: active?.session.harness ?? harnesses.find((harness) => harness.ready)?.name ?? "", login_hint: own?.login_hint ?? null },
+    bots,
+    harnesses,
+    page_contexts: contexts,
+    server_name: remote,
+  };
+}
+
+/** `chat send`, streamed: the text so far goes to `onDelta`; Stop is `signal`. The harness and model picked for the chat go
+ * as `--harness` and `--model` ("default" leaves the model to the harness), the page as `--context-url`. */
+export function sendMessage(
+  sessionId: string,
+  text: string,
+  onDelta: (text: string) => void,
+  signal?: AbortSignal,
+  options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined },
+): Promise<SendResult> {
+  const argv = [
+    "chat",
+    "send",
+    ...opt("harness", options?.harness),
+    ...opt("model", options?.model === "default" ? undefined : options?.model),
+    ...opt("context-url", options?.context_url),
+    "--",
+    sessionId,
+    text,
+  ];
+  return new Promise<SendResult>((resolve, reject) => {
+    let soFar = "";
+    stream(argv, (event) => {
+      if (event.event === "delta" && typeof event.text === "string") {
+        soFar += event.text;
+        onDelta(soFar);
+      }
+    }).then((handle) => {
+      const stop = () => handle.cancel();
+      signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) {
+        stop();
+      }
+      handle.done.then((envelope) => {
+        signal?.removeEventListener("abort", stop);
+        const data = envelope.data as { message?: ChatMessage; usage?: unknown } | undefined;
+        if (envelope.ok && data?.message) {
+          resolve({ message: messageOf(data.message), usage: usageOf(data.usage) });
+        } else {
+          reject(asChatError(new CliApiError(envelope.error?.code ?? "ERROR", envelope.error?.message ?? "The harness stopped.", envelope.error?.details?.problems ?? [])));
+        }
+      }, (error: unknown) => reject(asChatError(error)));
+    }, (error: unknown) => reject(asChatError(error)));
+  });
+}
+
+/** The hits of `chat search` by chat: a chat is listed once, with the line of its newest matching message. */
+export function hitsOf(found: readonly { session_id: string; session_title: string; content: string; created_at: string }[], owners: ReadonlyMap<string, string | null>): ChatSearchHit[] {
+  const hits = new Map<string, ChatSearchHit>();
+  for (const hit of found) {
+    const known = hits.get(hit.session_id);
+    if (!known || Date.parse(hit.created_at) > Date.parse(known.updated_at)) {
+      hits.set(hit.session_id, {
+        session_id: hit.session_id,
+        title: hit.session_title,
+        bot_id: owners.get(hit.session_id) ?? null,
+        updated_at: hit.created_at,
+        snippet: hit.content.replace(/\s+/g, " ").trim().slice(0, 160),
+      });
+    }
+  }
+  return [...hits.values()];
+}
+
+export function createChatApi(): ChatApi {
+  // The bot of each chat the list has shown, for the hits of a search (a hit does not name its bot).
+  const owners = new Map<string, string | null>();
+  return {
+    view: (sessionId) => guard(() => view(sessionId, owners)),
+    search: (query) => guard(async () => hitsOf(await chatSearch(query), owners)),
+    harnesses: () => guard(harnessChoices),
+    newSession: (input: NewChatInput) =>
+      guard(async () => sessionOf(await chatSessionNew({ ...(input.bot_id ? { bot: input.bot_id } : {}), ...(input.harness ? { harness: input.harness } : {}) }))),
+    rename: (id, title) => guard(async () => sessionOf(await chatSessionRename(id, title))),
+    remove: (id) => guard(async () => ({ id: (await chatSessionDelete(id)).id, deleted: true as const })),
+    send: sendMessage,
+    subscribe: () => () => undefined,
+  };
+}
