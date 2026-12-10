@@ -43,8 +43,9 @@ export interface PluginItem {
 }
 
 export interface PluginsView {
-  /** `services.updater.detect_install_mode()`. */
-  install_mode: "pip_wheel" | "editable_git" | "frozen_sidecar";
+  /** `services.updater.detect_install_mode()`: `pip_wheel`, `editable_git` or `frozen_sidecar` today. Spec 16 section
+   * 18.26 types it `string`: a mode a later build adds is shown, not refused. */
+  install_mode: string;
   /** How a person changes plugins on this machine: "terminal" (Linux, macOS), "by_hand" (Windows: pip by
    * hand), "none" (the desktop app's bundled build). */
   changes: "terminal" | "by_hand" | "none";
