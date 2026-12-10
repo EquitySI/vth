@@ -258,9 +258,10 @@ describe("Logs", () => {
     await waitFor(() => expect(lines()).toHaveLength(13));
     fireEvent.click(table().getByRole("button", { name: /2026-12-10 09:00/ }));
     const refused = screen.getByText("ord-2").closest("dl") as HTMLElement;
-    for (const [label, value] of [["Client order id", "ord-2"], ["Order value", "20 USDT"], ["Price source", "Limit price"], ["Error", "ORDER_VALUE_CAP"], ["Who", "Kim's phone"], ["Account", "fake:a"]]) {
+    const details: [string, string][] = [["Client order id", "ord-2"], ["Order value", "20 USDT"], ["Price source", "Limit price"], ["Error", "ORDER_VALUE_CAP"], ["Who", "Kim's phone"], ["Account", "fake:a"]];
+    for (const [label, value] of details) {
       expect(within(refused).getByText(label)).toBeInTheDocument();
-      expect(within(refused).getAllByText(value as string).length).toBeGreaterThan(0);
+      expect(within(refused).getAllByText(value).length).toBeGreaterThan(0);
     }
     // No file name and no line number (Spec 16 section 18.43).
     expect(document.body.textContent).not.toMatch(/\.jsonl|\.events|\.orders|line \d+/i);
