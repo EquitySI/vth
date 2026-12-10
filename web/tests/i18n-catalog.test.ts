@@ -42,8 +42,9 @@ describe("the catalogs", () => {
   it("hold the design's words and one file for each later area (empty until its package fills it), merged by vi/index.ts", () => {
     expect(Object.keys(pageAreas).sort()).toEqual([...PAGE_AREAS].sort());
     // The workspace file holds the words of the shell and the palette that the design's catalog lacks (NEXT-31), the devices
-    // and settings files those of their screens (NEXT-40), the schedules file those of the schedules screens (ORG-18).
-    const filled = ["workspace", "devices", "settings", "schedules"];
+    // and settings files those of their screens (NEXT-40), the schedules file those of the schedules screens (ORG-18), the
+    // datasets file those of the list and its dialogs (NEXT-41).
+    const filled = ["workspace", "devices", "settings", "schedules", "datasets"];
     for (const name of PAGE_AREAS.filter((area) => !filled.includes(area))) {
       expect(pageAreas[name as keyof typeof pageAreas], name).toEqual({});
     }

@@ -1,0 +1,151 @@
+import { useReducer, useState } from "react";
+import type { DatasetRow } from "../../design/contract/datasets";
+import type { DatasetsCalls } from "../../api/datasets-types";
+import type { Job } from "../../api/jobs";
+import { toErrorView, useResource } from "../shared/resource";
+import { DatasetsView } from "./DatasetsView";
+import { DeleteDialog } from "./DeleteDialog";
+import { ImportDialog } from "./ImportDialog";
+import { StartDialog } from "./StartDialog";
+import { DOWNLOAD_ADDRESS, datasetAddress, symbolListAddress, type RowAction } from "./entries";
+import { withJob, type ListView } from "./list";
+import { initialListModel, isEmptyData, listReducer, type DatasetsData } from "./model";
+
+// The container of S-12: reads `data list --all`, lays the downloads that run in this window over the rows, and runs the
+// row actions and the dialogs. The view draws it all.
+
+export interface DatasetsProps {
+  api: DatasetsCalls;
+  /** The jobs of this window (`useJobs`): a running download is laid over its row. */
+  jobs: readonly Job[];
+  now: () => string;
+  view: ListView;
+  /** Write the view to the address. */
+  onView: (change: Partial<ListView>, options?: { replace?: boolean }) => void;
+  /** Go to an address of the app. */
+  navigate: (address: string) => void;
+}
+
+type Dialog = { kind: "start" | "delete"; id: string } | { kind: "import" } | null;
+
+const RUNNING = ["queued", "running"];
+
+/** The running download or refresh of a dataset, as the row's job, and the live feed this window keeps for it. */
+function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
+  const running = (kind: string, id: string) => jobs.find((entry) => entry.kind === kind && entry.meta.dataset_id === id && RUNNING.includes(entry.state));
+  return items.map((row) => {
+    const job = running("download", row.id);
+    const live = row.live || running("live", row.id) !== undefined;
+    const kept = live === row.live ? row : { ...row, live };
+    return job ? withJob(kept, { id: job.id, percent: Math.round(job.view.percent), label: job.view.label }) : kept;
+  });
+}
+
+export function Datasets({ api, jobs, now, view, onView, navigate }: DatasetsProps) {
+  const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData });
+  const [model, dispatch] = useReducer(listReducer, undefined, initialListModel);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [busy, setBusy] = useState<string[]>([]);
+  const { refresh } = resource;
+
+  const say = (tone: "success" | "info" | "danger", text: string) => dispatch({ type: "announce", announcement: { tone, text } });
+  const failed = (text: string) => (error: unknown) => say("danger", `${text}: ${toErrorView(error).message}`);
+
+  /** What a download or a refresh did, once its job has ended: the list is read again. */
+  const ended = (id: string, what: string) => (job: Job) => {
+    refresh();
+    if (job.state === "succeeded") {
+      const symbols = Array.isArray(job.result?.symbols) ? job.result.symbols.length : null;
+      say("success", symbols === null ? `${id} is ${what === "refresh" ? "up to date" : "downloaded"}.` : `${id} is ${what === "refresh" ? "up to date" : "downloaded"}: ${symbols} symbols.`);
+      dispatch({ type: "fresh", id });
+    } else if (job.state === "cancelled") {
+      say("info", `The ${what} of ${id} was cancelled. Nothing was written.`);
+    } else {
+      say("danger", `The ${what} of ${id} failed: ${job.error?.message ?? "the server gave no reason."}`);
+    }
+  };
+
+  const working = (key: string, run: () => Promise<unknown>) => {
+    setBusy((keys) => [...keys, key]);
+    return run().finally(() => setBusy((keys) => keys.filter((entry) => entry !== key)));
+  };
+
+  const onRow = (action: RowAction, row: DatasetRow) => {
+    switch (action) {
+      case "open":
+        navigate(datasetAddress(row.id));
+        return undefined;
+      case "download":
+        setDialog({ kind: "start", id: row.id });
+        return undefined;
+      case "delete":
+        setDialog({ kind: "delete", id: row.id });
+        return undefined;
+      case "symbols":
+        if (row.market_id) {
+          navigate(symbolListAddress(row.market_id));
+        }
+        return undefined;
+      case "cancel":
+        if (row.job) {
+          api.cancel(row.job.id);
+        }
+        return undefined;
+      case "refresh":
+        return working(`refresh ${row.id}`, () => api.refresh(row.id, ended(row.id, "refresh"))).catch(failed(`${row.id} was not refreshed`));
+      case "export":
+        return working(`export ${row.id}`, () => api.save(row.id)).catch(failed(`${row.id} was not exported`));
+    }
+  };
+
+  const rows = resource.state.data ? { ...resource.state, data: { items: jobsOver(resource.state.data.items, jobs) } } : resource.state;
+  const open = dialog && dialog.kind !== "import" ? (rows.data?.items.find((row) => row.id === dialog.id) ?? null) : null;
+
+  return (
+    <DatasetsView
+      state={rows}
+      model={model}
+      view={view}
+      busy={busy}
+      onView={onView}
+      onRow={onRow}
+      onDownloadNew={() => navigate(DOWNLOAD_ADDRESS)}
+      onImport={() => setDialog({ kind: "import" })}
+      onSample={() =>
+        api.sample().then(() => {
+          refresh();
+          say("success", "The sample was generated.");
+        }, failed("The sample was not generated"))
+      }
+      onRetry={resource.retry}
+      onDismiss={() => dispatch({ type: "dismiss" })}
+    >
+      {dialog?.kind === "start" && open ? (
+        <StartDialog dataset={open} now={now} onStart={(id, start) => api.download(id, start, ended(id, "download"))} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog?.kind === "delete" && open ? (
+        <DeleteDialog
+          dataset={open}
+          onConfirm={() =>
+            api.remove(open.id).then(() => {
+              refresh();
+              say("success", `The data of ${open.id} was deleted.`);
+            })
+          }
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog?.kind === "import" ? (
+        <ImportDialog
+          onImport={(file, id, venue) =>
+            api.importFile(file, id, venue).then(() => {
+              refresh();
+              say("success", `${id} was imported.`);
+            })
+          }
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+    </DatasetsView>
+  );
+}

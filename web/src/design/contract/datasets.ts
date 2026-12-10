@@ -1,5 +1,5 @@
 import { ApiError, type IsoTime } from "./common";
-import type { BarSize, MarketId, MarketType } from "./universe";
+import type { MarketId, MarketType } from "./universe";
 
 // The data of Datasets (S-12) and of one dataset (S-13). A dataset is general, never per symbol: one per
 // broker, market type and bar size (the owner's review of 2026-12-07, contract/universe.ts), holding the
@@ -7,7 +7,15 @@ import type { BarSize, MarketId, MarketType } from "./universe";
 // `data show`, `query`, `sql`, `bars` and `stats` are those of Spec 16 section 18.13 and Spec 27 sections 5, 12
 // to 14. What is assumed beyond the specs is marked GAP.
 
-export type DatasetKind = "broker" | "sample";
+/** The kinds of Spec 27 section 10.4: the design's `broker` is `market` (D-131), and a download with legs, an OHLCV
+ * panel and a merge are `panel`. */
+export type DatasetKind = "venue" | "panel" | "import" | "sample" | "market";
+
+/** One venue of a dataset: a source and one of its markets (`binance` and `spot-usdt`). */
+export interface DatasetVenue {
+  source: string;
+  market: string;
+}
 
 /** A running data job of this dataset (PC): its percent and what it is working on now. */
 export interface DatasetJob {
@@ -23,8 +31,8 @@ export interface Dataset {
   id: string;
   /** The symbols whose bars the dataset holds. It can hold one the list no longer has. */
   symbols: string[];
-  /** The bar size: 1m or 1d. */
-  interval: BarSize;
+  /** The bar size as the dataset has it ("1m", "1d", "60m"): a market dataset has 1m or 1d. */
+  interval: string;
   start: IsoTime | null;
   end: IsoTime | null;
   valid: boolean;
@@ -33,7 +41,13 @@ export interface Dataset {
   /** Kept up to date by the live feed. */
   live: boolean;
   kind: DatasetKind;
-  /** GAP: the broker's market and its symbol list; null for the sample. */
+  /** The source and market of a dataset of one venue; null for a panel, a sample and an unknown venue (Spec 27 10.4). */
+  source: string | null;
+  market: string | null;
+  /** The venues of the dataset: one for a venue, each of a panel, the source markets of a market; [] for a sample or
+   * an unknown venue (Spec 16 section 18.12). */
+  venues: DatasetVenue[];
+  /** The broker's market and its symbol list; null for every kind but market. */
   market_id: MarketId | null;
   /** GAP: the broker, its name and the market type; null for the sample. */
   broker: string | null;

@@ -13,7 +13,6 @@ import { Datasets } from "../src/pages/Datasets";
 import { Devices } from "../src/pages/Devices";
 import { Download } from "../src/pages/Download";
 import { NewAlpha } from "../src/pages/NewAlpha";
-import { Ohlcv } from "../src/pages/Ohlcv";
 import { Optimize } from "../src/pages/Optimize";
 import { Overview } from "../src/pages/Overview";
 import { Paper } from "../src/pages/Paper";
@@ -64,7 +63,8 @@ const TODAY: [string, string, ComponentType][] = [
   ["/connections", "/connections", Connections],
   ["/runs", "/runs", Runs],
   ["/runs/r_1", "/runs/:id", RunDetail],
-  ["/ohlcv", "/ohlcv", Ohlcv],
+  // The OHLCV store is gone (D-122): its address redirects to the datasets that are downloaded.
+  ["/ohlcv", "/ohlcv", Navigate as ComponentType],
   ["/datasets", "/datasets", Datasets],
   ["/datasets/download", "/datasets/download", Download],
   ["/datasets/btc_1d", "/datasets/:id", DatasetView],

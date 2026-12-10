@@ -1,8 +1,16 @@
-import { screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { Datasets } from "../src/pages/Datasets";
-import { Ohlcv } from "../src/pages/Ohlcv";
-import { body, renderIn, useResearchTransport } from "./fixtures/research";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { RouterProvider, createMemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Envelope, type Transport, setTransport } from "../src/api/transport";
+import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
+import { I18nProvider, LOCALE_KEY, type Locale } from "../src/lib/i18n";
+import { datasetsRoutes } from "../src/routes/datasets";
+
+// The datasets list and the download form in both languages: English stays the default, the Vietnamese follows `vt-locale`,
+// and every text of the screens has a Vietnamese entry unless it is a quant, trading or platform term or data.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -12,48 +20,175 @@ vi.mock("../src/api/desktop", () => ({
   pickFolder: vi.fn(async () => null),
 }));
 
-useResearchTransport();
+const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
+
+const HELD = { file: "x.parquet", size_bytes: 1_840_221, modified: "2026-12-06T09:00:00Z", fingerprint: "vt1:ab", rows: 8736 };
+const NOT_HELD = { file: null, size_bytes: null, modified: null, fingerprint: null, rows: null, start: null, end: null, symbols: [] };
+const BASE = {
+  valid: true, problems: [], interval: "1d", start: "2024-01-01T01:00:00Z", end: "2024-06-30T00:00:00Z", refreshable: true, live: false,
+  job: null, error: null, source: "binance", market: "spot-usdt", venues: [{ source: "binance", market: "spot-usdt" }],
+  market_id: null, broker: null, broker_name: null, type: null, listed: [],
+};
+const MARKET = { kind: "market", market_id: "okx_spot", broker: "okx", broker_name: "OKX", type: "spot", listed: ["BTC-USDT", "ETH-USDT"] };
+const ITEMS = [
+  { ...BASE, ...HELD, id: "btc_1d", kind: "venue", symbols: ["BTCUSDT"], state: "downloaded", memory_bytes: 978_432, cached: true },
+  { ...BASE, ...HELD, id: "sample_panel", kind: "sample", source: null, market: null, venues: [], symbols: ["ALPHA"], state: "downloaded", memory_bytes: 112_000, cached: false },
+  { ...BASE, ...NOT_HELD, ...MARKET, id: "okx_spot_1d", state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
+  { ...BASE, ...NOT_HELD, ...MARKET, id: "okx_spot_1m", interval: "1m", state: "failed", error: "cannot reach okx.com: timed out", refreshable: false, memory_bytes: null, cached: false },
+  { ...BASE, ...NOT_HELD, id: "dnse_stock_1d", kind: "market", source: "dnse", market: null, venues: [{ source: "dnse", market: "hose" }], market_id: "dnse_stock", broker: "dnse", broker_name: "DNSE", type: "stock", listed: [], state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
+];
+const SOURCES = [
+  { id: "vietnam", name: "Vietnam market", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] },
+];
+
+const transport: Transport = {
+  async run(argv) {
+    if (argv[0] === "data" && argv[1] === "list") return ok({ items: ITEMS });
+    if (argv[0] === "sources" && argv[1] === "list") return ok({ items: SOURCES });
+    if (argv[0] === "sources" && argv[1] === "groups") return ok({ items: [] });
+    if (argv[0] === "sources" && argv[1] === "symbols") return ok({ items: [{ symbol: "FPT", name: "FPT Corp", exchange: "HOSE", kind: "stock", tradable: true }] });
+    return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
+  },
+  stream() {
+    return { cancel() {}, done: new Promise(() => undefined) };
+  },
+};
+
+function renderAt(locale: Locale, address: string) {
+  localStorage.setItem(LOCALE_KEY, locale);
+  return render(
+    <I18nProvider>
+      <I18nBridge>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RouterProvider router={createMemoryRouter(datasetsRoutes, { initialEntries: [address] })} />
+        </QueryClientProvider>
+      </I18nBridge>
+    </I18nProvider>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setTransport(transport);
+});
+
+afterEach(() => {
+  cleanup();
+  setTransport(null);
+});
+
+const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+function textsOf(root: ParentNode): string[] {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+  }
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no]")) continue;
+    for (const name of NAMED) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
+    }
+  }
+  return [...found];
+}
+
+function exempt(text: string): boolean {
+  const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
+  if (!/\p{L}/u.test(rest)) return true;
+  // "File" is kept in English by the catalog, as in a terminal.
+  return text === "File" || /^(Ctrl|Cmd|Alt|Shift|Esc|Enter|Tab|[A-Z])( [A-Z0-9]+)*$/.test(text);
+}
+
+/** The texts with no Vietnamese entry that are not data or terms. A row's id, venue and error are data. */
+function missing(texts: readonly string[], data: readonly string[]): string[] {
+  return texts.filter((text) => !exempt(text) && !data.some((item) => text.includes(item)) && translate(text, "vi") === text).sort();
+}
+
+const DATA = ["1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sample_panel", "okx_spot_1d", "okx_spot_1m", "dnse_stock_1d", "okx spot-usdt", "binance spot-usdt", "dnse hose", "cannot reach okx.com", "FPT", "HOSE", "Vietnam market", "BTC-USDT", "OKX", "Binance"];
 
 describe("English stays the default", () => {
   it("Datasets", async () => {
-    renderIn("en", <Datasets />);
-    expect(screen.getByRole("link", { name: /Download data/ })).toBeTruthy();
+    renderAt("en", "/datasets");
+    expect(await screen.findByRole("button", { name: "Download new data" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sample data" })).toBeTruthy();
     expect(await screen.findByText("btc_1d")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Memory" })).toBeTruthy();
   });
 
-  it("Ohlcv", async () => {
-    renderIn("en", <Ohlcv />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("OHLCV store");
-    expect(await screen.findByText("BTCUSDT.SPOT")).toBeTruthy();
-    expect(body()).toContain("bars in");
-    expect(screen.getByRole("tab", { name: "Panel for backtests" })).toBeTruthy();
+  it("the download form", async () => {
+    renderAt("en", "/datasets/download");
+    expect(await screen.findByRole("heading", { level: 1, name: "Download new data" })).toBeTruthy();
+    expect(await screen.findByText("FPT")).toBeTruthy();
   });
 });
 
 describe("Vietnamese", () => {
-  it("Datasets", async () => {
-    renderIn("vi", <Datasets />);
-    expect(screen.getByRole("link", { name: /Tải dữ liệu/ })).toBeTruthy();
+  it("Datasets: the title, the actions, the columns and the row states", async () => {
+    renderAt("vi", "/datasets");
+    expect(await screen.findByRole("button", { name: "Tải dữ liệu mới" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dữ liệu mẫu" })).toBeTruthy();
-    expect(screen.getByText(/Tải lên/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Nhập tệp" })).toBeTruthy();
     expect(await screen.findByText("btc_1d")).toBeTruthy();
-    for (const term of ["Dataset", "Source", "Rows", "Symbols", "Interval"]) expect(screen.getByText(term), term).toBeTruthy();
-    expect(screen.getByText("Giai đoạn")).toBeTruthy();
+    for (const name of ["Sàn", "Bộ nhớ", "Trạng thái"]) expect(screen.getByRole("columnheader", { name }), name).toBeTruthy();
+    expect(screen.getAllByText("Chưa tải").length).toBeGreaterThan(0);
+    expect(screen.getByText("Lỗi")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tải xuống okx_spot_1d" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tải lại okx_spot_1m" })).toBeTruthy();
+    
   });
 
-  it("Ohlcv", async () => {
-    renderIn("vi", <Ohlcv />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("OHLCV store");
-    expect(screen.getByRole("link", { name: "Tải dữ liệu" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Sync datasets/ })).toBeTruthy();
-    expect(await screen.findByText("BTCUSDT.SPOT")).toBeTruthy();
-    expect(body()).toContain("Mọi bar đã tải của mọi market");
-    expect(body()).toContain("bars trong");
-    expect(screen.getByRole("tab", { name: "Panel cho backtest" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Biểu đồ" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Tìm symbol…")).toBeTruthy();
-    expect(screen.getByText("Last close")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Thêm bộ lọc/ })).toBeTruthy();
+  it("the start dialog and the import form", async () => {
+    renderAt("vi", "/datasets");
+    fireEvent.click(await screen.findByRole("button", { name: "Tải xuống okx_spot_1d" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox", { name: "Từ" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Nhập tệp" }));
+    const form = await screen.findByRole("dialog");
+    expect(within(form).getByRole("textbox", { name: translate("Source", "vi") })).toBeTruthy();
+    expect(within(form).getByRole("textbox", { name: translate("Market", "vi") })).toBeTruthy();
+  });
+
+  it("the download form", async () => {
+    renderAt("vi", "/datasets/download");
+    expect(await screen.findByRole("heading", { level: 1, name: "Tải dữ liệu mới" })).toBeTruthy();
+    expect(await screen.findByText("FPT")).toBeTruthy();
+  });
+});
+
+describe("every text of the screens has a Vietnamese entry", () => {
+  it("the list, with its dialogs", async () => {
+    renderAt("en", "/datasets");
+    await screen.findByText("btc_1d");
+    const texts = textsOf(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "Download okx_spot_1d" }));
+    await screen.findByRole("dialog");
+    texts.push(...textsOf(document.body));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Delete btc_1d" }));
+    await screen.findByRole("dialog");
+    texts.push(...textsOf(document.body));
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
+    await screen.findByRole("dialog");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Import" }));
+    texts.push(...textsOf(document.body));
+    expect(missing(texts, DATA)).toEqual([]);
+  });
+
+  it("the download form", async () => {
+    renderAt("en", "/datasets/download");
+    await screen.findByText("FPT");
+    // The form's other texts are the pages' `t()` catalog (web/src/locales); the screen's own words are the design's.
+    const own = textsOf(document.body).filter((text) => ["Download new data", "Datasets", "Loading the sources", "Loading the symbols", "Updating"].includes(text));
+    expect(missing(own, DATA)).toEqual([]);
   });
 });
