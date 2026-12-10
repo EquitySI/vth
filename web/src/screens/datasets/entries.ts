@@ -3,8 +3,8 @@ import type { Tone } from "../../design/primitives";
 
 // The state of a dataset in words, its actions, and the addresses the datasets section links to.
 
-/** The symbol list of a market (S-48) is NEXT-47's page: until it is there, Symbols stays hidden (Spec 16 section 13.2). */
-export const SYMBOL_LIST_PAGE = false;
+/** The symbol list of a market (S-48, `/datasets/lists/<market>`) is built: a market row and its dataset page link to it. */
+export const SYMBOL_LIST_PAGE = true;
 
 export function statusText(row: Pick<DatasetRow, "state" | "job">): string {
   switch (row.state) {

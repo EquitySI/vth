@@ -32,7 +32,9 @@ const transport: Transport = {
     runs.push(argv);
     const [a, b] = argv;
     if (a === "alphas" && b === "list") return ok({ items: [{ name: "sample", error: null, params: [], source_hash: "h" }] });
-    if (a === "alphas" && b === "source") return ok({ source: "# sample", etag: "e1" });
+    if (a === "alphas" && b === "show") return ok({ name: "sample", description: "", file: "sample.py", source_hash: "h", data: null, lookback: 24, tags: [], params: [], universe: null });
+    if (a === "alphas" && b === "source") return ok({ name: "sample", source: "# sample", path: "alphas/sample.py", etag: "e1" });
+    if (a === "runs" && b === "list") return ok({ total: 0, page: 1, page_size: 1, items: [] });
     if (a === "alphas" && b === "library") return ok({ items: [] });
     if (a === "alphas" && b === "lint") return ok({ ok: true, diagnostics: [] });
     if (a === "data" && b === "list") return ok({ items: [{ id: "sample_panel" }] });
@@ -90,7 +92,7 @@ afterEach(() => setTransport(null));
 describe("Studio keeps the run in the address", () => {
   it("writes ?run= when a backtest finishes", async () => {
     mount("/alphas/:name", "/alphas/sample");
-    const run = await screen.findByTitle("Ctrl+Enter");
+    const run = await screen.findByRole("button", { name: "Run backtest" });
     await waitFor(() => expect(run).toBeEnabled());
     expect(screen.getByTestId("address").textContent).toBe("/alphas/sample");
     fireEvent.click(run);
@@ -101,7 +103,7 @@ describe("Studio keeps the run in the address", () => {
   it("reads ?run= on load and shows that run", async () => {
     mount("/alphas/:name", "/alphas/sample?run=run-old");
     await waitFor(() => expect(runs).toContainEqual(["runs", "show", "run-old"]));
-    expect(await screen.findByText("Run run-old · 5 ms")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open run run-old" })).toBeInTheDocument();
     expect(screen.getByTestId("address").textContent).toBe("/alphas/sample?run=run-old");
     expect(streamed).toHaveLength(0);
   });

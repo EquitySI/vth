@@ -192,12 +192,12 @@ describe("the list's first read", () => {
 });
 
 describe("the four states of a row and their actions", () => {
-  it("a market row not downloaded offers Download, and Symbols stays hidden until NEXT-47", async () => {
+  it("a market row not downloaded offers Download and Symbols, which opens the symbol list", async () => {
     open();
     const line = await rowOf("okx_spot_1d");
     expect(within(line).getByText("Not downloaded")).toBeInTheDocument();
     expect(within(line).getByRole("button", { name: "Download okx_spot_1d" })).toBeInTheDocument();
-    expect(within(line).queryByRole("button", { name: /Symbols/ })).toBeNull();
+    expect(within(line).getByRole("button", { name: /Symbols/ })).toBeInTheDocument();
     expect(within(line).queryByRole("button", { name: /Open|Refresh|Export|Delete/ })).toBeNull();
     expect(within(line).getByText("okx spot-usdt")).toBeInTheDocument();
     expect(within(line).getByText("0 of 2")).toBeInTheDocument();
@@ -246,10 +246,10 @@ describe("the four states of a row and their actions", () => {
 
   it("offers each action by the rules of the table", () => {
     expect(actionsOf(MAJORS)).toEqual(["open", "refresh", "export", "delete"]);
-    expect(actionsOf(SPOT_1D)).toEqual(["open", "refresh", "export", "delete"]);
-    expect(actionsOf(SPOT_1M)).toEqual(["download"]);
+    expect(actionsOf(SPOT_1D)).toEqual(["open", "refresh", "symbols", "export", "delete"]);
+    expect(actionsOf(SPOT_1M)).toEqual(["download", "symbols"]);
     expect(actionsOf(BYBIT_1D)).toEqual(["cancel"]);
-    expect(actionsOf(DNSE_1D)).toEqual(["download"]);
+    expect(actionsOf(DNSE_1D)).toEqual(["download", "symbols"]);
     expect(actionsOf(IMPORTED)).toEqual(["open", "export", "delete"]);
   });
 });

@@ -1,6 +1,7 @@
 /** The `vth` commands of the datasets area: one function per command the UI uses. */
 import type { Schemas } from "./client";
 import { ApiError as DesignError } from "../design/contract/common";
+import type { MarketSymbols, SymbolEntry } from "../design/contract/universe";
 import {
   SqlError,
   type BarsQuery,
@@ -117,6 +118,20 @@ export const startRefresh = (id: string, onDone?: DoneHook) =>
   startJob("download", `refresh ${id}`, ["data", "refresh", id], { meta: { dataset_id: id }, onDone });
 
 export const startLive = (id: string) => startJob("live", `live ${id}`, ["data", "live", id], { meta: { dataset_id: id } });
+
+// -- the symbol lists of the broker markets (Spec 27 section 15.6) -------------------------------------------------
+
+/** `data markets set MARKET SYMBOLS`: the list becomes these symbols (at most 500, comma-separated); the answer is the market as it
+ * now is. A symbol the list holds is kept without a read; any other makes the PC read the broker's public market data. */
+export const marketsSet = (market: string, symbols: readonly string[]) =>
+  run<MarketSymbols>(["data", "markets", "set", market, symbols.join(",")]);
+
+/** `data markets reset MARKET`: the default list, ranked again from the broker's public market data. */
+export const marketsReset = (market: string) => run<MarketSymbols>(["data", "markets", "reset", market]);
+
+/** `data markets find MARKET QUERY`: at most 50 symbols the broker lists whose symbol or name holds the query. */
+export const marketsFind = async (market: string, query: string) =>
+  (await run<{ items: SymbolEntry[] }>(["data", "markets", "find", market, query])).items;
 
 export const sourcesList = async () => (await run<{ items: Schemas["SourceModel"][] }>(["sources", "list"])).items;
 

@@ -10,6 +10,7 @@ import { Chat } from "../src/pages/Chat";
 import { Connections } from "../src/pages/Connections";
 import { Connectors } from "../src/pages/Connectors";
 import { DatasetView } from "../src/pages/DatasetView";
+import { SymbolList } from "../src/pages/SymbolList";
 import { Datasets } from "../src/pages/Datasets";
 import { Devices } from "../src/pages/Devices";
 import { Download } from "../src/pages/Download";
@@ -79,6 +80,7 @@ const TODAY: [string, string, ComponentType][] = [
   ["/ohlcv", "/ohlcv", Navigate as ComponentType],
   ["/datasets", "/datasets", Datasets],
   ["/datasets/download", "/datasets/download", Download],
+  ["/datasets/lists/binance_spot", "/datasets/lists/:market", SymbolList],
   ["/datasets/btc_1d", "/datasets/:id", DatasetView],
   ["/profiles", "/profiles", Profiles],
   ["/bots", "/bots", Bots],
