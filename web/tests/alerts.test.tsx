@@ -577,3 +577,14 @@ describe("the Vietnamese words", () => {
     expect(missing(textsOf(document.body, data))).toEqual([]);
   });
 });
+
+describe("where an alert's link goes", () => {
+  it("opens the PC's own addresses only", async () => {
+    const { addressOf } = await import("../src/screens/alerts/addresses");
+    expect(addressOf("/paper", "pc")).toBe("/paper");
+    expect(addressOf("/connectors?account=binance:main", "pc")).toBe("/connectors?account=binance:main");
+    expect(addressOf("https://example.test/x", "pc")).toBeNull();
+    expect(addressOf("//example.test/x", "pc")).toBeNull();
+    expect(addressOf("", "pc")).toBeNull();
+  });
+});

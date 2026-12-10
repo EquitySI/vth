@@ -17,7 +17,8 @@ export function addressOf(link: string, platform: Platform): string | null {
     return null;
   }
   if (platform === "pc") {
-    return link;
+    // An address of this app only: a link that names another place is not opened.
+    return /^\/(?!\/)/.test(link) ? link : null;
   }
   return APP_LINKS.some((pattern) => pattern.test(link)) ? link : null;
 }
