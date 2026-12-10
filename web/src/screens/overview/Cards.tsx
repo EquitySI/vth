@@ -5,7 +5,7 @@ import { formatCount, formatMoney, formatPercent, plural } from "../shared/forma
 import { alertsForbidden } from "./alertsModel";
 import { CardFrame } from "./CardFrame";
 import { ErrorNotice } from "./ErrorNotice";
-import { liveSummary } from "./home";
+import { canHalt, liveSummary } from "./home";
 import { CARD_TITLE, liveCounts, type CardKey, type OverviewCards } from "./overview";
 
 // The figures and cards of Home. Each one is a view of its own ScreenState.
@@ -113,9 +113,9 @@ export const ACCOUNT_STATUS = {
   needs_auth: { label: "Needs authorization", tone: "warning", dot: false },
 } as const;
 
-/** The live accounts with their status and their Sandbox or Live money badge. Halt on each one comes with its own
- * package (NEXT-34); Open goes to the account center. */
-export function LiveCard({ state, onRetry, onOpen, says }: CardProps<LiveAccount[]> & { says?: boolean | undefined }) {
+/** The live accounts with their status and their Sandbox or Live money badge, and Halt on each one not halted yet
+ * (it asks first, with the halt sheet of the app); Open goes to the account center. */
+export function LiveCard({ state, onRetry, onOpen, onHalt, says }: CardProps<LiveAccount[]> & { onHalt: (key: string) => void; says?: boolean | undefined }) {
   const counts = liveCounts(state.data ?? []);
   return (
     <CardFrame
@@ -154,6 +154,11 @@ export function LiveCard({ state, onRetry, onOpen, says }: CardProps<LiveAccount
                 ),
                 onPress: () => onOpen(`/connectors?account=${encodeURIComponent(account.key)}`),
                 openLabel: `Open account ${account.key}`,
+                // Offered for every account not halted; solid only where orders are going out.
+                action: canHalt(account) ? (
+                  <Button size="sm" variant={account.status === "live" ? "danger" : "secondary"} icon="halt" label="Halt" context={account.key} popup="dialog" onPress={() => onHalt(account.key)} />
+                ) : undefined,
+                actionAt: "end" as const,
               };
             })}
           />

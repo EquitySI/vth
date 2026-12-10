@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ALERT_COUNTS_KEY } from "../api/alerts";
 import { createHomeApi, countJobs } from "../api/home";
+import { announceHalted } from "../api/trading";
 import { useJobs } from "../api/jobs";
 import { readAlertCounts } from "../api/shell";
 import { viewed } from "../api/settings";
@@ -52,6 +53,7 @@ export function Overview() {
         onOpen={navigate}
         onShowJobs={showJobs}
         onGenerate={() => navigate("/examples")}
+        onHalted={announceHalted}
         jobs={counted}
         liveAddress={hasScreen(table, "/trading") ? "/trading" : "/connectors"}
         exists={(address) => hasScreen(table, address)}

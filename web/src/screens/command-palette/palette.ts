@@ -1,5 +1,8 @@
+import { HALT_WORDS } from "../../components/halt/HaltSheetView";
 import type { ErrorView } from "../../design/contract/common";
+import type { LiveAccount } from "../../design/contract/overview";
 import type { PaletteGroupId, PaletteItem, PaletteKind } from "../../design/contract/palette";
+import { canHalt } from "../overview/home";
 
 // What the Command palette holds and how it reads: the text typed, the option the arrow keys are on, and the
 // question of a command that asks before it runs. The lists are the ones the pages cached (Spec 16 section 18.31):
@@ -76,6 +79,22 @@ export const GROUP_WORDS: Record<PaletteGroupId | "recent", string> = {
   account: "Account",
   help: "Help",
 };
+
+/** One `halt_account` item for each account of the shell that is not halted (`can_halt`, Spec 16 section 13.1). */
+export function haltItems(accounts: readonly LiveAccount[]): PaletteItem[] {
+  return accounts.filter(canHalt).map((account) => ({
+    id: `action:halt_account:${account.key}`,
+    kind: "action",
+    group: "account",
+    label: `Halt ${account.key}`,
+    detail: account.environment === "LIVE" ? "Stop new orders: live, real money" : "Stop new orders: sandbox, test money",
+    address: null,
+    action: "halt_account",
+    keys: null,
+    account: account.key,
+    confirm: { title: `Halt ${account.key}?`, body: HALT_WORDS.stops, button: `Halt ${account.key}` },
+  }));
+}
 
 const GROUP_ORDER: readonly PaletteGroupId[] = ["go", "run", "account", "help"];
 

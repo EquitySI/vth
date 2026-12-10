@@ -11,8 +11,8 @@ import { HomeRunsCard } from "./HomeCards";
 import { CARDS, anySlow, firstError, loadingCards, overviewMode, type CardKey, type OverviewCards } from "./overview";
 
 // S-03: Home on the PC (Spec 16 sections 13.1, 18.3): a line of figures (live accounts, paper, jobs, unread alerts), the
-// live accounts beside the latest runs, and the ways into the other views. Each card is its own source. Halt comes with
-// its own package (NEXT-34).
+// live accounts beside the latest runs, and the ways into the other views. Each card is its own source. Halt on a live
+// account asks first with the halt sheet of the app, which the screen's container draws.
 
 export interface OverviewViewProps {
   cards: OverviewCards;
@@ -22,6 +22,8 @@ export interface OverviewViewProps {
   onRetry: (card: CardKey | "all") => void;
   onRefresh: () => void;
   onOpen: (address: string) => void;
+  /** A Halt button of a live account was pressed: the container asks. */
+  onHaltAsk: (key: string) => void;
   /** Open Generate examples (`/examples`). */
   onGenerate: () => void;
   /** Where the Live accounts figure opens: Live (`/trading`), or the account center while Live is not built. */
@@ -56,7 +58,7 @@ export function OverviewView(props: OverviewViewProps) {
         {model ? <ExamplesStatus examples={model} actions={examplesActions} /> : null}
         <Figures cards={cards} liveAddress={props.liveAddress ?? "/trading"} onOpen={onOpen} onShowJobs={examplesActions.onShowJobs} onRetry={onRetry} />
         <Grid min={360} gap={3}>
-          <LiveCard state={cards.live} onRetry={retry("live")} onOpen={onOpen} says />
+          <LiveCard state={cards.live} onRetry={retry("live")} onOpen={onOpen} onHalt={props.onHaltAsk} says />
           <HomeRunsCard state={cards.recent} onRetry={retry("recent")} onOpen={onOpen} />
         </Grid>
         <ShortcutsCard onOpen={onOpen} onGenerate={onGenerate} generate={generate} exists={props.exists ?? (() => true)} />

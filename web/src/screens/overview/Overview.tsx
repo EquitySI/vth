@@ -1,6 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { AlertsCounts } from "../../design/contract/alerts";
+import type { AccountHead } from "../../design/contract/connectors";
 import type { JobCounts, OverviewApi } from "../../design/contract/overview";
+import { HaltSheet } from "../../components/halt/HaltSheet";
 import { useExamples } from "../generate-examples/useExamples";
 import { useResource, type Resource } from "../shared/resource";
 import { OverviewView } from "./OverviewView";
@@ -28,9 +30,11 @@ export interface OverviewProps {
   exists?: ((address: string) => boolean) | undefined;
   /** Open the guide `examples generate` wrote, where the app can show a file. */
   onOpenGuide?: (() => void) | undefined;
+  /** A halt was answered here: the other views that show the account learn it. */
+  onHalted?: ((head: AccountHead) => void) | undefined;
 }
 
-export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shownJobs, liveAddress, exists, onOpenGuide }: OverviewProps) {
+export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shownJobs, liveAddress, exists, onOpenGuide, onHalted }: OverviewProps) {
   const counts = useResource((signal) => api.counts(signal), { now });
   const recent = useResource((signal) => api.recentRuns(signal).then((runs) => runs.slice(0, RECENT_LIMIT)), {
     now,
@@ -71,17 +75,38 @@ export function Overview({ api, now, onOpen, onShowJobs, onGenerate, jobs: shown
     }
   };
 
+  // Halt asks first, with the one halt sheet of the app; its answer reads the live accounts again.
+  const [asking, setAsking] = useState<string | null>(null);
+  const refreshLive = live.refresh;
+  const asked = live.state.data?.find((account) => account.key === asking) ?? null;
+
   return (
-    <OverviewView
-      cards={cards}
-      examples={examples.state}
-      examplesActions={{ ...examples.actions, onOpenGuide, onShowJobs, onOpen }}
-      onRetry={retry}
-      onRefresh={refreshAll}
-      onOpen={onOpen}
-      onGenerate={onGenerate}
-      liveAddress={liveAddress}
-      exists={exists}
-    />
+    <>
+      <OverviewView
+        cards={cards}
+        examples={examples.state}
+        examplesActions={{ ...examples.actions, onOpenGuide, onShowJobs, onOpen }}
+        onRetry={retry}
+        onRefresh={refreshAll}
+        onOpen={onOpen}
+        onHaltAsk={setAsking}
+        onGenerate={onGenerate}
+        liveAddress={liveAddress}
+        exists={exists}
+      />
+      {asking ? (
+        <HaltSheet
+          account={asking}
+          environment={asked?.environment}
+          onDone={(answer) => {
+            setAsking(null);
+            if (answer) {
+              onHalted?.(answer);
+              refreshLive();
+            }
+          }}
+        />
+      ) : null}
+    </>
   );
 }
