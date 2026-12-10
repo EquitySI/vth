@@ -1,6 +1,6 @@
 import type { BotFilesView, BotProfile, BotView, MemoryText, ProfileFileName } from "../../design/contract/bots";
 import type { ScreenState } from "../../design/contract/common";
-import type { RunsBoard } from "../../design/contract/schedules";
+import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import { Badge, Button, Code, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
 import { botStatus } from "../bots/format";
 import { BotSettings, type BotSettingsProps } from "./BotSettings";
@@ -25,6 +25,9 @@ export interface BotChange {
 
 export interface BotDetailViewProps {
   state: ScreenState<BotView>;
+  /** The PC's runs card loads its own runs from these. */
+  schedules: SchedulesApi;
+  now: () => string;
   /** The PC loads the profile; the app does not (null). */
   profile: ScreenState<BotProfile | null>;
   /** The text of the open memory file. */
@@ -113,7 +116,7 @@ export function BotDetailView(props: BotDetailViewProps) {
   const body = (() => {
     switch (ui.tab) {
       case "overview":
-        return <Overview {...overview} />;
+        return <Overview {...overview} schedules={props.schedules} now={props.now} />;
       case "profile":
         return <ProfileTab profile={profile} onRetry={props.onRetryProfile} onEdit={(file: ProfileFileName) => props.onSettings(file)} />;
       case "skills":

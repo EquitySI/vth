@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { BotFilesView, BotProfile, BotsApi, BotsEvent, MemoryText } from "../../design/contract/bots";
 import { useDevice } from "../../design/primitives";
-import type { SchedulesApi } from "../../design/contract/schedules";
+import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import { runsAddress } from "../schedules/addresses";
 import { useAddressSync } from "../shared/addressSync";
 import { toErrorView, useResource } from "../shared/resource";
@@ -22,6 +22,8 @@ import {
 // The container of S-22: loads the bot (and, on the PC, its profile), the open memory file and the open folder,
 // applies the chats that are added while the page is open, and runs the settings popup's Save, Reload and
 // Overwrite. It gets the API and the clock as props, so it never imports a mock.
+
+const NO_RUNS: RunsBoard = { range: "7d", from: "", to: "", now: "", schedules: [], runs: [], upcoming: [], more: false, bots: [] };
 
 export interface BotDetailProps {
   api: BotsApi;
@@ -53,7 +55,8 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   // The profile is the PC's: the app never asks for it.
   const profile = useResource<BotProfile | null>((signal) => (pc ? api.profile(id, signal) : Promise.resolve(null)), { now });
   const view = show.state.data;
-  const runs = useResource((signal) => schedules.board("7d", id, null, signal), { now });
+  // The PC's runs card loads its own (Spec 16 section 18.22); the app's list reads them here.
+  const runs = useResource<RunsBoard>((signal) => (pc ? Promise.resolve(NO_RUNS) : schedules.board("7d", id, null, signal)), { now });
   const openMemory = pc && ui.tab === "memory" ? (ui.memoryFile ?? view?.memory[0]?.name ?? null) : null;
   const memory = useResource<MemoryText | null>((signal) => (openMemory === null ? Promise.resolve(null) : api.memoryShow(id, openMemory, signal)), { now });
   const folder = pc && ui.tab === "files" ? ui.folder : null;
@@ -142,6 +145,8 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const home = view ? sessionsOf(view.sessions).find((session) => session.home) : undefined;
   return (
     <BotDetailView
+      schedules={schedules}
+      now={now}
       state={show.state}
       profile={profile.state}
       memory={memory.state}

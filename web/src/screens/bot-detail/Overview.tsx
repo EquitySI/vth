@@ -1,14 +1,14 @@
 import type { BotSession, BotView } from "../../design/contract/bots";
 import type { ScreenState } from "../../design/contract/common";
-import type { BoardRun, RunsBoard } from "../../design/contract/schedules";
+import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import { MEMORY_LIMIT_BYTES } from "../../design/contract/bots";
-import { Badge, Button, Card, Columns, DenseTable, KeyValue, Notice, ProgressBar, RowList, Skeleton, Stack, Text, useDevice, type RowItem } from "../../design/primitives";
+import { Badge, Button, Card, Columns, KeyValue, Notice, ProgressBar, RowList, Stack, Text, type RowItem } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatCount, plural } from "../shared/format";
 import { PAGE, sessionsOf, type BotDetailUi } from "./botDetail";
 import { bytesText, harnessLine, memoryUsage } from "./format";
 import { agoText } from "../chat/format";
-import { RUN_LABEL, RUN_TONE, problemText, triggerKindText, utcText } from "../schedules/format";
+import { BotRuns } from "../schedules/BotRuns";
 
 // What a bot is and what it has done (Spec 16 section 18.22): who it is, its chats, how full its memory is. The PC
 // shows it as the first tab; the app stacks the same cards, read-only, and adds the memory files.
@@ -126,82 +126,17 @@ export function UsageCard({ bot }: { bot: BotView }) {
   );
 }
 
-/** Runs of the bot's schedules shown on its page; the Runs view has the rest. */
-const RECENT_RUNS = 10;
-
-/** The runs as a table on the PC, as rows in the app; a row opens the chat of its run. */
-function RunRows({ rows, onOpenSession }: { rows: readonly BoardRun[] } & Pick<OverviewProps, "onOpenSession">) {
-  const { platform } = useDevice();
-  const state = (run: BoardRun) => <Badge label={RUN_LABEL[run.status]} tone={RUN_TONE[run.status]} dot={run.status === "running"} />;
-  const open = (run: BoardRun) => {
-    if (run.session_id) {
-      onOpenSession(run.session_id);
-    }
-  };
-  if (platform === "pc") {
-    return (
-      <DenseTable
-        label="Schedule runs"
-        columns={[
-          { key: "schedule", header: "Schedule", primary: true, clip: true, full: (run) => run.schedule_name, cell: (run) => run.schedule_name },
-          { key: "started", header: "Started (UTC)", cell: (run) => <Text size="sm" variant="number">{utcText(run.started_at).replace(" UTC", "")}</Text> },
-          { key: "state", header: "State", cell: state },
-        ]}
-        rows={rows}
-        rowKey={(run) => run.run_id}
-        onOpen={open}
-        openLabel={(run) => `Open the chat of the run started ${utcText(run.started_at)}`}
-      />
-    );
-  }
-  return (
-    <RowList
-      label="Schedule runs"
-      items={rows.map((run) => ({
-        id: run.run_id,
-        primary: <Text weight="medium">{run.schedule_name}</Text>,
-        secondary: [utcText(run.started_at), triggerKindText(run), problemText(run)].filter(Boolean).join(" · "),
-        trailing: state(run),
-        onPress: run.session_id ? () => open(run) : undefined,
-        openLabel: run.session_id ? "Open its chat" : undefined,
-      }))}
-    />
-  );
-}
-
-/** What the bot's schedules ran: each run opened a chat of its own. A skipped run opened none and is left to the
- * Runs view. */
-export function RunsCard({ runs, onOpenSession, onAllRuns, onRetry }: ScheduleRunsProps & Pick<OverviewProps, "onOpenSession">) {
-  const rows = runs.data?.runs.filter((run) => run.session_id !== null).slice(0, RECENT_RUNS) ?? [];
-  return (
-    <Card title="Schedule runs" headingLevel={2}>
-      {runs.status === "loading" ? (
-        <Skeleton label="Loading the schedule runs" rows={3} slow={runs.slow} />
-      ) : runs.data === null ? (
-        <Notice tone="danger" title="The runs did not load" action={{ label: "Try again", onPress: onRetry }}>
-          {runs.error?.message ?? "The PC did not answer."}
-        </Notice>
-      ) : (
-        <Stack gap={3}>
-          {rows.length === 0 ? (
-            <Text tone="muted">{runs.data.schedules.length === 0 ? "This bot has no schedule." : "No run in the last 7 days."}</Text>
-          ) : (
-            <RunRows rows={rows} onOpenSession={onOpenSession} />
-          )}
-          <Stack align="start">
-            <Button variant="link" label="All runs and schedules" onPress={onAllRuns} />
-          </Stack>
-        </Stack>
-      )}
-    </Card>
-  );
-}
-
 /** The PC's first tab: the chats beside the runs of its schedules, who the bot is and what it holds under them. */
-export function Overview(props: OverviewProps & ScheduleRunsProps) {
+export function Overview(props: OverviewProps & ScheduleRunsProps & { schedules: SchedulesApi; now: () => string }) {
+  // The runs card loads and fails on its own (`BotRuns`, Spec 16 section 18.22).
+  const runs = (
+    <div data-testid="bot-runs">
+      <BotRuns api={props.schedules} now={props.now} bot={props.bot.bot.id} onOpenSession={props.onOpenSession} onAllRuns={props.onAllRuns} />
+    </div>
+  );
   return (
     <Stack gap={4}>
-      <Columns ratio="3:2" main={<ChatsCard {...props} />} side={<RunsCard {...props} />} />
+      <Columns ratio="3:2" main={<ChatsCard {...props} />} side={runs} />
       <Columns ratio="3:2" main={<AboutCard bot={props.bot.bot} />} side={<UsageCard bot={props.bot} />} />
     </Stack>
   );
