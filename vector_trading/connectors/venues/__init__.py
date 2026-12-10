@@ -13,14 +13,18 @@ from __future__ import annotations
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.models import Environment
 from vector_trading.connectors.venues.fence import require_sandbox_host as _require_sandbox_host
+from vector_trading.connectors.venues.table import VENUES, Venue, venue_rows
 
 __all__ = [
     "KNOWN_LIVE",
     "LIVE_NAMES",
     "SEALED",
     "SEALED_PREFIXES",
+    "VENUES",
+    "Venue",
     "VenueBase",
     "install_for",
+    "venue_rows",
 ]
 
 #: Each venue's live connector id and the distribution that ships it (Spec 34, section 12.3).
