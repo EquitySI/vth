@@ -620,6 +620,64 @@ def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
     print(f"  halt: {E2E_ACCOUNT_KEY} halted from the phone ({reason}); resume refused")
 
 
+def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:
+    """Spec 30 sections 14.7 to 14.9: the phone read the alerts and marked them read."""
+    count = milestones.get("alerts_count")
+    if not count or count.get("unread") != 2 or count.get("worst") != "warning":
+        raise E2EFailure(f"the runner did not count two unread alerts, worst warning: {count}")
+    listed = milestones.get("alerts_list")
+    if (
+        not listed
+        or listed.get("kind") != "live_halted"
+        or listed.get("ref") != E2E_ACCOUNT_KEY
+        or listed.get("link") != f"/connectors?account={E2E_ACCOUNT_KEY}"
+    ):
+        raise E2EFailure(f"the runner did not find the halt alert first: {listed}")
+    read = milestones.get("alerts_read")
+    if not read or read.get("marked") != 2 or read.get("unread") != 0 or read.get("id") != listed["first"]:
+        raise E2EFailure(f"the runner did not mark both alerts read: {read}")
+    refused = milestones.get("alerts_before_refused")
+    if (
+        not refused
+        or refused.get("status") != 403
+        or refused.get("kind") != "FORBIDDEN_COMMAND"
+        or refused.get("command") != "alerts read"
+    ):
+        raise E2EFailure(f"alerts read --before was not refused with 403 FORBIDDEN_COMMAND: {refused}")
+
+    # The PC sees the same: the halt alert is read, and nothing is unread.
+    data = _cli(home, "alerts", "list")["data"]
+    if data["unread"] != 0 or data["worst"] is not None:
+        raise E2EFailure("vth alerts list on the PC still shows an unread alert")
+    halt = next((item for item in data["items"] if item["id"] == listed["first"]), None)
+    if halt is None or halt["kind"] != "live_halted" or halt["read"] is not True:
+        raise E2EFailure("vth alerts list on the PC does not show the halt alert read")
+    if not halt.get("read_at"):
+        raise E2EFailure("the halt alert has no read_at on the PC")
+    if any(item["read"] is not True for item in data["items"]):
+        raise E2EFailure("an alert is still unread on the PC after Mark all read")
+
+    # The audit log names the phone's device for the read, and for the refused option.
+    device_id = milestones.get("paired", {}).get("device_id")
+    if not isinstance(device_id, str) or not DEVICE_RE.match(device_id):
+        raise E2EFailure("the runner did not report its device id")
+    audit = home / "remote" / "audit.log"
+    lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()]
+    reads = [
+        line
+        for line in lines
+        if line.get("command") == "alerts read" and line.get("device_id") == device_id
+    ]
+    if not any(line["route"] == "cli" and line["status"] == 200 and line["ok"] is True for line in reads):
+        raise E2EFailure("the audit log has no alerts read line with the device's id")
+    if not any(line["status"] == 403 and line.get("code") == "FORBIDDEN_COMMAND" for line in reads):
+        raise E2EFailure("the audit log has no refused alerts read line with the device's id")
+    print(
+        f"  alerts: 2 unread (worst warning); {listed['first']} live_halted for {E2E_ACCOUNT_KEY}; "
+        "marked 2 read; alerts read --before refused (403); the PC and the audit log agree"
+    )
+
+
 def _check_server_json_gone(home: Path) -> None:
     path = home / "remote" / "server.json"
     if path.exists():
@@ -725,6 +783,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         )
         _check_detached(home, milestones)
         _check_halt(home, milestones)
+        _check_alerts(home, milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])
