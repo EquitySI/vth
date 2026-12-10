@@ -1,4 +1,4 @@
-import type { Decimal, IsoTime } from "./common";
+import type { Decimal, ErrorView, IsoTime } from "./common";
 import type { AccountHead, AccountPosition, OpenOrder } from "./connectors";
 import type { PriceSource } from "./orders";
 
@@ -12,15 +12,19 @@ export interface LastOrder {
   symbol: string;
 }
 
-/** One account. A null figure is one the venue cannot be asked: the account has no session. */
+/** Where an account's own reads stand: each account loads and fails on its own (Spec 16 section 13.4). */
+export type AccountRead = "reading" | "read" | "failed" | "not_read";
+
+/** One account. A null figure is one the venue cannot be asked (no session) or did not answer (`read` says which). */
 export interface TradingAccount extends AccountHead {
+  read: AccountRead;
+  /** The reason the account's reads failed: its figures stay null and its row offers Retry. */
+  error: ErrorView | null;
   currency: string | null;
   equity: Decimal | null;
-  /** GAP: no command gives the profit of the day. */
-  profit_today: Decimal | null;
   open_orders: number | null;
   positions: number | null;
-  /** GAP: no field has it; it is the newest sent line of the audit file. */
+  /** The newest sent line of the account's order audit. */
   last_order: LastOrder | null;
 }
 
@@ -28,17 +32,14 @@ export interface TradingOrder extends Omit<OpenOrder, "venue_order_id"> {
   account: string;
   /** Still on the book: it can be cancelled. */
   open: boolean;
-  /** GAP: `connectors orders` lists open orders only here; a past order's average price is its fill's. */
+  /** `avg_fill_price`, else `limit_price`, else the price of the order's only fill. */
   price: Decimal | null;
 }
 
+/** A position as the venue gives it. No profit and no weight: its prices are in the instrument's quote currency,
+ * which nothing names or converts (Spec 16 section 13.4). */
 export interface TradingPosition extends AccountPosition {
   account: string;
-  currency: string;
-  /** GAP: unrealised profit; the client can work it out from the average and market prices. */
-  profit: Decimal;
-  /** GAP: the share of the account's equity, 0 to 1. */
-  weight: number;
 }
 
 export type LogKind = "sent" | "dry_run" | "refused" | "cancel" | "halt" | "resume" | "switch" | "sign_in";
@@ -61,21 +62,39 @@ export interface LogLine {
   file: string | null;
 }
 
-/** The whole of live trading: one read, so no view contradicts another. Newest first. */
-export interface TradingBook {
+/** What the three views draw: the accounts, and the orders and positions of the accounts read so far. The rows are
+ * built from one read of `connectors accounts` and one set of reads for each account, never one read of all of them. */
+export interface TradingRows {
   accounts: TradingAccount[];
   orders: TradingOrder[];
   positions: TradingPosition[];
-  logs: LogLine[];
 }
 
+/** Which of an account's reads a view needs: Live the snapshot and the orders, Orders the orders and the fills,
+ * Positions the snapshot. */
+export interface ReadParts {
+  snapshot: boolean;
+  orders: boolean;
+  fills: boolean;
+}
+
+/** What one account's reads answered. */
+export interface AccountAnswer {
+  currency: string | null;
+  equity: Decimal | null;
+  positions: TradingPosition[] | null;
+  /** Open orders first, then the past orders of the audit, newest first. */
+  orders: TradingOrder[] | null;
+  last_order: LastOrder | null;
+}
 
 export interface TradingApi {
-  book: (signal?: AbortSignal) => Promise<TradingBook>;
-  /** `connectors halt KEY`: the answer is the book with the account halted. */
-  halt: (key: string, signal?: AbortSignal) => Promise<TradingBook>;
-  /** `connectors cancel KEY ID`. */
-  cancel: (key: string, clientOrderId: string, signal?: AbortSignal) => Promise<TradingBook>;
-  /** What changes while a view is open: an order fills, an account is halted elsewhere. Returns the stop. */
-  subscribe: (onBook: (book: TradingBook) => void) => () => void;
+  /** `connectors accounts`: every account, read from the PC's own files. */
+  accounts: (signal?: AbortSignal) => Promise<AccountHead[]>;
+  /** One account's reads, never for an account in status `needs_auth`; a failure rejects for this account only. */
+  read: (head: AccountHead, parts: ReadParts, signal?: AbortSignal) => Promise<AccountAnswer>;
+  /** `connectors cancel KEY --client-order-id=ID`: sent to the order's venue. */
+  cancel: (key: string, clientOrderId: string, signal?: AbortSignal) => Promise<void>;
+  /** An account halted from the top bar, the palette or Home: the answer. Returns the stop. */
+  onHalted: (listener: (head: AccountHead) => void) => () => void;
 }
