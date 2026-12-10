@@ -29,6 +29,8 @@ export interface BotInfo {
   is_head: boolean;
   harness: BotHarness;
   platform_access: PlatformAccess;
+  /** The template the bot was made from (`bots show` and `bots list` answer it, Spec 39 section 1.3), or null. */
+  template?: string | null;
   dir: string;
   created_at: string;
   updated_at: string;
