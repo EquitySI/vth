@@ -551,6 +551,8 @@ describe("Schedules tab (ORG-12)", () => {
           if (starts(argv, "bots", "list")) return ok(FIXTURE_BOTS_LIST);
           if (starts(argv, "chat", "harnesses")) return ok({ items: [] });
           if (starts(argv, "chat", "sessions", "list")) return ok({ items: [session] });
+          if (starts(argv, "chat", "sessions", "show")) return ok({ session, messages: [] });
+          if (starts(argv, "bots", "schedules", "list")) return ok({ items: [{ bot_id: "analyst", id: "morning-report", name: "Morning report" }], total: 1, scheduler: { enabled: true, running: true } });
           return ok({});
         },
       }),
@@ -564,7 +566,9 @@ describe("Schedules tab (ORG-12)", () => {
       </QueryClientProvider>,
     );
 
-    const badge = await screen.findByTitle("morning-report");
-    expect(badge).toHaveTextContent("Scheduled");
+    // The badge and the way to the schedule stand beside the chat's name; the chat itself says which run opened it.
+    expect(await screen.findByText("Scheduled")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open schedule/ })).toBeInTheDocument();
+    expect(await screen.findByText("Run of Morning report, 2026-11-22 02:00 UTC")).toBeInTheDocument();
   });
 });

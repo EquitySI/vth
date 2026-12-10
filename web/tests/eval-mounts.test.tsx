@@ -108,8 +108,7 @@ describe("Eval Delta card mounts", () => {
   it("Chat shows the card under the reply with the same message_id", async () => {
     backend();
     renderAt(<Chat />);
-    const rail = await screen.findByTestId("chat-sessions-rail");
-    fireEvent.click(await within(rail).findByText("Probe chat"));
+    await screen.findByText("probe edited");
     const card = await screen.findByTestId("eval-card-m_a2");
     expectUnderReply(card);
     expect(within(card).getByTestId("eval-causal")).toHaveTextContent("PASS");
