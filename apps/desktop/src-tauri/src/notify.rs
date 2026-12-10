@@ -73,7 +73,10 @@ mod tests {
 
     #[test]
     fn a_short_text_is_kept_whole() {
-        assert_eq!(clip("binance:main halted", TITLE_MAX), "binance:main halted");
+        assert_eq!(
+            clip("binance:main halted", TITLE_MAX),
+            "binance:main halted"
+        );
         assert_eq!(clip("", TITLE_MAX), "");
     }
 
@@ -125,7 +128,10 @@ mod tests {
         let body = "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.";
         assert!(notify_with(&recorder, "binance:main halted", body).is_ok());
         let shown = recorder.shown.borrow();
-        assert_eq!(shown[0], ("binance:main halted".to_owned(), body.to_owned()));
+        assert_eq!(
+            shown[0],
+            ("binance:main halted".to_owned(), body.to_owned())
+        );
     }
 
     #[test]
