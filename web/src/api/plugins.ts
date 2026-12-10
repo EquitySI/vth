@@ -5,7 +5,9 @@
  *  command passes a rule first: Spec 37's URL and commit rules (the same regexes as
  *  `services/plugin_sources.py`), and for a folder or the path of vth, printable ASCII without a
  *  character that any common shell reads inside single quotes. */
+import type { PluginsApi, PluginsView } from "../design/contract/plugins";
 import { run } from "./cli";
+import { viewed } from "./settings";
 
 export type PluginStatus = "ok" | "broken" | "not_installed";
 export type PluginChanges = "terminal" | "by_hand" | "none";
@@ -52,6 +54,9 @@ const URL_LIMIT = 2048;
 const SHELL_SAFE = /^[\x20\x22-\x26\x28-\x5b\x5d-\x7e]+$/;
 const PATH_LIMIT = 4096;
 const NAME_RULE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** A catalog name, the word `vth plugins` commands take. */
+export const checkName = (name: string): boolean => NAME_RULE.test(name);
 
 /** The URL as `vth plugins install` takes it (a trailing `/` dropped), or null when Spec 37
  *  refuses it. */
@@ -125,3 +130,10 @@ export function pluginCommand(cli: string, action: PluginAction, name: string, s
   if (commit !== null) words.push("--commit", quote(commit));
   return words.join(" ");
 }
+
+/** The call of the Plugins screen: `plugins list` only (Spec 37 section 13: on load and on Refresh, never polled). The
+ * page runs no change; a command is copied as text. A command cannot be cancelled, so the screen's abort signal only
+ * stops it using the answer. */
+export const pluginsApi: PluginsApi = {
+  list: () => viewed(async () => (await listPlugins()) as PluginsView, "plugins list"),
+};

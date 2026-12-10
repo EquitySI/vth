@@ -22,6 +22,9 @@ import {
   KIND_TITLE,
   PROVIDES_LABEL,
   RESTART_TEXT,
+  TRUST_TEXT,
+  cliFallback,
+  cliRefused,
   commandsOf,
   counts,
   providedLabel,
@@ -119,6 +122,20 @@ function Loaded(props: PluginsViewProps & { data: PluginsData }) {
   return (
     <Stack gap={4}>
       <Guidance data={data} />
+      {data.changes !== "none" ? <Text tone="muted">{TRUST_TEXT}</Text> : null}
+      {cliFallback(data) ? (
+        <Notice tone="warning" icon="terminal" title="The vth of your PATH">
+          No vth was found next to the Python of this vth, so the commands start with vth from your PATH. Check that it is the same environment.
+        </Notice>
+      ) : null}
+      {cliRefused(data) ? (
+        <Notice tone="warning" icon="lock" title="No command can be copied here">
+          <Stack gap={2}>
+            <Text>The path of vth here cannot go into a command safely. Type the command by hand as docs/cli/14_plugins.md shows.</Text>
+            <Text variant="mono">{data.cli}</Text>
+          </Stack>
+        </Notice>
+      ) : null}
       {ui.restart ? (
         <Notice
           tone="warning"

@@ -19,4 +19,13 @@ export const settings: Readonly<Record<string, string>> = {
   "The app updated to {n} Restart the app to run the new version.": "App đã cập nhật lên {} Khởi động lại app để chạy bản mới.",
   "The desktop app": "App máy tính",
   "The budget is 0, so the cache is off: every run reads from disk.": "Ngân sách bằng 0 nên bộ nhớ đệm đã tắt: mỗi lần chạy đều đọc từ đĩa.",
+  // Plugins: what the old page said and the design's does not, kept (Spec 37 sections 4 and 5).
+  "Installing a package runs its code with your rights, and that code places orders (connectors) or chooses child orders (execution). Install only a source you reviewed, pinned to a commit you reviewed. A host can serve a commit that is on no branch or tag of the repository, so the URL does not prove that a typed commit belongs to it.":
+    "Cài một gói là chạy mã của nó với quyền của bạn, và mã đó đặt lệnh (connector) hoặc chia lệnh con (execution). Chỉ cài từ nguồn bạn đã xem, ghim vào một commit bạn đã xem. Một host có thể trả về commit không nằm trên nhánh hay tag nào của repository, nên URL không chứng minh một commit đã gõ thuộc về nó.",
+  "The vth of your PATH": "vth trong PATH của bạn",
+  "No vth was found next to the Python of this vth, so the commands start with vth from your PATH. Check that it is the same environment.":
+    "Không thấy vth cạnh Python của vth này, nên các lệnh bắt đầu bằng vth trong PATH của bạn. Hãy kiểm tra đó là cùng một môi trường.",
+  "No command can be copied here": "Không có lệnh nào để sao chép ở đây",
+  "The path of vth here cannot go into a command safely. Type the command by hand as docs/cli/14_plugins.md shows.":
+    "Đường dẫn của vth ở đây không thể đưa vào lệnh một cách an toàn. Hãy gõ lệnh bằng tay như docs/cli/14_plugins.md chỉ.",
 };

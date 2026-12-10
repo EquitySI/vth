@@ -1,3 +1,4 @@
+import { checkCli, checkName } from "../../api/plugins";
 import type { PluginItem, PluginKind, PluginSource, PluginsView } from "../../design/contract/plugins";
 
 // What the Plugins screen does with its data (Spec 16 section 18.26, Spec 37): the words, the commands a
@@ -64,11 +65,6 @@ export function providedLabel(kind: PluginKind, key: string): string {
   return environment ? `${id}, ${environment.toLowerCase()}` : id;
 }
 
-/** Quote the program when its path holds a space, so the copied command still runs. */
-export function programOf(cli: string): string {
-  return /\s/.test(cli) ? `"${cli}"` : cli;
-}
-
 export interface PluginCommand {
   id: string;
   /** What the command does, above it. */
@@ -81,14 +77,21 @@ export interface PluginCommand {
 /** A value the person fills in a command they copy. */
 const slot = (name: string) => `<${name}>`;
 
-/** The commands a person may run for one row (Spec 37 sections 4 and 5), as text to copy. */
+/** The commands a person may run for one row (Spec 37 sections 4 and 5), as text to copy. Nothing the server said goes
+ * into a command before it passes the rule of `api/plugins.ts` (the program is `vth` or an absolute path ending in
+ * `/vth` with no character a shell reads inside quotes, the name is a catalog name): a value that fails gets no
+ * command, so a copied line never holds more than it shows. The program and the name are single-quoted. */
 export function commandsOf(item: PluginItem, view: PluginsView): PluginCommand[] {
-  const cli = programOf(view.cli);
   if (view.changes === "none") {
     return [];
   }
+  if (!checkName(item.name)) {
+    return [];
+  }
+  const name = `'${item.name}'`;
   if (view.changes === "by_hand") {
     const requirement = `${item.name} @ git+${slot("git-url")}@${slot("commit")}^0`;
+    const program = checkCli(view.cli);
     return [
       {
         id: "pip-install",
@@ -97,26 +100,31 @@ export function commandsOf(item: PluginItem, view: PluginsView): PluginCommand[]
         note: "Windows changes plugins by hand. Then run the check below.",
       },
       ...(item.installed
-        ? [{ id: "pip-remove", label: "Remove with pip", command: `python -m pip uninstall -y ${item.name}` }]
+        ? [{ id: "pip-remove", label: "Remove with pip", command: `python -m pip uninstall -y ${name}` }]
         : []),
-      { id: "list", label: "Check what loads", command: `${cli} plugins list` },
+      ...(program === null ? [] : [{ id: "list", label: "Check what loads", command: `'${program}' plugins list` }]),
     ];
   }
+  const program = checkCli(view.cli);
+  if (program === null) {
+    return [];
+  }
+  const cli = `'${program}'`;
   const fromGit: PluginCommand = {
     id: "install-url",
     label: "Install from a git repository",
-    command: `${cli} plugins install ${item.name} --url <git-url>`,
+    command: `${cli} plugins install ${name} --url ${slot("git-url")}`,
     note: "Add --commit <40-character hash> to pin a commit; without it the newest commit is used and shown first.",
   };
   const fromFolder: PluginCommand = {
     id: "install-path",
     label: "Install from a folder",
-    command: `${cli} plugins install ${item.name} --path ${slot("folder")}`,
+    command: `${cli} plugins install ${name} --path ${slot("folder")}`,
   };
   if (!item.installed) {
     return [fromGit, fromFolder];
   }
-  const remove: PluginCommand = { id: "remove", label: "Remove it", command: `${cli} plugins remove ${item.name}` };
+  const remove: PluginCommand = { id: "remove", label: "Remove it", command: `${cli} plugins remove ${name}` };
   if (item.status === "broken") {
     return [fromGit, remove];
   }
@@ -142,12 +150,26 @@ export function commandsOf(item: PluginItem, view: PluginsView): PluginCommand[]
     {
       id: "update",
       label: "Update it",
-      command: `${cli} plugins update ${item.name}`,
+      command: `${cli} plugins update ${name}`,
       note: source.kind === "git" ? "Fetches the newest commit of the same repository." : "Builds the folder again.",
     },
     remove,
   ];
 }
+
+/** True when the program of the copied commands is refused: the page says so in place of the commands. */
+export function cliRefused(view: PluginsView): boolean {
+  return view.changes === "terminal" && checkCli(view.cli) === null;
+}
+
+/** True when no `vth` was found next to this Python, so the commands start with the `vth` of the PATH. */
+export function cliFallback(view: PluginsView): boolean {
+  return view.changes === "terminal" && view.cli === "vth";
+}
+
+/** Spec 37 section 4: what installing a package does, said before any command. */
+export const TRUST_TEXT =
+  "Installing a package runs its code with your rights, and that code places orders (connectors) or chooses child orders (execution). Install only a source you reviewed, pinned to a commit you reviewed. A host can serve a commit that is on no branch or tag of the repository, so the URL does not prove that a typed commit belongs to it.";
 
 /** What a refresh compares to know that a package was installed, changed or removed in a terminal. */
 export function fingerprintOf(view: PluginsView): string {
