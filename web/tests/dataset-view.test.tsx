@@ -7,6 +7,8 @@ import { dismissJob, useJobs } from "../src/api/jobs";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { DatasetDetail } from "../src/design/contract/datasets";
 import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { datasetsRoutes } from "../src/routes/datasets";
 import { exploreAddress, parseExploreAddress } from "../src/screens/dataset-detail/address";
@@ -636,3 +638,74 @@ describe("the pure parts", () => {
   });
 });
 
+
+// ---- Vietnamese ---------------------------------------------------------------------------------
+
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+/** The texts of the page with no Vietnamese entry: terms, numbers and data are exempt, as in `i18n-coverage.test.ts`. */
+function untranslated(root: ParentNode): string[] {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+  }
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no]")) continue;
+    for (const name of ["aria-label", "title", "placeholder", "alt", "data-label"]) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
+    }
+  }
+  const exempt = (text: string) => !/\p{L}/u.test(PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text));
+  // Data is shown as it is: ids, symbols, columns, the file and its fingerprint, the venue and the address of the probe.
+  const data = /^(\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
+  return [...found].filter((text) => !exempt(text) && !data.test(text) && translate(text, "vi") === text).sort();
+}
+
+describe("Vietnamese", () => {
+  it.each([
+    ["Table", "/datasets/majors_60m"],
+    ["Chart", "/datasets/majors_60m?view=chart"],
+    ["SQL", "/datasets/majors_60m?view=sql"],
+    ["a panel", "/datasets/mixed"],
+    ["an import", "/datasets/my_import"],
+    ["a file with problems", "/datasets/broken"],
+    ["a market not downloaded", "/datasets/okx_spot_1d"],
+  ])("has an entry for every text of the page: %s", async (_name, at) => {
+    open(at);
+    await waitFor(() => expect(screen.queryByRole("status", { name: /^Loading/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("heading", { level: 1 })).not.toBeNull());
+    if (at.endsWith("view=sql")) {
+      press("Run");
+      await screen.findByText("1 row in 18 ms.");
+    }
+    await new Promise((done) => setTimeout(done, 100));
+    expect(untranslated(document.body)).toEqual([]);
+  });
+
+  const refused = (reason: string) => ({ sql: async () => fail("SQL_ERROR", "A message of the engine.", { reason, dataset: "majors_60m" }) });
+  it.each([
+    ["not_select", "Not run: this view only reads"],
+    ["syntax", "The query failed"],
+    ["forbidden", "Not run: it reads outside the dataset"],
+    ["timeout", "The query ran too long"],
+    ["memory", "The query needed too much memory"],
+    ["too_long", "Not run: the query is too long"],
+    ["unsupported", "Not run: SQL is not available here"],
+  ])("has an entry for the title of the refusal `%s`", async (reason, title) => {
+    open("/datasets/majors_60m?view=sql&sql=SELECT%20oops", refused(reason));
+    await screen.findByText(title);
+    expect(untranslated(document.body).filter((text) => text !== "A message of the engine.")).toEqual([]);
+  });
+
+  it.each([
+    ["no rows for a symbol", "/datasets/majors_60m?symbols=SOLUSDT", { total: (): number => 0 }, "No rows for SOLUSDT"],
+    ["no rows on the chart", "/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: (): number => 0 }, "No rows for XRPUSDT"],
+  ])("has an entry for every text of the page with %s", async (_name, at, partial, text) => {
+    open(at, partial as Partial<Pc>);
+    await screen.findByText(text);
+    expect(untranslated(document.body)).toEqual([]);
+  });
+});

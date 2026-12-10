@@ -6,6 +6,8 @@ import { dataCacheSetArgv } from "../src/api/settings";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { DataCacheStatus, DataSettingKey, SettingFrom } from "../src/design/contract/settings";
 import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { Settings } from "../src/pages/Settings";
 import { aboveHalf, changeOf, fieldOf, headline, initialDataUi, localTime, parseWhole, processLine, wholeMb } from "../src/screens/settings/data";
@@ -390,5 +392,49 @@ describe("the pure parts", () => {
     expect(changeOf(ui, view, "budget")).toBeNull();
     expect(changeOf({ ...initialDataUi, typed: { sql_timeout_s: "20" } }, view, "sql")).toEqual({ sql_timeout_s: 20 });
     expect(dataCacheSetArgv({ cache_budget_mb: 0, sql_timeout_s: 5 })).toEqual(["data", "cache", "set", "--budget-mb", "0", "--sql-timeout-s", "5"]);
+  });
+});
+
+describe("Vietnamese", () => {
+  const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+  /** The texts of the section with no Vietnamese entry; terms, numbers and the dataset names of the fake PC are exempt. */
+  function untranslated(root: ParentNode): string[] {
+    const found = new Set<string>();
+    const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+    }
+    for (const element of root.querySelectorAll<HTMLElement>("*")) {
+      for (const name of ["aria-label", "title", "placeholder", "alt", "data-label"]) {
+        const value = element.getAttribute(name)?.trim();
+        if (value) found.add(value);
+      }
+    }
+    const exempt = (text: string) => !/\p{L}/u.test(PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text));
+    const data = /^(\d{4}-\d\d-\d\d |\/settings|majors_1m|sample_panel|vt1:|Server\b|Terminal, pid|Open the dataset (majors_1m|sample_panel))/;
+    return [...found].filter((text) => !exempt(text) && !data.test(text) && translate(text, "vi") === text).sort();
+  }
+
+  it.each([
+    ["the section", {}],
+    ["a budget of 0", { status: { ...STATUS, budget_bytes: 0 } }],
+    ["no data in memory", { status: EMPTY_STATUS }],
+    ["a value set by the environment", { from: { cache_budget_mb: "env", sql_memory_mb: "env", sql_timeout_s: "env" } as Pc["from"] }],
+  ])("has an entry for every text of %s", async (_name, partial) => {
+    await open(partial as Partial<Pc>);
+    expect(untranslated(document.body)).toEqual([]);
+  });
+
+  it("has an entry for every text of the question before Clear, and of a refused value", async () => {
+    await open({
+      refuse: { ok: false, schema: "vt.error.v1", error: { code: "CONFIG_ERROR", message: "A message.", details: { option: "--budget-mb" } } },
+    });
+    type("Budget per process in MB", "100000");
+    press("Save budget");
+    await pass(50);
+    press("Clear");
+    expect(untranslated(document.body).filter((text) => text !== "A message.")).toEqual([]);
   });
 });
