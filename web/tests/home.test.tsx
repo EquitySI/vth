@@ -5,6 +5,7 @@ import { createHomeApi, recentRunOf } from "../src/api/home";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { actionEntries, screenEntries } from "../src/components/workspace/paletteEntries";
 import { routeTableOf } from "../src/components/workspace/routeTable";
+import type { AlertsCounts } from "../src/design/contract/alerts";
 import { apiError } from "../src/design/contract/common";
 import type { ExamplesApi, ExamplesResult, JobCounts, LiveAccount, OverviewApi, PaperSummary, RecentRun } from "../src/design/contract/overview";
 import { UpdatingMark } from "../src/design/primitives";
@@ -46,8 +47,9 @@ function fakeExamples(over: Partial<ExamplesApi> = {}): ExamplesApi {
 }
 
 /** The reads of Home from a fixture; each can be replaced. */
-function fakeApi(over: Partial<OverviewApi> = {}): OverviewApi {
+function fakeApi(over: Partial<OverviewApi & { alerts: () => Promise<AlertsCounts> }> = {}): OverviewApi & { alerts: () => Promise<AlertsCounts> } {
   return {
+    alerts: async () => ({ unread: 5, worst: "critical", newest: "al_1047" }),
     counts: async () => ({ alphas: 4, runs: 12, datasets: 2 }),
     recentRuns: async () => RUNS,
     paper: async () => PAPER,
@@ -78,7 +80,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function renderHome(api: OverviewApi = fakeApi(), props: Partial<Parameters<typeof Overview>[0]> = {}) {
+function renderHome(api: OverviewApi & { alerts: () => Promise<AlertsCounts> } = fakeApi(), props: Partial<Parameters<typeof Overview>[0]> = {}) {
   const calls = { open: vi.fn(), generate: vi.fn(), jobs: vi.fn() };
   const view = render(
     <NowProvider now={NOW}>
@@ -93,7 +95,7 @@ const figures = () => within(screen.getByRole("list", { name: "Now" }));
 const loaded = () => screen.findByRole("list", { name: "Now" });
 
 describe("the figures", () => {
-  it("shows Live accounts, Paper and Jobs running from the commands' answers, and no Unread alerts figure", async () => {
+  it("shows Live accounts, Paper, Jobs running and Unread alerts from the commands' answers", async () => {
     renderHome();
     await waitFor(() => expect(figures().getByRole("button", { name: /^Live accounts/ })).toHaveTextContent("3"));
     expect(figures().getByRole("button", { name: /^Live accounts/ })).toHaveTextContent("1 trading, 1 halted, 1 needs sign-in");
@@ -101,8 +103,7 @@ describe("the figures", () => {
     expect(figures().getByRole("button", { name: /^Paper/ })).toHaveTextContent("equity 8,578.57, drawdown -17.09 %");
     expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("2");
     expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("1 queued");
-    expect(figures().getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.queryByText("Unread alerts")).toBeNull();
+    expect(figures().getAllByRole("listitem")).toHaveLength(4);
     expect(screen.queryByRole("button", { name: /^Halt/ })).toBeNull();
   });
 
@@ -236,7 +237,7 @@ describe("each source loads and fails on its own", () => {
 
   it("says that Home did not load when every source failed", async () => {
     const down = () => Promise.reject(apiError("NETWORK", "Cannot reach the PC.", { retryable: true }));
-    renderHome(fakeApi({ counts: down, recentRuns: down, paper: down, live: down, jobs: down }));
+    renderHome(fakeApi({ counts: down, recentRuns: down, paper: down, live: down, jobs: down, alerts: down }));
     expect(await screen.findByText("Home did not load")).toBeInTheDocument();
   });
 });
@@ -312,16 +313,16 @@ describe("loading, updating and timed re-reads (D-135, Spec 16 section 17.6)", (
   it("draws a bar in each figure and rows in each card, with their names, on the first read", async () => {
     const held = deferred<never>();
     const hold = () => held.promise;
-    renderHome(fakeApi({ counts: hold, recentRuns: hold, paper: hold, live: hold, jobs: hold }));
+    renderHome(fakeApi({ counts: hold, recentRuns: hold, paper: hold, live: hold, jobs: hold, alerts: hold }));
     const bar = within(screen.getByRole("list", { name: "Now" }));
     // The mode is loading while nothing has answered: every card is a loading part with its name.
     expect(screen.getByRole("status", { name: "Loading live accounts" })).toHaveAttribute("data-shape", "rows");
     expect(screen.getByRole("status", { name: "Loading latest runs" })).toHaveAttribute("data-shape", "rows");
-    for (const label of ["Live accounts", "Paper", "Jobs running"]) {
+    for (const label of ["Live accounts", "Paper", "Jobs running", "Unread alerts"]) {
       expect(bar.getByText(label)).toBeInTheDocument();
     }
-    expect(bar.getAllByText("Loading")).toHaveLength(3);
-    expect(bar.getAllByRole("listitem")).toHaveLength(3);
+    expect(bar.getAllByText("Loading")).toHaveLength(4);
+    expect(bar.getAllByRole("listitem")).toHaveLength(4);
   });
 
   it("draws the part that has not answered while the others show their data", async () => {

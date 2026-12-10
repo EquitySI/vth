@@ -12,6 +12,7 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
+import { useAlertsBar } from "./alerts/useAlertsBar";
 import { BotDock } from "./dock/BotDock";
 import { NewBotFromTemplateDialog } from "./dock/NewBotFromTemplateDialog";
 import { useDockState } from "./dock/useDockState";
@@ -79,6 +80,9 @@ function Workspace() {
     }
   };
 
+  // The alerts bell and the browser's toasts (Spec 16 sections 14.1 and 18.34).
+  const alerts = useAlertsBar(open);
+
   useShortcuts({
     palette: () => setPaletteOpen((was) => !was),
     jobs: () => setJobsOpen((was) => !was),
@@ -133,7 +137,8 @@ function Workspace() {
           // The top bar's places of the accounts that trade with their Halt, and of the alerts bell (Spec 16 section 14.1
           // item 2): each is filled by the package that builds it, here and nowhere else.
           topBarLive={null}
-          topBarAlerts={null}
+          topBarAlerts={alerts.bell}
+          toasts={alerts.toasts}
           dockOpen={dock.open}
           dockBusy={busyBot !== null && !dock.open}
           onToggleDock={() => patchDock((state) => ({ open: !state.open }))}

@@ -2,6 +2,7 @@ import { isValidElement, type ComponentType } from "react";
 import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
+import { Alerts } from "../src/pages/Alerts";
 import { Alphas } from "../src/pages/Alphas";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
@@ -60,6 +61,7 @@ const TODAY: [string, string, ComponentType][] = [
   ["/optimize", "/optimize", Optimize],
   ["/optimize/job_1", "/optimize/:id", Optimize],
   ["/paper", "/paper", Paper],
+  ["/alerts", "/alerts", Alerts],
   ["/connectors", "/connectors", Connectors],
   ["/plugins", "/plugins", Plugins],
   ["/connections", "/connections", Connections],
@@ -126,7 +128,7 @@ describe("the routes", () => {
     const all = Object.values(byArea).flatMap((routes) => routes.map((route) => route.path));
     expect(new Set(all).size).toBe(all.length);
     expect(byArea.strategies).toEqual([]);
-    expect(byArea.alerts).toEqual([]);
+    expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
     expect(byArea.trading?.map((route) => route.path)).toEqual(["/connectors"]);
     expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id"]);
   });

@@ -75,3 +75,11 @@ export async function appRestart(): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("app_restart");
 }
+
+/** Shows one system notification through the app's own command `app_notify`, which hands it to the operating system's
+ *  notification service on this machine and sends nothing elsewhere. The app clips the title to 120 characters and the
+ *  body to 400. The window needs no permission for it: it is the app's command, not the plugin's. */
+export async function notify(title: string, body: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("app_notify", { title, body });
+}

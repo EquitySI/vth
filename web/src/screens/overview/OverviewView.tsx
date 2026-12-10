@@ -10,9 +10,9 @@ import { ErrorNotice } from "./ErrorNotice";
 import { HomeRunsCard } from "./HomeCards";
 import { CARDS, anySlow, firstError, loadingCards, overviewMode, type CardKey, type OverviewCards } from "./overview";
 
-// S-03: Home on the PC (Spec 16 sections 13.1, 18.3): a line of figures (live accounts, paper, jobs), the live accounts
-// beside the latest runs, and the ways into the other views. Each card is its own source. Halt and the alerts figure
-// come with their own packages (NEXT-34, NEXT-36).
+// S-03: Home on the PC (Spec 16 sections 13.1, 18.3): a line of figures (live accounts, paper, jobs, unread alerts), the
+// live accounts beside the latest runs, and the ways into the other views. Each card is its own source. Halt comes with
+// its own package (NEXT-34).
 
 export interface OverviewViewProps {
   cards: OverviewCards;

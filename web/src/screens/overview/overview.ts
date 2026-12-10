@@ -1,3 +1,4 @@
+import type { AlertsCounts } from "../../design/contract/alerts";
 import type { ScreenState } from "../../design/contract/common";
 import type { ExamplesView, JobCounts, LiveAccount, OverviewCounts, PaperSummary, RecentRun } from "../../design/contract/overview";
 import { loadingState } from "../shared/state";
@@ -12,6 +13,8 @@ export interface OverviewCards {
   paper: ScreenState<PaperSummary>;
   live: ScreenState<LiveAccount[]>;
   jobs: ScreenState<JobCounts>;
+  /** `alerts list --limit 0`: the counts of the Unread alerts figure; the shell reads the same every 15 s (18.1). */
+  alerts: ScreenState<AlertsCounts>;
 }
 
 export type CardKey = keyof OverviewCards;
@@ -22,10 +25,11 @@ export const CARD_TITLE: Record<CardKey, string> = {
   paper: "Paper",
   live: "Live accounts",
   jobs: "Jobs",
+  alerts: "Alerts",
 };
 
 /** The sources of Home, in the order they load. */
-export const CARDS: readonly CardKey[] = ["live", "paper", "jobs", "recent", "counts"];
+export const CARDS: readonly CardKey[] = ["live", "paper", "jobs", "alerts", "recent", "counts"];
 
 /** The latest runs Home lists (`runs list --page-size 5`). */
 export const RECENT_LIMIT = 5;
@@ -34,6 +38,8 @@ export const RECENT_LIMIT = 5;
 export const PAPER_REFRESH_MS = 15_000;
 export const RECENT_REFRESH_MS = 30_000;
 export const LIVE_REFRESH_MS = 30_000;
+/** The alerts at the shell's pace (Spec 16 section 18.1); a timed re-read shows no mark. */
+export const ALERTS_REFRESH_MS = 15_000;
 
 export function loadingCards(slow = false): OverviewCards {
   return {
@@ -42,6 +48,7 @@ export function loadingCards(slow = false): OverviewCards {
     paper: loadingState(slow),
     live: loadingState(slow),
     jobs: loadingState(slow),
+    alerts: loadingState(slow),
   };
 }
 
