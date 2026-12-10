@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
 import { Alerts } from "../src/pages/Alerts";
 import { Alphas } from "../src/pages/Alphas";
+import { BookForm } from "../src/pages/BookForm";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
 import { Chat } from "../src/pages/Chat";
@@ -75,6 +76,7 @@ const TODAY: [string, string, ComponentType][] = [
   ["/plugins", "/plugins", Plugins],
   ["/connections", "/connections", Connections],
   ["/runs", "/runs", Runs],
+  ["/runs/book", "/runs/book", BookForm],
   ["/runs/r_1", "/runs/:id", RunDetail],
   // The OHLCV store is gone (D-122): its address redirects to the datasets that are downloaded.
   ["/ohlcv", "/ohlcv", Navigate as ComponentType],
@@ -140,7 +142,7 @@ describe("the routes", () => {
     expect(byArea.strategies).toEqual([]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
     expect(byArea.trading?.map((route) => route.path)).toEqual(["/trading", "/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
-    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id"]);
+    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id", "/runs/book"]);
   });
 
   it("send an address nobody serves to no page", () => {

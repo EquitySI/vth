@@ -1,4 +1,5 @@
 /** The `vth` commands of the runs area: one function per command the UI uses. */
+import type { BookCheck, BookConfig } from "../design/contract/overview";
 import type { Schemas } from "./client";
 import { flag, opt, params, run } from "./cli";
 import { type DoneHook, startJob } from "./jobs";
@@ -73,6 +74,20 @@ export const optimizePreview = (b: OptimizeBody) =>
 
 export const startCompare = (b: RunBody & { benchmark?: string }, label: string, onDone?: DoneHook) =>
   startJob("compare", label, [...runArgv("compare", b), ...opt("benchmark", b.benchmark)], { stdin: b.source ?? undefined, onDone });
+
+// -- a book (Spec 10 section 13, Spec 16 section 18.33) ------------------------------------------------------------
+
+/** `backtest --book-json JSON --validate` (`vt.backtest.book_check.v1`): the problems of the book by field; nothing is computed. */
+export const checkBook = (book: BookConfig) => run<BookCheck>(["backtest", "--book-json", json(book), "--validate"]);
+
+/** The argv of a book backtest job: the book as JSON, the run it makes is `result.run_id`. */
+export const bookArgv = (book: BookConfig): string[] => ["backtest", "--book-json", json(book)];
+
+/** Starts the book as a job; `onDone` gets the job with `result.run_id`. */
+export const startBook = (book: BookConfig, label: string, onDone?: DoneHook) => startJob("backtest", label, bookArgv(book), { onDone });
+
+/** One leg's curve of a book run: `runs series ID --what equity --leg LEG` (stored as the series `equity@LEG`). */
+export const legEquityOf = (id: string, leg: string, maxPoints = 600) => runSeries(id, "equity", ["--leg", leg, "--max-points", maxPoints]);
 
 // -- runs -------------------------------------------------------------------------------------
 

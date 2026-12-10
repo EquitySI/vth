@@ -42,6 +42,7 @@ import {
 import { KIND_WORD, STATE_TONE, STATE_WORD, formatReturn, metricOf, signTone } from "../runs/format";
 import { fiveMetrics } from "../runs/metrics";
 import { StepList, stepColumns } from "../runs/stepColumns";
+import { BookSection } from "./BookSection";
 import { AssumptionsCard, SectionTitle } from "./parts";
 import {
   configValue,
@@ -59,8 +60,7 @@ import { tradePages } from "./runDetailModel";
 
 // S-09: one run (Spec 16 section 18.9): its header, the metrics, the equity curve with the drawdown
 // below it, the trades, the request and the diagnostics. A running run shows its progress, a failed
-// run its error and an optimization its steps. A book run shows its book-level metrics and curve like any run; its legs
-// have their own screen.
+// run its error, an optimization its steps, and a book run the book and each leg.
 
 export interface RunDetailViewProps {
   /** The id the screen was opened for: it titles the screen while nothing has loaded. */
@@ -72,6 +72,8 @@ export interface RunDetailViewProps {
   tradesFailed?: boolean;
   confirmDelete?: boolean;
   deleting?: boolean;
+  /** The book leg whose series is being asked for again. */
+  legBusy?: string | null;
   /** The point the charts show before anyone points at them, as a share along the period (the gallery). */
   point?: number;
   onRetry: () => void;
@@ -80,6 +82,8 @@ export interface RunDetailViewProps {
   onAskDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
+  /** Asks for the series of one leg of a book run again; without it a failed leg shows its error and no retry. */
+  onRetryLeg?: (leg: string) => void;
   /** Go to an address of this app: "/runs" or the alpha. */
   onAddress: (address: string) => void;
 }
@@ -236,6 +240,21 @@ function Body(props: ReadyProps) {
       <>
         <OptimizationSection data={data} updated={props.updated === true} />
         <RequestSection data={data} />
+      </>
+    );
+  }
+  if (data.book) {
+    return (
+      <>
+        <BookSection
+          data={data}
+          book={data.book}
+          updated={props.updated === true}
+          legBusy={props.legBusy ?? null}
+          onRetryLeg={props.onRetryLeg}
+          point={props.point}
+        />
+        <AssumptionsCard lines={data.book.book.assumptions} />
       </>
     );
   }
