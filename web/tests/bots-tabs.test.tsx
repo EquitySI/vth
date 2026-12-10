@@ -1,618 +1,558 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DockSession } from "../src/api/dock-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { ActivityTab } from "../src/components/bots/tabs/ActivityTab";
-import { FilesTab } from "../src/components/bots/tabs/FilesTab";
-import { InstructionsTab } from "../src/components/bots/tabs/InstructionsTab";
-import { MemoryTab } from "../src/components/bots/tabs/MemoryTab";
-import { SettingsTab } from "../src/components/bots/tabs/SettingsTab";
-import { SkillsTab } from "../src/components/bots/tabs/SkillsTab";
+import { DeviceProvider } from "../src/design/primitives";
+import { BotWorkspace } from "../src/pages/BotWorkspace";
 import {
-  FIXTURE_AGENT_SHOW,
-  FIXTURE_AUDIT_LIST,
   FIXTURE_BOT_ANALYST,
+  FIXTURE_BOT_HELPER,
   FIXTURE_DEPARTMENTS_LIST,
   FIXTURE_FATHER,
-  FIXTURE_SKILLS_LIST,
+  FIXTURE_FILES_LIST,
+  FIXTURE_MEMORY_LIST,
 } from "./fixtures/bots";
+import { FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
 
-function createTestQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-        staleTime: 0,
-      },
-    },
-  });
+// The bot workspace (Spec 16 section 18.22, Spec 39 section 8): the design's page over `bots show`, `bots profile show`,
+// the memory and files commands and the bot's runs. Each editor loads and saves through its command as built.
+
+const ok = <T,>(data: T): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
+const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+const starts = (argv: string[], ...prefix: string[]) => prefix.every((part, index) => argv[index] === part);
+
+const SHA = { agents: "a".repeat(64), soul: "b".repeat(64), memory: "c".repeat(64) };
+const PROFILE = {
+  bot: "analyst",
+  template: "quant-researcher",
+  files: {
+    "AGENTS.md": { text: "# Analyst\nReads the runs.", bytes: 24, sha256: SHA.agents, default: false },
+    "SOUL.md": { text: "Dry and exact.", bytes: 14, sha256: SHA.soul, default: false },
+    "MEMORY.md": { text: "# Memory\n- 2026-11-20: likes momentum", bytes: 36, sha256: SHA.memory, default: false },
+  },
+  skills: [
+    { name: "weekly-report", description: "Write the weekly report.", source: "own", path: ".agents/skills/weekly-report/SKILL.md" },
+    { name: "schedules", description: "How to use schedules.", source: "builtin", path: ".vt/skills/schedules/SKILL.md" },
+  ],
+};
+const SKILLS_LIST = {
+  bot_id: "analyst",
+  items: [
+    { name: "weekly-report", description: "Write the weekly report.", bytes: 100, sha256: "d".repeat(64), updated_at: "2026-11-22T05:00:00Z", valid: true, problem: null, source: "own", path: ".agents/skills/weekly-report/SKILL.md" },
+    { name: "broken", description: "", bytes: 10, sha256: "e".repeat(64), updated_at: "2026-11-22T05:00:00Z", valid: false, problem: "name is missing", source: "own", path: ".agents/skills/broken/SKILL.md" },
+  ],
+};
+const session = (id: string, title: string, over: Partial<DockSession> = {}): DockSession => ({
+  id,
+  harness: "claude",
+  model: "sonnet",
+  reasoning: null,
+  conversation_id: null,
+  title,
+  created_at: "2026-11-23T01:00:00Z",
+  updated_at: "2026-11-23T01:30:00Z",
+  message_count: 3,
+  bot_id: "analyst",
+  schedule_id: null,
+  home: false,
+  home_until: null,
+  ...over,
+});
+const SESSIONS = [
+  session("s_new", "Weekly digest run", { updated_at: "2026-11-23T02:00:00Z", schedule_id: "weekly-digest" }),
+  session("s_home", "Home", { home: true, updated_at: "2026-11-22T01:00:00Z", message_count: 12 }),
+  session("s_old", "Old thoughts", { updated_at: "2026-11-20T01:00:00Z" }),
+];
+const MEMORY_FILES = {
+  ...FIXTURE_MEMORY_LIST,
+  items: [
+    { file: "MEMORY.md", bytes: 36, sha256: SHA.memory, updated_at: "2026-11-22T05:00:00Z" },
+    { file: "notes.md", bytes: 2048, sha256: "f".repeat(64), updated_at: "2026-11-21T05:00:00Z" },
+  ],
+  total_bytes: 2084,
+};
+const FILES_ROOT = {
+  ...FIXTURE_FILES_LIST,
+  items: [
+    { name: "reports", path: "reports", type: "dir", bytes: null, updated_at: "2026-11-22T05:00:00Z" },
+    { name: "notes.txt", path: "notes.txt", type: "file", bytes: 42, updated_at: "2026-11-22T05:00:00Z" },
+  ],
+};
+const FILES_REPORTS = { ...FIXTURE_FILES_LIST, path: "reports", items: [{ name: "q4.csv", path: "reports/q4.csv", type: "file", bytes: 900, updated_at: "2026-11-22T06:00:00Z" }] };
+
+const seen: { argv: string[]; stdin?: string | undefined }[] = [];
+const callsOf = (...prefix: string[]) => seen.filter((call) => starts(call.argv, ...prefix));
+
+interface Options {
+  bot?: typeof FIXTURE_BOT_ANALYST;
+  /** Answers a call itself; return undefined to fall through to the fixtures. */
+  answer?: (argv: string[], stdin?: string) => Envelope | Promise<Envelope> | undefined;
 }
 
-const seenCalls: { argv: string[]; stdin?: string }[] = [];
+function fixtureAnswer(argv: string[], options: Options): Envelope {
+  const bot = options.bot ?? FIXTURE_BOT_ANALYST;
+  if (starts(argv, "bots", "show")) return ok({ ...bot, template: "quant-researcher" });
+  if (starts(argv, "departments", "list")) return ok(FIXTURE_DEPARTMENTS_LIST);
+  if (starts(argv, "chat", "sessions", "list")) return ok({ items: SESSIONS, total: SESSIONS.length });
+  if (starts(argv, "bots", "memory", "list")) return ok(MEMORY_FILES);
+  if (starts(argv, "bots", "profile", "show")) return ok(PROFILE);
+  if (starts(argv, "bots", "skills", "list")) return ok(SKILLS_LIST);
+  if (starts(argv, "bots", "memory", "show")) {
+    const file = argv.at(-1);
+    return ok({ bot_id: "analyst", file, text: file === "notes.md" ? "Remember the Q4 close." : PROFILE.files["MEMORY.md"].text, bytes: 36, sha256: SHA.memory, updated_at: "2026-11-22T05:00:00Z" });
+  }
+  if (starts(argv, "bots", "files", "list")) return ok(argv.includes("reports") ? FILES_REPORTS : FILES_ROOT);
+  if (starts(argv, "bots", "schedules", "board")) return ok(FIXTURE_SCHEDULES_BOARD);
+  if (starts(argv, "bots", "agent", "set") || starts(argv, "bots", "soul", "set") || starts(argv, "bots", "memory", "set")) {
+    return ok({ bot_id: "analyst", bytes: 1, sha256: "9".repeat(64), updated_at: "2026-11-23T03:00:00Z" });
+  }
+  if (starts(argv, "bots", "edit")) return ok({ ...bot, name: "Renamed" });
+  if (starts(argv, "bots", "enable") || starts(argv, "bots", "disable")) return ok({ ...bot, enabled: argv[1] === "enable" });
+  if (starts(argv, "chat", "harnesses")) return ok({ items: [{ name: "claude", display_name: "Claude", status: "ready", detected: true, path: null, version: null, enabled: true, default_model: "", extra_args: [] }] });
+  return ok({});
+}
 
-function makeTransport(
-  handler?: (argv: string[], stdin?: string) => Envelope | Promise<Envelope>,
-): Transport {
+function transport(options: Options): Transport {
   return {
     async run(argv, stdin) {
-      seenCalls.push({ argv, stdin });
-      if (handler) {
-        return handler(argv, stdin);
-      }
-      return { ok: true, schema: "vt.ok.v1", data: {} };
+      seen.push({ argv, stdin });
+      const own = options.answer?.(argv, stdin);
+      if (own !== undefined) return own;
+      return fixtureAnswer(argv, options);
     },
     stream() {
-      throw new Error("stream not implemented for fake");
+      throw new Error("no stream");
     },
   };
 }
 
+function Probe() {
+  const location = useLocation();
+  return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
+}
+
+function renderWorkspace(initial = "/bots/analyst", options: Options = {}, platform: "pc" | "app" = "pc") {
+  setTransport(transport(options));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  render(
+    <QueryClientProvider client={queryClient}>
+      <DeviceProvider value={platform === "pc" ? { platform: "pc", widthClass: "tabletWide" } : { platform: "app", widthClass: "phone" }}>
+        <MemoryRouter initialEntries={[initial]}>
+          <Routes>
+            <Route path="/bots/:id" element={<BotWorkspace />} />
+            <Route path="*" element={<span>elsewhere</span>} />
+          </Routes>
+          <Probe />
+        </MemoryRouter>
+      </DeviceProvider>
+    </QueryClientProvider>,
+  );
+  return { invalidate };
+}
+
+const loaded = () => screen.findByRole("heading", { name: "Analyst" });
+
+async function openSettings() {
+  await loaded();
+  const button = await screen.findByRole("button", { name: "Settings" });
+  await waitFor(() => expect(button).not.toBeDisabled());
+  fireEvent.click(button);
+  return screen.findByRole("dialog", { name: "Settings of Analyst" });
+}
+
 afterEach(() => {
-  seenCalls.length = 0;
+  cleanup();
+  seen.length = 0;
   setTransport(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-describe("Bot workspace tabs", () => {
-  describe("InstructionsTab", () => {
-    it("renders from fixtures, shows byte counter, and Save sends --if-match", async () => {
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "agent" && argv[2] === "show") {
-            return { ok: true, schema: "vt.bots.agent.show.v1", data: FIXTURE_AGENT_SHOW };
-          }
-          if (argv[0] === "bots" && argv[1] === "agent" && argv[2] === "set") {
-            return {
-              ok: true,
-              schema: "vt.bots.agent.set.v1",
-              data: {
-                bot_id: "analyst",
-                bytes: 40,
-                sha256: "newhash123456",
-                updated_at: "2026-11-22T05:05:00Z",
-              },
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <InstructionsTab bot={FIXTURE_BOT_ANALYST} />
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByRole("textbox", { name: "AGENT.md instructions" })).toBeInTheDocument();
-      });
-
-      const textarea = screen.getByRole("textbox", { name: "AGENT.md instructions" });
-      expect(textarea).toHaveValue(FIXTURE_AGENT_SHOW.text);
-
-      // Check byte counter: FIXTURE_AGENT_SHOW text length is 34 bytes
-      expect(screen.getByText("34 / 65 536 bytes")).toBeInTheDocument();
-
-      // Edit instructions
-      fireEvent.change(textarea, { target: { value: "# Analyst instructions\nReads runs and reports." } });
-
-      // Save button should be enabled
-      const saveBtn = screen.getByRole("button", { name: "Save" });
-      expect(saveBtn).not.toBeDisabled();
-      fireEvent.click(saveBtn);
-
-      await waitFor(() => {
-        const setCall = seenCalls.find((c) => c.argv[0] === "bots" && c.argv[1] === "agent" && c.argv[2] === "set");
-        expect(setCall).toBeDefined();
-        expect(setCall?.argv).toContain("--if-match");
-        expect(setCall?.argv).toContain(FIXTURE_AGENT_SHOW.sha256);
-        expect(setCall?.stdin).toBe("# Analyst instructions\nReads runs and reports.");
-      });
-    });
-
-    it("displays conflict banner on BOT_CONFLICT and Overwrite saves without --if-match", async () => {
-      let failWithConflict = true;
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "agent" && argv[2] === "show") {
-            return { ok: true, schema: "vt.bots.agent.show.v1", data: FIXTURE_AGENT_SHOW };
-          }
-          if (argv[0] === "bots" && argv[1] === "agent" && argv[2] === "set") {
-            if (failWithConflict && argv.includes("--if-match")) {
-              failWithConflict = false;
-              return {
-                ok: false,
-                schema: "vt.error.v1",
-                error: {
-                  code: "BOT_CONFLICT",
-                  message: "AGENT.md changed since you read it",
-                  details: { current: "otherhash" },
-                },
-              };
-            }
-            return {
-              ok: true,
-              schema: "vt.bots.agent.set.v1",
-              data: {
-                bot_id: "analyst",
-                bytes: 40,
-                sha256: "otherhash",
-                updated_at: "2026-11-22T05:06:00Z",
-              },
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <InstructionsTab bot={FIXTURE_BOT_ANALYST} />
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByRole("textbox", { name: "AGENT.md instructions" })).toBeInTheDocument();
-      });
-
-      const textarea = screen.getByRole("textbox", { name: "AGENT.md instructions" });
-      fireEvent.change(textarea, { target: { value: "Conflicting text edit" } });
-
-      const saveBtn = screen.getByRole("button", { name: "Save" });
-      fireEvent.click(saveBtn);
-
-      // Conflict banner should appear
-      await waitFor(() => {
-        expect(
-          screen.getByText("AGENT.md changed since you opened it (maybe the bot edited it). Reload or overwrite."),
-        ).toBeInTheDocument();
-      });
-
-      // Click Overwrite
-      const overwriteBtn = screen.getByRole("button", { name: "Overwrite" });
-      fireEvent.click(overwriteBtn);
-
-      await waitFor(() => {
-        const overwriteCall = seenCalls
-          .filter((c) => c.argv[0] === "bots" && c.argv[1] === "agent" && c.argv[2] === "set")
-          .pop();
-        expect(overwriteCall).toBeDefined();
-        expect(overwriteCall?.argv).not.toContain("--if-match");
-        expect(overwriteCall?.stdin).toBe("Conflicting text edit");
-      });
-    });
+describe("the workspace's first read", () => {
+  it("draws the bot as a detail part with its name, then the page", async () => {
+    renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "show") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
+    const part = screen.getByLabelText("Loading the bot");
+    expect(part).toHaveAttribute("role", "status");
+    expect(part).toHaveAttribute("data-shape", "detail");
+    await loaded();
+    expect(screen.queryByLabelText("Loading the bot")).not.toBeInTheDocument();
   });
 
-  describe("SkillsTab", () => {
-    it("renders from fixtures, Save sends --if-match, and handles conflict", async () => {
-      let failConflict = true;
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "skills" && argv[2] === "list") {
-            return { ok: true, schema: "vt.bots.skills.list.v1", data: FIXTURE_SKILLS_LIST };
-          }
-          if (argv[0] === "bots" && argv[1] === "skills" && argv[2] === "show") {
-            return {
-              ok: true,
-              schema: "vt.bots.skills.show.v1",
-              data: {
-                bot_id: "analyst",
-                name: "weekly-report",
-                description: "Write the weekly report",
-                text: "# Weekly report\n1. Run pbt",
-                bytes: 25,
-                sha256: "skillsha123",
-                updated_at: "2026-11-22T05:00:00Z",
-              },
-            };
-          }
-          if (argv[0] === "bots" && argv[1] === "skills" && argv[2] === "set") {
-            if (failConflict && argv.includes("--if-match")) {
-              failConflict = false;
-              return {
-                ok: false,
-                schema: "vt.error.v1",
-                error: {
-                  code: "BOT_CONFLICT",
-                  message: "SKILL.md changed",
-                  details: {},
-                },
-              };
-            }
-            return {
-              ok: true,
-              schema: "vt.bots.skills.set.v1",
-              data: {
-                bot_id: "analyst",
-                name: "weekly-report",
-                description: "Updated description",
-                bytes: 30,
-                sha256: "newskillsha",
-                updated_at: "2026-11-22T05:10:00Z",
-                created: false,
-              },
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
+  it("draws the profile and a memory file as text parts, and the files as a table part", async () => {
+    const profile = renderWorkspace("/bots/analyst?tab=profile", { answer: (argv) => (starts(argv, "bots", "profile") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 80)) : undefined) });
+    expect(await screen.findByLabelText("Loading the profile")).toHaveAttribute("data-shape", "text");
+    expect(await screen.findByRole("heading", { name: "AGENTS.md" })).toBeInTheDocument();
+    expect(profile.invalidate).not.toHaveBeenCalled();
+    cleanup();
+    setTransport(null);
 
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <SkillsTab bot={FIXTURE_BOT_ANALYST} />
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("weekly-report")).toBeInTheDocument();
-      });
-
-      const skillEditor = await screen.findByRole("textbox", { name: "SKILL.md editor" });
-      expect(skillEditor).toHaveValue("# Weekly report\n1. Run pbt");
-
-      // Edit and save
-      fireEvent.change(skillEditor, { target: { value: "# Weekly report\n2. Modified" } });
-      const saveBtn = screen.getByRole("button", { name: "Save" });
-      fireEvent.click(saveBtn);
-
-      // Verify conflict banner
-      await waitFor(() => {
-        expect(
-          screen.getByText("SKILL.md changed since you opened it (maybe the bot edited it). Reload or overwrite."),
-        ).toBeInTheDocument();
-      });
-
-      // Click Overwrite
-      const overwriteBtn = screen.getByRole("button", { name: "Overwrite" });
-      fireEvent.click(overwriteBtn);
-
-      await waitFor(() => {
-        const setCall = seenCalls
-          .filter((c) => c.argv[0] === "bots" && c.argv[1] === "skills" && c.argv[2] === "set")
-          .pop();
-        expect(setCall).toBeDefined();
-        expect(setCall?.argv).not.toContain("--if-match");
-      });
+    renderWorkspace("/bots/analyst?tab=memory&file=notes.md", {
+      answer: (argv) => (starts(argv, "bots", "memory", "show") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 80)) : undefined),
     });
+    expect(await screen.findByLabelText("Loading notes.md")).toHaveAttribute("data-shape", "text");
+    expect(await screen.findByText("Remember the Q4 close.")).toBeInTheDocument();
+    cleanup();
+    setTransport(null);
+
+    renderWorkspace("/bots/analyst?tab=files", { answer: (argv) => (starts(argv, "bots", "files") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 80)) : undefined) });
+    expect(await screen.findByLabelText("Loading the files")).toHaveAttribute("data-shape", "table");
+    expect(await screen.findByRole("table", { name: "Files" })).toBeInTheDocument();
   });
 
-  describe("MemoryTab", () => {
-    it("renders from fixtures with MEMORY.md first, used of 1 MiB bar, and MEMORY.md has no Delete", async () => {
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "memory" && argv[2] === "list") {
-            return {
-              ok: true,
-              schema: "vt.bots.memory.list.v1",
-              data: {
-                bot_id: "analyst",
-                items: [
-                  {
-                    file: "notes.md",
-                    bytes: 100,
-                    sha256: "notessha",
-                    updated_at: "2026-11-22T05:00:00Z",
-                  },
-                  {
-                    file: "MEMORY.md",
-                    bytes: 18,
-                    sha256: "memorysha",
-                    updated_at: "2026-11-22T05:00:00Z",
-                  },
-                ],
-                total_bytes: 118,
-                limit_bytes: 1048576,
-                over_limit: false,
-              },
-            };
-          }
-          if (argv[0] === "bots" && argv[1] === "memory" && argv[2] === "show") {
-            const file = argv[4] ?? "MEMORY.md";
-            return {
-              ok: true,
-              schema: "vt.bots.memory.show.v1",
-              data: {
-                bot_id: "analyst",
-                file,
-                text: `# ${file}\nInitial text`,
-                bytes: 20,
-                sha256: "sha_" + file,
-                updated_at: "2026-11-22T05:00:00Z",
-              },
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
+  it("shows the refusal with Try again when the bot does not load", async () => {
+    let failing = true;
+    renderWorkspace("/bots/ghost", { answer: (argv) => (starts(argv, "bots", "show") && failing ? fail("BOT_NOT_FOUND", "bot 'ghost' does not exist") : undefined) });
+    expect(await screen.findByText("The bot did not load")).toBeInTheDocument();
+    expect(screen.getByText("bot 'ghost' does not exist")).toBeInTheDocument();
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await loaded();
+  });
+});
 
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryTab bot={FIXTURE_BOT_ANALYST} />
-        </QueryClientProvider>,
-      );
+describe("the overview: chats and latest runs", () => {
+  it("lists the chats, Home first, then the newest, and opens one in Chat", async () => {
+    renderWorkspace();
+    await loaded();
+    const chats = await screen.findByRole("list", { name: "Chats" });
+    const titles = within(chats).getAllByRole("listitem").map((item) => within(item).getAllByText(/^(Home|Weekly digest run|Old thoughts)$/)[0]?.textContent);
+    expect(titles).toEqual(["Home", "Weekly digest run", "Old thoughts"]);
+    expect(within(chats).getByText("always kept · renew only")).toBeInTheDocument();
+    expect(within(chats).getByText("Scheduled")).toBeInTheDocument();
+    expect(callsOf("chat", "sessions", "list")[0]?.argv).toEqual(["chat", "sessions", "list", "--bot", "analyst", "--limit", "100"]);
 
-      await waitFor(() => {
-        expect(screen.getByText("MEMORY.md")).toBeInTheDocument();
-      });
-
-      // Check "used of 1 MiB" bar text
-      expect(screen.getByText(/used of 1 MiB/)).toBeInTheDocument();
-
-      // Ensure MEMORY.md is active and has NO Delete button
-      expect(screen.getByRole("heading", { name: "memory/MEMORY.md" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
-
-      // Switch to notes.md
-      const notesBtn = screen.getByText("notes.md");
-      fireEvent.click(notesBtn);
-
-      await waitFor(() => {
-        expect(screen.getByRole("heading", { name: "memory/notes.md" })).toBeInTheDocument();
-      });
-
-      // notes.md should have a Delete button!
-      expect(screen.getByRole("button", { name: /delete/i })).toBeInTheDocument();
-    });
+    fireEvent.click(within(chats).getAllByRole("button", { name: "Open this chat" })[1]!);
+    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_new");
   });
 
-  describe("FilesTab", () => {
-    it("renders from fixtures, shows breadcrumbs, files table, and download action", async () => {
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "files" && argv[2] === "list") {
-            return {
-              ok: true,
-              schema: "vt.bots.files.list.v1",
-              data: {
-                bot_id: "analyst",
-                path: "",
-                items: [
-                  {
-                    name: "reports",
-                    path: "reports",
-                    type: "dir",
-                    bytes: null,
-                    updated_at: "2026-11-22T05:00:00Z",
-                  },
-                  {
-                    name: "notes.txt",
-                    path: "notes.txt",
-                    type: "file",
-                    bytes: 42,
-                    updated_at: "2026-11-22T05:00:00Z",
-                  },
-                  {
-                    name: "link_file",
-                    path: "link_file",
-                    type: "symlink",
-                    bytes: 10,
-                    updated_at: "2026-11-22T05:00:00Z",
-                  },
-                ],
-                total_bytes: 52,
-                limit_bytes: 209715200,
-              },
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <FilesTab bot={FIXTURE_BOT_ANALYST} />
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByText("notes.txt")).toBeInTheDocument();
-      });
-
-      // Breadcrumbs: files/
-      expect(screen.getByText("files/")).toBeInTheDocument();
-
-      // Folder and link
-      expect(screen.getByText("reports")).toBeInTheDocument();
-      expect(screen.getByText("link_file")).toBeInTheDocument();
-      expect(screen.getByText("link")).toBeInTheDocument(); // link badge
-
-      // Download button exists for notes.txt
-      expect(screen.getByRole("button", { name: "Download notes.txt" })).toBeInTheDocument();
-    });
+  it("opens the Home chat from the Chat button", async () => {
+    renderWorkspace();
+    await loaded();
+    await screen.findByRole("list", { name: "Chats" });
+    fireEvent.click(screen.getByRole("button", { name: "Chat with Analyst" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_home");
   });
 
-  describe("SettingsTab and Father restrictions", () => {
-    it("renders normal bot settings with all options, hint, and Delete button", async () => {
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "chat" && argv[1] === "harnesses") {
-            return {
-              ok: true,
-              schema: "vt.chat.harnesses.v1",
-              data: {
-                items: [
-                  {
-                    name: "claude",
-                    display_name: "Claude Code",
-                    status: "ready",
-                    detected: true,
-                    path: "/bin/claude",
-                    version: "1.0",
-                    enabled: true,
-                    default_model: "sonnet",
-                    extra_args: [],
-                  },
-                ],
-              },
-            };
-          }
-          if (argv[0] === "chat" && argv[1] === "models") {
-            return {
-              ok: true,
-              schema: "vt.chat.models.v1",
-              data: {
-                harness: "claude",
-                items: [{ id: "sonnet", name: "Claude Sonnet", is_default: true }],
-                source: "static",
-              },
-            };
-          }
-          if (argv[0] === "chat" && argv[1] === "reasoning") {
-            return {
-              ok: true,
-              schema: "vt.chat.reasoning.v1",
-              data: {
-                harness: "claude",
-                items: [],
-                source: "static",
-              },
-            };
-          }
-          if (argv[0] === "departments" && argv[1] === "list") {
-            return {
-              ok: true,
-              schema: "vt.departments.list.v1",
-              data: FIXTURE_DEPARTMENTS_LIST,
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
+  it("lists the bot's latest runs from the board of the last 7 days, each opening its chat", async () => {
+    renderWorkspace();
+    const table = await screen.findByRole("table", { name: "Schedule runs" });
+    expect(callsOf("bots", "schedules", "board")[0]?.argv).toEqual(["bots", "schedules", "board", "--range", "7d", "--bot", "analyst"]);
+    expect(within(table).getByText("Weekly digest")).toBeInTheDocument();
+    expect(within(table).getByText("OK")).toBeInTheDocument();
+    expect(within(table).getByText("Failed")).toBeInTheDocument();
 
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryRouter>
-            <SettingsTab bot={FIXTURE_BOT_ANALYST} />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue("Analyst")).toBeInTheDocument();
-      });
-
-      // Sandbox hint text of 10.6 is exact
-      expect(
-        screen.getByText(
-          "Extra arguments go to the harness after its own. Use them for the harness's permission or sandbox flags so the agent can only write in the bot's folder; see the harness's --help. Never put keys or passwords here.",
-        ),
-      ).toBeInTheDocument();
-
-      // Enabled switch exists
-      expect(screen.getByLabelText("Enabled")).toBeInTheDocument();
-
-      // Delete bot button exists in danger zone
-      expect(screen.getByRole("button", { name: "Delete bot…" })).toBeInTheDocument();
-    });
-
-    it("shows extra arguments read-only with the command to copy, and can only remove them", async () => {
-      const writeText = vi.fn().mockResolvedValue(undefined);
-      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "chat") {
-            return { ok: true, schema: "vt.chat.list.v1", data: { harness: "claude", items: [], source: "static" } };
-          }
-          if (argv[0] === "departments") {
-            return { ok: true, schema: "vt.departments.list.v1", data: FIXTURE_DEPARTMENTS_LIST };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
-      const bot = { ...FIXTURE_BOT_ANALYST, harness: { ...FIXTURE_BOT_ANALYST.harness, extra_args: ["--keep-me"] } };
-      render(
-        <QueryClientProvider client={createTestQueryClient()}>
-          <MemoryRouter>
-            <SettingsTab bot={bot} />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
-      await waitFor(() => expect(screen.getByDisplayValue("Analyst")).toBeInTheDocument());
-
-      expect(screen.getByLabelText("Extra arguments")).toHaveTextContent("--keep-me");
-      expect(screen.queryByDisplayValue("--keep-me")).not.toBeInTheDocument();
-      const command = "vth bots edit analyst --arg FLAG";
-      fireEvent.click(screen.getByRole("button", { name: `Copy ${command}` }));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
-
-      fireEvent.click(screen.getByLabelText("Remove all extra arguments when saving"));
-      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-      await waitFor(() => expect(seenCalls.some((c) => c.argv[1] === "edit")).toBe(true));
-      const edits = seenCalls.filter((c) => c.argv[0] === "bots" && c.argv[1] === "edit");
-      expect(edits.map((c) => c.argv.includes("--clear-args"))).toEqual([true]);
-      expect(edits.map((c) => c.argv.includes("--arg"))).toEqual([false]);
-    });
-
-    it("renders Father settings with only name and description (no Delete, Disable or Move)", async () => {
-      setTransport(makeTransport());
-
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <MemoryRouter>
-            <SettingsTab bot={FIXTURE_FATHER} />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      );
-
-      await waitFor(() => {
-        expect(screen.getByDisplayValue("Father")).toBeInTheDocument();
-      });
-
-      // Name and description inputs exist
-      expect(screen.getByDisplayValue("Father")).toBeInTheDocument();
-      expect(
-        screen.getByDisplayValue("Manages every bot and department and can run the platform."),
-      ).toBeInTheDocument();
-
-      // Destructive actions and non-Father controls MUST NOT be present
-      expect(screen.queryByLabelText("Enabled")).not.toBeInTheDocument();
-      expect(screen.queryByText("Danger zone")).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Department")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Harness")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Extra arguments")).not.toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole("button", { name: "All runs and schedules" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules/runs?bot=analyst");
   });
 
-  describe("ActivityTab (Father only)", () => {
-    it("renders audit log table from fixtures", async () => {
-      setTransport(
-        makeTransport((argv) => {
-          if (argv[0] === "bots" && argv[1] === "audit") {
-            return {
-              ok: true,
-              schema: "vt.bots.audit.v1",
-              data: FIXTURE_AUDIT_LIST,
-            };
-          }
-          return { ok: true, schema: "vt.ok.v1", data: {} };
-        }),
-      );
+  it("loads the runs on their own: a refused board does not touch the chats", async () => {
+    renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "schedules", "board") ? fail("SCHEDULE_INVALID", "the board is busy") : undefined) });
+    expect(await screen.findByText("The runs did not load")).toBeInTheDocument();
+    expect(screen.getByText("the board is busy")).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Chats" })).toBeInTheDocument();
+  });
 
-      const qc = createTestQueryClient();
-      render(
-        <QueryClientProvider client={qc}>
-          <ActivityTab bot={FIXTURE_FATHER} />
-        </QueryClientProvider>,
-      );
+  it("says who the bot is: its department, role, harness and template, with no id in the title", async () => {
+    renderWorkspace();
+    await loaded();
+    expect(screen.getByText("Research (head)")).toBeInTheDocument();
+    expect(await screen.findByText("Head of its department")).toBeInTheDocument();
+    expect(screen.getByText("claude · sonnet")).toBeInTheDocument();
+    expect(screen.getByText("quant-researcher")).toBeInTheDocument();
+    expect(screen.queryByText("@analyst")).not.toBeInTheDocument();
+  });
 
-      await waitFor(() => {
-        expect(screen.getByRole("heading", { name: "Activity Log (1)" })).toBeInTheDocument();
-      });
+  it("shows how full the memory is and warns over its limit", async () => {
+    renderWorkspace("/bots/analyst", { bot: { ...FIXTURE_BOT_ANALYST, stats: { ...FIXTURE_BOT_ANALYST.stats, memory_bytes: 1_200_000, over_limit: true } } });
+    expect(await screen.findByText("Memory is over its limit")).toBeInTheDocument();
+  });
+});
 
-      // Table columns and values
-      expect(screen.getByText("bots create")).toBeInTheDocument();
-      expect(screen.getByText("user")).toBeInTheDocument();
-      expect(screen.getByText("local")).toBeInTheDocument();
-      expect(screen.getByText("analyst")).toBeInTheDocument();
-      expect(screen.getByText("ok")).toBeInTheDocument();
+describe("the addresses of today", () => {
+  it("opens a chat of the bot in Chat from ?tab=chat&session=", async () => {
+    renderWorkspace("/bots/analyst?tab=chat&session=s_old");
+    await waitFor(() => expect(screen.getByText("elsewhere")).toBeInTheDocument());
+    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_old");
+  });
+
+  it.each([
+    ["/bots/analyst?tab=chat", "/bots/analyst"],
+    ["/bots/analyst?tab=instructions", "/bots/analyst?tab=profile"],
+    ["/bots/analyst?tab=settings", "/bots/analyst?tab=profile"],
+    ["/bots/analyst?tab=schedules", "/bots/analyst"],
+    ["/bots/analyst?tab=activity", "/bots/analyst"],
+    ["/bots/analyst?tab=skills", "/bots/analyst?tab=skills"],
+    ["/bots/analyst?tab=memory", "/bots/analyst?tab=memory"],
+    ["/bots/analyst?tab=files", "/bots/analyst?tab=files"],
+  ])("%s lands on %s", async (from, to) => {
+    renderWorkspace(from);
+    await loaded();
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(to));
+  });
+
+  it("keeps the tab, the memory file and the folder in the address", async () => {
+    renderWorkspace("/bots/analyst?tab=files");
+    await screen.findByRole("table", { name: "Files" });
+    fireEvent.click(screen.getByRole("button", { name: "reports folder" }));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/analyst?tab=files&folder=reports"), { timeout: 2000 });
+    expect(await screen.findByText("q4.csv")).toBeInTheDocument();
+    expect(callsOf("bots", "files", "list").at(-1)?.argv).toEqual(["bots", "files", "list", "--path", "reports", "--", "analyst"]);
+  });
+});
+
+describe("the profile, skills, memory and files tabs", () => {
+  it("shows AGENTS.md and SOUL.md and the memory the bot holds", async () => {
+    renderWorkspace("/bots/analyst?tab=profile");
+    expect(await screen.findByRole("heading", { name: "SOUL.md" })).toBeInTheDocument();
+    expect(screen.getByText(/Reads the runs\./)).toBeInTheDocument();
+    expect(screen.getByText("Dry and exact.")).toBeInTheDocument();
+  });
+
+  it("lists the skills with where each comes from, and the one that does not parse with its problem", async () => {
+    renderWorkspace("/bots/analyst?tab=skills");
+    const list = await screen.findByRole("list", { name: "Skills" });
+    expect(within(list).getByText("weekly-report")).toBeInTheDocument();
+    expect(within(list).getByText("Built in")).toBeInTheDocument();
+    expect(within(list).getAllByText("Own")).toHaveLength(2);
+    expect(within(list).getByText("Invalid")).toBeInTheDocument();
+    expect(within(list).getByText("Not used: name is missing")).toBeInTheDocument();
+    expect(screen.getByText("One skill is not valid")).toBeInTheDocument();
+  });
+
+  it("reads a memory file when it is picked, and keeps the picked one in the address", async () => {
+    renderWorkspace("/bots/analyst?tab=memory");
+    const files = await screen.findByRole("list", { name: "Memory files" });
+    expect(await screen.findByText(/likes momentum/)).toBeInTheDocument();
+    fireEvent.click(within(files).getByRole("button", { name: /Read this file/, description: /notes\.md/ }) ?? within(files).getAllByRole("button")[1]!);
+    expect(await screen.findByText("Remember the Q4 close.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/analyst?tab=memory&file=notes.md"), { timeout: 2000 });
+    expect(callsOf("bots", "memory", "show").map((call) => call.argv.at(-1))).toEqual(["MEMORY.md", "notes.md"]);
+  });
+});
+
+describe("the settings popup: each editor loads and saves through its command", () => {
+  it("sends nothing for an untouched form: Save stays off", async () => {
+    renderWorkspace();
+    const dialog = await openSettings();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(callsOf("bots", "agent", "set")).toHaveLength(0);
+  });
+
+  it("writes AGENTS.md with `bots agent set --if-match` and the typed text, and nothing else", async () => {
+    const { invalidate } = renderWorkspace();
+    const dialog = await openSettings();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "AGENTS.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "AGENTS.md" }), { target: { value: "# Analyst\nReads the runs.\nAnswer in one paragraph." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(callsOf("bots", "agent", "set")).toHaveLength(1));
+    const call = callsOf("bots", "agent", "set")[0]!;
+    expect(call.argv).toEqual(["bots", "agent", "set", "--if-match", SHA.agents, "--", "analyst", "-"]);
+    expect(call.stdin).toBe("# Analyst\nReads the runs.\nAnswer in one paragraph.");
+    expect(callsOf("bots", "soul", "set")).toHaveLength(0);
+    expect(callsOf("bots", "memory", "set")).toHaveLength(0);
+    expect(callsOf("bots", "edit")).toHaveLength(0);
+    // The popup closes, and the page and the other lists of bots read again.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings of Analyst" })).not.toBeInTheDocument());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
+  });
+
+  it("writes SOUL.md and MEMORY.md with their own commands, each with the digest it was loaded with", async () => {
+    renderWorkspace();
+    const dialog = await openSettings();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Warm and brief." } });
+    fireEvent.click(within(dialog).getByRole("tab", { name: "MEMORY.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "MEMORY.md" }), { target: { value: "# Memory\n- 2026-11-23: asked for brevity" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(callsOf("bots", "soul", "set")).toHaveLength(1));
+    await waitFor(() => expect(callsOf("bots", "memory", "set")).toHaveLength(1));
+    expect(callsOf("bots", "soul", "set")[0]).toMatchObject({ argv: ["bots", "soul", "set", "--if-match", SHA.soul, "--", "analyst", "-"], stdin: "Warm and brief." });
+    expect(callsOf("bots", "memory", "set")[0]).toMatchObject({
+      argv: ["bots", "memory", "set", "--if-match", SHA.memory, "--", "analyst", "MEMORY.md", "-"],
+      stdin: "# Memory\n- 2026-11-23: asked for brevity",
     });
+    expect(callsOf("bots", "agent", "set")).toHaveLength(0);
+  });
+
+  it("edits the general fields with `bots edit`, only the ones that changed, and names no id", async () => {
+    renderWorkspace();
+    const dialog = await openSettings();
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Analyst");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Senior analyst" } });
+    fireEvent.change(within(dialog).getByLabelText("Model"), { target: { value: "opus" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(callsOf("bots", "edit")).toHaveLength(1));
+    expect(callsOf("bots", "edit")[0]!.argv).toEqual(["bots", "edit", "--name", "Senior analyst", "--model", "opus", "--", "analyst"]);
+    expect(callsOf("bots", "agent", "set")).toHaveLength(0);
+  });
+
+  it("writes once for a double press on Save, and keeps the button's name while it works", async () => {
+    renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 120)) : undefined) });
+    const dialog = await openSettings();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Short." } });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+
+    fireEvent.click(save);
+    expect(save).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(save);
+    fireEvent.click(save);
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings of Analyst" })).not.toBeInTheDocument());
+    expect(callsOf("bots", "soul", "set")).toHaveLength(1);
+  });
+
+  it("shows a conflict on its tab, writes the other files, and overwrites only on a click", async () => {
+    let conflict = true;
+    renderWorkspace("/bots/analyst", {
+      answer: (argv) => {
+        if (starts(argv, "bots", "agent", "set") && conflict && argv.includes("--if-match")) return fail("BOT_CONFLICT", "AGENTS.md changed");
+        return undefined;
+      },
+    });
+    const dialog = await openSettings();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "AGENTS.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "AGENTS.md" }), { target: { value: "Mine." } });
+    fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Also mine." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText(/Saved: SOUL\.md/)).toBeInTheDocument();
+    expect(callsOf("bots", "soul", "set")).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("tab", { name: "AGENTS.md" }));
+    expect(await within(dialog).findByText("AGENTS.md changed on disk since you opened it")).toBeInTheDocument();
+    expect(callsOf("bots", "agent", "set")).toHaveLength(1);
+
+    conflict = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Overwrite" }));
+    await waitFor(() => expect(callsOf("bots", "agent", "set")).toHaveLength(2));
+    expect(callsOf("bots", "agent", "set")[1]!.argv).toEqual(["bots", "agent", "set", "--", "analyst", "-"]);
+    expect(callsOf("bots", "agent", "set")[1]!.stdin).toBe("Mine.");
+  });
+
+  it("shows what the command refused word for word and keeps what was typed", async () => {
+    renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? fail("BOT_FORBIDDEN", "SOUL.md is a link") : undefined) });
+    const dialog = await openSettings();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Typed." } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText("Nothing was saved")).toBeInTheDocument();
+    expect(within(dialog).getByText("SOUL.md is a link")).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Typed.");
+  });
+
+  it("holds the chief's general fields fixed and offers it no Enable or Disable", async () => {
+    renderWorkspace("/bots/father", { bot: FIXTURE_FATHER as typeof FIXTURE_BOT_ANALYST });
+    await screen.findByRole("heading", { name: "Father" });
+    expect(screen.queryByRole("button", { name: /^(Enable|Disable)/ })).not.toBeInTheDocument();
+    const button = await screen.findByRole("button", { name: "Settings" });
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Settings of Father" });
+    expect(within(dialog).getByText("The chief of staff's fields are fixed")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveAttribute("readonly");
+  });
+});
+
+describe("Enable and Disable", () => {
+  it("disables the bot with `bots disable`, once for a double press, and reads the page again", async () => {
+    let enabled = true;
+    const { invalidate } = renderWorkspace("/bots/analyst", {
+      answer: (argv) => {
+        if (starts(argv, "bots", "disable")) {
+          enabled = false;
+          return new Promise<Envelope>((resolve) => setTimeout(() => resolve(ok({ ...FIXTURE_BOT_ANALYST, enabled: false })), 100));
+        }
+        if (starts(argv, "bots", "show")) return ok({ ...FIXTURE_BOT_ANALYST, enabled, template: null });
+        return undefined;
+      },
+    });
+    await loaded();
+    const button = await screen.findByRole("button", { name: "Disable Analyst" });
+
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(button);
+
+    expect(await screen.findByText("Analyst is off")).toBeInTheDocument();
+    expect(callsOf("bots", "disable")).toHaveLength(1);
+    expect(callsOf("bots", "disable")[0]!.argv).toEqual(["bots", "disable", "--", "analyst"]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
+    // The chat is closed to it until it is on again.
+    expect(screen.getByRole("button", { name: "Chat with Analyst" })).toBeDisabled();
+  });
+
+  it("enables a bot that is off with `bots enable`, and shows what a refusal said", async () => {
+    let refuse = true;
+    renderWorkspace("/bots/helper", {
+      bot: FIXTURE_BOT_HELPER,
+      answer: (argv) => (starts(argv, "bots", "enable") && refuse ? fail("BOT_FORBIDDEN", "the harness is not ready") : undefined),
+    });
+    await screen.findByText("Helper is off");
+    fireEvent.click(screen.getByRole("button", { name: "Enable Helper" }));
+    expect(await screen.findByText("Helper was not changed")).toBeInTheDocument();
+    expect(screen.getByText("the harness is not ready")).toBeInTheDocument();
+
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Enable Helper" }));
+    await waitFor(() => expect(callsOf("bots", "enable")).toHaveLength(2));
+  });
+});
+
+describe("reading again", () => {
+  it("keeps the page on a second read and says Updating when it is slow", async () => {
+    let shows = 0;
+    renderWorkspace("/bots/analyst", {
+      answer: (argv) => {
+        if (starts(argv, "bots", "show")) {
+          shows += 1;
+          if (shows > 1) return new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 700));
+        }
+        return undefined;
+      },
+    });
+    await loaded();
+    const button = await screen.findByRole("button", { name: "Disable Analyst" });
+    fireEvent.click(button);
+
+    // The old page stays while the answer is on the way: no loading part replaces it.
+    await waitFor(() => expect(callsOf("bots", "show")).toHaveLength(2));
+    expect(screen.getByRole("heading", { name: "Analyst" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the bot")).not.toBeInTheDocument();
+    expect(await screen.findByText("Updating", {}, { timeout: 1500 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Updating")).not.toBeInTheDocument(), { timeout: 2000 });
+  });
+
+  it("reads the bot again on a timer with no mark and keeps the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderWorkspace();
+    await loaded();
+    expect(callsOf("bots", "show")).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    await waitFor(() => expect(callsOf("bots", "show")).toHaveLength(2));
+    expect(screen.queryByText("Updating")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Analyst" })).toBeInTheDocument();
+  });
+});
+
+describe("the app", () => {
+  it("shows the bot read-only on a phone with a Chat button, the profile and the settings staying on the PC", async () => {
+    renderWorkspace("/bots/analyst", {}, "app");
+    await loaded();
+    expect(await screen.findByRole("button", { name: "Chat with Analyst" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Enable|Disable)/ })).not.toBeInTheDocument();
+    // The phone never reads the profile.
+    expect(callsOf("bots", "profile")).toHaveLength(0);
   });
 });
