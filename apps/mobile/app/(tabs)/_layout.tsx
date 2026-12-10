@@ -4,12 +4,15 @@ import { useTheme } from "../../src/theme/ThemeProvider";
 import { useI18n } from "../../src/i18n";
 import { useConnection } from "../../src/connection/provider";
 import { listAccounts } from "../../src/features/connectors/api";
+import { useAlertBadge } from "../../src/features/alerts/badge";
 
 export default function TabsLayout() {
   const { colors } = useTheme();
   const { t } = useI18n();
   const { transport } = useConnection();
   const [hasConnectorAccounts, setHasConnectorAccounts] = useState(false);
+  // The unread count of the alerts, on the Home tab so it shows on every tab (Spec 30 section 14.9).
+  const alertBadge = useAlertBadge();
 
   // The tab exists only when the paired server reports connector accounts (Spec 33 D11).
   useEffect(() => {
@@ -54,6 +57,14 @@ export default function TabsLayout() {
         options={{
           title: t.tabs.home,
           tabBarLabel: t.tabs.home,
+          tabBarBadge: alertBadge?.text,
+          tabBarBadgeStyle: alertBadge
+            ? {
+                backgroundColor: alertBadge.background,
+                color: alertBadge.foreground,
+                opacity: alertBadge.dimmed ? 0.5 : 1,
+              }
+            : undefined,
         }}
       />
       <Tabs.Screen

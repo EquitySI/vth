@@ -7,6 +7,7 @@ import { I18nProvider, useI18n } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { ConnectionBanner } from "../src/connection/ConnectionBanner";
 import { Loading } from "../src/components/Loading";
+import { AlertCountsProvider } from "../src/features/alerts/AlertCountsProvider";
 
 function RootNavigation() {
   const { state } = useConnection();
@@ -61,6 +62,13 @@ function RootNavigation() {
           }}
         />
         <Stack.Screen
+          name="alerts"
+          options={{
+            headerShown: true,
+            title: t.alerts.title,
+          }}
+        />
+        <Stack.Screen
           name="datasets/index"
           options={{
             headerShown: true,
@@ -84,7 +92,9 @@ export default function RootLayout() {
     <I18nProvider>
       <ThemeProvider>
         <ConnectionProvider>
-          <RootNavigation />
+          <AlertCountsProvider>
+            <RootNavigation />
+          </AlertCountsProvider>
         </ConnectionProvider>
       </ThemeProvider>
     </I18nProvider>

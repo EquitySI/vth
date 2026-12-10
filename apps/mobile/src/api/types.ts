@@ -842,3 +842,74 @@ export interface LiveDrift {
   notes: string[];
   at: string;
 }
+
+// Alerts (Spec 30 sections 14.3 and 14.7): what happened on the PC, as the PC recorded it. The PC
+// writes the severity, the subject, the message and the link; the app only shows them.
+export type AlertKind =
+  | "live_halted"
+  | "paper_stopped"
+  | "paper_paused"
+  | "needs_sign_in"
+  | "run_finished"
+  | "run_failed"
+  | "examples_done";
+
+/** `critical` means trading stopped or a session died and a person must act. */
+export type Severity = "info" | "warning" | "critical";
+
+export interface Alert {
+  /** `al_` and the store's sequence number: it rises with each alert and is never reused. */
+  id: string;
+  kind: AlertKind;
+  severity: Severity;
+  /** One line, at most 80 characters, that names the object. */
+  subject: string;
+  /** Plain text, at most 280 characters, English, written by the PC. */
+  message: string;
+  /** UTC `YYYY-MM-DDTHH:MM:SSZ`; the screen shows local time (Spec 30 section 6.9). */
+  time: string;
+  read: boolean;
+  read_at: string | null;
+  /** How many events this alert stands for (1 or more). */
+  count: number;
+  /** An account key, a session id, a run id, or `examples`. */
+  ref: string;
+  /** The PC address of the screen that shows the object; the app maps it (`links.ts`). */
+  link: string;
+  /** The facts of the kind, shown as label and value lines. */
+  details: Record<string, string | number | null>;
+}
+
+/** What a badge needs: `alerts list --limit 0`. */
+export interface AlertsCounts {
+  /** Unread alerts in the home, whatever the filter. */
+  unread: number;
+  /** The highest severity among the unread alerts, or null. */
+  worst: Severity | null;
+  /** The id of the newest alert, read or not, or null. */
+  newest: string | null;
+}
+
+/** `vt.alerts.list.v1`. */
+export interface AlertsList extends AlertsCounts {
+  /** Alerts that match the filter. */
+  total: number;
+  /** The `before` of the next page (the last item's id), or null on the last page. */
+  next: string | null;
+  /** Newest first. */
+  items: Alert[];
+}
+
+/** `vt.alerts.read.v1`. */
+export interface AlertsReadResult extends AlertsCounts {
+  marked: number;
+}
+
+export interface AlertsQuery {
+  /** `--unread`. */
+  unread: boolean;
+  /** 0 to 200; 0 answers the counts with no items. */
+  limit: number;
+  /** `--before`: the alerts older than this id. */
+  before?: string | null;
+}
