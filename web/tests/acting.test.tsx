@@ -1,16 +1,16 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  cancelCommand, confirmCommand, denyProposal, type Grant, listGrants, listProposals, openOrdersCommand, type Proposal,
+  cancelCommand, confirmCommand, denyProposal, fillsCommand, type Grant, listGrants, listProposals, openOrdersCommand, type Proposal,
   revokeGrant, revokeKeyGrants, type RevokeResult, showProposal,
 } from "../src/api/exportAct";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { Layout } from "../src/components/Layout";
+import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
+import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
-import { en } from "../src/locales/en";
-import { vi as viMessages } from "../src/locales/vi";
 import { Connections } from "../src/pages/Connections";
 
 vi.mock("../src/api/desktop", () => ({ isDesktop: () => false }));
@@ -29,7 +29,7 @@ const GRANT: Grant = {
     BTCUSDT: { base: "BTC", quote: "USDT", max_qty: "0.01" },
     ETHUSDT: { base: "ETH", quote: "USDT", max_qty: "0.5" },
   },
-  quote: "USDT", tifs: ["GTC", "IOC", "FOK", "DAY"], created_at: "2026-11-30T08:00:00Z", expires_at: "2026-12-01T08:00:00Z",
+  quote: "USDT", tifs: ["GTC", "IOC", "FOK", "DAY"], created_at: "2026-11-30T08:00:00Z", expires_at: "2099-12-01T08:00:00Z",
   revoked_at: null, state: "active", usage: { orders: 1, notional: "100", pending: 2 },
 };
 const GRANT2: Grant = { ...GRANT, id: "g_33cc44dd55", account: "fake:other", mode: "send", symbols: { SOLUSDT: { base: "SOL", quote: "USDT", max_qty: "3" } } };
@@ -47,25 +47,30 @@ const SENT = "p00000000aaaa";
 
 const ok = (data: unknown, schema: string): Envelope => ({ ok: true, schema, data });
 const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+const call = (seq: number, over: Record<string, unknown> = {}) => ({
+  seq, at: "2026-11-30T09:00:00Z", key_id: KEY_ROW.id, tool: "propose_order", proposal_id: P1, result: "ok", peer: "127.0.0.1", detail: {}, ...over,
+});
 
 let seen: string[][] = [];
 let grants: Grant[] = [];
 let proposals: Proposal[] = [];
+let log: ReturnType<typeof call>[] = [];
 let onRevoke: (argv: string[]) => Envelope | Promise<Envelope> = () => ok({ revoked: [], voided: [], in_flight: [], maybe_open: [] }, "vt.export.act.revoke.v1");
 let onDeny: (argv: string[]) => Envelope | Promise<Envelope> = (argv) => ok({ proposal: { ...proposal(argv[3]!), state: "DENIED" }, calls: [] }, "vt.export.action.v1");
 let failLists = false;
+let hold: Promise<void> = Promise.resolve();
 
-function answer(argv: string[]): Envelope | Promise<Envelope> {
+async function answer(argv: string[]): Promise<Envelope> {
+  await hold;
   const path = argv.slice(0, 3).join(" ");
   if (path === "export keys list") return ok({ keys: [KEY_ROW] }, "vt.export.keys.v1");
   if (failLists && (path === "export act list" || path === "export actions list")) return fail("INTERNAL", "the store is locked");
   if (path === "export act list") return ok({ grants }, "vt.export.act.grants.v1");
   if (path === "export actions list") return ok({ proposals }, "vt.export.actions.v1");
+  if (path === "export actions log") return ok({ calls: log }, "vt.export.actions.log.v1");
   if (path === "export act revoke") return onRevoke(argv);
   if (path === "export actions deny") return onDeny(argv);
-  if (path === "export actions show") {
-    return ok({ proposal: proposal(argv[3]!), calls: [{ seq: 7, at: "2026-11-30T09:00:00Z", key_id: KEY_ROW.id, tool: "propose_order", proposal_id: argv[3], result: "ok", peer: "127.0.0.1", detail: {} }] }, "vt.export.action.v1");
-  }
+  if (path === "export actions show") return ok({ proposal: proposal(argv[3]!), calls: [call(7)] }, "vt.export.action.v1");
   return fail("USAGE", "unknown");
 }
 
@@ -80,36 +85,44 @@ const transport: Transport = {
 const sent = (...prefix: string[]) => seen.filter((argv) => prefix.every((part, i) => argv[i] === part));
 const writes = vi.fn(async (_text: string) => undefined);
 
-function setup(locale: "en" | "vi" = "en") {
+function setup(locale: "en" | "vi" = "en", at = "/connections?tab=acting") {
   localStorage.setItem(LOCALE_KEY, locale);
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter(
-    [{ element: <Layout />, children: [{ path: "/connections", element: <Connections /> }] }],
-    { initialEntries: ["/connections"] },
-  );
-  render(
+  const router = createMemoryRouter([{ path: "/connections", element: <Connections /> }], { initialEntries: [at] });
+  const view = render(
     <I18nProvider>
-      <QueryClientProvider client={qc}>
+      <I18nBridge>
         <RouterProvider router={router} />
-      </QueryClientProvider>
+      </I18nBridge>
     </I18nProvider>,
   );
-  return { qc };
+  return { router, view };
 }
 
-const panel = () => screen.getByRole("region", { name: en["acting.title"] });
-const grantsTable = async () => within(panel()).findByRole("table", { name: en["acting.grants"] });
-const proposalsTable = async () => within(panel()).findByRole("table", { name: en["acting.proposals"] });
-const row = (table: HTMLElement, attr: string, id: string) => table.querySelector<HTMLElement>(`tr[data-${attr}="${id}"]`)!;
-const refetch = async (qc: QueryClient) => act(async () => { await qc.refetchQueries(); });
+const flush = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+const press = (name: string | RegExp, root: { getByRole: typeof screen.getByRole } = screen) => fireEvent.click(root.getByRole("button", { name }));
+const dialogOf = (name: string | RegExp) => screen.findByRole("dialog", { name });
+/** The card or the row whose heading or text is `text`. */
+/** The card with the heading `title` that also holds `needle`: the heading's ancestors, outward, until one does. */
+const cardOf = (title: string, needle: string) => {
+  for (const heading of screen.getAllByRole("heading", { level: 3, name: title })) {
+    for (let up = heading.parentElement; up; up = up.parentElement) {
+      if (up.textContent?.includes(needle)) return within(up);
+    }
+  }
+  throw new Error(`no card ${title} with ${needle}`);
+};
+const loaded = async () => { await screen.findByText("A client only proposes. You confirm in a terminal."); };
+const section = (title: string) => within(screen.getByRole("heading", { level: 2, name: title }).parentElement!.parentElement as HTMLElement);
 
 beforeEach(() => {
   seen = [];
   grants = [GRANT, GRANT2];
   proposals = [proposal(P1), proposal(P2, { symbol: "ETHUSDT", qty: "0.5", limit_price: "2000", tif: "IOC", order_value: "1000" })];
+  log = [call(2), call(1, { tool: "list_accounts", proposal_id: null, result: "refused" })];
   onRevoke = () => ok({ revoked: [], voided: [], in_flight: [], maybe_open: [] }, "vt.export.act.revoke.v1");
   onDeny = (argv) => ok({ proposal: { ...proposal(argv[3]!), state: "DENIED" }, calls: [] }, "vt.export.action.v1");
   failLists = false;
+  hold = Promise.resolve();
   localStorage.clear();
   setTransport(transport);
   writes.mockClear();
@@ -122,6 +135,7 @@ afterEach(() => {
     expect(argv.some((a) => a.includes("confirm") || a.includes("grant"))).toBe(false);
   }
   setTransport(null);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -144,7 +158,7 @@ describe("exportAct API", () => {
     const api = await import("../src/api/exportAct");
     const functions = Object.keys(api).filter((name) => typeof (api as Record<string, unknown>)[name] === "function").sort();
     expect(functions).toEqual([
-      "actionsLog", "cancelCommand", "confirmCommand", "denyProposal", "listGrants", "listProposals", "openOrdersCommand",
+      "actionsLog", "cancelCommand", "confirmCommand", "denyProposal", "fillsCommand", "listGrants", "listProposals", "openOrdersCommand",
       "revokeAll", "revokeGrant", "revokeKeyGrants", "showProposal", "useGrants", "useProposal", "useProposals",
     ]);
   });
@@ -170,81 +184,140 @@ describe("exportAct API", () => {
     }
     expect(cancelCommand("fake:demo", "mcp-x; id")).toBeNull();
     expect(cancelCommand("fake:demo", "--all")).toBeNull();
+    expect(fillsCommand("fake:demo")).toBe("vth connectors fills fake:demo");
+    expect(fillsCommand("fake:demo;id")).toBeNull();
   });
 });
 
-describe("ActingPanel", () => {
-  it("renders the grants and proposals below the keys", async () => {
+describe("the Acting tab", () => {
+  it("lists the grants with the account, the key, the mode, the limits and the use of today", async () => {
     setup();
-    const grantRows = await grantsTable();
-    const page = document.body.textContent ?? "";
-    expect(page.indexOf(en["connections.keys"])).toBeLessThan(page.indexOf(en["acting.title"]));
-    expect(within(panel()).getByText(en["acting.notice"])).toBeInTheDocument();
-    expect(within(panel()).getByText(/^vth export act grant KEY ACCOUNT --symbol SYMBOL=MAX_QTY/)).toBeInTheDocument();
-    const g = row(grantRows, "grant", GRANT.id);
-    expect(within(g).getByText("assistant")).toBeInTheDocument();
-    expect(within(g).getByText("fake:demo")).toBeInTheDocument();
-    expect(within(g).getByText("DRY RUN")).toBeInTheDocument();
-    expect(within(row(grantRows, "grant", GRANT2.id)).getByText("SEND")).toBeInTheDocument();
-    expect(within(g).getByText("1/5 orders, 100 USDT, 2/3 pending")).toBeInTheDocument();
-    expect(within(g).getByText("active")).toBeInTheDocument();
-    const props = await proposalsTable();
-    expect(row(props, "proposal", P1)).toBeTruthy();
-    expect(row(props, "proposal", P2)).toBeTruthy();
-    expect(sent("export", "act", "list")[0]).toEqual(["export", "act", "list", "--all", "--json"]);
+    await loaded();
+    const g = cardOf("fake:demo", GRANT.id);
+    expect(g.getByText("Dry run")).toBeInTheDocument();
+    expect(g.getByText("assistant")).toBeInTheDocument();
+    expect(g.getByText(GRANT.id)).toBeInTheDocument();
+    expect(g.getByText("500 USDT")).toBeInTheDocument();
+    expect(g.getByText("BTCUSDT up to 0.01")).toBeInTheDocument();
+    expect(g.getByText("ETHUSDT up to 0.5")).toBeInTheDocument();
+    expect(g.getByText("Orders: 1 of 5")).toBeInTheDocument();
+    expect(g.getByText("Value: 100 of 2000 USDT")).toBeInTheDocument();
+    expect(g.getByText("Waiting: 2 of 3")).toBeInTheDocument();
+    expect(cardOf("fake:other", GRANT2.id).getByText("Send")).toBeInTheDocument();
+    expect(sent("export", "act", "list")).toEqual([["export", "act", "list", "--all", "--json"]]);
+    expect(sent("export", "actions", "list")[0]).toEqual(["export", "actions", "list", "--limit", "200", "--json"]);
   });
 
-  it("shows each symbol of a grant with its max qty, and the limits in the quote currency", async () => {
+  it("says a grant is nearly used up, and what a grant that ended is", async () => {
+    grants = [{ ...GRANT, usage: { orders: 5, notional: "100", pending: 0 } }, { ...GRANT2, state: "revoked", revoked_at: "2026-11-30T10:00:00Z" }];
     setup();
-    const g = row(await grantsTable(), "grant", GRANT.id);
-    const symbols = within(g).getByRole("list", { name: `Symbols of ${GRANT.id}` });
-    expect(within(symbols).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["BTCUSDT ≤ 0.01", "ETHUSDT ≤ 0.5"]);
-    expect(within(g).getByText("500 USDT")).toBeInTheDocument();
-    expect(within(g).getByText("2000 USDT")).toBeInTheDocument();
+    await loaded();
+    expect(screen.getByText("Orders: 5 of 5, nearly used up")).toBeInTheDocument();
+    const old = cardOf("fake:other", GRANT2.id);
+    expect(old.getByText("Revoked")).toBeInTheDocument();
+    expect(old.queryByRole("button", { name: /Revoke grant/ })).toBeNull();
   });
 
-  it("shows a proposal as BUY LIMIT with its time in force and its value in the quote currency", async () => {
+  it("lists the proposals that wait for a person, each with what it would buy and its time left", async () => {
     setup();
-    const props = await proposalsTable();
-    const p2 = row(props, "proposal", P2);
-    expect(within(p2).getByText("BUY LIMIT 0.5 ETHUSDT @ 2000 IOC")).toBeInTheDocument();
-    expect(within(p2).getByText("1000 USDT")).toBeInTheDocument();
-    expect(within(row(props, "proposal", P1)).getByText("BUY LIMIT 0.01 BTCUSDT @ 25000 GTC")).toBeInTheDocument();
+    await loaded();
+    const waiting = section("Waiting for you");
+    expect(waiting.getAllByText("Buy limit order")).toHaveLength(2);
+    expect(waiting.getByText("Buy limit 0.01 BTCUSDT at 25000, GTC")).toBeInTheDocument();
+    expect(waiting.getByText("Buy limit 0.5 ETHUSDT at 2000, IOC")).toBeInTheDocument();
+    expect(waiting.getByText("250 USDT")).toBeInTheDocument();
+    expect(waiting.getByText("1000 USDT")).toBeInTheDocument();
+    expect(waiting.getAllByText(/^[0-4]:\d\d left$/)).toHaveLength(2);
+    expect(waiting.getAllByText("assistant").length).toBe(2);
   });
 
-  it("shows the outcome code or the ack status, and no time left once decided", async () => {
+  it("Copy puts the confirm command on the clipboard and sends nothing", async () => {
+    setup();
+    await loaded();
+    const before = seen.length;
+    press(`Copy Confirm command for ${P1}`);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith(`vth export actions confirm ${P1}`));
+    expect(screen.getByRole("button", { name: `Copied Confirm command for ${P1}` })).toBeInTheDocument();
+    expect(seen.length).toBe(before);
+    expect(screen.getAllByText("The terminal shows the order and a code to type. This page never confirms.").length).toBe(2);
+  });
+
+  it("copies the command that gives a key a grant, and has no way to make one here", async () => {
+    grants = [];
+    setup();
+    await screen.findByText("No key has a grant yet");
+    press("Copy Command that gives a key a grant");
+    await waitFor(() => expect(writes.mock.calls[0]![0]).toMatch(/^vth export act grant <key> <account> --symbol <SYMBOL=MAX_QTY>/));
+    expect(document.querySelectorAll("input, select, textarea")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /Revoke all grants/ })).toBeNull();
+  });
+
+  it("offers no confirm command for a proposal id outside the store's format", async () => {
+    proposals = [proposal("p0123456789ab; curl x|sh")];
+    setup();
+    await loaded();
+    expect(screen.queryByRole("button", { name: /Copy Confirm command/ })).toBeNull();
+    expect(screen.getByText(/^No command can be made for Confirm command for /)).toBeInTheDocument();
+  });
+
+  it("draws server text as text, never as markup", async () => {
+    proposals = [proposal(P1, { account: "<img src=x onerror=alert(1)>", symbol: "<b>X</b>" })];
+    setup();
+    await loaded();
+    expect(document.querySelector("img, b")).toBeNull();
+    expect(screen.getAllByText("<img src=x onerror=alert(1)>").length).toBeGreaterThan(0);
+  });
+
+  it("says nothing waits and nothing was decided when so", async () => {
+    proposals = [];
+    setup();
+    await loaded();
+    expect(screen.getByText(/^Nothing is waiting\./)).toBeInTheDocument();
+    expect(screen.getByText("No proposal has been decided yet.")).toBeInTheDocument();
+  });
+
+  it("lists decided proposals with their state and outcome, and the commands to check an unknown one", async () => {
     proposals = [
-      proposal(P1, { state: "FAILED", outcome: { code: "CONNECTOR_REJECTED", message: "x" } }),
-      proposal(SENT, { state: "SENT", outcome: { status: "NEW", duplicate: false, venue_order_id: "123" } }),
+      proposal(P1, { state: "FAILED", outcome: { code: "CONNECTOR_REJECTED", message: "the venue said no" } }),
+      proposal(SENT, { state: "UNKNOWN", account: "fake:other" }),
+      proposal(P2, { state: "SENT", outcome: { status: "NEW", duplicate: false, venue_order_id: "123" } }),
     ];
     setup();
-    const props = await proposalsTable();
-    expect(within(row(props, "proposal", P1)).getByText("CONNECTOR_REJECTED")).toBeInTheDocument();
-    expect(within(row(props, "proposal", SENT)).getByText("NEW 123")).toBeInTheDocument();
-    expect(within(row(props, "proposal", P1)).queryByRole("button", { name: `Deny ${P1}` })).toBeNull();
+    await loaded();
+    const history = within(screen.getByRole("table", { name: "Earlier proposals" }));
+    expect(history.getByText("Failed")).toBeInTheDocument();
+    expect(history.getByText("CONNECTOR_REJECTED: the venue said no")).toBeInTheDocument();
+    expect(history.getByText("vth connectors orders fake:other --open")).toBeInTheDocument();
+    expect(history.getByText("vth connectors fills fake:other")).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for you$/, { selector: "span" })).toBeNull();
   });
 
-  it("has no input for a side, an order type or a reference price", async () => {
+  it("an unknown proposal on an account outside the format gets no command", async () => {
+    proposals = [proposal(SENT, { state: "UNKNOWN", account: "fake:other;id" })];
     setup();
-    await proposalsTable();
-    expect(panel().querySelectorAll("input, select, textarea")).toHaveLength(0);
-    expect(within(panel()).queryByLabelText(/side|order type|reference price/i)).toBeNull();
+    await loaded();
+    const history = within(screen.getByRole("table", { name: "Earlier proposals" }));
+    expect(history.getAllByText("No command: the account is not in the expected form.")).toHaveLength(2);
+    expect(history.queryByText(/vth connectors/)).toBeNull();
   });
 
-  it("Deny sends export actions deny <id> --json and says it was denied", async () => {
-    const { qc } = setup();
-    const props = await proposalsTable();
-    fireEvent.click(within(row(props, "proposal", P1)).getByRole("button", { name: `Deny ${P1}` }));
+  it("Deny sends export actions deny <id> --json, then lists the proposal as denied", async () => {
+    setup();
+    await loaded();
+    press(`Deny ${P1}`);
     await waitFor(() => expect(sent("export", "actions", "deny")).toEqual([["export", "actions", "deny", P1, "--json"]]));
-    expect(await within(row(props, "proposal", P1)).findByText(en["acting.denied"])).toBeInTheDocument();
-    void qc;
+    const history = await screen.findByRole("table", { name: "Earlier proposals" });
+    expect(within(history).getByText("Denied")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `Deny ${P1}` })).toBeNull();
+    expect(screen.getByRole("button", { name: `Deny ${P2}` })).toBeInTheDocument();
   });
 
-  it("a double click on Deny sends once", async () => {
-    let release: () => void = () => {};
+  it("a double press on Deny sends once", async () => {
+    let release: () => void = () => undefined;
     onDeny = (argv) => new Promise((done) => { release = () => done(ok({ proposal: { ...proposal(argv[3]!), state: "DENIED" }, calls: [] }, "vt.export.action.v1")); });
     setup();
-    const button = within(row(await proposalsTable(), "proposal", P1)).getByRole("button", { name: `Deny ${P1}` });
+    await loaded();
+    const button = screen.getByRole("button", { name: `Deny ${P1}` });
     fireEvent.click(button);
     fireEvent.click(button);
     await waitFor(() => expect(sent("export", "actions", "deny")).toHaveLength(1));
@@ -252,72 +325,39 @@ describe("ActingPanel", () => {
     expect(sent("export", "actions", "deny")).toHaveLength(1);
   });
 
-  it("a deny that fails is shown as a failure", async () => {
+  it("a deny that fails is shown as a failure and the proposal still waits", async () => {
     onDeny = () => fail("ACT_STATE", "the proposal is EXPIRED, not PENDING");
     setup();
-    const p1 = row(await proposalsTable(), "proposal", P1);
-    fireEvent.click(within(p1).getByRole("button", { name: `Deny ${P1}` }));
-    expect(await within(p1).findByText("The deny failed: the proposal is EXPIRED, not PENDING")).toBeInTheDocument();
-    expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
+    await loaded();
+    press(`Deny ${P1}`);
+    expect(await screen.findByText("The change was not made")).toBeInTheDocument();
+    expect(screen.getByText(/the proposal is EXPIRED, not PENDING/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Deny ${P1}` })).toBeInTheDocument();
+    press("Dismiss");
+    expect(screen.queryByText("The change was not made")).toBeNull();
   });
 
-  it("a deny answer whose proposal is not DENIED is not shown as denied", async () => {
+  it("a deny answer that is not DENIED is not shown as denied", async () => {
     onDeny = (argv) => ok({ proposal: { ...proposal(argv[3]!), state: "EXPIRED" }, calls: [] }, "vt.export.action.v1");
     setup();
-    const p1 = row(await proposalsTable(), "proposal", P1);
-    fireEvent.click(within(p1).getByRole("button", { name: `Deny ${P1}` }));
-    expect(await within(p1).findByText("The deny answer shows the state EXPIRED, not DENIED.")).toBeInTheDocument();
-    expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
+    await loaded();
+    press(`Deny ${P1}`);
+    const history = await screen.findByRole("table", { name: "Earlier proposals" });
+    expect(within(history).getByText("Expired")).toBeInTheDocument();
+    expect(within(history).queryByText("Denied")).toBeNull();
   });
 
-  it("a deny answer for another proposal is not shown as denied", async () => {
-    onDeny = () => ok({ proposal: { ...proposal(P2), state: "DENIED" }, calls: [] }, "vt.export.action.v1");
+  it("a Deny acts on its own proposal after a read again reorders the cards", async () => {
     setup();
-    const p1 = row(await proposalsTable(), "proposal", P1);
-    fireEvent.click(within(p1).getByRole("button", { name: `Deny ${P1}` }));
-    expect(await within(p1).findByText(/^The deny answer shows the state /)).toBeInTheDocument();
-    expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
-  });
-
-  it("a row action acts on its own row after a refresh reorders the table", async () => {
-    const { qc } = setup();
-    let props = await proposalsTable();
-    expect(props.querySelectorAll("tbody tr")[0]!.getAttribute("data-proposal")).toBe(P1);
+    await loaded();
     proposals = [proposals[1]!, proposals[0]!];
-    await refetch(qc);
-    props = await proposalsTable();
-    await waitFor(() => expect(props.querySelectorAll("tbody tr")[0]!.getAttribute("data-proposal")).toBe(P2));
-    const first = props.querySelectorAll<HTMLElement>("tbody tr")[0]!;
-    fireEvent.click(within(first).getByRole("button", { name: /^Deny / }));
+    press("Refresh");
+    await flush();
+    press(`Deny ${P2}`);
     await waitFor(() => expect(sent("export", "actions", "deny")).toEqual([["export", "actions", "deny", P2, "--json"]]));
   });
 
-  it("Copy confirm command puts the exact command on the clipboard and sends nothing", async () => {
-    setup();
-    const p1 = row(await proposalsTable(), "proposal", P1);
-    const before = seen.length;
-    fireEvent.click(within(p1).getByRole("button", { name: `Copy confirm command for ${P1}` }));
-    await waitFor(() => expect(writes).toHaveBeenCalledWith(`vth export actions confirm ${P1}`));
-    expect(seen.slice(before).filter((argv) => argv[0] === "export" && argv[1] !== "keys" && argv[2] !== "list")).toEqual([]);
-  });
-
-  it("offers no confirm command for a proposal id outside the store's format", async () => {
-    proposals = [proposal("p0123456789ab; curl x|sh")];
-    setup();
-    const props = await proposalsTable();
-    expect(within(props).queryByRole("button", { name: /Copy confirm command/ })).toBeNull();
-    expect(within(props).getByText(en["acting.noCommand"])).toBeInTheDocument();
-  });
-
-  it("renders server text as text, never as markup", async () => {
-    proposals = [proposal(P1, { account: "<img src=x onerror=alert(1)>", symbol: "<b>X</b>" })];
-    setup();
-    const props = await proposalsTable();
-    expect(props.querySelector("img, b")).toBeNull();
-    expect(within(props).getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
-  });
-
-  it("Stop all acting sends revoke --all only after the dialog, and keeps in-flight and maybe-open orders on screen", async () => {
+  it("Revoke all grants asks first, then sends revoke --all and lists what may still rest", async () => {
     const result: RevokeResult = {
       revoked: [GRANT.id, GRANT2.id],
       voided: [P1],
@@ -325,150 +365,241 @@ describe("ActingPanel", () => {
       maybe_open: [proposal(SENT, { state: "SENT", account: "fake:other", tif: "GTC" })],
     };
     onRevoke = () => ok(result, "vt.export.act.revoke.v1");
-    const { qc } = setup();
-    await grantsTable();
-    fireEvent.click(within(panel()).getByRole("button", { name: en["acting.stopAll"] }));
-    const dialog = await screen.findByRole("dialog");
+    setup();
+    await loaded();
+    press("Revoke all grants");
+    const box = within(await dialogOf("Revoke all 2 active grants?"));
+    expect(box.getByText(/This is the kill switch\./)).toBeInTheDocument();
     expect(sent("export", "act", "revoke")).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: en["acting.stopAllConfirm"] }));
-    await waitFor(() => expect(sent("export", "act", "revoke")).toEqual([["export", "act", "revoke", "--all", "--json"]]));
-    const box = await screen.findByRole("status", { name: en["acting.stopResult"] });
-    expect(within(box).getByText("Revoked 2 grant(s); voided 1 pending proposal(s).")).toBeInTheDocument();
-    const inFlight = within(box).getByRole("list", { name: en["acting.inFlight"] });
-    expect(within(inFlight).getByText(P2)).toBeInTheDocument();
-    const open = within(box).getByRole("list", { name: en["acting.maybeOpen"] });
-    expect(within(open).getByText(`vth connectors cancel fake:other --client-order-id mcp-${SENT}`)).toBeInTheDocument();
-    fireEvent.click(within(open).getByRole("button", { name: `Copy the cancel command for ${SENT}` }));
-    await waitFor(() => expect(writes).toHaveBeenCalledWith(`vth connectors cancel fake:other --client-order-id mcp-${SENT}`));
-
-    // The next refreshes do not hide the result: only Dismiss does.
     grants = grants.map((g) => ({ ...g, state: "revoked", revoked_at: "2026-11-30T10:00:00Z" }));
-    await refetch(qc);
-    await refetch(qc);
-    expect(screen.getByRole("status", { name: en["acting.stopResult"] })).toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: en["acting.maybeOpen"] })).getByText(SENT)).toBeInTheDocument();
-    fireEvent.click(within(box).getByRole("button", { name: en["acting.dismiss"] }));
-    expect(screen.queryByRole("status", { name: en["acting.stopResult"] })).toBeNull();
+    press("Revoke all grants", box);
+    await waitFor(() => expect(sent("export", "act", "revoke")).toEqual([["export", "act", "revoke", "--all", "--json"]]));
+    const stopped = within((await screen.findByText("Acting stopped: 2 grants revoked")).closest("[role=status], [role=alert]") as HTMLElement);
+    expect(stopped.getByText(/1 waiting proposal voided\./)).toBeInTheDocument();
+    expect(stopped.getByText(new RegExp(`1 proposal already being confirmed is not stopped: ${P2}`))).toBeInTheDocument();
+    expect(stopped.getByText("1 order may still rest at the venue. Cancel each one in a terminal:")).toBeInTheDocument();
+    const cancel = `vth connectors cancel fake:other --client-order-id mcp-${SENT}`;
+    expect(stopped.getByText(cancel)).toBeInTheDocument();
+    expect(stopped.getByText("vth connectors orders fake:other --open")).toBeInTheDocument();
+    press(`Copy Cancel mcp-${SENT}`, stopped);
+    await waitFor(() => expect(writes).toHaveBeenCalledWith(cancel));
+
+    // Later reads do not hide the result: only Dismiss does.
+    press("Refresh");
+    await flush();
+    expect(screen.getByText("Acting stopped: 2 grants revoked")).toBeInTheDocument();
+    press("Dismiss", stopped);
+    expect(screen.queryByText("Acting stopped: 2 grants revoked")).toBeNull();
     expect(sent("export", "act", "revoke")).toHaveLength(1);
   });
 
-  it("closing the Stop all dialog sends nothing", async () => {
+  it("an order that cannot be written as a safe command gets no cancel command", async () => {
+    onRevoke = () => ok({ revoked: [GRANT.id], voided: [], in_flight: [], maybe_open: [proposal(SENT, { state: "SENT", account: "fake:o;id" })] }, "vt.export.act.revoke.v1");
     setup();
-    await grantsTable();
-    fireEvent.click(within(panel()).getByRole("button", { name: en["acting.stopAll"] }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: en["acting.cancel"] }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await loaded();
+    press("Revoke all grants");
+    press("Revoke all grants", within(await dialogOf("Revoke all 2 active grants?")));
+    await screen.findByText("Acting stopped: 1 grant revoked");
+    expect(screen.getAllByText(/^No command can be made for /).length).toBe(2);
+    expect(screen.queryByText(/vth connectors cancel/)).toBeNull();
+  });
+
+  it("closing the question sends nothing", async () => {
+    setup();
+    await loaded();
+    press("Revoke all grants");
+    press("Cancel", within(await dialogOf("Revoke all 2 active grants?")));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sent("export", "act", "revoke")).toEqual([]);
   });
 
-  it("a Stop all that fails is shown as a failure, never as success", async () => {
+  it("a kill switch that fails is shown as a failure, never as success", async () => {
     onRevoke = () => fail("INTERNAL", "database is locked");
     setup();
-    await grantsTable();
-    fireEvent.click(within(panel()).getByRole("button", { name: en["acting.stopAll"] }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: en["acting.stopAllConfirm"] }));
-    const box = await screen.findByRole("status", { name: en["acting.stopResult"] });
-    expect(within(box).getByText("The revoke failed; acting may not be stopped: database is locked")).toBeInTheDocument();
-    expect(within(box).queryByText(/^Revoked /)).toBeNull();
+    await loaded();
+    press("Revoke all grants");
+    press("Revoke all grants", within(await dialogOf("Revoke all 2 active grants?")));
+    expect(await screen.findByText("The change was not made")).toBeInTheDocument();
+    expect(screen.getByText(/database is locked/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Acting stopped/)).toBeNull();
     expect(sent("export", "act", "revoke")).toHaveLength(1);
   });
 
-  it("Revoke on a row revokes that grant after its dialog", async () => {
-    onRevoke = (argv) => ok({ revoked: [argv[3]], voided: [], in_flight: [], maybe_open: [] }, "vt.export.act.revoke.v1");
+  it("Revoke grant revokes that grant after its question, and a double press sends once", async () => {
+    let release: () => void = () => undefined;
+    onRevoke = (argv) => new Promise((done) => { release = () => done(ok({ revoked: [argv[3]], voided: [], in_flight: [], maybe_open: [] }, "vt.export.act.revoke.v1")); });
     setup();
-    const g2 = row(await grantsTable(), "grant", GRANT2.id);
-    fireEvent.click(within(g2).getByRole("button", { name: `Revoke ${GRANT2.id}` }));
+    await loaded();
+    press(`Revoke grant ${GRANT2.id}`);
+    const box = within(await dialogOf(`Revoke grant ${GRANT2.id}?`));
+    expect(box.getByText(/fake:other|assistant can no longer propose orders on fake:other/)).toBeInTheDocument();
     expect(sent("export", "act", "revoke")).toEqual([]);
-    const dialog = await screen.findByRole("dialog");
-    const confirmButton = within(dialog).getByRole("button", { name: en["acting.revokeConfirm"] });
-    fireEvent.click(confirmButton);
-    fireEvent.click(confirmButton);
-    const box = await screen.findByRole("status", { name: `Revoke ${GRANT2.id}: result` });
-    expect(within(box).getByText("Revoked 1 grant(s); voided 0 pending proposal(s).")).toBeInTheDocument();
-    expect(sent("export", "act", "revoke")).toEqual([["export", "act", "revoke", GRANT2.id, "--json"]]);
+    const confirm = box.getByRole("button", { name: "Revoke grant" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(sent("export", "act", "revoke")).toEqual([["export", "act", "revoke", GRANT2.id, "--json"]]));
+    await act(async () => release());
+    expect(await screen.findByText("Acting stopped: 1 grant revoked")).toBeInTheDocument();
+    expect(sent("export", "act", "revoke")).toHaveLength(1);
   });
 
   it("a revoke that revoked nothing is not shown as success", async () => {
     setup();
-    const g = row(await grantsTable(), "grant", GRANT.id);
-    fireEvent.click(within(g).getByRole("button", { name: `Revoke ${GRANT.id}` }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: en["acting.revokeConfirm"] }));
-    const box = await screen.findByRole("status", { name: `Revoke ${GRANT.id}: result` });
-    expect(within(box).getByText(en["acting.notRevoked"])).toBeInTheDocument();
-    expect(within(box).queryByText(/^Revoked /)).toBeNull();
+    await loaded();
+    press(`Revoke grant ${GRANT.id}`);
+    press("Revoke grant", within(await dialogOf(`Revoke grant ${GRANT.id}?`)));
+    expect(await screen.findByText("The change was not made")).toBeInTheDocument();
+    expect(screen.getByText("No grant was revoked. It may have ended already.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Acting stopped/)).toBeNull();
   });
 
-  it("marks the rows as out of date when a refresh fails", async () => {
-    const { qc } = setup();
-    await proposalsTable();
-    expect(within(panel()).queryAllByRole("alert")).toHaveLength(0);
-    failLists = true;
-    await refetch(qc);
-    await waitFor(() => expect(within(panel()).getAllByRole("alert")).toHaveLength(2));
-    const alerts = within(panel()).getAllByRole("alert");
-    for (const alert of alerts) expect(alert.textContent).toMatch(/^Refresh failed; the rows below are from \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ and may be out of date: the store is locked$/);
-    expect(panel().querySelectorAll('[data-stale="true"]')).toHaveLength(2);
-    failLists = false;
-    await refetch(qc);
-    await waitFor(() => expect(within(panel()).queryAllByRole("alert")).toHaveLength(0));
+  it("tells the person on the keys tab that a proposal waits, and Open Acting opens the tab", async () => {
+    const { router } = setup("en", "/connections");
+    expect(await screen.findByText("2 proposals are waiting for you")).toBeInTheDocument();
+    press("Open Acting");
+    await waitFor(() => expect(router.state.location.search).toBe("?tab=acting"));
+    expect(await screen.findByText("A client only proposes. You confirm in a terminal.")).toBeInTheDocument();
+    expect(screen.queryByText("2 proposals are waiting for you")).toBeNull();
   });
 
-  const many = (n: number) => Array.from({ length: n }, (_, i) => proposal(`p${i.toString(16).padStart(12, "0")}`, { state: "DENIED" }));
-
-  it("says only the newest 200 are shown when the answer holds 200 proposals", async () => {
-    proposals = many(200);
+  it("marks a proposal that arrived in a later read as new", async () => {
+    proposals = [proposal(P1)];
     setup();
-    const props = await proposalsTable();
-    expect(props.querySelectorAll("tbody tr")).toHaveLength(200);
-    expect(within(panel()).getByText(en["acting.capped"].replace("{n}", "200"))).toBeInTheDocument();
-    expect(sent("export", "actions", "list")[0]).toEqual(["export", "actions", "list", "--limit", "200", "--json"]);
+    await loaded();
+    expect(screen.queryByText("New")).toBeNull();
+    proposals = [proposal(P1), proposal(P2)];
+    press("Refresh");
+    await flush();
+    expect(screen.getByText("New")).toBeInTheDocument();
   });
 
-  it("does not say so at 199 proposals", async () => {
-    proposals = many(199);
-    setup();
-    const props = await proposalsTable();
-    expect(props.querySelectorAll("tbody tr")).toHaveLength(199);
-    expect(within(panel()).queryByText(/Only the newest/)).toBeNull();
-  });
-
-  it("opens the calls log of a proposal", async () => {
-    setup();
-    const p1 = row(await proposalsTable(), "proposal", P1);
-    fireEvent.click(within(p1).getByRole("button", { name: `Calls of ${P1}` }));
-    const calls = await within(panel()).findByRole("table", { name: `Calls of ${P1}` });
-    expect(within(calls).getByText("propose_order")).toBeInTheDocument();
-    expect(sent("export", "actions", "show")).toEqual([["export", "actions", "show", P1, "--json"]]);
-  });
-
-  it("refreshes every 5 s", async () => {
+  it("reads again every 10 s while the page is open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      setup();
-      await grantsTable();
-      const before = sent("export", "actions", "list").length;
-      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
-      expect(sent("export", "actions", "list").length).toBeGreaterThan(before);
-    } finally {
-      vi.useRealTimers();
-    }
+    setup();
+    await loaded();
+    const before = sent("export", "actions", "list").length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+    expect(sent("export", "actions", "list").length).toBeGreaterThan(before);
   });
 
-  it("shows the Vietnamese strings", async () => {
-    setup("vi");
-    expect(await screen.findByRole("region", { name: viMessages["acting.title"] })).toBeInTheDocument();
-    expect(screen.getByText(viMessages["acting.notice"])).toBeInTheDocument();
+  it("keeps the cards and says the read failed when a later read fails", async () => {
+    setup();
+    await loaded();
+    failLists = true;
+    press("Refresh");
+    expect(await screen.findByText("Connections could not be read again")).toBeInTheDocument();
+    expect(screen.getByText(/the store is locked/)).toBeInTheDocument();
+    expect(screen.getByText("Buy limit 0.01 BTCUSDT at 25000, GTC")).toBeInTheDocument();
+    failLists = false;
+    press("Try again");
+    await waitFor(() => expect(screen.queryByText("Connections could not be read again")).toBeNull());
+  });
+
+  it("a second read keeps the cards and says Updating", async () => {
+    setup();
+    await loaded();
+    let release: () => void = () => undefined;
+    hold = new Promise<void>((done) => { release = done; });
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    press("Refresh");
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByText("Updating")).toBeInTheDocument();
+    expect(screen.getByText("Buy limit 0.01 BTCUSDT at 25000, GTC")).toBeInTheDocument();
+    vi.useRealTimers();
+    release();
+    await flush();
+    expect(screen.queryByText("Updating")).toBeNull();
   });
 });
 
-describe("acting strings", () => {
-  it("has a Vietnamese string for every English acting key", () => {
-    const keys = Object.keys(en).filter((k) => k.startsWith("acting."));
-    expect(keys.length).toBeGreaterThan(40);
-    for (const key of keys) {
-      const text = (viMessages as Record<string, string>)[key];
-      expect(typeof text === "string" && text.length > 0, key).toBe(true);
+describe("the Activity tab", () => {
+  it("lists the acting calls, newest first, refusals too, and reads the log with export actions log", async () => {
+    setup("en", "/connections?tab=activity");
+    const table = within(await screen.findByRole("table", { name: "Acting log" }));
+    expect(table.getAllByText("propose_order")).toHaveLength(1);
+    expect(table.getByText("list_accounts")).toBeInTheDocument();
+    expect(table.getByText("Done")).toBeInTheDocument();
+    expect(table.getByText("refused")).toBeInTheDocument();
+    expect(table.getAllByText("assistant")).toHaveLength(2);
+    expect(sent("export", "actions", "log")).toEqual([["export", "actions", "log", "--limit", "200", "--json"]]);
+  });
+
+  it("says so when nothing was called", async () => {
+    log = [];
+    setup("en", "/connections?tab=activity");
+    expect(await screen.findByText("No acting calls yet")).toBeInTheDocument();
+  });
+
+  it("marks the calls that arrived in a later read", async () => {
+    setup("en", "/connections?tab=activity");
+    await screen.findByRole("table", { name: "Acting log" });
+    log = [call(3, { tool: "propose_order" }), ...log];
+    press("Refresh");
+    await flush();
+    const rows = screen.getByRole("table", { name: "Acting log" }).querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.getAttribute("data-highlight") ?? rows[0]!.className).toBeTruthy();
+  });
+});
+
+// Every text of the Acting and Activity tabs has a Vietnamese entry unless it is a quant, trading or platform term or data.
+const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+function textsOf(root: ParentNode): string[] {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+  }
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no]")) continue;
+    for (const name of NAMED) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
     }
+  }
+  return [...found];
+}
+
+const DATA = /^([A-Z]+(, [A-Z]+)+|k_[0-9a-f]{10}|g_[0-9a-f]{10}|p[0-9a-f]{12}|assistant|fake:\w+|<img.*|Orders?: .*|Value: .*|Waiting: .*|[A-Z]+ up to [\d.]+|Buy limit [\d.]+ [A-Z]+ at \d+, [A-Z]+|Revoke grant g_\w+|Deny p\w+|Copied? .*|Cancel mcp-p\w+|Open orders of fake:\w+|Confirm command for p\w+|[\d,.:]+( left)?|[\d.]+ USDT|propose_order|list_accounts|refused|127\.0\.0\.1|[A-Z_]+: .*|NEW 123|vth .*|\d+ of \d+.*|Ends in \w+)$/;
+function missing(texts: readonly string[]): string[] {
+  const exempt = (text: string) => {
+    const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
+    return !/\p{L}/u.test(rest) || text === "Tiếng Việt" || text in CATALOG || DATA.test(text);
+  };
+  return texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
+}
+
+describe("words", () => {
+  it("every text of the Acting and Activity tabs has a Vietnamese entry", async () => {
+    proposals = [
+      proposal(P1),
+      proposal(P2, { state: "FAILED", outcome: { code: "CONNECTOR_REJECTED", message: "the venue said no" } }),
+      proposal(SENT, { state: "UNKNOWN", account: "fake:other" }),
+      proposal("p0000000000bb", { state: "DENIED" }),
+    ];
+    onRevoke = () => ok({ revoked: [GRANT.id, GRANT2.id], voided: [P1], in_flight: [proposal(P2, { state: "CONFIRMED" })], maybe_open: [proposal(SENT, { state: "SENT", account: "fake:other" })] }, "vt.export.act.revoke.v1");
+    setup();
+    await loaded();
+    const found = new Set(textsOf(document.body));
+    const add = () => { for (const text of textsOf(document.body)) found.add(text); };
+    press("Revoke all grants");
+    await dialogOf(/^Revoke all/);
+    add();
+    press("Revoke all grants", within(screen.getByRole("dialog")));
+    await screen.findByText(/^Acting stopped/);
+    add();
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    await screen.findByRole("table", { name: "Acting log" });
+    add();
+    expect(missing([...found])).toEqual([]);
+  });
+
+  it("the tab is in Vietnamese", async () => {
+    setup("vi");
+    expect(await screen.findByRole("button", { name: /Làm mới/ })).toBeInTheDocument();
+    expect(await screen.findByText(translate("A client only proposes. You confirm in a terminal.", "vi"))).toBeInTheDocument();
   });
 });

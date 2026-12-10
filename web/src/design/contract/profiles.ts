@@ -55,9 +55,10 @@ export interface ProfilesContent {
 /** A backtest's own `slippage_bps` when it names none (Spec 10 section 3). Slippage is not a profile field. */
 export const BACKTEST_SLIPPAGE_BPS = 5;
 
-/** `vt.profiles.validate.v1`: the answer for a file path, every problem at once (Spec 07 section 3). */
+/** `vt.profiles.validate.v1`: the answer for the YAML text sent on stdin, every problem at once (Spec 07 section 3,
+ * Spec 16 section 7.4). The design sends a file path; the web sends the text (`profiles validate -`) as it does today,
+ * so the answer names no path. */
 export interface ProfileValidation {
-  path: string;
   valid: boolean;
   problems: ProfileProblem[];
   /** The rules the file defines, when it is valid. */
@@ -66,6 +67,6 @@ export interface ProfileValidation {
 
 export interface ProfilesApi {
   list(signal?: AbortSignal): Promise<ProfilesContent>;
-  /** `profiles validate PATH`: reads a file and lists its problems; changes nothing. */
-  validate(path: string, signal?: AbortSignal): Promise<ProfileValidation>;
+  /** `profiles validate -` with the YAML text on stdin: lists its problems; changes nothing. */
+  validate(yaml: string, signal?: AbortSignal): Promise<ProfileValidation>;
 }

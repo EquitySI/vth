@@ -183,6 +183,8 @@ export const cancelCommand = (account: string, clientOrderId: string): string | 
 export const openOrdersCommand = (account: string): string | null =>
   ACCOUNT_RE.test(account) ? `${CLI} connectors orders ${account} --open` : null;
 
+export const fillsCommand = (account: string): string | null => (ACCOUNT_RE.test(account) ? `${CLI} connectors fills ${account}` : null);
+
 export const UNKNOWN_COMMAND = `${CLI} export actions list --state UNKNOWN`;
 
 // -- queries ---------------------------------------------------------------------------------------

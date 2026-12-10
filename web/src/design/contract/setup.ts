@@ -30,4 +30,8 @@ export interface SetupApi {
   /** `app_set_config`, then `app_status` again: the answer is what the program says now. A failed write
    * rejects with the message of the desktop app. */
   save(config: SetupConfig, signal?: AbortSignal): Promise<SetupView>;
+  /** The system dialog that picks the vth file: its path, or null when cancelled. */
+  pickFile(): Promise<string | null>;
+  /** The system dialog that picks the home folder: its path, or null when cancelled. */
+  pickFolder(): Promise<string | null>;
 }

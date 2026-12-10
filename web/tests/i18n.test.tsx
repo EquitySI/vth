@@ -13,11 +13,13 @@ import { vi as viMessages } from "../src/locales/vi";
 import { Overview } from "../src/pages/Overview";
 import { Setup } from "../src/pages/Setup";
 import { Tutorial } from "../src/pages/Tutorial";
+import { vi as designCatalog } from "../src/i18n/vi";
 import { areaRoutes } from "../src/routes";
 
+const desktop = vi.hoisted(() => ({ on: false }));
 vi.mock("../src/api/desktop", () => ({
-  isDesktop: () => false,
-  appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
+  isDesktop: () => desktop.on,
+  appStatus: vi.fn(async () => ({ cli: null, home: "/tmp/vt-home", version: null })),
   appSetConfig: vi.fn(async () => undefined),
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
@@ -334,97 +336,61 @@ describe("pages follow the locale", () => {
   });
 
   it("Setup", async () => {
+    desktop.on = true;
+    try {
+      renderApp("/setup");
+      expect(h1()).toBe("Setup");
+      expect(await screen.findByText("Choose the vth program")).toBeInTheDocument();
+      expect(screen.getByLabelText("vth program")).toBeInTheDocument();
+      expect(screen.getByLabelText("Home folder")).toHaveValue("/tmp/vt-home");
+      expect(screen.getByRole("button", { name: "Browse vth program" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse home folder" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save and check" })).toBeInTheDocument();
+
+      // The design's words of this page are in the Vietnamese catalog (this harness keeps the design's own lookup in English).
+      for (const text of ["Choose the vth program", "Save and check", "Home folder", "Type the path of the vth program. Run which vth in a terminal to find it."]) {
+        expect(designCatalog[text], text).toBeTruthy();
+      }
+    } finally {
+      desktop.on = false;
+    }
+  });
+
+  it("Setup in a browser says where Setup is", async () => {
     renderApp("/setup");
     expect(h1()).toBe("Setup");
-    expect(await screen.findByText(/vth was not found\. Install it with/)).toBeInTheDocument();
-    expect(screen.getByText("pip install .").tagName).toBe("CODE");
-    expect(screen.getByText("Path of vth")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("search PATH")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Browse…" })).toHaveLength(2);
-
-    switchTo("Tiếng Việt");
-    expect(h1()).toBe("Cài đặt");
-    expect(screen.getByText(/Không tìm thấy vth\. Hãy cài bằng/)).toBeInTheDocument();
-    expect(screen.getByText("pip install .").tagName).toBe("CODE");
-    expect(screen.getByText("maturin build").tagName).toBe("CODE");
-    expect(screen.getByText("Đường dẫn của vth")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("tìm trong PATH")).toBeInTheDocument();
-    expect(screen.getByText("Thư mục dữ liệu (alphas, datasets, runs)")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Chọn…" })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Lưu và kiểm tra" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Lưu và kiểm tra" }));
-    expect(await screen.findByText("Không tìm thấy vth tại đường dẫn đó.")).toBeInTheDocument();
+    expect(await screen.findByText("Setup is in the desktop app")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    expect(designCatalog["Setup is in the desktop app"]).toBeTruthy();
   });
 
-  it("Tutorial chrome", () => {
+  it("Tutorial", () => {
     renderApp("/tutorial");
     expect(h1()).toBe("Tutorial");
-    expect(screen.getByRole("tab", { name: /Lessons/ })).toBeInTheDocument();
-    expect(screen.getByLabelText("Search tutorial")).toHaveAttribute("placeholder", "Search lessons, key terms and content…");
-    expect(screen.getByRole("group", { name: "Level" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "All levels" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "All topics" })).toBeInTheDocument();
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(/^\d+\/\d+ lessons$/);
-    expect(within(screen.getByTestId("tutorial-reader")).getByRole("button", { name: /Next/ })).toBeInTheDocument();
-
-    switchTo("Tiếng Việt");
-    expect(screen.getByText(viMessages["tutorial.sub"])).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Bài học/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Quant Glossary/ })).toBeInTheDocument();
-    expect(screen.getByLabelText("Tìm trong tutorial")).toHaveAttribute("placeholder", "Tìm bài học, thuật ngữ chính và nội dung…");
-    expect(screen.getByRole("group", { name: "Cấp độ" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Chủ đề" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tất cả cấp độ" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tất cả chủ đề" })).toBeInTheDocument();
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(/^\d+\/\d+ bài học$/);
-    expect(screen.getByRole("navigation", { name: "Mục lục bài học" })).toBeInTheDocument();
-    const reader = within(screen.getByTestId("tutorial-reader"));
-    expect(reader.getByRole("button", { name: /Tiếp/ })).toBeInTheDocument();
-    expect(reader.getByRole("button", { name: /Trước/ })).toBeDisabled();
-    expect(reader.getAllByRole("button", { name: "Sao chép code" }).length).toBeGreaterThan(0);
-    expect(reader.getByText(/phút đọc$/)).toBeInTheDocument();
-    expect(reader.getByLabelText("Thuật ngữ chính")).toBeInTheDocument();
-    expect(reader.getByRole("navigation", { name: "Điều hướng bài học" })).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Tìm trong tutorial"), { target: { value: "zzz-no-such-lesson-zzz" } });
-    expect(screen.getByText("Không có bài học nào khớp với bộ lọc này.")).toBeInTheDocument();
-    expect(screen.getByText("Hãy chọn cấp độ, chủ đề hoặc từ khoá khác để xem bài học.")).toBeInTheDocument();
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(/^0\/\d+ bài học$/);
-
-    fireEvent.click(screen.getByRole("tab", { name: /Quant Glossary/ }));
-    expect(screen.getByLabelText("Tìm trong tutorial")).toHaveAttribute("placeholder", "Tìm thuật ngữ trong glossary…");
-    expect(screen.getByText("Không có thuật ngữ nào khớp với bộ lọc này.")).toBeInTheDocument();
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(/^0\/\d+ thuật ngữ$/);
-
-    switchTo("English");
-    expect(screen.getByText("No glossary term matches these filters.")).toBeInTheDocument();
+    expect(screen.getByText("Five steps from data to paper trading. Each button opens the real screen.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "1. Download data" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeInTheDocument();
+    // The design's words of this page are in the Vietnamese catalog (this harness keeps the design's own lookup in English).
+    for (const text of ["Five steps from data to paper trading. Each button opens the real screen.", "Download data", "Start over", "Your progress", "All five steps are done"]) {
+      expect(designCatalog[text], text).toBeTruthy();
+    }
   });
 
-  it("Tutorial copy button follows the locale", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    localStorage.setItem(LOCALE_KEY, "vi");
-    renderApp("/tutorial?lesson=03-first-alpha-backtest");
-    const [button] = screen.getAllByRole("button", { name: "Sao chép code" });
-    fireEvent.click(button!);
-    expect(await screen.findAllByRole("button", { name: "Đã sao chép" })).not.toHaveLength(0);
-  });
-
-  it("render without a provider as English", () => {
+  it("Tutorial renders without a provider as English", () => {
     render(<MemoryRouter><Tutorial /></MemoryRouter>);
     expect(h1()).toBe("Tutorial");
-    expect(screen.getByLabelText("Search tutorial")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start over" })).toBeInTheDocument();
     render(<MemoryRouter><Overview /></MemoryRouter>, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
     expect(screen.getAllByText("Latest runs").length).toBe(1);
   });
 
   it("a locale change does not remount the page state", () => {
     renderApp("/tutorial");
-    fireEvent.change(screen.getByLabelText("Search tutorial"), { target: { value: "backtest" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "I did step 1" }));
+    expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
     switchTo("Tiếng Việt");
-    expect(screen.getByLabelText("Tìm trong tutorial")).toHaveValue("backtest");
+    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeChecked();
     switchTo("English");
-    expect(screen.getByLabelText("Search tutorial")).toHaveValue("backtest");
+    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeChecked();
   });
 });

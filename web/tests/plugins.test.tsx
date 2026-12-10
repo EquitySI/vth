@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,10 +13,16 @@ import {
 } from "../src/api/plugins";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
+import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
+import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
 import { vi as viMessages } from "../src/locales/vi";
 import { Plugins } from "../src/pages/Plugins";
+import { systemRoutes } from "../src/routes/system";
+import { commandsOf, fingerprintOf } from "../src/screens/plugins/plugins";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -107,8 +113,9 @@ afterEach(() => {
   writeText.mockClear();
 });
 
-const page = () => render(<I18nProvider><Plugins /></I18nProvider>);
-const card = (name: string) => within(screen.getByRole("region", { name }));
+const page = () => render(<I18nProvider><I18nBridge><Plugins /></I18nBridge></I18nProvider>);
+const flush = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
 // ---------------------------------------------------------------------- the command builder
 
@@ -412,28 +419,83 @@ describe("in a real shell each value arrives as exactly one argument", () => {
 
 // ---------------------------------------------------------------------- the page
 
+const CONNECTORS = "vector-trading-connectors";
+const EXEC = "vector-trading-exec";
+const copyOf = (label: string | RegExp) => screen.getByRole("button", { name: label });
+
 describe("the Plugins page", () => {
+  it("serves /plugins", () => {
+    expect(systemRoutes.map((route) => route.path)).toContain("/plugins");
+  });
+
+  it("draws the cards and the commands with their names while the first read runs", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((done) => { release = done; });
+    setTransport({
+      async run(argv) {
+        await gate;
+        return argv[1] === "list" ? listed(LIST) : { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
+      },
+      stream: () => ({ cancel() {}, done: Promise.resolve({ ok: false, schema: "vt.error.v1" }) }),
+    });
+    page();
+    expect(screen.getByRole("status", { name: "Loading the plugins" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading the plugin commands" })).toBeInTheDocument();
+    release();
+    await flush();
+    expect(screen.queryByRole("status", { name: "Loading the plugins" })).toBeNull();
+    expect(screen.getByText("Connectors")).toBeInTheDocument();
+  });
+
   it("sends only plugins list, on load and on Refresh, and never polls", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout"] });
     const seen = fake(() => listed(LIST));
     page();
-    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
-    expect(screen.getByRole("region", { name: "vector-trading-connectors" })).toBeInTheDocument();
+    await flush();
+    expect(screen.getByText("Connectors")).toBeInTheDocument();
     expect(seen.runs).toEqual([["plugins", "list"]]);
     act(() => { vi.advanceTimersByTime(60 * 60 * 1000); });
     expect(seen.runs).toEqual([["plugins", "list"]]);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
-    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    press("Refresh");
+    await flush();
     act(() => { vi.advanceTimersByTime(60 * 60 * 1000); });
-    // typing and copying send nothing either
-    fireEvent.change(card("vector-trading-exec").getByLabelText("URL"), { target: { value: "https://h.example/o/r" } });
-    fireEvent.click(card("vector-trading-exec").getByRole("button", { name: /Copy the Install command/ }));
-    fireEvent.click(card("vector-trading-connectors").getByRole("button", { name: /Copy the Remove command/ }));
-    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    // copying sends nothing either
+    fireEvent.click(copyOf(/Remove it command for Connectors/));
+    await flush();
     expect(seen.runs).toEqual([["plugins", "list"], ["plugins", "list"]]);
     expect(seen.streams).toEqual([]);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("a second read keeps the cards and says Updating, then shows the new answer", async () => {
+    let answer: Envelope = listed(LIST);
+    let hold: Promise<void> = Promise.resolve();
+    setTransport({
+      async run() {
+        await hold;
+        return answer;
+      },
+      stream: () => ({ cancel() {}, done: Promise.resolve({ ok: false, schema: "vt.error.v1" }) }),
+    });
+    page();
+    await flush();
+    expect(screen.getByText("Connectors")).toBeInTheDocument();
+    let release: () => void = () => undefined;
+    hold = new Promise<void>((done) => { release = done; });
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    press("Refresh");
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByText("Connectors")).toBeInTheDocument();
+    expect(screen.getByText("Updating")).toBeInTheDocument();
+    answer = listed({ ...LIST, items: [{ ...LIST.items[0]!, version: "0.4.0" }, LIST.items[1]!] });
+    vi.useRealTimers();
+    release();
+    await flush();
+    expect(screen.queryByText("Updating")).toBeNull();
+    expect(screen.getByText("0.4.0")).toBeInTheDocument();
+    // The refresh found another set of packages: say that a restart loads it.
+    expect(screen.getByText("Restart to load the change")).toBeInTheDocument();
   });
 
   it("renders ok, broken and not_installed", async () => {
@@ -442,7 +504,7 @@ describe("the Plugins page", () => {
       items: [
         LIST.items[0]!,
         item({
-          name: "vector-trading-exec",
+          name: EXEC,
           kind: "execution",
           installed: true,
           version: "0.2.0",
@@ -450,86 +512,57 @@ describe("the Plugins page", () => {
           status: "broken",
           error: "ModuleNotFoundError: No module named 'vector_trading_exec.algos'",
         }),
-        item({ name: "vector-trading-other" }),
       ],
     }));
     page();
-    const ok = await screen.findByRole("region", { name: "vector-trading-connectors" });
-    expect(within(ok).getByText("Loads")).toBeInTheDocument();
-    expect(within(ok).getByText("0.3.1")).toBeInTheDocument();
-    expect(within(ok).getByText(`git https://git.example.com/acme/vector-trading-connectors at ${SHA.slice(0, 12)}`)).toBeInTheDocument();
-    expect(within(ok).getByText("binance:LIVE, okx:LIVE")).toBeInTheDocument();
-    const broken = card("vector-trading-exec");
-    expect(broken.getByText("Broken")).toBeInTheDocument();
-    expect(broken.getByText("folder /home/u/src/exec")).toBeInTheDocument();
-    expect(broken.getByText("ModuleNotFoundError: No module named 'vector_trading_exec.algos'")).toBeInTheDocument();
-    expect(broken.getByTestId("command-update-vector-trading-exec")).toHaveTextContent(`'${CLI}' plugins update 'vector-trading-exec'`);
-    expect(card("vector-trading-other").getByText("Not installed")).toBeInTheDocument();
+    await flush();
+    expect(screen.getByText("Loaded")).toBeInTheDocument();
+    expect(screen.getByText("0.3.1")).toBeInTheDocument();
+    expect(screen.getByText(`https://git.example.com/acme/vector-trading-connectors at ${SHA.slice(0, 7)}`)).toBeInTheDocument();
+    expect(screen.getByText("binance, live")).toBeInTheDocument();
+    expect(screen.getByText("Does not load")).toBeInTheDocument();
+    expect(screen.getByText(/ModuleNotFoundError: No module named 'vector_trading_exec.algos'/)).toBeInTheDocument();
+    expect(screen.getByText(`Folder /home/u/src/exec`)).toBeInTheDocument();
+    expect(screen.getByText(`'${CLI}' plugins remove '${EXEC}'`)).toBeInTheDocument();
+    expect(screen.queryByText(`'${CLI}' plugins update '${EXEC}'`)).toBeNull();
   });
 
-  it("builds the install command from what is typed, refuses a bad value, and copies exactly what it shows", async () => {
+  it("shows a package that is not installed with its install commands and no Install button", async () => {
     fake(() => listed(LIST));
     page();
-    const exec = within(await screen.findByRole("region", { name: "vector-trading-exec" }));
-    expect(exec.getByText("Type a URL or a folder to build the command.")).toBeInTheDocument();
-    expect(exec.queryByTestId("command-install-vector-trading-exec")).toBeNull();
+    await flush();
+    expect(screen.getByText("Not installed")).toBeInTheDocument();
+    expect(screen.getByText(`'${CLI}' plugins install '${EXEC}' --url <git-url>`)).toBeInTheDocument();
+    expect(screen.getByText(`'${CLI}' plugins install '${EXEC}' --path <folder>`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Install/ })).toBeNull();
+  });
 
-    fireEvent.change(exec.getByLabelText("URL"), { target: { value: "http://git.example.com/acme/exec" } });
-    expect(exec.getByRole("alert")).toHaveTextContent(/This URL is refused/);
-    expect(exec.queryByTestId("command-install-vector-trading-exec")).toBeNull();
-
-    fireEvent.change(exec.getByLabelText("URL"), { target: { value: "https://git.example.com/acme/exec" } });
-    expect(exec.getByText(/Without a commit, vth takes the default branch head/)).toBeInTheDocument();
-    fireEvent.change(exec.getByLabelText("Commit (optional)"), { target: { value: SHA.slice(0, 7) } });
-    expect(exec.getByRole("alert")).toHaveTextContent(/This commit is refused/);
-    expect(exec.queryByTestId("command-install-vector-trading-exec")).toBeNull();
-
-    fireEvent.change(exec.getByLabelText("Commit (optional)"), { target: { value: SHA } });
-    const shown = exec.getByTestId("command-install-vector-trading-exec").textContent;
-    expect(shown).toBe(`'${CLI}' plugins install 'vector-trading-exec' --url 'https://git.example.com/acme/exec' --commit '${SHA}'`);
-    fireEvent.click(exec.getByRole("button", { name: "Copy the Install command for vector-trading-exec" }));
+  it("copies exactly the command it shows", async () => {
+    fake(() => listed(LIST));
+    page();
+    await flush();
+    const shown = `'${CLI}' plugins remove '${CONNECTORS}'`;
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    fireEvent.click(copyOf(/Remove it command for Connectors/));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(shown));
-    expect(await exec.findByText("Copied")).toBeInTheDocument();
-
-    fireEvent.click(exec.getByRole("button", { name: "Local folder" }));
-    fireEvent.change(exec.getByLabelText("Folder"), { target: { value: "/home/u/src/exec\u202e" } });
-    expect(exec.getByRole("alert")).toHaveTextContent(/This folder is refused/);
-    expect(exec.queryByTestId("command-install-vector-trading-exec")).toBeNull();
-    fireEvent.change(exec.getByLabelText("Folder"), { target: { value: "/home/u/src/exec" } });
-    expect(exec.getByTestId("command-install-vector-trading-exec")).toHaveTextContent(`'${CLI}' plugins install 'vector-trading-exec' --path '/home/u/src/exec'`);
   });
 
-  it("offers update with a commit for a git source, and remove", async () => {
+  it("offers update for a git source, and remove", async () => {
     fake(() => listed(LIST));
     page();
-    const connectors = within(await screen.findByRole("region", { name: "vector-trading-connectors" }));
-    const update = () => connectors.getByTestId("command-update-vector-trading-connectors").textContent;
-    expect(update()).toBe(`'${CLI}' plugins update 'vector-trading-connectors'`);
-    fireEvent.change(connectors.getByLabelText(/^Commit/), { target: { value: SHA2 } });
-    expect(update()).toBe(`'${CLI}' plugins update 'vector-trading-connectors' --commit '${SHA2}'`);
-    expect(connectors.getByTestId("command-remove-vector-trading-connectors")).toHaveTextContent(`'${CLI}' plugins remove 'vector-trading-connectors'`);
-    expect(connectors.queryByLabelText("URL")).toBeNull();
+    await flush();
+    expect(screen.getByText(`'${CLI}' plugins update '${CONNECTORS}'`)).toBeInTheDocument();
+    expect(screen.getByText(`'${CLI}' plugins remove '${CONNECTORS}'`)).toBeInTheDocument();
   });
 
-  it("offers no update for an editable folder, an index install or another record", async () => {
-    const installed = (source: PluginItem["source"], name: string) => item({ name, installed: true, version: "1.0", source, status: "ok" });
-    fake(() => listed({
-      ...LIST,
-      items: [
-        installed({ kind: "folder", path: "/src/c", editable: true }, "vector-trading-connectors"),
-        installed(null, "vector-trading-exec"),
-        installed({ kind: "other", url: "file:///tmp/x.whl" }, "vector-trading-other"),
-      ],
-    }));
-    page();
-    await screen.findByRole("region", { name: "vector-trading-connectors" });
-    for (const name of ["vector-trading-connectors", "vector-trading-exec", "vector-trading-other"]) {
-      expect(card(name).getByText(/Update works only for a git source/)).toBeInTheDocument();
-      expect(card(name).queryByTestId(`command-update-${name}`)).toBeNull();
-      expect(card(name).getByTestId(`command-remove-${name}`)).toBeInTheDocument();
+  it("offers no update for an editable folder, an index install or another record", () => {
+    const view = (source: PluginItem["source"], name: string) => ({ ...LIST, items: [item({ name, installed: true, version: "1.0", source, status: "ok" })] });
+    for (const source of [{ kind: "folder", path: "/src/c", editable: true }, null, { kind: "other", url: "file:///tmp/x.whl" }] as PluginItem["source"][]) {
+      const data = view(source, CONNECTORS);
+      const commands = commandsOf(data.items[0]!, data);
+      expect(commands.map((command) => command.id), JSON.stringify(source)).not.toContain("update");
+      expect(commands.some((command) => command.id === "remove" || command.id === "install-url")).toBe(true);
     }
-    expect(card("vector-trading-connectors").getByText("folder /src/c (editable)")).toBeInTheDocument();
-    expect(card("vector-trading-exec").getByText(/no record/)).toBeInTheDocument();
   });
 
   it("shows text from plugins list as text only, with no link built from it", async () => {
@@ -547,80 +580,135 @@ describe("the Plugins page", () => {
       ],
     }));
     const { container } = page();
-    const region = within(await screen.findByRole("region", { name: "vector-trading-connectors" }));
-    expect(region.getByText("<img src=x onerror=alert(1)> `rm -rf` [x](https://evil.example)")).toBeInTheDocument();
-    expect(region.getByText("other javascript:alert(1)")).toBeInTheDocument();
-    expect(region.getByText("<b>1</b>")).toBeInTheDocument();
-    expect(region.getByText("<script>alert(1)</script>:LIVE")).toBeInTheDocument();
+    await flush();
+    expect(screen.getByText(/<img src=x onerror=alert\(1\)> `rm -rf` \[x\]\(https:\/\/evil.example\)/)).toBeInTheDocument();
+    expect(screen.getByText("javascript:alert(1)")).toBeInTheDocument();
+    expect(screen.getByText("<b>1</b>")).toBeInTheDocument();
     expect(container.querySelector("a, img, script, b, iframe")).toBeNull();
   });
 
   it("shows no command in the frozen build", async () => {
     fake(() => listed({ ...LIST, install_mode: "frozen_sidecar", changes: "none", cli: "/Applications/vth.app/vth", items: LIST.items.map((i) => ({ ...i, installed: false, status: "not_installed", source: null, version: null })) }));
     const { container } = page();
-    expect(await screen.findByText("This desktop build cannot load plugin packages. Install vth with Python to use them.")).toBeInTheDocument();
-    expect(container.querySelector("input, pre[data-testid]")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Copy/ })).toBeNull();
-    expect(screen.queryByText(en["plugins.restart"])).toBeNull();
+    await flush();
+    expect(screen.getByText("This build cannot install plugin packages")).toBeInTheDocument();
+    expect(container.querySelector("input")).toBeNull();
+    expect(screen.queryByText(/plugins (install|remove|update)/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /command for/ })).toBeNull();
   });
 
-  it("shows no command on Windows and points to the docs", async () => {
+  it("shows pip commands with placeholders on Windows and never the path of vth in a quote it cannot trust", async () => {
     fake(() => listed({ ...LIST, changes: "by_hand", cli: "C:\\vth\\Scripts\\vth.exe" }));
-    const { container } = page();
-    expect(await screen.findByText("docs/cli/14_plugins.md")).toBeInTheDocument();
-    expect(container.querySelector("input, pre[data-testid]")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Copy/ })).toBeNull();
-    expect(container.textContent).not.toContain("pip install");
+    page();
+    await flush();
+    expect(screen.getByText("On Windows, change plugins with pip, by hand")).toBeInTheDocument();
+    expect(screen.getAllByText(/python -m pip install --no-deps/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("C:\\vth");
   });
 
   it("warns when cli is vth from PATH, and builds nothing from a cli it refuses", async () => {
     let cli = "vth";
     fake(() => listed({ ...LIST, cli }));
     page();
-    expect(await screen.findByText(/No vth was found next to the Python of this vth/)).toBeInTheDocument();
-    expect(card("vector-trading-connectors").getByTestId("command-remove-vector-trading-connectors")).toHaveTextContent("'vth' plugins remove 'vector-trading-connectors'");
+    await flush();
+    expect(screen.getByText(/No vth was found next to the Python of this vth/)).toBeInTheDocument();
+    expect(screen.getByText(`'vth' plugins remove '${CONNECTORS}'`)).toBeInTheDocument();
 
     cli = "/opt/it's\u202e/vth";
-    fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
-    expect(await screen.findByText(/cannot go into a command safely/)).toBeInTheDocument();
+    press("Refresh");
+    await flush();
+    expect(screen.getByText(/cannot go into a command safely/)).toBeInTheDocument();
     expect(screen.getByText(cli)).toBeInTheDocument();
-    expect(document.querySelector("pre[data-testid], input")).toBeNull();
+    expect(screen.queryByText(/plugins (install|remove|update)/)).toBeNull();
   });
 
-  it("says to restart with the CLI's own text", () => {
+  it("builds no command for a name outside the catalog's rule", () => {
+    const data = { ...LIST, items: [item({ name: "x'; touch pwned; '", installed: true, version: "1", status: "ok" })] };
+    expect(commandsOf(data.items[0]!, data)).toEqual([]);
+  });
+
+  it("keeps the trust text, and says to restart with the CLI's own text", () => {
     const manager = readFileSync(join(ROOT, "vector_trading/services/plugin_manager.py"), "utf8");
     expect(manager).toContain(`RESTART = "${en["plugins.restart"]}"`);
+    expect(en["plugins.trust"]).toContain("the URL does not prove that a typed commit belongs to it");
+    expect(fingerprintOf(LIST)).toContain(CONNECTORS);
   });
 
   it("never claims that a typed commit belongs to the repository", () => {
-    expect(en["plugins.trust"]).toContain("the URL does not prove that a typed commit belongs to it");
     for (const text of [...Object.values(en), ...Object.values(viMessages)]) {
       expect(text).not.toMatch(/commit (is|was) (verified|checked) (against|in) the repository/i);
     }
   });
 
-  it("shows an error from plugins list and recovers on Refresh", async () => {
+  it("shows an error from plugins list and recovers on Try again", async () => {
     let fail = true;
     const seen = fake(() => (fail ? { ok: false, schema: "vt.error.v1", error: { code: "DATA_ERROR", message: "the check took longer than 60 s" } } : listed(LIST)));
     page();
-    expect(await screen.findByRole("alert")).toHaveTextContent("vth plugins list failed: the check took longer than 60 s");
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent("the check took longer than 60 s");
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
-    expect(await screen.findByRole("region", { name: "vector-trading-exec" })).toBeInTheDocument();
+    press("Try again");
+    await flush();
+    expect(screen.getByText("Connectors")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(seen.runs).toEqual([["plugins", "list"], ["plugins", "list"]]);
   });
+});
 
-  it("reads in Vietnamese", async () => {
+// Every text of the screen has a Vietnamese entry unless it is a quant, trading or platform term or data.
+const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+function textsOf(root: ParentNode): string[] {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+  }
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no]")) continue;
+    for (const name of NAMED) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
+    }
+  }
+  return [...found];
+}
+
+const COMMAND = /^('[^']*'|python|pip)\b|^python -m pip /;
+function missing(texts: readonly string[]): string[] {
+  const exempt = (text: string) => {
+    const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
+    return !/\p{L}/u.test(rest) || text === "Tiếng Việt" || text in CATALOG || /^https?:\/\//.test(text) || COMMAND.test(text);
+  };
+  return texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
+}
+
+describe("words", () => {
+  it("every text has a Vietnamese entry", async () => {
+    for (const data of [
+      LIST,
+      { ...LIST, changes: "by_hand" as const },
+      { ...LIST, changes: "none" as const, items: LIST.items.map((i) => ({ ...i, installed: false })) },
+      { ...LIST, cli: "vth", items: [{ ...LIST.items[0]!, status: "broken" as const, error: "ImportError: x" }, LIST.items[1]!] },
+      { ...LIST, cli: "/opt/it's/vth" },
+    ]) {
+      fake(() => listed(data));
+      const { unmount } = page();
+      await flush();
+      const found = missing(textsOf(document.body)).filter((text) => !text.includes("vector-trading") && !/^[a-z]+, (live|sandbox)$/.test(text) && !text.includes("ImportError") && !text.includes("/opt/it"));
+      expect(found).toEqual([]);
+      unmount();
+    }
+  });
+
+  it("the page is in Vietnamese", async () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     fake(() => listed(LIST));
     page();
-    expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
-    expect(screen.getByText(viMessages["plugins.howTo"])).toBeInTheDocument();
-    expect(screen.getByText(viMessages["plugins.restart"])).toBeInTheDocument();
-    expect(card("vector-trading-connectors").getByText("Nạp được")).toBeInTheDocument();
-    expect(card("vector-trading-exec").getByText("Chưa cài")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Làm mới$/ })).toBeInTheDocument();
+    await flush();
+    expect(screen.getByRole("button", { name: /Làm mới/ })).toBeInTheDocument();
   });
 });
 
@@ -644,6 +732,7 @@ describe("the nav item", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Plugins" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/plugins");
-    expect(await screen.findByRole("region", { name: "vector-trading-exec" })).toBeInTheDocument();
+    await flush();
+    expect(screen.getByText("Execution algorithms")).toBeInTheDocument();
   });
 });

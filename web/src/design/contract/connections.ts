@@ -43,9 +43,9 @@ export interface ExportKeyRow {
   last_origin: string | null;
   last_user_agent: string | null;
   use_count: number;
-  // GAP: `export keys list` has no clients; `export keys show ID` does (`uses[]`). The design reads them with the
-  // row so the page can show the clients of a key without one request per row.
-  uses: KeyUse[];
+  /** The clients of the key (`export keys show ID`, at most 50). `export keys list` has none, so the design's one read
+   * with the row becomes one read when the clients dialog opens (Spec 16 section 13.4): null until then. */
+  uses: KeyUse[] | null;
 }
 
 /** What a person fills in to make a key (Spec 38 section 2.2). */
@@ -204,6 +204,8 @@ export interface ConnectionsApi {
   load(signal?: AbortSignal): Promise<ConnectionsView>;
   createKey(input: NewKey, signal?: AbortSignal): Promise<CreatedKey>;
   revokeKey(id: string, signal?: AbortSignal): Promise<KeysRevoked>;
+  /** `export keys show ID`: the clients of one key, read when its dialog opens. */
+  clients(id: string, signal?: AbortSignal): Promise<KeyUse[]>;
   /** `export keys revoke --all`. */
   revokeAllKeys(signal?: AbortSignal): Promise<KeysRevoked>;
   /** `export act revoke GRANT_ID`. */
