@@ -1,6 +1,13 @@
 import React from "react";
-import { DatasetsScreen } from "../../src/features/data/DatasetsScreen";
+import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
+import { Datasets } from "../../src/screens/datasets/Datasets";
+import { OutsideTabs } from "../../src/screens/runs/RouteChrome";
+import { useResearchApi } from "../../src/screens/runs/useResearch";
 
 export default function DatasetsRoute() {
-  return <DatasetsScreen />;
+  return (
+    <OutsideTabs>
+      <Datasets api={useResearchApi()} onNavigate={useOpenAddress()} />
+    </OutsideTabs>
+  );
 }

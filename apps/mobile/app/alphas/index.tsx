@@ -1,6 +1,13 @@
 import React from "react";
-import { AlphasScreen } from "../../src/features/alphas/AlphasScreen";
+import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
+import { Alphas } from "../../src/screens/alphas/Alphas";
+import { OutsideTabs } from "../../src/screens/runs/RouteChrome";
+import { useResearchApi } from "../../src/screens/runs/useResearch";
 
 export default function AlphasRoute() {
-  return <AlphasScreen />;
+  return (
+    <OutsideTabs>
+      <Alphas api={useResearchApi()} onNavigate={useOpenAddress()} />
+    </OutsideTabs>
+  );
 }
