@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { MetricsBlock, StrategiesView, StrategyRow } from "../src/design/contract/strategies";
 import { I18nBridge } from "../src/i18n";
-import { I18nProvider } from "../src/lib/i18n";
+import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { changedRows, listAddressOf, listPlaceOf, shownRows } from "../src/screens/strategies/model";
 
@@ -316,6 +316,15 @@ describe("loading", () => {
     expect(screen.queryByText("Updating")).toBeNull();
     pc.gate = null;
     await act(async () => release());
+  });
+});
+
+describe("Vietnamese", () => {
+  it("says the empty list in Vietnamese, from the catalogs of the strategies files", async () => {
+    localStorage.setItem(LOCALE_KEY, "vi");
+    open("/strategies", []);
+    expect(await screen.findByText("Chưa có chiến lược")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chiến lược mới" })).toBeInTheDocument();
   });
 });
 

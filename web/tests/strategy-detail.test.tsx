@@ -6,7 +6,7 @@ import { useJobs } from "../src/api/jobs";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { MetricsBlock, StrategyDiff, StrategyFit, StrategyFitRequest, StrategyHoldout, StrategyShow, StrategyVersion } from "../src/design/contract/strategies";
 import { I18nBridge } from "../src/i18n";
-import { I18nProvider } from "../src/lib/i18n";
+import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { detailAddress, detailPlaceOf } from "../src/screens/strategy-detail/address";
 import { comparePair, endProblem, headerLine } from "../src/screens/strategy-detail/model";
@@ -396,6 +396,14 @@ describe("the detail of a strategy", () => {
     expect(screen.queryByRole("button", { name: /Switch/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Roll back|Unassign|More/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Start paper/ })).toBeNull();
+  });
+
+  it("says what is missing from a runs view in Vietnamese, from web/src/i18n/vi/strategies.ts", async () => {
+    localStorage.setItem(LOCALE_KEY, "vi");
+    const empty = show(3, { accounts: [], paper: [], stages: [] });
+    open("/strategies/crypto_core?view=runs", { show: () => empty });
+    expect(await screen.findByText("Chưa tài khoản nào chạy phiên bản của crypto_core.")).toBeInTheDocument();
+    expect(screen.getByText("@3 chưa có giai đoạn nào.")).toBeInTheDocument();
   });
 
   it("Compare: names the other version in the address, reads `strategies diff` once, and draws the members that changed", async () => {
