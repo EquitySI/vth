@@ -1,294 +1,229 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { setTransport, type Transport } from "../src/api/transport";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { createMemoryRouter, matchRoutes, RouterProvider } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
-import { GLOSSARY_TERMS, LEVEL_LABELS, TOPIC_LABELS, TUTORIAL_LESSONS, type TutorialBlock } from "../src/content/tutorial";
-import { Tutorial } from "../src/pages/Tutorial";
+import { GLOSSARY_TERMS, LEVEL_LABELS, TOPIC_LABELS, TUTORIAL_LESSONS } from "../src/content/tutorial";
+import { I18nBridge } from "../src/i18n";
+import { TERMS } from "../src/i18n/terms";
+import { translate } from "../src/i18n/translate";
+import { vi as CATALOG } from "../src/i18n/vi";
+import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
+import { readProgress, Tutorial, TUTORIAL_KEY } from "../src/pages/Tutorial";
+import { areaRoutes } from "../src/routes";
+import { systemRoutes } from "../src/routes/system";
+import { STEPS } from "../src/screens/tutorial/steps";
 
 const LESSONS = [...TUTORIAL_LESSONS].sort((a, b) => a.order - b.order);
-const at = <T,>(list: readonly T[], i: number): T => {
-  const v = list[i];
-  if (v === undefined) throw new Error(`no item at ${i}`);
-  return v;
-};
 const byId = (id: string) => LESSONS.find((l) => l.id === id)!;
 
-function LocationProbe() {
-  const location = useLocation();
-  return <span data-testid="location">{location.search}</span>;
-}
+let runs: string[][] = [];
+const transport: Transport = {
+  async run(argv): Promise<Envelope> {
+    runs.push(argv);
+    return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
+  },
+  stream(argv) {
+    runs.push(argv);
+    return { cancel() {}, done: Promise.resolve({ ok: false, schema: "vt.error.v1" }) };
+  },
+};
 
-function renderTutorial(initial = "/tutorial") {
-  return render(
-    <MemoryRouter initialEntries={[initial]}>
-      <Tutorial />
-      <LocationProbe />
-    </MemoryRouter>,
-  );
-}
-
-const outline = () => screen.getByRole("navigation", { name: "Lesson outline" });
-const outlineTitles = () => within(outline()).getAllByRole("button").map((b) => b.textContent ?? "");
-const reader = () => screen.getByTestId("tutorial-reader");
-const readerTitle = () => within(reader()).getByRole("heading", { level: 2 }).textContent;
-const search = (value: string) => fireEvent.change(screen.getByLabelText("Search tutorial"), { target: { value } });
-const level = (id: keyof typeof LEVEL_LABELS | "all") =>
-  fireEvent.click(within(screen.getByRole("group", { name: "Level" })).getByRole("button", { name: id === "all" ? "All levels" : LEVEL_LABELS[id].label }));
-const topic = (id: keyof typeof TOPIC_LABELS | "all") =>
-  fireEvent.click(within(screen.getByRole("group", { name: "Topic" })).getByRole("button", { name: id === "all" ? "All topics" : TOPIC_LABELS[id].label }));
-const titlesOf = (ls: typeof LESSONS) => ls.map((l) => expect.stringContaining(l.title));
+beforeEach(() => {
+  runs = [];
+  localStorage.clear();
+  setTransport(transport);
+});
 
 afterEach(() => {
   setTransport(null);
   vi.restoreAllMocks();
 });
 
-describe("Tutorial navigation", () => {
-  it("shows a Tutorial item in the System menu and opens /tutorial", async () => {
-    const transport: Transport = {
-      async run() {
-        return { ok: true, schema: "vt.ok.v1", data: { version: "0", engine: "x", python: "3" } };
-      },
-      stream() {
-        return { cancel() {}, done: Promise.resolve({ ok: true, schema: "vt.ok.v1", data: {} }) };
-      },
-    };
-    setTransport(transport);
+function page(locale: "en" | "vi" = "en", at = "/tutorial") {
+  localStorage.setItem(LOCALE_KEY, locale);
+  const router = createMemoryRouter(
+    [{ path: "/tutorial", element: <Tutorial /> }, { path: "*", element: <p>another page</p> }],
+    { initialEntries: [at] },
+  );
+  const view = render(
+    <I18nProvider>
+      <I18nBridge>
+        <RouterProvider router={router} />
+      </I18nBridge>
+    </I18nProvider>,
+  );
+  return { router, view };
+}
+
+/** The card of a step: the heading's ancestors, outward, until one holds that step's own checkbox. */
+const card = (title: string) => {
+  const own = `I did step ${parseInt(title, 10)}`;
+  for (let up = screen.getByRole("heading", { name: title }).parentElement; up; up = up.parentElement) {
+    if (up.querySelector(`input[type=checkbox]`) && within(up).queryByRole("checkbox", { name: own })) return within(up);
+  }
+  throw new Error(`no card ${title}`);
+};
+const ticked = () => JSON.parse(localStorage.getItem(TUTORIAL_KEY) ?? "null") as { done: string[] } | null;
+const tick = (n: number) => fireEvent.click(screen.getByRole("checkbox", { name: `I did step ${n}` }));
+const STEP_TITLES = ["1. Download data", "2. Write an alpha", "3. Run a backtest", "4. Compare runs", "5. Try paper trading"];
+
+describe("the Tutorial page", () => {
+  it("serves /tutorial", () => {
+    expect(systemRoutes.map((route) => route.path)).toContain("/tutorial");
+  });
+
+  it("is in the System menu and opens /tutorial", async () => {
     const router = createMemoryRouter(
       [{ element: <Layout />, children: [{ path: "/", element: <div>home page</div> }, { path: "/tutorial", element: <Tutorial /> }] }],
       { initialEntries: ["/"] },
     );
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
+      <I18nProvider>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </I18nProvider>,
     );
-    expect(screen.getByText("home page")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^System/ }));
-    const item = screen.getByRole("menuitem", { name: /Tutorial/ });
-
-    fireEvent.click(item);
-
+    fireEvent.click(screen.getByRole("menuitem", { name: /Tutorial/ }));
     expect(await screen.findByRole("heading", { level: 1, name: "Tutorial" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/tutorial");
-    expect(outlineTitles()).toHaveLength(LESSONS.length);
-  });
-});
-
-describe("Tutorial lessons", () => {
-  it("lists every lesson in Basic -> Intermediate -> Advanced order and opens the first one", () => {
-    renderTutorial();
-    expect(outlineTitles()).toEqual(titlesOf(LESSONS));
-    const groups = within(outline()).getAllByRole("group").map((g) => g.getAttribute("aria-label"));
-    expect(groups).toEqual([LEVEL_LABELS.basic.label, LEVEL_LABELS.intermediate.label, LEVEL_LABELS.advanced.label]);
-    expect(readerTitle()).toBe(at(LESSONS, 0).title);
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(`${LESSONS.length}/${LESSONS.length} lessons`);
   });
 
-  it.each(["basic", "intermediate", "advanced"] as const)("filters by level %s", (id) => {
-    renderTutorial();
-    level(id);
-    const expected = LESSONS.filter((l) => l.level === id);
-    expect(expected.length).toBeGreaterThan(0);
-    expect(outlineTitles()).toEqual(titlesOf(expected));
-    expect(readerTitle()).toBe(at(expected, 0).title);
-    level("all");
-    expect(outlineTitles()).toHaveLength(LESSONS.length);
+  it("shows the five steps at once, with no loading part and no command sent", () => {
+    page();
+    expect(screen.getByRole("heading", { level: 1, name: "Tutorial" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: /Loading/ })).toBeNull();
+    for (const title of STEP_TITLES) expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByText("0 of 5 steps done")).toBeInTheDocument();
+    expect(runs).toEqual([]);
   });
 
-  it.each(["platform", "quant", "usage"] as const)("filters by topic %s", (id) => {
-    renderTutorial();
-    topic(id);
-    const expected = LESSONS.filter((l) => l.topic === id);
-    expect(expected.length).toBeGreaterThan(0);
-    expect(outlineTitles()).toEqual(titlesOf(expected));
-    expect(readerTitle()).toBe(at(expected, 0).title);
+  it("marks the first step Next and the others To do, and walks the first step", () => {
+    const { router } = page();
+    expect(card("1. Download data").getByText("Next")).toBeInTheDocument();
+    for (const title of STEP_TITLES.slice(1)) expect(card(title).getByText("To do")).toBeInTheDocument();
+    const first = card("1. Download data");
+    expect(first.getByText("Open Download data")).toBeInTheDocument();
+    expect(first.getByText("vth data download -s binance -m spot --interval 1d")).toBeInTheDocument();
+    expect(first.getByText(/^You will see: The dataset shows in Datasets/)).toBeInTheDocument();
+    expect(first.getByText("1. Open Download data.")).toBeInTheDocument();
+    fireEvent.click(first.getByRole("button", { name: "Open Download data" }));
+    expect(router.state.location.pathname).toBe("/datasets/download");
   });
 
-  it("combines level and topic filters and shows an empty state when nothing matches", () => {
-    renderTutorial();
-    level("advanced");
-    topic("quant");
-    expect(LESSONS.some((l) => l.level === "advanced" && l.topic === "quant")).toBe(false);
-    expect(within(outline()).getByText("No lesson matches these filters.")).toBeInTheDocument();
-    expect(screen.queryByTestId("tutorial-reader")).not.toBeInTheDocument();
-    expect(screen.getByText("Pick a different level, topic or search to see lessons.")).toBeInTheDocument();
+  it("opens the second way in of a step", () => {
+    const { router } = page();
+    fireEvent.click(screen.getByRole("button", { name: "Or generate the examples" }));
+    expect(router.state.location.pathname).toBe("/examples");
   });
 
-  it("searches titles, summaries, key terms and block content, ignoring case and diacritics", () => {
-    renderTutorial();
-    const l6 = byId("06-advanced-cli-bots-automation");
+  it("ticks a step: it is Done, the next one is Next, and the tick is kept under vt-tutorial", () => {
+    page();
+    tick(1);
+    expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
+    expect(card("1. Download data").getByText("Done")).toBeInTheDocument();
+    expect(card("2. Write an alpha").getByText("Next")).toBeInTheDocument();
+    expect(ticked()).toEqual({ done: ["download"] });
+    // A step that is done keeps its summary and its button; the details come back on request.
+    expect(screen.queryByText("vth data download -s binance -m spot --interval 1d")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show details of step 1" }));
+    expect(screen.getByText("vth data download -s binance -m spot --interval 1d")).toBeInTheDocument();
+  });
 
-    search(l6.title.toUpperCase());
-    expect(outlineTitles()).toEqual([expect.stringContaining(l6.title)]);
+  it("keeps the steps in order whatever order they were ticked in, and an untick removes one", () => {
+    page();
+    tick(3);
+    tick(1);
+    expect(ticked()).toEqual({ done: ["download", "backtest"] });
+    expect(card("2. Write an alpha").getByText("Next")).toBeInTheDocument();
+    tick(3);
+    expect(ticked()).toEqual({ done: ["download"] });
+  });
 
-    search(l6.summary);
-    expect(outlineTitles()).toEqual([expect.stringContaining(l6.title)]);
+  it("remembers the ticks when the page is opened again", () => {
+    const first = page();
+    tick(1);
+    tick(2);
+    first.view.unmount();
+    page();
+    expect(screen.getByText("2 of 5 steps done")).toBeInTheDocument();
+    expect(card("3. Run a backtest").getByText("Next")).toBeInTheDocument();
+  });
 
-    // diacritics folded: "toi uu hoa" matches "Tối ưu hoá"
-    search("toi uu hoa");
-    expect(outlineTitles()).toContainEqual(expect.stringContaining(byId("04-optimization-and-validation").title));
+  it("Start over clears the ticks, and is off when nothing is ticked", () => {
+    page();
+    const reset = screen.getByRole("button", { name: "Start over" });
+    expect(reset).toBeDisabled();
+    tick(1);
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    expect(screen.getByText("0 of 5 steps done")).toBeInTheDocument();
+    expect(ticked()).toEqual({ done: [] });
+  });
 
-    // key terms
-    const keyTerm = at(byId("05-paper-connectors-execution").keyTerms, 0);
-    search(keyTerm);
-    expect(outlineTitles()).toContainEqual(expect.stringContaining(byId("05-paper-connectors-execution").title));
+  it("says all five are done and offers Paper", () => {
+    const { router } = page();
+    for (const n of [1, 2, 3, 4, 5]) tick(n);
+    expect(screen.getByText("All five steps are done")).toBeInTheDocument();
+    // The notice and the fifth step both open Paper.
+    const [notice, step] = screen.getAllByRole("button", { name: "Open Paper" });
+    expect(step).toBeDefined();
+    fireEvent.click(notice!);
+    expect(router.state.location.pathname).toBe("/paper");
+  });
 
-    // content inside blocks (code, table cell, callout, terms and bullets)
-    const probes: { lessonId: string; pick: (b: TutorialBlock) => string | undefined }[] = [
-      { lessonId: "03-first-alpha-backtest", pick: (b) => (b.kind === "code" ? b.code.split("\n").find((l) => l.trim().length > 12)?.trim() : undefined) },
-      { lessonId: "02-quant-foundations", pick: (b) => (b.kind === "table" ? b.rows[0]?.[0] : undefined) },
-      { lessonId: "01-platform-architecture", pick: (b) => (b.kind === "callout" ? b.title : undefined) },
-      { lessonId: "04-optimization-and-validation", pick: (b) => (b.kind === "terms" ? b.items[0]?.term : undefined) },
-      { lessonId: "05-paper-connectors-execution", pick: (b) => (b.kind === "bullets" ? b.items[0] : undefined) },
-    ];
-    for (const { lessonId, pick } of probes) {
-      const text = byId(lessonId).blocks.map(pick).find((t) => t);
-      expect(text, lessonId).toBeTruthy();
-      search(text!);
-      expect(outlineTitles(), `${lessonId}: ${text}`).toContainEqual(expect.stringContaining(byId(lessonId).title));
+  it.each([
+    ["text that is not JSON", "{{{"],
+    ["a list", "[\"download\"]"],
+    ["steps that do not exist", JSON.stringify({ done: ["x", "download", 3, null] })],
+    ["a done that is not a list", JSON.stringify({ done: "download" })],
+    ["null", "null"],
+  ])("reads %s as the ticks it holds, and never fails", (_name, stored) => {
+    localStorage.setItem(TUTORIAL_KEY, stored);
+    const expected = stored.includes("\"download\"") && stored.includes("\"x\"") ? ["download"] : [];
+    expect(readProgress().done).toEqual(expected);
+    page();
+    expect(screen.getByText(`${expected.length} of 5 steps done`)).toBeInTheDocument();
+  });
+
+  it("works when the browser refuses its storage", () => {
+    const get = Storage.prototype.getItem;
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+      if (key === TUTORIAL_KEY) throw new Error("blocked");
+      return get.call(this, key);
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === TUTORIAL_KEY) throw new Error("blocked");
+      set.call(this, key, value);
+    });
+    page();
+    expect(screen.getByText("0 of 5 steps done")).toBeInTheDocument();
+    tick(1);
+    expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
+  });
+
+  it("every step opens a screen the app has", () => {
+    const routes = [...areaRoutes];
+    for (const step of STEPS) {
+      expect(matchRoutes(routes, step.address), step.address).not.toBeNull();
+      if (step.help) expect(matchRoutes(routes, step.help.address), step.help.address).not.toBeNull();
     }
-
-    search("zzz-no-such-lesson-zzz");
-    expect(within(outline()).getByText("No lesson matches these filters.")).toBeInTheDocument();
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(`0/${LESSONS.length} lessons`);
-
-    search("");
-    expect(outlineTitles()).toHaveLength(LESSONS.length);
+    expect(matchRoutes(routes, "/paper")).not.toBeNull();
   });
 
-  it("combines search with the level filter", () => {
-    renderTutorial();
-    search("backtest");
-    const all = outlineTitles().length;
-    expect(all).toBeGreaterThan(1);
-    level("advanced");
-    expect(outlineTitles().length).toBeLessThan(all);
-    expect(outlineTitles().length).toBeLessThanOrEqual(1);
-  });
-});
-
-describe("Tutorial reader", () => {
-  it.each(LESSONS.map((l) => [l.id, l] as const))("renders every block of lesson %s", (_id, lesson) => {
-    renderTutorial(`/tutorial?lesson=${lesson.id}`);
-    const r = reader();
-    expect(readerTitle()).toBe(lesson.title);
-    expect(within(r).getByText(lesson.summary)).toBeInTheDocument();
-    for (const k of lesson.keyTerms) expect(within(within(r).getByLabelText("Key terms")).getByText(k)).toBeInTheDocument();
-
-    const count = (kind: TutorialBlock["kind"]) => lesson.blocks.filter((b) => b.kind === kind).length;
-    expect(within(r).queryAllByTestId("tutorial-code")).toHaveLength(count("code"));
-    expect(within(r).queryAllByTestId("tutorial-table")).toHaveLength(count("table"));
-    expect(within(r).queryAllByTestId("tutorial-terms")).toHaveLength(count("terms"));
-    // block headings are h3 (the lesson title is the only h2)
-    expect(within(r).queryAllByRole("heading", { level: 3 })).toHaveLength(count("heading"));
-    for (const tone of ["info", "tip", "warning"] as const) {
-      expect(within(r).queryAllByTestId(`tutorial-callout-${tone}`)).toHaveLength(
-        lesson.blocks.filter((b) => b.kind === "callout" && b.tone === tone).length,
-      );
-    }
-
-    for (const b of lesson.blocks) {
-      if (b.kind === "paragraph") expect(within(r).getAllByText(b.text).length).toBeGreaterThan(0);
-      if (b.kind === "heading") expect(within(r).getAllByRole("heading", { level: 3, name: b.text }).length).toBeGreaterThan(0);
-      if (b.kind === "bullets") for (const item of b.items) expect(within(r).getAllByText(item).length).toBeGreaterThan(0);
-      if (b.kind === "callout") {
-        const box = within(r).getAllByTestId(`tutorial-callout-${b.tone}`).find((n) => n.textContent?.includes(b.title));
-        expect(box, b.title).toBeTruthy();
-        expect(box).toHaveTextContent(b.text);
-      }
-      if (b.kind === "table") {
-        const table = within(r).getAllByTestId("tutorial-table").find((t) => within(t).queryAllByRole("columnheader").map((h) => h.textContent).join("|") === b.headers.join("|"));
-        expect(table, b.headers.join("|")).toBeTruthy();
-        expect(within(table!).getAllByRole("row")).toHaveLength(b.rows.length + 1);
-      }
-      if (b.kind === "terms") for (const t of b.items) expect(within(r).getAllByText(t.term).length).toBeGreaterThan(0);
-      if (b.kind === "code") {
-        const fig = within(r).getAllByTestId("tutorial-code").find((f) => f.querySelector("code")?.textContent === b.code);
-        expect(fig, b.title ?? b.language).toBeTruthy();
-        expect(within(fig!).getByText(b.language)).toBeInTheDocument();
-        expect(within(fig!).getByRole("button", { name: "Copy code" })).toBeInTheDocument();
-        if (b.title) expect(within(fig!).getByText(b.title)).toBeInTheDocument();
-      }
-    }
+  it("an old ?lesson= address still opens the page", () => {
+    page("en", "/tutorial?lesson=03-first-alpha-backtest");
+    expect(screen.getByRole("heading", { level: 1, name: "Tutorial" })).toBeInTheDocument();
   });
 
-  it("covers every block kind and callout tone across the lessons", () => {
-    const kinds = new Set(LESSONS.flatMap((l) => l.blocks.map((b) => b.kind)));
-    expect([...kinds].sort()).toEqual(["bullets", "callout", "code", "heading", "paragraph", "table", "terms"]);
-    const tones = new Set(LESSONS.flatMap((l) => l.blocks.flatMap((b) => (b.kind === "callout" ? [b.tone] : []))));
-    expect(tones.size).toBeGreaterThan(0);
-  });
-
-  it("copies a code block to the clipboard and confirms it", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const lesson = LESSONS.find((l) => l.blocks.some((b) => b.kind === "code"))!;
-    const code = lesson.blocks.find((b) => b.kind === "code") as Extract<TutorialBlock, { kind: "code" }>;
-    renderTutorial(`/tutorial?lesson=${lesson.id}`);
-
-    const fig = within(reader()).getAllByTestId("tutorial-code")[0]!;
-    fireEvent.click(within(fig).getByRole("button", { name: "Copy code" }));
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(code.code));
-    expect(await within(fig).findByRole("button", { name: "Copied" })).toBeInTheDocument();
-  });
-
-  it("does not claim success when the clipboard is unavailable", async () => {
-    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const lesson = LESSONS.find((l) => l.blocks.some((b) => b.kind === "code"))!;
-    renderTutorial(`/tutorial?lesson=${lesson.id}`);
-
-    const fig = within(reader()).getAllByTestId("tutorial-code")[0]!;
-    fireEvent.click(within(fig).getByRole("button", { name: "Copy code" }));
-
-    await waitFor(() => expect(writeText).toHaveBeenCalled());
-    expect(within(fig).getByRole("button", { name: "Copy code" })).toBeInTheDocument();
-  });
-
-  it("switches lessons from the outline and syncs ?lesson=", () => {
-    renderTutorial();
-    const target = at(LESSONS, 3);
-    fireEvent.click(within(outline()).getByRole("button", { name: new RegExp(target.title.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }));
-    expect(readerTitle()).toBe(target.title);
-    expect(screen.getByTestId("location")).toHaveTextContent(`?lesson=${target.id}`);
-    expect(within(outline()).getByRole("button", { name: new RegExp(target.title.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })).toHaveAttribute("aria-current", "true");
-  });
-
-  it("opens the deep-linked lesson on load and falls back to the first lesson for an unknown id", () => {
-    const { unmount } = renderTutorial(`/tutorial?lesson=${at(LESSONS, 4).id}`);
-    expect(readerTitle()).toBe(at(LESSONS, 4).title);
-    unmount();
-    renderTutorial("/tutorial?lesson=does-not-exist");
-    expect(readerTitle()).toBe(at(LESSONS, 0).title);
-  });
-
-  it("walks through all lessons with Next and Previous and disables the ends", () => {
-    renderTutorial();
-    const prev = () => within(reader()).getByRole("button", { name: /Previous/ });
-    const next = () => within(reader()).getByRole("button", { name: /Next/ });
-    expect(prev()).toBeDisabled();
-    for (let i = 1; i < LESSONS.length; i++) {
-      fireEvent.click(next());
-      expect(readerTitle()).toBe(at(LESSONS, i).title);
-      expect(screen.getByTestId("location")).toHaveTextContent(`?lesson=${at(LESSONS, i).id}`);
-    }
-    expect(next()).toBeDisabled();
-    fireEvent.click(prev());
-    expect(readerTitle()).toBe(at(LESSONS, LESSONS.length - 2).title);
-  });
-
-  it("limits Next and Previous to the filtered lessons", () => {
-    renderTutorial();
-    level("intermediate");
-    const inter = LESSONS.filter((l) => l.level === "intermediate");
-    expect(inter.length).toBeGreaterThan(1);
-    const next = within(reader()).getByRole("button", { name: /Next/ });
-    fireEvent.click(next);
-    expect(readerTitle()).toBe(at(inter, 1).title);
+  it("keeps the ticks when the language changes", () => {
+    page();
+    tick(1);
+    act(() => { localStorage.setItem(LOCALE_KEY, "vi"); });
+    expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
   });
 });
 
@@ -311,53 +246,54 @@ describe("Tutorial names", () => {
   });
 });
 
-describe("Quant Glossary", () => {
-  it("switches to the glossary and renders every term with its original English term", () => {
-    renderTutorial();
-    fireEvent.click(screen.getByRole("tab", { name: /Quant Glossary/ }));
-    expect(screen.getByTestId("location")).toHaveTextContent("view=glossary");
-    expect(screen.queryByTestId("tutorial-reader")).not.toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Level" })).not.toBeInTheDocument();
 
-    const items = screen.getAllByTestId("glossary-item");
-    expect(items).toHaveLength(GLOSSARY_TERMS.length);
-    expect(items.map((i) => within(i).getByRole("heading", { level: 3 }).textContent)).toEqual(GLOSSARY_TERMS.map((g) => g.term));
-    const alpha = at(items, 0);
-    expect(alpha).toHaveTextContent(at(GLOSSARY_TERMS, 0).meaning);
-    expect(alpha).toHaveTextContent(at(GLOSSARY_TERMS, 0).notes!);
-    expect(screen.getByTestId("tutorial-count")).toHaveTextContent(`${GLOSSARY_TERMS.length}/${GLOSSARY_TERMS.length} terms`);
+// Every text of the screen has a Vietnamese entry unless it is a quant, trading or platform term or data.
+const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
+const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
+
+function textsOf(root: ParentNode): string[] {
+  const found = new Set<string>();
+  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
+  }
+  for (const element of root.querySelectorAll<HTMLElement>("*")) {
+    if (element.closest("[translate=no]")) continue;
+    for (const name of NAMED) {
+      const value = element.getAttribute(name)?.trim();
+      if (value) found.add(value);
+    }
+  }
+  return [...found];
+}
+
+const COMMANDS = new Set(STEPS.map((step) => step.command));
+function missing(texts: readonly string[]): string[] {
+  const exempt = (text: string) => {
+    const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
+    return !/\p{L}/u.test(rest) || text === "Tiếng Việt" || text in CATALOG || COMMANDS.has(text);
+  };
+  return texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
+}
+
+describe("words", () => {
+  it("every text of the Tutorial has a Vietnamese entry, with a step done and with all done", () => {
+    const seen = new Set<string>();
+    const { view } = page();
+    for (const text of textsOf(document.body)) seen.add(text);
+    tick(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show details of step 1" }));
+    for (const text of textsOf(document.body)) seen.add(text);
+    for (const n of [2, 3, 4, 5]) tick(n);
+    for (const text of textsOf(document.body)) seen.add(text);
+    view.unmount();
+    expect(missing([...seen])).toEqual([]);
   });
 
-  it("filters the glossary by search and topic", () => {
-    renderTutorial("/tutorial?view=glossary");
-    const headings = () => screen.queryAllByTestId("glossary-item").map((i) => within(i).getByRole("heading", { level: 3 }).textContent);
-
-    search("twap");
-    expect(headings()).toEqual(["TWAP"]);
-
-    search("sổ lệnh"); // inside a meaning
-    expect(headings().length).toBeGreaterThan(1);
-    expect(headings()).toEqual(GLOSSARY_TERMS.filter((g) => g.meaning.includes("sổ lệnh")).map((g) => g.term));
-
-    search("so lenh"); // diacritics folded
-    expect(headings()).toEqual(GLOSSARY_TERMS.filter((g) => g.meaning.includes("sổ lệnh")).map((g) => g.term));
-
-    search("register_alpha"); // inside notes
-    expect(headings()).toEqual(["alpha"]);
-
-    search("");
-    topic("platform");
-    expect(headings()).toEqual(GLOSSARY_TERMS.filter((g) => g.topic === "platform").map((g) => g.term));
-
-    search("zzz-no-term-zzz");
-    expect(screen.getByText("No glossary term matches these filters.")).toBeInTheDocument();
-  });
-
-  it("returns to the lessons from the glossary tab", () => {
-    renderTutorial("/tutorial?view=glossary");
-    fireEvent.click(screen.getByRole("tab", { name: /Lessons/ }));
-    expect(screen.queryByTestId("glossary-item")).not.toBeInTheDocument();
-    expect(readerTitle()).toBe(at(LESSONS, 0).title);
-    expect(screen.getByTestId("location")).not.toHaveTextContent("view=");
+  it("the page is in Vietnamese", () => {
+    page("vi");
+    expect(screen.getByRole("heading", { level: 1, name: translate("Tutorial", "vi") })).toBeInTheDocument();
+    expect(screen.getByText(translate("Five steps from data to paper trading. Each button opens the real screen.", "vi"))).toBeInTheDocument();
   });
 });
