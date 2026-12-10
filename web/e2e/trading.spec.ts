@@ -78,6 +78,9 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await page.getByRole("button", { name: "Submit order" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Send test order" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  // The dialog closes when Send is pressed, before the service has answered. Leaving the page now aborts the
+  // request in flight, and Orders reads once on opening, so it could open before the order was recorded.
+  await expect(page.getByText("Test order sent")).toBeVisible();
 
   // Orders shows that order's row, with its account and a state.
   await page.goto("/trading/orders");
