@@ -55,6 +55,11 @@ export function isDay(text: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`));
 }
 
+/** The title of a table with no row: a symbol that has none says so by name; anything else narrowing it is the filters. */
+export function emptyTitle(symbols: readonly string[], narrowedBeyondSymbols: boolean): string {
+  return symbols.length > 0 && !narrowedBeyondSymbols ? `No rows for ${symbols.join(", ")}` : "No rows match these filters.";
+}
+
 export function sortText(sort: DataSort): string {
   return `sorted by ${sort.column}, ${sort.desc ? "largest first" : "smallest first"}`;
 }
@@ -234,7 +239,7 @@ export function FilterPane(props: FilterPaneProps) {
             {rows.busy ? "Loading the rows..." : countLine(result, props.page, narrowed, props.datasetRows)}
           </Text>
           {result.total === 0 ? (
-            <EmptyState icon="filter" title="No rows match these filters." headingLevel={2} action={{ label: "Clear filters", onPress: props.onClear, variant: "secondary" }}>
+            <EmptyState icon="filter" title={emptyTitle(shownSymbols, filters.length > 0 || from !== null || to !== null)} headingLevel={2} action={{ label: "Clear filters", onPress: props.onClear, variant: "secondary" }}>
               <Text tone="muted">Every filter has to hold at once. Remove one, or clear them all to see every row.</Text>
             </EmptyState>
           ) : (

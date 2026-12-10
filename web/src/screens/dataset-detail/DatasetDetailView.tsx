@@ -105,7 +105,10 @@ export function DatasetDetailView(props: DatasetDetailViewProps) {
   }
   if (!state.data.dataset) {
     return (
-      <NotDownloaded row={state.data.row} onList={props.onList} onDownload={props.onDownload} onSymbolList={props.onSymbolList} onCancel={props.onCancel} />
+      <>
+        <NotDownloaded row={state.data.row} onList={props.onList} onDownload={props.onDownload} onSymbolList={props.onSymbolList} onCancel={props.onCancel} />
+        {pc ? props.dialog : null}
+      </>
     );
   }
 
