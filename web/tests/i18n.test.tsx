@@ -13,11 +13,13 @@ import { vi as viMessages } from "../src/locales/vi";
 import { Overview } from "../src/pages/Overview";
 import { Setup } from "../src/pages/Setup";
 import { Tutorial } from "../src/pages/Tutorial";
+import { vi as designCatalog } from "../src/i18n/vi";
 import { areaRoutes } from "../src/routes";
 
+const desktop = vi.hoisted(() => ({ on: false }));
 vi.mock("../src/api/desktop", () => ({
-  isDesktop: () => false,
-  appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
+  isDesktop: () => desktop.on,
+  appStatus: vi.fn(async () => ({ cli: null, home: "/tmp/vt-home", version: null })),
   appSetConfig: vi.fn(async () => undefined),
   pickFile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
@@ -334,27 +336,32 @@ describe("pages follow the locale", () => {
   });
 
   it("Setup", async () => {
+    desktop.on = true;
+    try {
+      renderApp("/setup");
+      expect(h1()).toBe("Setup");
+      expect(await screen.findByText("Choose the vth program")).toBeInTheDocument();
+      expect(screen.getByLabelText("vth program")).toBeInTheDocument();
+      expect(screen.getByLabelText("Home folder")).toHaveValue("/tmp/vt-home");
+      expect(screen.getByRole("button", { name: "Browse vth program" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Browse home folder" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save and check" })).toBeInTheDocument();
+
+      // The design's words of this page are in the Vietnamese catalog (this harness keeps the design's own lookup in English).
+      for (const text of ["Choose the vth program", "Save and check", "Home folder", "Type the path of the vth program. Run which vth in a terminal to find it."]) {
+        expect(designCatalog[text], text).toBeTruthy();
+      }
+    } finally {
+      desktop.on = false;
+    }
+  });
+
+  it("Setup in a browser says where Setup is", async () => {
     renderApp("/setup");
     expect(h1()).toBe("Setup");
-    expect(await screen.findByText(/vth was not found\. Install it with/)).toBeInTheDocument();
-    expect(screen.getByText("pip install .").tagName).toBe("CODE");
-    expect(screen.getByText("Path of vth")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("search PATH")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Browse…" })).toHaveLength(2);
-
-    switchTo("Tiếng Việt");
-    expect(h1()).toBe("Cài đặt");
-    expect(screen.getByText(/Không tìm thấy vth\. Hãy cài bằng/)).toBeInTheDocument();
-    expect(screen.getByText("pip install .").tagName).toBe("CODE");
-    expect(screen.getByText("maturin build").tagName).toBe("CODE");
-    expect(screen.getByText("Đường dẫn của vth")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("tìm trong PATH")).toBeInTheDocument();
-    expect(screen.getByText("Thư mục dữ liệu (alphas, datasets, runs)")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Chọn…" })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Lưu và kiểm tra" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Lưu và kiểm tra" }));
-    expect(await screen.findByText("Không tìm thấy vth tại đường dẫn đó.")).toBeInTheDocument();
+    expect(await screen.findByText("Setup is in the desktop app")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    expect(designCatalog["Setup is in the desktop app"]).toBeTruthy();
   });
 
   it("Tutorial chrome", () => {

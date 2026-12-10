@@ -45,4 +45,7 @@ export const settings: Readonly<Record<string, string>> = {
   "{n} proposal already being confirmed is not stopped: {}": "{} đề xuất đang được xác nhận chưa bị dừng: {}",
   "{n} proposals already being confirmed are not stopped: {}": "{} đề xuất đang được xác nhận chưa bị dừng: {}",
   "No grant was revoked. It may have ended already.": "Không có quyền nào bị thu hồi. Có thể nó đã hết hạn.",
+  // Setup: the buttons that open the system dialogs and the words of the program field.
+  "Browse": "Chọn",
+  "Type the path of the vth program. Run which vth in a terminal to find it.": "Hãy nhập đường dẫn của chương trình vth. Chạy which vth trong terminal để tìm.",
 };

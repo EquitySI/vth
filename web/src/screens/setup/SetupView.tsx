@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { SetupView as SetupData } from "../../design/contract/setup";
 import {
@@ -28,6 +29,11 @@ export interface SetupViewProps {
   onHome: (value: string) => void;
   /** Save both paths and check the program. */
   onSave: () => void;
+  /** The system dialogs that pick the vth file and the home folder (the desktop app opens them). */
+  onBrowseCli: () => void;
+  onBrowseHome: () => void;
+  /** More cards under the choice: the update check. */
+  extra?: ReactNode;
   /** Leave Setup for the workspace. */
   onOpen: () => void;
   onRetry: () => void;
@@ -57,13 +63,16 @@ export function SetupView(props: SetupViewProps) {
           onRetry={props.onRetry}
         />
       ) : (
-        <Columns main={<Choose {...props} data={state.data} />} side={<Help />} ratio="3:2" />
+        <Stack gap={4}>
+          <Columns main={<Choose {...props} data={state.data} />} side={<Help />} ratio="3:2" />
+          {props.extra}
+        </Stack>
       )}
     </Screen>
   );
 }
 
-function Choose({ data, form, onCli, onHome, onSave, onOpen }: SetupViewProps & { data: SetupData }) {
+function Choose({ data, form, onCli, onHome, onSave, onOpen, onBrowseCli, onBrowseHome }: SetupViewProps & { data: SetupData }) {
   const verdict = verdictOf(data);
   const cliProblem = form.tried ? (programProblem(form.cli) ?? undefined) : undefined;
   const homeProblemText = form.tried ? (homeProblem(form.home) ?? undefined) : undefined;
@@ -79,26 +88,32 @@ function Choose({ data, form, onCli, onHome, onSave, onOpen }: SetupViewProps & 
               </Stack>
             </Notice>
           ) : null}
-          <TextField
-            label="vth program"
-            value={form.cli}
-            onChange={onCli}
-            mono
-            disabled={form.busy}
-            placeholder="/home/user/.local/bin/vth"
-            hint="The full path of the file the app runs. The app never runs anything else."
-            error={cliProblem}
-          />
-          <TextField
-            label="Home folder"
-            value={form.home}
-            onChange={onHome}
-            mono
-            disabled={form.busy}
-            placeholder="/home/user/vt"
-            hint="Where Vector Trading keeps its alphas, data and runs. It is made if it does not exist."
-            error={homeProblemText}
-          />
+          <Stack direction="row" gap={2} align="start">
+            <TextField
+              label="vth program"
+              value={form.cli}
+              onChange={onCli}
+              mono
+              disabled={form.busy}
+              placeholder="/home/user/.local/bin/vth"
+              hint="The full path of the file the app runs. The app never runs anything else."
+              error={cliProblem}
+            />
+            <Button variant="secondary" label="Browse" context="vth program" icon="file" disabled={form.busy} onPress={onBrowseCli} />
+          </Stack>
+          <Stack direction="row" gap={2} align="start">
+            <TextField
+              label="Home folder"
+              value={form.home}
+              onChange={onHome}
+              mono
+              disabled={form.busy}
+              placeholder="/home/user/vt"
+              hint="Where Vector Trading keeps its alphas, data and runs. It is made if it does not exist."
+              error={homeProblemText}
+            />
+            <Button variant="secondary" label="Browse" context="home folder" icon="file" disabled={form.busy} onPress={onBrowseHome} />
+          </Stack>
           <Stack direction="row" gap={2} wrap align="center">
             <Button
               label={form.busy ? "Checking..." : "Save and check"}
