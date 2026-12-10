@@ -1,3 +1,10 @@
 // Words of the profiles screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
-export const profiles: Readonly<Record<string, string>> = {};
+export const profiles: Readonly<Record<string, string>> = {
+  // The validator reads the YAML text of a profile (`profiles validate -`), where the design read a file path.
+  "Check a profile": "Kiểm tra hồ sơ",
+  "No backtest can use it. Fix the fields below, then check the profile again.":
+    "Không backtest nào dùng được hồ sơ này. Sửa các trường bên dưới rồi kiểm tra lại hồ sơ.",
+  // The label of a problem that names no field: the profile itself.
+  "profile": "profile",
+};
