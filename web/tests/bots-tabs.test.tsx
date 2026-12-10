@@ -9,6 +9,7 @@ import { BotWorkspace } from "../src/pages/BotWorkspace";
 import {
   FIXTURE_BOT_ANALYST,
   FIXTURE_BOT_HELPER,
+  FIXTURE_BOTS_LIST,
   FIXTURE_DEPARTMENTS_LIST,
   FIXTURE_FATHER,
   FIXTURE_FILES_LIST,
@@ -94,6 +95,7 @@ interface Options {
 function fixtureAnswer(argv: string[], options: Options): Envelope {
   const bot = options.bot ?? FIXTURE_BOT_ANALYST;
   if (starts(argv, "bots", "show")) return ok({ ...bot, template: "quant-researcher" });
+  if (starts(argv, "bots", "list")) return ok(FIXTURE_BOTS_LIST);
   if (starts(argv, "departments", "list")) return ok(FIXTURE_DEPARTMENTS_LIST);
   if (starts(argv, "chat", "sessions", "list")) return ok({ items: SESSIONS, total: SESSIONS.length });
   if (starts(argv, "bots", "memory", "list")) return ok(MEMORY_FILES);
@@ -224,7 +226,7 @@ describe("the overview: chats and latest runs", () => {
     expect(within(chats).getByText("Scheduled")).toBeInTheDocument();
     expect(callsOf("chat", "sessions", "list")[0]?.argv).toEqual(["chat", "sessions", "list", "--bot", "analyst", "--limit", "100"]);
 
-    fireEvent.click(within(chats).getAllByRole("button", { name: "Open this chat" })[1]!);
+    fireEvent.click(within(chats).getAllByRole("button", { name: /Open this chat/ })[1]!);
     expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_new");
   });
 
@@ -238,14 +240,21 @@ describe("the overview: chats and latest runs", () => {
 
   it("lists the bot's latest runs from the board of the last 7 days, each opening its chat", async () => {
     renderWorkspace();
-    const table = await screen.findByRole("table", { name: "Schedule runs" });
+    const table = await screen.findByRole("region", { name: "Schedule runs" });
     expect(callsOf("bots", "schedules", "board")[0]?.argv).toEqual(["bots", "schedules", "board", "--range", "7d", "--bot", "analyst"]);
     expect(within(table).getByText("Weekly digest")).toBeInTheDocument();
     expect(within(table).getByText("OK")).toBeInTheDocument();
     expect(within(table).getByText("Failed")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "All runs and schedules" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules/runs?bot=analyst");
+    // A run opens the chat it started.
+    fireEvent.click(within(table).getAllByRole("button", { name: /Open the chat of the run/ })[0]!);
+    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_5d6e7f80");
+  });
+
+  it("links to every run and schedule of the bot", async () => {
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: "All runs and schedules" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules/runs?range=7d&bot=analyst");
   });
 
   it("loads the runs on their own: a refused board does not touch the chats", async () => {
@@ -326,7 +335,7 @@ describe("the profile, skills, memory and files tabs", () => {
     renderWorkspace("/bots/analyst?tab=memory");
     const files = await screen.findByRole("list", { name: "Memory files" });
     expect(await screen.findByText(/likes momentum/)).toBeInTheDocument();
-    fireEvent.click(within(files).getByRole("button", { name: /Read this file/, description: /notes\.md/ }) ?? within(files).getAllByRole("button")[1]!);
+    fireEvent.click(within(files).getByRole("button", { name: /notes\.md/ }));
     expect(await screen.findByText("Remember the Q4 close.")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/analyst?tab=memory&file=notes.md"), { timeout: 2000 });
     expect(callsOf("bots", "memory", "show").map((call) => call.argv.at(-1))).toEqual(["MEMORY.md", "notes.md"]);
