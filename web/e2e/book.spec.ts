@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // The book backtest form (S-36) and a book run's legs (S-09) on the real server of `make web-e2e`: `examples generate` makes
@@ -9,37 +9,15 @@ import { cli } from "./cli";
 const STOCKS = { profile: "sim_stock_example", dataset: "example_sim", alpha: "demo_momentum" };
 const HEDGE = { profile: "sim_future_roll_example", dataset: "example_fut", symbol: "SIMF1M" };
 
-async function names(request: APIRequestContext, argv: string[]): Promise<string[]> {
-  const body = await (await cli(request, argv)).json();
-  return ((body.data?.items ?? []) as { id?: string; name?: string }[]).map((item) => item.id ?? item.name ?? "");
-}
-
-let before: { datasets: string[]; alphas: string[]; runs: string[] } | null = null;
-
 test.beforeAll(async ({ request }) => {
-  before = {
-    datasets: await names(request, ["data", "list", "--all"]),
-    alphas: await names(request, ["alphas", "list"]),
-    runs: await names(request, ["runs", "list", "--page-size", "100"]),
-  };
   const made = await cli(request, ["examples", "generate"]);
   expect(made.ok()).toBeTruthy();
   const shown = await cli(request, ["data", "show", HEDGE.dataset]);
   expect(shown.ok()).toBeTruthy();
 });
 
-// The examples leave datasets, demo alphas and runs that the other specs would find in the same home: they go when the file is done (the two example profiles stay: `vth` has no command that deletes one, and nothing else lists them).
-test.afterAll(async ({ playwright }) => {
-  const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
-  if (before) {
-    const kept = before;
-    for (const id of (await names(api, ["runs", "list", "--page-size", "100"])).filter((id) => !kept.runs.includes(id))) await cli(api, ["runs", "delete", id, "--yes"]);
-    for (const id of (await names(api, ["data", "list", "--all"])).filter((id) => !kept.datasets.includes(id))) await cli(api, ["data", "delete", id]);
-    for (const name of (await names(api, ["alphas", "list"])).filter((name) => !kept.alphas.includes(name))) await cli(api, ["alphas", "delete", name]);
-    await cli(api, ["ohlcv", "delete", "--sources", "synthetic", "--markets", "factor-sim"]);
-  }
-  await api.dispose();
-});
+// The examples are generated once in a home (`examples generate` is then a no-op), and `dataset-view.spec.ts` generates them too and
+// reads `example_sim`: this file leaves them in place, so neither spec depends on the order the files run in.
 
 /** The requests that leave for another origin than the server's. */
 function watchOutside(page: Page): string[] {
