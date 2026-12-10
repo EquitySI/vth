@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { useRouter } from "expo-router";
+import { useConnection } from "../../../connection/provider";
 import LiveRoute from "../../../../app/(tabs)/live";
 import MenuRoute from "../../../../app/(tabs)/menu";
 import ResearchRoute from "../../../../app/(tabs)/research";
@@ -9,7 +10,11 @@ import { setWidth } from "./width";
 
 // Research, Live and Bots open lists of the screens of today until their own views are ported; Menu opens the sheet.
 
-jest.mock("expo-router", () => ({ useRouter: jest.fn() }));
+jest.mock("expo-router", () => {
+  const { useEffect } = jest.requireActual("react");
+  return { useRouter: jest.fn(), useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]) };
+});
+jest.mock("../../../connection/provider", () => ({ useConnection: jest.fn() }));
 jest.mock("../AppShell", () => ({ useShell: jest.fn(), useOpenAddress: jest.fn() }));
 
 const open = jest.fn();
@@ -29,15 +34,12 @@ afterEach(async () => {
 });
 
 describe("the Research tab", () => {
-  it("lists Alphas, Runs and Data, and opens them at the routes of today", async () => {
+  it("opens on the library of alphas, the first of its views", async () => {
+    (useConnection as jest.Mock).mockReturnValue({ state: "unpaired", transport: null });
     await renderIn(<ResearchRoute />);
 
-    expect(screen.getByText("Research")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: /Open Alphas$/ }));
-    await fireEvent.press(screen.getByRole("button", { name: /Open Runs$/ }));
-    await fireEvent.press(screen.getByRole("button", { name: /Open Data$/ }));
-
-    expect(open.mock.calls.map(([address]) => address)).toEqual(["/alphas", "/runs", "/datasets"]);
+    expect(screen.getByText("Alphas")).toBeTruthy();
+    expect(await screen.findByText("The alphas did not load")).toBeTruthy();
   });
 });
 

@@ -36,12 +36,20 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
     expect(argv.paperStop(true)).toEqual(["paper", "stop", "--flatten"]);
   });
 
+  it("builds a bot's latest schedule runs with the limit and the bot after the --", () => {
+    expect(argv.botScheduleRuns("analyst", 10)).toEqual(["bots", "schedules", "runs", "--limit", "10", "--", "analyst"]);
+    expect(argv.botScheduleRuns("analyst")).toEqual(["bots", "schedules", "runs", "--limit", "10", "--", "analyst"]);
+  });
+
   it("builds chat commands with --ndjson for streaming", () => {
     expect(argv.chatHarnessesList()).toEqual(["chat", "harnesses", "list"]);
     expect(argv.chatModels("claude", false)).toEqual(["chat", "models", "--", "claude"]);
     expect(argv.chatModels("claude", true)).toEqual(["chat", "models", "--refresh", "--", "claude"]);
     expect(argv.chatReasoning("claude", "opus")).toEqual(["chat", "reasoning", "--model", "opus", "--", "claude"]);
     expect(argv.chatSessionsList(100)).toEqual(["chat", "sessions", "list", "--limit", "100"]);
+    expect(argv.chatSessionsNew({ bot: "analyst" })).toEqual(["chat", "sessions", "new", "--bot", "analyst"]);
+    expect(argv.chatSessionsNew({ harness: "claude" })).toEqual(["chat", "sessions", "new", "--harness", "claude"]);
+    expect(argv.chatSessionsNew({ bot: "analyst", harness: "claude" })).toEqual(["chat", "sessions", "new", "--bot", "analyst"]);
     expect(argv.chatSessionsList(50, "analyst")).toEqual(["chat", "sessions", "list", "--limit", "50", "--bot", "analyst"]);
     expect(argv.chatSearch("query", 50)).toEqual(["chat", "search", "--limit", "50", "--", "query"]);
     expect(argv.chatSessionsShow("s_1")).toEqual(["chat", "sessions", "show", "--", "s_1"]);

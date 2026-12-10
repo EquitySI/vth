@@ -6,13 +6,19 @@ const path = require("path");
 const catalog = path.resolve(__dirname, "src/design/i18n");
 const sources = [path.resolve(__dirname, "src"), path.resolve(__dirname, "app")];
 
+// The files the factory applies to, as a function and not as the paths themselves. Babel refuses a path in `include`
+// when it loads the config without a file, and Metro does that once to key its cache ("Configuration contains
+// string/RegExp pattern, but no filename was passed to Babel"); a function is called with no file and says no. For a
+// file the answer is the path's: the file lies under one of the folders.
+const underSources = (filename) => typeof filename === "string" && sources.some((dir) => filename.startsWith(dir + path.sep));
+
 module.exports = function (api) {
   api.cache(true);
   return {
     presets: ["babel-preset-expo"],
     overrides: [
       {
-        include: sources,
+        include: underSources,
         presets: [["babel-preset-expo", { jsxImportSource: catalog }]],
       },
     ],

@@ -1,6 +1,16 @@
 import React from "react";
-import { BotScreen } from "../../../../src/features/bots/BotScreen";
+import { useLocalSearchParams } from "expo-router";
+import { useOpenAddress } from "../../../../src/screens/app-shell/AppShell";
+import { BotDetail } from "../../../../src/screens/bot-detail/BotDetail";
+import { useBotsApi } from "../../../../src/screens/bots/useBots";
+import { InTabs, useBack } from "../../../../src/screens/runs/RouteChrome";
 
 export default function BotDetailRoute() {
-  return <BotScreen />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const back = useBack("/bots");
+  return (
+    <InTabs>
+      <BotDetail api={useBotsApi()} id={String(id)} navigate={useOpenAddress()} onBack={back} />
+    </InTabs>
+  );
 }

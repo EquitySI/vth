@@ -150,6 +150,14 @@ export const argv = {
     return ["chat", "search", "--limit", String(limit), "--", query];
   },
 
+  /** A new session from the New chat sheet: with a bot, or a plain chat on a harness (Spec 30 section 6.10.9). */
+  chatSessionsNew({ bot, harness }: { bot?: string; harness?: string }): string[] {
+    if (bot) {
+      return ["chat", "sessions", "new", "--bot", bot];
+    }
+    return harness ? ["chat", "sessions", "new", "--harness", harness] : ["chat", "sessions", "new"];
+  },
+
   chatSessionsShow(id: string): string[] {
     return ["chat", "sessions", "show", "--", id];
   },
@@ -240,6 +248,11 @@ export const argv = {
   // Schedules (Spec 32 Section 11.2)
   schedulesList(botId: string): string[] {
     return ["bots", "schedules", "list", "--", botId];
+  },
+
+  /** The latest runs of every schedule of one bot, newest first (a bot's view; never the board, which is refused). */
+  botScheduleRuns(botId: string, limit = 10): string[] {
+    return ["bots", "schedules", "runs", "--limit", String(limit), "--", botId];
   },
 
   scheduleShow(botId: string, id: string): string[] {

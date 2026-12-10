@@ -1,6 +1,15 @@
 import React from "react";
-import { RunsScreen } from "../../../src/features/runs/RunsScreen";
+import { useLocalSearchParams } from "expo-router";
+import { useOpenAddress } from "../../../src/screens/app-shell/AppShell";
+import { InTabs } from "../../../src/screens/runs/RouteChrome";
+import { Runs } from "../../../src/screens/runs/Runs";
+import { useResearchApi } from "../../../src/screens/runs/useResearch";
 
 export default function RunsRoute() {
-  return <RunsScreen />;
+  const { alpha } = useLocalSearchParams<{ alpha?: string }>();
+  return (
+    <InTabs>
+      <Runs key={alpha ?? ""} api={useResearchApi()} onNavigate={useOpenAddress()} {...(alpha ? { filters: { alpha } } : {})} />
+    </InTabs>
+  );
 }

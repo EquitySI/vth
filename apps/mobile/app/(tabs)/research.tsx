@@ -1,13 +1,9 @@
 import React from "react";
-import { TabList, type TabScreen } from "../../src/screens/app-shell/TabList";
+import { useOpenAddress } from "../../src/screens/app-shell/AppShell";
+import { Alphas } from "../../src/screens/alphas/Alphas";
+import { useResearchApi } from "../../src/screens/runs/useResearch";
 
-// Research opens the screens of today until NEXT-54 ports its views.
-const SCREENS: readonly TabScreen[] = [
-  { title: "Alphas", address: "/alphas", icon: "flask", note: "The library of alphas on the PC" },
-  { title: "Runs", address: "/runs", icon: "runs", note: "Backtests and optimizations, and Compare" },
-  { title: "Data", address: "/datasets", icon: "database", note: "The datasets of the PC" },
-];
-
+// Research opens on its first view, the library of alphas (S-04); Runs and Data are the other two views.
 export default function ResearchRoute() {
-  return <TabList title="Research" label="Research screens" screens={SCREENS} />;
+  return <Alphas api={useResearchApi()} onNavigate={useOpenAddress()} />;
 }

@@ -1,6 +1,14 @@
 import React from "react";
-import { ChatScreen } from "../../../src/features/chat/ChatScreen";
+import { useLocalSearchParams } from "expo-router";
+import { ChatScreen } from "../../../src/screens/chat/ChatScreen";
+import { InTabs } from "../../../src/screens/runs/RouteChrome";
 
+// `/chat` lists the chats; `/chat?session=<id>` opens one (the address Chat itself writes).
 export default function ChatRoute() {
-  return <ChatScreen />;
+  const { session } = useLocalSearchParams<{ session?: string }>();
+  return (
+    <InTabs>
+      <ChatScreen selected={session} />
+    </InTabs>
+  );
 }
