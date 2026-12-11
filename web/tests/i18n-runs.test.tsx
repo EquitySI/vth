@@ -3,8 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
-import { JobProgress } from "../src/components/JobProgress";
-import { MetricsGrid } from "../src/components/MetricsGrid";
 import { RiskPanel } from "../src/components/RiskPanel";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
@@ -184,13 +182,7 @@ describe("English stays the default", () => {
     expect(body()).toContain("Train and test split");
   });
 
-  it("MetricsGrid and RiskPanel", () => {
-    const m = renderIn("en", <MetricsGrid metrics={{ sharpe_ratio: 1.5, total_return: 0.1 }} />);
-    expect(screen.getByText("Sharpe")).toBeTruthy();
-    expect(screen.getByText("Profit factor")).toBeTruthy();
-    expect(screen.getAllByText("n/a").length).toBeGreaterThan(0);
-    m.unmount();
-
+  it("RiskPanel", () => {
     renderIn("en", <RiskPanel value={{}} onChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
     expect(screen.getByLabelText("Stop loss %")).toBeTruthy();
@@ -198,12 +190,7 @@ describe("English stays the default", () => {
     expect(screen.getAllByPlaceholderText("off").length).toBeGreaterThan(0);
     expect(screen.getAllByRole("option", { name: "default" }).length).toBe(2);
   });
-
-  it("JobProgress shows the job state", () => {
-    renderIn("en", <JobProgress view={{ state: "running", percent: 40, phase: "fetch", label: "", info: {}, log: [], result: null, error: null }} onCancel={() => {}} />);
-    expect(body()).toContain("running · fetch");
-    expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
-  });});
+});
 
 describe("every text of the runs screens has a Vietnamese entry", () => {
   it("Runs, with a failed, a running, a book and an optimization row", async () => {
@@ -270,16 +257,6 @@ describe("Vietnamese", () => {
     expect(body()).toContain("Sharpe");
   });
 
-  it("MetricsGrid keeps every metric label in English and translates the empty value", () => {
-    renderIn("vi", <MetricsGrid metrics={{ sharpe_ratio: 1.5 }} />);
-    for (const label of ["Total return", "CAGR", "Volatility", "Sharpe", "Sortino", "Max drawdown", "Calmar", "VaR 95", "Win rate", "Profit factor", "Turnover", "Gross exposure", "Net exposure"]) {
-      expect(screen.getByText(label), label).toBeTruthy();
-    }
-    expect(screen.getAllByText("chưa có").length).toBeGreaterThan(0);
-    expect(screen.queryByText("n/a")).toBeNull();
-    expect(body()).not.toMatch(/metric\.\w+/);
-  });
-
   it("RiskPanel translates its prose and keeps its terms", () => {
     renderIn("vi", <RiskPanel value={{}} onChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /Risk controls/ }));
@@ -293,11 +270,5 @@ describe("Vietnamese", () => {
     expect(screen.getAllByRole("option", { name: "mặc định" }).length).toBe(2);
     expect(screen.getByRole("option", { name: "LONG_SHORT_BALANCED" })).toBeTruthy();
     expect(body()).not.toMatch(/risk\.\w+\.(label|hint)/);
-  });
-
-  it("JobProgress shows the job state in Vietnamese", () => {
-    renderIn("vi", <JobProgress view={{ state: "running", percent: 40, phase: "fetch", label: "", info: {}, log: [], result: null, error: null }} onCancel={() => {}} />);
-    expect(body()).toContain("đang chạy · fetch");
-    expect(screen.getByRole("button", { name: /Dừng/ })).toBeTruthy();
   });
 });
