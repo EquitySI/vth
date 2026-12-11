@@ -2,6 +2,7 @@
 //! The arguments are passed one by one: there is no shell.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,12 +34,27 @@ pub fn failure(code: &str, message: &str) -> Value {
     })
 }
 
+/// The arguments of one call: `argv` with `--home <home>` and the output `mode` added.
+///
+/// The CLI reads every word after a `--` as a positional, so the two flags go before the first
+/// `--`; an argv without one keeps them last.
+fn arguments(argv: &[String], home: &Path, mode: &str) -> Vec<OsString> {
+    let split = argv
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(argv.len());
+    let (options, rest) = argv.split_at(split);
+    let mut args: Vec<OsString> = options.iter().map(OsString::from).collect();
+    args.push("--home".into());
+    args.push(home.as_os_str().to_owned());
+    args.push(mode.into());
+    args.extend(rest.iter().map(OsString::from));
+    args
+}
+
 fn command(cli: &Path, home: &Path, argv: &[String], mode: &str, cancel_file: &Path) -> Command {
     let mut cmd = Command::new(cli);
-    cmd.args(argv)
-        .arg("--home")
-        .arg(home)
-        .arg(mode)
+    cmd.args(arguments(argv, home, mode))
         .env("VT_CANCEL_FILE", cancel_file)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -268,10 +284,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn words(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// The arguments `command` gives the program: nothing is started, so these tests do not
+    /// compete with the ones that run a fake `vth`.
+    fn given(argv: &[&str], mode: &str) -> Vec<String> {
+        let home = Path::new("/h");
+        let cmd = command(Path::new("vth"), home, &words(argv), mode, Path::new("/c"));
+        cmd.get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_call_without_a_double_dash_keeps_the_flags_last() {
+        assert_eq!(
+            given(&["backtest", "-a", "mom"], "--json"),
+            words(&["backtest", "-a", "mom", "--home", "/h", "--json"])
+        );
+    }
+
+    #[test]
+    fn a_json_call_puts_the_flags_before_the_double_dash() {
+        let argv = ["chat", "send", "--harness", "claude", "--", "s_1", "--json"];
+        assert_eq!(
+            given(&argv, "--json"),
+            words(&[
+                "chat",
+                "send",
+                "--harness",
+                "claude",
+                "--home",
+                "/h",
+                "--json",
+                "--",
+                "s_1",
+                "--json"
+            ])
+        );
+    }
+
+    #[test]
+    fn a_stream_call_puts_the_flags_before_the_double_dash() {
+        assert_eq!(
+            given(&["chat", "send", "--", "-hello"], "--ndjson"),
+            words(&["chat", "send", "--home", "/h", "--ndjson", "--", "-hello"])
+        );
+    }
+
+    #[test]
+    fn a_double_dash_with_nothing_after_it_is_kept() {
+        assert_eq!(
+            given(&["chat", "send", "--"], "--json"),
+            words(&["chat", "send", "--home", "/h", "--json", "--"])
+        );
+    }
+
+    #[test]
+    fn only_the_first_double_dash_ends_the_options() {
+        assert_eq!(
+            given(&["a", "--", "b", "--", "--home"], "--json"),
+            words(&["a", "--home", "/h", "--json", "--", "b", "--", "--home"])
+        );
+    }
+
+    /// How long the cancel test waits for each step before it fails.
+    #[cfg(unix)]
+    const STEP_LIMIT: Duration = Duration::from_secs(20);
+
     #[cfg(unix)]
     #[test]
     fn creating_the_cancel_file_ends_a_running_command() {
         use std::os::unix::fs::PermissionsExt;
+        use std::sync::mpsc;
+        use std::time::Instant;
         let dir = std::env::temp_dir().join(format!("vt-cancel-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
         let script = dir.join("vth");
@@ -282,7 +370,8 @@ mod tests {
         let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
         let calls: Calls = Arc::new(Mutex::new(HashMap::new()));
         let cancel_file = dir.join("cancel");
-        let worker = {
+        let (sender, receiver) = mpsc::channel();
+        {
             let (calls, dir, script, cancel_file) = (
                 Arc::clone(&calls),
                 dir.clone(),
@@ -301,7 +390,7 @@ mod tests {
                         );
                     }
                 };
-                run_stream(
+                let result = run_stream(
                     &script,
                     &dir,
                     &["x".to_owned()],
@@ -309,15 +398,36 @@ mod tests {
                     &cancel_file,
                     &register,
                     &mut |_| {},
-                )
-                .unwrap_or_default()
-            })
+                );
+                let _ = sender.send(result);
+            });
+        }
+        // A failure must not leave the script looping: creating its cancel file ends it.
+        let give_up = |message: String| -> ! {
+            let _ = std::fs::write(&cancel_file, b"cancel\n");
+            panic!("{message}");
         };
+        let deadline = Instant::now() + STEP_LIMIT;
         while calls.lock().map(|m| m.is_empty()).unwrap_or(true) {
+            if let Ok(early) = receiver.try_recv() {
+                give_up(format!(
+                    "the fake vth ended before it registered its process: {early:?}"
+                ));
+            }
+            if Instant::now() > deadline {
+                give_up(format!(
+                    "the fake vth did not register its process within {STEP_LIMIT:?}"
+                ));
+            }
             thread::sleep(Duration::from_millis(20));
         }
         request_cancel(&calls, "c_1");
-        let result = worker.join().unwrap_or_default();
+        let result = match receiver.recv_timeout(STEP_LIMIT) {
+            Ok(result) => result.unwrap_or_default(),
+            Err(_) => give_up(format!(
+                "the command was still running {STEP_LIMIT:?} after its cancel file was created"
+            )),
+        };
         assert_eq!(result["error"]["code"], "CANCELLED");
         let _ = std::fs::remove_dir_all(dir);
     }
