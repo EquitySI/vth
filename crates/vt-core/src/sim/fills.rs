@@ -159,8 +159,11 @@ pub fn plan_fill(
         }
     }
 
-    // 2. Affordability: a dearer fill than the decision price may not fit the buying power.
-    if qty > 0.0 && !reducing && price > order.decision_price {
+    // 2. Affordability: an increase must fit the buying power the account has now. The reconciler
+    // sized it at the decision price, with the sales before it filled at that price too; a sale
+    // that fills lower (a gap, slippage) leaves less cash, and a purchase or short sale at the
+    // decision price or below needs the same check as a dearer one.
+    if qty > 0.0 && !reducing {
         let room = env
             .account
             .max_open_qty(&order.symbol, side, price, env.prices);
@@ -379,6 +382,65 @@ mod tests {
         assert!((p.qty - round_toward_zero(room, 0.01)).abs() < 1e-9);
         assert!(p.qty < 11.0);
         assert_eq!(p.rejections[0].code, RejectCode::NoCash);
+    }
+
+    #[test]
+    fn a_purchase_at_the_decision_price_is_cut_when_the_cash_is_short() {
+        let config = BacktestConfig {
+            slippage_bps: 0.0,
+            ..BacktestConfig::default()
+        };
+        // The reconciler sized 11 units at 90 against 1,000 of cash; a sale before it filled low and the
+        // account holds 500. The fill is at the decision price, not above it.
+        let acc = account(500.0);
+        let p = plan(
+            &config,
+            &acc,
+            &order(11.0, 90.0),
+            Some(&bar(90.0, 90.0, 1e6)),
+        );
+        let room = acc.max_open_qty("A", OrderSide::Buy, 90.0, &Prices::new());
+        assert!((p.qty - round_toward_zero(room, 0.01)).abs() < 1e-9);
+        assert!(p.qty < 6.0);
+        assert_eq!(p.rejections[0].code, RejectCode::NoCash);
+        assert!(500.0 - p.qty * p.price - p.fee >= 0.0);
+    }
+
+    #[test]
+    fn a_short_sale_below_the_decision_price_is_cut_to_the_buying_power() {
+        let config = BacktestConfig::default(); // 5 bps slippage: a sale fills below the decision
+        let acc = account(1_000.0); // allow_short, leverage 1: about 9.9 units at 100
+        let p = plan(
+            &config,
+            &acc,
+            &order(-20.0, 100.0),
+            Some(&bar(100.0, 100.0, 1e6)),
+        );
+        let room = acc.max_open_qty("A", OrderSide::Sell, p.price, &Prices::new());
+        assert!((p.qty - round_toward_zero(room, 0.01)).abs() < 1e-9);
+        assert!(p.qty < 10.0);
+        assert_eq!(p.rejections[0].code, RejectCode::NoCash);
+    }
+
+    #[test]
+    fn an_increase_that_fits_is_not_cut() {
+        let config = BacktestConfig {
+            slippage_bps: 0.0,
+            ..BacktestConfig::default()
+        };
+        let acc = account(10_000.0);
+        let want = round_toward_zero(
+            acc.max_open_qty("A", OrderSide::Buy, 100.0, &Prices::new()),
+            0.01,
+        );
+        let p = plan(
+            &config,
+            &acc,
+            &order(want, 100.0),
+            Some(&bar(100.0, 100.0, 1e6)),
+        );
+        assert_eq!(p.qty, want);
+        assert!(p.rejections.is_empty());
     }
 
     #[test]
