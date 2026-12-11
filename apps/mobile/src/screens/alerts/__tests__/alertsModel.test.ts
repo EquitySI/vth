@@ -1,5 +1,5 @@
 import type { Alert, AlertsList } from "../../../api/types";
-import { countsOf, largeAlerts, newAlert, readyAlerts } from "./fixtures";
+import { countsOf, largeAlerts, newAlert, readyAlerts } from "../../../features/alerts/__tests__/fixtures";
 import {
   PAGE_SIZE,
   appendPage,
