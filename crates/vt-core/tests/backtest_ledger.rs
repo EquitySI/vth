@@ -166,6 +166,98 @@ fn an_increase_off_by_binary_noise_is_filled_without_a_rejection() {
     assert!(result.diagnostics.rejection_counts.is_empty());
 }
 
+/// day 1: decide BUY 59.95 (10_000 * 0.5995 / 100).
+/// day 2: fill 59.95 at 100, fee 5.995, cash 3_999.005, equity 9_994.005. Target
+///        9_994.005 * 0.4 / 100 = 39.976 -> 39.97; the change 39.97 - 59.95 is
+///        -19.980000000000004 in binary.
+/// day 3: fill -19.98 on the lot grid, leaving 39.97. Last bar: no decision.
+#[test]
+fn a_partial_reduction_is_filled_on_the_lot_grid() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 100.0, 1e9),
+    ];
+    let weights = [Some(0.5995), Some(0.4), Some(0.4)];
+    let result = run(&quotes, &weights, &config()).unwrap();
+    let fills: Vec<(i64, f64)> = result
+        .trades
+        .iter()
+        .map(|t| {
+            let sign = if t.fill.side == OrderSide::Sell {
+                -1.0
+            } else {
+                1.0
+            };
+            (t.fill.timestamp, sign * t.fill.qty)
+        })
+        .collect();
+    assert_eq!(fills, [(2 * DAY, 59.95), (3 * DAY, -19.98)]);
+    let held: f64 = fills.iter().map(|f| f.1).sum();
+    assert!(close(held, 39.97), "{held}");
+}
+
+/// Lot 0.00001, `min_notional` 5, fee 10 bps, price 1 throughout.
+/// day 1: decide BUY 1000 (10_000 * 0.1). day 2: fill 1000, fee 1, cash 8_999, equity 9_999;
+///        target 9_999 * 0.001 / 9_999 = 0.001, so sell 999.999.
+/// day 3: fill -999.999, fee 0.999999, held 0.001 (not `0.0009999999999763531`); target 0.
+/// day 4: fill -0.001, fee 0.000001: flat, cash 9_998. Days 4 and 5 hold nothing to order.
+#[test]
+fn an_exit_after_a_large_reduction_ends_flat() {
+    let quotes: Vec<Quote> = (1..=6).map(|day| ("A", day, 1.0, 1.0, 1e9)).collect();
+    let weights = [
+        Some(0.1),
+        Some(0.001 / 9_999.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+    ];
+    let frame = panel(&quotes);
+    let profile = MarketProfile::from_dict(&json!({
+        "market_id": "test", "currency": "USDT", "timezone": "UTC",
+        "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+        "allow_short": false, "max_leverage": 1.0,
+        "lot_size": 0.00001, "min_notional": 5.0, "taker_fee_bps": 10.0
+    }))
+    .unwrap();
+    let result = run_backtest(
+        &BacktestInput {
+            panel: &frame,
+            weights: &weights,
+            profile: &profile,
+            config: &config(),
+            risk: &RiskConfig::default(),
+            instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
+        },
+        None,
+    )
+    .unwrap();
+    let fills: Vec<(i64, u64)> = result
+        .trades
+        .iter()
+        .map(|t| {
+            let sign = if t.fill.side == OrderSide::Sell {
+                -1.0
+            } else {
+                1.0
+            };
+            (t.fill.timestamp, (sign * t.fill.qty).to_bits())
+        })
+        .collect();
+    let expected = [
+        (2 * DAY, 1_000.0f64.to_bits()),
+        (3 * DAY, (-999.999f64).to_bits()),
+        (4 * DAY, (-0.001f64).to_bits()),
+    ];
+    assert_eq!(fills, expected);
+    assert!(result.rejections.is_empty(), "{:?}", result.rejections);
+    let last = result.equity.last().unwrap();
+    assert_eq!(last.positions_value, 0.0);
+    assert!(close(last.cash, 9_998.0), "{}", last.cash);
+}
+
 #[test]
 fn no_fill_happens_on_its_decision_bar() {
     let result = run(&one_symbol(), &all(1.0, 4), &config()).unwrap();

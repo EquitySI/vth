@@ -12,8 +12,11 @@ use crate::account::{Account, Prices};
 use crate::rules::{SymbolRules, TradingRules};
 use crate::types::{DateTimeNs, Fill, OrderIntent, OrderSide, ReasonCode, RejectCode, Rejection};
 
-/// Relative tolerance of [`round_toward_zero`] (times the step).
+/// Smallest tolerance of [`round_toward_zero_of`], in lots.
 const ROUND_EPS: f64 = 1e-9;
+
+/// Float error allowed in a lot count, in `f64::EPSILON` of the largest operand.
+const ROUND_ULPS: f64 = 1024.0;
 
 /// The two settings the reconciler reads (also fields of `BacktestConfig`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,18 +36,40 @@ impl Default for ReconcileConfig {
     }
 }
 
-/// `sign(x) * floor(|x| / step) * step`, with `1e-9 * step` of tolerance so that `0.3000000001`
-/// does not become `0.2`. The only quantity-rounding function in the code base.
-pub fn round_toward_zero(x: f64, step: f64) -> f64 {
+/// `sign(x) * floor(|x| / step) * step` of a value whose largest operand was `size`, with a
+/// tolerance of `min(0.5, max(1e-9, 1024 * f64::EPSILON * size / step))` lots (Spec 08, 4.3).
+///
+/// Below 4,398 lots the tolerance is `1e-9` lots, so that `0.3000000001` does not become `0.2`.
+/// Above, it grows with the float error of the lot count, so that a grid value keeps every lot,
+/// and the cap of half a lot keeps an exact value from rounding up. The only quantity-rounding
+/// function in the code base.
+pub fn round_toward_zero_of(x: f64, step: f64, size: f64) -> f64 {
     if !(step.is_finite() && step > 0.0) || !x.is_finite() {
         return x;
     }
-    let units = ((x.abs() / step) + ROUND_EPS).floor();
+    let lots = size.abs().max(x.abs()) / step;
+    let tolerance = ROUND_EPS.max(ROUND_ULPS * f64::EPSILON * lots).min(0.5);
+    let units = ((x.abs() / step) + tolerance).floor();
     let rounded = clean(units * step, step);
     if x < 0.0 {
         -rounded
     } else {
         rounded
+    }
+}
+
+/// [`round_toward_zero_of`] of a value that is its own largest operand.
+pub fn round_toward_zero(x: f64, step: f64) -> f64 {
+    round_toward_zero_of(x, step, x)
+}
+
+/// Whole lots of `position`, never more than the position.
+fn closing_qty(position: f64, lot: f64) -> f64 {
+    let whole = round_toward_zero(position.abs(), lot);
+    if whole > position.abs() {
+        position.abs()
+    } else {
+        whole
     }
 }
 
@@ -222,9 +247,24 @@ pub(crate) fn reconcile_with<A: Account + Clone>(
         let weight = target_of.get(symbol).copied().filter(|w| w.is_finite());
         let target_qty =
             round_toward_zero(weight.unwrap_or(0.0) * sizing_equity / price, r.lot_size);
-        let delta = target_qty - position;
         let exit_all = target_qty == 0.0 && position != 0.0;
+        let delta = if exit_all {
+            -closing_qty(position, r.lot_size).copysign(position)
+        } else {
+            let size = target_qty.abs().max(position.abs());
+            round_toward_zero_of(target_qty - position, r.lot_size, size)
+        };
         if delta == 0.0 {
+            // A position under one lot cannot be ordered; it stays held.
+            if exit_all {
+                rejections.push(rejection(
+                    at,
+                    symbol,
+                    -position,
+                    0.0,
+                    RejectCode::BelowMinQty,
+                ));
+            }
             continue;
         }
         if !exit_all {
@@ -269,9 +309,19 @@ pub(crate) fn reconcile_with<A: Account + Clone>(
         let position = trade.position;
         let reducing = position != 0.0 && (position > 0.0) != (trade.delta > 0.0);
         if reducing {
-            let part = trade.delta.signum() * trade.delta.abs().min(position.abs());
-            reductions.push((trade, part));
-            let rest = trade.delta - part;
+            let lot = trade.rules.lot_size;
+            let closing = closing_qty(position, lot);
+            let part = if trade.delta.abs() < closing {
+                trade.delta
+            } else {
+                closing.copysign(trade.delta)
+            };
+            // Under one lot held, a reversal has no reduction order, only its rest.
+            if part != 0.0 {
+                reductions.push((trade, part));
+            }
+            let size = trade.delta.abs().max(position.abs());
+            let rest = round_toward_zero_of(trade.delta - part, lot, size);
             if rest != 0.0 {
                 increases.push((trade, rest));
             }
@@ -646,8 +696,359 @@ mod tests {
         assert_eq!(intents[0].delta_qty, 19.94);
         assert_eq!(rejections.len(), 1);
         assert_eq!(rejections[0].code, RejectCode::NoCash);
-        assert_eq!(rejections[0].wanted_qty, 59.95 - 40.0);
+        assert_eq!(rejections[0].wanted_qty, 19.95);
         assert_eq!(rejections[0].allowed_qty, 19.94);
+    }
+
+    /// One symbol `A` with `held` at `price`, reconciled to the weight of `target` units.
+    fn one(
+        account_of: (SimAccount, SymbolRules),
+        held: f64,
+        target: f64,
+        price: f64,
+        config: &ReconcileConfig,
+    ) -> (Vec<f64>, Vec<Rejection>) {
+        let (mut account, rules) = account_of;
+        if held != 0.0 {
+            account.apply_trade("A", held, price, 0.0);
+        }
+        let equity = account.equity(&map(&[("A", price)]));
+        let (intents, rejections) = run_with(
+            &account,
+            &rules,
+            &[("A", target * price / equity)],
+            &[("A", price)],
+            config,
+        );
+        (intents.iter().map(|i| i.delta_qty).collect(), rejections)
+    }
+
+    fn row(rejection: &Rejection) -> (RejectCode, f64, f64) {
+        (rejection.code, rejection.wanted_qty, rejection.allowed_qty)
+    }
+
+    /// E11: `40.00 - 59.95` is `-19.950000000000003`; the order is `-19.95`.
+    #[test]
+    fn e11_a_partial_reduction_is_on_the_grid() {
+        let config = ReconcileConfig::default();
+        let (long, rows) = one(
+            setup(false, 0.01, 0.0, 10_000.0),
+            59.95,
+            40.0,
+            100.0,
+            &config,
+        );
+        assert_eq!((long, rows), (vec![-19.95], Vec::new()));
+        let (short, rows) = one(
+            setup(true, 0.01, 0.0, 10_000.0),
+            -59.95,
+            -40.0,
+            100.0,
+            &config,
+        );
+        assert_eq!((short, rows), (vec![19.95], Vec::new()));
+    }
+
+    /// E12: a venue position off the grid sells its whole lots; under one lot it stays held.
+    #[test]
+    fn e12_a_venue_position_off_the_grid_sells_whole_lots() {
+        let config = ReconcileConfig::default();
+        let btc = || setup(false, 0.00001, 5.0, 10_000.0);
+        let price = 64_321.5;
+        assert_eq!(
+            one(btc(), 0.07765227, 0.0, price, &config),
+            (vec![-0.07765], Vec::new())
+        );
+        let (intents, rows) = one(btc(), 0.00000227, 0.0, price, &config);
+        assert!(intents.is_empty(), "{intents:?}");
+        let rows: Vec<_> = rows.iter().map(row).collect();
+        assert_eq!(rows, [(RejectCode::BelowMinQty, -0.00000227, 0.0)]);
+
+        let vn = || setup(false, 100.0, 0.0, 100_000_000.0);
+        assert_eq!(
+            one(vn(), 150.0, 0.0, 1_000.0, &config),
+            (vec![-100.0], Vec::new())
+        );
+        let (intents, rows) = one(vn(), 50.0, 0.0, 1_000.0, &config);
+        assert!(intents.is_empty(), "{intents:?}");
+        let rows: Vec<_> = rows.iter().map(row).collect();
+        assert_eq!(rows, [(RejectCode::BelowMinQty, -50.0, 0.0)]);
+        assert_eq!(
+            one(vn(), 150.0, 100.0, 1_000.0, &config),
+            (Vec::new(), Vec::new())
+        );
+        assert_eq!(
+            one(vn(), 1_050.0, 500.0, 1_000.0, &config),
+            (vec![-500.0], Vec::new())
+        );
+    }
+
+    /// E13: a reversal of a position off the grid sells its whole lots, then opens on the grid.
+    #[test]
+    fn e13_a_reversal_off_the_grid_is_two_orders_on_the_grid() {
+        let account = setup(true, 0.00001, 5.0, 10_000.0);
+        let config = ReconcileConfig::default();
+        assert_eq!(
+            one(account, 0.07765227, -0.05, 64_321.5, &config),
+            (vec![-0.07765, -0.05], Vec::new())
+        );
+    }
+
+    /// R3: a position just under a whole lot is closed with exactly the position, never more.
+    #[test]
+    fn r3_a_closing_reduction_never_exceeds_the_position() {
+        let held = 0.07766 - 5e-15;
+        assert_eq!(held, 0.07765999999999501);
+        let account = setup(false, 0.00001, 5.0, 10_000.0);
+        let config = ReconcileConfig::default();
+        assert_eq!(
+            one(account, held, 0.0, 64_321.5, &config),
+            (vec![-held], Vec::new())
+        );
+    }
+
+    /// E14: one-lot changes and noise at tolerance 0.
+    #[test]
+    fn e14_a_one_lot_change_is_sent_and_noise_is_no_change() {
+        let config = no_tolerance();
+        let account = || setup(false, 0.01, 0.0, 10_000.0);
+        assert_eq!(
+            one(account(), 40.0, 40.01, 100.0, &config),
+            (vec![0.01], Vec::new())
+        );
+        assert_eq!(
+            one(account(), 40.01, 40.0, 100.0, &config),
+            (vec![-0.01], Vec::new())
+        );
+        assert_eq!(
+            one(account(), 0.1 + 0.2, 0.3, 100.0, &config),
+            (Vec::new(), Vec::new())
+        );
+    }
+
+    /// E15: from 1e7 lots an exact grid value keeps every lot.
+    #[test]
+    fn e15_a_large_order_keeps_every_lot() {
+        let config = no_tolerance();
+        let account = || setup(false, 0.00001, 0.0, 10_000.0);
+        assert_eq!(
+            one(account(), 0.0, 776.79936, 1.0, &config),
+            (vec![776.79936], Vec::new())
+        );
+        assert_eq!(
+            one(account(), 776.79936, 0.0, 1.0, &config),
+            (vec![-776.79936], Vec::new())
+        );
+        assert_eq!(
+            one(account(), 776.79936, 500.0, 1.0, &config),
+            (vec![-276.79936], Vec::new())
+        );
+    }
+
+    /// The review's reproduction of the residue after a large reduction (E16).
+    mod reviewer_reproduction {
+        use crate::{account::Account, profile::MarketProfile, reconciler::*};
+        use crate::{rules::SymbolRules, sim_account::SimAccount};
+        use std::{collections::BTreeMap, sync::Arc};
+
+        #[test]
+        fn an_exit_after_a_large_reduction_ends_flat() {
+            let p = Arc::new(
+                MarketProfile::from_dict(&serde_json::json!({
+                    "market_id": "t", "currency": "USDT", "timezone": "UTC",
+                    "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+                    "allow_short": false, "max_leverage": 1.0, "lot_size": 0.00001,
+                    "min_notional": 5.0, "taker_fee_bps": 10.0
+                }))
+                .unwrap(),
+            );
+            let mut account = SimAccount::new(p.clone(), 10_000.0, None, 0.002).unwrap();
+            account.apply_trade("A", 1000.0, 1.0, 0.0);
+            account.apply_trade("A", -999.999, 1.0, 0.0);
+            let prices = BTreeMap::from([("A".to_owned(), 1.0)]);
+            let (intents, _) = reconcile(
+                &BTreeMap::new(),
+                &prices,
+                &account,
+                &SymbolRules::from_profile(&p),
+                &ReconcileConfig::default(),
+                0,
+            );
+            for i in &intents {
+                account.apply_trade("A", i.delta_qty, 1.0, 0.0);
+            }
+            assert_eq!(account.position_qty("A"), 0.0, "{intents:?}");
+        }
+    }
+
+    /// E16, R2: after a large reduction the change to a new target is on the grid.
+    #[test]
+    fn e16_a_change_after_a_large_reduction_is_on_the_grid() {
+        let (mut account, rules) = setup(false, 0.00001, 0.0, 10_000.0);
+        account.apply_trade("A", 1_000.0, 1.0, 0.0);
+        account.apply_trade("A", -999.999, 1.0, 0.0);
+        let prices = [("A", 1.0)];
+        let equity = account.equity(&map(&prices));
+        let weight = 0.0005 / equity;
+        let (intents, rejections) =
+            run_with(&account, &rules, &[("A", weight)], &prices, &no_tolerance());
+        let deltas: Vec<f64> = intents.iter().map(|i| i.delta_qty).collect();
+        assert_eq!(deltas.len(), 1, "{intents:?} {rejections:?}");
+        assert_eq!(deltas[0].to_bits(), (-0.0005f64).to_bits());
+        account.apply_trade("A", deltas[0], 1.0, 0.0);
+        assert_eq!(account.position_qty("A").to_bits(), 0.0005f64.to_bits());
+    }
+
+    /// Reconciles `A` at price 1 and tolerance 0 to `target` units and fills every intent at
+    /// the profile fee.
+    fn rebalance_to(account: &mut SimAccount, rules: &SymbolRules, target: f64) {
+        let prices = [("A", 1.0)];
+        let equity = account.equity(&map(&prices));
+        let targets: Vec<(&str, f64)> = if target == 0.0 {
+            Vec::new()
+        } else {
+            vec![("A", target / equity)]
+        };
+        let (intents, _) = run_with(account, rules, &targets, &prices, &no_tolerance());
+        for intent in &intents {
+            let fee = account.profile().taker_fee(intent.delta_qty.abs());
+            account.apply_trade(&intent.symbol, intent.delta_qty, 1.0, fee);
+        }
+    }
+
+    /// A large position reduced to a few lots exits flat in three tries, at every lot.
+    #[test]
+    fn exits_after_large_reductions_end_flat() {
+        let mut held = Vec::new();
+        for lot in [0.001, 0.00001, 1e-8] {
+            for d in 5..=9u32 {
+                for i in 0..1_000i64 {
+                    let first_lots = (10i64.pow(d) + 9 * i * 10i64.pow(d - 3)) as f64;
+                    let rest_lots = 1 + (7_919 * i) % 3_981;
+                    let first = first_lots * lot;
+                    let (mut account, rules) = setup(false, lot, 0.0, 3.0 * first + 1_000.0);
+                    rebalance_to(&mut account, &rules, first);
+                    rebalance_to(&mut account, &rules, rest_lots as f64 * lot);
+                    for _ in 0..3 {
+                        rebalance_to(&mut account, &rules, 0.0);
+                    }
+                    let left = account.position_qty("A");
+                    if left != 0.0 {
+                        held.push((lot, d, i, left));
+                    }
+                }
+            }
+        }
+        assert!(
+            held.is_empty(),
+            "{} of 15000 held: {:?}",
+            held.len(),
+            &held[..held.len().min(5)]
+        );
+    }
+
+    /// The rounding before this change: `ROUND_EPS` lots of tolerance at every size.
+    fn old_round_toward_zero(x: f64, step: f64) -> f64 {
+        if !(step.is_finite() && step > 0.0) || !x.is_finite() {
+            return x;
+        }
+        let units = ((x.abs() / step) + ROUND_EPS).floor();
+        let rounded = clean(units * step, step);
+        if x < 0.0 {
+            -rounded
+        } else {
+            rounded
+        }
+    }
+
+    /// `10^exponent` lots: 100 to 1e-8.
+    const LOT_EXPONENTS: [i32; 6] = [2, 0, -2, -3, -5, -8];
+
+    fn lot_of(exponent: i32) -> f64 {
+        format!("1e{exponent}").parse().unwrap_or(f64::NAN)
+    }
+
+    /// The nearest `f64` to `units * 10^exponent`.
+    fn decimal(units: i128, exponent: i32) -> f64 {
+        format!("{units}e{exponent}").parse().unwrap_or(f64::NAN)
+    }
+
+    proptest! {
+        /// Below 4,398 lots (`1e-9 / (1024 * f64::EPSILON)`) the rounding is the old formula
+        /// bit for bit.
+        #[test]
+        fn small_values_round_as_before(
+            lot_index in 0usize..LOT_EXPONENTS.len(),
+            lots in -4_398.0f64..4_398.0,
+        ) {
+            let lot = lot_of(LOT_EXPONENTS[lot_index]);
+            let x = lots * lot;
+            prop_assert_eq!(
+                round_toward_zero(x, lot).to_bits(),
+                old_round_toward_zero(x, lot).to_bits()
+            );
+        }
+
+        /// An exact grid value from 1e6 to 1e12 lots keeps every lot.
+        #[test]
+        fn large_grid_values_keep_every_lot(
+            lot_index in 0usize..4,
+            units in 1_000_000i128..=1_000_000_000_000,
+        ) {
+            let exponent = [-2, -3, -5, -8][lot_index];
+            let lot = lot_of(exponent);
+            let x = decimal(units, exponent);
+            let kept = libm::round(round_toward_zero(x, lot) / lot);
+            prop_assert_eq!(kept, units as f64, "{} at lot {}", x, lot);
+        }
+
+        /// Every intent is whole lots or exactly the position it closes, and no reduction is
+        /// larger than the position.
+        #[test]
+        fn every_intent_is_on_the_grid(
+            lot_index in 0usize..LOT_EXPONENTS.len(),
+            held_log in 0.0f64..9.0,
+            target_log in 0.0f64..9.0,
+            held_sign in -1i128..=1,
+            target_sign in -1i128..=1,
+            off_grid in any::<bool>(),
+            off in 1i128..100_000_000,
+            price in 0.5f64..1_000.0,
+            tolerance in any::<bool>(),
+        ) {
+            let exponent = LOT_EXPONENTS[lot_index];
+            let lot = lot_of(exponent);
+            let lot_in_1e8 = 10i128.pow(u32::try_from(exponent + 8).unwrap_or(0));
+            let held_lots = held_sign * libm::pow(10.0, held_log) as i128;
+            let mut held_1e8 = held_lots * lot_in_1e8;
+            let on_grid = !(off_grid && lot_in_1e8 > 1 && held_sign != 0);
+            if !on_grid {
+                held_1e8 += held_sign * (off % lot_in_1e8).max(1);
+            }
+            let held = decimal(held_1e8, -8);
+            let target_lots = target_sign * libm::pow(10.0, target_log) as i128;
+            let target = decimal(target_lots, exponent);
+            let config = ReconcileConfig {
+                rebalance_tolerance_pct: if tolerance { 0.0025 } else { 0.0 },
+                ..ReconcileConfig::default()
+            };
+            let cash = 2.0 * held.abs().max(target.abs()) * price + 1_000.0;
+            let (orders, _) = one(setup(true, lot, 0.0, cash), held, target, price, &config);
+            for (i, &q) in orders.iter().enumerate() {
+                let whole = round_toward_zero(q.abs(), lot).to_bits() == q.abs().to_bits();
+                prop_assert!(whole || q == -held, "{q} of {held} at lot {lot}");
+                // Under one lot held, a reversal has no reduction: its first order opens.
+                let opposite = held != 0.0 && (held > 0.0) != (q > 0.0);
+                let reduces = i == 0 && opposite && round_toward_zero(held.abs(), lot) != 0.0;
+                if reduces {
+                    prop_assert!(q.abs() <= held.abs(), "{q} of {held} at lot {lot}");
+                }
+            }
+            let flat = target_sign == 0 || target_lots == 0;
+            if flat && held != 0.0 && on_grid {
+                prop_assert_eq!(orders, vec![-held]);
+            }
+        }
     }
 
     const LOTS: [f64; 3] = [0.01, 0.001, 0.00001];

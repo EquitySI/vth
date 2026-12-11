@@ -249,8 +249,10 @@ session.
 `start` **refuses to start** unless: the alpha passes the prefix test on the seed history, a lookback is
 known (measured or declared) and the feed can supply that much history, and `--max-order-value` is
 given. Only `fill_at: next_open` is supported. On restart with an existing state file it reloads the
-account and risk state, seeds the buffer, writes a `RESTART` event and continues; a halted drawdown
-breaker stays halted until `vth paper resume --clear-breaker`.
+account and risk state, seeds the buffer, writes a `RESTART` event and continues; when the rebuilt account
+makes other fills than the file holds (after an upgrade that sizes orders differently), it first rewrites the
+stored `fills` and `equity` rows to the rebuilt account's and writes one `HISTORY_RECONCILED` event with the
+row counts; a halted drawdown breaker stays halted until `vth paper resume --clear-breaker`.
 
 The command runs until the replay ends, the feed fails, or the session is stopped. At the end it prints
 the final `vt.paper.status.v1` document **[proposed]**. With `--ndjson`: `start` (`command: paper.start`),
