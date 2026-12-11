@@ -1317,14 +1317,14 @@ The same badge is shown on the confirm step, on the Home connection card and in 
 
 | State | When | Shows |
 |---|---|---|
-| loading | first fetch running, nothing cached in memory | as built, a spinner with the screen title; a screen ported to the design ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) shows the loading parts of [Spec 16](16_WEB_UI.md) section 17.6 in the shape of its content instead ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| loading | first fetch running, nothing cached in memory | the loading parts of [Spec 16](16_WEB_UI.md) section 17.6 in the shape of the screen's content ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)); every screen of the app is ported to the design ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and the spinner with the screen title is gone |
 | empty | the command succeeded with zero items | the screen's empty text (below) |
 | error | `CommandError` | the CLI's `message` and `problems` verbatim, and Retry |
 | forbidden | `RemoteError` `FORBIDDEN_COMMAND` | "Not available from the phone" and the command path from `details.command` |
 | offline / unreachable | connection state is not `connected` | the last data, dimmed, under the global banner; or the error state when there is no data |
 
-Refreshing never blanks data already shown: the old data stays until the new arrives; on a ported
-screen a refresh the person asked for also shows "Updating" after 250 ms, and a poll shows nothing
+Refreshing never blanks data already shown: the old data stays until the new arrives; a refresh the
+person asked for also shows "Updating" after 250 ms, and a poll shows nothing
 ([Spec 16](16_WEB_UI.md) section 17.6). Polling uses a `setTimeout` chain (the next request is
 scheduled after the previous finished), runs only while the screen is focused and the app is `active`,
 and stops on blur and in the background.
@@ -1342,11 +1342,13 @@ and stops on blur and in the background.
 
 ### 6.10 Screens
 
-> Planned change ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the tablet and the phone take the design's
-> app shell and narrow screens ([Spec 16](16_WEB_UI.md) section 15). The screens below are those as
-> built; their argv, data and refresh rules stay, under the new destinations.
+> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
+> tablet and the phone take the design's app shell and narrow screens ([Spec 16](16_WEB_UI.md) section
+> 15), each in `apps/mobile/src/screens/<screen>/`. The screens below keep their argv, data and
+> refresh rules, under the new destinations; the old feature folders for Home, Connectors, Data and
+> Runs are gone.
 >
-> In the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) two things change: Chat lists the sessions
+> In the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) two things changed: Chat lists the sessions
 > grouped by bot and starts a new one from a sheet with `chat sessions new`, with no harness, model or
 > reasoning picker (6.10.9, [Spec 16](16_WEB_UI.md) section 18.24), and Home shows three figures, not
 > the four of D-134 (Spec 16 section 18.3). Every argv stays within 4.1. The design draws four things
@@ -2605,11 +2607,13 @@ the app never follows a redirect (as today).
 - End to end (8.3): step 4 reads `code` and `link` from `vt.remote.pair.v2`, and the runner pairs with
   the address from `link` and the typed code.
 
-## 13. The tablet and the phone in the workspace plan (planned, issue #583)
+## 13. The tablet and the phone in the workspace plan (built, issue #583)
 
-> Planned ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-107](24_DECISIONS_AND_OPEN_QUESTIONS.md),
-> [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. [Spec 16](16_WEB_UI.md) sections 11 to 20
-> hold the plan for every platform; this section lists what it changes in the app and its contract.
+> Built ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-107](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+> [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+> [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the shell, the screens of 13.3, the halt of 13.2 and the
+> alerts of 14.9 are in the app. [Spec 16](16_WEB_UI.md) sections 11 to 20 hold the plan for every
+> platform, with its checklist (section 20); this section lists what it changed in the app and its contract.
 
 ### 13.1 Layout
 
@@ -3022,6 +3026,13 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
   top bar and in the account center. Revoke the device.
 
 ### 14.9 The app: the badge, the Alerts screen and the tablet
+
+> Built ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the
+> bell is the design kit's `AlertBell` in the header of Home and in the rail, and the badge comes from the
+> one counts poll (`apps/mobile/src/features/alerts/AlertCountsProvider.tsx`) under the polling rules of
+> 6.8. The Alerts screen is `apps/mobile/src/screens/alerts/` in the design's look: no pull to
+> refresh (the kit has none), the list reads again every 30 s while the screen is active, and
+> the link table below is `appRouteOf` in `apps/mobile/src/features/alerts/links.ts`.
 
 - **The count.** The app shell (S-02) sends `["alerts", "list", "--limit", "0"]` when the app
   becomes active, every 30 s while it is active, and after every `alerts read`, under the polling
