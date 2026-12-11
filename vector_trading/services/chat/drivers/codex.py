@@ -233,6 +233,8 @@ class CodexDriver(Driver):
             m_id = item.get("slug") or item.get("id")
             if not m_id or not isinstance(m_id, str):
                 continue
+            if item.get("visibility") == "hide":
+                continue
             name = item.get("display_name") or item.get("title") or m_id
             desc = item.get("description") or ""
             levels: list[str] = []
@@ -671,9 +673,7 @@ class CodexDriver(Driver):
 
         if proc.returncode != 0:
             err_output = proc.stderr.read() if proc.stderr else ""
-            detail = err_output.strip()
-            if fatal_error and fatal_error not in detail:
-                detail = f"{detail} ({fatal_error})" if detail else fatal_error
+            detail = fatal_error or turn_failed_error or err_output.strip()
             if not detail:
                 detail = "unknown error"
             raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")

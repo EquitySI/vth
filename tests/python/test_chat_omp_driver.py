@@ -27,6 +27,26 @@ from vector_trading.services.chat.harnesses import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep every test but the opt-in network one inside a temporary home.
+
+    The chat model cache lives under the home, so without this a test would read, and write,
+    the real account's files.
+    """
+    if request.node.get_closest_marker("network") is not None:
+        return
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("VT_HOME", str(home / "vt"))
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+
 def _create_fake_omp(directory: Path, script_body: str | None = None) -> Path:
     """Create a mock omp executable that records argv and emits expected json protocol events."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -363,8 +383,12 @@ while True:
     t.join()
 
 
-def test_omp_registry_and_listing(tmp_path: Path) -> None:
+def test_omp_registry_and_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Prove omp is registered in KNOWN_DRIVERS and appears in list_harnesses."""
+    # list_harnesses detects every harness; an empty PATH keeps it from running a real CLI.
+    empty_path = tmp_path / "empty_path"
+    empty_path.mkdir()
+    monkeypatch.setenv("PATH", str(empty_path))
     fake_bin = _create_fake_omp(tmp_path)
     config_file = tmp_path / "harnesses.json"
 
@@ -388,6 +412,199 @@ def test_omp_registry_and_listing(tmp_path: Path) -> None:
     assert omp_info.version == "omp/19.0.1"
     assert omp_info.default_model == "gemini-2.5-flash"
     assert omp_info.extra_args == ["--extra-flag"]
+
+
+# Captured from `omp -p --mode json` (omp 19.4.9) on 2026-12-11 against a provider whose
+# monthly allowance was used up. Removed: the session id (a placeholder), the working folder, the
+# workspace id in the console link of the error text, and the credential id of the assistant
+# message. Everything else is as printed. The CLI exited 1 and printed nothing on stderr.
+REAL_SESSION_ID = "00000000-0000-7000-8000-000000000002"
+REAL_PROMPT = "Reply with the single word pong"
+REAL_USAGE_LIMIT = (
+    "429 OpenCode Go usage limit reached (monthly, resets in 11d 1h). To keep going now, an "
+    "owner or admin can turn on Use balance at https://opencode.ai/console/wrk_REDACTED/go (it "
+    "switches back to your Go allowance when the limit resets). (type=GoUsageLimitError) "
+    "retry-after-ms=955020000"
+)
+REAL_USER_MESSAGE = {
+    "role": "user",
+    "content": [{"type": "text", "text": REAL_PROMPT}],
+    "attribution": "user",
+    "timestamp": 1796968418468,
+}
+REAL_ERROR_MESSAGE = {
+    "role": "assistant",
+    "content": [],
+    "api": "openai-completions",
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "usage": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 0,
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0},
+    },
+    "stopReason": "error",
+    "timestamp": 1796968418817,
+    "errorStatus": 429,
+    "errorId": 659456,
+    "errorMessage": REAL_USAGE_LIMIT,
+    "duration": 399.09480799999983,
+}
+REAL_USAGE_LIMIT_EVENTS = [
+    {
+        "type": "session",
+        "version": 3,
+        "id": REAL_SESSION_ID,
+        "timestamp": "2026-12-11T05:53:36.315Z",
+        "cwd": "/work/omp-cwd",
+    },
+    {"type": "agent_start"},
+    {"type": "advisor_cost_changed"},
+    {"type": "turn_start"},
+    {"type": "message_start", "message": REAL_USER_MESSAGE},
+    {"type": "message_end", "message": REAL_USER_MESSAGE},
+    {"type": "message_start", "message": REAL_ERROR_MESSAGE},
+    {"type": "message_end", "message": REAL_ERROR_MESSAGE},
+    {"type": "turn_end", "message": REAL_ERROR_MESSAGE},
+    {
+        "type": "auto_retry_end",
+        "success": False,
+        "attempt": 1,
+        "finalError": (
+            "Retry requires 955023859ms wait, exceeds retry.maxDelayMs (300000ms). "
+            f"Original error: {REAL_USAGE_LIMIT}"
+        ),
+    },
+    {
+        "type": "agent_end",
+        "messages": [REAL_USER_MESSAGE, REAL_ERROR_MESSAGE],
+        "isTerminal": True,
+        "yielded": False,
+    },
+]
+
+# Entries of `omp models --json` (omp 19.4.9), cut to three of the 34 the machine listed.
+REAL_MODEL_LIST = {
+    "models": [
+        {
+            "provider": "opencode-go",
+            "kind": "chat",
+            "id": "beam-contributor",
+            "selector": "opencode-go/beam-contributor",
+            "name": "Beam Contributor",
+            "contextWindow": 1048576,
+            "maxTokens": 131072,
+            "reasoning": True,
+            "thinking": ["minimal", "low", "medium", "high", "xhigh"],
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "pricingStatus": "unknown",
+            "compat": None,
+        },
+        {
+            "provider": "opencode-go",
+            "kind": "chat",
+            "id": "deepseek-v4.1-flash",
+            "selector": "opencode-go/deepseek-v4.1-flash",
+            "name": "DeepSeek V4.1 Flash",
+            "contextWindow": 1048576,
+            "maxTokens": 131072,
+            "reasoning": True,
+            "thinking": ["low", "high", "max"],
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "pricingStatus": "unknown",
+            "compat": None,
+        },
+    ]
+}
+
+
+def _replay_omp(
+    directory: Path, events: list[dict[str, object]], code: int, stderr: str = ""
+) -> Path:
+    """A fake omp that prints the given events, then ``stderr``, and exits with ``code``."""
+    script = f"""#!{sys.executable}
+import json
+import sys
+
+for event in {events!r}:
+    print(json.dumps(event), flush=True)
+sys.stderr.write({stderr!r})
+sys.exit({code})
+"""
+    return _create_fake_omp(directory, script)
+
+
+def test_omp_real_usage_limit_exit_reports_the_error_message(tmp_path: Path) -> None:
+    """The CLI exits 1 with nothing on stderr; the error text is in the events."""
+    fake_bin = _replay_omp(tmp_path, REAL_USAGE_LIMIT_EVENTS, 1)
+    req = SendRequest(
+        prompt=REAL_PROMPT, session_id="s_real", model="opencode-go/deepseek-v4.1-flash"
+    )
+
+    with pytest.raises(ConfigError) as exc_info:
+        list(OmpDriver().send(str(fake_bin), req))
+
+    assert str(exc_info.value) == f"Harness 'omp' exited with code 1: {REAL_USAGE_LIMIT}"
+
+
+def test_omp_real_user_message_is_not_the_reply(tmp_path: Path) -> None:
+    """The user's own ``message_end`` carries the prompt as text; it never becomes the reply.
+
+    The events are the real ones; the exit code is 0 here (the real CLI exited 1) so that the
+    turn reaches the mapping of the events instead of the exit-code error.
+    """
+    fake_bin = _replay_omp(tmp_path, REAL_USAGE_LIMIT_EVENTS, 0)
+    req = SendRequest(prompt=REAL_PROMPT, session_id="s_real")
+
+    with pytest.raises(ConfigError, match="usage limit reached"):
+        list(OmpDriver().send(str(fake_bin), req))
+
+
+def test_omp_models_from_the_real_list(tmp_path: Path) -> None:
+    """`omp models --json` names each model by its `selector`, which `--model` takes."""
+    script = f"""#!{sys.executable}
+import json
+import sys
+
+if "--version" in sys.argv:
+    print("omp/19.4.9")
+else:
+    print(json.dumps({REAL_MODEL_LIST!r}))
+"""
+    fake_bin = _create_fake_omp(tmp_path / "bin", script)
+
+    result = OmpDriver().list_models(str(fake_bin), refresh=True, cache_dir=tmp_path / "cache")
+
+    assert result.source == "live"
+    assert [m.id for m in result.items] == [
+        "opencode-go/beam-contributor",
+        "opencode-go/deepseek-v4.1-flash",
+    ]
+    assert result.items[1].name == "DeepSeek V4.1 Flash"
+
+
+def test_omp_models_without_api_keys_fall_back_to_static(tmp_path: Path) -> None:
+    """With no provider configured the real CLI prints ``{"models":[]}`` and exits 0."""
+    script = f"""#!{sys.executable}
+import sys
+
+if "--version" in sys.argv:
+    print("omp/19.4.9")
+else:
+    print('{{"models":[]}}')
+"""
+    fake_bin = _create_fake_omp(tmp_path / "bin", script)
+
+    result = OmpDriver().list_models(str(fake_bin), refresh=True, cache_dir=tmp_path / "cache")
+
+    assert result.source == "static"
+    assert result.note == "omp models returned no models (no API keys configured)"
+    assert [m.id for m in result.items] == [m.id for m in DEFAULT_OMP_MODELS]
 
 
 @pytest.mark.network

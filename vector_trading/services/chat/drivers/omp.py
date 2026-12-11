@@ -420,7 +420,7 @@ class OmpDriver(Driver):
                                 error_message = str(msg["errorMessage"])
                             if msg.get("stopReason") == "error":
                                 status = "ERROR"
-                            if not accumulated_text:
+                            if not accumulated_text and msg.get("role") == "assistant":
                                 for block in msg.get("content", []):
                                     if (
                                         isinstance(block, dict)
@@ -462,10 +462,10 @@ class OmpDriver(Driver):
             raise CancelledError("Chat send was cancelled")
 
         if proc.returncode != 0:
-            err_output = proc.stderr.read() if proc.stderr else ""
-            raise ConfigError(
-                f"Harness '{self.name}' exited with code {proc.returncode}: {err_output.strip()}"
-            )
+            detail = (proc.stderr.read() if proc.stderr else "").strip()
+            if error_message and error_message not in detail:
+                detail = f"{detail} ({error_message})" if detail else error_message
+            raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
         if not accumulated_text and error_message:
             raise ConfigError(f"Harness '{self.name}' error: {error_message.strip()}")
