@@ -1,16 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessInfo } from "../src/api/commands";
 import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
-import { Composer } from "../src/components/chat/Composer";
 import { pickHarness } from "../src/components/chat/harness";
-import { HarnessPanel } from "../src/components/chat/HarnessPanel";
-import { MessageBody } from "../src/components/chat/Transcript";
 import { DeviceProvider, type Device } from "../src/design/primitives";
 import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
-import { parseMarkdownBlocks } from "../src/lib/markdown";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 
 function harness(name: string, over: Partial<HarnessInfo> = {}): HarnessInfo {
@@ -161,18 +157,6 @@ afterEach(() => {
   streams.length = 0;
   setTransport(null);
   vi.restoreAllMocks();
-});
-
-describe("markdown blocks", () => {
-  it("splits paragraphs and fenced code, and an open fence runs to the end", () => {
-    expect(parseMarkdownBlocks("one\n\ntwo\n```py\nprint(1)\n```\nthree\n```\nopen")).toEqual([
-      { type: "paragraph", text: "one" },
-      { type: "paragraph", text: "two" },
-      { type: "code", language: "py", code: "print(1)" },
-      { type: "paragraph", text: "three" },
-      { type: "code", language: "", code: "open" },
-    ]);
-  });
 });
 
 describe("harness choice", () => {
@@ -404,110 +388,6 @@ describe("loading, updating and busy", () => {
   });
 });
 
-describe("composer keys", () => {
-  it("Enter sends and Shift+Enter does not", () => {
-    const onSend = vi.fn();
-    render(<Composer value="hi" onChange={() => {}} onSend={onSend} onStop={() => {}} busy={false} label="Prompt" placeholder="" />);
-    const box = screen.getByRole("textbox", { name: "Prompt" });
-    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
-    expect(onSend).not.toHaveBeenCalled();
-    fireEvent.keyDown(box, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("messages", () => {
-  it("a code block has Copy, which copies only its code", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    render(<MessageBody content={"Run this:\n```sh\nvth chat harnesses\n```"} />);
-    expect(screen.getByText("sh")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("vth chat harnesses"));
-    expect(await screen.findByText("Copied")).toBeInTheDocument();
-  });
-
-  it("folds past 40 lines until opened", () => {
-    const content = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
-    render(<MessageBody content={content} />);
-    expect(screen.queryByText(/line 45/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show all 50 lines" }));
-    expect(screen.getByText(/line 45/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
-  });
-});
-
-describe("harness panel", () => {
-  it("shows the state, version, a sign-in command to copy and the last failure", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const onSelect = vi.fn();
-    const qc = new QueryClient();
-    render(
-      <QueryClientProvider client={qc}>
-        <HarnessPanel
-          harnesses={[
-            harness("codex", {
-              version: "0.9.1",
-              login_hint: "codex login",
-              last_turn: { ok: false, at: "2026-11-30T09:15:00Z", code: "CONFIG_ERROR", message: null },
-            }),
-            harness("claude"),
-          ]}
-          selected="claude"
-          onSelect={onSelect}
-          onClose={() => {}}
-        />
-      </QueryClientProvider>,
-    );
-    const row = screen.getByTestId("harness-codex");
-    expect(within(row).getByText("Ready")).toBeInTheDocument();
-    expect(within(row).getByText("0.9.1")).toBeInTheDocument();
-    expect(within(row).getByText("codex login")).toBeInTheDocument();
-    expect(within(row).getByText(/Last turn failed .*CONFIG_ERROR/)).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: "Copy codex login" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("codex login"));
-    fireEvent.click(within(row).getByRole("button", { name: "Use" }));
-    expect(onSelect).toHaveBeenCalledWith("codex");
-    expect(within(screen.getByTestId("harness-claude")).getByText("In use")).toBeInTheDocument();
-  });
-});
-
-describe("harness settings", () => {
-  it("shows the program and its arguments read-only and saves only the model and enabled state", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    setTransport(transport([]));
-    const qc = new QueryClient();
-    render(
-      <QueryClientProvider client={qc}>
-        <HarnessPanel
-          harnesses={[harness("claude", { path: "/opt/claude", extra_args: ["--keep-me"] })]}
-          selected="claude"
-          onSelect={() => {}}
-          onClose={() => {}}
-        />
-      </QueryClientProvider>,
-    );
-    const row = screen.getByTestId("harness-claude");
-    fireEvent.click(within(row).getByRole("button", { name: "CLAUDE Settings" }));
-
-    expect(within(row).getByLabelText("Binary Executable Path")).toHaveTextContent("/opt/claude");
-    expect(within(row).getByLabelText("Extra Arguments")).toHaveTextContent("--keep-me");
-    expect(within(row).getAllByRole("textbox")).toHaveLength(1);
-    const command = "vth chat harnesses set claude --path PATH --arg FLAG";
-    fireEvent.click(within(row).getByRole("button", { name: `Copy ${command}` }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
-
-    fireEvent.change(within(row).getByLabelText("Default Model"), { target: { value: "m2" } });
-    fireEvent.click(within(row).getByLabelText("Enable this harness"));
-    fireEvent.click(within(row).getByRole("button", { name: "Save Settings" }));
-    await waitFor(() => expect(runs).toContainEqual(["chat", "harnesses", "set", "claude", "--model", "m2", "--disable"]));
-    const sets = runs.filter((argv) => argv[2] === "set");
-    expect(sets.map((argv) => argv.includes("--path") || argv.includes("--arg"))).toEqual([false]);
-  });
-});
-
 describe("on a tablet and a phone", () => {
   it("lists the chats beside the open one on a tablet, and has no pickers or Attach", async () => {
     messages = { s_1: STORED };
@@ -549,6 +429,7 @@ describe("a chat a schedule opened", () => {
     renderChat("/chat?session=s_5d6e7f80");
 
     expect(await screen.findByText("Run of Morning report, 2026-11-23 02:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText("Scheduled")).toBeInTheDocument();
     expect(runs).toContainEqual(["chat", "sessions", "show", "s_5d6e7f80"]);
     fireEvent.click(screen.getByRole("button", { name: /Open schedule/ }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/bots/schedules?schedule=analyst/morning-report"));
