@@ -2,7 +2,7 @@
  * The reads of the Live tab (Spec 16 sections 18.17 to 18.19 and 18.40, Spec 30 sections 6.10.8, 13.2 and 13.3), the
  * halt and the paper controls, each one a call to the paired PC through the builders of `argv.ts`:
  *
- * - Live: `connectors accounts`, then for each account that is not in `needs_auth`, on its own, `connectors account`
+ * - Live: `connectors accounts`, then for each account that is signed in (not `needs_auth`), on its own, `connectors account`
  *   and `connectors orders`.
  * - Accounts: `connectors list` and `connectors accounts`.
  * - An account: `connectors account`, `connectors orders --open`, `connectors fills --since`, `connectors doctor` and
@@ -78,7 +78,7 @@ export interface LiveApi {
   /** `connectors list`: the connectors and the venue table (no venue call). */
   list(signal?: AbortSignal): Promise<ConnectorsList>;
   /** `connectors account` and `connectors orders` of one account; never asked for an account in `needs_auth`. */
-  figures(head: Pick<AccountHead, "key" | "status">, signal?: AbortSignal): Promise<LiveFigures>;
+  figures(head: Pick<AccountHead, "key" | "status"> & Partial<Pick<AccountHead, "session" | "authenticated_at">>, signal?: AbortSignal): Promise<LiveFigures>;
   /** One account, from `connectors accounts`. */
   head(key: string, signal?: AbortSignal): Promise<AccountHead>;
   snapshot(key: string, signal?: AbortSignal): Promise<AccountSnapshot>;
@@ -178,6 +178,12 @@ export function headOf(account: WireAccount): AccountHead {
     strategy: strategyOf(account.strategy),
   };
   return { ...row, can_halt: !row.halted, connector_name: row.connector };
+}
+
+/** An account with no sign-in on the PC: no venue is asked for it (no session and never signed in, or a step is pending). A
+ * halted account keeps its status "halted", so its row is looked at too. */
+export function needsSignIn(head: Pick<AccountHead, "status"> & Partial<Pick<AccountHead, "session" | "authenticated_at">>): boolean {
+  return head.status === "needs_auth" || (head.session !== undefined && !head.session.present && !head.authenticated_at);
 }
 
 /** The account after the PC halted it: its row as the screens hold it, with the halt applied. */
@@ -380,7 +386,7 @@ export function createLiveApi(transport: Transport, deviceName: string): LiveApi
     },
 
     async figures(head, signal) {
-      if (head.status === "needs_auth") {
+      if (needsSignIn(head)) {
         throw new ApiError({ code: "NEEDS_AUTH", message: "Sign in on the PC.", problems: [], retryable: false, command: null });
       }
       const [snapshot, orders] = await Promise.all([

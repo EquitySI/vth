@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
-import { haltedHead, type LiveApi, type LiveFigures } from "../../api/live";
+import { haltedHead, needsSignIn, type LiveApi, type LiveFigures } from "../../api/live";
 import type { ErrorView, ScreenState } from "../../design/contract/common";
 import type { AccountHead } from "../../design/contract/connectors";
 import { nowIso, unpaired } from "../runs/useResearch";
@@ -31,7 +31,7 @@ type Entry = { phase: "reading"; figures: LiveFigures | null } | { phase: "done"
 const reading = (entry: Entry | undefined): Entry => ({ phase: "reading", figures: entry && entry.phase !== "failed" ? entry.figures : null });
 
 export function accountOf(head: AccountHead, entry: Entry | undefined): BookAccount {
-  if (head.status === "needs_auth") {
+  if (needsSignIn(head)) {
     return { ...head, ...NO_FIGURES, read: "not_read", error: null };
   }
   if (entry?.phase === "failed") {
@@ -79,7 +79,7 @@ export function useBook(api: LiveApi | null, active: boolean): Book {
       return undefined;
     }
     const controller = new AbortController();
-    const wanted = rows.filter((head) => head.status !== "needs_auth");
+    const wanted = rows.filter((head) => !needsSignIn(head));
     const set = (key: string, entry: Entry) => {
       if (!controller.signal.aborted) {
         setEntries((current) => ({ ...current, [key]: entry }));
@@ -104,7 +104,7 @@ export function useBook(api: LiveApi | null, active: boolean): Book {
       return undefined;
     }
     const head = rowsNow()?.find((row) => row.key === only.key);
-    if (!head || head.status === "needs_auth") {
+    if (!head || needsSignIn(head)) {
       return undefined;
     }
     const controller = new AbortController();

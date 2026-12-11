@@ -71,6 +71,15 @@ describe("the figures of a Live card", () => {
     expect(pc.sent()).toEqual([]);
   });
 
+  it("never asks the venue about a halted account that was never signed in", async () => {
+    const pc = livePc();
+    const head = { key: "okx-sandbox:test", status: "halted" as const, session: { present: false, expires_at: null }, authenticated_at: null };
+
+    await expect(createLiveApi(pc.transport, DEVICE).figures(head)).rejects.toBeInstanceOf(ApiError);
+
+    expect(pc.sent()).toEqual([]);
+  });
+
   it("fails on its own: the error is the CLI's message", async () => {
     const pc = livePc({ "connectors account": failure("CONNECTOR_NETWORK", "The venue did not answer.") });
 
