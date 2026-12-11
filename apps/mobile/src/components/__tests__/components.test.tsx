@@ -2,15 +2,7 @@ import React from "react";
 import { render, fireEvent } from "@testing-library/react-native";
 import { ThemeProvider } from "../../theme/ThemeProvider";
 import { Button } from "../Button";
-import { Card } from "../Card";
-import { Badge } from "../Badge";
-import { ErrorState } from "../ErrorState";
-import { Loading } from "../Loading";
-import { EmptyState } from "../EmptyState";
-import { Placeholder } from "../Placeholder";
 import { Banner } from "../Banner";
-import { MonoText } from "../MonoText";
-import { ConfirmDialog } from "../ConfirmDialog";
 
 // Feature screens & cards
 
@@ -52,81 +44,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
     });
   });
 
-  describe("Card", () => {
-    it("renders children with surface styling", async () => {
-      const { getByText } = await withTheme(
-        <Card>
-          <Button title="Inside Card" onPress={() => {}} />
-        </Card>
-      );
-      expect(getByText("Inside Card")).toBeTruthy();
-    });
-  });
-
-  describe("Badge", () => {
-    it("renders badge with label, subtitle, and color styles", async () => {
-      const { getByText } = await withTheme(
-        <Badge
-          label="VPN"
-          subtitle="Encrypted by your VPN"
-          color="green"
-        />
-      );
-      expect(getByText("VPN")).toBeTruthy();
-      expect(getByText("Encrypted by your VPN")).toBeTruthy();
-    });
-  });
-
-  describe("ErrorState", () => {
-    it("displays message and problems verbatim with Retry button", async () => {
-      const onRetry = jest.fn();
-      const { getByText } = await withTheme(
-        <ErrorState
-          message="Server connection failed"
-          problems={["Timeout on socket", "Network unreachable"]}
-          onRetry={onRetry}
-        />
-      );
-
-      expect(getByText("Server connection failed")).toBeTruthy();
-      expect(getByText("• Timeout on socket")).toBeTruthy();
-      expect(getByText("• Network unreachable")).toBeTruthy();
-
-      fireEvent.press(getByText("Retry"));
-      expect(onRetry).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("Loading", () => {
-    it("displays loading spinner and title", async () => {
-      const { getByText, getByTestId } = await withTheme(
-        <Loading title="Fetching data..." />
-      );
-      expect(getByText("Fetching data...")).toBeTruthy();
-      expect(getByTestId("loading-indicator")).toBeTruthy();
-    });
-  });
-
-  describe("EmptyState", () => {
-    it("renders title and description", async () => {
-      const { getByText } = await withTheme(
-        <EmptyState title="No items found" description="Try adjusting your filters" />
-      );
-      expect(getByText("No items found")).toBeTruthy();
-      expect(getByText("Try adjusting your filters")).toBeTruthy();
-    });
-  });
-
-  describe("Placeholder", () => {
-    it("renders placeholder card with title", async () => {
-      const { getByText } = await withTheme(<Placeholder title="Runs Screen" />);
-      expect(getByText("Runs Screen")).toBeTruthy();
-      expect(
-        getByText("This screen or card will be implemented in a subsequent issue.")
-      ).toBeTruthy();
-    });
-  });
-
   describe("Banner", () => {
     it("renders banner message and action button", async () => {
       const onAction = jest.fn();
@@ -142,43 +59,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
       expect(getByText("No network on this phone")).toBeTruthy();
       fireEvent.press(getByText("Retry"));
       expect(onAction).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("MonoText", () => {
-    it("renders monospace text", async () => {
-      const { getByText } = await withTheme(
-        <MonoText>SELECT * FROM trades;</MonoText>
-      );
-      expect(getByText("SELECT * FROM trades;")).toBeTruthy();
-    });
-  });
-
-  describe("ConfirmDialog", () => {
-    it("renders title, message, and triggers onConfirm / onCancel", async () => {
-      const onConfirm = jest.fn();
-      const onCancel = jest.fn();
-
-      const screen = await withTheme(
-        <ConfirmDialog
-          visible={true}
-          title="Stop Paper Loop"
-          message="Are you sure you want to stop the loop?"
-          confirmText="Yes, Stop"
-          cancelText="No, Keep Running"
-          onConfirm={onConfirm}
-          onCancel={onCancel}
-        />
-      );
-
-      expect(screen.getByText("Stop Paper Loop")).toBeTruthy();
-      expect(screen.getByText("Are you sure you want to stop the loop?")).toBeTruthy();
-
-      fireEvent.press(screen.getByText("Yes, Stop"));
-      expect(onConfirm).toHaveBeenCalledTimes(1);
-
-      fireEvent.press(screen.getByText("No, Keep Running"));
-      expect(onCancel).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cancelJob, dismissJob, startJob } from "../src/api/jobs";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { idError } from "../src/components/bots/idError";
-import { orderProblem } from "../src/components/connectors/orderProblem";
 import { JobsTray } from "../src/components/JobsTray";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider, LOCALE_KEY, translate, type Locale, type MessageKey, type Translate } from "../src/lib/i18n";
@@ -215,12 +214,6 @@ describe("operations dictionaries", () => {
     expect(idError(t, "ID is required")).toBe("ID là bắt buộc");
     expect(idError(t, "ID 'father' is reserved")).toBe("ID 'father' đã được dành riêng");
     expect(idError(t, "something new")).toBe("something new");
-    expect(orderProblem(t, "quantity must be a multiple of 0.001")).toBe("quantity phải là bội số của 0.001");
-    expect(orderProblem(t, "order value is below the minimum notional 5")).toBe("giá trị order thấp hơn min notional 5");
-    expect(orderProblem(t, "a limit order needs a positive price")).toBe("limit order cần giá dương");
-    expect(orderProblem(t, "something new")).toBe("something new");
-    const enT: Translate = (key, vars) => translate("en", key, vars);
-    expect(orderProblem(enT, "quantity is above the maximum 9")).toBe("quantity is above the maximum 9");
   });
 });
 

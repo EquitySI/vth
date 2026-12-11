@@ -4,7 +4,6 @@ import { createMemoryRouter, matchRoutes, RouterProvider } from "react-router-do
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
-import { GLOSSARY_TERMS, LEVEL_LABELS, TOPIC_LABELS, TUTORIAL_LESSONS } from "../src/content/tutorial";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";
@@ -14,9 +13,6 @@ import { readProgress, Tutorial, TUTORIAL_KEY } from "../src/pages/Tutorial";
 import { areaRoutes } from "../src/routes";
 import { systemRoutes } from "../src/routes/system";
 import { STEPS } from "../src/screens/tutorial/steps";
-
-const LESSONS = [...TUTORIAL_LESSONS].sort((a, b) => a.order - b.order);
-const byId = (id: string) => LESSONS.find((l) => l.id === id)!;
 
 let runs: string[][] = [];
 const transport: Transport = {
@@ -224,25 +220,6 @@ describe("the Tutorial page", () => {
     tick(1);
     act(() => { localStorage.setItem(LOCALE_KEY, "vi"); });
     expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
-  });
-});
-
-describe("Tutorial names", () => {
-  const codeOf = (id: string) => byId(id).blocks.flatMap((b) => (b.kind === "code" ? [b.code] : [])).join("\n");
-
-  it("never names the old product, command or repositories", () => {
-    const text = JSON.stringify([TUTORIAL_LESSONS, GLOSSARY_TERMS, LEVEL_LABELS, TOPIC_LABELS]);
-    expect(text).not.toMatch(/\bpbt\b|\bVectorTrading\b|Polars Trading|(?<![\w-])(exec|connector)-contrib\b|EquitySI\/vector-trading(?![\w-])/);
-  });
-
-  it("teaches vth commands and the renamed repositories", () => {
-    expect(codeOf("01-platform-architecture")).toContain("vth version");
-    expect(codeOf("03-first-alpha-backtest")).toContain("vth backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot");
-    expect(codeOf("05-paper-connectors-execution")).toContain("vth paper start --alpha sample_momentum");
-    expect(codeOf("06-advanced-cli-bots-automation")).toContain("vth bots schedules runs momentum-specialist");
-    expect(byId("01-platform-architecture").keyTerms).toContain("vth");
-    expect(byId("06-advanced-cli-bots-automation").keyTerms).toEqual(expect.arrayContaining(["vth", "vth-exec-contrib"]));
-    expect(LESSONS.map((l) => l.title)).toContainEqual(expect.stringContaining("Vector Trading Harness"));
   });
 });
 

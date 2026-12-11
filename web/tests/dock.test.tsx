@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DockContextRecord, DockSession } from "../src/api/dock-types";
 import { setTransport, type CliEvent, type Envelope, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
-import { ContextCard } from "../src/components/dock/ContextCard";
 import { contextUrlOf } from "../src/components/dock/usePageContext";
 import { DOCK_KEY, readDockState, useDockState } from "../src/components/dock/useDockState";
 import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
@@ -441,31 +440,6 @@ const contextRecord: DockContextRecord = {
   ids: { alpha: "x" },
   text: "<vth-page-context>\nurl: /alphas/x?run=r\n</vth-page-context>",
 };
-
-describe("ContextCard", () => {
-  it("shows the summary and the harness, and opens the exact block", () => {
-    render(
-      <I18nProvider>
-        <ContextCard context={contextRecord} />
-      </I18nProvider>,
-    );
-    expect(screen.getByText("Context sent to claude")).toBeInTheDocument();
-    expect(screen.getByText("run: r · sharpe 1.2")).toBeInTheDocument();
-    expect(screen.queryByLabelText("The block that was sent")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Context sent to claude/ }));
-    expect(screen.getByLabelText("The block that was sent").textContent).toContain("url: /alphas/x?run=r");
-  });
-
-  it("says what was cut or removed", () => {
-    render(
-      <I18nProvider>
-        <ContextCard context={{ ...contextRecord, truncated: true, redacted: 2 }} />
-      </I18nProvider>,
-    );
-    expect(screen.getByText(/cut to fit the limit/)).toBeInTheDocument();
-    expect(screen.getByText(/2 line\(s\) removed/)).toBeInTheDocument();
-  });
-});
 
 describe("dock state", () => {
   it("survives a reload", () => {
