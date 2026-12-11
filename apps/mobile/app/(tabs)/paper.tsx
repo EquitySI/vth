@@ -1,6 +1,13 @@
 import React from "react";
-import { PaperScreen } from "../../src/features/paper/PaperScreen";
+import { Paper } from "../../src/screens/paper/Paper";
+import { InTabs } from "../../src/screens/runs/RouteChrome";
+import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 
+// Paper (S-17): the paper session, its equity and its controls.
 export default function PaperRoute() {
-  return <PaperScreen />;
+  return (
+    <InTabs>
+      <Paper api={useLiveApi()} />
+    </InTabs>
+  );
 }
