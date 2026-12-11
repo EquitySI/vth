@@ -39,6 +39,7 @@ from vector_trading.host import evaluate
 from vector_trading.services import alerts as alerts_service
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
+from vector_trading.services import paper_history
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
 
@@ -625,11 +626,24 @@ def _run_session(
         last_seen = ""
         session.id, session.sim, session.processed = session_id, sim, processed
         if restarted:
-            last_seen = _replay(conn, sim, buffer, processed)
+            last_seen, fills, equity = _replay(conn, sim, buffer, processed)
+            changed = paper_history.reconcile(conn, fills, equity)
             if tally is not None:
                 _replay_tally(conn, tally)
             _log_event(conn, "RESTART", {"session": session_id, "bars": len(processed)})
             say("notice", {"message": f"restarted session {session_id} from {len(processed)} bars"})
+            if any(changed.values()):
+                _save_account(conn, sim, sim.account(), tally)
+                _log_event(conn, "HISTORY_RECONCILED", {"session": session_id, **changed})
+                say(
+                    "notice",
+                    {
+                        "message": "the restart made other fills than the file held: "
+                        f"{changed['fills_added']} added, {changed['fills_rewritten']} rewritten "
+                        f"and {changed['fills_removed']} removed fills, "
+                        f"{changed['equity_rows']} equity rows changed"
+                    },
+                )
         conn.commit()
 
         for old in feed.history():
@@ -834,10 +848,9 @@ def _persist(
     weights: dict[str, float],
     decided: bool,
 ) -> None:
-    eq = out["equity"]
     conn.execute(
         "INSERT OR REPLACE INTO equity VALUES (?,?,?,?,?,?)",
-        (stamp, eq["cash"], eq["positions_value"], eq["equity"], eq["drawdown"], int(decided)),
+        paper_history.equity_row(stamp, out["equity"], decided),
     )
     for p in out["positions"]:
         conn.execute(
@@ -850,21 +863,8 @@ def _persist(
             (stamp, symbol, weight, None, "NONE"),
         )
     for t in out["trades"]:
-        conn.execute(
-            "INSERT OR IGNORE INTO fills VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (
-                t["fill_id"],
-                t["client_id"],
-                t["datetime"],
-                t["symbol"],
-                t["side"],
-                t["qty"],
-                t["price"],
-                t["fee"],
-                t["pnl"],
-                t["reason"],
-            ),
-        )
+        # A plain INSERT: a fill that takes a stored id fails the bar loudly, it is not dropped.
+        conn.execute(paper_history.FILL_SQL, paper_history.fill_row(t))
     for event in out["events"]:
         _log_event(conn, event.get("type", "EVENT"), event, stamp)
 
@@ -874,11 +874,12 @@ def _replay(
     sim: Any,
     buffer: dict[datetime, list[tuple[str, float, float, float, float, float]]],
     processed: set[str],
-) -> str:
+) -> tuple[str, list[paper_history.Row], list[paper_history.Row]]:
     """Step a fresh simulator through the stored bars and decisions (no alpha calls).
 
     Returns the newest stored bar time (or ``""``): the feed must not offer a bar at or before it
-    again."""
+    again. Also the ``fills`` and ``equity`` rows the replay makes, in order, that
+    ``paper_history.reconcile`` compares with the stored ones."""
     rows = conn.execute("SELECT * FROM bars ORDER BY datetime, symbol").fetchall()
     by_time: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for r in rows:
@@ -887,6 +888,8 @@ def _replay(
         r["datetime"]: bool(r["decided"])
         for r in conn.execute("SELECT datetime, decided FROM equity").fetchall()
     }
+    fills: list[paper_history.Row] = []
+    equity: list[paper_history.Row] = []
     raw: dict[str, dict[str, float]] = defaultdict(dict)
     for d in conn.execute("SELECT datetime, symbol, raw_weight FROM decisions").fetchall():
         raw[d["datetime"]][d["symbol"]] = d["raw_weight"]
@@ -897,11 +900,13 @@ def _replay(
         ]
         buffer[_parse(stamp)] = batch_rows
         if stamp in decided:
-            sim.step(
+            out = sim.step(
                 _parse(stamp), _bar_map(batch_rows), raw.get(stamp, {}), last=not decided[stamp]
             )
             processed.add(stamp)
-    return max(by_time, default="")
+            fills.extend(paper_history.fill_row(t) for t in out["trades"])
+            equity.append(paper_history.equity_row(stamp, out["equity"], decided[stamp]))
+    return max(by_time, default=""), fills, equity
 
 
 # -- control and status ---------------------------------------------------------------------------
