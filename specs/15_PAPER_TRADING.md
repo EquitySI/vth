@@ -227,6 +227,17 @@ breaker stays halted until `vth paper resume --clear-breaker`. Starting with a d
 profile or feed than the stored session is refused unless `--new-session` is given, which archives
 the old file.
 
+The account is rebuilt by stepping a fresh simulator through the stored bars and decisions, so the
+rebuilt account is the session's state. Fill ids are positional (`F000001`, `F000002`, ...): a build
+or a setting that sizes orders differently from the one that wrote the file makes other fills under
+the same ids. Before the next bar, the stored `fills` and `equity` rows are made equal to the replay's
+and the `account` snapshot is saved again. A row that differs is rewritten, a row the file lacks is
+added and a row the replay does not make is removed, so the `fills` table holds every fill of the
+rebuilt account and a stored fill is never dropped for sharing an id. One `HISTORY_RECONCILED`
+event counts the rows changed (`fills_added`, `fills_rewritten`, `fills_removed`, `equity_rows`).
+A restart whose replay makes the stored rows changes no row and writes no such event, and a
+finished session started again takes no bar and changes nothing.
+
 ## 9. Commands
 
 ```bash
@@ -292,6 +303,7 @@ Paper results are only worth trusting if the following are true.
 - [ ] `vth signal` output for the last bar equals the backtest's decision for that bar.
 - [ ] Replay parity: fills from `vth paper start --feed replay:...` equal the backtest's fills in symbol, side, quantity and price for the playbook alphas on the sample data.
 - [ ] Killing the process and restarting it mid-replay produces no duplicate order ids and ends with the same final positions and cash.
+- [ ] A restart whose replay makes other fills than the file holds ends with the stored `fills` equal to the fills of the replay and adding up to the stored position, with one `HISTORY_RECONCILED` event; a restart that makes the same fills changes no row.
 - [ ] `vth paper stop` ends order submission within one loop iteration; the `STOP` file works too.
 - [ ] A feed gap longer than `2 x interval` produces `STALE_BAR` and no orders.
 - [ ] Three consecutive alpha errors pause the session.
