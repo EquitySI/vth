@@ -383,8 +383,12 @@ while True:
     t.join()
 
 
-def test_omp_registry_and_listing(tmp_path: Path) -> None:
+def test_omp_registry_and_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Prove omp is registered in KNOWN_DRIVERS and appears in list_harnesses."""
+    # list_harnesses detects every harness; an empty PATH keeps it from running a real CLI.
+    empty_path = tmp_path / "empty_path"
+    empty_path.mkdir()
+    monkeypatch.setenv("PATH", str(empty_path))
     fake_bin = _create_fake_omp(tmp_path)
     config_file = tmp_path / "harnesses.json"
 
