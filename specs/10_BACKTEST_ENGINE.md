@@ -118,7 +118,14 @@ Checks, in order. Each failure records a `Rejection` and reduces or drops the fi
 | Bar exists and volume > 0 | Otherwise no fill | `NO_PRICE` |
 | Volume cap | `qty <= max_volume_pct * volume[t]`, rounded down to the lot size | `VOLUME_CAP` |
 | Size floors | After any reduction, `qty >= min_qty` and `qty * price >= min_notional`, otherwise no fill (exits are exempt) | `BELOW_MIN_QTY` / `BELOW_MIN_NOTIONAL` |
-| Affordability | If the fill price is higher than the decision price, reduce a buy (or a short sale) to what `account.max_open_qty` allows | `NO_CASH` |
+| Affordability | Reduce every increase (a buy, or a short sale; not a reduction) to what `account.max_open_qty` allows at the fill price on the account as it is after the fills before it | `NO_CASH` |
+
+The reconciler sized each purchase with the sales before it filled at the decision price. Orders
+are executed in that order (reductions first), so a sale that fills lower (a gap, slippage) leaves
+less cash than the reconciler counted on, and a purchase at the decision price or below must be
+checked too: on a long-only profile at leverage 1 every purchase is at most the cash the account
+holds, so cash never goes negative. In a spot rotation with 10,000 in A at 100 and A opening at 90,
+the purchase of B sized at 99.50 is cut to 89.57 (`crates/vt-core/tests/gap_down_cash.rs`).
 
 Then `fee` is computed from the profile ([Spec 07](07_MARKET_PROFILES.md), section 2.4),
 a `Fill` is created and `account.apply_fill(fill)` is called. Unfilled quantity is not carried
