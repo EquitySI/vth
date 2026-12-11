@@ -533,7 +533,7 @@ def test_signal_with_holdings_sells_what_the_alpha_no_longer_wants(
 
 
 def test_signal_with_off_grid_holdings_orders_whole_lots_of_them(
-    ready: Callable[..., Any], home: Path
+    ready: Callable[..., Any], home: Path, local: Callable[..., Any]
 ) -> None:
     from decimal import Decimal
 
@@ -553,7 +553,7 @@ def test_signal_with_off_grid_holdings_orders_whole_lots_of_them(
     held[exited] = Decimal("0.07765227")
     holdings = home / "off_grid.csv"
     holdings.write_text("symbol,qty\n" + "".join(f"{s},{q}\n" for s, q in held.items()))
-    out = ok(ready(*args, "--holdings", str(holdings)))
+    out = ok(local(*args, "--holdings", str(holdings)))
     orders = {i["symbol"]: i["delta_qty"] for i in out["intents"]}
     assert orders[exited] < 0 and orders[kept] < 0, out
     assert Decimal(str(-orders[kept])) < held[kept], out
