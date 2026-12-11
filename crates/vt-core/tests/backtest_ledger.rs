@@ -20,7 +20,7 @@ use vt_core::rules::Instruments;
 use vt_core::sim::config::BacktestConfig;
 use vt_core::sim::ledger::{run_backtest, BacktestInput};
 use vt_core::sim::result::BacktestResult;
-use vt_core::types::{FillAt, OrderSide, ReasonCode, RejectCode, StopExecution};
+use vt_core::types::{FillAt, OrderSide, ReasonCode, RejectCode, RuleCode, StopExecution};
 
 const DAY: i64 = 86_400 * 1_000_000_000;
 
@@ -724,4 +724,146 @@ fn positions_are_not_recorded_when_switched_off() {
     assert!(result.positions.is_none());
     assert!(result.to_dict()["positions"].is_null());
     assert!(!result.diagnostics.rule_counts.is_empty());
+}
+
+/// A shorts-allowed profile with the leverage and fee of the leverage bound scenarios.
+fn leveraged(max_leverage: f64, fee_bps: f64) -> MarketProfile {
+    MarketProfile::from_dict(&json!({
+        "market_id": "test", "currency": "USDT", "timezone": "UTC",
+        "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+        "allow_short": true, "max_leverage": max_leverage,
+        "lot_size": 0.01, "min_notional": 5.0, "taker_fee_bps": fee_bps
+    }))
+    .unwrap()
+}
+
+/// `(leverage, fee in bps)` runs with a risk limit as high as the profile's.
+fn run_leveraged(
+    quotes: &[Quote],
+    weights: &[Option<f64>],
+    max_leverage: f64,
+    fee_bps: f64,
+) -> BacktestResult {
+    let frame = panel(quotes);
+    let risk = RiskConfig {
+        max_gross_leverage: max_leverage,
+        ..RiskConfig::default()
+    };
+    run_backtest(
+        &BacktestInput {
+            panel: &frame,
+            weights,
+            profile: &leveraged(max_leverage, fee_bps),
+            config: &config(),
+            risk: &risk,
+            instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
+        },
+        None,
+    )
+    .unwrap()
+}
+
+/// Leverage 5, 10 bps, target 5.0, price 100 (Spec 08 section 3.4): the fee of the fill lowers
+/// equity, and with it the limit, by 5 units per unit of fee, so the fill is
+/// 10_000 * 5 * 0.998 / (100 * (1 + 5 * 0.001)) = 496.517, on the lot grid 496.51 (the rule
+/// before this one sent 498.50, gross 49_850 against a limit of 49_750.75).
+/// Fee 496.51 * 100 * 0.001 = 49.651; equity 9_950.349; gross 49_651; exposure 4.98993.
+#[test]
+fn leverage_above_one_keeps_gross_exposure_within_the_limit_on_the_fill_bar() {
+    let quotes = [("A", 1, 100.0, 100.0, 1e9), ("A", 2, 100.0, 100.0, 1e9)];
+    let result = run_leveraged(&quotes, &all(5.0, 2), 5.0, 10.0);
+    assert_eq!(result.trades.len(), 1);
+    let fill = &result.trades[0].fill;
+    assert!(close(fill.qty, 496.51), "{}", fill.qty);
+    assert!(close(fill.fee, 49.651), "{}", fill.fee);
+    let row = result.equity.last().unwrap();
+    assert!(close(row.equity, 9_950.349), "{}", row.equity);
+    assert!(row.gross_exposure <= 5.0, "{}", row.gross_exposure);
+    assert!(close(row.gross_exposure, 49_651.0 / 9_950.349));
+}
+
+/// Case 2 (fee 0, leverage 1): short 99.80 at 100, then the price goes to 110 and the alpha asks
+/// for -2. Day 2 close 110: equity 10_000 - 99.80 * 10 = 9_002, gross 10_978, over the limit. The
+/// weight pipeline's gross limit scales -2 to -1 (`GROSS_SCALE`), the target is 9_002 / 110 =
+/// 81.8363 short, and the day 3 fill buys back 99.80 - 81.83 = 17.97 at 110 (lot grid). Gross
+/// 81.83 * 110 = 9_001.30 against equity 9_002: exposure 0.99992.
+#[test]
+fn a_target_beyond_the_limit_after_a_price_move_is_scaled_and_reduced() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 110.0, 1e9),
+        ("A", 3, 110.0, 110.0, 1e9),
+    ];
+    let weights = [Some(-1.0), Some(-2.0), Some(-2.0)];
+    let result = run_leveraged(&quotes, &weights, 1.0, 0.0);
+    let positions = result.positions.as_ref().unwrap();
+    let day2 = positions.iter().find(|p| p.datetime == 2 * DAY).unwrap();
+    assert_eq!((day2.raw_weight, day2.target_weight), (-2.0, -1.0));
+    assert_eq!(day2.rule, RuleCode::GrossScale);
+    let buys: Vec<_> = result
+        .trades
+        .iter()
+        .filter(|t| t.fill.side == OrderSide::Buy)
+        .collect();
+    assert_eq!(buys.len(), 1, "{:?}", result.trades);
+    assert_eq!(buys[0].fill.timestamp, 3 * DAY);
+    assert!(close(buys[0].fill.qty, 17.97), "{}", buys[0].fill.qty);
+    let row = result.equity.last().unwrap();
+    assert!(
+        (row.gross_exposure - 0.99992).abs() < 1e-5,
+        "{}",
+        row.gross_exposure
+    );
+    assert!(row.gross_exposure <= 1.0);
+}
+
+/// Case 1 (10 bps, leverage 1): short 99.70 at 100 (fee 9.97), price 110, weight -1. Day 2 close
+/// 110: equity 8_993.03, gross 10_967, so 1_973.97 over. The target 8_993.03 / 110 = 81.75 is sized
+/// on equity before the fee of the buy-back, so the day 3 fill buys back 17.95 and a little stays
+/// over: gross 81.75 * 110 = 8_992.50 against equity 8_991.0555, exposure 1.00016. Not forced
+/// further under the limit (Spec 08 section 4.4).
+#[test]
+fn a_reduction_after_a_price_move_leaves_only_its_own_fee_over_the_limit() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 110.0, 1e9),
+        ("A", 3, 110.0, 110.0, 1e9),
+    ];
+    let result = run_leveraged(&quotes, &all(-1.0, 3), 1.0, 10.0);
+    let buy = result
+        .trades
+        .iter()
+        .find(|t| t.fill.side == OrderSide::Buy)
+        .unwrap();
+    assert_eq!(buy.fill.timestamp, 3 * DAY);
+    assert!(close(buy.fill.qty, 17.95), "{}", buy.fill.qty);
+    let row = result.equity.last().unwrap();
+    assert!(
+        (row.gross_exposure - 1.00016).abs() < 1e-5,
+        "{}",
+        row.gross_exposure
+    );
+}
+
+/// Equity below zero (leverage 1, 10 bps): short 99.70 at 100, the price goes to 300 and equity
+/// to -9_949.97. No size meets the bound, every target is zero, and day 3 closes the position
+/// in full at 300 (a buy of 99.70); nothing trades after.
+#[test]
+fn negative_equity_closes_the_position_and_nothing_trades_after() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 300.0, 1e9),
+        ("A", 3, 300.0, 300.0, 1e9),
+        ("A", 4, 300.0, 300.0, 1e9),
+    ];
+    let result = run_leveraged(&quotes, &all(-1.0, 4), 1.0, 10.0);
+    assert_eq!(result.trades.len(), 2, "{:?}", result.trades);
+    let exit = &result.trades[1].fill;
+    assert_eq!(
+        (exit.side, exit.timestamp, exit.price),
+        (OrderSide::Buy, 3 * DAY, 300.0)
+    );
+    assert!(close(exit.qty, 99.70), "{}", exit.qty);
+    assert_eq!(result.equity.last().unwrap().gross_exposure, 0.0);
 }

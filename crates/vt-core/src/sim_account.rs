@@ -658,6 +658,61 @@ mod tests {
         );
     }
 
+    /// The formula of Spec 08 section 3.4 before the fee of a fill counted against the limit.
+    fn old_max_open_qty(a: &SimAccount, price: f64) -> f64 {
+        let room =
+            a.equity(&Prices::new()) * a.max_leverage() * (1.0 - 0.002) - a.gross(&Prices::new());
+        room.max(0.0) / (price * (1.0 + 10.0 * BPS))
+    }
+
+    /// Cash 10_000, leverage 5, 10 bps, buffer 0.002, price 100: the fee of the fill lowers
+    /// equity, and so the limit, by 5 units per unit of fee. The size is cut for that.
+    #[test]
+    fn leverage_above_one_charges_the_fee_at_the_leverage_it_uses_up() {
+        let mut a = SimAccount::new(profile(true), 10_000.0, Some(5.0), 0.002).unwrap();
+        let q = a.max_open_qty("A", OrderSide::Buy, 100.0, &Prices::new());
+        // 10_000 * 5 * 0.998 / (100 * (1 + 5 * 0.001)) = 49_900 / 100.5
+        assert!((q - 49_900.0 / 100.5).abs() < 1e-9, "{q}");
+        let lots = (q / 0.01).floor() * 0.01;
+        assert!((lots - 496.51).abs() < 1e-9, "{lots}");
+        let fee = lots * 100.0 * 10.0 * BPS;
+        a.apply_trade("A", lots, 100.0, fee);
+        let equity = a.equity(&Prices::new());
+        let gross = a.gross(&Prices::new());
+        assert!(gross <= equity * 5.0, "gross {gross} over {}", equity * 5.0);
+        // At least the whole buffer stays as slack for a fill above the decision price.
+        assert!(equity * 5.0 - gross >= 0.002 * 5.0 * equity - 1e-9);
+    }
+
+    /// The same for a short: the rule does not depend on the side.
+    #[test]
+    fn a_short_at_leverage_above_one_mirrors_the_long() {
+        let mut a = SimAccount::new(profile(true), 10_000.0, Some(5.0), 0.002).unwrap();
+        let q = a.max_open_qty("A", OrderSide::Sell, 100.0, &Prices::new());
+        assert!((q - 49_900.0 / 100.5).abs() < 1e-9, "{q}");
+        let lots = (q / 0.01).floor() * 0.01;
+        a.apply_trade("A", -lots, 100.0, lots * 100.0 * 10.0 * BPS);
+        let equity = a.equity(&Prices::new());
+        assert!(a.gross(&Prices::new()) <= equity * 5.0);
+    }
+
+    /// At leverage 1 or below the result is bit for bit the old formula.
+    #[test]
+    fn leverage_one_or_below_is_bit_identical_to_the_old_formula() {
+        for leverage in [0.25, 0.5, 0.999, 1.0] {
+            let mut a = SimAccount::new(profile(true), 10_000.0, Some(leverage), 0.002).unwrap();
+            for held in [0.0, 12.5, 40.0] {
+                if held > 0.0 {
+                    a.apply_trade("B", held, 20.0, 0.0);
+                }
+                for price in [50.0, 7.3, 100.0] {
+                    let new = a.max_open_qty("A", OrderSide::Buy, price, &Prices::new());
+                    assert_eq!(new.to_bits(), old_max_open_qty(&a, price).to_bits());
+                }
+            }
+        }
+    }
+
     #[test]
     fn buying_power_shrinks_with_gross() {
         let mut a = account(false, 10_000.0);
