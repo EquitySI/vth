@@ -15,6 +15,10 @@ from typing import Any
 
 FILL_SQL = "INSERT INTO fills VALUES (?,?,?,?,?,?,?,?,?,?)"
 EQUITY_SQL = "INSERT INTO equity VALUES (?,?,?,?,?,?)"
+_STORED_FILLS = "SELECT * FROM fills ORDER BY rowid"
+_STORED_EQUITY = "SELECT * FROM equity ORDER BY rowid"
+_CLEAR_FILLS = "DELETE FROM fills"
+_CLEAR_EQUITY = "DELETE FROM equity"
 
 Row = tuple[Any, ...]
 
@@ -47,8 +51,8 @@ def equity_row(stamp: str, equity: dict[str, Any], decided: bool) -> Row:
     )
 
 
-def _stored(conn: sqlite3.Connection, table: str) -> list[Row]:
-    return [tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")]  # noqa: S608
+def _stored(conn: sqlite3.Connection, select: str) -> list[Row]:
+    return [tuple(row) for row in conn.execute(select)]
 
 
 def _differences(stored: list[Row], made: list[Row]) -> tuple[int, int, int]:
@@ -61,10 +65,10 @@ def _differences(stored: list[Row], made: list[Row]) -> tuple[int, int, int]:
     return added, rewritten, removed
 
 
-def _rebuild(conn: sqlite3.Connection, table: str, sql: str, made: list[Row]) -> None:
-    """Replace the rows of ``table`` by ``made``, in replay order (the order first stored)."""
-    conn.execute(f"DELETE FROM {table}")  # noqa: S608
-    conn.executemany(sql, made)
+def _rebuild(conn: sqlite3.Connection, clear: str, insert: str, made: list[Row]) -> None:
+    """Replace the stored rows by ``made``, in replay order: the order they were first stored."""
+    conn.execute(clear)
+    conn.executemany(insert, made)
 
 
 def reconcile(conn: sqlite3.Connection, fills: list[Row], equity: list[Row]) -> dict[str, int]:
@@ -73,12 +77,12 @@ def reconcile(conn: sqlite3.Connection, fills: list[Row], equity: list[Row]) -> 
     Returns the number of rows changed per kind: all zero when every stored row already equals the
     replay's. The caller records one event when any is not zero."""
     changed = {"fills_added": 0, "fills_rewritten": 0, "fills_removed": 0, "equity_rows": 0}
-    added, rewritten, removed = _differences(_stored(conn, "fills"), fills)
+    added, rewritten, removed = _differences(_stored(conn, _STORED_FILLS), fills)
     if added or rewritten or removed:
-        _rebuild(conn, "fills", FILL_SQL, fills)
+        _rebuild(conn, _CLEAR_FILLS, FILL_SQL, fills)
         changed.update(fills_added=added, fills_rewritten=rewritten, fills_removed=removed)
-    added, rewritten, removed = _differences(_stored(conn, "equity"), equity)
+    added, rewritten, removed = _differences(_stored(conn, _STORED_EQUITY), equity)
     if added or rewritten or removed:
-        _rebuild(conn, "equity", EQUITY_SQL, equity)
+        _rebuild(conn, _CLEAR_EQUITY, EQUITY_SQL, equity)
         changed["equity_rows"] = added + rewritten + removed
     return changed

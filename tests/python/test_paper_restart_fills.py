@@ -74,7 +74,13 @@ EAGER = ({"initial_cash": 1e9, "slippage_bps": 5.0, "rebalance_tolerance_pct": 0
 LAZY = ({"initial_cash": 1e9, "slippage_bps": 5.0, "rebalance_tolerance_pct": 0.05}, 1e15)
 CAPPED = ({"initial_cash": 1e9, "slippage_bps": 5.0, "rebalance_tolerance_pct": 0.0}, 2e4)
 WIDE = ({"initial_cash": 1e9, "slippage_bps": 250.0, "rebalance_tolerance_pct": 0.0}, 1e15)
-TABLES = ("bars", "decisions", "fills", "equity", "account")
+TABLES = {
+    "bars": "SELECT * FROM bars ORDER BY rowid",
+    "decisions": "SELECT * FROM decisions ORDER BY rowid",
+    "fills": "SELECT * FROM fills ORDER BY rowid",
+    "equity": "SELECT * FROM equity ORDER BY rowid",
+    "account": "SELECT * FROM account ORDER BY rowid",
+}
 
 
 class ListFeed(paper.DatasetFeed):
@@ -157,10 +163,7 @@ def run(
 def tables(db: Path) -> dict[str, list[tuple[Any, ...]]]:
     """Every table that holds the session's history, rows in file order."""
     with sqlite3.connect(db) as conn:
-        return {
-            name: conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall()  # noqa: S608
-            for name in TABLES
-        }
+        return {name: conn.execute(query).fetchall() for name, query in TABLES.items()}
 
 
 def events(db: Path, code: str) -> list[dict[str, Any]]:
