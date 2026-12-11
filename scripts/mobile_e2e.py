@@ -217,6 +217,17 @@ def _prepare_home(home: Path) -> None:
         "--field",
         "api_secret=e2e-fake-secret",
     )
+    # Signed in on the PC, as the Live card needs: the fake connector completes its one step with no venue.
+    _cli(
+        home,
+        "connectors",
+        "auth",
+        E2E_ACCOUNT_KEY,
+        "--field",
+        "api_key=e2e-fake-key",
+        "--field",
+        "api_secret=e2e-fake-secret",
+    )
 
     print(f"  department {E2E_DEPARTMENT_ID}")
     _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
