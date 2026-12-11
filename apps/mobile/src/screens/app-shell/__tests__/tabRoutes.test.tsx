@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { cleanup, screen, waitFor } from "@testing-library/react-native";
 import { useRouter } from "expo-router";
 import { useConnection } from "../../../connection/provider";
 import LiveRoute from "../../../../app/(tabs)/live";
