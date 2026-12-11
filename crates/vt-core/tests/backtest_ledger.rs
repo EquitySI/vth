@@ -867,3 +867,13 @@ fn negative_equity_closes_the_position_and_nothing_trades_after() {
     assert!(close(exit.qty, 99.70), "{}", exit.qty);
     assert_eq!(result.equity.last().unwrap().gross_exposure, 0.0);
 }
+
+/// Replay with a duplicated event: a bar delivered twice is refused as a data error, so no run
+/// starts on it and no order is sized from a doubled bar.
+#[test]
+fn a_duplicated_bar_is_refused_not_traded_twice() {
+    let mut quotes = one_symbol();
+    quotes.push(("A", 2, 100.0, 110.0, 1e9));
+    let err = run(&quotes, &all(1.0, 5), &config()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Data, "{}", err.message);
+}

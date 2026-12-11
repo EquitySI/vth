@@ -271,6 +271,26 @@ fn a_replay_of_the_same_decisions_gives_the_same_account() {
     assert!(first.gross(&last) <= first.equity(&last).max(0.0) * 5.0 * (1.0 + REL));
 }
 
+/// Replay with a redelivered decision on one symbol: the same bar and target a second time (a
+/// duplicated event) trades nothing and leaves the position and equity as they were. With
+/// several symbols a decision is not a fixed point (the room freed by a fee goes to a later
+/// symbol); the account keeps no pending orders and recomputes from its state (Spec 08, 4.4).
+#[test]
+fn a_redelivered_decision_on_one_symbol_changes_nothing() {
+    let m = market(5.0, 10.0, 0.002, true);
+    let quotes = quote("A", 100.0);
+    let wanted = one("A", 5.0);
+    let mut acc = account(&m, 10_000.0);
+    let (first, _) = decide(&m, &mut acc, &quotes, &wanted);
+    assert_eq!(first.len(), 1);
+    let (position, equity) = (acc.position_qty("A"), acc.equity(&quotes));
+    let (again, rejections) = decide(&m, &mut acc, &quotes, &wanted);
+    assert!(again.is_empty(), "{again:?}");
+    assert_eq!(rejections.len(), 1, "{rejections:?}");
+    assert_eq!(acc.position_qty("A").to_bits(), position.to_bits());
+    assert_eq!(acc.equity(&quotes).to_bits(), equity.to_bits());
+}
+
 fn market_strategy() -> impl Strategy<Value = Market> {
     (
         prop_oneof![0.5f64..2.0, 2.0f64..10.0, 10.0f64..125.0],
