@@ -296,6 +296,65 @@ fn market_strategy() -> impl Strategy<Value = Market> {
         )
 }
 
+/// Two decisions, one from flat at `quotes` and one after every price moved by `moves`, with raw
+/// targets (not scaled); checks the property after each. Returns the first violation.
+fn check_two_decisions(
+    m: &Market,
+    cash: f64,
+    quotes: &[f64],
+    moves: &[f64],
+    first: &[f64],
+    second: &[f64],
+) -> Result<(), String> {
+    let mut acc = account(m, cash);
+    let moved: Vec<f64> = quotes.iter().zip(moves).map(|(q, k)| q * k).collect();
+    for (at, (raw, level)) in [(first, quotes), (second, &moved[..])]
+        .into_iter()
+        .enumerate()
+    {
+        let level = prices(level);
+        let gross0 = acc.gross(&level);
+        let started_within = gross0 <= acc.equity(&level) * m.max_leverage;
+        decide(m, &mut acc, &level, &targets(raw));
+        let (gross, equity) = (acc.gross(&level), acc.equity(&level));
+        let limit = equity * m.max_leverage;
+        if gross > limit.max(gross0) * (1.0 + REL) {
+            return Err(format!(
+                "decision {at}: gross {gross} above max({limit}, {gross0}) for {m:?}"
+            ));
+        }
+        if started_within && gross > limit * (1.0 + REL) {
+            return Err(format!(
+                "decision {at}: gross {gross} above the limit {limit} for {m:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `(market, initial cash, price scale)` of the shipped profiles (`vector_trading/profiles/*.yaml`):
+/// binance_spot, binance_perp, vn_futures_vn30, vn_stock_hose, vn_stock_hnx, vn_stock_upcom.
+fn shipped(which: usize) -> (Market, f64, f64) {
+    let rows = [
+        (false, 1.0, 0.00001, 5.0, 10.0, 10_000.0, 100.0),
+        (true, 3.0, 0.001, 5.0, 5.0, 10_000.0, 100.0),
+        (true, 5.0, 1.0, 0.0, 0.5, 10_000_000_000.0, 100_000_000.0),
+        (false, 1.0, 100.0, 0.0, 15.0, 1_000_000_000.0, 20_000.0),
+        (false, 1.0, 100.0, 0.0, 15.0, 1_000_000_000.0, 20_000.0),
+        (false, 1.0, 100.0, 0.0, 20.0, 1_000_000_000.0, 20_000.0),
+    ];
+    let (allow_short, max_leverage, lot_size, min_notional, fee_bps, cash, scale) = rows[which];
+    let market = Market {
+        allow_short,
+        max_leverage,
+        lot_size,
+        min_notional,
+        fee_bps,
+        buffer: 0.002,
+    };
+    (market, cash, scale)
+}
+
 proptest! {
     /// Two decisions: one from flat at `quotes`, one after every price moved by a random factor
     /// (which can put the account over its limit, or its equity below zero). After each:
@@ -309,25 +368,23 @@ proptest! {
         first in proptest::collection::vec(-20.0f64..20.0, SYMBOLS.len()),
         second in proptest::collection::vec(-20.0f64..20.0, SYMBOLS.len()),
     ) {
-        let mut acc = account(&m, 10_000.0);
-        let moved: Vec<f64> = quotes.iter().zip(&moves).map(|(q, k)| q * k).collect();
-        for (at, (raw, level)) in [(&first, &quotes), (&second, &moved)].into_iter().enumerate() {
-            let level = prices(level);
-            let gross0 = acc.gross(&level);
-            let started_within = gross0 <= acc.equity(&level) * m.max_leverage;
-            decide(&m, &mut acc, &level, &targets(raw));
-            let (gross, equity) = (acc.gross(&level), acc.equity(&level));
-            let limit = equity * m.max_leverage;
-            prop_assert!(
-                gross <= limit.max(gross0) * (1.0 + REL),
-                "decision {at}: gross {gross} above max({limit}, {gross0}) for {m:?}"
-            );
-            if started_within {
-                prop_assert!(
-                    gross <= limit * (1.0 + REL),
-                    "decision {at}: gross {gross} above the limit {limit} for {m:?}"
-                );
-            }
-        }
+        check_two_decisions(&m, 10_000.0, &quotes, &moves, &first, &second)
+            .map_err(TestCaseError::fail)?;
+    }
+
+    /// The same property for the size rules, fee and leverage of every shipped profile, each
+    /// with cash and prices of its market's scale.
+    #[test]
+    fn the_shipped_profiles_hold_the_same_bound(
+        which in 0usize..6,
+        quotes in proptest::collection::vec(1.0f64..5.0, SYMBOLS.len()),
+        moves in proptest::collection::vec(0.2f64..3.0, SYMBOLS.len()),
+        first in proptest::collection::vec(-20.0f64..20.0, SYMBOLS.len()),
+        second in proptest::collection::vec(-20.0f64..20.0, SYMBOLS.len()),
+    ) {
+        let (m, cash, scale) = shipped(which);
+        let quotes: Vec<f64> = quotes.iter().map(|q| q * scale).collect();
+        check_two_decisions(&m, cash, &quotes, &moves, &first, &second)
+            .map_err(TestCaseError::fail)?;
     }
 }
