@@ -16,6 +16,26 @@ from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers import CodexDriver, SendRequest
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep every test but the opt-in network one inside a temporary home.
+
+    The driver reads ``~/.codex/config.toml`` and the chat model cache lives under the home, so
+    without this a test would read, and write, the real account's files.
+    """
+    if request.node.get_closest_marker("network") is not None:
+        return
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("VT_HOME", str(home / "vt"))
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+
 def _create_fake_codex(directory: Path, script_body: str | None = None) -> Path:
     """Create a mock codex script for deterministic testing without external calls."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -402,6 +422,167 @@ time.sleep(10.0)
 
     with pytest.raises(CancelledError):
         list(driver.send(str(hang_bin), req))
+
+
+# Captured from `codex exec --json` (codex-cli 0.174.0) on 2026-12-11 while the CLI's sign-in
+# could not refresh its token. The thread id is replaced by a placeholder; nothing else differs.
+# The stderr lines are the CLI's own log lines without the models-manager lines, which carry
+# request ids.
+REAL_THREAD_ID = "00000000-0000-7000-8000-000000000001"
+REAL_SIGNED_OUT_MESSAGE = (
+    "Your access token could not be refreshed. Please log out and sign in again."
+)
+REAL_SIGNED_OUT_STDOUT = [
+    {"type": "thread.started", "thread_id": REAL_THREAD_ID},
+    {"type": "turn.started"},
+    {"type": "error", "message": REAL_SIGNED_OUT_MESSAGE},
+    {"type": "turn.failed", "error": {"message": REAL_SIGNED_OUT_MESSAGE}},
+]
+REAL_SIGNED_OUT_STDERR = [
+    "2026-12-11T05:53:06.161863Z ERROR codex_login::auth::manager: "
+    "Failed to refresh token status=401 Unauthorized",
+    "2026-12-11T05:53:06.162768Z ERROR codex_login::auth::manager: "
+    f"Failed to refresh token: {REAL_SIGNED_OUT_MESSAGE}",
+]
+
+# Entries of `codex debug models` (codex-cli 0.174.0), cut to the keys the driver reads: the
+# catalog also carries the base instructions and tool settings of every model. Two entries have
+# `visibility: "hide"`: the CLI's own picker does not offer them.
+REAL_MODEL_CATALOG = {
+    "models": [
+        {
+            "slug": "gpt-6.2-sol",
+            "display_name": "GPT-6.2-Sol",
+            "description": "Fast, go-to model for coding and everyday work.",
+            "default_reasoning_level": "low",
+            "supported_reasoning_levels": [
+                {"effort": "low", "description": "Fast responses with lighter reasoning"},
+                {"effort": "medium", "description": "Balances speed and reasoning depth"},
+                {"effort": "high", "description": "Greater reasoning depth"},
+                {"effort": "xhigh", "description": "Extra high reasoning depth"},
+                {"effort": "max", "description": "Maximum reasoning depth"},
+                {"effort": "ultra", "description": "Ultra reasoning depth"},
+            ],
+            "visibility": "list",
+            "priority": 1,
+        },
+        {
+            "slug": "gpt-daybreak-blue-latest",
+            "display_name": "Daybreak Blue",
+            "description": "Latest frontier agentic coding model for broad defaults.",
+            "default_reasoning_level": "low",
+            "supported_reasoning_levels": [{"effort": "low", "description": "Fast"}],
+            "visibility": "hide",
+            "priority": 11,
+        },
+        {
+            "slug": "gpt-5.5",
+            "display_name": "GPT-5.5",
+            "description": "Legacy coding model.",
+            "default_reasoning_level": "medium",
+            "supported_reasoning_levels": [
+                {"effort": "low", "description": "Fast"},
+                {"effort": "medium", "description": "Balanced"},
+                {"effort": "high", "description": "Deep"},
+                {"effort": "xhigh", "description": "Deeper"},
+            ],
+            "visibility": "list",
+            "priority": 13,
+        },
+        {
+            "slug": "codex-auto-review",
+            "display_name": "Codex Auto Review",
+            "description": "Automatic approval review model for Codex.",
+            "default_reasoning_level": "medium",
+            "supported_reasoning_levels": [{"effort": "low", "description": "Fast"}],
+            "visibility": "hide",
+            "priority": 43,
+        },
+    ]
+}
+
+
+def _replay_script(stdout: list[dict[str, object]], stderr: list[str], code: int) -> str:
+    """A fake codex that prints the given events and log lines, then exits with ``code``."""
+    return f"""#!{sys.executable}
+import json
+import sys
+
+for event in {stdout!r}:
+    print(json.dumps(event), flush=True)
+for line in {stderr!r}:
+    print(line, file=sys.stderr, flush=True)
+sys.exit({code})
+"""
+
+
+@pytest.mark.parametrize("conversation_id", [None, REAL_THREAD_ID])
+def test_codex_signed_out_real_events_report_the_cli_error(
+    tmp_path: Path, conversation_id: str | None
+) -> None:
+    """The real stream of a token that cannot refresh: the error is the CLI's one sentence.
+
+    A new turn and a resume of the thread the first one opened print the same four events, and
+    the CLI exits 1 with its log lines on stderr. The turn reports the sentence of the ``error``
+    event, not the log lines.
+    """
+    fake_bin = _create_fake_codex(
+        tmp_path, _replay_script(REAL_SIGNED_OUT_STDOUT, REAL_SIGNED_OUT_STDERR, 1)
+    )
+    req = SendRequest(prompt="Reply with the single word pong", session_id="s_real")
+    req.conversation_id = conversation_id
+
+    with pytest.raises(ConfigError) as exc_info:
+        list(CodexDriver().send(str(fake_bin), req))
+
+    assert str(exc_info.value) == (f"Harness 'codex' exited with code 1: {REAL_SIGNED_OUT_MESSAGE}")
+
+
+def test_codex_real_events_without_an_error_event_use_turn_failed(tmp_path: Path) -> None:
+    """With only the real ``turn.failed`` event, its message is the error of the turn."""
+    stdout = [e for e in REAL_SIGNED_OUT_STDOUT if e["type"] != "error"]
+    fake_bin = _create_fake_codex(tmp_path, _replay_script(stdout, REAL_SIGNED_OUT_STDERR, 1))
+
+    with pytest.raises(ConfigError) as exc_info:
+        list(CodexDriver().send(str(fake_bin), SendRequest(prompt="x", session_id="s")))
+
+    assert str(exc_info.value) == (f"Harness 'codex' exited with code 1: {REAL_SIGNED_OUT_MESSAGE}")
+
+
+def test_codex_models_from_the_real_catalog_skip_hidden_models(tmp_path: Path) -> None:
+    """`codex debug models` lists models the CLI hides; the driver offers only the listed ones."""
+    script = f"""#!{sys.executable}
+import json
+import sys
+
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.174.0")
+else:
+    print(json.dumps({REAL_MODEL_CATALOG!r}))
+"""
+    fake_bin = _create_fake_codex(tmp_path / "bin", script)
+    driver = CodexDriver()
+
+    result = driver.list_models(str(fake_bin), refresh=True, cache_dir=tmp_path / "cache")
+
+    assert result.source == "live"
+    by_id = {m.id: m for m in result.items}
+    assert "gpt-daybreak-blue-latest" not in by_id
+    assert "codex-auto-review" not in by_id
+    assert by_id["gpt-6.2-sol"].name == "GPT-6.2-Sol"
+    assert by_id["gpt-6.2-sol"].reasoning_levels == [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    ]
+    assert by_id["gpt-5.5"].reasoning_levels == ["low", "medium", "high", "xhigh"]
+    reasoning = driver.reasoning_levels(
+        str(fake_bin), model="gpt-5.5", cache_dir=tmp_path / "cache"
+    )
+    assert reasoning.items == ["low", "medium", "high", "xhigh"]
 
 
 @pytest.mark.network
