@@ -16,8 +16,8 @@ export type ConnectionEvent =
   | { type: "APP_START"; hasPairing: boolean }
   | { type: "ME_SUCCESS" }
   | { type: "COMMAND_SUCCESS" }
-  | { type: "TRANSPORT_FAILURE"; kind?: "NETWORK" | "TIMEOUT" | "SERVER" }
-  | { type: "RETRY_FAIL"; failureCount?: number }
+  | { type: "TRANSPORT_FAILURE"; kind?: "NETWORK" | "TIMEOUT" | "SERVER" | "CERTIFICATE" }
+  | { type: "RETRY_FAIL"; failureCount?: number; kind?: "CERTIFICATE" }
   | { type: "UNAUTHORIZED" }
   | { type: "OFFLINE" }
   | { type: "ONLINE" }
@@ -29,6 +29,20 @@ export type ConnectionEvent =
 export interface MachineContext {
   state: ConnectionState;
   failureCount: number;
+  /**
+   * Set when the last failure was a certificate that is not the pinned one (Spec 30 section 5.9.4
+   * point 5). Waiting does not help, so the connection is `unreachable` at once and nothing retries
+   * on its own; the Retry button tries once.
+   */
+  certificate?: true;
+}
+
+/** True when a timer may retry on its own: not after a certificate mismatch, not while unpaired. */
+export function shouldAutoRetry(context: MachineContext): boolean {
+  return (
+    !context.certificate &&
+    (context.state === "reconnecting" || context.state === "unreachable")
+  );
 }
 
 /**
@@ -86,6 +100,13 @@ export function transition(
       };
 
     case "TRANSPORT_FAILURE": {
+      if (event.kind === "CERTIFICATE") {
+        return {
+          state: "unreachable",
+          failureCount: current.failureCount + 1,
+          certificate: true,
+        };
+      }
       const newCount = current.failureCount + 1;
       return {
         state: newCount >= 5 ? "unreachable" : "reconnecting",
@@ -94,6 +115,16 @@ export function transition(
     }
 
     case "RETRY_FAIL": {
+      if (event.kind === "CERTIFICATE") {
+        return {
+          state: "unreachable",
+          failureCount:
+            typeof event.failureCount === "number"
+              ? event.failureCount
+              : current.failureCount + 1,
+          certificate: true,
+        };
+      }
       const newCount =
         typeof event.failureCount === "number"
           ? event.failureCount
@@ -122,9 +153,10 @@ export function transition(
       if (current.state === "unpaired") {
         return current;
       }
+      // One attempt: a failure sets `certificate` again, a success clears it.
       return {
-        ...current,
         state: "checking",
+        failureCount: current.failureCount,
       };
 
     case "APP_BACKGROUND":

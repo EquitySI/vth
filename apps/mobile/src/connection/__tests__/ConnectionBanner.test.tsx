@@ -3,6 +3,7 @@ import { render, fireEvent } from "@testing-library/react-native";
 import { ConnectionBanner } from "../ConnectionBanner";
 import * as providerModule from "../provider";
 import { ThemeProvider } from "../../theme/ThemeProvider";
+import { CERTIFICATE_MESSAGE } from "../../api/errors";
 
 jest.mock("../provider", () => {
   const original = jest.requireActual("../provider");
@@ -109,6 +110,21 @@ describe("ConnectionBanner", () => {
 
     const retryBtn = getByText("Retry");
     fireEvent.press(retryBtn);
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the certificate text with Retry when the PC presented another certificate", async () => {
+    (providerModule.useConnection as jest.Mock).mockReturnValue({
+      ...baseContext,
+      state: "unreachable",
+      error: CERTIFICATE_MESSAGE,
+    });
+    const { getByText, queryByText, getByTestId } = await renderBanner();
+    expect(getByText(CERTIFICATE_MESSAGE)).toBeTruthy();
+    expect(queryByText(/Cannot reach/)).toBeNull();
+    expect(getByTestId("connection-banner-unreachable")).toBeTruthy();
+
+    fireEvent.press(getByText("Retry"));
     expect(mockRetry).toHaveBeenCalledTimes(1);
   });
 });

@@ -25,6 +25,7 @@ import { normalizeFingerprint } from "../api/tls";
 import {
   defaultJitter,
   getRetryDelay,
+  shouldAutoRetry,
   type ConnectionState,
 } from "./machine";
 import { HEALTH_CHECK_INTERVAL_MS, HEALTH_CHECK_TIMEOUT_MS } from "./health";
@@ -75,6 +76,8 @@ export function ConnectionProvider({
   const [unauthorizedNotice, setUnauthorizedNotice] = useState<string | null>(null);
   const [appState, setAppState] = useState<string>("active");
   const [isOnline, setIsOnline] = useState<boolean>(true);
+  // The PC presented another certificate: unreachable at once, no timer retries (Spec 30 5.9.4 point 5).
+  const [certificateFailed, setCertificateFailed] = useState<boolean>(false);
   const jitterFnRef = useRef<() => number>(jitterFn);
 
   useEffect(() => {
@@ -111,10 +114,18 @@ export function ConnectionProvider({
     }, 0);
   }, []);
 
+  const failWithCertificate = useCallback((err: RemoteError) => {
+    setError(err.message);
+    setCertificateFailed(true);
+    setFailureCount((prev) => prev + 1);
+    setState("unreachable");
+  }, []);
+
   const checkConnection = useCallback(
     async (pairing: Pairing) => {
       setState("checking");
       setError(null);
+      setCertificateFailed(false);
 
       try {
         const res = await apiMe(pairing, { timeoutMs: 10000, fetchFn });
@@ -125,6 +136,9 @@ export function ConnectionProvider({
       } catch (err: any) {
         if (err instanceof RemoteError && err.kind === "UNAUTHORIZED") {
           await handleUnauthorized();
+        } else if (err instanceof RemoteError && err.kind === "CERTIFICATE") {
+          recordError(err.kind, err.kind, "me");
+          failWithCertificate(err);
         } else {
           recordError(
             err instanceof RemoteError ? err.kind : "NETWORK",
@@ -140,10 +154,11 @@ export function ConnectionProvider({
         }
       }
     },
-    [fetchFn, handleUnauthorized, recordError]
+    [fetchFn, handleUnauthorized, recordError, failWithCertificate]
   );
 
   const onCommandSuccess = useCallback(() => {
+    setCertificateFailed(false);
     setFailureCount((prev) => (prev > 0 ? 0 : prev));
     setState((prev) => (prev !== "connected" && prev !== "unpaired" ? "connected" : prev));
   }, []);
@@ -152,6 +167,14 @@ export function ConnectionProvider({
     (err: RemoteError, argv?: string[]) => {
       const cmdPath = argv && argv.length > 0 ? argv : "cli";
       recordError(err.kind, err.details?.code || err.kind, cmdPath);
+
+      if (err.kind === "CERTIFICATE") {
+        setError(err.message);
+        setCertificateFailed(true);
+        setFailureCount((prev) => prev + 1);
+        setState((prevState) => (prevState === "unpaired" ? prevState : "unreachable"));
+        return;
+      }
 
       setFailureCount((prev) => {
         const next = prev + 1;
@@ -176,6 +199,7 @@ export function ConnectionProvider({
         internalPairing.port
       ),
       getToken: () => internalPairing.token,
+      fp: internalPairing.fp,
       onUnauthorized: handleUnauthorized,
       onCommandSuccess,
       onTransportFailure,
@@ -236,12 +260,16 @@ export function ConnectionProvider({
             setServer(res.server);
             setMeResponse(res);
             setFailureCount(0);
+            setCertificateFailed(false);
             timer = setTimeout(ping, HEALTH_CHECK_INTERVAL_MS);
           }
         } catch (err: any) {
           if (!cancelled) {
             if (err instanceof RemoteError && err.kind === "UNAUTHORIZED") {
               await handleUnauthorized();
+            } else if (err instanceof RemoteError && err.kind === "CERTIFICATE") {
+              recordError(err.kind, err.kind, "me");
+              failWithCertificate(err);
             } else {
               recordError(
                 err instanceof RemoteError ? err.kind : "NETWORK",
@@ -268,7 +296,7 @@ export function ConnectionProvider({
       };
     }
 
-    if (state === "reconnecting" || state === "unreachable") {
+    if (shouldAutoRetry({ state, failureCount, certificate: certificateFailed || undefined })) {
       const delayMs = getRetryDelay(failureCount || 1, jitterFnRef.current);
       const timer = setTimeout(async () => {
         try {
@@ -284,6 +312,9 @@ export function ConnectionProvider({
         } catch (err: any) {
           if (err instanceof RemoteError && err.kind === "UNAUTHORIZED") {
             await handleUnauthorized();
+          } else if (err instanceof RemoteError && err.kind === "CERTIFICATE") {
+            recordError(err.kind, err.kind, "me");
+            failWithCertificate(err);
           } else {
             recordError(
               err instanceof RemoteError ? err.kind : "NETWORK",
@@ -310,6 +341,8 @@ export function ConnectionProvider({
     fetchFn,
     handleUnauthorized,
     recordError,
+    failWithCertificate,
+    certificateFailed,
   ]);
 
   // AppState listener (Spec 6.6: active -> checking at once; background -> stop timers)
@@ -369,6 +402,7 @@ export function ConnectionProvider({
     ) => {
       setState("checking");
       setError(null);
+      setCertificateFailed(false);
       setUnauthorizedNotice(null);
 
       // Replacement rule (Spec 6.10.1): unpair previous server if exists
@@ -433,6 +467,7 @@ export function ConnectionProvider({
     setServer(null);
     setMeResponse(null);
     setFailureCount(0);
+    setCertificateFailed(false);
     setUnauthorizedNotice(null);
     setState("unpaired");
   }, [internalPairing, fetchFn]);

@@ -1,9 +1,10 @@
 import React from "react";
 import { useConnection } from "./provider";
 import { Banner } from "../components/Banner";
+import { CERTIFICATE_MESSAGE } from "../api/errors";
 
 export function ConnectionBanner() {
-  const { state, server, pairing, retry } = useConnection();
+  const { state, server, pairing, retry, error } = useConnection();
 
   if (state === "offline") {
     return (
@@ -28,7 +29,11 @@ export function ConnectionBanner() {
   if (state === "unreachable") {
     return (
       <Banner
-        message={`Cannot reach ${server?.name || pairing?.serverName || "PC server"} at ${pairing?.host}:${pairing?.port}`}
+        message={
+          error === CERTIFICATE_MESSAGE
+            ? CERTIFICATE_MESSAGE
+            : `Cannot reach ${server?.name || pairing?.serverName || "PC server"} at ${pairing?.host}:${pairing?.port}`
+        }
         type="error"
         onAction={retry}
         actionLabel="Retry"

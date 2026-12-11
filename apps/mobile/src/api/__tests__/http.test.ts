@@ -1,6 +1,7 @@
 import http from "http";
 import { createHttpTransport } from "../http";
-import { RemoteError } from "../errors";
+import { CERTIFICATE_MESSAGE, RemoteError } from "../errors";
+import { createPinnedFetch, type PinnedHttpNative } from "../tls";
 
 describe("HttpTransport", () => {
   let server: http.Server;
@@ -276,5 +277,176 @@ describe("HttpTransport", () => {
         kind: "NETWORK",
       });
     });
+  });
+});
+
+describe("HttpTransport over TLS (Spec 30 Section 5.9.4)", () => {
+  const FP = "0123456789abcdef".repeat(4);
+  const OTHER = "fedcba9876543210".repeat(4);
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+
+  /** The fake module's "server" presents `serverFp` and answers every request with `chunks`. */
+  function fakeModule(serverFp: string, chunks: string[]) {
+    const sent: { url: string; headers: Record<string, string>; body: string | null }[] = [];
+    const native: jest.Mocked<PinnedHttpNative> = {
+      request: jest.fn(async (request) => {
+        if (request.fingerprint !== serverFp) {
+          throw Object.assign(new Error("no match"), { code: "ERR_CERTIFICATE_MISMATCH" });
+        }
+        sent.push({ url: request.url, headers: request.headers, body: request.body });
+        return { status: 200, statusText: "OK", headers: {} };
+      }),
+      readChunk: jest.fn(),
+      cancel: jest.fn(async (_id: string) => undefined),
+    };
+    const queue = [...chunks];
+    native.readChunk.mockImplementation(async () => {
+      const next = queue.shift();
+      return next === undefined ? null : b64(next);
+    });
+    return { native, sent };
+  }
+
+  const envelope = JSON.stringify({ ok: true, schema: "vt.test.v1", data: { hello: "pinned" } });
+
+  it("sends an https target through the module and an http target through fetch", async () => {
+    const { native, sent } = fakeModule(FP, [envelope]);
+    const httpFetch = jest.fn(
+      async () => new Response(envelope, { status: 200, headers: { "content-type": "application/json" } })
+    );
+
+    const secure = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      getToken: () => "tok",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+      fetchFn: httpFetch as unknown as typeof fetch,
+    });
+    const plain = createHttpTransport({
+      baseUrl: "http://10.0.0.5:8765",
+      getToken: () => "tok",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+      fetchFn: httpFetch as unknown as typeof fetch,
+    });
+
+    await expect(secure.run(["version"])).resolves.toMatchObject({ data: { hello: "pinned" } });
+    expect(httpFetch).not.toHaveBeenCalled();
+    expect(sent).toEqual([
+      {
+        url: "https://10.0.0.5:8765/api/v1/cli",
+        headers: { "content-type": "application/json", authorization: "Bearer tok" },
+        body: '{"argv":["version"]}',
+      },
+    ]);
+
+    await plain.run(["version"]);
+    expect(httpFetch).toHaveBeenCalledTimes(1);
+    expect(native.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives CERTIFICATE with its text for another certificate, sends nothing and does not retry", async () => {
+    const { native, sent } = fakeModule(OTHER, [envelope]);
+    const failures: RemoteError[] = [];
+    const transport = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      getToken: () => "secret-token",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+      onTransportFailure: (err) => failures.push(err),
+    });
+
+    await expect(transport.run(["version"])).rejects.toMatchObject({
+      kind: "CERTIFICATE",
+      message: CERTIFICATE_MESSAGE,
+    });
+
+    expect(native.request).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    expect(native.readChunk).not.toHaveBeenCalled();
+    expect(failures.map((f) => f.kind)).toEqual(["CERTIFICATE"]);
+  });
+
+  it("fails a stream with CERTIFICATE before any event", async () => {
+    const { native } = fakeModule(OTHER, []);
+    const transport = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      getToken: () => "tok",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+    });
+    const events: unknown[] = [];
+
+    const handle = transport.stream(["chat", "send", "--", "hi"], (event) => events.push(event));
+
+    await expect(handle.done).rejects.toMatchObject({ kind: "CERTIFICATE" });
+    await expect(handle.callId).resolves.toBeNull();
+    expect(events).toEqual([]);
+  });
+
+  it("streams NDJSON of a detached chat send through the module", async () => {
+    const lines = [
+      { event: "start", call_id: "c_1" },
+      { event: "delta", text: "Hel" },
+      { event: "result", ok: true, schema: "vt.chat.send.v1", data: { text: "Hello" } },
+    ].map((event) => JSON.stringify(event) + "\n");
+    const { native, sent } = fakeModule(FP, [lines[0], lines[1].slice(0, 10), lines[1].slice(10) + lines[2]]);
+    const transport = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      getToken: () => "tok",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+    });
+    const events: { event: string }[] = [];
+
+    const handle = transport.stream(["chat", "send", "--ndjson", "--", "hi"], (event) => events.push(event));
+    const done = await handle.done;
+
+    expect(await handle.callId).toBe("c_1");
+    expect(events.map((e) => e.event)).toEqual(["start", "delta", "result"]);
+    expect(done.data).toEqual({ text: "Hello" });
+    expect(sent[0].url).toBe("https://10.0.0.5:8765/api/v1/cli/stream");
+    expect(JSON.parse(sent[0].body ?? "{}")).toEqual({ argv: ["chat", "send", "--ndjson", "--", "hi"], detach: true });
+  });
+
+  it("maps a 3xx from the PC to a SERVER error and does not follow it", async () => {
+    const native: PinnedHttpNative = {
+      request: jest.fn(async () => ({ status: 302, statusText: "Found", headers: { location: "https://elsewhere.invalid/" } })),
+      readChunk: jest.fn(async () => null),
+      cancel: jest.fn(async (_id: string) => undefined),
+    };
+    const transport = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+    });
+
+    await expect(transport.run(["version"])).rejects.toMatchObject({ kind: "SERVER", status: 302 });
+    expect(native.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an https target in a build without the module, before any request", async () => {
+    const httpFetch = jest.fn();
+    const transport = createHttpTransport({ baseUrl: "https://10.0.0.5:8765", fp: FP });
+
+    await expect(transport.run(["version"])).rejects.toMatchObject({ kind: "NETWORK" });
+    expect(httpFetch).not.toHaveBeenCalled();
+  });
+
+  it("sends the timeout of a request that the module never answers as TIMEOUT", async () => {
+    const native: PinnedHttpNative = {
+      request: jest.fn(() => new Promise(() => undefined)),
+      readChunk: jest.fn(),
+      cancel: jest.fn(async (_id: string) => undefined),
+    };
+    const transport = createHttpTransport({
+      baseUrl: "https://10.0.0.5:8765",
+      fp: FP,
+      pinnedFetchFn: createPinnedFetch(native, FP),
+      timeoutMs: 20,
+    });
+
+    await expect(transport.run(["version"])).rejects.toMatchObject({ kind: "TIMEOUT" });
+    expect(native.cancel).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["VtPinnedHttpModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.vtpinnedhttp.VtPinnedHttpModule"]
+  }
+}

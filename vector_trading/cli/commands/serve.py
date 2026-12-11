@@ -102,6 +102,12 @@ def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[s
     return merged_hosts, merged_origins
 
 
+TLS_NETWORK_LINE = (
+    "TLS with a self-signed certificate: traffic is encrypted; "
+    "the phone app trusts only the fingerprint below"
+)
+
+
 def _access_line(hosts: list[str], origins: list[str]) -> str:
     names = ", ".join(["localhost", "any IP address", *hosts])
     pages = ", ".join(["same origin", "Vite dev", *origins])
@@ -127,7 +133,7 @@ def _format_banner(
     url = f"{scheme}://{host_disp}:{port}"
     net_cls = classify(advertised_host)
     if scheme == "https" and fingerprint is not None:
-        net_line = "TLS with a pinned certificate: traffic is encrypted"
+        net_line = TLS_NETWORK_LINE
     else:
         net_line = BANNER_NETWORK_LINES.get(net_cls, "traffic is NOT encrypted")
 
@@ -210,7 +216,7 @@ def add(app: typer.Typer) -> None:
             bool,
             typer.Option(
                 "--tls",
-                help="Serve HTTPS with a self-signed pinned certificate (with --remote).",
+                help="Serve HTTPS with a self-signed certificate (with --remote).",
             ),
         ] = False,
         no_scheduler: Annotated[

@@ -719,6 +719,17 @@ def test_serve_remote_tls_real_session(home: Path) -> None:
             assert me_resp.status_code == 200
             assert me_resp.json()["device_id"] == auth_data["device_id"]
 
+        # Plain HTTP on the TLS port gets no HTTP answer (Spec 30 section 5.9.1).
+        with socket.create_connection(("127.0.0.1", port), timeout=3.0) as plain:
+            plain.sendall(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            plain.settimeout(3.0)
+            try:
+                answer = plain.recv(4096)
+            except (ConnectionError, TimeoutError):
+                answer = b""
+        assert not answer.startswith(b"HTTP/")
+        assert b"healthz" not in answer
+
         # A client that trusts a different certificate refuses the connection.
         other = ensure_tls(home / "other-home", ["127.0.0.1"])
         other_context = ssl.create_default_context(cafile=str(other.cert_path))
@@ -766,6 +777,41 @@ def test_serve_banner_phone_line_is_the_spec_text() -> None:
         "  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts "
         "read, control paper trading, chat, update the PC; nothing else"
     ]
+
+
+def test_serve_banner_tls_network_line_is_the_spec_text() -> None:
+    """With --tls the network line says the certificate is self-signed, not "pinned" (Spec 30 §5.4)."""
+    from vector_trading.cli.commands.serve import _format_banner
+
+    fp = "ab" * 32
+    banner = _format_banner(
+        "workstation",
+        "127.0.0.1",
+        8765,
+        0,
+        [("127.0.0.1", "loopback")],
+        scheme="https",
+        fingerprint=fp,
+    )
+    lines = banner.splitlines()
+    assert lines[0].endswith("on https://127.0.0.1:8765")
+    assert lines[1] == (
+        "  network    TLS with a self-signed certificate: traffic is encrypted; "
+        "the phone app trusts only the fingerprint below"
+    )
+    assert lines[5] == f"  fingerprint {fp}"
+    assert "pinned certificate" not in banner
+    spec = (Path(__file__).resolve().parents[2] / "specs/30_MOBILE_REMOTE.md").read_text()
+    section = spec.split("### 5.4 ", 1)[1].split("### 5.5 ", 1)[0]
+    assert lines[1] in section.splitlines()
+
+
+def test_serve_tls_help_says_a_self_signed_certificate(pbt: Callable[..., Out]) -> None:
+    """The --tls help no longer says "pinned" (Spec 30 §5.9.4 point 8)."""
+    res = pbt("serve", "--help")
+    flat = " ".join((res.stdout + res.stderr).replace("│", " ").split())
+    assert "Serve HTTPS with a self-signed certificate (with --remote)." in flat
+    assert "pinned" not in flat
 
 
 def test_serve_banner_shows_the_pair_link_and_no_qr() -> None:

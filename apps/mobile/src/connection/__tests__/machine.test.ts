@@ -1,6 +1,7 @@
 import {
   transition,
   getRetryDelay,
+  shouldAutoRetry,
   defaultJitter,
   RETRY_DELAYS_S,
   type MachineContext,
@@ -100,6 +101,43 @@ describe("Connection State Machine (Spec 30 Section 6.6)", () => {
       // Subsequent failure keeps unreachable
       ctx = transition(ctx, { type: "TRANSPORT_FAILURE", kind: "NETWORK" });
       expect(ctx).toEqual({ state: "unreachable", failureCount: 6 });
+    });
+
+    it("moves to unreachable at once on a CERTIFICATE failure and does not retry on its own", () => {
+      let ctx: MachineContext = { state: "connected", failureCount: 0 };
+      expect(shouldAutoRetry({ state: "reconnecting", failureCount: 1 })).toBe(true);
+      expect(shouldAutoRetry({ state: "unreachable", failureCount: 6 })).toBe(true);
+
+      ctx = transition(ctx, { type: "TRANSPORT_FAILURE", kind: "CERTIFICATE" });
+
+      expect(ctx).toEqual({ state: "unreachable", failureCount: 1, certificate: true });
+      expect(shouldAutoRetry(ctx)).toBe(false);
+    });
+
+    it("tries once on Retry after a CERTIFICATE failure and stays unreachable if it fails again", () => {
+      let ctx: MachineContext = { state: "unreachable", failureCount: 1, certificate: true };
+
+      ctx = transition(ctx, { type: "USER_RETRY" });
+      expect(ctx).toEqual({ state: "checking", failureCount: 1 });
+
+      ctx = transition(ctx, { type: "RETRY_FAIL", kind: "CERTIFICATE" });
+      expect(ctx).toEqual({ state: "unreachable", failureCount: 2, certificate: true });
+      expect(shouldAutoRetry(ctx)).toBe(false);
+    });
+
+    it("clears the certificate failure when the retry succeeds or fails another way", () => {
+      const failed: MachineContext = { state: "checking", failureCount: 1, certificate: true };
+      expect(transition(failed, { type: "ME_SUCCESS" })).toEqual({ state: "connected", failureCount: 0 });
+      expect(transition(failed, { type: "TRANSPORT_FAILURE", kind: "NETWORK" })).toEqual({
+        state: "reconnecting",
+        failureCount: 2,
+      });
+    });
+
+    it("never retries on its own while unpaired, offline or checking", () => {
+      for (const state of ["unpaired", "offline", "checking", "connected"] as const) {
+        expect(shouldAutoRetry({ state, failureCount: 0 })).toBe(false);
+      }
     });
 
     it("handles RETRY_FAIL with explicit failure count", () => {
