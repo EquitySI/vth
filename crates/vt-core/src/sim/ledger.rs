@@ -150,20 +150,23 @@ fn read_error(e: polars::error::PolarsError) -> VtError {
     VtError::data(format!("a price column cannot be read: {e}."))
 }
 
-/// The bar interval label of the rows, as [`infer_interval`] gives it for the panel.
+/// The bar interval label of the rows given (a run passes the rows of its window), as
+/// [`infer_interval`] gives it for a panel.
 ///
 /// `infer_interval` counts the positive gaps between neighbouring rows of one symbol. The
 /// sequence `0, g1, 0, g2, ...` of one symbol has exactly the gaps `g1, g2, ...` (each step back
 /// to 0 is negative), so it is passed in place of the panel and its symbol strings.
-pub(crate) fn interval(rows: &[Row]) -> String {
+pub(crate) fn interval<'a>(rows: impl IntoIterator<Item = &'a Row>) -> String {
     let mut times = Vec::new();
-    for pair in rows.windows(2) {
-        if let [a, b] = pair {
-            if a.symbol == b.symbol && b.time > a.time {
+    let mut previous: Option<&Row> = None;
+    for row in rows {
+        if let Some(a) = previous {
+            if a.symbol == row.symbol && row.time > a.time {
                 times.push(0);
-                times.push(b.time - a.time);
+                times.push(row.time - a.time);
             }
         }
+        previous = Some(row);
     }
     let symbols = vec![String::new(); times.len()];
     infer_interval(&times, &symbols)
@@ -221,8 +224,6 @@ pub fn run_backtest(
         .validate(input.profile, !input.sectors.is_empty())?;
     validate_panel(input.panel)?;
     let (names, rows) = read_rows(input.panel, input.weights)?;
-    let interval = interval(&rows);
-    let symbol_count = names.len();
 
     let start = input.config.start.unwrap_or(DateTimeNs::MIN);
     let end = input.config.end.unwrap_or(DateTimeNs::MAX);
@@ -243,6 +244,17 @@ pub fn run_backtest(
              against the data range.",
         ));
     }
+
+    // What the diagnostics say about the data is about the window: a symbol that exists only
+    // after `end` is not one of the run (appending bars after `end` changes no output).
+    let mut seen = vec![false; names.len()];
+    for row in &window {
+        if let Some(flag) = seen.get_mut(row.symbol) {
+            *flag = true;
+        }
+    }
+    let symbol_count = seen.iter().filter(|s| **s).count();
+    let interval = interval(rows.iter().filter(|r| r.time >= start && r.time <= end));
 
     let profile = Arc::new(input.profile.clone());
     let max_leverage = input

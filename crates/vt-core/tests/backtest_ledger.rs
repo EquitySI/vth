@@ -877,3 +877,38 @@ fn a_duplicated_bar_is_refused_not_traded_twice() {
     let err = run(&quotes, &all(1.0, 5), &config()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Data, "{}", err.message);
 }
+
+/// Bars after `end` change nothing, diagnostics included: a symbol that exists only after `end`
+/// is not counted, and later bars at another spacing do not change the interval (invariant I3).
+#[test]
+fn bars_after_the_end_change_no_output_not_even_the_diagnostics() {
+    let end_config = BacktestConfig {
+        end: Some(4 * DAY),
+        ..config()
+    };
+    let before = one_symbol();
+    let mut after = one_symbol();
+    // B exists only after the end; A gets weekly bars after the end, and there are more of them
+    // than the daily gaps before it, so the most common gap of the whole panel is a week.
+    after.extend((5..=12).map(|d| ("A", d * 7, 130.0 + d as f64, 130.0 + d as f64, 1e9)));
+    after.extend((10..=13).map(|d| ("B", d * 7, 50.0, 50.0, 1e9)));
+    let weights = |quotes: &[Quote]| vec![Some(1.0); quotes.len()];
+
+    let clean = run(&before, &weights(&before), &end_config).unwrap();
+    let noisy = run(&after, &weights(&after), &end_config).unwrap();
+
+    assert_eq!(clean.diagnostics.symbols, 1);
+    assert_eq!(
+        noisy.diagnostics.symbols, 1,
+        "a symbol after the end is counted"
+    );
+    assert_eq!(clean.diagnostics.interval, "1d");
+    assert_eq!(
+        noisy.diagnostics.interval, "1d",
+        "bars after the end set the interval"
+    );
+    assert_eq!(noisy.diagnostics.bars, clean.diagnostics.bars);
+    let equity = |r: &BacktestResult| r.equity.iter().map(|e| e.equity).collect::<Vec<_>>();
+    assert_eq!(equity(&noisy), equity(&clean));
+    assert_eq!(noisy.trades.len(), clean.trades.len());
+}
