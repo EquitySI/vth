@@ -117,8 +117,24 @@ into a reduction and an increase.
 ```
 fee_rate = taker_fee_bps / 10000
 room     = equity * max_leverage * (1 - cash_buffer_pct) - gross
-max_open_qty = max(0, room) / (price * (1 + fee_rate))
+max_open_qty = max(0, room) / (price * (1 + max(1, max_leverage) * fee_rate))
 ```
+
+The fee of a fill lowers equity, and with it the limit `equity * max_leverage`, by `max_leverage`
+units per unit of fee. The divisor therefore charges the fee at the leverage it uses up, and never
+at less than 1. After a fill of `max_open_qty` at the decision price (before rounding down to the
+lot):
+
+```
+max_leverage * equity' - gross' = max_leverage * equity - gross - q * price * (1 + max_leverage * fee_rate)
+                               >= cash_buffer_pct * max_leverage * equity
+```
+
+so `gross' <= equity' * max_leverage` holds and at least the whole buffer stays as slack, which is
+what it is for (section 4.3). At `max_leverage <= 1` the divisor is `price * (1 + fee_rate)`, as
+before. Above 1 an increase is smaller by the ratio `(1 + fee_rate) / (1 + max_leverage * fee_rate)`
+when buying power binds: leverage 5 at 10 bps, cash 10,000, price 100: `496.51`, not `498.50`
+(whose gross 49,850 is over `equity' * 5 = 49,750.75`).
 
 If the increase would open a short position (selling when flat or short) and `profile.allow_short`
 is false, `max_open_qty` is `0`. `cash_buffer_pct` is the constructor argument (default from
@@ -260,6 +276,13 @@ nothing to the lot.
 
 - It does not look at stops, drawdown or position modes. That is the weight pipeline and the risk
   module ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)).
+- It does not bring an account back under its leverage limit because a price move put it over.
+  A reduction is sized on equity before its own fee, the tolerance band and the minimum quantity
+  and notional can skip a small one, and a target at or beyond the held size records `NO_CASH` and
+  trades nothing. The gross limit of the weight pipeline ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md),
+  step 7) caps every target at the limit, so the next decision reduces toward it as toward any
+  target. With equity at or below zero no position size meets the bound: every target is zero and
+  the position is closed in full.
 - It does not keep pending orders. Each bar it recomputes from the current account state.
 - It does not know about fill prices. A fill can still be reduced by the fill model
   ([Spec 10](10_BACKTEST_ENGINE.md), section 4.3).
@@ -340,7 +363,7 @@ account is flat. With `min_notional` 0 and `rebalance_tolerance_pct` 0, target 0
 - [ ] `SimAccount` satisfies the `Account` protocol (`isinstance` check with `runtime_checkable` plus the shared behaviour suite).
 - [ ] Examples E1 to E10 are unit tests.
 - [ ] Property test: for random targets and prices on a long-only profile with `max_leverage` 1, after reconcile and fill at the decision price, cash is never negative and no position is negative.
-- [ ] Property test: gross exposure never exceeds `equity * max_leverage` after fills at the decision price.
+- [ ] Property test (`crates/vt-core/tests/leverage_bound.rs`): after reconcile and fills at the decision price, gross exposure is at most the larger of `equity * max_leverage` and the gross exposure before the decision; an account at or under the limit before a decision is at or under it after, while `max_leverage * fee_rate < 1`. The test covers shorts, several symbols, a price move between decisions and targets beyond the limit.
 - [ ] Property test: `equity - initial_cash = realized_pnl + unrealized_pnl - fees_paid` to within `1e-6` of equity after random fill sequences.
 - [ ] Mirror test: flipping all signs of positions and mirroring prices around the entry mirrors the PnL.
 - [ ] `reconcile` is deterministic: same inputs, same output order.

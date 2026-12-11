@@ -354,6 +354,14 @@ impl Account for SimAccount {
         self.positions.get(symbol).map_or(0.0, |p| p.qty)
     }
 
+    /// Spec 08 section 3.4: `max(0, room) / (price * (1 + max(1, L) * fee_rate))`, with
+    /// `room = equity * L * (1 - buffer) - gross`.
+    ///
+    /// After a fill of that size at `price`, `L * equity - gross >= buffer * L * equity` (before
+    /// rounding to the lot), so the bound `gross <= equity * L` holds with the whole buffer left as
+    /// slack for a fill above the decision price. The fee counts `L` times because every unit of
+    /// it lowers equity, and so the limit, by `L` units. At `L <= 1` the factor is `1`, the rule
+    /// the buffer was sized for.
     fn max_open_qty(&self, _symbol: &str, side: OrderSide, price: f64, prices: &Prices) -> f64 {
         if side == OrderSide::Sell && !self.profile.allow_short {
             return 0.0;
@@ -364,7 +372,9 @@ impl Account for SimAccount {
         let fee_rate = self.profile.taker_fee_bps * BPS;
         let room = self.equity(prices) * self.max_leverage * (1.0 - self.cash_buffer_pct)
             - self.gross(prices);
-        room.max(0.0) / (price * (1.0 + fee_rate))
+        // The fee of the fill lowers equity, so the limit, by `max_leverage` units per unit of
+        // fee: the whole fee counts at the leverage it uses up, never less than 1.
+        room.max(0.0) / (price * (1.0 + self.max_leverage.max(1.0) * fee_rate))
     }
 
     fn apply_fill(&mut self, fill: &Fill) -> f64 {

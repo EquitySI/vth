@@ -107,7 +107,7 @@ I4 for `Series` in `crates/vt-frame/tests/properties.rs` and for alphas through 
 | I2 | **No future fill.** Every fill's timestamp is later than the decision time of the order that caused it. |
 | I3 | **No future data.** Appending arbitrary bars after `end` does not change any output. |
 | I4 | **Prefix property.** Every registered `ta` operator and every playbook alpha passes the prefix test on the sample data. The list is enumerated automatically from the registries, so a new operator is covered without anyone remembering. |
-| I5 | **Trading rules hold.** Every traded quantity is a multiple of the symbol's quantity step, at least its minimum quantity, and every non-exit order is at least its minimum notional. Without shorts and with leverage 1, cash and positions are never negative. Gross exposure never exceeds `equity * max_leverage`. |
+| I5 | **Trading rules hold.** Every traded quantity is a multiple of the symbol's quantity step, at least its minimum quantity, and every non-exit order is at least its minimum notional. Without shorts and with leverage 1, cash and positions are never negative. After fills at the decision price, gross exposure is at most the larger of `equity * max_leverage` and the gross exposure before the decision: an account at or under the limit before a decision is at or under it after, while `max_leverage * fee_rate < 1` (Spec 08, sections 3.4 and 4.4). |
 | I6 | **Limits hold.** After the pipeline, enabled caps are satisfied and no weight exceeds its raw absolute value. |
 | I7 | **Determinism.** Two identical runs produce byte-identical Parquet outputs. |
 | I8 | **Positions frame causality.** `price_time <= datetime` on every row. |
