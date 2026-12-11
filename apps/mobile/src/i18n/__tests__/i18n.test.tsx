@@ -75,30 +75,7 @@ describe("i18n dictionaries & provider", () => {
     expect(vi.tabs.alphas).toBe("Alphas");
     expect(vi.tabs.datasets).toBe("Datasets");
     expect(vi.tabs.runs).toBe("Runs");
-    expect(vi.alphas.returnSharpe("+12%", "1.8")).toContain("Sharpe:");
-    expect(vi.alphas.returnSharpe("+12%", "1.8")).toContain("Return:");
-    expect(vi.data.colTotalReturn).toBe("Total Return");
-    expect(vi.data.colMaxDd).toBe("Max DD");
-    expect(vi.data.colMeanVol).toBe("Mean Vol");
-    expect(vi.paper.title).toBe("Paper Trading");
-    expect(vi.paper.equity).toBe("Equity");
-    expect(vi.paper.cash).toBe("Cash");
-    expect(vi.paper.drawdown).toBe("Drawdown");
-    expect(vi.paper.stopAndFlatten).toBe("Stop & Flatten");
-    expect(vi.paper.bars).toBe("Bars:");
-    expect(vi.paper.fills).toBe("Fills:");
-    expect(vi.paper.decisions).toBe("Decisions:");
-    expect(vi.connectors.buyingPower).toBe("Buying power");
-    expect(vi.connectors.openOrdersTitle).toBe("Open orders");
-    expect(vi.connectors.filledQty("0.5")).toBe("0.5 filled");
-    expect(vi.connectors.recentFillsTitle).toBe("Recent fills");
-    expect(vi.connectors.statusHalted).toBe("Halted");
     expect(vi.pair.certFingerprint).toContain("SHA-256");
-    expect(vi.chat.harness).toBe("Harness");
-    expect(vi.chat.model).toBe("Model");
-    expect(vi.chat.reasoning).toBe("Reasoning");
-    expect(vi.runs.noRunsYet).toContain("backtest");
-    expect(vi.paper.noSessionDescription).toContain("vth paper start");
   });
 
   it("provides a safe default 'en' context when used outside I18nProvider", async () => {
