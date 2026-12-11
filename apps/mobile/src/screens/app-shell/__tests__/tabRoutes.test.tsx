@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { cleanup, screen, waitFor } from "@testing-library/react-native";
 import { useRouter } from "expo-router";
 import { useConnection } from "../../../connection/provider";
 import LiveRoute from "../../../../app/(tabs)/live";
@@ -8,11 +8,11 @@ import { renderIn } from "../../../design/primitives/__tests__/harness";
 import { useOpenAddress, useShell } from "../AppShell";
 import { setWidth } from "./width";
 
-// Research, Live and Bots open lists of the screens of today until their own views are ported; Menu opens the sheet.
+// Research and Bots open lists of the screens of today until their own views are ported; Live opens its cards; Menu opens the sheet.
 
 jest.mock("expo-router", () => {
   const { useEffect } = jest.requireActual("react");
-  return { useRouter: jest.fn(), useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]) };
+  return { useRouter: jest.fn(), Stack: { Screen: () => null }, useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]) };
 });
 jest.mock("../../../connection/provider", () => ({ useConnection: jest.fn() }));
 jest.mock("../AppShell", () => ({ useShell: jest.fn(), useOpenAddress: jest.fn() }));
@@ -44,20 +44,13 @@ describe("the Research tab", () => {
 });
 
 describe("the Live tab", () => {
-  it("lists Paper and, when the PC holds an account, Accounts", async () => {
+  it("opens the cards of Live: with no PC paired it says so, with Try again", async () => {
+    (useConnection as jest.Mock).mockReturnValue({ state: "unpaired", transport: null, pairing: null });
     await renderIn(<LiveRoute />);
 
-    await fireEvent.press(screen.getByRole("button", { name: /Open Paper$/ }));
-    await fireEvent.press(screen.getByRole("button", { name: /Open Accounts$/ }));
-    expect(open.mock.calls.map(([address]) => address)).toEqual(["/paper", "/connectors"]);
-  });
-
-  it("lists only Paper while the PC holds no account", async () => {
-    (useShell as jest.Mock).mockReturnValue({ openMenu, hasAccount: false });
-    await renderIn(<LiveRoute />);
-
-    expect(screen.getByRole("button", { name: /Open Paper$/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Open Accounts$/ })).toBeNull();
+    expect(screen.getByText("Live did not load")).toBeTruthy();
+    expect(screen.getByText(/Not paired with a PC\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Try again/ })).toBeTruthy();
   });
 });
 

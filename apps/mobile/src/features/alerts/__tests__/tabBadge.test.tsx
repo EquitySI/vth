@@ -28,10 +28,6 @@ jest.mock("../AlertCountsProvider", () => ({
   ...jest.requireActual("../AlertCountsProvider"),
   useAlertCounts: jest.fn(),
 }));
-jest.mock("../../connectors/api", () => ({
-  ...jest.requireActual("../../connectors/api"),
-  listAccounts: jest.fn().mockResolvedValue([]),
-}));
 
 function mockCounts(value: Partial<counts.AlertCountsValue>) {
   (counts.useAlertCounts as jest.Mock).mockReturnValue({ counts: null, state: "ready", refresh: jest.fn(), ...value });

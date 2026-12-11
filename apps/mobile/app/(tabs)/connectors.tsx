@@ -1,30 +1,30 @@
 import React, { useEffect, useState } from "react";
 import { BackHandler } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import type { ConnectorAccount } from "../../src/api/types";
-import { useConnection } from "../../src/connection/provider";
-import { AccountDetail } from "../../src/features/connectors/AccountDetail";
-import { ConnectorsScreen } from "../../src/features/connectors/ConnectorsScreen";
-import { listAccounts } from "../../src/features/connectors/api";
+import { AccountDetail } from "../../src/screens/account-detail/AccountDetail";
+import { Connectors } from "../../src/screens/connectors/Connectors";
+import { InTabs } from "../../src/screens/runs/RouteChrome";
+import { useLiveApi } from "../../src/screens/trading-shared/useLiveApi";
 
+// Accounts (S-18) and the detail of one account (S-19), two views of one route: `?account=KEY` opens the detail.
 export default function ConnectorsRoute() {
-  const [selected, setSelected] = useState<ConnectorAccount | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const params = useLocalSearchParams<{ account?: string | string[] }>();
   const router = useRouter();
-  const { transport } = useConnection();
+  const api = useLiveApi();
   const wanted = Array.isArray(params.account) ? params.account[0] : params.account;
 
-  // An alert's link opens the account pane of its key (Spec 30 section 14.9): the key is looked up
-  // in the PC's accounts, and one the PC does not list leaves the list open. The parameter is
-  // cleared once used, so the next alert for the same account opens it again.
+  // A link opens the account of its key (Spec 30 section 14.9): the key is looked up in the PC's accounts, and one the PC
+  // does not list leaves the list open. The parameter is cleared once used, so the next link for the same account opens it
+  // again.
   useEffect(() => {
-    if (!wanted || !transport) return;
+    if (!wanted || !api) return;
     let cancelled = false;
-    listAccounts(transport)
+    api
+      .accounts()
       .then((accounts) => {
         if (cancelled) return;
-        const found = accounts.find((account) => account.key === wanted);
-        if (found) setSelected(found);
+        if (accounts.some((account) => account.key === wanted)) setSelected(wanted);
         router.setParams({ account: undefined });
       })
       .catch(() => {
@@ -34,26 +34,20 @@ export default function ConnectorsRoute() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted, transport]);
+  }, [wanted, api]);
 
   useEffect(() => {
     if (!selected) return;
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        setSelected(null);
-        return true;
-      }
-    );
-    return () => {
-      subscription.remove();
-    };
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelected(null);
+      return true;
+    });
+    return () => subscription.remove();
   }, [selected]);
 
-  if (selected) {
-    return (
-      <AccountDetail account={selected} onBack={() => setSelected(null)} />
-    );
-  }
-  return <ConnectorsScreen onOpenAccount={setSelected} />;
+  return (
+    <InTabs>
+      {selected ? <AccountDetail api={api} accountKey={selected} onBack={() => setSelected(null)} /> : <Connectors api={api} onOpenAccount={setSelected} />}
+    </InTabs>
+  );
 }
