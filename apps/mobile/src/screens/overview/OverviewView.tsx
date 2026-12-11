@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { AlertBell, EmptyState, Screen, Stack, Text, useDevice } from "../../design/primitives";
 import { formatDateTime } from "../shared/format";
-import { AppAccounts, AppGoTo, AppRuns } from "./AppHome";
+import { HomeAccounts } from "../trading-shared/HomeAccounts";
+import { AppGoTo, AppRuns } from "./AppHome";
 import { bellOf } from "./alertsModel";
 import { Figures } from "./Cards";
 import { ErrorNotice } from "./ErrorNotice";
@@ -9,8 +10,8 @@ import { anySlow, firstError, loadingCards, overviewMode, type CardKey, type Ove
 
 // S-03: Home on the phone and the tablet (Spec 16 sections 12.2, 18.3): three figures (live accounts, paper, unread
 // alerts), the live accounts and the five latest runs as grouped lists, and the ways into the other views. The bell
-// of the alerts is in a phone's header; a tablet has it at the bottom of the side rail. Halt on an account is
-// NEXT-52's, and Generate examples is the PC's: an empty PC says where to start.
+// of the alerts is in a phone's header; a tablet has it at the bottom of the side rail. A live account has Halt
+// beside its name (NEXT-52); Generate examples is the PC's: an empty PC says where to start.
 
 export interface OverviewViewProps {
   cards: OverviewCards;
@@ -42,7 +43,7 @@ export function OverviewView({ cards: loaded, onRetry, onOpen, linkDown = false 
     body = (
       <Stack gap={3}>
         <Figures cards={cards} onOpen={onOpen} onRetry={onRetry} />
-        <AppAccounts state={cards.live} onRetry={retry("live")} onOpen={onOpen} says />
+        <HomeAccounts state={cards.live} onRetry={retry("live")} onOpen={onOpen} says />
         <AppRuns state={cards.recent} onRetry={retry("recent")} onOpen={onOpen} />
         <AppGoTo onOpen={onOpen} />
       </Stack>
