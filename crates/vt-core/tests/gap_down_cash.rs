@@ -31,7 +31,11 @@ fn rotation(a_gap: f64) -> (DataFrame, Vec<Option<f64>>) {
     let mut rows = Vec::new();
     for symbol in ["A", "B"] {
         for day in 1..=DAYS {
-            let price = if symbol == "A" && day >= 6 { a_gap } else { 100.0 };
+            let price = if symbol == "A" && day >= 6 {
+                a_gap
+            } else {
+                100.0
+            };
             let weight = match (symbol, day) {
                 ("A", d) if d < 5 => 1.0,
                 ("B", d) if d >= 5 => 1.0,
@@ -47,7 +51,11 @@ fn rotation(a_gap: f64) -> (DataFrame, Vec<Option<f64>>) {
             datetime_series("datetime", rows.iter().map(|r| r.1 * DAY).collect())
                 .unwrap()
                 .into(),
-            Series::new("symbol".into(), rows.iter().map(|r| r.0).collect::<Vec<_>>()).into(),
+            Series::new(
+                "symbol".into(),
+                rows.iter().map(|r| r.0).collect::<Vec<_>>(),
+            )
+            .into(),
             Series::new("open".into(), col(|r| r.2)).into(),
             Series::new("high".into(), col(|r| r.2)).into(),
             Series::new("low".into(), col(|r| r.2)).into(),
@@ -117,7 +125,10 @@ fn a_purchase_funded_by_a_sale_that_gapped_down_is_cut_to_the_cash_left() {
         .filter(|t| t.fill.timestamp == 6 * DAY)
         .collect();
     let sold = &day6[0].fill;
-    assert_eq!((sold.symbol.as_str(), sold.side, sold.qty), ("A", OrderSide::Sell, 99.7));
+    assert_eq!(
+        (sold.symbol.as_str(), sold.side, sold.qty),
+        ("A", OrderSide::Sell, 99.7)
+    );
     assert!(close(sold.price, 90.0));
     let bought = &day6[1].fill;
     assert_eq!((bought.symbol.as_str(), bought.side), ("B", OrderSide::Buy));
