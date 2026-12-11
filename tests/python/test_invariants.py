@@ -412,7 +412,9 @@ def check_i1(run: Run, equity: Table | None = None, trades: Table | None = None)
             ("equity", step.equity, table["equity"][i]),
         ):
             if not close(mine, theirs, cash0):
-                found.append(f"I1 {run.alpha}/{run.scenario} {step.when}: {name} {theirs} != {mine}")
+                found.append(
+                    f"I1 {run.alpha}/{run.scenario} {step.when}: {name} {theirs} != {mine}"
+                )
         if not close(table["cash"][i] + table["positions_value"][i], table["equity"][i], cash0):
             found.append(f"I1 {run.alpha}/{run.scenario} {step.when}: equity is not cash + value")
         gain = step.realized + step.unrealized - step.fees
@@ -525,7 +527,9 @@ def check_i5(run: Run, trades: Table | None = None, equity: Table | None = None)
             found.append(f"{label}: below the minimum quantity {min_qty}")
         notional = fill.qty * decided.get((previous.get(fill.when), fill.symbol), fill.price)
         if notional < min_notional * (1 - EPS):
-            found.append(f"{label}: order value {notional} below the minimum notional {min_notional}")
+            found.append(
+                f"{label}: order value {notional} below the minimum notional {min_notional}"
+            )
     if not run.profile["allow_short"] and run.profile["max_leverage"] <= 1.0:
         table = equity if equity is not None else run.equity
         for i, step in enumerate(steps):
@@ -547,8 +551,10 @@ def check_leverage_bound(
     slippage, so a fill at the next open is a fill at the decision price. Returns the problems,
     the number of bars that had fills and how many of them ended within 5% of the bound.
     """
-    limit = leverage if leverage is not None else min(
-        run.profile["max_leverage"], run.risk["max_gross_leverage"]
+    limit = (
+        leverage
+        if leverage is not None
+        else min(run.profile["max_leverage"], run.risk["max_gross_leverage"])
     )
     fee_rate = run.profile["taker_fee_bps"] / 1e4
     assert limit * fee_rate < 1.0, "the bound is stated only while max_leverage * fee_rate < 1"
@@ -697,7 +703,7 @@ def test_every_scenario_exercises_the_rules_it_checks(stack: Stack) -> None:
 def gap_free_panel(seed: int, symbols: int = 4, bars: int = 240) -> Any:
     """Random walks in which each bar opens at the previous close, with a random target weight in
     a ``weight`` column (raw gross up to 4 times equity, long and short, and many zeros)."""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - seeded test data
     start = datetime(2026, 1, 1, tzinfo=UTC)
     columns: dict[str, list[Any]] = {
         k: [] for k in ("datetime", "symbol", "open", "high", "low", "close", "volume", "weight")
@@ -783,7 +789,9 @@ def test_i1_fails_when_the_fees_or_the_equity_do_not_add_up(perp: Run) -> None:
     fees = list(perp.trades["fee"])
     fees[10] *= 1.5
     assert check_i1(perp, trades={**perp.trades, "fee": fees})
-    assert check_i1(perp, equity=with_value(perp.equity, "equity", 500, perp.equity["equity"][500] + 1.0))
+    assert check_i1(
+        perp, equity=with_value(perp.equity, "equity", 500, perp.equity["equity"][500] + 1.0)
+    )
     assert check_i1(perp, equity=with_value(perp.equity, "cash", 500, 0.0))
 
 
@@ -836,3 +844,406 @@ def test_i8_fails_when_a_price_comes_from_after_the_decision(perp: Run) -> None:
     later = perp.positions["datetime"][7] + timedelta(hours=1)
     assert check_i8(perp, positions=with_value(perp.positions, "price_time", 7, later))
     assert check_i8(perp, positions=with_value(perp.positions, "price", 7, 1.0))
+
+
+# -- I3: no future data -----------------------------------------------------------------------
+
+#: The sample's first 1,500 hourly bars; the run ends at this bar and the rest is the future.
+END_BAR = 900
+GARBAGE_BARS = 60
+
+
+def outputs(result: Any) -> dict[str, Any]:
+    """Everything a backtest returns that depends on the data."""
+    return {
+        "equity": dict(result.equity),
+        "trades": dict(result.trades),
+        "positions": dict(result.positions or {}),
+        "rejections": dict(result.rejections),
+        "metrics": dict(result.metrics),
+        "events": list(result.events),
+        "diagnostics": {k: v for k, v in result.diagnostics.items() if k != "bars"},
+    }
+
+
+def garbage_after(path: Path, end: datetime, target: Path, seed: int) -> Path:
+    """The panel at ``path`` cut at ``end``, then ``GARBAGE_BARS`` arbitrary bars after it: wild
+    prices and volumes in every symbol, and a symbol that exists only in the future."""
+    rng = random.Random(seed)  # noqa: S311 - seeded test data
+    base = pl.read_parquet(path)
+    time_type = base.schema["datetime"]
+    if time_type.time_zone is None:  # type: ignore[union-attr]
+        end = end.replace(tzinfo=None)
+    kept = base.filter(pl.col("datetime") <= end)
+    step = timedelta(hours=1)
+    rows: list[dict[str, Any]] = []
+    for symbol in [*sorted(kept["symbol"].unique().to_list()), "ZZZUSDT"]:
+        price = rng.uniform(1.0, 1000.0)
+        for n in range(1, GARBAGE_BARS + 1):
+            opened, price = price, price * rng.choice((0.2, 0.7, 1.0, 1.4, 5.0))
+            high, low = max(opened, price) * 1.5, min(opened, price) * 0.5
+            rows.append(
+                {
+                    "datetime": end + n * step, "symbol": symbol, "open": opened, "high": high,
+                    "low": low, "close": price, "volume": rng.uniform(0.0, 1e9),
+                }
+            )  # fmt: skip
+    future = pl.DataFrame(rows).with_columns(pl.col("datetime").cast(time_type))
+    pl.concat([kept, future]).sort(["symbol", "datetime"]).write_parquet(target)
+    return target
+
+
+@pytest.fixture(scope="module")
+def i3_panels(stack: Stack) -> tuple[datetime, Any, Any]:
+    """The cut-off bar, the sample cut there, and the sample cut there with garbage after it."""
+    sample = stack.frames["sample"]
+    end = sorted(set(sample["datetime"].to_list()))[END_BAR]
+    cut = sample.slice_time(None, end)
+    path = stack.home / "data" / "sample_panel.parquet"
+    noisy = vt.load_data(garbage_after(path, end, stack.home / "garbage.parquet", seed=3))
+    return end, cut, noisy
+
+
+@pytest.mark.parametrize("alpha", ALPHAS)
+def test_i3_bars_appended_after_the_end_change_nothing(
+    stack: Stack, i3_panels: tuple[datetime, Any, Any], alpha: str
+) -> None:
+    end, cut, noisy = i3_panels
+    full = stack.frames["sample"]
+    config = {"check": False, "end": end}
+    runs = {
+        "real future": vt.backtest(full, alpha, config=config),
+        "garbage future": vt.backtest(noisy, alpha, config=config),
+        "no future": vt.backtest(cut, alpha, config={"check": False}),
+    }
+    expected = outputs(runs["no future"])
+    for name in ("real future", "garbage future"):
+        assert outputs(runs[name]) == expected, name
+
+
+def test_i3_the_garbage_would_show_if_it_were_read(stack: Stack, i3_panels: Any) -> None:
+    """The control: without ``end`` the same alpha on the same panels gives other results, so the
+    equality of the test above is a statement about ``end``, not about harmless data."""
+    end, cut, noisy = i3_panels
+    alpha = "demo_trend"
+    with_garbage = outputs(vt.backtest(noisy, alpha, config={"check": False}))
+    without = outputs(vt.backtest(cut, alpha, config={"check": False}))
+    assert without["trades"]["qty"], "the run must trade for the comparison to mean anything"
+    assert with_garbage["equity"]["datetime"][-1] > end
+    assert with_garbage["trades"] != without["trades"]
+    assert with_garbage["metrics"] != without["metrics"]
+
+
+# -- I4: the prefix property of every operator and every playbook alpha ---------------------------
+
+PREFIX_ATOL, PREFIX_RTOL = 1e-9, 1e-6  # the defaults of ``vth check``
+#: The bars at which the panel is cut: very short prefixes, where windows are not full, and long.
+CUTS = (2, 7, 31, 120, 480, 1100)
+
+
+def operator_inputs(spec: Mapping[str, Any], frame: Any) -> list[Any]:
+    """One argument for each input an operator names: a column of the panel, a derived series, or
+    the panel itself."""
+    derived: dict[str, Callable[[Any], Any]] = {
+        "x": lambda f: f["close"],
+        "s": lambda f: f["close"],
+        "y": lambda f: f["volume"],
+        "benchmark": lambda f: f["volume"],
+        "group": lambda f: f["close"] * 0.0,
+        "a": lambda f: f["open"],
+        "b": lambda f: f["close"],
+        "cond": lambda f: f["close"] > f["open"],
+        "entry": lambda f: f["close"] > f["open"],
+        "exit": lambda f: f["close"] < f["open"],
+        "anchor": lambda f: f["close"] > f["open"],
+        "df_or_dt": lambda f: f,
+    }
+    return [derived[name](frame) if name in derived else frame[name] for name in spec["inputs"]]
+
+
+def operator_params(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """The parameters an operator cannot do without: the ones the registry lists with no default
+    (``n``, ``symbol``) and the annualizing keyword the operators require."""
+    extra = {"n": 2, "symbol": "BTCUSDT", "periods_per_year": 365.0}
+    return {p["name"]: extra[p["name"]] for p in spec["params"] if p["name"] in extra}
+
+
+def flat(output: Any) -> list[list[Any]]:
+    """The columns an operator returns, as lists, one list per output."""
+    return [s.to_list() for s in (output if isinstance(output, tuple) else (output,))]
+
+
+def same(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        return a is b
+    if isinstance(a, float) and isinstance(b, float):
+        if math.isnan(a) or math.isnan(b):
+            return math.isnan(a) and math.isnan(b)
+        return math.isclose(a, b, rel_tol=PREFIX_RTOL, abs_tol=PREFIX_ATOL)
+    return bool(a == b)
+
+
+def prefix_mismatches(
+    call: Callable[[Any], Any], frame: Any, cuts: Sequence[int] = CUTS
+) -> Problems:
+    """Apply ``call`` to the whole panel and to the panel cut after each bar in ``cuts``; the
+    rows of a cut must equal the same rows of the whole (Spec 06 section 3)."""
+    times = [t for t in frame["datetime"].to_list()]
+    bar_times = sorted(set(times))
+    whole = flat(call(frame))
+    found: Problems = []
+    for cut in cuts:
+        when = bar_times[min(cut, len(bar_times) - 1)]
+        rows = [i for i, t in enumerate(times) if t <= when]
+        part = flat(call(frame.slice_time(None, when)))
+        for k, (full, cut_out) in enumerate(zip(whole, part, strict=True)):
+            if len(cut_out) != len(rows):
+                found.append(f"output {k} has {len(cut_out)} rows after a cut at {when}")
+                continue
+            for i, got in zip(rows, cut_out, strict=True):
+                if not same(full[i], got):
+                    found.append(
+                        f"output {k} row {i}: {full[i]} whole, {got} after a cut at {when}"
+                    )
+                    break
+    return found
+
+
+@pytest.mark.parametrize("spec", OPERATORS, ids=[s["name"] for s in OPERATORS])
+def test_i4_every_registered_operator_passes_the_prefix_test(
+    stack: Stack, spec: Mapping[str, Any]
+) -> None:
+    frame = stack.frames["sample"]
+    op = getattr(ta, spec["name"])
+    params = operator_params(spec)
+
+    def call(f: Any) -> Any:
+        return op(*operator_inputs(spec, f), **params)
+
+    assert any(v is not None and v == v for col in flat(call(frame)) for v in col), "all null"
+    problems = prefix_mismatches(call, frame)
+    assert not problems, f"{spec['name']} reads later bars:\n" + "\n".join(problems[:5])
+
+
+def test_i4_the_operator_list_is_the_one_vth_ta_list_prints(stack: Stack) -> None:
+    listed = vth_json(stack.home, "ta", "list")["items"]
+    assert sorted(i["name"] for i in listed) == sorted(s["name"] for s in OPERATORS)
+    assert len(OPERATORS) > 100
+    for item in listed:  # an operator the helpers cannot feed would be silently skipped
+        spec = next(s for s in OPERATORS if s["name"] == item["name"])
+        assert item["inputs"] == spec["inputs"]
+
+
+def test_i4_the_prefix_test_can_fail(stack: Stack) -> None:
+    """A custom operator that returns the number of rows it sees reads the future."""
+
+    def row_count(x: Any) -> Any:
+        return x * 0.0 + float(len(x))
+
+    ta.register_ta("ts_row_count")(row_count)
+    try:
+        problems = prefix_mismatches(lambda f: ta.ts_row_count(f["close"]), stack.frames["sample"])
+    finally:
+        ta.clear_custom()
+    assert problems
+
+
+@pytest.mark.parametrize("alpha", ALPHAS)
+def test_i4_every_playbook_alpha_passes_the_prefix_test(stack: Stack, alpha: str) -> None:
+    report = vt.check_alpha(stack.frames["sample"], alpha, samples=12, lookback=False)
+    assert report.prefix_status == "PASS", report.message
+    assert report.prefix_bars_tested >= 10 and not report.prefix_mismatches
+
+
+LEAKY_ALPHA = """from vector_trading import DataFrame, Series, register_alpha, ta
+
+
+def row_count(x: Series) -> Series:
+    return x * 0.0 + float(len(x))
+
+
+if 'ts_row_count' not in ta.CUSTOM:
+    ta.register_ta('ts_row_count')(row_count)
+
+
+@register_alpha(name='leaky')
+def leaky(df: DataFrame) -> Series:
+    return ta.ts_row_count(df['close'])
+"""
+
+
+def test_i4_the_alpha_check_can_fail(
+    stack: Stack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "leaky.py").write_text(LEAKY_ALPHA)
+    monkeypatch.setenv("VT_ALPHAS_DIR", str(tmp_path))
+    registry.clear()
+    try:
+        report = vt.check_alpha(stack.frames["sample"], "leaky", samples=12, lookback=False)
+    finally:
+        registry.clear()
+        ta.clear_custom()
+    assert report.prefix_status == "FAIL" and report.prefix_mismatches
+
+
+def test_i4_the_alpha_list_is_the_one_vth_alphas_list_prints(stack: Stack) -> None:
+    assert not ALPHA_LOAD_ERRORS, ALPHA_LOAD_ERRORS
+    listed = vth_json(stack.home, "alphas", "list")["items"]
+    assert sorted(a["name"] for a in listed) == sorted(ALPHAS)
+    assert all(a["error"] is None for a in listed)
+    assert len(ALPHAS) >= len(list(ALPHAS_DIR.glob("*.py")))  # no file registers nothing
+
+
+# -- I7: determinism ---------------------------------------------------------------------------
+
+#: Runs every alpha in a fresh process and writes what ``BacktestResult.to_parquet`` writes.
+WRITE_RUNS = """
+import json, sys
+from pathlib import Path
+import vector_trading as vt
+
+out, data, setup, *alphas = sys.argv[1:]
+setup = json.loads(setup)
+frame = vt.load_data(data)
+for name in alphas:
+    result = vt.backtest(
+        frame, name, profile=setup["profile"], config=setup["config"], risk=setup["risk"],
+        instruments=setup["instruments"],
+    )
+    result.to_parquet(Path(out) / name)
+"""
+
+
+def digests(directory: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(directory)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+def write_runs(
+    stack: Stack, out: Path, scenario: str, alphas: Sequence[str], **env: str
+) -> dict[str, str]:
+    spec = SCENARIOS[scenario]
+    setup = {
+        "profile": spec.profile,
+        "config": spec.config,
+        "risk": spec.risk,
+        "instruments": spec.instruments,
+    }
+    data = stack.home / "data" / "sample_panel.parquet"
+    done = subprocess.run(
+        [sys.executable, "-c", WRITE_RUNS, str(out), str(data), json.dumps(setup), *alphas],
+        capture_output=True,
+        text=True,
+        env=cli_env(stack.home, **env),
+        timeout=600,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return digests(out)
+
+
+def test_i7_two_runs_write_byte_identical_parquet_and_json(stack: Stack, tmp_path: Path) -> None:
+    """Every alpha, in a fresh process each time: ``equity``, ``trades`` and ``positions`` as
+    Parquet and ``result.json``, with the default thread count and with ``POLARS_MAX_THREADS=1``."""
+    first = write_runs(stack, tmp_path / "a", "perp", ALPHAS)
+    again = write_runs(stack, tmp_path / "b", "perp", ALPHAS)
+    one_thread = write_runs(stack, tmp_path / "c", "perp", ALPHAS, POLARS_MAX_THREADS="1")
+    assert len(first) == 4 * len(ALPHAS)
+    assert first == again, "two identical runs differ"
+    assert first == one_thread, "the thread count changes the output"
+
+
+def test_i7_the_comparison_can_fail(stack: Stack, tmp_path: Path) -> None:
+    """Another slippage is another run: its files must not hash like the first run's."""
+    first = write_runs(stack, tmp_path / "a", "spot", ["demo_trend"])
+    spec = SCENARIOS["spot"]
+    other = {**SCENARIOS, "spot": replace(spec, config={**spec.config, "slippage_bps": 6.0})}
+    saved = dict(SCENARIOS)
+    SCENARIOS.update(other)
+    try:
+        changed = write_runs(stack, tmp_path / "b", "spot", ["demo_trend"])
+    finally:
+        SCENARIOS.update(saved)
+    assert first != changed
+    assert first["demo_trend/equity.parquet"] != changed["demo_trend/equity.parquet"]
+
+
+#: The fields of ``vth backtest --json`` that name this run or measure its wall time (the run id,
+#: the duration of the command and the milliseconds the alpha took); everything else is data.
+RUN_FIELDS = ("run_id", "duration_ms")
+
+
+def data_of(document: dict[str, Any]) -> dict[str, Any]:
+    kept = {k: v for k, v in document.items() if k not in RUN_FIELDS}
+    kept["diagnostics"] = {k: v for k, v in document["diagnostics"].items() if k != "alpha_ms"}
+    return kept
+
+
+CLI_RISK = json.dumps({"max_gross_leverage": 1.2, "max_asset_weight": 0.5, "stop_loss_pct": 0.03})
+
+
+def cli_backtest(home: Path, alpha: str, **env: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """``vth backtest --json`` and the three tables of the stored run, exported as Parquet."""
+    args = ["backtest", "-a", alpha, "-d", "sample_panel", "-p", "binance_perp", "--rerun"]
+    data = vth_json(home, *args, "--risk", CLI_RISK, **env)
+    tables: dict[str, bytes] = {}
+    for what in ("equity", "trades", "positions"):
+        target = home / f"{data['run_id']}_{what}.parquet"
+        vth_json(home, "runs", "export", data["run_id"], "--what", what, "-o", str(target), **env)
+        tables[what] = target.read_bytes()
+    return data_of(data), tables
+
+
+@pytest.mark.parametrize("alpha", ["cs_momentum", "demo_trend"])
+def test_i7_the_command_gives_the_same_json_and_parquet_every_time(
+    stack: Stack, alpha: str
+) -> None:
+    home = stack.home
+    first = cli_backtest(home, alpha)
+    again = cli_backtest(home, alpha)
+    one_thread = cli_backtest(home, alpha, POLARS_MAX_THREADS="1")
+    assert first[0]["trades_count"] > 0
+    for name, other in (("a second run", again), ("one thread", one_thread)):
+        assert json.dumps(first[0], sort_keys=True) == json.dumps(other[0], sort_keys=True), name
+        assert first[1] == other[1], name
+
+
+def test_i7_the_json_comparison_can_fail(stack: Stack) -> None:
+    first = cli_backtest(stack.home, "demo_trend")
+    data = vth_json(
+        stack.home, "backtest", "-a", "demo_trend", "-d", "sample_panel", "-p", "binance_perp",
+        "--rerun", "--risk", CLI_RISK, "--slippage-bps", "6",
+    )  # fmt: skip
+    assert data_of(data) != first[0]
+
+
+# -- I10: the public API -----------------------------------------------------------------------
+
+
+def api_differences(exported: Sequence[str], stored: Sequence[str]) -> Problems:
+    found = [
+        f"exported but not in public_api.txt: {n}" for n in sorted(set(exported) - set(stored))
+    ]
+    found += [
+        f"in public_api.txt but not exported: {n}" for n in sorted(set(stored) - set(exported))
+    ]
+    found += [f"listed twice: {n}" for n in sorted({n for n in exported if exported.count(n) > 1})]
+    return found
+
+
+def test_i10_the_exported_names_equal_the_stored_list() -> None:
+    stored = PUBLIC_API.read_text(encoding="utf-8").splitlines()
+    assert stored == sorted(stored), "public_api.txt is one name per line, sorted"
+    assert api_differences(list(vt.__all__), stored) == []
+    for name in stored:  # every stored name is importable, including the lazy ones
+        assert getattr(vt, name) is not None, name
+
+
+def test_i10_the_comparison_can_fail() -> None:
+    names = list(vt.__all__)
+    assert api_differences(names, names[1:])  # a name was added and not stored
+    assert api_differences(names[1:], names)  # a name was removed and still stored
+    assert api_differences([*names, names[0]], names)  # a name listed twice
