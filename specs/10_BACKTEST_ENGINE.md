@@ -186,6 +186,8 @@ Rules:
 
 `diagnostics` keys: `checked` (bool), `check_bars`, `rule_counts` (per `RuleCode`), `rejection_counts`
 (per `RejectCode`), `bars`, `symbols`, `interval`, `fill_at`, `seconds_alpha`, `seconds_ledger`.
+`bars`, `symbols` and `interval` describe the bars from `start` to `end`: a symbol that has a bar only
+after `end`, or bars after `end` at another spacing, change none of them (invariant I3).
 
 `BacktestResult` is a Rust struct (exposed read-only to Python) holding the `equity`, `trades` and
 `positions` tables, `metrics`, `diagnostics`, `events`, the alpha name, parameters, data fingerprint

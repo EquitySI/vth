@@ -95,10 +95,13 @@ Property tests use the `PROPTEST_CASES` environment variable (default 256, night
 
 ## 4. System invariants
 
-These are to be tested over several alphas, profiles and random seeds; the suite is not written yet
-([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 13). Today some are checked on their own:
-I1 and I5 by property tests in `crates/vt-core/tests/account_properties.rs`, the prefix property of
-I4 for `Series` in `crates/vt-frame/tests/properties.rs` and for alphas through the check service in
+They are tested over every playbook alpha, three market settings (spot, a perpetual with shorts and
+caps, a stock panel with board lots) and seeded random panels, on the real stack, in
+`tests/python/test_invariants.py` (I1 to I8 and I10; I9 waits for the JSON Schema files, section 13 of
+[Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Each check is also run on a copy with one deliberate
+defect and must fail there. Some are also checked on their own: I1 and I5 by property tests in
+`crates/vt-core/tests/account_properties.rs`, the prefix property of I4 for `Series` in
+`crates/vt-frame/tests/properties.rs` and for alphas through the check service in
 `tests/python/test_prefix_check.py`. A change that breaks one is wrong, whatever else it improves.
 
 | # | Invariant |
@@ -222,7 +225,7 @@ deleted within two working days. It is never marked "retry".
 
 - [ ] The layout of section 2 exists and CI runs the jobs of section 9.
 - [ ] The fixtures of section 7 exist where that section says.
-- [ ] The invariant suites cover I1 to I10.
+- [ ] The invariant suite covers I1 to I10: `tests/python/test_invariants.py` covers I1 to I8 and I10; I9 is open.
 - [ ] Operators and playbook alphas are enumerated automatically for I4.
 - [ ] Coverage gates are enforced.
 - [ ] The golden update flag exists for Rust and Python and is documented.
