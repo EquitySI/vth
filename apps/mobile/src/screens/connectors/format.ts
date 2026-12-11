@@ -1,4 +1,4 @@
-import type { AccountRow, ConnectorInfo } from "../../design/contract/connectors";
+import type { AccountRow } from "../../design/contract/connectors";
 import { EMPTY, formatCount, formatDecimalString } from "../shared/format";
 
 // How accounts and connectors read. Money is a string and stays as given: only thousands separators.
@@ -21,16 +21,4 @@ export function limitLines(account: Pick<AccountRow, "caps_currency" | "max_orde
     account.max_order_value === null ? "No order limit" : `Order ${money(account.max_order_value, currency)}`,
     day.length === 0 ? "No daily limit" : `Day ${day.join(", ")}`,
   ];
-}
-
-export function connectorName(connectors: readonly ConnectorInfo[], id: string): string {
-  return connectors.find((connector) => connector.id === id)?.name ?? id;
-}
-
-export function venueCount(accounts: readonly AccountRow[], connectors: readonly ConnectorInfo[]): number {
-  return new Set(accounts.map((account) => connectors.find((connector) => connector.id === account.connector)?.venue ?? account.connector)).size;
-}
-
-export function orderTypes(connector: ConnectorInfo): string {
-  return connector.capabilities.order_types.map((type) => (type === "MARKET" ? "Market" : "Limit")).join(", ");
 }

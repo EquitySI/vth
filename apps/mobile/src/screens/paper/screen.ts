@@ -64,12 +64,3 @@ export function paperReducer(ui: PaperUi, action: PaperAction): PaperUi {
 export function queryOf(ui: PaperUi): PaperQuery {
   return { table: ui.tab, limit: ui.rows };
 }
-
-/** The open table is the part of the view a person wants back, so it is in the address. */
-export function paperTabOf(query: URLSearchParams): PaperTab {
-  return query.get("table") === "decisions" ? "decisions" : "fills";
-}
-
-export function paperAddressOf(tab: PaperTab): string {
-  return tab === "fills" ? "/paper" : `/paper?table=${tab}`;
-}
