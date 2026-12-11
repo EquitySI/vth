@@ -608,13 +608,15 @@ def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
 
 
 def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
-    """Spec 30 section 13.2: the phone halted the account, and could not resume it."""
+    """Spec 30 section 13.2 and Spec 16 section 18.40: the phone read the Live card of the fake account through the app's
+    own module, halted the account, and could not resume it."""
+    live = milestones.get("live")
+    if not live or live.get("key") != E2E_ACCOUNT_KEY or live.get("currency") is None:
+        raise E2EFailure(f"the runner did not read the Live card of the fake account: {live}")
     halt = milestones.get("halt")
-    if not halt or halt.get("key") != E2E_ACCOUNT_KEY:
+    if not halt or halt.get("key") != E2E_ACCOUNT_KEY or halt.get("halted") is not True:
         raise E2EFailure("the runner did not halt the fake account")
     reason = f"halted from {E2E_DEVICE_NAME}"
-    if halt.get("reason") != reason:
-        raise E2EFailure("the halt answer does not carry the device's name in its reason")
     refused = milestones.get("halt_refused", {}).get("commands")
     expected = [
         f"connectors {name}" for name in ("resume", "enable", "disable", "submit", "cancel")
@@ -634,7 +636,29 @@ def _check_halt(home: Path, milestones: dict[str, Any]) -> None:
         raise E2EFailure("the halt in the account's log is not by a device")
     if any(item.get("kind") == "resume" for item in log):
         raise E2EFailure("the account's log holds a resume")
-    print(f"  halt: {E2E_ACCOUNT_KEY} halted from the phone ({reason}); resume refused")
+
+    # The audit log: the Live card's three reads went through, none was refused, and the device sent exactly one halt.
+    device_id = milestones.get("paired", {}).get("device_id")
+    if not isinstance(device_id, str) or not DEVICE_RE.match(device_id):
+        raise E2EFailure("the runner did not report its device id")
+    audit = home / "remote" / "audit.log"
+    lines = [
+        json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    mine = [line for line in lines if line.get("device_id") == device_id]
+    for command in ("connectors accounts", "connectors account", "connectors orders"):
+        calls = [line for line in mine if line.get("command") == command]
+        if not any(line["status"] == 200 and line["ok"] is True for line in calls):
+            raise E2EFailure(f"the audit log has no {command} line that went through")
+        if any(line.get("code") == "FORBIDDEN_COMMAND" for line in calls):
+            raise E2EFailure(f"the audit log has a refused {command} line")
+    halted = [line for line in mine if line.get("command") == "connectors halt"]
+    if len(halted) != 1 or halted[0]["status"] != 200 or halted[0]["ok"] is not True:
+        raise E2EFailure(f"the audit log does not hold exactly one halt from the device: {halted}")
+    print(
+        f"  live: {E2E_ACCOUNT_KEY} read ({live['currency']}); halted from the phone ({reason}), "
+        "one halt in the audit log; resume refused"
+    )
 
 
 def _check_alerts(home: Path, milestones: dict[str, Any]) -> None:

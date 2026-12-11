@@ -51,11 +51,9 @@ export function HaltSheet({ model, account, onCancel, onConfirm }: HaltSheetProp
           <Notice
             tone="danger"
             title={`${key} was not halted`}
-            action={model.error.retryable ? { label: "Try again", onPress: onConfirm } : undefined}
+            action={{ label: "Try again", onPress: onConfirm }}
           >
-            {`${errorText(model.error)} ${account && account.status !== "live" ? "It is not halted." : "It may still be trading."}${
-              model.error.retryable ? " If it keeps failing, halt it at the PC." : " Halt it at the PC."
-            }`}
+            {`${errorText(model.error)} The PC did not confirm the halt, so it may still be trading. If it keeps failing, halt it at the PC.`}
           </Notice>
         ) : null}
         <Stack direction="row" gap={2} align="center" wrap>

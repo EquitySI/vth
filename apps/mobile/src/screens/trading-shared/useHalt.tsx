@@ -27,10 +27,16 @@ export function useHalt(api: Pick<LiveApi, "halt"> | null, onHalted?: (key: stri
   const sending = useRef(false);
 
   const confirm = useCallback(() => {
-    if (sending.current || api === null || !model.key || (model.phase !== "asking" && model.phase !== "failed")) {
+    if (sending.current || !model.key || (model.phase !== "asking" && model.phase !== "failed")) {
       return;
     }
     const { key } = model;
+    if (api === null) {
+      // No PC is paired: nothing can be sent, and the sheet says so.
+      dispatch({ type: "send" });
+      dispatch({ type: "failed", error: { code: "NETWORK", message: "Not paired with a PC.", problems: [], retryable: false, command: null } });
+      return;
+    }
     sending.current = true;
     dispatch({ type: "send" });
     api.halt(key).then(

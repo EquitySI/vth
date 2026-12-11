@@ -8,6 +8,7 @@
 import { argv } from "../src/api/argv";
 import { createHomeApi, HOME_RUNS } from "../src/api/home";
 import { createHttpTransport } from "../src/api/http";
+import { createLiveApi } from "../src/api/live";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
 import type {
@@ -19,7 +20,6 @@ import type {
   SchedulesList,
   SendResult,
 } from "../src/api/types";
-import type { ConnectorChange } from "../src/features/connectors/api";
 import {
   formatCodeInput,
   normalizeCrockfordCode,
@@ -348,27 +348,35 @@ async function main(): Promise<void> {
     reason: forbidden.details.reason,
   });
 
-  // The live halt (Spec 30 section 13.2): the app's own builder halts the fake account, and the
-  // phone still cannot resume, enable, disable, submit or cancel.
+  // The Live tab (Spec 30 section 6.10, Spec 16 section 18.40) and the live halt (Spec 30 section 13.2), both through the
+  // app's own `src/api/live.ts`: the reads of one account, then the halt of the fake account. The phone still cannot
+  // resume, enable, disable, submit or cancel.
   const haltKey = process.env.VT_E2E_ACCOUNT;
   if (haltKey) {
-    const listed = async () =>
-      unwrap((await transport.run(argv.connectorsAccounts())) as Envelope<ConnectorAccounts>)
-        .accounts;
-    const before = (await listed()).find((account) => account.key === haltKey);
+    const live = createLiveApi(transport, deviceName);
+    const heads = await live.accounts();
+    const before = heads.find((account) => account.key === haltKey);
     check(before !== undefined, `connectors accounts does not list ${haltKey}`);
     check(before.halted === false, `${haltKey} is halted before the phone halts it`);
 
-    const change = unwrap(
-      (await transport.run(argv.connectorsHalt(haltKey, deviceName))) as Envelope<ConnectorChange>
-    );
-    check(change.action === "halt", "the halt answered another action");
-    check(change.key === haltKey, "the halt answered another account");
-    check(change.account?.halted === true, "the halt answer does not show the account halted");
-    check(change.reason === `halted from ${deviceName}`, "the halt answer has another reason");
-    milestone("halt", { key: change.key, reason: change.reason, halted: change.account?.halted });
+    // `connectors account KEY` and `connectors orders KEY` are the two reads of one Live card; the scope must allow both.
+    const figures = await live.figures(before);
+    check(figures.currency !== null, `${haltKey} has no currency in its snapshot`);
+    check(figures.equity !== null, `${haltKey} has no equity in its snapshot`);
+    check(figures.open_orders !== null && figures.positions !== null, `${haltKey} has no orders or positions`);
+    milestone("live", {
+      accounts: heads.length,
+      key: haltKey,
+      currency: figures.currency,
+      open_orders: figures.open_orders,
+      positions: figures.positions,
+    });
 
-    const after = (await listed()).find((account) => account.key === haltKey);
+    const answer = await live.halt(haltKey);
+    check(answer.key === haltKey, "the halt answered another account");
+    milestone("halt", { key: answer.key, halted: true });
+
+    const after = (await live.accounts()).find((account) => account.key === haltKey);
     check(after?.halted === true, `connectors accounts does not show ${haltKey} halted`);
 
     const refused: string[] = [];

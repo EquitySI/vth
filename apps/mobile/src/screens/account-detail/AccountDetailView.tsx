@@ -226,6 +226,21 @@ function Controls({ account, halt }: { account: AccountHead; halt: HaltControls 
   );
 }
 
+/** Halt while the account's own row is loading or did not load: it stops new orders, so it never waits for the screen. */
+function HaltAnyway({ accountKey, halt }: { accountKey: string; halt: HaltControls }) {
+  return (
+    <Stack gap={2}>
+      {halt.halted.has(accountKey) ? (
+        <Notice tone="warning" title={`${accountKey} is halted`}>
+          New orders on it are refused until someone resumes it on the PC.
+        </Notice>
+      ) : (
+        <Button variant="danger" icon="halt" label="Halt account" context={accountKey} popup="dialog" fill onPress={() => halt.ask(accountKey)} />
+      )}
+    </Stack>
+  );
+}
+
 function AccountCard({ account, halt }: { account: AccountHead; halt: HaltControls }) {
   const now = useNow();
   return (
@@ -263,6 +278,8 @@ export function AccountDetailView({ accountKey, blocks, halt, fillRows, onBack, 
         <Notice tone="danger" title="The account did not load" action={{ label: "Try again", onPress: () => onRetry("head") }}>
           {head.error ? errorText(head.error) : "The account did not answer."}
         </Notice>
+        <HaltAnyway accountKey={accountKey} halt={halt} />
+        {halt.sheet(null)}
       </Screen>
     );
   }
@@ -286,7 +303,10 @@ export function AccountDetailView({ accountKey, blocks, halt, fillRows, onBack, 
         <AccountCard account={account} halt={halt} />
       ) : (
         <Card title="Account">
-          <Skeleton label="Loading the account" slow={head.slow} shape="detail" rows={4} />
+          <Stack gap={3}>
+            <Skeleton label="Loading the account" slow={head.slow} shape="detail" rows={4} />
+            <HaltAnyway accountKey={accountKey} halt={halt} />
+          </Stack>
         </Card>
       )}
       {needsAuth && account ? (
