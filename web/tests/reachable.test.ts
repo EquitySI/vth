@@ -15,8 +15,10 @@ const entry = join(src, "main.tsx");
 
 /** Files that stay although the program does not reach them, each with the reason. Keys are paths below `web/src/`. */
 const KEPT: Record<string, string> = {
-  // A helper that the tests of src/design/primitives import; the entry never does.
-  "design/primitives/testing.ts": "test helper imported by the primitives' own tests",
+  "design/primitives/testing.ts": "test helper: the tests of the primitives, the dock and the chat import it; the app never does",
+  "design/tokens/css.ts": "test oracle: tokensCss() is the token sheet that tokens.test.ts and design-kit.test.tsx check the stylesheets against",
+  "i18n/terms.ts": "test data: the quant and trading words that the completeness tests of every screen leave in English",
+  "i18n/jsx-dev-runtime.ts": "the development JSX runtime: Vite and Vitest load `@lang/jsx-dev-runtime` by name (jsxImportSource in vite.config.ts), which no import shows",
 };
 
 const isTest = (file: string) => /\.test\.tsx?$/.test(file);
