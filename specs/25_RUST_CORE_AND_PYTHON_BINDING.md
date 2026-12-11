@@ -328,8 +328,10 @@ The rules of [Spec 19](19_CODING_RULES.md) section 8 apply, plus the Rust rules 
 addition: the result of any run is independent of the number of threads; the ledger tables are
 byte-identical on every platform (`libm`); metrics that use `ln`/`pow` agree across platforms
 within `1e-12` relative; the Python alpha is the only source of nondeterminism and is checked by
-the prefix test. Running it twice in the invariants suite is planned; that suite is not written yet
-(section 13).
+the prefix test. The invariants suite runs every playbook alpha twice in fresh processes, and once
+with `POLARS_MAX_THREADS=1`, and compares the Parquet files and `result.json` byte for byte (I7,
+`tests/python/test_invariants.py`, section 13). The fields of `vth backtest --json` that measure wall
+time (`run_id`, `duration_ms`, `diagnostics.alpha_ms`) are not part of that comparison.
 
 ## 12. Build, packaging, toolchain
 
@@ -355,7 +357,7 @@ the prefix test. Running it twice in the invariants suite is planned; that suite
 | CLI tests | `tests/cli/` | The command groups, all but `update` (tested in `tests/services/test_updater.py`), through the Typer app in process on a temporary home: text output, `--json` envelopes, the error codes and exit codes (`SCHEDULE_LIMIT` is checked in `tests/python/test_bots_authority.py` instead), NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8). Not every command is run, and no test runs each `--json` command |
 | Alpha host and Python tests | `tests/python/` | `Series` and `DataFrame` from Python (two-thread isolation of the guard), GIL release and the rules of `register_ta`. Some playbook alphas are evaluated in `tests/api/`, and `tests/cli/` runs `check` on `sample_momentum`. Not set up: a test that runs every playbook alpha through `check`. The stubs are checked by `make check-stubs` (section 6). End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
 | Determinism | Rust and Python | Byte-identical outputs, thread-count invariance, platform agreement |
-| Invariants I1 to I10 | `tests/python/` | Not written as a suite yet: [Spec 20](20_TESTING_AND_QUALITY.md) section 4 asks for them on the real stack with the playbook alphas. I9 also needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
+| Invariants I1 to I8 and I10 | `tests/python/test_invariants.py` | [Spec 20](20_TESTING_AND_QUALITY.md) section 4 on the real stack with the playbook alphas and every `ta` operator, read from their registries; the exported names against `tests/python/public_api.txt`. I9 still needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
 | Benchmarks | not written yet | Budgets of section 14 |
 
 Coverage: `cargo llvm-cov` must report at least 90% for `vt-core` and `vt-frame` and 85% for
