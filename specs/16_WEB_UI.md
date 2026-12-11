@@ -328,7 +328,7 @@ section 11.1); the new phone commands are the live halt of row 16
 | 24 | Chat with a bot (the Bot Dock) | Yes, dock | Yes, dock | Yes, Chat in Bots with the list beside the chat, and the side panel on the other views from 1 100 pt | Yes, Chat in Bots: the list, then the chat | Asking is the phone's other main job; the app lists the chats grouped by bot ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md), 18.24) |
 | 25 | Send the page as context with a message | Yes | Yes | No | No | The phone's `chat send` takes no `--context-url` |
 | 26 | Chat sessions: new, rename, delete, search | Yes | Yes | Yes | Yes | Allowed for the phone |
-| 27 | Harness configuration | Yes | Yes | No | No | Its `extra_args` run code on the PC (M-9 of Spec 30) |
+| 27 | Harness configuration: the model and the enabled state of a harness | No, not built | No, not built | No | No | The design's Settings has no harness table and no screen calls `chat harnesses set`; the CLI has it. Its `extra_args` run code on the PC (M-9 of Spec 30), so the phone never gets it |
 | 28 | Jobs list: progress and cancel | Yes | Yes | No | No | Jobs are work the PC started; the phone starts none |
 | 29 | Plugins list | Yes | Yes | No | No | Plugins change the code that places orders and are managed at the PC's terminal ([D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | 30 | Export keys and acting over MCP (Connections) | Yes | Yes | No | No | A phone never creates or sees export keys ([Spec 38](38_LIVE_EXPORT.md) section 2.5) |
@@ -365,7 +365,7 @@ section 11.1); the new phone commands are the live halt of row 16
 Everything the table marks No for the tablet and the phone stays on the PC: writing alphas, starting
 heavy work, changing data, the OHLCV store, profiles, starting paper trading, connector
 setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
-schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
+schedules, page context, harness configuration (row 27: not built on the PC yet), the jobs panel, plugins, export keys and acting,
 pairing codes and device revocation, the tutorial, generating examples, setting up a book, building,
 saving and assigning strategies, the live views Orders, Positions and Logs (Live is on every platform,
 row 53), the schedules' runs board, the symbol lists, an alpha's universe, and the workspace tools of
@@ -380,7 +380,7 @@ Desktop and web are the same UI. The desktop app adds only what a browser cannot
 | Runs `vth` directly, with no server port and no browser | The app spawns the allow-listed argv ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5) | Built |
 | Setup: choose the `vth` program and the home (`/setup`) | Only the app starts `vth` itself (`app_status`, `app_set_config` in `web/src/api/desktop.ts`) | Built |
 | Native open and save dialogs for alpha files, profile YAML and exports | A browser can only upload and download; the app already depends on `tauri-plugin-dialog` | Planned |
-| A system notification for each new alert of severity `warning` or `critical` (section 18.34), such as a halted live account, a paper session ended by an error or a failed run | A browser tab may be closed or asleep; the web shows the same alert as an in-page toast | Planned |
+| A system notification for each new alert of severity `warning` or `critical` (section 18.34), such as a halted live account, a paper session ended by an error or a failed run | A browser tab may be closed or asleep; the web shows the same alert as an in-page toast | Built (`tauri-plugin-notification`) |
 
 ## 13. Information architecture
 
@@ -513,7 +513,7 @@ schedules screen (S-47 here). The ids of this table are the ones the code and th
 | Id | Screen | PC address | App route (tablet, phone) | Platforms | Data |
 |---|---|---|---|---|---|
 | S-01 | Workspace shell: the top bar, the sidebar with the five sections and the bots, the system menu, the main view | every address except `/setup` | - | D W | 18.1 |
-| S-02 | App shell: Home, Research, Live and Bots with the system menu (a tab bar with Menu on the phone, a side rail on the tablet), connection banner | - | `/(tabs)` | T P | 18.2 |
+| S-02 | App shell: Home, Research, Live and Bots with the system menu (a tab bar with Menu on the phone, a side rail on the tablet), connection banner | - | `/(tabs)` (its tabs `/(tabs)/index`, `/(tabs)/research`, `/(tabs)/live` and `/(tabs)/menu`; Bots is `/(tabs)/bots`) | T P | 18.2 |
 | S-03 | Home: the figures, the live accounts with Halt, the latest runs and shortcuts (PC); the four figures, the live accounts with Halt and the five latest runs as cards (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
 | S-04 | Alpha library | `/alphas` | `/alphas` | D W T P | 18.4 |
 | S-05 | Alpha detail | the dialog of `/alphas` | `/alphas/[name]` | D W T P | 18.5 |
@@ -3391,22 +3391,24 @@ the market...", a few seconds, reading the broker's public data).
 
 A screen taken from the design keeps the design's folder: `web/src/screens/<screen>/` and
 `apps/mobile/src/screens/<screen>/`, with its calls in `web/src/api/` and `apps/mobile/src/api/`. A
-page of `web/src/pages/` stays as the route that shows its screen. The app's rows below name its files
-as built; the screens of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) replace them.
+page of `web/src/pages/` stays as the route that shows its screen. The rows below name the files as
+built; the screens of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) replaced the app's old feature
+folders, and a test in each tree (`web/tests/reachable.test.ts`,
+`apps/mobile/src/__tests__/reachable.test.ts`) fails on a source file that no entry reaches.
 
 | Part | Files | Spec section |
 |---|---|---|
 | Shell | `web/src/components/Layout.tsx` (the sidebar with the five sections and the bots, the system menu with the language, the top bar with the jobs list, Halt and the bell), new `web/src/components/workspace/` (palette, `useWorkspace` with version 3, `vt-sidebar` with `sections`, the address state of each view) | 13, 14, 18.1, 18.31 |
 | Home | `web/src/pages/Overview.tsx` (the four figures, the live accounts with Halt, the latest runs, Go to; the best runs, venues, alerts card and equity line removed) | 18.3 |
 | Live trading | `web/src/pages/Trading.tsx`, `web/src/pages/TradingOrders.tsx`, `web/src/pages/TradingPositions.tsx`, `web/src/pages/TradingLogs.tsx` (new), the `/trading` routes in `web/src/routes/trading.tsx`, the reads in `web/src/api/trading.ts` | 18.40 to 18.43 |
-| Schedules | `web/src/pages/Schedules.tsx` and `web/src/components/schedules/` (the list with the last runs, one schedule, `ScheduleForm.tsx` and `TriggerPicker.tsx` with repeats and a cron trigger read only), `web/src/pages/ScheduleRuns.tsx` (new, the runs board), `web/src/api/schedules.ts`, the bot's runs on `web/src/pages/BotWorkspace.tsx`, the scheduled line in `web/src/pages/Chat.tsx`, `web/src/components/bots/NewBotDialog.tsx` and `web/src/components/dock/NewBotFromTemplateDialog.tsx` without an id | 18.21 to 18.24, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12 |
+| Schedules | `web/src/pages/Schedules.tsx` and `web/src/screens/schedules/` (the list with the last runs, one schedule, `ScheduleForm.tsx` with repeats and a cron trigger read only, `RunsView.tsx` and `timeline.ts` for the runs board, `BotRuns.tsx` for a bot's latest runs), `web/src/pages/ScheduleRuns.tsx` (the runs board's route), `web/src/api/schedules.ts`, the bot's runs on `web/src/pages/BotWorkspace.tsx`, the scheduled line in `web/src/pages/Chat.tsx`, `web/src/screens/bots/NewBotDialog.tsx` and `web/src/components/dock/NewBotFromTemplateDialog.tsx` without an id; `apps/mobile/src/screens/schedules/` (the list and one schedule with its runs, with the pause and resume switch and Run now) | 18.21 to 18.24, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12 |
 | Datasets by broker market, universe | `web/src/pages/Datasets.tsx` (market rows, Download by id, Symbols), `web/src/pages/SymbolList.tsx` (new), the universe picker in `web/src/screens/universe-shared/` (new) used by `web/src/pages/NewAlpha.tsx` and `web/src/pages/Studio.tsx` | 18.7, 18.12, 18.44 |
 | Language | `web/src/i18n/` (new): the design's catalogs, where the English text is the key, one Vietnamese catalog per area and the quant terms kept in English, with their lookup in the JSX factory, used by every screen taken from the design; the pages not taken over yet keep `web/src/locales/en.ts` and `web/src/locales/vi.ts`; both follow `vt-locale` as built (`web/src/lib/i18n.tsx`); the choice moves from the top bar to the system menu in `web/src/components/Layout.tsx` and stays in Settings | 13.1, row 34 |
 | New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/routes/system.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
-| Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
-| Account center | `web/src/pages/Connectors.tsx` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/features/connectors/` (the same groups, read only) | 18.18 |
-| Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block, merge refusal and prefixes); `apps/mobile/src/features/data/` (venue label) | 18.12, 18.13 |
-| Alerts | `web/src/pages/Alerts.tsx` (new), the top bar's bell in `web/src/components/Layout.tsx`, the figure in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/app/alerts.tsx` (new), `apps/mobile/src/features/alerts/` (new: the list and the badge), the bell in `apps/mobile/src/features/home/` and in the rail of `apps/mobile/app/(tabs)/_layout.tsx` | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
+| Account halt | `web/src/pages/Connectors.tsx` and `web/src/screens/account-detail/`; `apps/mobile/src/screens/account-detail/`, `apps/mobile/src/screens/trading-shared/` (the halt sheet and its confirmation) and `apps/mobile/src/api/live.ts` | 18.19 |
+| Account center | `web/src/pages/Connectors.tsx` and `web/src/screens/connectors/` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/screens/connectors/` (the same groups, read only) | 18.18 |
+| Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block); `apps/mobile/src/screens/datasets/` and `apps/mobile/src/screens/dataset-detail/` (venue label) | 18.12, 18.13 |
+| Alerts | `web/src/pages/Alerts.tsx` (new), the top bar's bell in `web/src/components/Layout.tsx`, the figure in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/app/alerts.tsx`, `apps/mobile/src/screens/alerts/` (the list), `apps/mobile/src/features/alerts/` (the counts poll `AlertCountsProvider.tsx`, the commands in `api.ts` and the link table in `links.ts`), the kit's bell in the header of Home and in the rail of `apps/mobile/src/screens/app-shell/` | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
 | Tokens and controls | `web/src/styles.css` (unchanged values), `web/src/design/` (new: the design's tokens, controls and data types, taken over as they are, with the loading parts and busy controls), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16, 17.6 |
 | First load | `web/index.html` (the placeholder in the shape of the shell, its failure and slow texts), `web/vite.config.ts` (the built stylesheet becomes a preload), `web/src/main.tsx` (turns it into a stylesheet and draws once it has loaded); `apps/mobile/app.json` (the launch screen in the theme's `bg`), `apps/mobile/app/_layout.tsx` (the shell's shape while the connection is checked) | 17.6 |
 | App layout | `apps/mobile/app/(tabs)/_layout.tsx` (the tab bar under 700 pt, the side rail from 700 pt), the design's screens in `apps/mobile/src/screens/` in the look of D-135 on its controls rewritten for React Native in `apps/mobile/src/design/` (the grouped lists, sheets, search bar and add button with the others), list and detail, the chat list by bot, the chat side panel | 15, 18.24 |
@@ -3420,69 +3422,75 @@ as built; the screens of [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md) replace the
 
 - [ ] Every screen of section 13.3 has its four states of section 17.1, and each state is tested with
   the example of section 18 as mock data (the empty and error variants made from it).
+  Open: tests cover the states of each screen one by one, and no test walks every row of 13.3.
 - [ ] The tablet and phone show no feature the table of section 12.2 marks No; a test walks the app's
   routes against the table.
-- [ ] The tablet and the phone show the look of section 15, the chats grouped by bot and New chat
+  Open: the app follows the table in code and its link-table and argv tests pass, but no test walks the app's routes against section 12.2.
+- [x] The tablet and the phone show the look of section 15, the chats grouped by bot and New chat
   without pickers (18.24), and no screen of the app sends a command the `mobile` scope lacks
   ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-- [ ] No screen is blank while an answer is on the way: every data screen shows its loading parts of
+- [x] No screen is blank while an answer is on the way: every data screen shows its loading parts of
   section 17.6, a second read keeps the data with "Updating", and a busy control keeps its width and
   takes no second press; the built `index.html` paints its placeholder before the stylesheet and the
   script arrive, says so when either fails, and the desktop app still draws under its content
   security policy ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-- [ ] Desktop and web render the same build; the desktop-only items of section 12.4 are the only
+- [x] Desktop and web render the same build; the desktop-only items of section 12.4 are the only
   differences.
-- [ ] Every view is one address: a reload, back and forward show the same view, and the palette's
+- [x] Every view is one address: a reload, back and forward show the same view, and the palette's
   recent entries come back from `vt-workspace` version 3; a broken value opens Overview without an
   error ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-- [ ] The dock's page context is the address of the main view, with the `account` key removed
+- [x] The dock's page context is the address of the main view, with the `account` key removed
   ([Spec 39](39_BOT_DOCK.md) section 9.8).
-- [ ] The five sections and the system menu hold every screen of 13.3 as 13.1 places it; a section
+- [x] The five sections and the system menu hold every screen of 13.3 as 13.1 places it; a section
   header only opens and closes, Bots is open by default, Research and Live trading open while the
   address is in them, and the choice survives a reload ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-- [ ] Home shows the four figures (three on the app), the live accounts with Halt, the five latest
+- [x] Home shows the four figures (three on the app), the live accounts with Halt, the five latest
   runs with the metrics line and the shortcuts; one failed source never empties the others (18.3).
-- [ ] Live, Orders, Positions and Logs read each account on its own; money totals never add two
+- [x] Live, Orders, Positions and Logs read each account on its own; money totals never add two
   currencies; Cancel and Halt ask for confirmation; no raw file is shown (18.40 to 18.43).
-- [ ] The schedules list shows each schedule's last 8 runs, the form offers once, every and repeats and
+- [x] The schedules list shows each schedule's last 8 runs, the form offers once, every and repeats and
   shows a cron trigger read only, the runs board draws the runs and the fire times to come, and every
   run links to the new session it opened (18.22 to 18.24, [D-129](24_DECISIONS_AND_OPEN_QUESTIONS.md),
   [D-133](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
-- [ ] New bot asks for no id ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md), 18.21).
-- [ ] Every broker market shows at `1m` and `1d` in the dataset list, downloaded or not, with what its
+- [x] New bot asks for no id ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md), 18.21).
+- [x] Every broker market shows at `1m` and `1d` in the dataset list, downloaded or not, with what its
   list lacks; the symbol list edits, resets and finds; an alpha's universe previews its symbols and
   offers only the profiles that fit (18.7, 18.12, 18.44, [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 - [ ] Every word of the UI is in English and Vietnamese, quant terms in English, chosen in the system
   menu or Settings (row 34).
-- [ ] The dataset list shows every dataset, downloaded or not, with its state, memory estimate and
+  Open: the PC's screens have both languages, each tested; the app's new screens have English text only and fall back to it under `vi`.
+- [x] The dataset list shows every dataset, downloaded or not, with its state, memory estimate and
   action; Table, Chart and SQL are in the address; the SQL view shows the box's limits and its
   refusals verbatim (sections 18.12, 18.13).
-- [ ] The metrics line shows the five items in the same order and words on every result screen of
+- [x] The metrics line shows the five items in the same order and words on every result screen of
   section 17.5, and every chart shows the value under the pointer (section 17.4).
-- [ ] Below 900 px the dock is a sheet and the PC feature set is unchanged.
+- [x] Below 900 px the dock is a sheet and the PC feature set is unchanged.
 - [ ] Every screen passes WCAG 2.1 AA contrast in both themes; the Playwright screenshots run once per
   theme.
-- [ ] The live halt asks for confirmation on every platform, and no tablet or phone screen offers
+  Open: the token pairs are tested for contrast in both themes; no Playwright run takes a screenshot of every screen once per theme.
+- [x] The live halt asks for confirmation on every platform, and no tablet or phone screen offers
   resume, enable or caps.
 - [ ] No component holds a colour literal or a formula for a metric, a fee or a quantity (section 9).
-- [ ] Generate examples is offered by the PC's empty Overview and its shortcuts; the app's Home says to
+  Open: tests scan the design kit, the screens and the app's theme, and pass; `web/src/components/Chart.tsx` and `web/src/components/alphas/Combiner.tsx` still write hex colours.
+- [x] Generate examples is offered by the PC's empty Overview and its shortcuts; the app's Home says to
   use the PC; a partial result lists each failed step with its error (section 18.32).
-- [ ] The book form only picks profiles and never edits one; Start stays disabled until Check passes
+- [x] The book form only picks profiles and never edits one; Start stays disabled until Check passes
   for the current values; a book run shows the book and each leg side by side on every platform
   (sections 18.9 and 18.33).
-- [ ] Every account shows a Sandbox or Live badge in words; Add account groups the sandbox and the
+- [x] Every account shows a Sandbox or Live badge in words; Add account groups the sandbox and the
   live connectors and disables a live connector that is not installed (section 18.18).
-- [ ] The account center lists every venue of Spec 33 section 15.1 in two groups, stock brokers and
+- [x] The account center lists every venue of Spec 33 section 15.1 in two groups, stock brokers and
   crypto exchanges, each card Connected or Not connected with its reason in words; the tablet and
   the phone show it without an add action (section 18.18).
 - [ ] Every dataset row and detail names its venue and bar size; two venues are never shown as one
   series, and the Merge tab shows the refusal of a union across venues with its prefix fields
   (sections 18.12 and 18.13).
-- [ ] Alerts are one list on every platform: newest first, the four states of section 17.1, the
+  Open: the venue and bar size are shown and two venues are never one series, but the design's dataset page has no Merge tab, so no screen shows the refusal of a union across venues; `vth data merge` is the only way.
+- [x] Alerts are one list on every platform: newest first, the four states of section 17.1, the
   severity in words; opening one marks it read; Mark all read marks only up to the newest alert
   shown; only `warning` and `critical` alerts notify on the desktop or toast on the web; no platform
   offers push (section 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14).
-- [ ] The strategy screens put the out-of-sample block first and every warning in words; the
+- [x] The strategy screens put the out-of-sample block first and every warning in words; the
   builder's step and fit run are in the address; the switch dialog lists every gate with what is
   missing, and enables Confirm only when all pass and, for a live account, once the account is typed;
   the tablet and the phone show only the version line of an account or a paper session (sections
