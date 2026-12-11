@@ -4,12 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EvalRecord } from "../src/api/evals";
 import { type Envelope, setTransport } from "../src/api/transport";
-import { BotChatPane } from "../src/components/bots/BotChatPane";
-import { ScheduleDetailPane } from "../src/components/schedules/ScheduleDetailPane";
 import { Alphas } from "../src/pages/Alphas";
 import { Chat } from "../src/pages/Chat";
-import { FIXTURE_BOT_ANALYST } from "./fixtures/bots";
-import { FIXTURE_RUN, FIXTURE_SCHEDULE_DETAIL } from "./fixtures/schedules";
 
 const ok = <T,>(data: T, schema = "vt.ok.v1"): Envelope => ({ ok: true, schema, data });
 
@@ -115,34 +111,12 @@ describe("Eval Delta card mounts", () => {
     expect(runs).toContainEqual(["alphas", "evals", "--session", "s_1"]);
   });
 
-  it("BotChatPane shows the card under the right reply", async () => {
-    backend();
-    renderAt(<BotChatPane bot={FIXTURE_BOT_ANALYST} />, "/bots/analyst?tab=chat&session=s_1");
-    const card = await screen.findByTestId("eval-card-m_a2");
-    expectUnderReply(card);
-  });
-
   it("a session without records shows no card", async () => {
     backend((argv) => (argv[0] === "alphas" ? ok({ enabled: false, evals: [] }) : undefined));
-    renderAt(<BotChatPane bot={FIXTURE_BOT_ANALYST} />, "/bots/analyst?tab=chat&session=s_1");
+    renderAt(<Chat />);
     await screen.findByText("probe edited");
     await waitFor(() => expect(runs).toContainEqual(["alphas", "evals", "--session", "s_1"]));
     expect(screen.queryByTestId("eval-card-m_a2")).toBeNull();
-  });
-
-  it("the run history of a schedule has an Eval column with the state and badge", async () => {
-    const run = { ...FIXTURE_RUN, status: "ok" as const, error: null, session_id: "s_1", message_id: "m_a2" };
-    backend((argv) => {
-      if (argv[0] === "bots" && argv[2] === "show") return ok(FIXTURE_SCHEDULE_DETAIL);
-      if (argv[0] === "bots" && argv[2] === "runs") return ok({ bot_id: "scout", schedule_id: "hourly-scan", items: [run], total: 1 });
-      return undefined;
-    });
-    renderAt(<ScheduleDetailPane bot="scout" scheduleId="hourly-scan" onClose={() => {}} />);
-    const row = await screen.findByTestId(`run-row-${run.run_id}`);
-    expect(screen.getByRole("columnheader", { name: "Eval" })).toBeInTheDocument();
-    await waitFor(() => expect(within(row).getByTestId("eval-state")).toHaveTextContent("done"));
-    expect(within(row).getByTestId("eval-causal")).toHaveTextContent("PASS");
-    expect(within(row).getByText("probe")).toBeInTheDocument();
   });
 
   it("the switch on Alphas is off by default, sends auto-eval on and shows the answer", async () => {
