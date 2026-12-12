@@ -119,3 +119,54 @@ test("the switch sends no page context", async ({ page, request }) => {
   const reply = shown.messages.filter((m) => m.role === "assistant").at(-1)!;
   expect(reply.content).not.toContain("<vth-page-context>");
 });
+
+test("the Bot Dock has the reasoning picker too, and its turn carries the level picked", async ({ page, request }) => {
+  const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
+  const level = levels[1]!;
+  await page.goto("/");
+  const dock = await openBot(page);
+  const picker = dock.getByRole("combobox", { name: "Reasoning" });
+  await expect(picker).toBeVisible();
+  await picker.click();
+  const list = page.getByRole("listbox", { name: "Reasoning" });
+  await expect(list.getByRole("option")).toHaveCount(levels.length + 1);
+  for (const l of levels) await expect(list.locator(`[data-value="${l}"]`)).toHaveText(`Reasoning ${l}`);
+  await list.locator(`[data-value="${level}"]`).click();
+  await expect(picker).toHaveText(`Reasoning ${level}`);
+
+  await dock.getByLabel("Message", { exact: true }).fill("dock with a level");
+  const [sent] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/v1/cli/stream") && (r.postDataJSON() as { argv: string[] }).argv[1] === "send"),
+    dock.getByRole("button", { name: "Send" }).click(),
+  ]);
+  const argv = (sent.postDataJSON() as { argv: string[] }).argv;
+  expect(argv.filter((a) => a === "--reasoning")).toHaveLength(1);
+  expect(argv[argv.indexOf("--reasoning") + 1]).toBe(level);
+  await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+});
+
+test("the Bot Dock says that a new harness does not see the earlier messages", async ({ page, request }) => {
+  const other = "devin";
+  await data(request, ["chat", "harnesses", "set", other, "--enable"]);
+  try {
+    await page.goto("/");
+    const dock = await openBot(page);
+    // Home has a message to hide: send one if no scenario before this one did
+    await dock.getByLabel("Message", { exact: true }).fill("a question for the notice");
+    await dock.getByRole("button", { name: "Send" }).click();
+    await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+
+    const notice = dock.getByText(`${other} does not see the earlier messages of this chat.`);
+    await expect(notice).toHaveCount(0);
+    await dock.getByRole("combobox", { name: "Harness and model" }).click();
+    await page.getByRole("listbox", { name: "Harness and model" }).locator(`[data-value="${other}:default"]`).click();
+    await expect(notice).toBeVisible();
+    await expect(dock.getByRole("combobox", { name: "Reasoning" })).toHaveCount(0);
+    await dock.getByRole("combobox", { name: "Harness and model" }).click();
+    await page.getByRole("listbox", { name: "Harness and model" }).locator('[data-value="claude:haiku"]').click();
+    await expect(notice).toHaveCount(0);
+  } finally {
+    await data(request, ["chat", "harnesses", "set", other, "--disable"]);
+  }
+});

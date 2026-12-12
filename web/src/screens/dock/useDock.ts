@@ -32,6 +32,8 @@ interface LocalTurn {
   base: number;
   /** The address that went with the message: a turn keeps the context it was sent with. */
   page: string | null;
+  /** The harness picked for it, or null for the session's own. */
+  harness: string | null;
   at: string;
   state: "sending" | "streaming" | "done" | "failed" | "cancelled";
   streamed: string;
@@ -64,6 +66,9 @@ export interface DockSession {
   serverName: string | null;
   engine: string | null;
   setEngine: (value: string) => void;
+  /** The reasoning level picked for the next message; "" is the harness's own. */
+  reasoning: string;
+  setReasoning: (value: string) => void;
   chooseSession: (id: string) => void;
   newSession: () => void;
   renew: () => void;
@@ -86,7 +91,7 @@ export function composeDock(
   const mine = turn !== null && turn.bot === stored.bot.id && turn.session === stored.active_session;
   const messages = [...stored.messages];
   if (mine && stored.messages.length <= turn.base) {
-    messages.push({ id: `m_local_${turn.id}`, role: "user", content: turn.text, created_at: turn.at, harness: stored.bot.harness, context: turn.page ? { url: turn.page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: stored.bot.harness } : null });
+    messages.push({ id: `m_local_${turn.id}`, role: "user", content: turn.text, created_at: turn.at, harness: turn.harness ?? stored.bot.harness, context: turn.page ? { url: turn.page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: turn.harness ?? stored.bot.harness } : null });
   }
   if (mine && turn.reply && stored.messages.length < turn.base + 2) {
     messages.push(turn.reply);
@@ -111,6 +116,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   const [draft, setDraft] = useState("");
   const [turn, setTurn] = useState<LocalTurn | null>(null);
   const [engines, setEngines] = useState<Record<string, string>>({});
+  const [reasonings, setReasonings] = useState<Record<string, string>>({});
   const [receipts, setReceipts] = useState<Record<string, TurnReceipt>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const counter = useRef(0);
@@ -154,6 +160,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   useEffect(() => () => controller.current?.abort(), []);
 
   const engine = loaded?.active_session ? (engines[loaded.active_session] ?? null) : null;
+  const reasoning = loaded?.active_session ? (reasonings[loaded.active_session] ?? "") : "";
   const view = useMemo(() => (data ? composeDock(data, turn, { sendContext, page }, engine) : null), [data, turn, sendContext, page, engine]);
 
   const deliver = (text: string, pageUrl: string | null) => {
@@ -162,14 +169,18 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     }
     const session = loaded.active_session;
     const id = (counter.current += 1);
-    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null };
+    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null };
     const stop = new AbortController();
     controller.current = stop;
     const same = (change: (current: LocalTurn) => LocalTurn) => setTurn((current) => (current?.id === id ? change(current) : current));
     const picked = engine === null ? undefined : { harness: engine.slice(0, engine.indexOf(":")), model: engine.slice(engine.indexOf(":") + 1) };
     setNotice(null);
     setTurn(mine);
-    api.send(session, text, (soFar) => same((current) => ({ ...current, state: "streaming", streamed: soFar })), stop.signal, { context_url: pageUrl, ...picked }).then(
+    api.send(session, text, (soFar) => same((current) => ({ ...current, state: "streaming", streamed: soFar })), stop.signal, {
+      context_url: pageUrl,
+      ...picked,
+      ...(reasoning === "" ? {} : { reasoning }),
+    }).then(
       (result) => {
         const reply = messageOf(result.message);
         setReceipts((kept) => ({ ...kept, [result.message.id]: { seconds: turnNow.current?.id === id ? turnNow.current.seconds : 0, usage: result.usage } }));
@@ -217,7 +228,17 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     harnesses: data?.harnesses ?? [],
     serverName: data?.server_name ?? null,
     engine,
-    setEngine: (value) => loaded?.active_session && setEngines((kept) => ({ ...kept, [loaded.active_session as string]: value })),
+    setEngine: (value) => {
+      const session = loaded?.active_session;
+      if (!session || engines[session] === value) {
+        return;
+      }
+      setEngines((kept) => ({ ...kept, [session]: value }));
+      // Another harness or model has its own levels: the level picked for the old one is not carried over.
+      setReasonings(({ [session]: _gone, ...rest }) => rest);
+    },
+    reasoning,
+    setReasoning: (value) => loaded?.active_session && setReasonings((kept) => ({ ...kept, [loaded.active_session as string]: value })),
     chooseSession: (id) => actions.onSession(botId, id),
     newSession: () => {
       setNotice(null);

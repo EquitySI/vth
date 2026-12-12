@@ -73,19 +73,21 @@ export interface ChatUi {
   drafts: Record<string, string>;
   /** The harness and model picked for a chat, as "harness:model", by session id; unset is the session's own. */
   engines: Record<string, string>;
+  /** The reasoning level picked for a chat, by session id; unset is the harness's own. A new harness or model forgets it. */
+  reasonings: Record<string, string>;
   local: LocalTurn | null;
   /** What the turns this window streamed took, by the reply's id. Nothing stores them. */
   receipts: Record<string, TurnReceipt>;
   dialog: ChatDialog | null;
 }
 
-export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, local: null, receipts: {}, dialog: null };
+export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, dialog: null };
 
 /** What outlives the page: going to look at the attached page and back keeps what was typed and picked. */
-export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts">;
+export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts"> & Partial<Pick<ChatUi, "reasonings">>;
 
 export function rememberedUi(memory: ChatMemory | undefined): ChatUi {
-  return memory ? { ...initialChatUi, drafts: memory.drafts, engines: memory.engines, receipts: memory.receipts } : initialChatUi;
+  return memory ? { ...initialChatUi, drafts: memory.drafts, engines: memory.engines, reasonings: memory.reasonings ?? {}, receipts: memory.receipts } : initialChatUi;
 }
 
 export type ChatAction =
@@ -94,6 +96,7 @@ export type ChatAction =
   | { type: "searchFailed"; query: string; message: string }
   | { type: "draft"; session: string; value: string }
   | { type: "engine"; session: string; value: string }
+  | { type: "reasoning"; session: string; value: string }
   | { type: "sending"; session: string; text: string }
   | { type: "delta"; text: string }
   | { type: "tick" }
@@ -166,8 +169,17 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
       return action.query === ui.query.trim() ? { ...ui, search: { status: "error", query: action.query, message: action.message } } : ui;
     case "draft":
       return { ...ui, drafts: { ...ui.drafts, [action.session]: action.value } };
-    case "engine":
-      return { ...ui, engines: { ...ui.engines, [action.session]: action.value } };
+    case "engine": {
+      if (ui.engines[action.session] === action.value) {
+        return ui;
+      }
+      // Another harness or model has its own levels: the level picked for the old one is not carried over.
+      const { [action.session]: _gone, ...kept } = ui.reasonings;
+      void _gone;
+      return { ...ui, engines: { ...ui.engines, [action.session]: action.value }, reasonings: kept };
+    }
+    case "reasoning":
+      return { ...ui, reasonings: { ...ui.reasonings, [action.session]: action.value } };
     case "sending":
       return {
         ...ui,

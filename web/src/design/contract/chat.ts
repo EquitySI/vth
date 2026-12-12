@@ -143,14 +143,14 @@ export interface ChatApi {
   /**
    * Sends a message and streams the reply: `onDelta` gets the text so far; resolves with the turn's result, rejects when
    * the turn failed. `options.context_url` is `--context-url`: the PC sends the page along (Spec 39 section 9.4); the app never does.
-   * `options.harness` and `options.model` are `--harness` and `--model`.
+   * `options.harness`, `options.model` and `options.reasoning` are `--harness`, `--model` and `--reasoning`.
    */
   send(
     sessionId: string,
     text: string,
     onDelta: (text: string) => void,
     signal?: AbortSignal,
-    options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined },
+    options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
   ): Promise<SendResult>;
   /** Live changes: another client's turn streams into a session. */
   subscribe(onEvent: (event: ChatEvent) => void): () => void;

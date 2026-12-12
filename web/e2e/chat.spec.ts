@@ -70,3 +70,176 @@ test("the Bot Dock sends and streams, hides with Ctrl+Shift+D and opens its sess
   await expect(chat(page).getByText(text).first()).toBeVisible();
   await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible();
 });
+
+const LOCALES = [
+  { locale: "en", send: "Send", message: "Message", dock: "Open Bot Dock" },
+  { locale: "vi", send: "Gửi", message: "Tin nhắn", dock: "Mở Bot Dock" },
+] as const;
+
+for (const { locale, send, message, dock } of LOCALES) {
+  test(`phone width (${locale}): a real click on Send sends, and the Open Bot Dock button stays clear of the composer`, async ({ page, request }) => {
+    const id = await newChat(request, `Phone ${locale}`);
+    await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/chat?session=${id}`);
+    const box = chat(page).getByRole("textbox", { name: message, exact: true });
+    await expect(box).toBeEnabled();
+
+    const text = `phone ping ${locale}`;
+    await box.fill(text);
+    // The button of the dock is on the page and does not overlap the composer (the message box with its tools and Send).
+    const open = page.getByRole("button", { name: dock });
+    await expect(open).toBeVisible();
+    const composer = await chat(page).getByRole("button", { name: send }).evaluate((button) => {
+      const area = button.closest("div")?.parentElement?.getBoundingClientRect();
+      return area ? { x: area.x, y: area.y, w: area.width, h: area.height } : null;
+    });
+    expect(composer).not.toBeNull();
+    const button = (await open.boundingBox())!;
+    const overlaps = button.x < composer!.x + composer!.w && button.x + button.width > composer!.x && button.y < composer!.y + composer!.h && button.y + button.height > composer!.y;
+    expect(overlaps, "the Open Bot Dock button covers the composer").toBe(false);
+
+    // A real click, not Enter and not forced: Playwright refuses it when another element receives the pointer.
+    await chat(page).getByRole("button", { name: send }).click();
+    await expect(chat(page).getByText(text).first()).toBeVisible();
+    await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
+    expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+    // And the dock is still reachable: the button opens it.
+    await open.click();
+    await expect(page.getByTestId("bot-dock")).toBeVisible();
+  });
+}
+
+test("a wide window keeps the Open Bot Dock button at the bottom right of Chat", async ({ page, request }) => {
+  const id = await newChat(request, "Wide");
+  // a wide window opens the dock by itself; a closed one is the button
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/chat?session=${id}`);
+  const button = (await page.getByRole("button", { name: "Open Bot Dock" }).boundingBox())!;
+  // fixed at 1rem from the right and bottom edges
+  expect(Math.round(button.x + button.width)).toBe(1280 - 16);
+  expect(Math.round(button.y + button.height)).toBe(800 - 16);
+});
+
+/** The argv of the `chat send` the page streams while `act` runs: what the turn carries. */
+async function sentArgv(page: Page, act: () => Promise<void>): Promise<string[]> {
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/v1/cli/stream") && (r.postDataJSON() as { argv: string[] }).argv[1] === "send"),
+    act(),
+  ]);
+  return (request.postDataJSON() as { argv: string[] }).argv;
+}
+
+/** The value after a flag of an argv, or null when the flag is not there; a flag twice is a failure. */
+function flagValue(argv: string[], name: string): string | null {
+  const at = argv.indexOf(name);
+  if (at < 0) return null;
+  expect(argv.indexOf(name, at + 1), `${name} twice in ${argv.join(" ")}`).toBe(-1);
+  return argv[at + 1]!;
+}
+
+test("Chat: the reasoning picker lists the levels of the harness and every turn carries the one picked", async ({ page, request }) => {
+  const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
+  expect(levels.length).toBeGreaterThan(1);
+  const level = levels.at(-1)!;
+  const id = await newChat(request, "Reasoning");
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+
+  // next to the model control, with the levels of `chat reasoning` and the harness's own first
+  const picker = chat(page).getByRole("combobox", { name: "Reasoning" });
+  await expect(picker).toHaveText(/^Reasoning$/);
+  await picker.click();
+  const list = page.getByRole("listbox", { name: "Reasoning" });
+  await expect(list.getByRole("option")).toHaveCount(levels.length + 1);
+  await expect(list.locator('[data-value=""]')).toContainText("Default");
+  for (const l of levels) await expect(list.locator(`[data-value="${l}"]`)).toHaveText(`Reasoning ${l}`);
+  await list.locator(`[data-value="${level}"]`).click();
+  await expect(picker).toHaveText(`Reasoning ${level}`);
+
+  // the turn carries exactly that level, and the chat stores it
+  await box.fill("first with a level");
+  const first = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(first, "--reasoning")).toBe(level);
+  await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+  const shown = await data<{ session: { reasoning: string | null } }>(request, ["chat", "sessions", "show", id]);
+  expect(shown.session.reasoning).toBe(level);
+
+  // the level stays for the next turn of the same harness
+  await expect(picker).toHaveText(`Reasoning ${level}`);
+  await box.fill("second with the same level");
+  const second = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(second, "--reasoning")).toBe(level);
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+
+  // another model has its own levels: the pick is forgotten
+  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
+  await page.getByRole("listbox", { name: "Harness and model" }).locator('[data-value="claude:sonnet"]').click();
+  await expect(picker).toHaveText(/^Reasoning$/);
+});
+
+test("Chat: a chat nobody picked a level for sends no reasoning flag", async ({ page, request }) => {
+  const id = await newChat(request, "No level");
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+  await box.fill("no level");
+  const argv = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(argv, "--reasoning")).toBeNull();
+});
+
+/** The harness the notice tests switch to: `make web-e2e` points every harness but claude at the fake program and turns it off;
+ * `devin` has no reasoning levels, so it is also the harness without a reasoning picker. */
+const OTHER = "devin";
+
+async function withOtherHarness(request: APIRequestContext, run: () => Promise<void>) {
+  await data(request, ["chat", "harnesses", "set", OTHER, "--enable"]);
+  try {
+    await run();
+  } finally {
+    await data(request, ["chat", "harnesses", "set", OTHER, "--disable"]);
+  }
+}
+
+async function pickEngine(page: Page, value: string) {
+  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
+  await page.getByRole("listbox", { name: "Harness and model" }).locator(`[data-value="${value}"]`).click();
+}
+
+test("switching the harness of a chat with messages says the new one does not see them; a new chat says nothing", async ({ page, request }) => {
+  const notice = chat(page).getByText(`${OTHER} does not see the earlier messages of this chat.`);
+  await withOtherHarness(request, async () => {
+    const id = await newChat(request, "Switch");
+    await page.goto(`/chat?session=${id}`);
+    const box = chat(page).getByLabel("Message", { exact: true });
+    await expect(box).toBeEnabled();
+    await box.fill("a first question");
+    await chat(page).getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+    await expect(notice).toHaveCount(0);
+
+    // the other harness: the line shows, and this harness has no reasoning levels to pick
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(notice).toBeVisible();
+    await expect(chat(page).getByRole("combobox", { name: "Reasoning" })).toHaveCount(0);
+    // back to the harness of the last turn: no line
+    await pickEngine(page, "claude:haiku");
+    await expect(notice).toHaveCount(0);
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(notice).toBeVisible();
+
+    // a new chat has no messages to hide
+    const fresh = await newChat(request, "Fresh");
+    await page.goto(`/chat?session=${fresh}`);
+    await expect(chat(page).getByLabel("Message", { exact: true })).toBeEnabled();
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText(OTHER);
+    await expect(notice).toHaveCount(0);
+  });
+});

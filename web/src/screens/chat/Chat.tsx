@@ -115,8 +115,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   }, [api, ui.query]);
 
   useEffect(
-    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, receipts: ui.receipts }),
-    [memory, ui.drafts, ui.engines, ui.receipts],
+    () => memory?.write({ drafts: ui.drafts, engines: ui.engines, reasonings: ui.reasonings, receipts: ui.receipts }),
+    [memory, ui.drafts, ui.engines, ui.reasonings, ui.receipts],
   );
 
   // The client counts a turn's time from its start (Spec 16 section 18.24).
@@ -152,7 +152,12 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     };
     dispatch({ type: "sending", session: sessionId, text });
     patch((view) => withMessage(view, sessionId, message));
-    const options = { context_url: page, ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}) };
+    const level = ui.reasonings[sessionId];
+    const options = {
+      context_url: page,
+      ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}),
+      ...(level ? { reasoning: level } : {}),
+    };
     const bot = active.session.bot_id;
     const finished = bot ? onStream?.(bot) : undefined;
     api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options).then(
@@ -231,6 +236,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onContext: (address) => navigate(chatAddress(active?.session.id ?? open, address)),
     onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
     onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
+    onReasoning: (value) => active && dispatch({ type: "reasoning", session: active.session.id, value }),
     onSend: () => active && send(active.session.id, (ui.drafts[active.session.id] ?? "").trim()),
     onStop: () => running.current?.abort(),
     onSendAgain: () => ui.local && send(ui.local.session, ui.local.text),

@@ -27,3 +27,18 @@ export function pickHarness(harnesses: HarnessInfo[], stored: string | null): st
   if (last && isReady(last)) return last.name;
   return harnesses.find(isReady)?.name ?? null;
 }
+
+/** The harness of the last turn of a chat: the newest message that names one, else the chat's own. */
+export function lastTurnHarness(messages: readonly { harness: string | null }[], own: string): string {
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const named = messages[at]?.harness;
+    if (named) return named;
+  }
+  return own;
+}
+
+/** Whether to tell the person that `picked` does not see the earlier messages: a chat that has messages, and a
+ * harness other than the one of its last turn. A new chat and a pick back to the last harness show nothing. */
+export function harnessSwitched(messages: readonly { harness: string | null }[], picked: string, own: string): boolean {
+  return messages.length > 0 && picked !== "" && picked !== lastTurnHarness(messages, own);
+}

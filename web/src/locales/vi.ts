@@ -1595,6 +1595,8 @@ export const vi: Messages = {
   "chat.harnesses": "Các harness",
   "chat.model": "Model",
   "chat.reasoning": "Reasoning",
+  "chat.reasoningDefault": "Mặc định",
+  "chat.harnessSwitched": "{harness} không thấy các tin nhắn trước đó của cuộc trò chuyện này.",
   "chat.noHarness": "Chưa có harness",
   "chat.noHarnesses": "Chưa biết harness nào.",
   "chat.status.ready": "Sẵn sàng",

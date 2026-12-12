@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { botsList } from "../../api/bots";
 import type { DockState } from "../../api/dock-types";
 import { Button, UpdatingMark } from "../../design/primitives";
@@ -29,6 +29,7 @@ const nowIso = (): string => new Date().toISOString();
 export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const onChat = useLocation().pathname === "/chat";
   const clock = useClock();
   const api = useMemo(createDockApi, []);
   const [configOpen, setConfigOpen] = useState(false);
@@ -67,9 +68,22 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
   };
 
   if (!state.open) {
-    return (
+    const open = () => patch({ open: true });
+    // Below 900 px the composer of Chat fills the bottom of the page and Send sits at its right end, so there the button is a
+    // small round one under the chat's header instead of covering Send. Elsewhere, and in a wide window, it is at the
+    // bottom right as before.
+    return onChat ? (
+      <div className="fixed bottom-4 right-4 z-30 max-[899px]:bottom-auto max-[899px]:right-2 max-[899px]:top-24">
+        <span className="flex max-[899px]:hidden">
+          <Button icon="bot" label={t("dock.open")} variant="secondary" onPress={open} />
+        </span>
+        <span className="hidden max-[899px]:flex">
+          <Button icon="bot" iconOnly label={t("dock.open")} variant="secondary" onPress={open} />
+        </span>
+      </div>
+    ) : (
       <div className="fixed bottom-4 right-4 z-30">
-        <Button icon="bot" label={t("dock.open")} variant="secondary" onPress={() => patch({ open: true })} />
+        <Button icon="bot" label={t("dock.open")} variant="secondary" onPress={open} />
       </div>
     );
   }
@@ -108,6 +122,8 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
           onSettings={() => setConfigOpen(true)}
           engine={dock.engine}
           onEngine={dock.setEngine}
+          reasoning={dock.reasoning}
+          onReasoning={dock.setReasoning}
           harnesses={dock.harnesses}
           serverName={dock.serverName}
           seconds={dock.seconds}

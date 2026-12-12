@@ -22,6 +22,9 @@ import { Transcript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi } from "./chat";
 import { authorName, elapsedText, footnoteText, isRunning, limitText } from "./format";
 import { engineOf, engineOptions, engineValue } from "./pickers";
+import { harnessSwitched } from "../../components/chat/harness";
+import { HarnessNotice } from "../../components/chat/HarnessNotice";
+import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 
 // One conversation (Spec 16 section 18.24, Spec 39 section 9): the messages and the reply that is being written,
 // and under them the composer with the page context, the harness and model (PC) and Send. A turn that failed or was
@@ -33,6 +36,8 @@ export interface ConversationHandlers {
   onStop: () => void;
   onSendAgain: () => void;
   onEngine: (value: string) => void;
+  /** The reasoning level picked for the next message; "" is the harness's own. */
+  onReasoning: (value: string) => void;
   /** Attach a page, or drop it with null: the address of Chat carries it. */
   onContext: (address: string | null) => void;
   /** Open another chat. */
@@ -256,11 +261,13 @@ export function Footer(props: ConversationProps) {
                 defaultOpen={open?.add}
               />
               <EngineSelect harnesses={data.harnesses} engine={engine} onChange={props.onEngine} disabled={off || running} />
+              <ReasoningSelect harness={engine.harness} model={engine.model} value={ui.reasonings[session.id] ?? ""} onChange={props.onReasoning} disabled={off || running} />
             </>
           ) : null
         }
         footnote={footnoteText(data.server_name, engine)}
       />
+      {pc && harnessSwitched(active.messages, engine.harness, session.harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
   );
 }

@@ -41,6 +41,8 @@ let messages: Record<string, unknown[]> = {};
 /** A read of this command waits for `open` (a slow answer, to see the loading parts). */
 let held: { command: string; open: Promise<void> } | null = null;
 let made = 0;
+/** The levels `chat reasoning` lists, by harness; a harness with none lists none. */
+let levels: Record<string, string[]> = {};
 
 function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transport {
   return {
@@ -63,7 +65,7 @@ function transport(harnesses: HarnessInfo[], sessions: unknown[] = []): Transpor
       if (a === "chat" && b === "models") {
         return { ok: true, schema: "vt.chat.models.v1", data: { harness: argv[2], items: [{ id: "m1", name: "Model 1", is_default: true }], source: "static" } };
       }
-      if (a === "chat" && b === "reasoning") return { ok: true, schema: "vt.chat.reasoning.v1", data: { harness: argv[2], items: [], source: "static" } };
+      if (a === "chat" && b === "reasoning") return { ok: true, schema: "vt.chat.reasoning.v1", data: { harness: argv[2], items: levels[argv[2] ?? ""] ?? [], source: "static" } };
       if (a === "chat" && b === "sessions" && c === "list") return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items: sessions } };
       if (a === "chat" && b === "sessions" && c === "show") {
         const found = sessions.find((one) => (one as { id: string }).id === argv[3]);
@@ -149,6 +151,7 @@ beforeEach(() => {
   messages = {};
   held = null;
   made = 0;
+  levels = {};
   forgetChatMemory();
 });
 
@@ -443,5 +446,108 @@ describe("a chat a schedule opened", () => {
     await message();
     expect(screen.queryByText(/^Run of /)).toBeNull();
     expect(screen.queryByRole("button", { name: /Open schedule/ })).toBeNull();
+  });
+});
+
+describe("the reasoning picker", () => {
+  const reasoning = () => screen.queryByRole("button", { name: "Reasoning" });
+  const FINISH = (reply: object) => ({ ok: true as const, schema: "vt.chat.send.v1", data: { session: CHAT, message: reply, usage: null } });
+
+  it("lists the levels of the harness, sends the one picked with every turn, and forgets it with the harness", async () => {
+    levels = { claude: ["low", "high"], agy: [] };
+    setTransport(transport([harness("claude"), harness("agy")], [CHAT]));
+    renderChat("/chat?session=s_1");
+    await message();
+    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "low", "high"]));
+    expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]);
+    pickValue("Reasoning", "high");
+    expect(selectControl("Reasoning")).toHaveTextContent("Reasoning high");
+
+    await typeAndSend("first");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(streams[0]!.argv).toEqual(["chat", "send", "--reasoning", "high", "--", "s_1", "first"]);
+    await act(async () => streams[0]!.finish(FINISH({ id: "m_r1", session_id: "s_1", role: "assistant", content: "ok", created_at: "2026-11-30T09:31:00Z" })));
+
+    // the next turn of the same harness keeps it
+    await typeAndSend("second");
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(streams[1]!.argv).toEqual(["chat", "send", "--reasoning", "high", "--", "s_1", "second"]);
+    await act(async () => streams[1]!.finish(FINISH({ id: "m_r2", session_id: "s_1", role: "assistant", content: "ok", created_at: "2026-11-30T09:32:00Z" })));
+
+    // a harness with no levels has no picker, and the level of the old one is not sent with it
+    pickValue("Harness and model", "agy:m1");
+    await waitFor(() => expect(reasoning()).toBeNull());
+    await typeAndSend("third");
+    await waitFor(() => expect(streams).toHaveLength(3));
+    expect(streams[2]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--", "s_1", "third"]);
+    await act(async () => streams[2]!.finish(FINISH({ id: "m_r3", session_id: "s_1", role: "assistant", content: "ok", created_at: "2026-11-30T09:33:00Z" })));
+
+    // back on the harness that has levels, the pick starts again from the harness's own
+    pickValue("Harness and model", "claude:m1");
+    await waitFor(() => expect(selectControl("Reasoning")).toHaveTextContent(/^Reasoning$/));
+    await typeAndSend("fourth");
+    await waitFor(() => expect(streams).toHaveLength(4));
+    expect(streams[3]!.argv).toEqual(["chat", "send", "--harness", "claude", "--model", "m1", "--", "s_1", "fourth"]);
+  });
+
+  it("is not there for a harness whose `chat reasoning` lists nothing", async () => {
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1");
+    await message();
+    await waitFor(() => expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]));
+    expect(reasoning()).toBeNull();
+  });
+});
+
+describe("the notice that a new harness does not see the earlier messages", () => {
+  const SEEN = (harnessName: string) => [
+    { id: "m_1", session_id: "s_1", role: "user", content: "How did paper do overnight?", created_at: "2026-11-30T09:29:40Z", harness: harnessName },
+    { id: "m_2", session_id: "s_1", role: "assistant", content: "Equity is up 0.4 %.", created_at: "2026-11-30T09:30:00Z", harness: harnessName },
+  ];
+  const notice = /does not see the earlier messages of this chat/;
+  const two = () => [harness("claude"), harness("agy")];
+
+  it("shows once the harness differs from the last turn's in a chat with messages, and not for the harness of that turn", async () => {
+    messages = { s_1: SEEN("claude") };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "agy:m1");
+    expect(await screen.findByText("agy does not see the earlier messages of this chat.")).toBeInTheDocument();
+    pickValue("Harness and model", "claude:m1");
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
+  it("goes away with the next turn", async () => {
+    messages = { s_1: SEEN("claude") };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    pickValue("Harness and model", "agy:m1");
+    await screen.findByText(notice);
+    await typeAndSend("and now?");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
+  it("is not shown in a chat with no messages", async () => {
+    setTransport(transport(two(), [{ ...CHAT, message_count: 0 }]));
+    renderChat("/chat?session=s_1");
+    await message();
+    await waitFor(() => expect(openOptions("Harness and model").length).toBeGreaterThan(1));
+    pickValue("Harness and model", "agy:m1");
+    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("agy"));
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("falls back to the harness of the chat when its messages do not name one", async () => {
+    messages = { s_1: STORED };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "agy:m1");
+    expect(await screen.findByText(notice)).toBeInTheDocument();
   });
 });

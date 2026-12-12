@@ -61,6 +61,8 @@ let streamEnd: Envelope | null = null;
 /** The stream waits for `release` before it ends. */
 let hold = false;
 let release: (() => void) | null = null;
+/** The levels `chat reasoning` lists, by harness; a harness with none lists none. */
+let levels: Record<string, string[]> = {};
 
 function fakeTransport(): Transport {
   return {
@@ -75,7 +77,7 @@ function fakeTransport(): Transport {
         return ok({ items: notReady ? HARNESSES.map((h) => ({ ...h, status: "detected", login_hint: `${h.name} login` })) : HARNESSES });
       }
       if (a === "chat" && b === "models") return ok({ harness: c, items: [{ id: "m1", name: "M1", is_default: true }], source: "static" });
-      if (a === "chat" && b === "reasoning") return ok({ harness: c, items: [], source: "static" });
+      if (a === "chat" && b === "reasoning") return ok({ harness: c, items: levels[String(c)] ?? [], source: "static" });
       if (a === "chat" && b === "sessions" && c === "home") {
         const home = sessions.find((s) => s.bot_id === bot && s.home);
         if (home) return ok({ session: home, created: false });
@@ -166,6 +168,7 @@ beforeEach(() => {
   streamEnd = null;
   hold = false;
   release = null;
+  levels = {};
   setTransport(fakeTransport());
 });
 afterEach(() => {
@@ -348,6 +351,79 @@ describe("Bot Dock on every page", () => {
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(sendArgv()).toEqual(["chat", "send", "--harness", "codex", "--model", "m1", "--context-url", "/", "--", "home-father", "hello"]);
+  });
+
+  it("has the reasoning picker of Chat: the levels of the harness, sent with every turn, forgotten with the harness", async () => {
+    levels = { claude: ["low", "high"], codex: ["minimal"] };
+    renderApp("/");
+    await ready();
+    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "low", "high"]));
+    pickValue("Reasoning", "high");
+    type("hello");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(sendArgv()).toEqual(["chat", "send", "--reasoning", "high", "--context-url", "/", "--", "home-father", "hello"]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDisabled());
+    await waitFor(() => expect(prompt()).toBeEnabled());
+    type("again");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(sendArgv()).toEqual(["chat", "send", "--reasoning", "high", "--context-url", "/", "--", "home-father", "again"]);
+    await waitFor(() => expect(prompt()).toBeEnabled());
+
+    pickValue("Harness and model", "codex:m1");
+    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "minimal"]));
+    expect(selectControl("Reasoning")).toHaveTextContent(/^Reasoning$/);
+    type("other");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(3));
+    expect(sendArgv()).toEqual(["chat", "send", "--harness", "codex", "--model", "m1", "--context-url", "/", "--", "home-father", "other"]);
+  });
+
+  it("has no reasoning picker for a harness with no levels", async () => {
+    renderApp("/");
+    await ready();
+    await waitFor(() => expect(runs.some((argv) => argv[1] === "reasoning")).toBe(true));
+    expect(screen.queryByRole("button", { name: "Reasoning" })).toBeNull();
+  });
+
+  it("says that a new harness does not see the earlier messages, until the next turn", async () => {
+    const stored = (harness: string) => [
+      { id: "m_1", session_id: "home-father", role: "user", content: "an earlier question", created_at: NOW, harness },
+      { id: "m_2", session_id: "home-father", role: "assistant", content: "an earlier answer", created_at: NOW, harness },
+    ];
+    messages = { "home-father": stored("claude") };
+    sessions = [session("home-father", { home: true, title: "Home", message_count: 2 })];
+    renderApp("/");
+    await ready();
+    await screen.findByText("an earlier answer");
+    const notice = "codex does not see the earlier messages of this chat.";
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "codex:m1");
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    pickValue("Harness and model", "claude:default");
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+
+    pickValue("Harness and model", "codex:m1");
+    await screen.findByText(notice);
+    hold = true;
+    type("and now?");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+    // what the PC stores names the new harness, so the notice stays away after the turn
+    messages = { "home-father": [...stored("claude"), { id: "m_3", session_id: "home-father", role: "user", content: "and now?", created_at: NOW, harness: "codex" }] };
+    await act(async () => release?.());
+    await waitFor(() => expect(prompt()).toBeEnabled());
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("shows no such notice in a session with no messages", async () => {
+    renderApp("/");
+    await ready();
+    pickValue("Harness and model", "codex:m1");
+    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("codex"));
+    expect(screen.queryByText(/does not see the earlier messages/)).toBeNull();
   });
 
   it("a harness that is not ready shows its reason and keeps Send closed", async () => {
