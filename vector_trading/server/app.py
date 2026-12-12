@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from vector_trading.connectors.service import ConnectorService, utc_now
@@ -80,6 +80,15 @@ async def _no_oauth() -> JSONResponse:
     """There is no OAuth authorization server: 404 JSON, never the web UI (Spec 38 7.3)."""
     body = make_error_body("NOT_FOUND", "this server has no OAuth authorization server")
     return JSONResponse(body, status_code=404)
+
+
+def _has_control_character(path: str) -> bool:
+    """True for a NUL or any other control character: no id or file name holds one."""
+    return any(ord(char) < 0x20 or ord(char) == 0x7F for char in path)
+
+
+def _not_found() -> JSONResponse:
+    return JSONResponse(make_error_body("NOT_FOUND", "not found"), status_code=404)
 
 
 def _add_oauth_discovery(app: FastAPI) -> None:
@@ -295,7 +304,9 @@ def create_app(
             app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
             @app.get("/{path:path}", include_in_schema=False)
-            def spa(path: str) -> FileResponse:  # client-side routes fall back to index.html
+            def spa(path: str) -> Response:  # client-side routes fall back to index.html
+                if _has_control_character(path):
+                    return _not_found()
                 target = (dist / path).resolve()
                 if path and dist.resolve() in target.parents and target.is_file():
                     return FileResponse(target)
