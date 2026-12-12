@@ -13,8 +13,6 @@ export interface NewAlphaContent {
   templates: TemplateOption[];
   /** The names that exist already, so a duplicate is refused before the CLI is asked. */
   names: string[];
-  /** The markets with their symbol lists, for the Data section. */
-  markets: MarketSymbols[];
 }
 
 /** The file `alphas new --show` writes for the name, the template and the data chosen. */
@@ -27,6 +25,9 @@ export interface NewAlphaPreview {
 
 export interface NewAlphaViewProps {
   state: ScreenState<NewAlphaContent>;
+  /** The markets with their symbol lists, for the Data section: loaded apart from the templates, so a market list that cannot be
+   * read shows its own error in that section and the rest of the screen works. */
+  markets: ScreenState<MarketSymbols[]>;
   local: NewAlphaLocal;
   preview: NewAlphaPreview;
   onName: (value: string) => void;
@@ -37,6 +38,7 @@ export interface NewAlphaViewProps {
   onCreate: () => void;
   onCancel: () => void;
   onRetry: () => void;
+  onRetryMarkets: () => void;
 }
 
 export function NewAlphaView(props: NewAlphaViewProps) {
@@ -64,8 +66,9 @@ export function NewAlphaView(props: NewAlphaViewProps) {
   }
   const picked = pickedTemplate(data.templates, local);
   const problem = nameError(local.name, data.names);
-  const ready = canCreate(local, data.names, data.markets);
-  const wanting = [local.name === "" ? "type a name" : null, symbolCount(local.universe, data.markets) === 0 ? "choose at least one symbol under Data" : null].filter(Boolean).join(" and ");
+  const markets = props.markets.data ?? [];
+  const ready = canCreate(local, data.names, markets);
+  const wanting = [local.name === "" ? "type a name" : null, symbolCount(local.universe, markets) === 0 ? "choose at least one symbol under Data" : null].filter(Boolean).join(" and ");
   return (
     <Screen title="New alpha" subtitle="Creates a file in alphas/ from a template. Write its signal in Alpha Studio next.">
       <Columns
@@ -92,7 +95,15 @@ export function NewAlphaView(props: NewAlphaViewProps) {
               />
             </Card>
             <Card title="Data">
-              <UniversePicker markets={data.markets} value={local.universe} onChange={props.onUniverse} onAddress={props.onAddress} />
+              {props.markets.data ? (
+                <UniversePicker markets={props.markets.data} value={local.universe} onChange={props.onUniverse} onAddress={props.onAddress} />
+              ) : props.markets.status === "error" ? (
+                <Notice tone="danger" title="The markets list did not load" action={{ label: "Try again", onPress: props.onRetryMarkets }}>
+                  <ErrorText error={props.markets.error} />
+                </Notice>
+              ) : (
+                <Skeleton label="Loading the markets" shape="rows" rows={3} slow={props.markets.slow} />
+              )}
             </Card>
             <Card title="Template">
               <ChoiceGroups

@@ -1,13 +1,16 @@
 import { useEffect, useReducer, useState } from "react";
 import type { StudioApi } from "../../design/contract/alphas";
-import type { UniverseApi } from "../../design/contract/universe";
+import type { MarketSymbols, UniverseApi } from "../../design/contract/universe";
 import { startUpdating } from "../../design/primitives/updating";
 import { toErrorView, useResource } from "../shared/resource";
 import { NewAlphaView, type NewAlphaContent, type NewAlphaPreview } from "./NewAlphaView";
 import { canCreate, initialNewAlphaLocal, newAlphaReducer, pickedTemplate, previewName, symbolCount } from "./newAlphaModel";
 
 // New alpha as a container: loads the templates and the names that exist, and creates the file; the
-// Studio of the new alpha opens when it is made. All the looks are in NewAlphaView.
+// Studio of the new alpha opens when it is made. The markets list loads on its own: it asks the broker's
+// site, so with no network it fails late, and the templates must not wait for it. All the looks are in NewAlphaView.
+
+const NO_MARKETS: MarketSymbols[] = [];
 
 export interface NewAlphaProps {
   api: Pick<StudioApi, "templates" | "names" | "create" | "preview">;
@@ -21,17 +24,19 @@ export interface NewAlphaProps {
 export function NewAlpha({ api, universe, now, onNavigate }: NewAlphaProps) {
   const [local, dispatch] = useReducer(newAlphaReducer, undefined, () => initialNewAlphaLocal());
   const resource = useResource<NewAlphaContent>(
-    (signal) => Promise.all([api.templates(signal), api.names(signal), universe.markets(signal)]).then(([templates, names, markets]) => ({ templates, names, markets })),
+    (signal) => Promise.all([api.templates(signal), api.names(signal)]).then(([templates, names]) => ({ templates, names })),
     { now },
   );
+  const markets = useResource<MarketSymbols[]>((signal) => universe.markets(signal), { now });
   const data = resource.state.data;
+  const known = markets.state.data ?? NO_MARKETS;
 
   // The file the template writes, read with `alphas new --show` for the name and the data chosen so far. The old file stays on the
   // page while a new one is on its way, and "Updating" says so.
   const [preview, setPreview] = useState<NewAlphaPreview>({ code: null, error: null });
   const [reading, setReading] = useState(false);
   const picked = data ? pickedTemplate(data.templates, local) : null;
-  const asked = data && picked ? { name: previewName(local.name, data.names), template: picked.id, chosen: symbolCount(local.universe, data.markets) > 0 } : null;
+  const asked = data && picked ? { name: previewName(local.name, data.names), template: picked.id, chosen: symbolCount(local.universe, known) > 0 } : null;
   const universeKey = JSON.stringify(local.universe);
   useEffect(() => {
     if (!asked) {
@@ -66,7 +71,7 @@ export function NewAlpha({ api, universe, now, onNavigate }: NewAlphaProps) {
 
   const create = () => {
     const template = data ? pickedTemplate(data.templates, local) : null;
-    if (!data || !template || !canCreate(local, data.names, data.markets)) {
+    if (!data || !template || !canCreate(local, data.names, known)) {
       return;
     }
     dispatch({ type: "creating" });
@@ -83,6 +88,7 @@ export function NewAlpha({ api, universe, now, onNavigate }: NewAlphaProps) {
   return (
     <NewAlphaView
       state={resource.state}
+      markets={markets.state}
       local={local}
       preview={preview}
       onName={(value) => dispatch({ type: "name", value })}
@@ -92,6 +98,7 @@ export function NewAlpha({ api, universe, now, onNavigate }: NewAlphaProps) {
       onCreate={create}
       onCancel={() => onNavigate("/alphas")}
       onRetry={resource.retry}
+      onRetryMarkets={markets.retry}
     />
   );
 }
