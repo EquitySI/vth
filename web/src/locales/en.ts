@@ -1595,6 +1595,7 @@ export const en = {
   "chat.model": "Model",
   "chat.reasoning": "Reasoning",
   "chat.reasoningDefault": "Default",
+  "chat.harnessSwitched": "{harness} does not see the earlier messages of this chat.",
   "chat.noHarness": "No harness",
   "chat.noHarnesses": "No harness is known.",
   "chat.status.ready": "Ready",

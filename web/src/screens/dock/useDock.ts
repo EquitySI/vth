@@ -32,6 +32,8 @@ interface LocalTurn {
   base: number;
   /** The address that went with the message: a turn keeps the context it was sent with. */
   page: string | null;
+  /** The harness picked for it, or null for the session's own. */
+  harness: string | null;
   at: string;
   state: "sending" | "streaming" | "done" | "failed" | "cancelled";
   streamed: string;
@@ -89,7 +91,7 @@ export function composeDock(
   const mine = turn !== null && turn.bot === stored.bot.id && turn.session === stored.active_session;
   const messages = [...stored.messages];
   if (mine && stored.messages.length <= turn.base) {
-    messages.push({ id: `m_local_${turn.id}`, role: "user", content: turn.text, created_at: turn.at, harness: stored.bot.harness, context: turn.page ? { url: turn.page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: stored.bot.harness } : null });
+    messages.push({ id: `m_local_${turn.id}`, role: "user", content: turn.text, created_at: turn.at, harness: turn.harness ?? stored.bot.harness, context: turn.page ? { url: turn.page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: turn.harness ?? stored.bot.harness } : null });
   }
   if (mine && turn.reply && stored.messages.length < turn.base + 2) {
     messages.push(turn.reply);
@@ -167,7 +169,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     }
     const session = loaded.active_session;
     const id = (counter.current += 1);
-    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null };
+    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null };
     const stop = new AbortController();
     controller.current = stop;
     const same = (change: (current: LocalTurn) => LocalTurn) => setTurn((current) => (current?.id === id ? change(current) : current));

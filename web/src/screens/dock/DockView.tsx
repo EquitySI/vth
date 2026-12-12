@@ -19,6 +19,8 @@ import {
   Text,
   useDevice,
 } from "../../design/primitives";
+import { harnessSwitched } from "../../components/chat/harness";
+import { HarnessNotice } from "../../components/chat/HarnessNotice";
 import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 import { attachGroups, EngineSelect } from "../chat/Conversation";
 import { Transcript } from "../chat/Transcript";
@@ -172,6 +174,7 @@ export function DockView(props: DockViewProps) {
         }
         footnote={data ? footnoteText(props.serverName, engine) : undefined}
       />
+      {pc && data && harnessSwitched(data.messages, engine.harness, harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
   );
   return (

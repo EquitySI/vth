@@ -192,3 +192,54 @@ test("Chat: a chat nobody picked a level for sends no reasoning flag", async ({ 
   const argv = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
   expect(flagValue(argv, "--reasoning")).toBeNull();
 });
+
+/** The harness the notice tests switch to: `make web-e2e` points every harness but claude at the fake program and turns it off;
+ * `devin` has no reasoning levels, so it is also the harness without a reasoning picker. */
+const OTHER = "devin";
+
+async function withOtherHarness(request: APIRequestContext, run: () => Promise<void>) {
+  await data(request, ["chat", "harnesses", "set", OTHER, "--enable"]);
+  try {
+    await run();
+  } finally {
+    await data(request, ["chat", "harnesses", "set", OTHER, "--disable"]);
+  }
+}
+
+async function pickEngine(page: Page, value: string) {
+  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
+  await page.getByRole("listbox", { name: "Harness and model" }).locator(`[data-value="${value}"]`).click();
+}
+
+test("switching the harness of a chat with messages says the new one does not see them; a new chat says nothing", async ({ page, request }) => {
+  const notice = chat(page).getByText(`${OTHER} does not see the earlier messages of this chat.`);
+  await withOtherHarness(request, async () => {
+    const id = await newChat(request, "Switch");
+    await page.goto(`/chat?session=${id}`);
+    const box = chat(page).getByLabel("Message", { exact: true });
+    await expect(box).toBeEnabled();
+    await box.fill("a first question");
+    await chat(page).getByRole("button", { name: "Send" }).click();
+    await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+    await expect(notice).toHaveCount(0);
+
+    // the other harness: the line shows, and this harness has no reasoning levels to pick
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(notice).toBeVisible();
+    await expect(chat(page).getByRole("combobox", { name: "Reasoning" })).toHaveCount(0);
+    // back to the harness of the last turn: no line
+    await pickEngine(page, "claude:haiku");
+    await expect(notice).toHaveCount(0);
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(notice).toBeVisible();
+
+    // a new chat has no messages to hide
+    const fresh = await newChat(request, "Fresh");
+    await page.goto(`/chat?session=${fresh}`);
+    await expect(chat(page).getByLabel("Message", { exact: true })).toBeEnabled();
+    await pickEngine(page, `${OTHER}:default`);
+    await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText(OTHER);
+    await expect(notice).toHaveCount(0);
+  });
+});

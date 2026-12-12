@@ -22,6 +22,8 @@ import { Transcript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi } from "./chat";
 import { authorName, elapsedText, footnoteText, isRunning, limitText } from "./format";
 import { engineOf, engineOptions, engineValue } from "./pickers";
+import { harnessSwitched } from "../../components/chat/harness";
+import { HarnessNotice } from "../../components/chat/HarnessNotice";
 import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 
 // One conversation (Spec 16 section 18.24, Spec 39 section 9): the messages and the reply that is being written,
@@ -265,6 +267,7 @@ export function Footer(props: ConversationProps) {
         }
         footnote={footnoteText(data.server_name, engine)}
       />
+      {pc && harnessSwitched(active.messages, engine.harness, session.harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
   );
 }

@@ -387,6 +387,45 @@ describe("Bot Dock on every page", () => {
     expect(screen.queryByRole("button", { name: "Reasoning" })).toBeNull();
   });
 
+  it("says that a new harness does not see the earlier messages, until the next turn", async () => {
+    const stored = (harness: string) => [
+      { id: "m_1", session_id: "home-father", role: "user", content: "an earlier question", created_at: NOW, harness },
+      { id: "m_2", session_id: "home-father", role: "assistant", content: "an earlier answer", created_at: NOW, harness },
+    ];
+    messages = { "home-father": stored("claude") };
+    sessions = [session("home-father", { home: true, title: "Home", message_count: 2 })];
+    renderApp("/");
+    await ready();
+    await screen.findByText("an earlier answer");
+    const notice = "codex does not see the earlier messages of this chat.";
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "codex:m1");
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    pickValue("Harness and model", "claude:default");
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+
+    pickValue("Harness and model", "codex:m1");
+    await screen.findByText(notice);
+    hold = true;
+    type("and now?");
+    sendClick();
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+    // what the PC stores names the new harness, so the notice stays away after the turn
+    messages = { "home-father": [...stored("claude"), { id: "m_3", session_id: "home-father", role: "user", content: "and now?", created_at: NOW, harness: "codex" }] };
+    await act(async () => release?.());
+    await waitFor(() => expect(prompt()).toBeEnabled());
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("shows no such notice in a session with no messages", async () => {
+    renderApp("/");
+    await ready();
+    pickValue("Harness and model", "codex:m1");
+    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("codex"));
+    expect(screen.queryByText(/does not see the earlier messages/)).toBeNull();
+  });
+
   it("a harness that is not ready shows its reason and keeps Send closed", async () => {
     notReady = true;
     renderApp("/");

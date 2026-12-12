@@ -498,3 +498,56 @@ describe("the reasoning picker", () => {
     expect(reasoning()).toBeNull();
   });
 });
+
+describe("the notice that a new harness does not see the earlier messages", () => {
+  const SEEN = (harnessName: string) => [
+    { id: "m_1", session_id: "s_1", role: "user", content: "How did paper do overnight?", created_at: "2026-11-30T09:29:40Z", harness: harnessName },
+    { id: "m_2", session_id: "s_1", role: "assistant", content: "Equity is up 0.4 %.", created_at: "2026-11-30T09:30:00Z", harness: harnessName },
+  ];
+  const notice = /does not see the earlier messages of this chat/;
+  const two = () => [harness("claude"), harness("agy")];
+
+  it("shows once the harness differs from the last turn's in a chat with messages, and not for the harness of that turn", async () => {
+    messages = { s_1: SEEN("claude") };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "agy:m1");
+    expect(await screen.findByText("agy does not see the earlier messages of this chat.")).toBeInTheDocument();
+    pickValue("Harness and model", "claude:m1");
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
+  it("goes away with the next turn", async () => {
+    messages = { s_1: SEEN("claude") };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    pickValue("Harness and model", "agy:m1");
+    await screen.findByText(notice);
+    await typeAndSend("and now?");
+    await waitFor(() => expect(streams).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
+  it("is not shown in a chat with no messages", async () => {
+    setTransport(transport(two(), [{ ...CHAT, message_count: 0 }]));
+    renderChat("/chat?session=s_1");
+    await message();
+    await waitFor(() => expect(openOptions("Harness and model").length).toBeGreaterThan(1));
+    pickValue("Harness and model", "agy:m1");
+    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("agy"));
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("falls back to the harness of the chat when its messages do not name one", async () => {
+    messages = { s_1: STORED };
+    setTransport(transport(two(), [CHAT]));
+    renderChat("/chat?session=s_1");
+    await screen.findByText("Equity is up 0.4 %.");
+    expect(screen.queryByText(notice)).toBeNull();
+    pickValue("Harness and model", "agy:m1");
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+  });
+});
