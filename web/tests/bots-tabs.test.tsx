@@ -157,12 +157,16 @@ function renderWorkspace(initial = "/bots/analyst", options: Options = {}, platf
 
 const loaded = () => screen.findByRole("heading", { name: "Analyst" });
 
-async function openSettings() {
-  await loaded();
+// Settings is the dock's dialog, shared with the page (one dialog for both): it reads the profile itself.
+async function openSettings(name = "Analyst", title = name) {
+  await screen.findByRole("heading", { name });
   const button = await screen.findByRole("button", { name: "Settings" });
   await waitFor(() => expect(button).not.toBeDisabled());
   fireEvent.click(button);
-  return screen.findByRole("dialog", { name: "Settings of Analyst" });
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: /^Bot settings: / })).toHaveTextContent(title);
+  await within(dialog).findByTestId("config-template");
+  return dialog;
 }
 
 afterEach(() => {
@@ -342,7 +346,7 @@ describe("the profile, skills, memory and files tabs", () => {
   });
 });
 
-describe("the settings popup: each editor loads and saves through its command", () => {
+describe("the settings dialog (the dock's, shared): each editor loads and saves through its command", () => {
   it("sends nothing for an untouched form: Save stays off", async () => {
     renderWorkspace();
     const dialog = await openSettings();
@@ -364,8 +368,8 @@ describe("the settings popup: each editor loads and saves through its command", 
     expect(callsOf("bots", "soul", "set")).toHaveLength(0);
     expect(callsOf("bots", "memory", "set")).toHaveLength(0);
     expect(callsOf("bots", "edit")).toHaveLength(0);
-    // The popup closes, and the page and the other lists of bots read again.
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings of Analyst" })).not.toBeInTheDocument());
+    // The dialog says it saved, and the other lists of bots read again.
+    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Saved"));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
   });
 
@@ -393,6 +397,8 @@ describe("the settings popup: each editor loads and saves through its command", 
     const dialog = await openSettings();
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Analyst");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Senior analyst" } });
+    // The fake harness lists no model, so the model is typed; a harness that lists them is picked from the list.
+    await waitFor(() => expect(within(dialog).getByLabelText("Model").tagName).toBe("INPUT"));
     fireEvent.change(within(dialog).getByLabelText("Model"), { target: { value: "opus" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
@@ -401,7 +407,7 @@ describe("the settings popup: each editor loads and saves through its command", 
     expect(callsOf("bots", "agent", "set")).toHaveLength(0);
   });
 
-  it("writes once for a double press on Save, and keeps the button's name while it works", async () => {
+  it("writes once for a double press on Save, and the button says it is saving", async () => {
     renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 120)) : undefined) });
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
@@ -409,11 +415,11 @@ describe("the settings popup: each editor loads and saves through its command", 
     const save = within(dialog).getByRole("button", { name: "Save" });
 
     fireEvent.click(save);
-    expect(save).toHaveAttribute("aria-busy", "true");
+    expect(await within(dialog).findByRole("button", { name: "Saving…" })).toBeDisabled();
     fireEvent.click(save);
     fireEvent.click(save);
 
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings of Analyst" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).getByRole("status")).toHaveTextContent("Saved"));
     expect(callsOf("bots", "soul", "set")).toHaveLength(1);
   });
 
@@ -432,10 +438,9 @@ describe("the settings popup: each editor loads and saves through its command", 
     fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Also mine." } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(await within(dialog).findByText(/Saved: SOUL\.md/)).toBeInTheDocument();
-    expect(callsOf("bots", "soul", "set")).toHaveLength(1);
+    await waitFor(() => expect(callsOf("bots", "soul", "set")).toHaveLength(1));
     fireEvent.click(within(dialog).getByRole("tab", { name: "AGENTS.md" }));
-    expect(await within(dialog).findByText("AGENTS.md changed on disk since you opened it")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/AGENTS\.md changed on disk since you opened it/)).toBeInTheDocument();
     expect(callsOf("bots", "agent", "set")).toHaveLength(1);
 
     conflict = false;
@@ -445,15 +450,14 @@ describe("the settings popup: each editor loads and saves through its command", 
     expect(callsOf("bots", "agent", "set")[1]!.stdin).toBe("Mine.");
   });
 
-  it("shows what the command refused word for word and keeps what was typed", async () => {
+  it("shows what the command refused and keeps what was typed", async () => {
     renderWorkspace("/bots/analyst", { answer: (argv) => (starts(argv, "bots", "soul", "set") ? fail("BOT_FORBIDDEN", "SOUL.md is a link") : undefined) });
     const dialog = await openSettings();
     fireEvent.click(within(dialog).getByRole("tab", { name: "SOUL.md" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "SOUL.md" }), { target: { value: "Typed." } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(await within(dialog).findByText("Nothing was saved")).toBeInTheDocument();
-    expect(within(dialog).getByText("SOUL.md is a link")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/SOUL\.md is a link/)).toBeInTheDocument();
     expect(within(dialog).getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Typed.");
   });
 
@@ -461,12 +465,24 @@ describe("the settings popup: each editor loads and saves through its command", 
     renderWorkspace("/bots/father", { bot: FIXTURE_FATHER as typeof FIXTURE_BOT_ANALYST });
     await screen.findByRole("heading", { name: "Father" });
     expect(screen.queryByRole("button", { name: /^(Enable|Disable)/ })).not.toBeInTheDocument();
-    const button = await screen.findByRole("button", { name: "Settings" });
-    await waitFor(() => expect(button).not.toBeDisabled());
-    fireEvent.click(button);
-    const dialog = await screen.findByRole("dialog", { name: "Settings of Father" });
-    expect(within(dialog).getByText("The chief of staff's fields are fixed")).toBeInTheDocument();
-    expect(within(dialog).getByLabelText("Name")).toHaveAttribute("readonly");
+    const dialog = await openSettings("Father", "Chief of staff");
+    expect(within(dialog).getByLabelText("Name")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Description")).toBeDisabled();
+  });
+
+  it("opens on the file the Profile tab was asked to edit, and reads the page again when it closes", async () => {
+    renderWorkspace("/bots/analyst?tab=profile");
+    await loaded();
+    await screen.findByText("Dry and exact.");
+    const showsBefore = callsOf("bots", "show").length;
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit/ })[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Bot settings: Analyst" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("tab", { name: /AGENTS|SOUL|MEMORY/, selected: true })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(callsOf("bots", "show").length).toBeGreaterThan(showsBefore));
   });
 });
 

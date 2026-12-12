@@ -1663,6 +1663,7 @@ export const vi: Messages = {
   "cfg.template": "Tạo từ mẫu",
   "cfg.noTemplate": "Không có mẫu",
   "cfg.harnessDefault": "Mặc định của nền tảng",
+  "cfg.modelUnlisted": "Harness này không liệt kê model, nên hãy gõ tên model. Để trống để dùng model của harness.",
   "cfg.save": "Lưu",
   "cfg.saving": "Đang lưu…",
   "cfg.close": "Đóng",

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BotProfile } from "../src/api/dock-types";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
-import { BotConfigDialog } from "../src/components/dock/BotConfigDialog";
+import { BotConfigDialog } from "../src/components/bots/BotConfigDialog";
 import { FIXTURE_BOT_ANALYST } from "./fixtures/bots";
 
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
