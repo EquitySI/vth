@@ -109,3 +109,17 @@ test("bots: a disabled bot is muted in the list", async ({ page, request }) => {
   await expect(item.getByText("Cannot be chatted with")).toBeVisible();
   await expect(item.getByText("Off", { exact: true })).toBeVisible();
 });
+
+test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of another bot", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
+  await page.goto(`/bots/${BOT}`);
+  await expect(page.getByText("No chat yet. Its Home chat starts when you first talk to it.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Chat with Scout E2E" }).click();
+
+  // The chat is the bot's Home, and its composer names the bot.
+  await expect(page).toHaveURL(/\/chat\?session=/);
+  await expect(page.getByRole("main").getByPlaceholder("Ask Scout E2E")).toBeVisible();
+  const home = await data<{ session: { bot_id: string; home: boolean } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
+  expect(home.session).toMatchObject({ bot_id: BOT, home: true });
+});

@@ -160,7 +160,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
       onRetryFiles={files.retry}
       enableFailed={enableFailed}
       onEnable={enable}
-      onChat={() => navigate(home ? `/chat?session=${encodeURIComponent(home.id)}` : "/chat")}
+      onChat={() => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`)}
       onOpenSession={(sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
       runs={runs.state}
       onRetryRuns={runs.retry}
