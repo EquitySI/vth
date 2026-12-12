@@ -255,7 +255,7 @@ def test_a_bot_whose_harness_is_pi_runs_in_its_folder(
     store.create("analyst", name="Analyst", harness="pi")
     bot_dir = home / "bots" / "analyst"
 
-    out = pbt("chat", "send", "--json", "--new", "--bot", "analyst", "--", "new", "hello")
+    out = pbt("chat", "send", "--new", "--bot", "analyst", "hello", "--json")
 
     assert out.code == 0, out.stdout + out.stderr
     data = out.json()["data"]

@@ -66,7 +66,7 @@ _RESERVED_NON_FATHER: Final = frozenset(
     }
 )
 _KNOWN_HARNESSES: Final = frozenset(
-    {"agy", "claude", "codex", "devin", "grok", "omp", "opencode", "qwen"}
+    {"agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen"}
 )
 _TOP_LEVEL_FIELDS: Final = frozenset(
     {

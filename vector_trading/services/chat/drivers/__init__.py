@@ -33,6 +33,7 @@ from vector_trading.services.chat.drivers.opencode import (
     OpenCodeDriver,
     OpencodeDriver,
 )
+from vector_trading.services.chat.drivers.pi import PI_REASONING, PiDriver
 from vector_trading.services.chat.drivers.qwen import (
     DEFAULT_QWEN_MODELS,
     QwenCodeDriver,
@@ -47,6 +48,7 @@ __all__ = [
     "DEFAULT_OMP_MODELS",
     "DEFAULT_OPENCODE_MODELS",
     "DEFAULT_QWEN_MODELS",
+    "PI_REASONING",
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
@@ -61,6 +63,7 @@ __all__ = [
     "OmpDriver",
     "OpenCodeDriver",
     "OpencodeDriver",
+    "PiDriver",
     "PlannedDriver",
     "QwenCodeDriver",
     "QwenDriver",
