@@ -58,13 +58,18 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   await expect(settings).toBeEnabled();
   await settings.click();
-  const popup = page.getByRole("dialog", { name: "Settings of Scout E2E" });
+  // The dock's dialog: one Settings dialog for the page and the dock.
+  const popup = page.getByRole("dialog");
+  await expect(popup.getByRole("heading", { name: "Bot settings: Scout E2E" })).toBeVisible();
+  await expect(popup.getByTestId("config-template")).toBeVisible();
   await popup.getByRole("tab", { name: "AGENTS.md" }).click();
   const agents = popup.getByRole("textbox", { name: "AGENTS.md" });
   await agents.fill(`${await agents.inputValue()}\nRule: answer in one paragraph.\n`);
   await popup.getByRole("tab", { name: "MEMORY.md" }).click();
   await popup.getByRole("textbox", { name: "MEMORY.md" }).fill("# Memory\n- 2026-12-08: the owner reads short answers\n");
   await popup.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(popup.getByRole("status")).toHaveText("Saved");
+  await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
 
   const profile = await data<Profile>(request, ["bots", "profile", "show", "--", BOT]);
