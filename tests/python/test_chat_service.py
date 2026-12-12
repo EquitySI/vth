@@ -157,7 +157,8 @@ def test_agy_driver_models(tmp_path: Path) -> None:
     assert len(models) == 2
     assert models[0].id == "gemini-3.8-flash-high"
     assert models[1].id == "gemini-3.8-flash-low"
-    assert models[1].is_default is True
+    # The fake lists no model vth knows: the default is the first one the CLI lists.
+    assert [m.id for m in models if m.is_default] == ["gemini-3.8-flash-high"]
 
 
 def test_agy_driver_send_streaming(tmp_path: Path) -> None:

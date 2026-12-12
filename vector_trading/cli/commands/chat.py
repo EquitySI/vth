@@ -113,13 +113,25 @@ def _resolve_new_session_params(
         model
         or bot_model
         or (h_cfg.default_model if h_cfg and h_cfg.default_model else "")
-        or getattr(driver, "default_model", "")
+        or _driver_default(driver, h_cfg)
     )
     selected_reasoning = (
         reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
     )
     _check_stored(selected_model, selected_reasoning)
     return h_name, driver, h_cfg, selected_model, selected_reasoning
+
+
+def _driver_default(driver: Any, h_cfg: Any) -> str:
+    """The default model of a harness: its own CLI's list when the program is found, else the
+    constant of the driver."""
+    from vector_trading.services.chat.harnesses import detect_harness
+
+    if getattr(driver, "live_default", False):
+        path, _ = detect_harness(driver, h_cfg)
+        if path:
+            return str(driver.default_model_for(path))
+    return str(getattr(driver, "default_model", ""))
 
 
 def _home_context(home: Path, bot_id: str) -> tuple[Any, Any]:
@@ -926,7 +938,11 @@ def add(app: typer.Typer) -> None:
                     except Exception:
                         write_failed = True
                         raise
+                elif ev_name == "notice":
+                    env.notice(str(event.get("message", "")))
                 elif ev_name == "result":
+                    if event.get("model"):
+                        selected_model = str(event["model"])
                     if event.get("conversation_id"):
                         conversation_id = str(event["conversation_id"])
                     if event.get("usage"):

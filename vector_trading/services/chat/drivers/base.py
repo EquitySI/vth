@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vector_trading.errors import ConfigError
+from vector_trading.errors import CancelledError, ConfigError
 
 __all__ = [
     "Driver",
@@ -27,6 +29,8 @@ __all__ = [
     "ModelInfo",
     "PlannedDriver",
     "SendRequest",
+    "choose_default_model",
+    "fetch_model_ids",
     "spawn_options",
     "terminate_process_tree",
 ]
@@ -166,6 +170,83 @@ def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
                 proc.kill()
 
 
+_ANSI = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+_LIST_TIMEOUT_SECONDS = 10.0
+
+
+def fetch_model_ids(binary_path: str, stop: Callable[[], bool] | None = None) -> list[str] | None:
+    """The model ids ``<cli> models`` prints, one per line (the first word of the line).
+
+    None when the program fails, prints nothing usable or takes over ten seconds. A ``stop`` that
+    turns true ends the program at once and raises ``CancelledError``, so a Stop never waits for
+    the list.
+    """
+    try:
+        proc = subprocess.Popen(  # noqa: S603
+            [binary_path, "models"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=(sys.platform != "win32"),
+        )
+    except Exception:
+        return None
+    deadline = time.monotonic() + _LIST_TIMEOUT_SECONDS
+    try:
+        while True:
+            if stop is not None and stop():
+                terminate_process_tree(proc)
+                proc.communicate()
+                raise CancelledError("Chat send was cancelled")
+            try:
+                out, _ = proc.communicate(timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    terminate_process_tree(proc)
+                    proc.communicate()
+                    return None
+    except CancelledError:
+        raise
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    ids: list[str] = []
+    for line in out.splitlines():
+        clean = _ANSI.sub("", line).strip()
+        words = [] if clean.endswith("...") else clean.split(None, 1)
+        if words and _MODEL_ID.fullmatch(words[0]) and words[0] not in ids:
+            ids.append(words[0])
+    return ids or None
+
+
+def choose_default_model(
+    listed: list[str], fallback: str, prefer: Callable[[str], bool] | None = None
+) -> str:
+    """The default model of a harness out of the models its own CLI lists.
+
+    The constant ``fallback`` when the CLI still lists it, else the first listed model that
+    ``prefer`` accepts, else the first listed model. An empty list gives ``fallback``.
+    """
+    if fallback in listed:
+        return fallback
+    if prefer is not None:
+        for model in listed:
+            if prefer(model):
+                return model
+    return listed[0] if listed else fallback
+
+
+#: How long a failed ``models`` call is remembered before the CLI is asked again.
+_LIST_RETRY_SECONDS = 60.0
+_LIVE_LOCK = threading.Lock()
+#: The live model ids per process: (driver name, binary path, mtime) -> (ids or None, asked at).
+_LIVE_IDS: dict[tuple[str, str, int], tuple[list[str] | None, float]] = {}
+
+
 class Driver(ABC):
     """Abstract interface for an agent CLI harness driver."""
 
@@ -177,6 +258,9 @@ class Driver(ABC):
     # The file the harness reads from its working directory by its own rules; generated from
     # AGENT.md before each turn. Claude Code and Qwen Code name it after themselves.
     instruction_file: str = "AGENTS.md"
+
+    #: True when the default model is read from the CLI's own model list at run time.
+    live_default: bool = False
 
     @abstractmethod
     def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
@@ -204,6 +288,71 @@ class Driver(ABC):
     ) -> ListResult:
         """List reasoning levels supported by the harness or model."""
         return ListResult(items=[], source="static")
+
+    def live_model_ids(
+        self, binary_path: str, stop: Callable[[], bool] | None = None, *, ask: bool = True
+    ) -> list[str] | None:
+        """The ids of ``<cli> models``, asked once per process for one program.
+
+        A list is kept for the life of the process. A call that failed is asked again after a
+        minute, so one bad moment does not hide the list for good and a hung CLI is not asked on
+        every turn. With ``ask`` false the CLI is never run: only a list already known is given.
+        """
+        if not self.live_default:
+            return None
+        try:
+            stamp = Path(binary_path).stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        key = (self.name, binary_path, stamp)
+        now = time.monotonic()
+        with _LIVE_LOCK:
+            known = _LIVE_IDS.get(key)
+            if known is not None and (known[0] is not None or now - known[1] < _LIST_RETRY_SECONDS):
+                return known[0]
+        if not ask:
+            return None
+        ids = fetch_model_ids(binary_path, stop)
+        with _LIVE_LOCK:
+            _LIVE_IDS[key] = (ids, now)
+        return ids
+
+    def prefers_model(self, model: str) -> bool:
+        """True for a model to take as the default when the fallback is no longer listed."""
+        return False
+
+    def default_model_for(self, binary_path: str, *, ask: bool = True) -> str:
+        """The default model of this harness: the CLI's own list first, the constant after it.
+
+        With ``ask`` false the CLI is not run; the list of an earlier call in this process is
+        used when there is one, else the constant.
+        """
+        listed = self.live_model_ids(binary_path, ask=ask)
+        if listed is None:
+            return self.default_model
+        return choose_default_model(listed, self.default_model, self.prefers_model)
+
+    def resolve_model(
+        self, binary_path: str, requested: str | None, stop: Callable[[], bool] | None = None
+    ) -> tuple[str, str | None]:
+        """The model a turn runs on, and a sentence for the person when it is not the saved one.
+
+        No saved model takes the default. A saved model the CLI no longer lists takes the default
+        and the sentence says so. With no list from the CLI the saved model, else the constant, is
+        used as it is: the CLI answers for itself. ``stop`` ends the wait for the list.
+        """
+        listed = self.live_model_ids(binary_path, stop)
+        if listed is None:
+            return requested or self.default_model, None
+        default = choose_default_model(listed, self.default_model, self.prefers_model)
+        if not requested:
+            return default, None
+        if requested.split("#", 1)[0] in listed:
+            return requested, None
+        return default, (
+            f"The model '{requested}' is not offered by {self.display_name} any more; "
+            f"using '{default}'."
+        )
 
     @abstractmethod
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:

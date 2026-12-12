@@ -19,6 +19,7 @@ from vector_trading.services.chat.drivers import (
     OpencodeDriver,
     SendRequest,
 )
+from vector_trading.services.chat.drivers.opencode import FALLBACK_OPENCODE_MODEL
 from vector_trading.services.chat.harnesses import (
     HarnessConfig,
     get_driver,
@@ -157,7 +158,7 @@ def test_opencode_detection_and_version(tmp_path: Path) -> None:
     assert driver.name == "opencode"
     assert driver.display_name == "opencode"
     assert driver.binary_names == ["opencode"]
-    assert driver.default_model == "opencode/beam-free"
+    assert driver.default_model == FALLBACK_OPENCODE_MODEL
 
     # Configured path detects version
     path, ver = driver.detect(configured_path=str(fake_bin))
@@ -448,3 +449,79 @@ def test_opencode_real_cli_smoke() -> None:
     assert result["status"] == "SUCCESS"
     assert "ok" in result["response"].lower()
     assert result["conversation_id"] is not None
+
+
+def _fake_opencode_listing(directory: Path, listed: list[str]) -> tuple[Path, Path]:
+    """A fake ``opencode`` that lists ``listed`` and fails a run on any other model."""
+    log = directory / "calls.jsonl"
+    script = directory / "fake_opencode_listing"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"LISTED = {listed!r}\n"
+        f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "argv = sys.argv[1:]\n"
+        "if argv[:1] == ['--version']:\n"
+        "    print('opencode v2.4.6')\n"
+        "elif argv[:1] == ['models']:\n"
+        "    print('\\n'.join(LISTED))\n"
+        "elif argv[:1] == ['run']:\n"
+        "    model = argv[argv.index('--model') + 1].split('#')[0] if '--model' in argv else None\n"
+        "    if model not in LISTED:\n"
+        "        sys.stderr.write(f'Model not found: {model}\\n')\n"
+        "        sys.exit(1)\n"
+        "    print(json.dumps({'type': 'text', 'sessionID': 's1',\n"
+        "                      'part': {'type': 'text', 'text': 'OK opencode'}}))\n",
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script, log
+
+
+def _run_models(log: Path) -> list[str]:
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    return [c[c.index("--model") + 1] for c in calls if c[:1] == ["run"] and "--model" in c]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
+def test_a_chat_with_no_model_runs_on_a_model_the_cli_lists(tmp_path: Path) -> None:
+    """The constant is no longer listed: the first model of the free provider is the default."""
+    binary, log = _fake_opencode_listing(tmp_path, ["opencode-go/kimi-k3", "opencode/iceman-free"])
+    request = SendRequest(prompt="Reply with exactly: OK opencode", session_id="s_1")
+
+    events = list(OpencodeDriver().send(str(binary), request))
+
+    assert events[-1]["event"] == "result"
+    assert events[-1]["model"] == "opencode/iceman-free"
+    assert _run_models(log) == ["opencode/iceman-free"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
+def test_a_saved_model_the_cli_no_longer_lists_falls_back_and_says_so(tmp_path: Path) -> None:
+    binary, log = _fake_opencode_listing(tmp_path, [FALLBACK_OPENCODE_MODEL])
+    request = SendRequest(prompt="hi", session_id="s_1", model="opencode/beam-free")
+
+    events = list(OpencodeDriver().send(str(binary), request))
+
+    notices = [e["message"] for e in events if e["event"] == "notice"]
+    assert len(notices) == 1
+    assert "opencode/beam-free" in notices[0]
+    assert FALLBACK_OPENCODE_MODEL in notices[0]
+    assert _run_models(log) == [FALLBACK_OPENCODE_MODEL]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake opencode is a script")
+def test_a_reasoning_variant_of_a_listed_model_is_kept(tmp_path: Path) -> None:
+    binary, log = _fake_opencode_listing(tmp_path, [FALLBACK_OPENCODE_MODEL])
+    request = SendRequest(
+        prompt="hi", session_id="s_1", model=FALLBACK_OPENCODE_MODEL, reasoning="high"
+    )
+
+    events = list(OpencodeDriver().send(str(binary), request))
+
+    assert not [e for e in events if e["event"] == "notice"]
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert f"{FALLBACK_OPENCODE_MODEL}#high" in [
+        c[c.index("--model") + 1] for c in calls if "run" in c
+    ]
