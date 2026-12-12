@@ -21,7 +21,7 @@
 A **bot** is a named agent identity that lives in its own directory under the data home. The
 directory holds the bot's configuration, its instructions, its skills, its files and its memory.
 A person chats with a bot through the chat harnesses of Spec 29 (`agy`, `claude`, `codex`, `omp`,
-`opencode`, `grok`, `qwen`, `devin`); the harness runs with the bot's directory as its working
+`opencode`, `pi`, `grok`, `qwen`, `devin`); the harness runs with the bot's directory as its working
 directory, so it reads the bot's instructions and works on the bot's files.
 
 Bots are grouped into **departments** (an org chart: department -> bots). One bot, the **Father**,
@@ -717,6 +717,7 @@ instruction file into the bot directory, and the harness reads it by its own rul
 | `claude` | `CLAUDE.md` | yes (the CLI reads `CLAUDE.md` of the working directory) |
 | `codex` | `AGENTS.md` | yes |
 | `opencode` | `AGENTS.md` | yes |
+| `pi` | `AGENTS.md` | yes (pi loads `AGENTS.md`, or `CLAUDE.md` when there is no `AGENTS.md`, from the working folder and its parents) |
 | `qwen` | `QWEN.md` | yes (default context file name) |
 | `agy`, `grok`, `omp`, `devin` | `AGENTS.md` | no: BOT-02 checks each CLI's help or docs and records the result in its PR; a different file name changes only this attribute |
 
