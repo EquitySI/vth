@@ -122,6 +122,8 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
           onSettings={() => setConfigOpen(true)}
           engine={dock.engine}
           onEngine={dock.setEngine}
+          reasoning={dock.reasoning}
+          onReasoning={dock.setReasoning}
           harnesses={dock.harnesses}
           serverName={dock.serverName}
           seconds={dock.seconds}

@@ -19,6 +19,7 @@ import {
   Text,
   useDevice,
 } from "../../design/primitives";
+import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 import { attachGroups, EngineSelect } from "../chat/Conversation";
 import { Transcript } from "../chat/Transcript";
 import { chatAddress } from "../chat/context";
@@ -50,6 +51,9 @@ export interface DockViewProps {
    * dock keeps the pick itself. */
   engine?: string | null | undefined;
   onEngine?: ((value: string) => void) | undefined;
+  /** The reasoning level picked for the next message ("" is the harness's own); without `onReasoning` the dock keeps it itself. */
+  reasoning?: string | undefined;
+  onReasoning?: ((value: string) => void) | undefined;
   /** The gear: the bot's settings popup. Without it the gear goes to the bot's page. */
   onSettings?: (() => void) | undefined;
   /** A command of the dock was refused (New session, Renew Home): the CLI's words. */
@@ -71,6 +75,9 @@ export function DockView(props: DockViewProps) {
   const [kept, setKept] = useState<string | null>(null);
   const picked = props.onEngine ? (props.engine ?? null) : kept;
   const setPicked = props.onEngine ?? setKept;
+  const [keptReasoning, setKeptReasoning] = useState("");
+  const level = props.onReasoning ? (props.reasoning ?? "") : keptReasoning;
+  const setLevel = props.onReasoning ?? setKeptReasoning;
   const data = state.data;
   const busy = data?.turn?.state === "streaming";
   const harness = data?.bot.harness ?? "claude";
@@ -159,6 +166,7 @@ export function DockView(props: DockViewProps) {
                 disabled={!data || off || page === null}
               />
               {data ? <EngineSelect harnesses={choices} engine={engine} onChange={setPicked} disabled={off || busy} /> : null}
+              {data ? <ReasoningSelect harness={engine.harness} model={engine.model} value={level} onChange={setLevel} disabled={off || busy} /> : null}
             </>
           ) : null
         }

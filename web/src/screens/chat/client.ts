@@ -233,19 +233,21 @@ async function view(sessionId: string | null, owners: Map<string, string | null>
 }
 
 /** `chat send`, streamed: the text so far goes to `onDelta`; Stop is `signal`. The harness and model picked for the chat go
- * as `--harness` and `--model` ("default" leaves the model to the harness), the page as `--context-url`. */
+ * as `--harness` and `--model` ("default" leaves the model to the harness), the level picked as `--reasoning`, the page as
+ * `--context-url`. */
 export function sendMessage(
   sessionId: string,
   text: string,
   onDelta: (text: string) => void,
   signal?: AbortSignal,
-  options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined },
+  options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
 ): Promise<SendResult> {
   const argv = [
     "chat",
     "send",
     ...opt("harness", options?.harness),
     ...opt("model", options?.model === "default" ? undefined : options?.model),
+    ...opt("reasoning", options?.reasoning),
     ...opt("context-url", options?.context_url),
     "--",
     sessionId,

@@ -1594,6 +1594,7 @@ export const en = {
   "chat.harnesses": "Harnesses",
   "chat.model": "Model",
   "chat.reasoning": "Reasoning",
+  "chat.reasoningDefault": "Default",
   "chat.noHarness": "No harness",
   "chat.noHarnesses": "No harness is known.",
   "chat.status.ready": "Ready",

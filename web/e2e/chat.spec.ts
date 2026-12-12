@@ -123,3 +123,72 @@ test("a wide window keeps the Open Bot Dock button at the bottom right of Chat",
   expect(Math.round(button.x + button.width)).toBe(1280 - 16);
   expect(Math.round(button.y + button.height)).toBe(800 - 16);
 });
+
+/** The argv of the `chat send` the page streams while `act` runs: what the turn carries. */
+async function sentArgv(page: Page, act: () => Promise<void>): Promise<string[]> {
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/v1/cli/stream") && (r.postDataJSON() as { argv: string[] }).argv[1] === "send"),
+    act(),
+  ]);
+  return (request.postDataJSON() as { argv: string[] }).argv;
+}
+
+/** The value after a flag of an argv, or null when the flag is not there; a flag twice is a failure. */
+function flagValue(argv: string[], name: string): string | null {
+  const at = argv.indexOf(name);
+  if (at < 0) return null;
+  expect(argv.indexOf(name, at + 1), `${name} twice in ${argv.join(" ")}`).toBe(-1);
+  return argv[at + 1]!;
+}
+
+test("Chat: the reasoning picker lists the levels of the harness and every turn carries the one picked", async ({ page, request }) => {
+  const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
+  expect(levels.length).toBeGreaterThan(1);
+  const level = levels.at(-1)!;
+  const id = await newChat(request, "Reasoning");
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+
+  // next to the model control, with the levels of `chat reasoning` and the harness's own first
+  const picker = chat(page).getByRole("combobox", { name: "Reasoning" });
+  await expect(picker).toHaveText(/^Reasoning$/);
+  await picker.click();
+  const list = page.getByRole("listbox", { name: "Reasoning" });
+  await expect(list.getByRole("option")).toHaveCount(levels.length + 1);
+  await expect(list.locator('[data-value=""]')).toContainText("Default");
+  for (const l of levels) await expect(list.locator(`[data-value="${l}"]`)).toHaveText(`Reasoning ${l}`);
+  await list.locator(`[data-value="${level}"]`).click();
+  await expect(picker).toHaveText(`Reasoning ${level}`);
+
+  // the turn carries exactly that level, and the chat stores it
+  await box.fill("first with a level");
+  const first = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(first, "--reasoning")).toBe(level);
+  await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+  const shown = await data<{ session: { reasoning: string | null } }>(request, ["chat", "sessions", "show", id]);
+  expect(shown.session.reasoning).toBe(level);
+
+  // the level stays for the next turn of the same harness
+  await expect(picker).toHaveText(`Reasoning ${level}`);
+  await box.fill("second with the same level");
+  const second = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(second, "--reasoning")).toBe(level);
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+
+  // another model has its own levels: the pick is forgotten
+  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
+  await page.getByRole("listbox", { name: "Harness and model" }).locator('[data-value="claude:sonnet"]').click();
+  await expect(picker).toHaveText(/^Reasoning$/);
+});
+
+test("Chat: a chat nobody picked a level for sends no reasoning flag", async ({ page, request }) => {
+  const id = await newChat(request, "No level");
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+  await box.fill("no level");
+  const argv = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(argv, "--reasoning")).toBeNull();
+});

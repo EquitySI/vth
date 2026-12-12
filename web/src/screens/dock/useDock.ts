@@ -64,6 +64,9 @@ export interface DockSession {
   serverName: string | null;
   engine: string | null;
   setEngine: (value: string) => void;
+  /** The reasoning level picked for the next message; "" is the harness's own. */
+  reasoning: string;
+  setReasoning: (value: string) => void;
   chooseSession: (id: string) => void;
   newSession: () => void;
   renew: () => void;
@@ -111,6 +114,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   const [draft, setDraft] = useState("");
   const [turn, setTurn] = useState<LocalTurn | null>(null);
   const [engines, setEngines] = useState<Record<string, string>>({});
+  const [reasonings, setReasonings] = useState<Record<string, string>>({});
   const [receipts, setReceipts] = useState<Record<string, TurnReceipt>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const counter = useRef(0);
@@ -154,6 +158,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
   useEffect(() => () => controller.current?.abort(), []);
 
   const engine = loaded?.active_session ? (engines[loaded.active_session] ?? null) : null;
+  const reasoning = loaded?.active_session ? (reasonings[loaded.active_session] ?? "") : "";
   const view = useMemo(() => (data ? composeDock(data, turn, { sendContext, page }, engine) : null), [data, turn, sendContext, page, engine]);
 
   const deliver = (text: string, pageUrl: string | null) => {
@@ -169,7 +174,11 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     const picked = engine === null ? undefined : { harness: engine.slice(0, engine.indexOf(":")), model: engine.slice(engine.indexOf(":") + 1) };
     setNotice(null);
     setTurn(mine);
-    api.send(session, text, (soFar) => same((current) => ({ ...current, state: "streaming", streamed: soFar })), stop.signal, { context_url: pageUrl, ...picked }).then(
+    api.send(session, text, (soFar) => same((current) => ({ ...current, state: "streaming", streamed: soFar })), stop.signal, {
+      context_url: pageUrl,
+      ...picked,
+      ...(reasoning === "" ? {} : { reasoning }),
+    }).then(
       (result) => {
         const reply = messageOf(result.message);
         setReceipts((kept) => ({ ...kept, [result.message.id]: { seconds: turnNow.current?.id === id ? turnNow.current.seconds : 0, usage: result.usage } }));
@@ -217,7 +226,17 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     harnesses: data?.harnesses ?? [],
     serverName: data?.server_name ?? null,
     engine,
-    setEngine: (value) => loaded?.active_session && setEngines((kept) => ({ ...kept, [loaded.active_session as string]: value })),
+    setEngine: (value) => {
+      const session = loaded?.active_session;
+      if (!session || engines[session] === value) {
+        return;
+      }
+      setEngines((kept) => ({ ...kept, [session]: value }));
+      // Another harness or model has its own levels: the level picked for the old one is not carried over.
+      setReasonings(({ [session]: _gone, ...rest }) => rest);
+    },
+    reasoning,
+    setReasoning: (value) => loaded?.active_session && setReasonings((kept) => ({ ...kept, [loaded.active_session as string]: value })),
     chooseSession: (id) => actions.onSession(botId, id),
     newSession: () => {
       setNotice(null);
