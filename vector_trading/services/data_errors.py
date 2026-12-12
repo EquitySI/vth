@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+import polars as pl
 
 from vector_trading.errors import DataError
 
-__all__ = ["not_found", "plain", "unreadable"]
+__all__ = ["collected", "not_found", "plain", "reading", "unreadable"]
 
 log = logging.getLogger(__name__)
 
@@ -38,3 +42,19 @@ def unreadable(shown: Path, path: Path, exc: BaseException, advice: str) -> Data
     """``path`` (shown as the file ``shown``) could not be read because of ``exc``."""
     log.info("cannot read %s: %s", path, exc)
     return DataError(f"cannot read {shown.name}: {plain(exc)}. {advice}")
+
+
+@contextmanager
+def reading(path: Path) -> Iterator[None]:
+    """A read of the dataset file ``path`` that the operating system refuses (no permission, a
+    file that is gone, a failing disk) ends as the same ``DataError`` as an invalid file."""
+    try:
+        yield
+    except OSError as exc:
+        raise unreadable(path, path, exc, "Check that it is a valid file.") from exc
+
+
+def collected(lazy: pl.LazyFrame, path: Path) -> pl.DataFrame:
+    """``lazy.collect()``, where ``path`` is the file the query reads."""
+    with reading(path):
+        return lazy.collect()
