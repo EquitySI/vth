@@ -177,6 +177,33 @@ test("bots: a row's menu deletes a bot after asking: it leaves the list and its 
   expect(after.length).toBe(before.length + 1);
 });
 
+// QA-05 N-05: the Delete bot dialog says what the box ticked or not does, in both languages, and the action is the one of the button.
+for (const { locale, bin, gone, box, delete: action } of [
+  { locale: "en", bin: "The bot directory moves to bots/.trash. Its chats stay.", gone: "The bot directory is removed from the disk. Its chats stay.", box: /Delete for good/, delete: "Delete bot" },
+  { locale: "vi", bin: "Thư mục của bot được chuyển vào bots/.trash. Các chat của nó vẫn còn.", gone: "Thư mục của bot bị xóa khỏi ổ đĩa. Các chat của nó vẫn còn.", box: /Xóa hẳn/, delete: "Xóa bot" },
+] as const) {
+  test(`bots: the Delete bot dialog text follows the Delete for good box (${locale})`, async ({ page, request }) => {
+    await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
+    await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
+    await page.goto("/bots");
+    const group = page.getByRole("list", { name: new RegExp(DEPARTMENT_NAME) });
+    // the row's second button is its menu: "Actions for Gone E2E"
+    await group.getByRole("button", { name: /Gone E2E/ }).last().click();
+    await page.getByRole("menuitem", { name: new RegExp(action) }).click();
+    const dialog = page.getByRole("dialog", { name: /Gone E2E/ });
+    await expect(dialog).toContainText(bin);
+    await dialog.getByRole("checkbox", { name: box }).check();
+    await expect(dialog).toContainText(gone);
+    await expect(dialog).not.toContainText("bots/.trash");
+    await dialog.getByRole("checkbox", { name: box }).uncheck();
+    await expect(dialog).toContainText(bin);
+    await expect(dialog).not.toContainText(gone);
+    // The action is unchanged: Cancel keeps the bot.
+    await dialog.getByRole("button", { name: locale === "en" ? "Cancel" : "Hủy" }).click();
+    expect((await data<{ id: string }>(request, ["bots", "show", "--", GONE])).id).toBe(GONE);
+  });
+}
+
 test("bots: Delete for good removes the folder and keeps nothing in bots/.trash", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
   const before = await trashed(request, GONE);
