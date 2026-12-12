@@ -48,7 +48,7 @@ from vector_trading.server.routes import (
     service,
     sources,
 )
-from vector_trading.server.routes.cli import RunningCalls, stop_running_calls
+from vector_trading.server.running import RunningCalls, stop_running_calls
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.alert_check import AlertCheckThread, connector_alerts

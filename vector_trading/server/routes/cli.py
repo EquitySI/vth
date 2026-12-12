@@ -26,6 +26,7 @@ from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
+from vector_trading.server.running import RunningCalls
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
@@ -34,47 +35,6 @@ router = APIRouter(prefix="/cli", tags=["cli"])
 
 # In normal mode, these track calls process-wide:
 _CALLS: dict[str, Any] = {}
-
-
-class RunningCalls:
-    """The streaming calls of one server that still run: their cancel token and worker thread.
-
-    A chat turn belongs to the server, not to the request that started it, so a turn can outlive
-    its client. The server's shutdown cancels every call that still runs and waits for it, which
-    ends the program of a turn nobody reads any more.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._calls: dict[str, tuple[Any, threading.Thread]] = {}
-
-    def add(self, call_id: str, token: Any, worker: threading.Thread) -> None:
-        with self._lock:
-            self._calls[call_id] = (token, worker)
-
-    def done(self, call_id: str) -> None:
-        with self._lock:
-            self._calls.pop(call_id, None)
-
-    def stop_all(self, timeout: float) -> list[str]:
-        """Cancel every running call and wait up to ``timeout`` seconds for them to end.
-
-        Returns the ids of the calls that did not end in time.
-        """
-        with self._lock:
-            calls = dict(self._calls)
-        for token, _worker in calls.values():
-            token.cancel()
-        deadline = time.monotonic() + timeout
-        for _token, worker in calls.values():
-            worker.join(max(0.0, deadline - time.monotonic()))
-        return [call_id for call_id, (_t, worker) in calls.items() if worker.is_alive()]
-
-
-def stop_running_calls(app: Any, timeout: float = 15.0) -> list[str]:
-    """Stop the streaming calls of ``app`` that still run (the server's shutdown)."""
-    running: RunningCalls | None = getattr(app.state, "running_calls", None)
-    return running.stop_all(timeout) if running is not None else []
 
 
 class CliCall(BaseModel):
@@ -380,9 +340,7 @@ def stream(body: StreamCall, request: Request) -> Any:
                     )
 
     shared = _shared(request)
-    # A chat turn belongs to the server, not to the request: a client that goes away (a reload, a
-    # closed tab, a dropped connection) does not stop it, and its reply is stored when it ends.
-    # The cancel route, a revoked device and the server's shutdown still stop it.
+    # A chat turn belongs to the server: a client that goes away does not stop it (Spec 29 §6).
     outlives_client = " ".join(argv[:2]) == DETACHABLE
     running_calls: RunningCalls | None = getattr(request.app.state, "running_calls", None)
     call_id = "c_" + secrets.token_hex(5)
@@ -522,8 +480,7 @@ def stream(body: StreamCall, request: Request) -> Any:
                 try:
                     item = events.get(timeout=GONE_POLL_SECONDS)
                 except queue.Empty:
-                    # The client left while no line was due: end the response, so the server does
-                    # not wait for a turn that goes on without it.
+                    # The client left while no line was due: end the response.
                     if gone.is_set():
                         return
                     continue
@@ -639,4 +596,4 @@ def cancel(call_id: str, request: Request) -> dict[str, Any]:
     return {"call_id": call_id, "cancelled": cancelled}
 
 
-__all__ = ["RunningCalls", "router", "stop_running_calls"]
+__all__ = ["router"]
