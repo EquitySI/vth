@@ -228,6 +228,45 @@ test("new alpha with no network: the templates show at once, and the markets lis
   await expect(page.getByRole("radio", { name: /Trend/ })).toBeVisible();
 });
 
+test("new alpha with no network: a local dataset is listed, a symbol is chosen and the alpha is created (QA-05 N-02)", async ({ page, request }) => {
+  const markets = await refuseMarkets(page);
+  const outside = watchOutside(page);
+  await page.goto("/alphas/new");
+  // Data starts from the datasets of this PC: the sample panel and the lists of the broker markets, with the markets call refused
+  const sample = page.getByRole("checkbox", { name: /^sample_panel \(local dataset\)/ });
+  await expect(sample).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole("checkbox", { name: /^Binance Spot/ })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "The markets list did not load" })).toBeVisible();
+  expect(markets.asked).toBeGreaterThan(0);
+  await shot(page, "new-alpha-offline-local");
+
+  await page.getByLabel("Name of the alpha").fill("offline_panel");
+  const create = page.getByRole("button", { name: "Create alpha" });
+  await expect(create).toBeDisabled();
+  await sample.check();
+  await expect(page.getByText(/^5 symbols from 1 dataset: sample_panel \(local dataset\)/)).toBeVisible();
+  await page.getByRole("checkbox", { name: "Use XRPUSDT of sample_panel (local dataset)" }).uncheck();
+  await expect(page.getByText(/^4 symbols from 1 dataset/)).toBeVisible();
+  await expect(create).toBeEnabled();
+  await shot(page, "new-alpha-offline-picked");
+  await create.click();
+  await expect(page).toHaveURL(/\/alphas\/offline_panel$/, { timeout: 30_000 });
+
+  // The alpha exists, and carries the symbols picked as the instruments it reads
+  const shown = (await (await cli(request, ["alphas", "show", "offline_panel"])).json()).data as { data: { instruments: string[]; interval: string } };
+  expect(shown.data.instruments).toEqual(["BNBUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT"]);
+  expect(shown.data.interval).toBe("60m");
+  expect(outside).toEqual([]);
+});
+
+test("new alpha: when the markets list answers it adds its entries and lists nothing twice", async ({ page }) => {
+  await page.goto("/alphas/new");
+  await expect(page.getByRole("checkbox", { name: /^Binance Spot/ })).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.getByText(/Reading the markets list/)).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("checkbox", { name: /^Binance Spot/ })).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: /^sample_panel/ })).toHaveCount(1);
+});
+
 test("the theme switch sets light and dark and the sidebar hides", async ({ page }) => {
   await page.goto("/");
   // The theme is chosen in the System menu at the bottom of the sidebar.

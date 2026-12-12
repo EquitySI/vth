@@ -7,7 +7,9 @@ import type { MarketId, MarketSymbols, MarketType, SymbolEntry, Universe, Univer
 
 export const TYPE_WORD: Record<MarketType, string> = { stock: "Stocks", futures: "Futures", spot: "Spot", perpetual: "Perpetuals" };
 
-export const marketLabel = (market: Pick<MarketSymbols, "broker_name" | "type">): string => `${market.broker_name} ${TYPE_WORD[market.type]}`;
+/** "Binance Spot"; a local dataset (New alpha, offline) is named by its own words, "sample_panel (local dataset)". */
+export const marketLabel = (market: Pick<MarketSymbols, "broker" | "broker_name" | "type">): string =>
+  market.broker === "local" ? market.broker_name : `${market.broker_name} ${TYPE_WORD[market.type]}`;
 
 export const EMPTY_UNIVERSE: Universe = { bar: "1d", markets: [], filter: NO_FILTER, include: [], exclude: [] };
 
