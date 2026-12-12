@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useReducer, useState } from "react";
 import type { BotsApi } from "../../design/contract/bots";
 import { toErrorView, useResource } from "../shared/resource";
 import { BotsView } from "./BotsView";
+import type { BotsManage } from "./manage";
 import { botsReducer, initialBotsUi, inputOf, type BotChange } from "./bots";
 
 // The container of S-21: loads the bots, applies the conversations that are added while the page is open,
@@ -21,6 +22,10 @@ export interface BotsProps {
   onNewClosed?: (() => void) | undefined;
   /** The phone and tablet's add button; the sheet it opens is the caller's. */
   onNewChat?: (() => void) | undefined;
+  /** The PC's menus to delete a bot and to make, edit and remove a department. */
+  manage?: BotsManage | undefined;
+  /** Raised by the caller after it changed a bot or a department: the list is read again. */
+  version?: number | undefined;
   /** How often the list is read again while it is open, with no mark: the PC pushes no event. */
   refreshMs?: number | undefined;
 }
@@ -29,13 +34,19 @@ export function botAddress(id: string): string {
   return `/bots/${encodeURIComponent(id)}`;
 }
 
-export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed, onNewChat, refreshMs }: BotsProps) {
+export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed, onNewChat, refreshMs, manage, version = 0 }: BotsProps) {
   const list = useResource((signal) => api.list(signal), {
     now,
     isEmpty: (view) => view.items.every((bot) => bot.kind === "father"),
     ...(refreshMs === undefined ? {} : { refreshMs }),
   });
-  const { patch } = list;
+  const { patch, refresh } = list;
+  const reread = useEffectEvent(refresh);
+  useEffect(() => {
+    if (version > 0) {
+      reread();
+    }
+  }, [version]);
   const [ui, dispatch] = useReducer(botsReducer, initialBotsUi);
   const [changes, setChanges] = useState<BotChange[]>([]);
   const data = list.state.data;
@@ -98,6 +109,7 @@ export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed,
       onOpen={(id) => navigate(botAddress(id))}
       onSchedules={() => navigate("/bots/schedules")}
       onNew={openNew}
+      manage={manage}
       dialog={{
         onPick: (template) => dispatch({ type: "pick", template }),
         onMoreChoices: () => dispatch({ type: "more-choices" }),

@@ -1,3 +1,5 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { cli } from "./cli";
 
@@ -8,6 +10,9 @@ const DEPARTMENT = "e2e-lab";
 const DEPARTMENT_NAME = "E2E Lab";
 // The id the command makes from the name `Scout E2E` (D-130): nothing in the page asks for it.
 const BOT = "scout-e2e";
+// The bot the delete tests make and remove, and the department they make from the page.
+const GONE = "gone-e2e";
+const NEW_DEPARTMENT = "ops-e2e";
 
 interface Profile {
   files: Record<"AGENTS.md" | "SOUL.md" | "MEMORY.md", { text: string }>;
@@ -21,6 +26,8 @@ async function data<T>(request: APIRequestContext, argv: string[]): Promise<T> {
 
 async function clean(request: APIRequestContext) {
   await cli(request, ["bots", "delete", "--purge", "--", BOT]).catch(() => undefined);
+  await cli(request, ["bots", "delete", "--purge", "--", GONE]).catch(() => undefined);
+  await cli(request, ["departments", "delete", "--force", "--", NEW_DEPARTMENT]).catch(() => undefined);
   await cli(request, ["departments", "delete", "--force", "--", DEPARTMENT]).catch(() => undefined);
 }
 
@@ -138,4 +145,81 @@ test("bots: /bots/<unknown> shows a not-found screen with a way back to the bots
   await page.getByRole("button", { name: "Open Bots" }).click();
   await expect(page).toHaveURL(/\/bots$/);
   await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
+});
+
+/** The folders of deleted bots in the temporary home's `bots/.trash`, by the id they had. */
+async function trashed(request: APIRequestContext, id: string): Promise<string[]> {
+  const { home } = await data<{ home: string }>(request, ["config", "show"]);
+  const trash = join(home, "bots", ".trash");
+  return existsSync(trash) ? readdirSync(trash).filter((name) => name.startsWith(`${id}.`)) : [];
+}
+
+test("bots: a row's menu deletes a bot after asking: it leaves the list and its folder is in bots/.trash", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
+  const before = await trashed(request, GONE);
+  await page.goto("/bots");
+  const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
+  await expect(group.getByRole("button", { name: /Open Gone E2E/ })).toBeVisible();
+
+  await group.getByRole("button", { name: "Actions for Gone E2E" }).click();
+  await page.getByRole("menuitem", { name: /Delete bot/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Gone E2E?" });
+  await expect(dialog).toContainText("The bot directory moves to bots/.trash. Its chats stay.");
+  // Asked, not yet done.
+  expect((await data<{ id: string }>(request, ["bots", "show", "--", GONE])).id).toBe(GONE);
+  await dialog.getByRole("button", { name: "Delete bot" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Open Gone E2E/ })).toHaveCount(0);
+  const shown = await (await cli(request, ["bots", "show", "--", GONE])).json();
+  expect(shown.ok).toBe(false);
+  const after = await trashed(request, GONE);
+  expect(after.length).toBe(before.length + 1);
+});
+
+test("bots: Delete for good removes the folder and keeps nothing in bots/.trash", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
+  const before = await trashed(request, GONE);
+  await page.goto("/bots");
+  const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
+  await group.getByRole("button", { name: "Actions for Gone E2E" }).click();
+  await page.getByRole("menuitem", { name: /Delete bot/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Gone E2E?" });
+  await dialog.getByRole("checkbox", { name: /Delete for good/ }).check();
+  await dialog.getByRole("button", { name: "Delete for good" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Open Gone E2E/ })).toHaveCount(0);
+  expect((await (await cli(request, ["bots", "show", "--", GONE])).json()).ok).toBe(false);
+  expect((await trashed(request, GONE)).length).toBe(before.length);
+});
+
+test("bots: a department is made, renamed and removed from the Bots page", async ({ page, request }) => {
+  await page.goto("/bots");
+  await page.getByRole("button", { name: "New department" }).click();
+  const create = page.getByRole("dialog", { name: "New department" });
+  await create.getByLabel("Name").fill("Ops E2E");
+  await expect(create.getByLabel("Id")).toHaveValue(NEW_DEPARTMENT);
+  await create.getByRole("button", { name: "Create department" }).click();
+  await expect(create).toHaveCount(0);
+  // An empty department is listed, so it can be renamed and removed.
+  await expect(page.getByRole("heading", { name: "Ops E2E", level: 2 })).toBeVisible();
+  expect(await data<{ name: string }>(request, ["departments", "show", "--", NEW_DEPARTMENT])).toMatchObject({ name: "Ops E2E" });
+
+  await page.getByRole("button", { name: "Actions for Ops E2E" }).click();
+  await page.getByRole("menuitem", { name: /Edit department/ }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Ops E2E" });
+  await expect(edit.getByLabel("Name")).toHaveValue("Ops E2E");
+  await edit.getByLabel("Name").fill("Operations E2E");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Operations E2E", level: 2 })).toBeVisible();
+  expect(await data<{ name: string }>(request, ["departments", "show", "--", NEW_DEPARTMENT])).toMatchObject({ name: "Operations E2E" });
+
+  await page.getByRole("button", { name: "Actions for Operations E2E" }).click();
+  await page.getByRole("menuitem", { name: /Delete department/ }).click();
+  const remove = page.getByRole("dialog", { name: "Delete Operations E2E?" });
+  await remove.getByRole("button", { name: "Delete department" }).click();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Operations E2E", level: 2 })).toHaveCount(0);
+  expect((await (await cli(request, ["departments", "show", "--", NEW_DEPARTMENT])).json()).ok).toBe(false);
 });
