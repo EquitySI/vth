@@ -58,6 +58,36 @@ test("Runs lists the runs of the PC with their metrics line, and two picked runs
   await expect(dialog.locator('[aria-live="polite"]').filter({ hasText: first ?? "" }).first()).toContainText(/\d\.\d\d/);
 });
 
+test("Compare says an optimization has no equity curve, leaves it out and compares the backtests (QA-04 BUG-14)", async ({ page, request }) => {
+  const made = await (await cli(request, ["optimize", "-a", "sample_momentum", "-d", "sample_panel", "--grid", "lookback=[10,15]"])).json();
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const listed = await (await cli(request, ["runs", "list", "--alpha", "sample_momentum", "--kind", "optimization", "--state", "succeeded", "--page-size", "1"])).json();
+  expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+  const optimization = (listed.data as Listed).items[0]?.id ?? "";
+  expect(optimization).toBeTruthy();
+  const [first, second] = await latest(request, 2);
+
+  await page.goto("/runs");
+  await page.getByRole("checkbox", { name: `Select run ${optimization} for Compare` }).check();
+  await page.getByRole("checkbox", { name: `Select run ${first} for Compare` }).check();
+  await page.getByRole("button", { name: /Compare/ }).click();
+
+  // One backtest and one optimization: the sentence, and no empty line.
+  const dialog = page.getByRole("dialog", { name: "Compare runs" });
+  await expect(dialog.getByText(`Run ${optimization} is an optimization`)).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText(/An optimization has no equity curve/)).toBeVisible();
+  await expect(dialog.getByText(/ends at -/)).toHaveCount(0);
+
+  // Two backtests and the optimization: the backtests are drawn, the optimization is named.
+  await page.goto(`/runs?compare=${[first, optimization, second].join(",")}`);
+  await expect(dialog.getByText(/An optimization has no equity curve/)).toBeVisible({ timeout: 30_000 });
+  await expect(dialog.getByText("Equity, rebased to 1.00")).toBeVisible();
+  const key = dialog.getByRole("list", { name: "Runs in this chart" });
+  await expect(key).toContainText(first ?? "");
+  await expect(key).toContainText(second ?? "");
+  await expect(key).not.toContainText(optimization);
+});
+
 test("Run detail shows the metrics line and the value under the pointer of the equity curve", async ({ page, request }) => {
   const [id] = await latest(request, 1);
   await page.goto(`/runs/${id}`);
