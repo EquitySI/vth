@@ -69,9 +69,9 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
 
   if (!state.open) {
     const open = () => patch({ open: true });
-    // Below 900 px the composer of Chat fills the bottom of the page and Send sits at its right end, so there the button is a
-    // small round one under the chat's header instead of covering Send. Elsewhere, and in a wide window, it is at the
-    // bottom right as before.
+    // Below 900 px the button is a small round one on Chat, at the right edge under the chat's header, where Chat reserves a gutter
+    // for it (pages/Chat.tsx), so it never covers a message. On any other page it is not drawn there: the top bar has the Bot Dock
+    // button, so no page has a floating button over its text. Elsewhere, and in a wide window, it is at the bottom right as before.
     return onChat ? (
       <div className="fixed bottom-4 right-4 z-30 max-[899px]:bottom-auto max-[899px]:right-2 max-[899px]:top-24">
         <span className="flex max-[899px]:hidden">
@@ -82,7 +82,7 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
         </span>
       </div>
     ) : (
-      <div className="fixed bottom-4 right-4 z-30">
+      <div className="fixed bottom-4 right-4 z-30 max-[899px]:hidden">
         <Button icon="bot" label={t("dock.open")} variant="secondary" onPress={open} />
       </div>
     );
