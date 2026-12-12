@@ -452,6 +452,92 @@ describe("Bot Dock on every page", () => {
     expect(streams[1]).toEqual(streams[0]);
   });
 
+  // QA-05 N-09: after a reload a turn that failed is only its stored marker. The dock shows it as the Chat page does.
+  describe("a failed turn after a reload", () => {
+    const stored = (id: string, role: string, content: string, extra: Record<string, unknown> = {}) => ({ id, session_id: "home-father", role, content, created_at: NOW, harness: "claude", context: null, ...extra });
+    const MARKER = "The reply failed. Harness 'agy' exited with code 3.";
+
+    it("shows the red notice with the stored sentence and Send again, and not the marker as a message", async () => {
+      messages["home-father"] = [stored("m1", "user", "dock fails [[crash]]"), stored("m2", "assistant", MARKER)];
+      renderApp("/");
+      await ready();
+      const notice = await screen.findByRole("alert");
+      expect(within(notice).getByText("The reply failed")).toBeInTheDocument();
+      expect(notice).toHaveTextContent("Harness 'agy' exited with code 3.");
+      expect(within(notice).getByRole("button", { name: "Send again" })).toBeInTheDocument();
+      expect(screen.queryByText(MARKER)).toBeNull();
+      expect(screen.getByText("dock fails [[crash]]")).toBeInTheDocument();
+    });
+
+    it("an older marker with no sentence still shows the notice, with the whole marker as its reason", async () => {
+      messages["home-father"] = [stored("m1", "user", "hi"), stored("m2", "assistant", "The reply failed (CONFIG_ERROR).")];
+      renderApp("/");
+      await ready();
+      expect(await screen.findByRole("alert")).toHaveTextContent("The reply failed (CONFIG_ERROR).");
+      expect(screen.getByRole("button", { name: "Send again" })).toBeInTheDocument();
+    });
+
+    it("shows no notice for a chat that does not end in a marker, nor for an earlier reply that starts with those words", async () => {
+      messages["home-father"] = [
+        stored("m1", "user", "a"),
+        stored("m2", "assistant", MARKER),
+        stored("m3", "user", "b"),
+        stored("m4", "assistant", "echo: b"),
+      ];
+      renderApp("/");
+      await ready();
+      expect(await screen.findByText("echo: b")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+      expect(screen.getByText(MARKER)).toBeInTheDocument();
+    });
+
+    it("Send again sends the message before the marker once, with the page it went with, and the notice goes", async () => {
+      messages["home-father"] = [
+        stored("m1", "user", "earlier"),
+        stored("m2", "assistant", "echo: earlier"),
+        stored("m3", "user", "What does this do?", { context: contextRecord }),
+        stored("m4", "assistant", MARKER),
+      ];
+      hold = true;
+      renderApp("/");
+      await ready();
+      const again = await screen.findByRole("button", { name: "Send again" });
+      fireEvent.click(again);
+      fireEvent.click(again);
+      await waitFor(() => expect(streams).toHaveLength(1));
+      expect(streams[0]!.slice(-2)).toEqual(["home-father", "What does this do?"]);
+      expect(streams[0]).toContain(contextRecord.url);
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Send again" })).toBeNull());
+      expect(streams).toHaveLength(1);
+      release?.();
+    });
+
+    it("a marker with no message of the person before it shows the notice without Send again", async () => {
+      messages["home-father"] = [stored("m1", "assistant", MARKER)];
+      renderApp("/");
+      await ready();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Harness 'agy' exited with code 3.");
+      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+    });
+
+    it("a turn that fails in this window shows one notice, not the stored marker as well, and Send again sends its text", async () => {
+      messages["home-father"] = [stored("m1", "user", "hi"), stored("m2", "assistant", MARKER)];
+      streamEnd = { ok: false, schema: "vt.error.v1", error: { code: "HARNESS", message: "agy exited with code 3: crashed" } };
+      renderApp("/");
+      await ready();
+      await screen.findByRole("alert");
+      type("again please");
+      sendClick();
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("agy exited with code 3: crashed"));
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      streamEnd = null;
+      fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+      await waitFor(() => expect(streams).toHaveLength(2));
+      expect(streams[1]!.slice(-1)).toEqual(["again please"]);
+    });
+  });
+
   it("opens the dock on a bot from the nav", async () => {
     renderApp("/");
     // The bots are in the sidebar's tree (Spec 16 section 13.1); a press on a bot's name points the dock at it.

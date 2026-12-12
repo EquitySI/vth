@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HarnessChoice } from "../../design/contract/chat";
 import type { ScreenState } from "../../design/contract/common";
 import type { DockMessage, DockView } from "../../design/contract/workspace";
-import type { TurnReceipt } from "../chat/format";
+import { failedReply, type TurnReceipt } from "../chat/format";
 import { toErrorView, useResource } from "../shared/resource";
 import { loadingState } from "../shared/state";
 import { HIDDEN, messageOf, type DockApi, type DockLoad } from "./client";
@@ -221,7 +221,17 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
         deliver(text, sendContext ? page : null);
       }
     },
-    sendAgain: () => turn && deliver(turn.text, turn.page),
+    // The turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.
+    sendAgain: () => {
+      if (turn && view?.turn?.state === "failed") {
+        deliver(turn.text, turn.page);
+        return;
+      }
+      const ended = loaded ? failedReply(loaded.messages) : null;
+      if (ended?.asked) {
+        deliver(ended.asked, ended.page);
+      }
+    },
     stop: () => controller.current?.abort(),
     seconds: turn?.seconds ?? 0,
     receipts,

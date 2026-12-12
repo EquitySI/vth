@@ -25,7 +25,8 @@ import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 import { attachGroups, EngineSelect } from "../chat/Conversation";
 import { Transcript } from "../chat/Transcript";
 import { chatAddress } from "../chat/context";
-import { elapsedText, footnoteText, type TurnReceipt } from "../chat/format";
+import { FailedReplyNotice } from "../chat/FailedReplyNotice";
+import { elapsedText, failedReply, footnoteText, type TurnReceipt } from "../chat/format";
 import { useNow } from "../shared/clock";
 
 // The Bot Dock (Spec 39 section 9, S-25): a bot's chat beside the page, with the same transcript, composer and
@@ -60,7 +61,7 @@ export interface DockViewProps {
   onSettings?: (() => void) | undefined;
   /** A command of the dock was refused (New session, Renew Home): the CLI's words. */
   notice?: string | null | undefined;
-  /** Send the message of a reply that failed again. */
+  /** Send the message of a reply that failed again: the turn this window streamed, or after a reload the message before the stored marker. */
   onSendAgain?: (() => void) | undefined;
   /** Renew Home (Spec 39 section 8.1): ends the Home session and starts a new one; the person confirms first. */
   onRenew?: (() => void) | undefined;
@@ -92,6 +93,8 @@ export function DockView(props: DockViewProps) {
   const page = line?.url ?? null;
   const attached = pc && line?.on ? page : null;
   const off = data !== null && !data.bot.enabled;
+  // After a reload a turn that failed is only its stored marker: it is shown as the failure it was, the way the Chat page shows it.
+  const ended = data ? failedReply(data.messages) : null;
   const header = (
     <>
       <BotAvatar name={data?.bot.name ?? "Bot"} busy={busy} />
@@ -193,7 +196,7 @@ export function DockView(props: DockViewProps) {
         </Notice>
       ) : null}
       {data && data.messages.length === 0 && !busy ? <Text tone="muted" align="center">{`Ready to chat with ${data.bot.name}`}</Text> : null}
-      {data ? <Transcript messages={data.messages} author={data.bot.name} now={now} onNavigate={onNavigate} receipts={props.receipts} /> : null}
+      {data ? <Transcript messages={ended ? data.messages.slice(0, -1) : data.messages} author={data.bot.name} now={now} onNavigate={onNavigate} receipts={props.receipts} /> : null}
       {data?.turn && (data.turn.state === "failed" || data.turn.state === "cancelled") ? (
         <>
           {data.turn.text === "" ? null : (
@@ -202,9 +205,7 @@ export function DockView(props: DockViewProps) {
             </ReplyMessage>
           )}
           {data.turn.state === "failed" ? (
-            <Notice tone="danger" title="The reply failed" action={props.onSendAgain ? { label: "Send again", onPress: props.onSendAgain } : undefined}>
-              {data.turn.error ?? "The harness stopped."}
-            </Notice>
+            <FailedReplyNotice reason={data.turn.error ?? "The harness stopped."} onSendAgain={props.onSendAgain} />
           ) : (
             <Text tone="muted" size="sm">
               Stopped before the reply was finished.
@@ -212,6 +213,7 @@ export function DockView(props: DockViewProps) {
           )}
         </>
       ) : null}
+      {ended && data?.turn?.state !== "failed" ? <FailedReplyNotice reason={ended.reason} onSendAgain={ended.asked === null ? undefined : props.onSendAgain} /> : null}
       {busy && data?.turn ? (
         <ReplyMessage label={`${data.bot.name}, now`}>
           {data.turn.text === "" ? <Text tone="muted">Working…</Text> : <RichText text={data.turn.text} onOpen={onNavigate} />}

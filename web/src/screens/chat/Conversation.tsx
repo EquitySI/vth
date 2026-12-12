@@ -18,6 +18,7 @@ import {
 } from "../../design/primitives";
 import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
+import { FailedReplyNotice } from "./FailedReplyNotice";
 import { Transcript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi } from "./chat";
 import { authorName, elapsedText, failedReply, footnoteText, isRunning, limitText } from "./format";
@@ -159,14 +160,10 @@ export function Messages(props: ConversationProps) {
       <Transcript messages={failed ? active.messages.slice(0, -1) : active.messages} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
       <Reply turn={turn} author={author} onNavigate={props.onNavigate} />
       {failed ? (
-        <Notice tone="danger" title="The reply failed" action={failed.asked === null ? undefined : { label: "Send again", onPress: props.onSendAgain }}>
-          {failed.reason}
-        </Notice>
+        <FailedReplyNotice reason={failed.reason} onSendAgain={failed.asked === null ? undefined : props.onSendAgain} />
       ) : null}
       {turn.state === "failed" && mine ? (
-        <Notice tone="danger" title="The reply failed" action={{ label: "Send again", onPress: props.onSendAgain }}>
-          {turn.error ?? "The harness stopped."}
-        </Notice>
+        <FailedReplyNotice reason={turn.error ?? "The harness stopped."} onSendAgain={props.onSendAgain} />
       ) : null}
     </>
   );
