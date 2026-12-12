@@ -89,7 +89,6 @@ export const bots: Readonly<Record<string, string>> = {
   "It was deleted, or it never existed on this computer. Open Bots to pick another one.": "Bot đã bị xóa, hoặc chưa từng có trên máy này. Mở Bots để chọn bot khác.",
   "Open Bots": "Mở Bots",
   "Opening the chat": "Đang mở chat",
-  "The chat did not open": "Không mở được chat",
   "Back to the bot": "Quay lại bot",
   "The bot could not be refreshed": "Không làm mới được bot",
   "Skills": "Kỹ năng",
