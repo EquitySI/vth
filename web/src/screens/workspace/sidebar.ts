@@ -232,6 +232,26 @@ export const chatAddress = (id: string): string => `/chat?session=${encodeURICom
 export const botPageAddress = (id: string): string => `/bots/${encodeURIComponent(id)}`;
 export const scheduleAddress = (bot: string, id: string): string => `/bots/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
 
+/** Pages that belong to a top-level entry without being its view: Generate examples opens from Home. */
+const OWNED_PAGES: Readonly<Record<"home" | "schedules", readonly string[]>> = { home: ["/examples"], schedules: [] };
+
+/** The mark of Home or Schedules: only an address that is the entry's view, or one of its own pages, marks it. An
+ * address of no view of the sidebar (Settings, a mistyped one) marks no row. */
+export function entryMark(
+  place: { section: SectionId; view: string | null },
+  path: string,
+  section: "home" | "schedules",
+  address: string,
+): false | "page" | "true" {
+  if (place.section !== section) {
+    return false;
+  }
+  if (place.view === null && !OWNED_PAGES[section].some((page) => path === page || path.startsWith(`${page}/`))) {
+    return false;
+  }
+  return path === address ? "page" : "true";
+}
+
 export type SidebarMark = { kind: "bot" | "chat" | "schedule"; id: string } | null;
 
 /** What of the tree the address shows. */

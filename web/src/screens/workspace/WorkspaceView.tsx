@@ -41,6 +41,7 @@ import {
   botMeta,
   botPageAddress,
   chatAddress,
+  entryMark,
   markOf,
   scheduleAddress,
   scheduleMeta,
@@ -235,7 +236,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
     <SidebarLink
       icon={icon}
       label={sections[section].label}
-      current={place.section !== section ? false : path === sections[section].address ? "page" : "true"}
+      current={entryMark(place, path, section, sections[section].address)}
       {...link(sections[section].address)}
     />
   );
