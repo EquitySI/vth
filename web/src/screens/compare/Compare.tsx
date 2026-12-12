@@ -13,6 +13,7 @@ import {
   initialLocal,
   limitFor,
   needsLoad,
+  optimizationsOf,
   type CompareAction,
   type CompareContent,
 } from "./model";
@@ -47,10 +48,10 @@ export function Compare({ api, ids, now, onNavigate, embedded = false }: Compare
       const wanted = idsToLoad(local, limit);
       const candidates = api.candidates(signal);
       if (wanted.length < MIN_RUNS) {
-        return candidates.then((offered) => ({ view: { runs: [], curves: [], missing: [] }, candidates: offered }));
+        return candidates.then((offered) => ({ view: { runs: [], curves: [], missing: [] }, candidates: offered, optimizations: [] }));
       }
       return Promise.all([api.compare(wanted, limit === LIMIT_PHONE ? PHONE_POINTS : WIDE_POINTS, signal), candidates]).then(
-        ([view, offered]) => ({ view, candidates: offered }),
+        ([view, offered]) => ({ view, candidates: offered, optimizations: optimizationsOf(view) }),
       );
     },
     { now, isEmpty: (content) => content.view.runs.length < MIN_RUNS },

@@ -31,18 +31,33 @@ export function curveOf(times: Column, values: Column, id: string): CompareCurve
   return { id, points };
 }
 
-export function createCompareApi(): CompareApi {
+/** What `compare` answers here: the design's view, and the runs that are optimizations (they have no equity curve, so
+ * they are left out of `runs compare` and named, never drawn as an empty line). */
+export interface CompareViewWithKinds extends CompareView {
+  optimizations: string[];
+}
+
+export interface AppCompareApi extends CompareApi {
+  compare: (ids: readonly string[], maxPoints: number, signal?: AbortSignal) => Promise<CompareViewWithKinds>;
+}
+
+export function createCompareApi(): AppCompareApi {
   return {
     compare: (ids, maxPoints, signal) =>
-      guard(async (): Promise<CompareView> => {
+      guard(async (): Promise<CompareViewWithKinds> => {
         signal?.throwIfAborted();
         const read = await Promise.allSettled(ids.map((id) => getRun(id)));
         const found: { id: string; run: Awaited<ReturnType<typeof getRun>> }[] = [];
         const missing: string[] = [];
+        const optimizations: string[] = [];
         read.forEach((result, index) => {
           const id = ids[index] ?? "";
           if (result.status === "fulfilled") {
-            found.push({ id, run: result.value });
+            if (result.value.kind === "optimization") {
+              optimizations.push(id);
+            } else {
+              found.push({ id, run: result.value });
+            }
           } else if (result.reason instanceof Error && /was not found/.test(result.reason.message)) {
             missing.push(id);
           } else {
@@ -50,7 +65,7 @@ export function createCompareApi(): CompareApi {
           }
         });
         if (found.length < 2) {
-          return { runs: [], curves: [], missing };
+          return { runs: [], curves: [], missing, optimizations };
         }
         const answer = await compareRuns(
           found.map((entry) => entry.id),
@@ -62,7 +77,7 @@ export function createCompareApi(): CompareApi {
           const row = runOf({ ...run, metrics: answer.metrics[id] ?? run.metrics });
           return { id, alpha: row.alpha, metrics: (answer.metrics[id] ?? {}) as Record<string, number | null>, dataset: row.dataset, profile: row.profile };
         });
-        return { runs, curves: found.map(({ id }) => curveOf(times, (answer.equity[id] ?? []) as Column, id)), missing };
+        return { runs, curves: found.map(({ id }) => curveOf(times, (answer.equity[id] ?? []) as Column, id)), missing, optimizations };
       }, "runs compare"),
 
     candidates: (signal) =>
