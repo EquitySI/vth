@@ -34,7 +34,9 @@ from vector_trading.services.settings import Settings
 
 log = logging.getLogger(__name__)
 
-_PATH_RE = re.compile(r"(?:\.\.\.|/)[^\s'\"]*/(?P<name>[^\s/'\")]+)")
+# A path starts at a word boundary and is read in one pass (no backtracking), so a long run of
+# slashes in an error text cannot make the scrub slow.
+_PATH_RE = re.compile(r"(?<![^\s'\"(:=\[])(?:\.\.\.|/)(?:[^\s'\"/]*+/)++(?P<name>[^\s/'\")]+)")
 
 
 def plain(reason: object) -> str:

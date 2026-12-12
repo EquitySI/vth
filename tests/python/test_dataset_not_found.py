@@ -145,3 +145,15 @@ def test_the_text_of_an_error_loses_the_folders() -> None:
     )
     assert plain(polars) == "Permission denied (os error 13): a.csv"
     assert plain("parquet: File out of specification") == "parquet: File out of specification"
+
+
+def test_a_long_run_of_slashes_is_scrubbed_at_once() -> None:
+    import time
+
+    from vector_trading.services.data import plain
+
+    started = time.perf_counter()
+    for text in ("/" * 100_000, "/a" * 50_000, "x /" * 50_000):
+        plain(text)
+
+    assert time.perf_counter() - started < 2.0
