@@ -19,6 +19,7 @@ import { useNow } from "../shared/clock";
 import { formatCount, plural } from "../shared/format";
 import { AppBots } from "./AppBots";
 import { NewBotDialog, type NewBotDialogProps } from "./NewBotDialog";
+import type { BotsManage } from "./manage";
 import { PAGE, pageOf, type BotChange, type BotGroup, type BotsUi } from "./bots";
 import { botStatus, harnessText, lastSessionText } from "./format";
 
@@ -40,6 +41,8 @@ export interface BotsViewProps {
   onOpen: (id: string) => void;
   onSchedules: () => void;
   onNew: () => void;
+  /** The PC's menus to delete a bot and to make, edit and remove a department (Spec 31 section 10.3). */
+  manage?: BotsManage | undefined;
   /** The phone and tablet's add button: a new chat. */
   onNewChat?: (() => void) | undefined;
   dialog: Pick<NewBotDialogProps, "onPick" | "onName" | "onDepartment" | "onHarness" | "onMoreChoices" | "onCreate" | "onClose">;
@@ -48,7 +51,7 @@ export interface BotsViewProps {
 /** More bots than this and the page gets a search field. */
 const SEARCH_FROM = 8;
 
-function rowOf(bot: BotListItem, now: Date, active: string | undefined, onOpen: (id: string) => void): RowItem {
+function rowOf(bot: BotListItem, now: Date, active: string | undefined, onOpen: (id: string) => void, manage: BotsManage | undefined): RowItem {
   const status = botStatus(bot);
   return {
     id: bot.id,
@@ -68,19 +71,24 @@ function rowOf(bot: BotListItem, now: Date, active: string | undefined, onOpen: 
     ),
     onPress: () => onOpen(bot.id),
     openLabel: `Open ${bot.name}`,
+    ...(manage ? { action: manage.rowMenu(bot), actionAt: "end" as const } : {}),
   };
 }
 
-function GroupList({ group, now, active, onOpen }: { group: BotGroup; now: Date; active: string | undefined; onOpen: (id: string) => void }) {
+/** The ids that are no department: the chief of staff and the bots with none. */
+const NOT_A_DEPARTMENT = new Set(["chief", "none"]);
+
+function GroupList({ group, now, active, onOpen, manage }: { group: BotGroup; now: Date; active: string | undefined; onOpen: (id: string) => void; manage: BotsManage | undefined }) {
   return (
     <Stack gap={2}>
-      <Stack direction="row" gap={3} align="baseline" wrap>
+      <Stack direction="row" gap={3} align="center" wrap>
         <Heading level={2}>{group.title}</Heading>
         <Text size="sm" tone="muted">
           {group.head ? `${plural(group.items.length, "bot")} · head: ${group.head}` : plural(group.items.length, "bot")}
         </Text>
+        {manage && !NOT_A_DEPARTMENT.has(group.id) ? manage.groupMenu(group) : null}
       </Stack>
-      <RowList label={`${group.title} bots`} items={group.items.map((bot) => rowOf(bot, now, active, onOpen))} />
+      {group.items.length > 0 ? <RowList label={`${group.title} bots`} items={group.items.map((bot) => rowOf(bot, now, active, onOpen, manage))} /> : <Text tone="muted">No bots in this department yet. Pick it when you make a bot.</Text>}
     </Stack>
   );
 }
@@ -97,6 +105,7 @@ export function BotsView(props: BotsViewProps) {
   const aside = compact ? undefined : (
     <>
       <Button icon="calendar" variant="secondary" label="Schedules" onPress={props.onSchedules} />
+      {props.manage?.newDepartment()}
       <Button icon="plus" variant="primary" label="New bot" popup="dialog" onPress={props.onNew} />
     </>
   );
@@ -117,6 +126,13 @@ export function BotsView(props: BotsViewProps) {
     );
   }
   const page = pageOf(data, ui.query, ui.limit);
+  // A department with no bots has no row to draw, but it is still there to rename or delete: it is listed with the
+  // departments, before the bots that have none.
+  const drawn = new Set(page.groups.map((group) => group.id));
+  const empty: BotGroup[] =
+    props.manage && ui.query.trim() === "" ? data.departments.filter((department) => !drawn.has(department.id)).map((department) => ({ id: department.id, title: department.name, head: null, items: [] })) : [];
+  const loose = page.groups.findIndex((group) => group.id === "none");
+  const groups = loose < 0 ? [...page.groups, ...empty] : [...page.groups.slice(0, loose), ...empty, ...page.groups.slice(loose)];
   const bots = data.items.filter((bot) => bot.kind === "bot");
   const departments = new Set(bots.map((bot) => bot.department).filter((id) => id !== null));
   const subtitle = `${plural(data.items.length, "bot")} in ${plural(departments.size, "department")}`;
@@ -144,8 +160,8 @@ export function BotsView(props: BotsViewProps) {
         <Text tone="muted">{`No bot matches "${ui.query.trim()}".`}</Text>
       ) : (
         <Stack gap={5}>
-          {page.groups.map((group) => (
-            <GroupList key={group.id} group={group} now={now} active={props.active} onOpen={props.onOpen} />
+          {groups.map((group) => (
+            <GroupList key={group.id} group={group} now={now} active={props.active} onOpen={props.onOpen} manage={props.manage} />
           ))}
         </Stack>
       )}

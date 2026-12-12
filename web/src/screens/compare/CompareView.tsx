@@ -129,6 +129,11 @@ function Ready(props: CompareViewProps & { content: CompareContent; back: { labe
           {`${picked.missing.length === 1 ? "It was" : `${picked.missing.join(", ")} were`} deleted after this link was made. ${enough ? "The other runs are compared without it." : "Add another run to compare."}`}
         </Notice>
       ) : null}
+      {picked.optimizations.map((id) => (
+        <Notice key={id} tone="info" title={`Run ${id} is an optimization`} action={{ label: `Remove run ${id}`, onPress: () => props.onRemove(id) }}>
+          {`An optimization has no equity curve, so it is left out of the chart. ${enough ? "The other runs are compared without it." : "Add finished backtests to compare."}`}
+        </Notice>
+      ))}
       {hidden > 0 ? (
         <Notice tone="info" title={`${plural(hidden, "more run")} in the link ${hidden === 1 ? "is" : "are"} not drawn`}>
           {device.platform === "app" && device.widthClass === "phone"

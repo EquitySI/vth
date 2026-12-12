@@ -161,6 +161,14 @@ export function compareReducer(local: CompareLocal, action: CompareAction): Comp
 export interface CompareContent {
   view: CompareView;
   candidates: CompareCandidate[];
+  /** The asked-for runs that are optimizations: they have no equity curve, so they are named and not drawn. */
+  optimizations: string[];
+}
+
+/** The optimizations the comparison left out, when the API names them (the app's does; the design's mock does not). */
+export function optimizationsOf(view: CompareView): string[] {
+  const named = (view as { optimizations?: unknown }).optimizations;
+  return Array.isArray(named) ? named.filter((id): id is string => typeof id === "string") : [];
 }
 
 /** One run as the chart and the table draw it. */
@@ -176,6 +184,8 @@ export interface Selected {
   missing: string[];
   /** Asked for and not loaded yet: a run just added, while the comparison refreshes. */
   pending: string[];
+  /** Asked for and an optimization: it has no equity curve, so it is left out of the chart. */
+  optimizations: string[];
 }
 
 /** The drawn runs that the loaded comparison holds, in the order they were asked for. */
@@ -183,9 +193,12 @@ export function select(content: CompareContent, local: CompareLocal, limit: numb
   const lines: Line[] = [];
   const missing: string[] = [];
   const pending: string[] = [];
+  const optimizations: string[] = [];
   for (const { id, slot } of drawn(local, limit)) {
     const run = content.view.runs.find((candidate) => candidate.id === id);
-    if (run) {
+    if (content.optimizations.includes(id)) {
+      optimizations.push(id);
+    } else if (run) {
       lines.push({ run, curve: content.view.curves.find((curve) => curve.id === id) ?? null, slot });
     } else if (content.view.missing.includes(id)) {
       missing.push(id);
@@ -193,7 +206,7 @@ export function select(content: CompareContent, local: CompareLocal, limit: numb
       pending.push(id);
     }
   }
-  return { lines, missing, pending };
+  return { lines, missing, pending, optimizations };
 }
 
 /** The ids the comparison has to be asked for: the drawn runs. */

@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useBotsAdmin } from "../components/bots/BotsAdmin";
 import { UpdatingMark } from "../design/primitives";
 import { createBotsApi } from "../screens/bots/client";
 import { Bots as BotsScreen } from "../screens/bots/Bots";
-import { appChanged } from "../screens/bots/changed";
+import { appChanged, botsChanged } from "../screens/bots/changed";
 import { useClock } from "../screens/schedules/useClock";
 import { NowProvider } from "../screens/shared/clock";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,7 +15,8 @@ export const BOTS_REREAD_MS = 15_000;
 const nowIso = (): string => new Date().toISOString();
 
 /** Bots (S-21, `/bots`): the design's list over `bots list` and `departments list`, by department, with New bot as the
- * dialog of Spec 39 section 8.2 (no id is asked). `/bots?new=1`, which the sidebar's New bot opens, asks for the dialog
+ * dialog of Spec 39 section 8.2 (no id is asked). On the PC each bot row has a menu with Delete bot, and each department has
+ * one with Edit and Delete, beside New department (Spec 31 section 10.3). `/bots?new=1`, which the sidebar's New bot opens, asks for the dialog
  * once the list has loaded and drops the key when it is closed. */
 export function Bots() {
   const queryClient = useQueryClient();
@@ -23,6 +25,13 @@ export function Bots() {
   const clock = useClock();
   const [params, setParams] = useSearchParams();
   const askNew = params.get("new") === "1";
+  // A bot deleted, or a department made, edited or removed, is one more version: the list reads again.
+  const [version, setVersion] = useState(0);
+  const changed = useCallback(() => {
+    botsChanged(queryClient);
+    setVersion((current) => current + 1);
+  }, [queryClient]);
+  const { manage, dialogs } = useBotsAdmin(changed);
 
   const onNewClosed = useCallback(() => {
     setParams(
@@ -38,7 +47,8 @@ export function Bots() {
   return (
     <NowProvider now={clock}>
       <UpdatingMark />
-      <BotsScreen api={api} now={nowIso} navigate={navigate} askNew={askNew} onNewClosed={onNewClosed} refreshMs={BOTS_REREAD_MS} />
+      <BotsScreen api={api} now={nowIso} navigate={navigate} askNew={askNew} onNewClosed={onNewClosed} refreshMs={BOTS_REREAD_MS} manage={manage} version={version} />
+      {dialogs}
     </NowProvider>
   );
 }

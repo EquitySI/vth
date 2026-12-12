@@ -188,6 +188,32 @@ describe("Compare as the dialog of Runs", () => {
     expect(compareCalls()[0]).toEqual(["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]);
   });
 
+  it("says an optimization has no equity curve, leaves it out and compares the backtests", async () => {
+    const optimization = run("o_opt00000", { kind: "optimization", metrics: { combinations: 3, in_sample_only: false } });
+    open("/runs?compare=r_aaaaaaaa,o_opt00000,r_bbbbbbbb", [run("r_aaaaaaaa"), optimization, run("r_bbbbbbbb", { alpha: "rev_demo" })]);
+    const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
+    await within(dialog).findByText("Run o_opt00000 is an optimization");
+    expect(within(dialog).getByText(/An optimization has no equity curve/)).toBeInTheDocument();
+    expect(compareCalls()[0]).toEqual(["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]);
+    const key = await within(dialog).findByRole("list", { name: "Runs in this chart" });
+    expect(within(key).queryByText("o_opt00000")).toBeNull();
+    expect(within(key).getByText("r_aaaaaaaa")).toBeInTheDocument();
+    // It can be taken out of the comparison from its notice.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove run o_opt00000" }));
+    await waitFor(() => expect(within(dialog).queryByText("Run o_opt00000 is an optimization")).toBeNull());
+  });
+
+  it("an optimization picked with one backtest says so and asks for a second backtest, with no empty line", async () => {
+    const optimization = run("o_opt00000", { kind: "optimization", metrics: { combinations: 3, in_sample_only: false } });
+    open("/runs?compare=r_aaaaaaaa,o_opt00000", [run("r_aaaaaaaa"), optimization]);
+    const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
+    await within(dialog).findByText("Run o_opt00000 is an optimization");
+    expect(within(dialog).getByText(/An optimization has no equity curve/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Pick two runs to compare")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/ends at -/)).toBeNull();
+    expect(compareCalls()).toHaveLength(0);
+  });
+
   it("asks for a second run when only one is left", async () => {
     open("/runs?compare=r_aaaaaaaa,r_gone0000");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
