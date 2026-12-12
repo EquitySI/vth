@@ -6,6 +6,7 @@ via ``opencode run --format json [-m <model>] [--session <id>] [--] <prompt>``.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    choose_default_model,
     spawn_options,
     terminate_process_tree,
 )
@@ -37,6 +39,7 @@ from vector_trading.services.chat.modelcache import (
 __all__ = [
     "DEFAULT_OPENCODE_MODELS",
     "DEFAULT_OPENCODE_REASONING",
+    "FALLBACK_OPENCODE_MODEL",
     "OpenCodeDriver",
     "OpencodeDriver",
 ]
@@ -45,57 +48,50 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_OPENCODE_REASONING: list[str] = ["low", "medium", "high"]
 
+#: The model a chat takes when the installed ``opencode`` does not list a better one: a name its
+#: ``opencode models`` lists today. The default is read from that list at run time; this constant
+#: answers only when the CLI gave no list or no longer holds it.
+FALLBACK_OPENCODE_MODEL = "opencode/big-pickle"
+
+
+def _model(model_id: str) -> ModelInfo:
+    return ModelInfo(
+        model_id,
+        model_id,
+        is_default=(model_id == FALLBACK_OPENCODE_MODEL),
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    )
+
+
+#: The list shown when ``opencode models`` cannot be read: names of the CLI release this was
+#: written for.
 DEFAULT_OPENCODE_MODELS = [
-    ModelInfo(
-        "opencode/beam-free",
-        "opencode/beam-free",
-        is_default=True,
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "opencode/deepseek-v4.1-flash-free",
-        "opencode/deepseek-v4.1-flash-free",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "opencode/flint-40b-free",
-        "opencode/flint-40b-free",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "opencode/gemini-3.5-flash-lite",
-        "opencode/gemini-3.5-flash-lite",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "opencode/claude-sonnet-5-5",
-        "opencode/claude-sonnet-5-5",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "opencode/gpt-5-nano",
-        "opencode/gpt-5-nano",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
-    ModelInfo(
-        "google/antigravity-gemini-3.8-flash-low",
-        "google/antigravity-gemini-3.8-flash-low",
-        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
-    ),
+    _model("opencode/big-pickle"),
+    _model("opencode/deepseek-v4.1-flash-free"),
+    _model("opencode/flint-v1.1-free"),
+    _model("opencode/hy4-flash-free"),
+    _model("opencode/iceman-free"),
+    _model("opencode/mimo-v2.6-flash-free"),
 ]
 
 
 class OpencodeDriver(Driver):
     """Driver for the OpenCode (opencode) agent CLI."""
 
+    live_default = True
+
     def __init__(self) -> None:
         self.name = "opencode"
         self.display_name = "opencode"
         self.binary_names = ["opencode"]
-        self.default_model = "opencode/beam-free"
+        self.default_model = FALLBACK_OPENCODE_MODEL
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
+
+    def prefers_model(self, model: str) -> bool:
+        """The free models of the ``opencode`` provider come before the paid providers."""
+        return model.startswith("opencode/")
 
     def _candidate_paths(self) -> list[Path]:
         candidates: list[Path] = []
@@ -229,11 +225,16 @@ class OpencodeDriver(Driver):
                         ModelInfo(
                             id=m_id,
                             name=m_id,
-                            is_default=(m_id == self.default_model),
                             reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
                         )
                     )
                 if parsed:
+                    live_default = choose_default_model(
+                        [m.id for m in parsed], self.default_model, self.prefers_model
+                    )
+                    parsed = [
+                        dataclasses.replace(m, is_default=(m.id == live_default)) for m in parsed
+                    ]
                     save_cached(
                         c_path,
                         cache_key,
@@ -325,9 +326,34 @@ class OpencodeDriver(Driver):
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
-        argv = self._build_argv(binary_path, request)
         cancelled = threading.Event()
         stop_watcher = threading.Event()
+
+        def stopped() -> bool:
+            cancel_file = os.environ.get("VT_CANCEL_FILE")
+            return (
+                cancelled.is_set()
+                or bool(cancel_file and os.path.exists(cancel_file))
+                or bool(
+                    request.cancel_token is not None
+                    and getattr(request.cancel_token, "cancelled", False)
+                )
+            )
+
+        # The cancel flag is known to ``cancel`` before the model list is asked, so a Stop never
+        # waits for it.
+        with self._lock:
+            self._active_cancel = cancelled
+        try:
+            model, notice = self.resolve_model(binary_path, request.model, stopped)
+        except BaseException:
+            with self._lock:
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
+            raise
+        argv = self._build_argv(binary_path, dataclasses.replace(request, model=model))
+        if notice is not None:
+            yield {"event": "notice", "message": notice}
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):
@@ -354,6 +380,9 @@ class OpencodeDriver(Driver):
                 **spawn_options(request),
             )
         except Exception as exc:
+            with self._lock:
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
 
         with self._lock:
@@ -514,6 +543,7 @@ class OpencodeDriver(Driver):
             "response": accumulated_text,
             "usage": final_usage,
             "status": status,
+            "model": model,
         }
 
     def cancel(self) -> None:

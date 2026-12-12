@@ -26,6 +26,7 @@ from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
+from vector_trading.server.running import RunningCalls
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
@@ -43,6 +44,7 @@ class CliCall(BaseModel):
 
 CALL_ID_RE = re.compile(r"^c_[0-9a-f]{10}$")
 DETACHABLE = "chat send"
+GONE_POLL_SECONDS = 0.25
 CALL_NOT_FOUND_MSG = "this reply is no longer on the PC; reload the chat"
 
 
@@ -338,6 +340,9 @@ def stream(body: StreamCall, request: Request) -> Any:
                     )
 
     shared = _shared(request)
+    # A chat turn belongs to the server: a client that goes away does not stop it (Spec 29 §6).
+    outlives_client = " ".join(argv[:2]) == DETACHABLE
+    running_calls: RunningCalls | None = getattr(request.app.state, "running_calls", None)
     call_id = "c_" + secrets.token_hex(5)
     token = _core.CancelToken()
     detached = body.detach and remote_state is not None and device is not None
@@ -461,18 +466,30 @@ def stream(body: StreamCall, request: Request) -> Any:
                         st_dev.discard(call_id)
             else:
                 _CALLS.pop(call_id, None)
+            if running_calls is not None:
+                running_calls.done(call_id)
 
-    threading.Thread(target=work, name=f"vt-{call_id}", daemon=True).start()
+    worker = threading.Thread(target=work, name=f"vt-{call_id}", daemon=True)
+    if running_calls is not None:
+        running_calls.add(call_id, token, worker)
+    worker.start()
 
     def lines() -> Iterator[str]:
         try:
             while True:
-                item = events.get()
+                try:
+                    item = events.get(timeout=GONE_POLL_SECONDS)
+                except queue.Empty:
+                    # The client left while no line was due: end the response.
+                    if gone.is_set():
+                        return
+                    continue
                 if item is None:
                     return
                 yield runner.dumps(item) + "\n"
         finally:
-            token.cancel()  # client went away: stop command (Spec 30 §3.9)
+            if not outlives_client:
+                token.cancel()  # client went away: stop command (Spec 30 §3.9)
 
     # A detached call reads its buffer, which holds every event from the first, so the reader
     # misses none; closing that response detaches the call instead of cancelling it (§11.3). Its

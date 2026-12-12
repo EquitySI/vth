@@ -40,6 +40,7 @@ __all__ = [
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
+    "failed_reply",
     "get_chat_dir",
     "get_config_path",
     "get_db_path",
@@ -150,6 +151,19 @@ def turn_message(harness: str, error_text: str, binary_path: str | None = None) 
             message = template.format(h=harness, n=match.groupdict().get("n", ""))
             return message if len(message) <= _MESSAGE_MAX else None
     return None
+
+
+def failed_reply(harness: str, error_text: str, code: str, binary_path: str | None = None) -> str:
+    """The text stored as the reply of a turn that failed.
+
+    It says the reply failed and why, in a vth sentence (``turn_message``) or else the error code.
+    It never repeats the stop text of a user who pressed Stop, and never copies the harness's own
+    error text.
+    """
+    sentence = turn_message(harness, error_text, binary_path)
+    if sentence is None:
+        return f"The reply failed ({code})."
+    return f"The reply failed. {sentence.rstrip('.')}."
 
 
 def _is_vth_message(harness: str, message: str) -> bool:
@@ -444,15 +458,15 @@ def list_harnesses(
         h_cfg = config.harnesses.get(name)
         enabled = h_cfg.enabled if h_cfg else True
         extra_args = h_cfg.extra_args if h_cfg else []
-        default_model = (
-            h_cfg.default_model
-            if (h_cfg and h_cfg.default_model)
-            else getattr(driver, "default_model", "")
-        )
-
         is_planned = isinstance(driver, PlannedDriver)
         path, version = detect_harness(driver, h_cfg)
         detected = path is not None
+        if h_cfg and h_cfg.default_model:
+            default_model = h_cfg.default_model
+        elif path is not None and driver.live_default:
+            default_model = driver.default_model_for(path, ask=False)
+        else:
+            default_model = getattr(driver, "default_model", "")
 
         if is_planned:
             status = "planned"
@@ -547,7 +561,12 @@ def update_harness_config(
         path=resolved_path,
         version=version,
         enabled=h_cfg.enabled,
-        default_model=h_cfg.default_model or getattr(driver, "default_model", ""),
+        default_model=h_cfg.default_model
+        or (
+            driver.default_model_for(resolved_path, ask=False)
+            if resolved_path is not None and driver.live_default
+            else getattr(driver, "default_model", "")
+        ),
         extra_args=h_cfg.extra_args,
         login_hint=LOGIN_HINTS.get(name),
         last_turn=_read_turns(config_path.with_name(STATUS_FILE)).get(name),

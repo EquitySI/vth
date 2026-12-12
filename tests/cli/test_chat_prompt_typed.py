@@ -39,6 +39,8 @@ def argv_log(home: Path) -> Path:
         "if sys.argv[1:2] == ['--version']:\n"
         "    print('1.2.3')\n"
         "    sys.exit(0)\n"
+        "if sys.argv[1:2] == ['models']:\n"  # the harness listing its models is not a turn
+        "    sys.exit(1)\n"
         f"with open({str(log)!r}, 'a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         f"print({json.dumps(json.dumps(_REPLY))})\n",

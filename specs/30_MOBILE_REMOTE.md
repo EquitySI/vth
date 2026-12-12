@@ -395,7 +395,8 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
   nothing (the same answer, so a device cannot probe other devices' call ids).
 - **A client that disconnects cancels its stream.** This is existing gateway behaviour (the response
   generator cancels the token when the client goes away) and stays for every call started without
-  `detach`. A `chat send` started with `"detach": true` keeps running and can be re-attached
+  `detach`, except `chat send`: a chat turn belongs to the server, so no client disconnect cancels it
+  (Spec 29 section 6). The cancel route, a revoked device and the server's shutdown still do. A `chat send` started with `"detach": true` keeps running and can be re-attached
   (section 11).
 - **`GET /api/v1/cli/commands`** lists only the commands of the `mobile` allow-list.
 
@@ -1829,7 +1830,7 @@ Acceptance:
 - [ ] The harness picker lists only ready, detected and enabled harnesses; no control edits a
   harness.
 - [ ] While a reply streams, the screen says "Keep the app open until the reply finishes" (a
-  disconnect stops the turn on the PC, 3.9).
+  disconnect no longer stops the turn on the PC: the reply is stored when it ends, 3.9).
 
 #### 6.10.10 Settings (`/(tabs)/settings`, issue #55)
 
@@ -2017,8 +2018,9 @@ suite and the end-to-end run of the API client under Node. Each PR lists what it
   list is broken too. The phone uses `chat harnesses list`. Fixing the callback is outside this spec.
 - The web Chat page sends `chat send` through the stream without `--ndjson`, so it receives no
   deltas (only the final result). Outside this spec.
-- A client disconnect cancels a running chat turn (3.9) unless the call is detached: section 11
-  (issue #153) adds detached `chat send` calls that a phone re-attaches to.
+- A client disconnect cancels a command (3.9), but no longer a chat turn: a turn belongs to the
+  server and its reply is stored when it ends. Section 11 (issue #153) adds detached `chat send`
+  calls that a phone re-attaches to.
 - App identifiers `com.vectortrading.remote` and the name `VectorTrading` are placeholders until the <!-- kept name (Spec 36) -->
   owner confirms them (needed before issue #57's release workflow).
 

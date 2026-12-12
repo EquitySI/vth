@@ -6,6 +6,7 @@ via ``agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-j
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    choose_default_model,
     prompt_word,
     spawn_options,
     terminate_process_tree,
@@ -36,7 +38,12 @@ from vector_trading.services.chat.modelcache import (
     save_cached,
 )
 
-__all__ = ["DEFAULT_AGY_MODELS", "DEFAULT_AGY_REASONING", "AntigravityDriver"]
+__all__ = [
+    "DEFAULT_AGY_MODELS",
+    "DEFAULT_AGY_REASONING",
+    "FALLBACK_AGY_MODEL",
+    "AntigravityDriver",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -46,49 +53,42 @@ SPINNER_CHARS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 
 DEFAULT_AGY_REASONING: list[str] = ["low", "medium", "high", "xhigh", "max"]
 
+#: The model a chat takes when the installed ``agy`` does not list a better one: a name its
+#: ``agy models`` lists today. The default is read from that list at run time; this constant
+#: answers only when the CLI gave no list or no longer holds it.
+FALLBACK_AGY_MODEL = "gemini-4-hydrogen-low"
+
+
+def _model(model_id: str, name: str) -> ModelInfo:
+    return ModelInfo(
+        model_id,
+        name,
+        is_default=(model_id == FALLBACK_AGY_MODEL),
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    )
+
+
+#: The list shown when ``agy models`` cannot be read: names of the CLI release this was written for.
 DEFAULT_AGY_MODELS = [
-    ModelInfo(
-        "gemini-3.8-flash-low",
-        "Gemini 3.8 Flash (Low)",
-        is_default=True,
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
-    ModelInfo(
-        "gemini-3.8-flash-medium",
-        "Gemini 3.8 Flash (Medium)",
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
-    ModelInfo(
-        "gemini-3.8-flash-high",
-        "Gemini 3.8 Flash (High)",
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
-    ModelInfo(
-        "claude-sonnet-4-6",
-        "Claude Sonnet 4.6 (Thinking)",
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
-    ModelInfo(
-        "claude-opus-4-6-thinking",
-        "Claude Opus 4.6 (Thinking)",
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
-    ModelInfo(
-        "gpt-oss-120b-medium",
-        "GPT-OSS 120B (Medium)",
-        reasoning_levels=list(DEFAULT_AGY_REASONING),
-    ),
+    _model("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+    _model("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"),
+    _model("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+    _model("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+    _model("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"),
+    _model("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
 ]
 
 
 class AntigravityDriver(Driver):
     """Driver for the Antigravity (agy) coding agent CLI."""
 
+    live_default = True
+
     def __init__(self) -> None:
         self.name = "agy"
         self.display_name = "Antigravity"
         self.binary_names = ["agy"]
-        self.default_model = "gemini-3.8-flash-low"
+        self.default_model = FALLBACK_AGY_MODEL
         self._active_proc: subprocess.Popen[Any] | None = None
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
@@ -228,11 +228,14 @@ class AntigravityDriver(Driver):
                             ModelInfo(
                                 id=m_id,
                                 name=m_name,
-                                is_default=(m_id == self.default_model),
                                 reasoning_levels=list(DEFAULT_AGY_REASONING),
                             )
                         )
                 if parsed:
+                    live_default = choose_default_model([m.id for m in parsed], self.default_model)
+                    parsed = [
+                        dataclasses.replace(m, is_default=(m.id == live_default)) for m in parsed
+                    ]
                     save_cached(
                         c_path,
                         cache_key,
@@ -289,9 +292,28 @@ class AntigravityDriver(Driver):
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
-        argv = [binary_path, "-p", prompt_word(request.prompt)]
-        model = request.model or self.default_model
-        argv.extend(["--model", model])
+        cancelled = threading.Event()
+        stop_watcher = threading.Event()
+
+        def stopped() -> bool:
+            return cancelled.is_set() or (
+                request.cancel_token is not None
+                and getattr(request.cancel_token, "cancelled", False)
+            )
+
+        # The cancel flag is known to ``cancel`` before the model list is asked, so a Stop never
+        # waits for it.
+        with self._lock:
+            self._active_cancel = cancelled
+        try:
+            model, notice = self.resolve_model(binary_path, request.model, stopped)
+        except BaseException:
+            with self._lock:
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
+            raise
+
+        argv = [binary_path, "-p", prompt_word(request.prompt), "--model", model]
         if request.reasoning:
             argv.extend(["--effort", request.reasoning])
         if request.conversation_id:
@@ -300,8 +322,8 @@ class AntigravityDriver(Driver):
         if request.extra_args:
             argv.extend(request.extra_args)
 
-        cancelled = threading.Event()
-        stop_watcher = threading.Event()
+        if notice is not None:
+            yield {"event": "notice", "message": notice}
 
         def watch_cancel(proc: subprocess.Popen[Any]) -> None:
             while not stop_watcher.wait(0.05):
@@ -325,6 +347,9 @@ class AntigravityDriver(Driver):
                 **spawn_options(request),
             )
         except Exception as exc:
+            with self._lock:
+                if self._active_cancel is cancelled:
+                    self._active_cancel = None
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
 
         with self._lock:
@@ -433,6 +458,7 @@ class AntigravityDriver(Driver):
             "response": accumulated_text,
             "usage": final_usage,
             "status": status,
+            "model": model,
         }
 
     def cancel(self) -> None:

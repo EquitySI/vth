@@ -113,13 +113,25 @@ def _resolve_new_session_params(
         model
         or bot_model
         or (h_cfg.default_model if h_cfg and h_cfg.default_model else "")
-        or getattr(driver, "default_model", "")
+        or _driver_default(driver, h_cfg)
     )
     selected_reasoning = (
         reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
     )
     _check_stored(selected_model, selected_reasoning)
     return h_name, driver, h_cfg, selected_model, selected_reasoning
+
+
+def _driver_default(driver: Any, h_cfg: Any) -> str:
+    """The default model of a harness: its own CLI's list when the program is found, else the
+    constant of the driver."""
+    from vector_trading.services.chat.harnesses import detect_harness
+
+    if getattr(driver, "live_default", False):
+        path, _ = detect_harness(driver, h_cfg)
+        if path:
+            return str(driver.default_model_for(path))
+    return str(getattr(driver, "default_model", ""))
 
 
 def _home_context(home: Path, bot_id: str) -> tuple[Any, Any]:
@@ -183,18 +195,23 @@ def _apply_harness(
     return changed, bool(reset)
 
 
-def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> None:
-    """Store a failed turn: the error's code and a vth sentence, never the error's text."""
+def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> str:
+    """Store a failed turn: the error's code and a vth sentence, never the error's text.
+
+    Returns the text of the reply that tells the person the turn failed.
+    """
     from vector_trading.cli.runner import error_info
     from vector_trading.errors import VectorTradingError
-    from vector_trading.services.chat import record_turn, turn_message
+    from vector_trading.services.chat import failed_reply, record_turn, turn_message
 
     if isinstance(exc, VectorTradingError):
         code = error_info(exc)[0]["code"]
-        message = turn_message(harness, str(exc).split("\n", 1)[0], binary_path)
+        text = str(exc).split("\n", 1)[0]
+        message = turn_message(harness, text, binary_path)
     else:
-        code, message = "INTERNAL", None
+        code, text, message = "INTERNAL", "", None
     record_turn(home, harness, False, code, message)
+    return failed_reply(harness, text, code, binary_path)
 
 
 def _resolve_send_args(
@@ -926,7 +943,11 @@ def add(app: typer.Typer) -> None:
                     except Exception:
                         write_failed = True
                         raise
+                elif ev_name == "notice":
+                    env.notice(str(event.get("message", "")))
                 elif ev_name == "result":
+                    if event.get("model"):
+                        selected_model = str(event["model"])
                     if event.get("conversation_id"):
                         conversation_id = str(event["conversation_id"])
                     if event.get("usage"):
@@ -938,7 +959,15 @@ def add(app: typer.Typer) -> None:
         except Exception as exc:
             # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
             if not write_failed:
-                _record_failure(home, h_name, resolved_path, exc)
+                failure = _record_failure(home, h_name, resolved_path, exc)
+                # The reply of a turn that failed is stored, so a reload still shows it.
+                store.add_message(
+                    sess.id,
+                    role="assistant",
+                    content=failure,
+                    harness=h_name,
+                    model=selected_model,
+                )
             raise
         record_turn(home, h_name, True, None, None)
 

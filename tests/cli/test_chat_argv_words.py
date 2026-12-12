@@ -44,7 +44,12 @@ def _sends(home: Path) -> list[str]:
     log = home / "argv.log"
     if not log.exists():
         return []
-    return [line for line in log.read_text().splitlines() if not line.startswith("--version")]
+    # ``models`` is the harness listing its models, not a turn.
+    return [
+        line
+        for line in log.read_text().splitlines()
+        if not line.startswith(("--version", "models"))
+    ]
 
 
 def _sessions(home: Path) -> list[str]:

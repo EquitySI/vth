@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -47,6 +48,7 @@ from vector_trading.server.routes import (
     service,
     sources,
 )
+from vector_trading.server.running import RunningCalls, stop_running_calls
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.alert_check import AlertCheckThread, connector_alerts
@@ -142,6 +144,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs), http_factory)
         app.state.ctx = ctx
+        app.state.running_calls = RunningCalls()
         discover_alphas(cfg.alphas_dir)
         # Jedi is slow on its first request; warm it up off the request path. It takes the
         # completion lock with a short timeout, so it never delays a request that is already
@@ -168,6 +171,8 @@ def create_app(
         try:
             yield
         finally:
+            # A chat turn can outlive its client: end the programs of the turns still running.
+            await run_in_threadpool(stop_running_calls, app)
             feed.stop()
             if alert_check is not None:
                 alert_check.stop()

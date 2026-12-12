@@ -61,6 +61,7 @@ Event stream format:
 
 Model and reasoning discovery:
 - **Models**: `agy models` outputs `id<TAB>Display name` lines (live). Stored in the model cache. If the command fails or times out, falls back to the built-in static models with a explanatory note.
+- **Default model**: the one `agy` accepts, read from `agy models` at run time and kept for the life of the process (a failed call is asked again after a minute). It is the built-in fallback `gemini-4-hydrogen-low` when the CLI still lists it, else the first model the CLI lists; with no list from the CLI it is that fallback. `agy` rejects a model its own list does not hold, so a new chat never starts on a name vth made up. A saved model (the session's, a bot's or the harness's) that the list no longer holds is replaced by the default for that turn: the stream carries a `notice` event that names both, the result event carries the model used, and the session keeps that model, so the notice comes once.
 - **Reasoning**: `--effort <level>` supports `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"` from CLI flag specification). If a model ID already encodes effort (e.g. `gemini-3.8-flash-high`) and no explicit reasoning is passed, `--effort` is omitted so the model ID's intrinsic effort is respected. When `--reasoning <level>` is specified, `--effort <level>` is passed.
 
 ---
@@ -116,6 +117,7 @@ Event stream format (line-delimited JSON on stdout):
    Parsed into descriptive error messages on non-zero exit or error event.
 6. **Model Discovery**:
    `opencode models` prints one `provider/model` identifier per line (live). Falls back to static list if the command fails.
+   The default model is chosen the same way as for `agy` (section 2.1): the built-in fallback `opencode/big-pickle` when the CLI lists it, else the first listed model of the free `opencode` provider, else the first listed model; a saved model that is no longer listed is replaced and a `notice` event says so.
 7. **Reasoning Variants**:
    Variants are represented as `#<variant>` suffixes on the model identifier (`provider/model#variant`). Supported static levels are `low`, `medium`, `high` (`source: "static"`).
 8. **Cancellation**:
@@ -262,7 +264,7 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
     "agy": {
       "path": "/home/user/.local/bin/agy",
       "enabled": true,
-      "default_model": "gemini-3.8-flash-low",
+      "default_model": "gemini-4-hydrogen-low",
       "extra_args": ["--dangerously-skip-permissions"]
     }
   }
@@ -440,6 +442,10 @@ When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` e
 When `--context-url` is given, the `start` event and the result `data` also carry `context` (section 6.3); without it they have no `context` key.
 
 `evaluation` is the summary of section 9 (`{turn_id, state, alphas: [{alpha, file, state, reason}]}`), or `null` when the switch is off, nothing changed, or the turn came from the phone.
+
+A `notice` event (`{"event": "notice", "message": "..."}`) can come before the first `delta`: the model that was saved is not offered by the harness any more and the turn runs on its default (sections 2.1 and 2.3).
+
+A turn belongs to the server, not to the request that started it. A client that goes away (a reload, a closed tab, a dropped connection) does not stop it: the harness process runs on and the reply is stored when it ends. A turn that fails stores a reply that starts with `The reply failed` and gives the reason as a vth sentence (`Harness 'agy' exited with code 1`) or the error code, never the harness's own error text and never the words of a stop. Only the cancel route (the Stop button), a revoked device and the server's shutdown end a running turn; the shutdown cancels every call that still runs and waits for it, so no harness process is left behind.
 
 If cancelled, child processes are terminated, emitting:
 - `{"event": "cancelled"}`
