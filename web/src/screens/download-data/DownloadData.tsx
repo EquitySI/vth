@@ -170,7 +170,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
                 </button>
               ))}
             </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div data-testid="market-cards" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">
               {(source?.markets ?? []).map((m) => (
                 <button key={m.id} className={`rounded-md border p-2 text-left text-sm ${m.id === marketId ? "border-accent bg-panel2" : "border-line hover:border-accent"}`} onClick={() => setMarketId(m.id)}>
                   <div className="flex items-center justify-between">
