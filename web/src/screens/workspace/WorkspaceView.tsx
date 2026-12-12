@@ -37,6 +37,7 @@ import { JobsList } from "./JobsList";
 import { pathOf, placeOf, type Sections } from "./places";
 import {
   SIDEBAR_STEP,
+  ageOf,
   botMeta,
   botPageAddress,
   chatAddress,
@@ -45,7 +46,6 @@ import {
   scheduleMeta,
   sectionOpen,
   sidebarShown,
-  span,
   treeOf,
   type BotNode,
   type GroupId,
@@ -187,7 +187,7 @@ function Tree({ node, mark, now, link, onSidebar, onBot }: TreeProps) {
           icon={chat.home ? "home" : "message"}
           kind="Chat"
           title={chat.home ? "Home chat" : chat.title}
-          meta={span(new Date(chat.updated_at), now)}
+          meta={ageOf(chat.updated_at, now)}
           current={mark?.kind === "chat" && mark.id === chat.id}
         />
       ))}

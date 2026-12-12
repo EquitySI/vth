@@ -174,6 +174,22 @@ export function span(from: Date, to: Date): string {
   return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / (24 * 60))}d`;
 }
 
+/** The moment a time names, or null when it names none: a missing time, an unreadable one and the epoch (0, which a
+ * store writes for "never") are no moment. */
+export function momentOf(time: string | number | null | undefined): Date | null {
+  if (time === null || time === undefined || time === "") {
+    return null;
+  }
+  const at = typeof time === "number" ? time : Date.parse(time);
+  return Number.isFinite(at) && at > 0 ? new Date(at) : null;
+}
+
+/** How long ago a time was, in the width of a sidebar; nothing ("") when the time names no moment. */
+export function ageOf(time: string | number | null | undefined, now: Date): string {
+  const moment = momentOf(time);
+  return moment ? span(moment, now) : "";
+}
+
 /** What stands beside a bot's name: this window's turn, that it is off, else when its newest chat spoke. */
 export function botMeta(bot: SidebarBot, now: Date): string {
   if (bot.busy) {
@@ -182,8 +198,11 @@ export function botMeta(bot: SidebarBot, now: Date): string {
   if (!bot.enabled) {
     return "Off";
   }
-  const newest = bot.chats.reduce((last, chat) => (chat.updated_at > last ? chat.updated_at : last), "");
-  return newest ? span(new Date(newest), now) : "";
+  const newest = bot.chats.reduce<Date | null>((last, chat) => {
+    const moment = momentOf(chat.updated_at);
+    return moment && (!last || moment > last) ? moment : last;
+  }, null);
+  return newest ? span(newest, now) : "";
 }
 
 /** The tree with the bots this window streams a turn of marked busy (Spec 39 section 9.4). */

@@ -231,7 +231,7 @@ export function SidebarTree({ children }: { children: ReactNode }) {
 
 export interface SidebarBotProps extends NavTarget {
   name: string;
-  /** When it last spoke, "Off", or "Replying" while it is busy. */
+  /** When it last spoke, "Off", or "Replying" while it is busy; empty when it never spoke. */
   meta: string;
   /** This window streams a turn of it: a dot on its avatar, and `meta` says so in words. */
   busy: boolean;
@@ -251,10 +251,15 @@ export function SidebarBot(props: SidebarBotProps) {
           <BotAvatar name={props.name} busy={props.busy} />
           <span className={css.botName} dir="auto" title={props.name}>
             {props.name}
-          </span>{" "}
-          <span className={css.meta} data-busy={props.busy || undefined}>
-            {props.meta}
           </span>
+          {props.meta ? (
+            <>
+              {" "}
+              <span className={css.meta} data-busy={props.busy || undefined}>
+                {props.meta}
+              </span>
+            </>
+          ) : null}
         </NavLink>
         <button
           type="button"
@@ -279,7 +284,7 @@ export interface SidebarLeafProps extends NavTarget {
   /** What the icon says: read before the title. */
   kind: string;
   title: string;
-  /** How long ago, when it runs next, or a word such as Paused. */
+  /** How long ago, when it runs next, or a word such as Paused; empty when there is no time to show. */
   meta: string;
   current: boolean;
 }
@@ -293,8 +298,13 @@ export function SidebarLeaf(props: SidebarLeafProps) {
         <span className={css.hidden}>{`${props.kind}: `}</span>
         <span className={css.leafTitle} dir="auto">
           {props.title}
-        </span>{" "}
-        <span className={css.meta}>{props.meta}</span>
+        </span>
+        {props.meta ? (
+          <>
+            {" "}
+            <span className={css.meta}>{props.meta}</span>
+          </>
+        ) : null}
       </NavLink>
     </li>
   );
