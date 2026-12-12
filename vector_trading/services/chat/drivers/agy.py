@@ -37,6 +37,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "DEFAULT_AGY_MODELS",
@@ -243,7 +244,10 @@ class AntigravityDriver(Driver):
                         source="live",
                     )
                     return ListResult(items=parsed, source="live")
-            err_msg = f"agy models exited with code {res.returncode}: {res.stderr.strip()[:100]}"
+            err_msg = (
+                f"agy models exited with code {res.returncode}: "
+                f"{error_detail(res.stderr, limit=100)}"
+            )
         except Exception as exc:
             err_msg = f"Failed to run agy models: {exc}"
             logger.debug("Failed to query models from %s: %s", binary_path, exc)
@@ -445,9 +449,8 @@ class AntigravityDriver(Driver):
 
         if proc.returncode != 0:
             err_output = proc.stderr.read() if proc.stderr else ""
-            raise ConfigError(
-                f"Harness '{self.name}' exited with code {proc.returncode}: {err_output.strip()}"
-            )
+            detail = error_detail(err_output)
+            raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
         if deltas_emitted == 0 and accumulated_text:
             yield {"event": "delta", "text": accumulated_text}

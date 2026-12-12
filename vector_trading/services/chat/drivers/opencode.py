@@ -35,6 +35,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "DEFAULT_OPENCODE_MODELS",
@@ -245,7 +246,8 @@ class OpencodeDriver(Driver):
                 err_msg = "opencode models returned no models"
             else:
                 err_msg = (
-                    f"opencode models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                    f"opencode models failed with code {res.returncode}: "
+                    f"{error_detail(res.stderr, limit=100)}"
                 )
         except Exception as exc:
             err_msg = f"Failed to run opencode models: {exc}"
@@ -528,7 +530,7 @@ class OpencodeDriver(Driver):
 
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = err_output.strip() or error_message or accumulated_text.strip()
+            err_detail = error_detail(err_output or error_message or accumulated_text)
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"

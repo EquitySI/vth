@@ -37,6 +37,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "DEFAULT_DEVIN_MODELS",
@@ -286,12 +287,13 @@ class DevinDriver(Driver):
             else:
                 stderr_text = res.stderr.strip()
                 stdout_text = res.stdout.strip()
-                combined = stderr_text or stdout_text
+                combined = stderr_text or stdout_text  # raw: only searched, never shown
                 if "Not logged in" in combined or "auth login" in combined:
                     err_msg = "Devin CLI is not logged in (run 'devin auth login' to authenticate)"
                 else:
                     err_msg = (
-                        f"devin models list failed with code {res.returncode}: {combined[:100]}"
+                        f"devin models list failed with code {res.returncode}: "
+                        f"{error_detail(combined, limit=100)}"
                     )
         except Exception as exc:
             err_msg = f"Failed to run devin models list: {exc}"
@@ -536,7 +538,7 @@ class DevinDriver(Driver):
             raise CancelledError("Devin execution was cancelled.")
 
         if is_error:
-            raise ConfigError(error_message)
+            raise ConfigError(error_detail(error_message))
 
         if proc.returncode is not None and proc.returncode != 0:
             combined_err = (stderr_out + "\n" + error_message).strip()
@@ -547,7 +549,8 @@ class DevinDriver(Driver):
             ):
                 raise ConfigError("Devin is not logged in. Run 'devin auth login' to authenticate.")
             raise ConfigError(
-                f"Devin CLI exited with code {proc.returncode}: {combined_err or 'unknown error'}"
+                f"Devin CLI exited with code {proc.returncode}: "
+                f"{error_detail(combined_err) or 'unknown error'}"
             )
 
         duration = round(time.time() - start_time, 3)
