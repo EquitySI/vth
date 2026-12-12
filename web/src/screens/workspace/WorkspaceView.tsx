@@ -37,15 +37,16 @@ import { JobsList } from "./JobsList";
 import { pathOf, placeOf, type Sections } from "./places";
 import {
   SIDEBAR_STEP,
+  ageOf,
   botMeta,
   botPageAddress,
   chatAddress,
+  entryMark,
   markOf,
   scheduleAddress,
   scheduleMeta,
   sectionOpen,
   sidebarShown,
-  span,
   treeOf,
   type BotNode,
   type GroupId,
@@ -187,7 +188,7 @@ function Tree({ node, mark, now, link, onSidebar, onBot }: TreeProps) {
           icon={chat.home ? "home" : "message"}
           kind="Chat"
           title={chat.home ? "Home chat" : chat.title}
-          meta={span(new Date(chat.updated_at), now)}
+          meta={ageOf(chat.updated_at, now)}
           current={mark?.kind === "chat" && mark.id === chat.id}
         />
       ))}
@@ -235,7 +236,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
     <SidebarLink
       icon={icon}
       label={sections[section].label}
-      current={place.section !== section ? false : path === sections[section].address ? "page" : "true"}
+      current={entryMark(place, path, section, sections[section].address)}
       {...link(sections[section].address)}
     />
   );

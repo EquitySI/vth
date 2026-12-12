@@ -91,3 +91,33 @@ test("the page still draws the app under the desktop app's policy, with the hash
   await expect(page.locator("#boot")).toHaveCount(0);
   expect(violations).toEqual([]);
 });
+
+test.describe("an address no screen answers", () => {
+  for (const path of ["/no-such-page", "/orders", "/positions", "/logs", "/jobs", "/settings/data"]) {
+    test(`${path} shows the not-found screen inside the app, and its link goes home`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+      await expect(page.getByText("There is nothing at this address")).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+      await expect(page.locator("body")).not.toContainText(/Unexpected Application Error|Hey developer|ErrorBoundary/);
+      if (path === "/no-such-page") await page.screenshot({ path: "test-results/workspace/not-found.png" });
+      await page.getByRole("link", { name: "Go to Home" }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+    });
+  }
+
+  test("speaks Vietnamese when the language is Vietnamese", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("vt-locale", "vi"));
+    await page.goto("/no-such-page");
+    await expect(page.getByRole("heading", { level: 1, name: "Không tìm thấy trang" })).toBeVisible();
+    await page.screenshot({ path: "test-results/workspace/not-found-vi.png" });
+    await page.getByRole("link", { name: "Về Trang chủ" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("a missing run keeps its own screen", async ({ page }) => {
+    await page.goto("/runs/no-such-run");
+    await expect(page.getByText("Page not found")).toHaveCount(0);
+  });
+});

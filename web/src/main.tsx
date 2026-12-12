@@ -7,6 +7,7 @@ import { stylesheetReady } from "./boot";
 import { I18nBridge } from "./i18n";
 import { I18nProvider } from "./lib/i18n";
 import { appRoutes } from "./routes";
+import { withNotFound } from "./screens/not-found/routes";
 import "./styles.css";
 
 const client = new QueryClient({
@@ -23,7 +24,7 @@ const desktopStart = async () => {
   }
 };
 
-const router = createBrowserRouter(appRoutes);
+const router = createBrowserRouter(withNotFound(appRoutes));
 
 // The built page's stylesheet does not hold back the first paint: `index.html` draws its own placeholder, and the app
 // draws once the stylesheet has loaded (src/boot.ts).

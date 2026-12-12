@@ -13,6 +13,7 @@ import { useThemePref } from "../lib/theme";
 import { placeOf, sectionsOf } from "../screens/workspace/places";
 import { nextTheme } from "../screens/workspace/theme";
 import { withBusy } from "../screens/workspace/sidebar";
+import { NowProvider } from "../screens/shared/clock";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
@@ -27,7 +28,7 @@ import { PaletteHost } from "./workspace/PaletteHost";
 import { hasScreen, useRouteTable } from "./workspace/routeTable";
 import { useShell } from "./workspace/useShell";
 import { useShortcuts } from "./workspace/useShortcuts";
-import { useSidebar } from "./workspace/useSidebar";
+import { useMinuteClock, useSidebar } from "./workspace/useSidebar";
 import { useWorkspace } from "./workspace/useWorkspace";
 
 /** Counts the moves through the history (Back and Forward) and the shell's own links: the view they show starts anew. */
@@ -215,6 +216,7 @@ function Workspace() {
 /** Setup is the desktop app's first page, with no sidebar or bar around it: it runs before the CLI is ready. */
 export function Layout() {
   const location = useLocation();
+  const clock = useMinuteClock();
   if (location.pathname === "/setup" && isDesktop()) {
     return (
       <main className="h-full overflow-auto">
@@ -222,7 +224,12 @@ export function Layout() {
       </main>
     );
   }
-  return <Workspace />;
+  // The sidebar's ages and the schedules' countdowns are measured against this clock; without one they read the epoch.
+  return (
+    <NowProvider now={clock}>
+      <Workspace />
+    </NowProvider>
+  );
 }
 
 export function Page({ title, actions, children, sub }: { title: string; actions?: React.ReactNode; children: React.ReactNode; sub?: React.ReactNode }) {

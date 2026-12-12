@@ -223,3 +223,17 @@ test("bots: a department is made, renamed and removed from the Bots page", async
   await expect(page.getByRole("heading", { name: "Operations E2E", level: 2 })).toHaveCount(0);
   expect((await (await cli(request, ["departments", "show", "--", NEW_DEPARTMENT])).json()).ok).toBe(false);
 });
+
+test("bots: the sidebar shows no age of days for a bot with no messages", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
+  // Its Home chat exists and holds no message.
+  await data(request, ["chat", "sessions", "home", "--bot", BOT]);
+  await page.goto("/bots");
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  const row = nav.getByRole("link", { name: /Scout E2E/ }).first();
+  await expect(row).toBeVisible();
+  // A bot with no message is not shown as days old: its age is how long ago its Home chat began, never the days since 1970.
+  await expect(row).not.toContainText(/\d+d\b/);
+  await expect(nav).not.toContainText(/\b\d+d\b/);
+  await page.screenshot({ path: "test-results/workspace/sidebar-no-messages.png" });
+});

@@ -1717,6 +1717,15 @@ export const en = {
   "tpl.department": "Department",
   "tpl.noDepartment": "Unassigned",
   "tpl.harness": "Harness",
+
+  // not found and route errors
+  "notFound.title": "Page not found",
+  "notFound.line": "There is nothing at this address",
+  "notFound.text": "Check the address for a typing mistake, or go to Home.",
+  "routeError.title": "Something went wrong",
+  "routeError.line": "This page could not be shown",
+  "routeError.text": "Go to Home and open the page again.",
+  "notFound.home": "Go to Home",
 } as const satisfies Record<string, string>;
 
 /** The exact shape of a dictionary: `vi` must have the same keys. */

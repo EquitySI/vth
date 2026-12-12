@@ -1718,4 +1718,13 @@ export const vi: Messages = {
   "tpl.department": "Phòng ban",
   "tpl.noDepartment": "Chưa gán",
   "tpl.harness": "Harness",
+
+  // not found and route errors
+  "notFound.title": "Không tìm thấy trang",
+  "notFound.line": "Không có gì ở địa chỉ này",
+  "notFound.text": "Hãy kiểm tra xem địa chỉ có gõ nhầm không, hoặc về Trang chủ.",
+  "routeError.title": "Đã xảy ra lỗi",
+  "routeError.line": "Không thể hiển thị trang này",
+  "routeError.text": "Hãy về Trang chủ rồi mở lại trang.",
+  "notFound.home": "Về Trang chủ",
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import { INITIAL_SIDEBAR, keptOf, restored, sidebarReducer, type SidebarAction, type SidebarModel } from "../../screens/workspace/sidebar";
 
 // The sidebar of this device (Spec 16 section 14.2): its width, whether it shows, which sections and which bots are
@@ -33,4 +33,15 @@ export function useSidebar(): [SidebarModel, (action: SidebarAction) => void] {
   const { width, hidden, sections, bots } = model;
   useEffect(() => saveSidebar({ ...INITIAL_SIDEBAR, width, hidden, sections, bots }), [width, hidden, sections, bots]);
   return [model, useCallback((action: SidebarAction) => dispatch(action), [])];
+}
+
+/** The time the sidebar measures its ages against: now, moving on every minute. Without a clock the screens read the
+ * epoch, and every age is the days since 1970. */
+export function useMinuteClock(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }
