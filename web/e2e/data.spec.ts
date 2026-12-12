@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cli, download } from "./cli";
 
+// `make web-e2e` seeds this bot with the fake claude harness; its dock narrows the page.
+const BOT = process.env.VT_E2E_BOT ?? "analyst-e2e";
+
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
   if (shots) await page.screenshot({ path: `${shots}/${name}.png` });
@@ -197,4 +200,36 @@ test("a market row's list file is read: the symbols its dataset lacks are counte
     expect(row?.state).toBe("not_downloaded");
     expect(row?.listed.length).toBeGreaterThan(0);
   }
+});
+
+/** The width of each market card of the picked source, and the width of the page's scroll area. */
+async function cardWidths(page: Page): Promise<number[]> {
+  const cards = page.getByTestId("market-cards").getByRole("button");
+  await expect(cards.first()).toBeVisible();
+  return cards.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
+}
+
+test("download source cards keep a readable width at 1400 px with the dock open (QA-04 BUG-15)", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/datasets/download");
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: new RegExp(BOT.split("-")[0]!, "i") }).first().click();
+  await page.goBack();
+  const dock = page.getByTestId("bot-dock");
+  await expect(dock.getByLabel("Message", { exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Synthetic (offline)" }).click();
+  const widths = await cardWidths(page);
+  expect(widths.length).toBeGreaterThanOrEqual(2);
+  for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
+  await shot(page, "download-cards-1400-dock");
+});
+
+test("download source cards fill one column at 390 px, each at least 220 px wide, with no sideways scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/datasets/download");
+  await page.getByRole("button", { name: "Synthetic (offline)" }).click();
+  const widths = await cardWidths(page);
+  expect(widths.length).toBeGreaterThanOrEqual(2);
+  for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, "download-cards-390");
 });
