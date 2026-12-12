@@ -170,3 +170,61 @@ test("the Bot Dock says that a new harness does not see the earlier messages", a
     await data(request, ["chat", "harnesses", "set", other, "--disable"]);
   }
 });
+
+// QA-05 N-09: a turn that failed is stored as the server's marker ("The reply failed. Harness 'agy' exited with code 3.": its own
+// sentence, never the harness's text). The fake harness of this run cannot fail, so the failure is given to the page twice: the
+// stream of the first send ends in the error the server would send, and after the reload the read of the Home session ends with the
+// stored marker. Everything else is the real server, and Send again runs a real turn.
+test("Bot Dock: a failed turn after a reload shows the red notice with Send again, which sends the message before the marker once", async ({ page, request }) => {
+  const asked = "dock fails [[crash]]";
+  const marker = "The reply failed. Harness 'claude' exited with code 3.";
+  const home = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT])).session.id;
+  let failing = true;
+  const sends: string[][] = [];
+  await page.route("**/api/v1/cli/stream", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv[1] !== "send") return route.continue();
+    sends.push(argv);
+    if (!failing) return route.continue();
+    const error = { code: "HARNESS", message: "Harness 'claude' exited with code 3: fake harness crashed" };
+    return route.fulfill({ contentType: "application/x-ndjson", body: [{ event: "start", call_id: "c_fail" }, { event: "error", ok: false, schema: "vt.error.v1", error }].map((e) => JSON.stringify(e)).join("\n") + "\n" });
+  });
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (!failing || argv.slice(0, 3).join(" ") !== "chat sessions show" || !argv.includes(home)) return route.continue();
+    const real = await route.fetch();
+    const body = await real.json();
+    const stored = (n: number, role: string, content: string) => ({ id: `m_stored_${n}`, session_id: home, role, content, created_at: "2026-12-12T08:00:00Z", harness: "claude", model: null, context: null });
+    body.data.messages = reloaded ? [stored(1, "user", asked), stored(2, "assistant", marker)] : [];
+    return route.fulfill({ response: real, json: body });
+  });
+  let reloaded = false;
+
+  await page.goto("/");
+  let dock = await openBot(page);
+  await dock.getByLabel("Message", { exact: true }).fill(asked);
+  await dock.getByRole("button", { name: "Send" }).click();
+  // live: the red notice with the turn's own error and Send again
+  const live = dock.getByRole("alert");
+  await expect(live).toContainText("The reply failed");
+  await expect(live).toContainText("fake harness crashed");
+  await expect(live.getByRole("button", { name: "Send again" })).toBeVisible();
+
+  reloaded = true;
+  await page.reload();
+  dock = await openBot(page);
+  const notice = dock.getByRole("alert");
+  await expect(notice).toContainText("The reply failed");
+  await expect(notice).toContainText("Harness 'claude' exited with code 3.");
+  await expect(dock.getByText(marker)).toHaveCount(0);
+  await expect(dock.getByText(asked)).toHaveCount(1);
+  if (process.env.VT_SHOTS) await page.screenshot({ path: `${process.env.VT_SHOTS}/dock-failed-turn-after-reload.png` });
+
+  failing = false;
+  sends.length = 0;
+  await notice.getByRole("button", { name: "Send again" }).dblclick();
+  await expect.poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home])).messages.map((m) => `${m.role}: ${m.content}`), { timeout: 30_000 }).toEqual([`user: ${asked}`, `assistant: echo: ${asked}`]);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]!.slice(-3)).toEqual(["--", home, asked]);
+  await expect(dock.getByRole("alert")).toHaveCount(0);
+});
