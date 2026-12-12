@@ -61,7 +61,8 @@ export function MultiSelect({ label, options, value, onChange }: { label: string
 }
 
 /** A dialog over the page: Escape, a click outside and the close button close it; focus goes in and returns. */
-export function Modal({ title, onClose, children, footer, width = 760 }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+/** `closeLabel` is the name of the X button: a dialog whose footer has a Close button of its own names the X another way. */
+export function Modal({ title, onClose, children, footer, width = 760, closeLabel = "Close" }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; closeLabel?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -79,7 +80,7 @@ export function Modal({ title, onClose, children, footer, width = 760 }: { title
       <div className="modal" role="dialog" aria-modal="true" ref={box} tabIndex={-1} style={{ maxWidth: width }}>
         <header>
           <h2 className="min-w-0 text-base font-semibold">{title}</h2>
-          <button className="iconbtn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+          <button className="iconbtn" onClick={onClose} aria-label={closeLabel}><X size={16} /></button>
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer>{footer}</footer>}

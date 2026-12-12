@@ -205,6 +205,7 @@ export function BotConfigDialog({ bot, initialTab = "general", onClose }: BotCon
       <Modal
         title={t("cfg.title", { name: label })}
         onClose={onClose}
+        closeLabel={t("cfg.closeDialog")}
         width={900}
         footer={
           <div className="flex items-center justify-between gap-2">

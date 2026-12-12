@@ -204,6 +204,25 @@ for (const { locale, bin, gone, box, delete: action } of [
   });
 }
 
+// QA-05 N-06: the bot Settings dialog has one button named Close (the footer's); the X in the corner is Close dialog.
+for (const { locale, close, dialogClose } of [
+  { locale: "en", close: "Close", dialogClose: "Close dialog" },
+  { locale: "vi", close: "Đóng", dialogClose: "Đóng hộp thoại" },
+] as const) {
+  test(`bots: the Settings dialog has one button named Close (${locale})`, async ({ page, request }) => {
+    await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
+    await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
+    await page.goto(`/bots/${BOT}`);
+    await page.getByRole("button", { name: locale === "en" ? "Settings" : "Cài đặt", exact: true }).click();
+    const popup = page.getByRole("dialog");
+    await expect(popup.getByTestId("config-template")).toBeVisible();
+    await expect(popup.getByRole("button", { name: close, exact: true })).toHaveCount(1);
+    await expect(popup.getByRole("button", { name: dialogClose, exact: true })).toHaveCount(1);
+    await popup.getByRole("button", { name: dialogClose, exact: true }).click();
+    await expect(popup).toHaveCount(0);
+  });
+}
+
 test("bots: Delete for good removes the folder and keeps nothing in bots/.trash", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
   const before = await trashed(request, GONE);

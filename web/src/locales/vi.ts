@@ -1669,6 +1669,7 @@ export const vi: Messages = {
   "cfg.save": "Lưu",
   "cfg.saving": "Đang lưu…",
   "cfg.close": "Đóng",
+  "cfg.closeDialog": "Đóng hộp thoại",
   "cfg.saved": "Đã lưu",
   "cfg.unsaved": "Có thay đổi chưa lưu",
   "cfg.conflict": "{file} đã đổi trên đĩa kể từ khi bạn mở. Tải lại, hoặc ghi đè bằng nội dung của bạn.",

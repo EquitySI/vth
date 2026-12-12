@@ -1668,6 +1668,7 @@ export const en = {
   "cfg.save": "Save",
   "cfg.saving": "Saving…",
   "cfg.close": "Close",
+  "cfg.closeDialog": "Close dialog",
   "cfg.saved": "Saved",
   "cfg.unsaved": "Unsaved changes",
   "cfg.conflict": "{file} changed on disk since you opened it. Reload it, or overwrite it with your text.",
