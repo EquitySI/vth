@@ -1,4 +1,4 @@
-import type { ChatBotChoice, ChatMessageRow, ChatSession, ChatTurn, TurnUsage } from "../../design/contract/chat";
+import type { ChatBotChoice, ChatSession, ChatTurn, TurnUsage } from "../../design/contract/chat";
 import { formatAgo, formatCount, formatDay } from "../shared/format";
 
 // How a chat reads: who answers, what runs it, when a message was written, and what a turn took.
@@ -119,16 +119,25 @@ export interface FailedReply {
   reason: string;
   /** What was asked: the last message of the person before the marker, to send again; null when there is none. */
   asked: string | null;
+  /** The page that went with it (its address), to send again with; null when none did. */
+  page: string | null;
+}
+
+/** What the failure marker is read from: a message of the Chat page or of the Bot Dock. */
+export interface StoredMessage {
+  role: "user" | "assistant";
+  content: string;
+  context?: { url: string } | null | undefined;
 }
 
 /** The failure the chat ends with, read from its stored last message: a reload shows it the way the turn showed it, with the
  * reason and Send again (the marker is what is stored; the live turn is not). `null` when the chat does not end in one. */
-export function failedReply(messages: readonly ChatMessageRow[]): FailedReply | null {
+export function failedReply(messages: readonly StoredMessage[]): FailedReply | null {
   const last = messages.at(-1);
   if (!last || last.role !== "assistant" || !last.content.startsWith(FAILED_REPLY)) {
     return null;
   }
   const sentence = /^The reply failed\.\s+(\S[\s\S]*)$/.exec(last.content.trim())?.[1] ?? null;
-  const asked = [...messages.slice(0, -1)].reverse().find((message) => message.role === "user")?.content ?? null;
-  return { reason: sentence ?? last.content.trim(), asked };
+  const user = [...messages.slice(0, -1)].reverse().find((message) => message.role === "user");
+  return { reason: sentence ?? last.content.trim(), asked: user?.content ?? null, page: user?.context?.url ?? null };
 }
