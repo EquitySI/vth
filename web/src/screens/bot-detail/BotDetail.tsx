@@ -96,7 +96,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   });
   useEffect(() => api.subscribe(onEvent), [api]);
 
-  // The host's dialog, when it has one; its open tab is null while it is closed.
+  // The host's dialog, when it has one: null while it is closed, else the tab it opens on.
   const [hosted, setHosted] = useState<{ tab: SettingsTab | undefined } | null>(null);
   const closeHosted = () => {
     setHosted(null);
@@ -159,52 +159,50 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const settings = ui.settings;
   const home = view ? sessionsOf(view.sessions).find((session) => session.home) : undefined;
   return (
-    <>
-      <BotDetailView
-        schedules={schedules}
-        now={now}
-        state={show.state}
-        profile={profile.state}
-        memory={memory.state}
-        files={files.state}
-        ui={ui}
-        changes={changes}
-        onBack={onBack}
-        onRetry={show.retry}
-        onBots={() => navigate("/bots")}
-        onRetryProfile={profile.retry}
-        onRetryMemory={memory.retry}
-        onRetryFiles={files.retry}
-        enableFailed={enableFailed}
-        onEnable={enable}
-        onChat={() => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`)}
-        onOpenSession={(sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
-        runs={runs.state}
-        onRetryRuns={runs.retry}
-        onAllRuns={() => navigate(runsAddress({ range: "7d", bot: id, state: "all" }))}
-        onTab={(tab) => dispatch({ type: "tab", tab })}
-        onMore={(listing) => dispatch({ type: "more", listing })}
-        onOpenMemory={(file) => dispatch({ type: "memory", file })}
-        onOpenFolder={(path) => dispatch({ type: "folder", path })}
-        onSettings={(tab) => openSettings(tab)}
-        settings={{
-          onTab: (tab) => dispatch({ type: "settings", action: { type: "tab", tab } }),
-          onGeneral: (change) => dispatch({ type: "settings", action: { type: "general", change } }),
-          onDraft: (file, text) => dispatch({ type: "settings", action: { type: "draft", file, text } }),
-          onSave: () => {
-            const changesToSend = settings ? changesOf(settings) : null;
-            return changesToSend ? write(changesToSend, true) : undefined;
-          },
-          onClose: () => dispatch({ type: "closeSettings" }),
-          onReload: (file) =>
-            api.profile(id).then(
-              (fresh) => dispatch({ type: "settings", action: { type: "reloaded", file, loaded: fresh.files[file] } }),
-              (error: unknown) => dispatch({ type: "settings", action: { type: "refused", message: toErrorView(error).message } }),
-            ),
-          onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
-        }}
-      />
-      {renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
-    </>
+    <BotDetailView
+      schedules={schedules}
+      now={now}
+      state={show.state}
+      profile={profile.state}
+      memory={memory.state}
+      files={files.state}
+      ui={ui}
+      changes={changes}
+      onBack={onBack}
+      onRetry={show.retry}
+      onBots={() => navigate("/bots")}
+      onRetryProfile={profile.retry}
+      onRetryMemory={memory.retry}
+      onRetryFiles={files.retry}
+      enableFailed={enableFailed}
+      onEnable={enable}
+      onChat={() => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`)}
+      onOpenSession={(sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
+      runs={runs.state}
+      onRetryRuns={runs.retry}
+      onAllRuns={() => navigate(runsAddress({ range: "7d", bot: id, state: "all" }))}
+      onTab={(tab) => dispatch({ type: "tab", tab })}
+      onMore={(listing) => dispatch({ type: "more", listing })}
+      onOpenMemory={(file) => dispatch({ type: "memory", file })}
+      onOpenFolder={(path) => dispatch({ type: "folder", path })}
+      onSettings={(tab) => openSettings(tab)}
+      settings={{
+        onTab: (tab) => dispatch({ type: "settings", action: { type: "tab", tab } }),
+        onGeneral: (change) => dispatch({ type: "settings", action: { type: "general", change } }),
+        onDraft: (file, text) => dispatch({ type: "settings", action: { type: "draft", file, text } }),
+        onSave: () => {
+          const changesToSend = settings ? changesOf(settings) : null;
+          return changesToSend ? write(changesToSend, true) : undefined;
+        },
+        onClose: () => dispatch({ type: "closeSettings" }),
+        onReload: (file) =>
+          api.profile(id).then(
+            (fresh) => dispatch({ type: "settings", action: { type: "reloaded", file, loaded: fresh.files[file] } }),
+            (error: unknown) => dispatch({ type: "settings", action: { type: "refused", message: toErrorView(error).message } }),
+          ),
+        onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
+      }}
+      hosted={renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
+    />
   );
 }

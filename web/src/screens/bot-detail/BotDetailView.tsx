@@ -1,6 +1,7 @@
 import type { BotFilesView, BotProfile, BotView, MemoryText, ProfileFileName } from "../../design/contract/bots";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
+import type { ReactNode } from "react";
 import { Badge, Button, Code, EmptyState, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
 import { botStatus } from "../bots/format";
 import { BotSettings, type BotSettingsProps } from "./BotSettings";
@@ -61,6 +62,8 @@ export interface BotDetailViewProps {
   onOpenFolder: (path: string) => void;
   onSettings: (tab?: SettingsTab) => void;
   settings: Pick<BotSettingsProps, "onTab" | "onGeneral" | "onDraft" | "onSave" | "onClose" | "onReload" | "onOverwrite">;
+  /** The host's settings dialog while it is open (it replaces the popup of this screen). */
+  hosted?: ReactNode;
 }
 
 export function BotDetailView(props: BotDetailViewProps) {
@@ -182,6 +185,7 @@ export function BotDetailView(props: BotDetailViewProps) {
           <AppBot {...overview} onMoreMemory={() => props.onMore("memory")} />
         )}
       </Screen>
+      {pc ? props.hosted : null}
       {pc && ui.settings && profile.data ? (
         <BotSettings
           settings={ui.settings}
