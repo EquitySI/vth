@@ -226,12 +226,24 @@ describe("what New alpha sends", () => {
 describe("loading and updating", () => {
   it("draws the loading parts of the templates and the preview with their names on the first read, then the form", async () => {
     let release = (): void => undefined;
-    open({ gates: { "data markets": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open({ gates: { "alphas list": () => new Promise<void>((resolve) => (release = resolve)) } });
     expect(await screen.findByRole("status", { name: "Loading the templates" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the preview" })).toBeInTheDocument();
     release();
     await name();
     expect(screen.queryByRole("status", { name: "Loading the templates" })).toBeNull();
+  });
+
+  it("shows the templates while the markets list is on its way, and the picker once it answers", async () => {
+    let release = (): void => undefined;
+    open({ gates: { "data markets": () => new Promise<void>((resolve) => (release = resolve)) } });
+    await name();
+    expect(screen.getByRole("radio", { name: /Trend/ })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading the templates" })).toBeNull();
+    expect(await screen.findByRole("status", { name: "Loading the markets" })).toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("checkbox", { name: /Binance Spot/ })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading the markets" })).toBeNull();
   });
 
   it("keeps the old file on a second read of the preview and says Updating after 250 ms", async () => {
@@ -260,5 +272,20 @@ describe("loading and updating", () => {
     expect(await screen.findByText("The templates did not load")).toBeInTheDocument();
     expect(screen.getByText("the PC says no")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("says the markets list did not load beside the picker only, keeps the templates, and asks for the markets again on Try again", async () => {
+    open({ fails: { "data markets": fail("DATA_ERROR", "cannot reach data-api.binance.vision") } });
+    expect(await screen.findByText("The markets list did not load")).toBeInTheDocument();
+    expect(screen.getByText("cannot reach data-api.binance.vision")).toBeInTheDocument();
+    expect(screen.queryByText("The templates did not load")).toBeNull();
+    expect(screen.getByRole("radio", { name: /Trend/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create alpha" })).toBeDisabled();
+    const before = callsOf("alphas list").length;
+    pc.fails = {};
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("checkbox", { name: /Binance Spot/ })).toBeInTheDocument();
+    expect(callsOf("alphas list")).toHaveLength(before);
+    expect(callsOf("data markets")).toHaveLength(2);
   });
 });
