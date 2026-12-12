@@ -70,3 +70,56 @@ test("the Bot Dock sends and streams, hides with Ctrl+Shift+D and opens its sess
   await expect(chat(page).getByText(text).first()).toBeVisible();
   await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible();
 });
+
+const LOCALES = [
+  { locale: "en", send: "Send", message: "Message", dock: "Open Bot Dock" },
+  { locale: "vi", send: "Gửi", message: "Tin nhắn", dock: "Mở Bot Dock" },
+] as const;
+
+for (const { locale, send, message, dock } of LOCALES) {
+  test(`phone width (${locale}): a real click on Send sends, and the Open Bot Dock button stays clear of the composer`, async ({ page, request }) => {
+    const id = await newChat(request, `Phone ${locale}`);
+    await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/chat?session=${id}`);
+    const box = chat(page).getByRole("textbox", { name: message, exact: true });
+    await expect(box).toBeEnabled();
+
+    const text = `phone ping ${locale}`;
+    await box.fill(text);
+    // The button of the dock is on the page and does not overlap the composer (the message box with its tools and Send).
+    const open = page.getByRole("button", { name: dock });
+    await expect(open).toBeVisible();
+    const composer = await chat(page).getByRole("button", { name: send }).evaluate((button) => {
+      const area = button.closest("div")?.parentElement?.getBoundingClientRect();
+      return area ? { x: area.x, y: area.y, w: area.width, h: area.height } : null;
+    });
+    expect(composer).not.toBeNull();
+    const button = (await open.boundingBox())!;
+    const overlaps = button.x < composer!.x + composer!.w && button.x + button.width > composer!.x && button.y < composer!.y + composer!.h && button.y + button.height > composer!.y;
+    expect(overlaps, "the Open Bot Dock button covers the composer").toBe(false);
+
+    // A real click, not Enter and not forced: Playwright refuses it when another element receives the pointer.
+    await chat(page).getByRole("button", { name: send }).click();
+    await expect(chat(page).getByText(text).first()).toBeVisible();
+    await expect(chat(page).getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
+    expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+    // And the dock is still reachable: the button opens it.
+    await open.click();
+    await expect(page.getByTestId("bot-dock")).toBeVisible();
+  });
+}
+
+test("a wide window keeps the Open Bot Dock button at the bottom right of Chat", async ({ page, request }) => {
+  const id = await newChat(request, "Wide");
+  // a wide window opens the dock by itself; a closed one is the button
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/chat?session=${id}`);
+  const button = (await page.getByRole("button", { name: "Open Bot Dock" }).boundingBox())!;
+  // fixed at 1rem from the right and bottom edges
+  expect(Math.round(button.x + button.width)).toBe(1280 - 16);
+  expect(Math.round(button.y + button.height)).toBe(800 - 16);
+});
