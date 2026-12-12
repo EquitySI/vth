@@ -182,6 +182,23 @@ test("a wide window keeps the Open Bot Dock button at the bottom right of the ot
   expect(Math.round(button.y + button.height)).toBe(800 - 16);
 });
 
+// QA-05 N-03: Send is at least 32 px wide at phone width, and what it was (28 px) at the PC's.
+test("Send is at least 32 px wide at 390 px and unchanged at 1280 px", async ({ page, request }) => {
+  const id = await newChat(request, "Touch targets");
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/chat?session=${id}`);
+  const send = chat(page).getByRole("button", { name: "Send", exact: true });
+  await expect(send).toBeVisible();
+  const phone = (await send.boundingBox())!;
+  expect(phone.width).toBeGreaterThanOrEqual(32);
+  expect(phone.height).toBeGreaterThanOrEqual(32);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const wide = (await send.boundingBox())!;
+  expect(Math.round(wide.width)).toBe(28);
+  expect(Math.round(wide.height)).toBe(28);
+});
+
 /** The argv of the `chat send` the page streams while `act` runs: what the turn carries. */
 async function sentArgv(page: Page, act: () => Promise<void>): Promise<string[]> {
   const [request] = await Promise.all([

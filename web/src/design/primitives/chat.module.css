@@ -552,6 +552,14 @@ a.chipLink:hover {
   width: var(--target-touch);
 }
 
+/* A phone-width window of the web: Send is at least 32 px wide, a finger's reach (QA-05 N-03). The PC's width keeps its 28 px. */
+@media (max-width: 899px) {
+  .send:not([data-touch]) {
+    height: calc(var(--target-control) + var(--space-1));
+    width: calc(var(--target-control) + var(--space-1));
+  }
+}
+
 .send:hover:not(:disabled) {
   background: var(--color-action-primary-active);
 }
