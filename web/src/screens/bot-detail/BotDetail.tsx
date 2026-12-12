@@ -155,6 +155,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
       changes={changes}
       onBack={onBack}
       onRetry={show.retry}
+      onBots={() => navigate("/bots")}
       onRetryProfile={profile.retry}
       onRetryMemory={memory.retry}
       onRetryFiles={files.retry}

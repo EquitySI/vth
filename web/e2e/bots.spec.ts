@@ -123,3 +123,14 @@ test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of 
   const home = await data<{ session: { bot_id: string; home: boolean } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
   expect(home.session).toMatchObject({ bot_id: BOT, home: true });
 });
+
+test("bots: /bots/<unknown> shows a not-found screen with a way back to the bots, not a failure to retry", async ({ page }) => {
+  await page.goto("/bots/nope");
+  await expect(page.getByRole("heading", { name: "This bot does not exist" })).toBeVisible();
+  await expect(page.getByText("The bot did not load")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open Bots" }).click();
+  await expect(page).toHaveURL(/\/bots$/);
+  await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
+});

@@ -206,7 +206,7 @@ describe("the workspace's first read", () => {
 
   it("shows the refusal with Try again when the bot does not load", async () => {
     let failing = true;
-    renderWorkspace("/bots/ghost", { answer: (argv) => (starts(argv, "bots", "show") && failing ? fail("BOT_NOT_FOUND", "bot 'ghost' does not exist") : undefined) });
+    renderWorkspace("/bots/ghost", { answer: (argv) => (starts(argv, "bots", "show") && failing ? fail("CONFIG_ERROR", "bot 'ghost' does not exist") : undefined) });
     expect(await screen.findByText("The bot did not load")).toBeInTheDocument();
     expect(screen.getByText("bot 'ghost' does not exist")).toBeInTheDocument();
     failing = false;

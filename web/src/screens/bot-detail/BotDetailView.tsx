@@ -1,7 +1,7 @@
 import type { BotFilesView, BotProfile, BotView, MemoryText, ProfileFileName } from "../../design/contract/bots";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
-import { Badge, Button, Code, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
+import { Badge, Button, Code, EmptyState, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
 import { botStatus } from "../bots/format";
 import { BotSettings, type BotSettingsProps } from "./BotSettings";
 import { FilesTab } from "./FilesTab";
@@ -39,6 +39,8 @@ export interface BotDetailViewProps {
   /** A phone's way back to the list; none beside the list on a tablet. */
   onBack?: (() => void) | undefined;
   onRetry: () => void;
+  /** The list of the bots, where a bot that does not exist sends the person. */
+  onBots?: (() => void) | undefined;
   onRetryProfile: () => void;
   onRetryMemory: () => void;
   onRetryFiles: () => void;
@@ -75,6 +77,19 @@ export function BotDetailView(props: BotDetailViewProps) {
     );
   }
   if (view === null) {
+    // `bots show` answers BOT_NOT_FOUND for an id that is not a bot: nothing to try again, so say so, like a run that is gone.
+    if (state.error?.code === "BOT_NOT_FOUND" && props.onBots) {
+      return (
+        <Screen title="Bot" large back={back}>
+          <EmptyState icon="search" title="This bot does not exist" action={{ label: "Open Bots", onPress: props.onBots, variant: "secondary" }}>
+            <Stack gap={2}>
+              <Text>{state.error.message}</Text>
+              <Text tone="muted">It was deleted, or it never existed on this computer. Open Bots to pick another one.</Text>
+            </Stack>
+          </EmptyState>
+        </Screen>
+      );
+    }
     return (
       <Screen title="Bot" large back={back}>
         <Notice tone="danger" title="The bot did not load" action={{ label: "Try again", onPress: props.onRetry }}>
