@@ -63,7 +63,10 @@ def load_raw(path: Path) -> dict[str, Any] | None:
         # a file edited by hand may start with a byte order mark and end its lines with CRLF
         value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise DataError(f"cannot read {path.name}: {exc}. Repair or delete that file.") from exc
+        data_service.log.info("cannot read %s: %s", path, exc)
+        raise DataError(
+            f"cannot read {path.name}: {data_service.plain(exc)}. Repair or delete that file."
+        ) from exc
     if not isinstance(value, dict):
         raise DataError(f"cannot read {path.name}: it is not a JSON object. Repair or delete it.")
     return value

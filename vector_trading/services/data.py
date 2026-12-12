@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import itertools
+import logging
 import math
 import os
 import random
@@ -30,6 +31,18 @@ from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.intervals import label as interval_label
 from vector_trading.services import data_cache
 from vector_trading.services.settings import Settings
+
+log = logging.getLogger(__name__)
+
+_PATH_RE = re.compile(r"(?:\.\.\.|/)[^\s'\"]*/(?P<name>[^\s/'\")]+)")
+
+
+def plain(reason: object) -> str:
+    """The text of an error as a page may show it: a path of this machine shrinks to the file
+    name, so no folder of the server's home leaves in a message (the log has the whole error)."""
+    text = str(reason).replace(" (set POLARS_VERBOSE=1 to see full path)", "")
+    return _PATH_RE.sub(lambda found: found["name"], text)
+
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 SAMPLE_GENERATOR = "geometric-random-walk"
@@ -56,7 +69,9 @@ def _path(settings: Settings, dataset_id: str) -> Path:
         candidate = settings.data_dir / f"{dataset_id}{suffix}"
         if candidate.is_file():
             return candidate
-    raise DataError(f"dataset '{dataset_id}' was not found in {settings.data_dir}.")
+    # The folder is the server's own: the log has it, the message a page shows does not.
+    log.info("dataset %r was not found in %s", dataset_id, settings.data_dir)
+    raise DataError(f"dataset '{dataset_id}' was not found.")
 
 
 def write_parquet_atomic(frame: pl.DataFrame, target: Path) -> None:
@@ -113,7 +128,10 @@ def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
             return pl.read_parquet(io.BytesIO(path.read_bytes()))
         return pl.read_csv(path)
     except Exception as exc:
-        raise DataError(f"cannot read {shown.name}: {exc}. Check that it is a valid file.") from exc
+        log.info("cannot read %s: %s", path, exc)
+        raise DataError(
+            f"cannot read {shown.name}: {plain(exc)}. Check that it is a valid file."
+        ) from exc
 
 
 #: A file up to this size is hashed whole (Spec 14 section 5).
