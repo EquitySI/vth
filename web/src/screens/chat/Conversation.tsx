@@ -20,7 +20,7 @@ import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { Transcript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi } from "./chat";
-import { authorName, elapsedText, footnoteText, isRunning, limitText } from "./format";
+import { authorName, elapsedText, failedReply, footnoteText, isRunning, limitText } from "./format";
 import { engineOf, engineOptions, engineValue } from "./pickers";
 import { harnessSwitched } from "../../components/chat/harness";
 import { HarnessNotice } from "../../components/chat/HarnessNotice";
@@ -144,6 +144,8 @@ export function Messages(props: ConversationProps) {
   const now = useNow();
   const author = authorName(data.bots, active.session);
   const mine = ui.local?.session === active.session.id && ui.local.turn.state !== "idle";
+  // After a reload the turn that failed is only its stored marker: it is shown as the failure it was, with Send again.
+  const failed = !mine && !isRunning(turn) ? failedReply(active.messages) : null;
   return (
     <>
       {active.messages.length === 0 && !isRunning(turn) && !mine ? (
@@ -154,8 +156,13 @@ export function Messages(props: ConversationProps) {
           {`Run of ${active.session.schedule_run.schedule_name}, ${utcText(active.session.schedule_run.started_at)}`}
         </Text>
       ) : null}
-      <Transcript messages={active.messages} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
+      <Transcript messages={failed ? active.messages.slice(0, -1) : active.messages} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
       <Reply turn={turn} author={author} onNavigate={props.onNavigate} />
+      {failed ? (
+        <Notice tone="danger" title="The reply failed" action={failed.asked === null ? undefined : { label: "Send again", onPress: props.onSendAgain }}>
+          {failed.reason}
+        </Notice>
+      ) : null}
       {turn.state === "failed" && mine ? (
         <Notice tone="danger" title="The reply failed" action={{ label: "Send again", onPress: props.onSendAgain }}>
           {turn.error ?? "The harness stopped."}

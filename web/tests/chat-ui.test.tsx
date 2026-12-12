@@ -309,6 +309,44 @@ describe("turn states", () => {
     expect(streams[1]!.argv.slice(-3)).toEqual(["--", "s_1", "-- odd text"]);
   });
 
+  // QA-05 N-04: after a reload only the stored marker is left. The server stores a sentence of its own ("The reply failed. Harness 'pi'
+  // error.", never the harness's text); the chat shows it as the failure it was, with Send again.
+  it("a failed turn after a reload shows the red notice with the stored sentence and Send again, which sends the message before it", async () => {
+    messages = {
+      s_1: [
+        { id: "m_1", session_id: "s_1", role: "user", content: "boom", created_at: "2026-11-30T09:29:40Z" },
+        { id: "m_2", session_id: "s_1", role: "assistant", content: "The reply failed. Harness 'claude' exited with code 1.", created_at: "2026-11-30T09:30:00Z" },
+      ],
+    };
+    setTransport(transport([harness("claude")], [CHAT]));
+    renderChat("/chat?session=s_1");
+    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Harness 'claude' exited with code 1.");
+    // the marker is the notice, not also a message above it
+    expect(screen.getAllByText(/Harness 'claude' exited with code 1/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(streams).toHaveLength(1));
+    expect(streams[0]!.argv.slice(-3)).toEqual(["--", "s_1", "boom"]);
+  });
+
+  it("a marker with no sentence (an older one, or the code only) shows what it says, and a chat that ends in an answer shows no failure", async () => {
+    messages = {
+      s_1: [
+        { id: "m_1", session_id: "s_1", role: "user", content: "boom", created_at: "2026-11-30T09:29:40Z" },
+        { id: "m_2", session_id: "s_1", role: "assistant", content: "The reply failed (CONFIG_ERROR).", created_at: "2026-11-30T09:30:00Z" },
+      ],
+    };
+    setTransport(transport([harness("claude")], [CHAT]));
+    const first = renderChat("/chat?session=s_1");
+    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The reply failed (CONFIG_ERROR).");
+    first.unmount();
+    messages = { s_1: [...STORED, { id: "m_3", session_id: "s_1", role: "user", content: "again", created_at: "2026-11-30T09:31:00Z" }] };
+    renderChat("/chat?session=s_1");
+    expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+  });
+
   it("Stop cancels the stream and keeps the partial text", async () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");

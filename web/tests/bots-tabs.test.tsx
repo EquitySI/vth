@@ -470,6 +470,18 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
     expect(within(dialog).getByLabelText("Description")).toBeDisabled();
   });
 
+  it("has one button named Close, the footer's: the X in the corner is Close dialog (QA-05 N-06)", async () => {
+    renderWorkspace("/bots/analyst?tab=profile");
+    await loaded();
+    await screen.findByText("Dry and exact.");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit/ })[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("opens on the file the Profile tab was asked to edit, and reads the page again when it closes", async () => {
     renderWorkspace("/bots/analyst?tab=profile");
     await loaded();

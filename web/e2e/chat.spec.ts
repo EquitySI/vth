@@ -106,8 +106,57 @@ for (const { locale, send, message, dock } of LOCALES) {
     const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
     expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
 
+    // The first and the last message of a chat with several: the button covers neither bubble nor any text of the page (QA-05 N-01).
+    await box.fill(`${text} again`);
+    await chat(page).getByRole("button", { name: send }).click();
+    await expect(chat(page).getByText(`${text} again`).first()).toBeVisible();
+    await expect(chat(page).getByText("echo:", { exact: false })).toHaveCount(2, { timeout: 30_000 });
+    const gutter = (await open.boundingBox())!;
+    for (const bubble of [chat(page).getByText(text, { exact: true }), chat(page).getByText(`${text} again`, { exact: true }), chat(page).getByText("echo:", { exact: false }).first(), chat(page).getByText("echo:", { exact: false }).last()]) {
+      expect(intersects(gutter, (await bubble.boundingBox())!), "the Open Bot Dock button covers a message").toBe(false);
+    }
+    expect(await textUnder(page, gutter), "text under the Open Bot Dock button").toEqual([]);
+
     // And the dock is still reachable: the button opens it.
     await open.click();
+    await expect(page.getByTestId("bot-dock")).toBeVisible();
+  });
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+const intersects = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+/** The visible text of the page that lies under `box` (the lines of every text node that a rectangle of it touches). */
+async function textUnder(page: Page, box: Box): Promise<string[]> {
+  return page.evaluate((b) => {
+    const found: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent?.trim() ?? "";
+      const element = node.parentElement;
+      if (!text || !element || element.closest("button, [aria-hidden=true]") || getComputedStyle(element).visibility === "hidden") continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width > 0 && r.x < b.x + b.width && r.x + r.width > b.x && r.y < b.y + b.height && r.y + r.height > b.y) found.push(text.slice(0, 40));
+      }
+    }
+    return found;
+  }, box);
+}
+
+// The phone pages with text at the bottom right under the old floating button: it is not drawn there (the top bar has the Bot Dock button).
+for (const [name, address] of [["New alpha", "/alphas/new"], ["Settings", "/settings"], ["Download data", "/datasets/download"]] as const) {
+  test(`phone width: ${name} has no Open Bot Dock button over its text, and the top bar button opens the dock`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(address);
+    const toggle = page.getByRole("button", { name: "Bot Dock", exact: true });
+    await expect(toggle).toBeVisible();
+    for (const floating of await page.getByRole("button", { name: "Open Bot Dock" }).all()) {
+      expect(await textUnder(page, (await floating.boundingBox())!), "text under the Open Bot Dock button").toEqual([]);
+    }
+    await toggle.click();
     await expect(page.getByTestId("bot-dock")).toBeVisible();
   });
 }
@@ -122,6 +171,62 @@ test("a wide window keeps the Open Bot Dock button at the bottom right of Chat",
   // fixed at 1rem from the right and bottom edges
   expect(Math.round(button.x + button.width)).toBe(1280 - 16);
   expect(Math.round(button.y + button.height)).toBe(800 - 16);
+});
+
+test("a wide window keeps the Open Bot Dock button at the bottom right of the other pages too", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/settings");
+  const button = (await page.getByRole("button", { name: "Open Bot Dock" }).boundingBox())!;
+  expect(Math.round(button.x + button.width)).toBe(1280 - 16);
+  expect(Math.round(button.y + button.height)).toBe(800 - 16);
+});
+
+// QA-05 N-03: Send is at least 32 px wide at phone width, and what it was (28 px) at the PC's.
+test("Send is at least 32 px wide at 390 px and unchanged at 1280 px", async ({ page, request }) => {
+  const id = await newChat(request, "Touch targets");
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/chat?session=${id}`);
+  const send = chat(page).getByRole("button", { name: "Send", exact: true });
+  await expect(send).toBeVisible();
+  const phone = (await send.boundingBox())!;
+  expect(phone.width).toBeGreaterThanOrEqual(32);
+  expect(phone.height).toBeGreaterThanOrEqual(32);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const wide = (await send.boundingBox())!;
+  expect(Math.round(wide.width)).toBe(28);
+  expect(Math.round(wide.height)).toBe(28);
+});
+
+// QA-05 N-04: a turn that failed is stored as the server's marker ("The reply failed. Harness 'claude' exited with code 1.": its
+// own sentence, never the harness's text). The fake harness of this run cannot fail, so the read of the chat after the reload is
+// given that marker as the last message; everything else is the real server, and Send again runs a real turn.
+test("a failed turn after a reload shows the red notice with the stored sentence, and Send again sends the message before it", async ({ page, request }) => {
+  const id = await newChat(request, "Failed turn");
+  const marker = "The reply failed. Harness 'claude' exited with code 1.";
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv.slice(0, 3).join(" ") !== "chat sessions show" || !argv.includes(id)) return route.continue();
+    const real = await route.fetch();
+    const body = await real.json();
+    const at = "2026-12-12T08:00:00Z";
+    const stored = (n: number, role: string, content: string) => ({ id: `m_stored_${n}`, session_id: id, role, content, created_at: at, harness: "claude", model: null, context: null });
+    body.data.messages = [stored(1, "user", "boom [[fail]]"), stored(2, "assistant", marker)];
+    return route.fulfill({ response: real, json: body });
+  });
+  await page.goto(`/chat?session=${id}`);
+  const notice = chat(page).getByRole("alert");
+  await expect(notice).toContainText("The reply failed");
+  await expect(notice).toContainText("Harness 'claude' exited with code 1.");
+  await expect(chat(page).getByText(marker)).toHaveCount(0);
+  if (process.env.VT_SHOTS) await page.screenshot({ path: `${process.env.VT_SHOTS}/failed-turn-after-reload.png` });
+
+  const argv = await sentArgv(page, () => notice.getByRole("button", { name: "Send again" }).click());
+  expect(argv.slice(-3)).toEqual(["--", id, "boom [[fail]]"]);
+  await expect
+    .poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id])).messages.map((m) => `${m.role}: ${m.content}`), { timeout: 30_000 })
+    .toEqual(["user: boom [[fail]]", "assistant: echo: boom [[fail]]"]);
 });
 
 /** The argv of the `chat send` the page streams while `act` runs: what the turn carries. */

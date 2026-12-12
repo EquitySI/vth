@@ -405,6 +405,8 @@ export const data: Readonly<Record<string, string>> = {
   "Download the symbols of a list into a dataset. The download runs as a job.": "Tải các symbol trong danh sách vào một dataset. Việc tải chạy như một tác vụ.",
   "Loading the markets": "Đang tải danh sách thị trường",
   "The markets did not load": "Không tải được danh sách thị trường",
+  "The markets list did not load": "Không tải được danh sách thị trường",
+  "Reading the markets list. The datasets of this PC are listed meanwhile.": "Đang đọc danh sách thị trường. Trong lúc đó là các dataset trên máy này.",
   "What was asked": "Yêu cầu đã gửi",
   "Missing only": "Chỉ phần thiếu",
   "All of the list": "Cả danh sách",

@@ -90,7 +90,8 @@ interface DialogProps {
   onDone: () => void;
 }
 
-/** Delete bot: the folder moves to `bots/.trash` and the chats stay; "Delete for good" adds `--purge`. */
+/** Delete bot: the folder moves to `bots/.trash` and the chats stay; "Delete for good" adds `--purge`. The text under the title says
+ * what the box ticked or not does. */
 export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: BotListItem }) {
   const [purge, setPurge] = useState(false);
   const [sending, setSending] = useState(false);
@@ -123,7 +124,7 @@ export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: B
             {refusal}
           </Notice>
         ) : null}
-        <Text>The bot directory moves to bots/.trash. Its chats stay.</Text>
+        <Text>{purge ? "The bot directory is removed from the disk. Its chats stay." : "The bot directory moves to bots/.trash. Its chats stay."}</Text>
         <Checkbox
           label="Delete for good"
           hint="The directory is removed from the disk and cannot be brought back. The chats still stay."

@@ -81,18 +81,21 @@ function ChatPage() {
   const clock = useClock();
   const [params] = useSearchParams();
   return (
-    <NowProvider now={clock}>
-      <UpdatingMark />
-      <ChatScreen
-        api={api}
-        now={nowIso}
-        navigate={navigate}
-        selected={params.get("session") ?? undefined}
-        context={params.get("context") ?? undefined}
-        memory={memory}
-        refreshMs={CHAT_REREAD_MS}
-        after={(sessionId, message) => (message.role === "assistant" ? <EvalDeltaCard sessionId={sessionId} messageId={message.id} /> : null)}
-      />
-    </NowProvider>
+    // Below 900 px the Open Bot Dock button floats at the right edge (components/dock/BotDock.tsx): the messages keep a gutter for it.
+    <div className="contents max-[899px]:[&_[role=log]]:pr-11">
+      <NowProvider now={clock}>
+        <UpdatingMark />
+        <ChatScreen
+          api={api}
+          now={nowIso}
+          navigate={navigate}
+          selected={params.get("session") ?? undefined}
+          context={params.get("context") ?? undefined}
+          memory={memory}
+          refreshMs={CHAT_REREAD_MS}
+          after={(sessionId, message) => (message.role === "assistant" ? <EvalDeltaCard sessionId={sessionId} messageId={message.id} /> : null)}
+        />
+      </NowProvider>
+    </div>
   );
 }

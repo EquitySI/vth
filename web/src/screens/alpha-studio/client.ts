@@ -1,6 +1,6 @@
 import { alphaShow, alphaSource, alphasList, createAlpha, lintSource, newAlphaPreview, saveAlpha, saveUniverse } from "../../api/alphas";
 import { ApiError as CliApiError } from "../../api/cli";
-import { datasetsList } from "../../api/datasets";
+import { datasetsList, datasetsListAll } from "../../api/datasets";
 import { startJob, type Job } from "../../api/jobs";
 import { profilesList } from "../../api/profiles";
 import { backtestArgv, runsList, showRun, startCheck, startCompare } from "../../api/runs";
@@ -16,9 +16,10 @@ import type {
   ValidateResult,
 } from "../../design/contract/alphas";
 import type { ErrorView } from "../../design/contract/common";
-import type { Universe } from "../../design/contract/universe";
+import type { MarketSymbols, Universe } from "../../design/contract/universe";
 import { recipeLine, recipeOf } from "../../lib/recipe";
 import { guard } from "../runs/client";
+import { isLocalId, localMarkets, localRecipe } from "./localData";
 import { TEMPLATES } from "./newAlphaModel";
 import { capitalFor } from "./studioModel";
 
@@ -55,6 +56,21 @@ async function profileChoices(): Promise<{ ids: string[]; currencies: Record<str
     ids: rows.map((row) => row.id),
     currencies: Object.fromEntries(rows.map((row) => [row.id, typeof row.profile?.currency === "string" ? row.profile.currency : null])),
   };
+}
+
+/** The markets the datasets of this PC make (`data list --all`, which asks no network): what New alpha offers before the markets list
+ * answers. */
+export function readLocalMarkets(signal?: AbortSignal): Promise<MarketSymbols[]> {
+  return guard(async () => {
+    signal?.throwIfAborted();
+    return localMarkets(await datasetsListAll());
+  }, "data list");
+}
+
+/** The `--data` of `alphas new`: the universe, or for a local dataset the instruments of it, which `alphas new` takes as a recipe. */
+async function dataOf(universe: Universe): Promise<Obj> {
+  const recipe = localRecipe(universe, universe.markets.some(isLocalId) ? await datasetsListAll() : []);
+  return recipe ?? { universe };
 }
 
 export function createStudioApi(): StudioApi {
@@ -231,14 +247,14 @@ export function createStudioApi(): StudioApi {
     create: (request, signal) =>
       guard(async () => {
         signal?.throwIfAborted();
-        const made = await createAlpha({ name: request.name, template: request.template, data: { universe: request.universe } });
+        const made = await createAlpha({ name: request.name, template: request.template, data: await dataOf(request.universe) });
         return { name: made.name, file: made.path };
       }, "alphas new"),
 
     preview: (name, template, universe, signal) =>
       guard(async () => {
         signal?.throwIfAborted();
-        const shown = await newAlphaPreview({ name, template, data: universe ? { universe } : null });
+        const shown = await newAlphaPreview({ name, template, data: universe ? await dataOf(universe) : null });
         return shown.source;
       }, "alphas new"),
   };

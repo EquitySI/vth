@@ -25,8 +25,9 @@ export interface NewAlphaPreview {
 
 export interface NewAlphaViewProps {
   state: ScreenState<NewAlphaContent>;
-  /** The markets with their symbol lists, for the Data section: loaded apart from the templates, so a market list that cannot be
-   * read shows its own error in that section and the rest of the screen works. */
+  /** The markets with their symbol lists, for the Data section: the datasets of this PC and the markets list together. The state is
+   * the markets list's, loaded apart from the templates, so a list that cannot be read shows its own error beside the picker and the
+   * rest of the screen works. */
   markets: ScreenState<MarketSymbols[]>;
   local: NewAlphaLocal;
   preview: NewAlphaPreview;
@@ -96,7 +97,16 @@ export function NewAlphaView(props: NewAlphaViewProps) {
             </Card>
             <Card title="Data">
               {props.markets.data ? (
-                <UniversePicker markets={props.markets.data} value={local.universe} onChange={props.onUniverse} onAddress={props.onAddress} />
+                <Stack gap={3}>
+                  {props.markets.status === "error" ? (
+                    <Notice tone="danger" title="The markets list did not load" action={{ label: "Try again", onPress: props.onRetryMarkets }}>
+                      <ErrorText error={props.markets.error} />
+                    </Notice>
+                  ) : props.markets.status === "loading" ? (
+                    <Text size="sm" tone="muted" announce>Reading the markets list. The datasets of this PC are listed meanwhile.</Text>
+                  ) : null}
+                  <UniversePicker markets={props.markets.data} value={local.universe} onChange={props.onUniverse} onAddress={props.onAddress} />
+                </Stack>
               ) : props.markets.status === "error" ? (
                 <Notice tone="danger" title="The markets list did not load" action={{ label: "Try again", onPress: props.onRetryMarkets }}>
                   <ErrorText error={props.markets.error} />

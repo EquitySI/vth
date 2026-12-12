@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DockSession } from "../src/api/dock-types";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
+import { translate } from "../src/i18n/translate";
 import { DeviceProvider } from "../src/design/primitives";
 import { pickValue } from "../src/design/primitives/testing";
 import { Bots } from "../src/pages/Bots";
@@ -365,6 +366,27 @@ describe("delete a bot and manage departments (QA-04 BUG-11)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete for good" }));
     await waitFor(() => expect(callsOf("bots", "delete")).toHaveLength(1));
     expect(callsOf("bots", "delete")[0]).toEqual(["bots", "delete", "--purge", "--", "scout"]);
+  });
+
+  it("says what the box does: the directory moves to bots/.trash until Delete for good is ticked, then it is removed (QA-05 N-05)", async () => {
+    renderBots();
+    const research = await screen.findByRole("list", { name: "Research bots" });
+    fireEvent.click(within(research).getByRole("button", { name: "Actions for Scout" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Delete bot/ }));
+    const dialog = await dialogOf("Delete Scout?");
+    const box = within(dialog).getByRole("checkbox", { name: /Delete for good/ });
+    expect(within(dialog).getByText("The bot directory moves to bots/.trash. Its chats stay.")).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(within(dialog).getByText("The bot directory is removed from the disk. Its chats stay.")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("moves to bots/.trash");
+    fireEvent.click(box);
+    expect(within(dialog).getByText("The bot directory moves to bots/.trash. Its chats stay.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("The bot directory is removed from the disk. Its chats stay.")).toBeNull();
+  });
+
+  it("says it in Vietnamese too, for the box ticked and not", () => {
+    expect(translate("The bot directory moves to bots/.trash. Its chats stay.", "vi")).toBe("Thư mục của bot được chuyển vào bots/.trash. Các chat của nó vẫn còn.");
+    expect(translate("The bot directory is removed from the disk. Its chats stay.", "vi")).toBe("Thư mục của bot bị xóa khỏi ổ đĩa. Các chat của nó vẫn còn.");
   });
 
   it("cancels without sending, and shows a refusal inside the dialog", async () => {
