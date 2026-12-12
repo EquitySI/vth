@@ -86,3 +86,16 @@ test("an empty home offers Generate examples; the steps finish and Home then sho
   const sets = await (await page.request.post(`${base}/api/v1/cli`, { data: { argv: ["data", "list"] } })).json();
   expect(JSON.stringify(sets.data)).toContain("example_sim");
 });
+
+test("the sidebar marks Home on / and no row on Settings or an address that has none", async ({ page }) => {
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await page.goto(`${base}/`);
+  await expect(nav.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.locator("[aria-current]")).toHaveCount(1);
+
+  for (const path of ["/settings", "/no-such-page"]) {
+    await page.goto(`${base}${path}`);
+    await expect(nav.getByRole("link", { name: "Home", exact: true })).toBeVisible();
+    await expect(nav.locator("[aria-current]"), path).toHaveCount(0);
+  }
+});

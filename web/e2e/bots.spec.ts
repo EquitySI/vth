@@ -222,6 +222,7 @@ test("bots: a department is made, renamed and removed from the Bots page", async
   await expect(remove).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Operations E2E", level: 2 })).toHaveCount(0);
   expect((await (await cli(request, ["departments", "show", "--", NEW_DEPARTMENT])).json()).ok).toBe(false);
+});
 
 test("bots: the sidebar shows no age of days for a bot with no messages", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
