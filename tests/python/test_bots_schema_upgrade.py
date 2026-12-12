@@ -191,7 +191,7 @@ def test_opening_an_upgraded_database_again_changes_nothing(tmp_path: Path) -> N
 
 def test_a_column_another_process_added_first_counts_as_done(tmp_path: Path) -> None:
     """The upgrade treats "duplicate column name" as the column being there already."""
-    from vector_trading.services.chat.store import add_missing_columns
+    from vector_trading.services.chat.schema import add_missing_columns
 
     class Late:
         """A connection whose column check is stale: the column was added just after it."""

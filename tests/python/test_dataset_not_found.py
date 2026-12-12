@@ -54,7 +54,7 @@ def test_a_missing_dataset_is_not_found_without_the_folder(
     settings: Settings, home: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with (
-        caplog.at_level(logging.INFO, logger="vector_trading.services.data"),
+        caplog.at_level(logging.INFO, logger="vector_trading.services.data_errors"),
         pytest.raises(DataError) as caught,
     ):
         data_service.dataset_info(settings, "symbols")
@@ -134,7 +134,7 @@ def test_a_file_that_cannot_be_read_is_named_without_its_folder(home: Path) -> N
 
 
 def test_the_text_of_an_error_loses_the_folders() -> None:
-    from vector_trading.services.data import plain
+    from vector_trading.services.data_errors import plain
 
     assert plain(PermissionError(13, "Permission denied", "/home/ann/vth/data/a.json")) == (
         "[Errno 13] Permission denied: 'a.json'"
@@ -150,7 +150,7 @@ def test_the_text_of_an_error_loses_the_folders() -> None:
 def test_a_long_run_of_slashes_is_scrubbed_at_once() -> None:
     import time
 
-    from vector_trading.services.data import plain
+    from vector_trading.services.data_errors import plain
 
     started = time.perf_counter()
     for text in ("/" * 100_000, "/a" * 50_000, "x /" * 50_000):
