@@ -62,14 +62,8 @@ _LIST_TIMEOUT_SECONDS = 10.0
 _VERSION_TIMEOUT_SECONDS = 2.0
 _DETAIL_LIMIT = 300
 
-_OTHER_FOLDER = (
-    "this chat's pi session belongs to another folder; send from that folder or start a new chat"
-)
-_NO_REPLY = "pi ended without a reply"
-_BAD_SESSION = "this chat's pi session id is not valid; start a new chat"
 _SIGN_IN_COMMAND = "Sign pi in on this PC: pi auth login {provider}"
 
-# -- text a person can be shown ----------------------------------------------------------------
 
 _ANSI = re.compile(
     r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # an operating system command (a window title)
@@ -111,22 +105,18 @@ def clean_cli_text(text: str, limit: int = _DETAIL_LIMIT) -> str:
     return ""
 
 
-# pi's own sign-in sentences in the order they are tried: (pattern, shown sentence, has provider).
-_SIGN_IN_SENTENCES: tuple[tuple[re.Pattern[str], str, bool], ...] = (
-    (re.compile(r"OAuth refresh failed for ([^\s:,;\"']+)"), "OAuth refresh failed for {p}", True),
-    (
-        re.compile(r'Authentication failed for "([^"\n]*)"'),
-        'Authentication failed for "{p}"',
-        True,
-    ),
-    (re.compile(r"No API key found for (\S+?)\.(?=\s|$)"), "No API key found for {p}", True),
-    (
-        re.compile(r"No API key found for the selected model\."),
-        "No API key found for the selected model",
-        False,
-    ),
-    (re.compile(r"No models available\."), "No models available", False),
-    (re.compile(r"No model selected\."), "No model selected", False),
+# pi's own sign-in sentences in the order they are tried. Group 1 is the provider id; a sentence
+# without one has an empty group, which reads as ``<provider>``.
+_SIGN_IN_SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), sentence)
+    for pattern, sentence in (
+        (r"OAuth refresh failed for ([^\s:,;\"']+)", "OAuth refresh failed for {p}"),
+        (r'Authentication failed for "([^"\n]*)"', 'Authentication failed for "{p}"'),
+        (r"No API key found for (\S+?)\.(?=\s|$)", "No API key found for {p}"),
+        (r"No API key found for the selected model\.()", "No API key found for the selected model"),
+        (r"No models available\.()", "No models available"),
+        (r"No model selected\.()", "No model selected"),
+    )
 )
 _SIGN_IN_CODE = re.compile(
     r"invalid_refresh_token|invalid_grant|refresh_token_expired|refresh_token_reused"
@@ -144,11 +134,11 @@ def sign_in_message(text: str) -> str | None:
     the cause of the error cannot reach a person. A provider id is shown only when it is
     well formed.
     """
-    for pattern, sentence, takes_provider in _SIGN_IN_SENTENCES:
+    for pattern, sentence in _SIGN_IN_SENTENCES:
         match = pattern.search(text)
         if match is None:
             continue
-        provider = match.group(1).rstrip(".") if takes_provider else ""
+        provider = match.group(1).rstrip(".")
         shown = provider if _PROVIDER_ID.fullmatch(provider) else "<provider>"
         message = sentence.format(p=shown)
         code = _SIGN_IN_CODE.search(text) or _SIGN_IN_STATUS.search(text)
@@ -167,8 +157,6 @@ def _detail(text: str) -> str:
     """The detail of an error text a person is shown: the sign-in sentence, else its first line."""
     return sign_in_message(text) or clean_cli_text(text)
 
-
-# -- the model table ---------------------------------------------------------------------------
 
 _TABLE_HEAD = ["provider", "model", "context", "max-out", "thinking", "images"]
 
@@ -221,57 +209,41 @@ def _models_from_cache(entry: dict[str, Any]) -> list[ModelInfo]:
     ]
 
 
-# -- usage -------------------------------------------------------------------------------------
-
-
 def _number(value: Any) -> int | float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
     return value
 
 
-class _Usage:
-    """The usage of every assistant message of one turn, added up under vth's key names."""
+_USAGE_FIELDS = (
+    ("input", "input_tokens"),
+    ("output", "output_tokens"),
+    ("cacheRead", "cache_read_tokens"),
+    ("cacheWrite", "cache_write_tokens"),
+    ("totalTokens", "total_tokens"),
+)
 
-    def __init__(self) -> None:
-        self.seen = False
-        self.input = 0
-        self.output = 0
-        self.cache_read = 0
-        self.cache_write = 0
-        self.total = 0
-        self.cost = 0.0
-        self.reasoning: int | None = None
 
-    def add(self, usage: Any) -> None:
-        if not isinstance(usage, dict):
-            return
-        self.seen = True
-        self.input += int(_number(usage.get("input")))
-        self.output += int(_number(usage.get("output")))
-        self.cache_read += int(_number(usage.get("cacheRead")))
-        self.cache_write += int(_number(usage.get("cacheWrite")))
-        self.total += int(_number(usage.get("totalTokens")))
-        cost = usage.get("cost")
-        if isinstance(cost, dict):
-            self.cost += float(_number(cost.get("total")))
-        if "reasoning" in usage:
-            self.reasoning = (self.reasoning or 0) + int(_number(usage["reasoning"]))
+def _add_usage(total: dict[str, Any] | None, usage: Any) -> dict[str, Any] | None:
+    """Add one assistant message's usage to the turn's total, under vth's key names.
 
-    def to_dict(self) -> dict[str, Any] | None:
-        if not self.seen:
-            return None
-        usage: dict[str, Any] = {
-            "input_tokens": self.input,
-            "output_tokens": self.output,
-            "cache_read_tokens": self.cache_read,
-            "cache_write_tokens": self.cache_write,
-            "total_tokens": self.total,
-            "total_cost_usd": round(self.cost, 12),
-        }
-        if self.reasoning is not None:
-            usage["reasoning_tokens"] = self.reasoning
-        return usage
+    ``total`` is None until a message has usage; ``reasoning_tokens`` appears when pi gives it.
+    """
+    if not isinstance(usage, dict):
+        return total
+    total = total or {"total_cost_usd": 0.0, **{out: 0 for _, out in _USAGE_FIELDS}}
+    for source, out in _USAGE_FIELDS:
+        total[out] += int(_number(usage.get(source)))
+    cost = usage.get("cost")
+    if isinstance(cost, dict):
+        total["total_cost_usd"] = round(
+            total["total_cost_usd"] + float(_number(cost.get("total"))), 12
+        )
+    if "reasoning" in usage:
+        total["reasoning_tokens"] = total.get("reasoning_tokens", 0) + int(
+            _number(usage["reasoning"])
+        )
+    return total
 
 
 def _text_of(message: dict[str, Any]) -> str:
@@ -306,58 +278,34 @@ class PiDriver(Driver):
         self._active_cancel: threading.Event | None = None
         self._lock = threading.Lock()
 
-    # -- detection -----------------------------------------------------------------------------
-
     def _candidate_paths(self) -> list[Path]:
-        candidates: list[Path] = []
-        which_path = shutil.which("pi")
-        if which_path:
-            candidates.append(Path(which_path))
-
         home = Path.home()
-        candidates.extend(
-            [
-                home / ".local" / "bin" / "pi",
-                home / ".cargo" / "bin" / "pi",
-                home / ".npm-global" / "bin" / "pi",
-                Path("/usr/local/bin/pi"),
-                Path("/opt/homebrew/bin/pi"),
-            ]
-        )
-
+        found: list[str | Path | None] = [
+            shutil.which("pi"),
+            home / ".local" / "bin" / "pi",
+            home / ".cargo" / "bin" / "pi",
+            home / ".npm-global" / "bin" / "pi",
+            "/usr/local/bin/pi",
+            "/opt/homebrew/bin/pi",
+        ]
         if sys.platform == "win32":
-            local_app_data = os.environ.get("LOCALAPPDATA")
-            if local_app_data:
-                candidates.append(Path(local_app_data) / "Programs" / "pi" / "pi.exe")
-            app_data = os.environ.get("APPDATA")
-            if app_data:
-                candidates.append(Path(app_data) / "npm" / "pi.cmd")
-            candidates.append(home / ".cargo" / "bin" / "pi.exe")
-
-        seen: set[str] = set()
-        unique: list[Path] = []
-        for path in candidates:
-            resolved = str(path.resolve()) if path.exists() else str(path)
-            if resolved not in seen:
-                seen.add(resolved)
-                unique.append(path)
-        return unique
+            for variable, tail in (
+                ("LOCALAPPDATA", "Programs/pi/pi.exe"),
+                ("APPDATA", "npm/pi.cmd"),
+            ):
+                if os.environ.get(variable):
+                    found.append(Path(os.environ[variable]) / tail)
+            found.append(home / ".cargo" / "bin" / "pi.exe")
+        return list(dict.fromkeys(Path(item).resolve() for item in found if item))
 
     def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
         """Detect pi's path and version. A configured path overrides auto-detection."""
-        if configured_path:
-            p = Path(configured_path).resolve()
-            if p.is_file() and os.access(p, os.X_OK):
-                version = self._probe_version(str(p))
+        paths = [Path(configured_path).resolve()] if configured_path else self._candidate_paths()
+        for path in paths:
+            if path.is_file() and os.access(path, os.X_OK):
+                version = self._probe_version(str(path))
                 if version is not None:
-                    return (str(p), version)
-            return (None, None)
-
-        for candidate in self._candidate_paths():
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                version = self._probe_version(str(candidate))
-                if version is not None:
-                    return (str(candidate.resolve()), version)
+                    return (str(path), version)
         return (None, None)
 
     def _probe_version(self, path: str) -> str | None:
@@ -382,8 +330,6 @@ class PiDriver(Driver):
         lines = res.stdout.strip().splitlines()
         first = lines[0].strip() if lines else ""
         return first if _VERSION.fullmatch(first) else None
-
-    # -- models --------------------------------------------------------------------------------
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """The models ``pi --offline --list-models`` prints."""
@@ -463,8 +409,6 @@ class PiDriver(Driver):
             items=list(PI_REASONING), source="static", note="from the pi --thinking option"
         )
 
-    # -- a turn --------------------------------------------------------------------------------
-
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt: ``delta`` events and one ``result``."""
         if request.reasoning and request.reasoning not in PI_REASONING:
@@ -473,17 +417,19 @@ class PiDriver(Driver):
                 f"{', '.join(PI_REASONING)}"
             )
         if request.conversation_id and not session_id_ok(request.conversation_id):
-            raise ConfigError(f"Harness 'pi' error: {_BAD_SESSION}")
+            raise ConfigError(
+                "Harness 'pi' error: this chat's pi session id is not valid; start a new chat"
+            )
 
         argv = [binary_path, "--mode", "json"]
-        if request.model:
-            argv.extend(["--model", request.model])
-        if request.reasoning:
-            argv.extend(["--thinking", request.reasoning])
-        if request.conversation_id:
-            argv.extend(["--session", request.conversation_id])
-        argv.extend(request.extra_args)
-        argv.extend(["--", _pi_prompt_word(request.prompt)])
+        for flag, value in (
+            ("--model", request.model),
+            ("--thinking", request.reasoning),
+            ("--session", request.conversation_id),
+        ):
+            if value:
+                argv.extend([flag, value])
+        argv.extend([*request.extra_args, "--", _pi_prompt_word(request.prompt)])
 
         cancelled = threading.Event()
         stop_watcher = threading.Event()
@@ -520,17 +466,10 @@ class PiDriver(Driver):
 
         def drain_stderr() -> None:
             """Read stderr to its end so a full pipe never stalls pi; keep only its start."""
-            if proc.stderr is None:
-                return
             kept = 0
-            while True:
-                data = proc.stderr.read1(65536)  # type: ignore[attr-defined]
-                if not data:
-                    return
-                if kept < _STDERR_KEEP:
-                    chunk = data[: _STDERR_KEEP - kept]
-                    stderr_chunks.append(chunk)
-                    kept += len(chunk)
+            while proc.stderr is not None and (data := proc.stderr.read1(65536)):  # type: ignore[attr-defined]
+                stderr_chunks.append(data[: _STDERR_KEEP - kept])
+                kept += len(stderr_chunks[-1])
 
         watcher = threading.Thread(
             target=watch_cancel, args=(proc,), name="pi-cancel-watch", daemon=True
@@ -541,7 +480,7 @@ class PiDriver(Driver):
 
         conversation_id: str | None = request.conversation_id
         parts: list[str] = []
-        usage = _Usage()
+        usage: dict[str, Any] | None = None
         prior_text = False  # an earlier assistant message of this turn gave text
         streamed = False  # the assistant message in progress has streamed a delta
         last_assistant: dict[str, Any] | None = None
@@ -596,14 +535,10 @@ class PiDriver(Driver):
                         message = data.get("message")
                         if isinstance(message, dict) and message.get("role") == "assistant":
                             last_assistant = message
-                            usage.add(message.get("usage"))
-                            if not streamed:
-                                text = _text_of(message)
-                                if text:
-                                    yield from text_events(text)
-                            if streamed:
-                                prior_text = True
-                            streamed = False
+                            usage = _add_usage(usage, message.get("usage"))
+                            if not streamed and (text := _text_of(message)):
+                                yield from text_events(text)
+                            prior_text, streamed = prior_text or streamed, False
         except BaseException:
             if proc.poll() is None:
                 terminate_process_tree(proc)
@@ -626,12 +561,8 @@ class PiDriver(Driver):
         ):
             raise CancelledError("Chat send was cancelled")
 
-        error_message = ""
-        stop_reason = None
-        if last_assistant is not None:
-            stop_reason = last_assistant.get("stopReason")
-            if isinstance(last_assistant.get("errorMessage"), str):
-                error_message = last_assistant["errorMessage"]
+        stop_reason = (last_assistant or {}).get("stopReason")
+        error_message = str((last_assistant or {}).get("errorMessage") or "")
 
         if proc.returncode != 0:
             detail = _detail(stderr_text.strip() or error_message)
@@ -641,8 +572,11 @@ class PiDriver(Driver):
         if last_assistant is None:
             # pi asks "fork this session into the current folder?" nobody can answer, and exits 0.
             if "Session found in different project" in stderr_text:
-                raise ConfigError(f"Harness '{self.name}' error: {_OTHER_FOLDER}")
-            raise ConfigError(f"Harness '{self.name}' error: {_NO_REPLY}")
+                raise ConfigError(
+                    "Harness 'pi' error: this chat's pi session belongs to another folder; "
+                    "send from that folder or start a new chat"
+                )
+            raise ConfigError("Harness 'pi' error: pi ended without a reply")
 
         if stop_reason in ("error", "aborted"):
             detail = _detail(error_message) or f"pi stopped the reply ({stop_reason})"
@@ -653,7 +587,7 @@ class PiDriver(Driver):
             "conversation_id": conversation_id,
             "response": "".join(parts),
             "status": "SUCCESS",
-            "usage": usage.to_dict(),
+            "usage": usage,
         }
 
     def cancel(self) -> None:
