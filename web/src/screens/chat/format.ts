@@ -1,4 +1,4 @@
-import type { ChatBotChoice, ChatSession, ChatTurn, TurnUsage } from "../../design/contract/chat";
+import type { ChatBotChoice, ChatMessageRow, ChatSession, ChatTurn, TurnUsage } from "../../design/contract/chat";
 import { formatAgo, formatCount, formatDay } from "../shared/format";
 
 // How a chat reads: who answers, what runs it, when a message was written, and what a turn took.
@@ -108,4 +108,27 @@ export function limitText(length: number, limit: number): string {
 /** The turn runs: the composer waits and Stop is offered. */
 export function isRunning(turn: Pick<ChatTurn, "state">): boolean {
   return turn.state === "sending" || turn.state === "streaming";
+}
+
+/** The words a failed turn stores as its reply (`vector_trading/services/chat/harnesses.py`): "The reply failed. Harness 'pi' error." or,
+ * with no sentence, "The reply failed (CODE).". The server builds the sentence itself and never copies the harness's own text. */
+const FAILED_REPLY = "The reply failed";
+
+export interface FailedReply {
+  /** The sentence the server stored, or the whole marker when it stored none (an older one, or the code only). */
+  reason: string;
+  /** What was asked: the last message of the person before the marker, to send again; null when there is none. */
+  asked: string | null;
+}
+
+/** The failure the chat ends with, read from its stored last message: a reload shows it the way the turn showed it, with the
+ * reason and Send again (the marker is what is stored; the live turn is not). `null` when the chat does not end in one. */
+export function failedReply(messages: readonly ChatMessageRow[]): FailedReply | null {
+  const last = messages.at(-1);
+  if (!last || last.role !== "assistant" || !last.content.startsWith(FAILED_REPLY)) {
+    return null;
+  }
+  const sentence = /^The reply failed\.\s+(\S[\s\S]*)$/.exec(last.content.trim())?.[1] ?? null;
+  const asked = [...messages.slice(0, -1)].reverse().find((message) => message.role === "user")?.content ?? null;
+  return { reason: sentence ?? last.content.trim(), asked };
 }

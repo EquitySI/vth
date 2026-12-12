@@ -199,6 +199,36 @@ test("Send is at least 32 px wide at 390 px and unchanged at 1280 px", async ({ 
   expect(Math.round(wide.height)).toBe(28);
 });
 
+// QA-05 N-04: a turn that failed is stored as the server's marker ("The reply failed. Harness 'claude' exited with code 1.": its
+// own sentence, never the harness's text). The fake harness of this run cannot fail, so the read of the chat after the reload is
+// given that marker as the last message; everything else is the real server, and Send again runs a real turn.
+test("a failed turn after a reload shows the red notice with the stored sentence, and Send again sends the message before it", async ({ page, request }) => {
+  const id = await newChat(request, "Failed turn");
+  const marker = "The reply failed. Harness 'claude' exited with code 1.";
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv.slice(0, 3).join(" ") !== "chat sessions show" || !argv.includes(id)) return route.continue();
+    const real = await route.fetch();
+    const body = await real.json();
+    const at = "2026-12-12T08:00:00Z";
+    const stored = (n: number, role: string, content: string) => ({ id: `m_stored_${n}`, session_id: id, role, content, created_at: at, harness: "claude", model: null, context: null });
+    body.data.messages = [stored(1, "user", "boom [[fail]]"), stored(2, "assistant", marker)];
+    return route.fulfill({ response: real, json: body });
+  });
+  await page.goto(`/chat?session=${id}`);
+  const notice = chat(page).getByRole("alert");
+  await expect(notice).toContainText("The reply failed");
+  await expect(notice).toContainText("Harness 'claude' exited with code 1.");
+  await expect(chat(page).getByText(marker)).toHaveCount(0);
+  if (process.env.VT_SHOTS) await page.screenshot({ path: `${process.env.VT_SHOTS}/failed-turn-after-reload.png` });
+
+  const argv = await sentArgv(page, () => notice.getByRole("button", { name: "Send again" }).click());
+  expect(argv.slice(-3)).toEqual(["--", id, "boom [[fail]]"]);
+  await expect
+    .poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id])).messages.map((m) => `${m.role}: ${m.content}`), { timeout: 30_000 })
+    .toEqual(["user: boom [[fail]]", "assistant: echo: boom [[fail]]"]);
+});
+
 /** The argv of the `chat send` the page streams while `act` runs: what the turn carries. */
 async function sentArgv(page: Page, act: () => Promise<void>): Promise<string[]> {
   const [request] = await Promise.all([

@@ -8,6 +8,7 @@ import type { ConversationProps } from "./Conversation";
 import { ChatView, type ChatHandlers } from "./ChatView";
 import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
+import { failedReply } from "./format";
 import { engineOf } from "./pickers";
 import {
   SEARCH_DELAY_MS,
@@ -239,7 +240,17 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onReasoning: (value) => active && dispatch({ type: "reasoning", session: active.session.id, value }),
     onSend: () => active && send(active.session.id, (ui.drafts[active.session.id] ?? "").trim()),
     onStop: () => running.current?.abort(),
-    onSendAgain: () => ui.local && send(ui.local.session, ui.local.text),
+    // A turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.
+    onSendAgain: () => {
+      if (ui.local) {
+        send(ui.local.session, ui.local.text);
+      } else if (active) {
+        const asked = failedReply(active.messages)?.asked;
+        if (asked) {
+          send(active.session.id, asked);
+        }
+      }
+    },
     onRename: () => active && dispatch({ type: "openRename", id: active.session.id, title: active.session.title }),
     onDelete: () => active && dispatch({ type: "openDelete", id: active.session.id, title: active.session.title, messages: active.session.message_count }),
     onOpenSchedule: (session) => session.bot_id !== null && session.schedule_id !== null && navigate(scheduleAddress(session.bot_id, session.schedule_id)),
