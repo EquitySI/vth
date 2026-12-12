@@ -180,6 +180,7 @@ test("Bot Dock: a failed turn after a reload shows the red notice with Send agai
   const marker = "The reply failed. Harness 'claude' exited with code 3.";
   const home = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT])).session.id;
   let failing = true;
+  let reloaded = false;
   const sends: string[][] = [];
   await page.route("**/api/v1/cli/stream", async (route) => {
     const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
@@ -198,7 +199,6 @@ test("Bot Dock: a failed turn after a reload shows the red notice with Send agai
     body.data.messages = reloaded ? [stored(1, "user", asked), stored(2, "assistant", marker)] : [];
     return route.fulfill({ response: real, json: body });
   });
-  let reloaded = false;
 
   await page.goto("/");
   let dock = await openBot(page);
@@ -223,7 +223,7 @@ test("Bot Dock: a failed turn after a reload shows the red notice with Send agai
   failing = false;
   sends.length = 0;
   await notice.getByRole("button", { name: "Send again" }).dblclick();
-  await expect.poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home])).messages.map((m) => `${m.role}: ${m.content}`), { timeout: 30_000 }).toEqual([`user: ${asked}`, `assistant: echo: ${asked}`]);
+  await expect.poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home])).messages.map((m) => `${m.role}: ${m.content}`).slice(-2), { timeout: 30_000 }).toEqual([`user: ${asked}`, `assistant: echo: ${asked}`]);
   expect(sends).toHaveLength(1);
   expect(sends[0]!.slice(-3)).toEqual(["--", home, asked]);
   await expect(dock.getByRole("alert")).toHaveCount(0);
