@@ -19,7 +19,7 @@ import type { ErrorView } from "../../design/contract/common";
 import type { MarketSymbols, Universe } from "../../design/contract/universe";
 import { recipeLine, recipeOf } from "../../lib/recipe";
 import { guard } from "../runs/client";
-import { localMarkets, localRecipe } from "./localData";
+import { isLocalId, localMarkets, localRecipe } from "./localData";
 import { TEMPLATES } from "./newAlphaModel";
 import { capitalFor } from "./studioModel";
 
@@ -69,7 +69,7 @@ export function readLocalMarkets(signal?: AbortSignal): Promise<MarketSymbols[]>
 
 /** The `--data` of `alphas new`: the universe, or for a local dataset the instruments of it, which `alphas new` takes as a recipe. */
 async function dataOf(universe: Universe): Promise<Obj> {
-  const recipe = localRecipe(universe, universe.markets.some((id) => id.startsWith("local:")) ? await datasetsListAll() : []);
+  const recipe = localRecipe(universe, universe.markets.some(isLocalId) ? await datasetsListAll() : []);
   return recipe ?? { universe };
 }
 

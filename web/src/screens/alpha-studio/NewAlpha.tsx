@@ -36,10 +36,9 @@ export function NewAlpha({ api, universe, localMarkets: readLocal = readLocalMar
   const markets = useResource<MarketSymbols[]>((signal) => universe.markets(signal), { now });
   const datasets = useResource<MarketSymbols[]>((signal) => readLocal(signal), { now });
   const data = resource.state.data;
-  const merged = useMemo(() => mergeMarkets(datasets.state.data ?? NO_MARKETS, markets.state.data), [datasets.state.data, markets.state.data]);
-  const known = merged;
+  const known = useMemo(() => mergeMarkets(datasets.state.data ?? NO_MARKETS, markets.state.data), [datasets.state.data, markets.state.data]);
   // What Data shows: the markets of the datasets and of the list together, in the list's state (its failure and its wait are its own).
-  const shown: ScreenState<MarketSymbols[]> = { ...markets.state, data: markets.state.data !== null || merged.length > 0 ? merged : null };
+  const shown: ScreenState<MarketSymbols[]> = { ...markets.state, data: markets.state.data !== null || known.length > 0 ? known : null };
 
   // The file the template writes, read with `alphas new --show` for the name and the data chosen so far. The old file stays on the
   // page while a new one is on its way, and "Updating" says so.
