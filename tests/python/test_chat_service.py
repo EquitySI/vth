@@ -312,7 +312,7 @@ def test_login_hints_are_fixed_and_rows_keep_their_shape() -> None:
     assert rows["codex"]["login_hint"] == "codex login"
     assert rows["grok"]["login_hint"] == "grok login --device-code"
     assert rows["devin"]["login_hint"] == "devin auth login"
-    for name in ("agy", "claude", "omp", "opencode", "qwen"):
+    for name in ("agy", "claude", "omp", "opencode", "pi", "qwen"):
         assert rows[name]["login_hint"] is None
     for row in rows.values():
         assert row["last_turn"] is None
@@ -467,7 +467,7 @@ def test_an_unwritable_status_file_never_raises(tmp_path: Path) -> None:
 
 
 def test_turns_recorded_at_the_same_time_in_one_process_are_all_kept(tmp_path: Path) -> None:
-    names = ["agy", "claude", "codex", "devin", "grok", "omp", "opencode", "qwen"]
+    names = ["agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen"]
     threads = [
         threading.Thread(target=record_turn, args=(tmp_path, name, True, None, None))
         for name in names

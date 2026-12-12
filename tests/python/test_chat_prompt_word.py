@@ -29,6 +29,14 @@ REPLIES: dict[str, dict[str, object]] = {
     "grok": {"type": "end", "sessionId": "c-1"},
     "omp": {"type": "result", "result": {"conversation_id": "c-1", "response": "ok"}},
     "opencode": {"type": "text", "sessionID": "c-1", "part": {"id": "p-1", "text": "ok"}},
+    "pi": {
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "ok"}],
+            "stopReason": "stop",
+        },
+    },
     "qwen": {"type": "result", "session_id": "c-1", "result": "ok"},
 }
 
@@ -43,6 +51,7 @@ FORMS: dict[str, str] = {
     "grok": AFTER_DD,
     "omp": BARE,
     "opencode": AFTER_DD,
+    "pi": AFTER_DD,
     "qwen": BARE,
 }
 

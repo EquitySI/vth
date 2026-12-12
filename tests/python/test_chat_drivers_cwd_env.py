@@ -23,6 +23,7 @@ from vector_trading.services.chat.drivers.devin import DevinDriver
 from vector_trading.services.chat.drivers.grok import GrokDriver
 from vector_trading.services.chat.drivers.omp import OmpDriver
 from vector_trading.services.chat.drivers.opencode import OpencodeDriver
+from vector_trading.services.chat.drivers.pi import PiDriver
 from vector_trading.services.chat.drivers.qwen import QwenDriver
 
 DRIVERS: list[type[Driver]] = [
@@ -33,6 +34,7 @@ DRIVERS: list[type[Driver]] = [
     GrokDriver,
     OmpDriver,
     OpencodeDriver,
+    PiDriver,
     QwenDriver,
 ]
 
@@ -101,6 +103,19 @@ PROTOCOL_EVENTS: dict[str, list[str]] = {
             }
         )
     ],
+    "pi": [
+        json.dumps({"type": "session", "version": 3, "id": "sess-pi", "cwd": "/work"}),
+        json.dumps(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stopReason": "stop",
+                },
+            }
+        ),
+    ],
     "qwen": [
         json.dumps(
             {
@@ -121,6 +136,7 @@ INSTRUCTION_FILES: dict[str, str] = {
     "grok": "AGENTS.md",
     "omp": "AGENTS.md",
     "opencode": "AGENTS.md",
+    "pi": "AGENTS.md",
     "qwen": "QWEN.md",
 }
 

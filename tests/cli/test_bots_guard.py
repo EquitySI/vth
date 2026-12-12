@@ -17,6 +17,7 @@ from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.guard import FIX_CONFIRM, FIX_FORBIDDEN
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import BotStore
+from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -93,6 +94,29 @@ def test_guard_module_imports_nothing_heavy() -> None:
             and node.module.startswith("vector_trading")
         ):
             assert node.module in allowed_vt
+
+
+def test_guard_knows_every_registered_harness() -> None:
+    """The guard keeps its own copy of the harness ids, so a new driver must be added to it."""
+    from vector_trading.services.bots.guard import _KNOWN_HARNESSES
+
+    assert set(_KNOWN_HARNESSES) == set(KNOWN_DRIVERS)
+    assert "pi" in _KNOWN_HARNESSES
+
+
+def test_a_pi_bots_process_is_not_refused_as_an_unknown_bot(tmp_path: Path) -> None:
+    """A bot whose harness is pi runs ``vth`` commands; the guard reads its bot.json as valid."""
+    home, store = _setup_home(tmp_path)
+    store.create("scout", name="Scout", platform_access="read", harness="pi")
+    stored = json.loads((bots_root(home) / "scout" / "bot.json").read_text(encoding="utf-8"))
+    assert stored["harness"]["name"] == "pi"
+
+    shown = _run_pbt("bots", "show", "scout", "--json", home=home, bot_id="scout")
+
+    assert shown.returncode == 0, shown.stdout + shown.stderr
+    payload = json.loads(shown.stdout)
+    assert payload["ok"] is True
+    assert payload["data"]["id"] == "scout"
 
 
 def test_guard_refuses_missing_home_and_unknown_or_corrupt_bot(tmp_path: Path) -> None:
