@@ -189,6 +189,45 @@ test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }
   await expect(combiner.getByText(/in-sample, not out of sample/)).toHaveCount(0);
 });
 
+/** Answers `data markets list` the way the server does when the broker's site cannot be reached, and every other command as the
+ * server does. Returns how many times the markets list was asked for. */
+async function refuseMarkets(page: Page): Promise<{ asked: number }> {
+  const seen = { asked: 0 };
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv.slice(0, 3).join(" ") !== "data markets list") return route.continue();
+    seen.asked += 1;
+    const error = { code: "DATA_ERROR", message: "cannot reach data-api.binance.vision: All connection attempts failed. Check the network and retry." };
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: false, schema: "vt.error.v1", error }) });
+  });
+  return seen;
+}
+
+test("new alpha with no network: the templates show at once, and the markets list fails beside the picker only", async ({ page }) => {
+  const markets = await refuseMarkets(page);
+  const started = Date.now();
+  await page.goto("/alphas/new");
+  // the templates and the file preview do not wait for the markets list
+  await expect(page.getByRole("radio", { name: /Trend/ })).toBeVisible({ timeout: 5_000 });
+  expect(Date.now() - started).toBeLessThan(5_000);
+  await expect(page.getByText("The templates did not load")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Preview of the new file" })).toBeVisible({ timeout: 15_000 });
+  // the picker says its own thing: the markets list, not the templates
+  const data = page.getByRole("alert").filter({ hasText: "The markets list did not load" });
+  await expect(data).toBeVisible();
+  await expect(data.getByText(/cannot reach data-api\.binance\.vision/)).toBeVisible();
+  await shot(page, "new-alpha-offline");
+  // the name still works, and Create alpha says what is missing
+  await page.getByLabel("Name of the alpha").fill("offline_probe");
+  await expect(page.getByRole("button", { name: "Create alpha" })).toBeDisabled();
+  await expect(page.getByText("choose at least one symbol under Data")).toBeVisible();
+  // Try again asks for the markets list alone
+  const before = markets.asked;
+  await data.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => markets.asked).toBe(before + 1);
+  await expect(page.getByRole("radio", { name: /Trend/ })).toBeVisible();
+});
+
 test("the theme switch sets light and dark and the sidebar hides", async ({ page }) => {
   await page.goto("/");
   // The theme is chosen in the System menu at the bottom of the sidebar.

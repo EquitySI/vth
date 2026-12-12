@@ -26,6 +26,7 @@ from vector_trading.services.chat.records import (
     parse_stamp,
     stamp,
 )
+from vector_trading.services.chat.schema import upgrade
 
 __all__ = ["ChatStore", "HomeDefaults", "Message", "Session"]
 
@@ -79,25 +80,6 @@ class ChatStore:
                 );
                 """
             )
-            # Safe schema migration for pre-existing databases lacking reasoning or bot_id column
-            cursor = conn.execute("PRAGMA table_info(sessions);")
-            columns = {row["name"] for row in cursor.fetchall()}
-            for column, ddl in (
-                ("reasoning", "TEXT"),
-                ("bot_id", "TEXT"),
-                ("schedule_id", "TEXT"),
-                ("home", "INTEGER NOT NULL DEFAULT 0"),
-                ("home_until", "TEXT"),
-            ):
-                if column not in columns:
-                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl};")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);"
-            )
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home "
-                "ON sessions(bot_id) WHERE home = 1;"
-            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -110,12 +92,16 @@ class ChatStore:
                 );
                 """
             )
-            message_columns = {
-                row["name"] for row in conn.execute("PRAGMA table_info(messages);").fetchall()
-            }
-            for column in ("harness", "model", "context_json"):
-                if column not in message_columns:
-                    conn.execute(f"ALTER TABLE messages ADD COLUMN {column} TEXT;")
+            # A database from before a column existed gets it once, however many processes open
+            # it at the same moment (the sidebar's calls do).
+            upgrade(conn)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);"
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home "
+                "ON sessions(bot_id) WHERE home = 1;"
+            )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_session "
                 "ON messages(session_id, created_at);"

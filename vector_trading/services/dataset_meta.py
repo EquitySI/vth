@@ -27,6 +27,7 @@ import polars as pl
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
+from vector_trading.services.data_errors import unreadable
 
 SCHEMA = "vt.dataset.v2"
 KINDS = ("venue", "panel", "import", "sample", "market")
@@ -63,7 +64,7 @@ def load_raw(path: Path) -> dict[str, Any] | None:
         # a file edited by hand may start with a byte order mark and end its lines with CRLF
         value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise DataError(f"cannot read {path.name}: {exc}. Repair or delete that file.") from exc
+        raise unreadable(path, path, exc, "Repair or delete that file.") from exc
     if not isinstance(value, dict):
         raise DataError(f"cannot read {path.name}: it is not a JSON object. Repair or delete it.")
     return value
@@ -132,8 +133,7 @@ def _described(
         "market": market,
         "interval": interval,
         "instruments": sorted(
-            instruments,
-            key=lambda i: (i["name"], i["source"] or "", i["market"] or ""),
+            instruments, key=lambda i: (i["name"], i["source"] or "", i["market"] or "")
         ),
         "origin": origin,
     }

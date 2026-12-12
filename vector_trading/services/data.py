@@ -28,7 +28,7 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.intervals import label as interval_label
-from vector_trading.services import data_cache
+from vector_trading.services import data_cache, data_errors
 from vector_trading.services.settings import Settings
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -56,7 +56,7 @@ def _path(settings: Settings, dataset_id: str) -> Path:
         candidate = settings.data_dir / f"{dataset_id}{suffix}"
         if candidate.is_file():
             return candidate
-    raise DataError(f"dataset '{dataset_id}' was not found in {settings.data_dir}.")
+    raise data_errors.not_found(dataset_id, settings.data_dir)
 
 
 def write_parquet_atomic(frame: pl.DataFrame, target: Path) -> None:
@@ -113,7 +113,7 @@ def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
             return pl.read_parquet(io.BytesIO(path.read_bytes()))
         return pl.read_csv(path)
     except Exception as exc:
-        raise DataError(f"cannot read {shown.name}: {exc}. Check that it is a valid file.") from exc
+        raise data_errors.unreadable(shown, path, exc, "Check that it is a valid file.") from exc
 
 
 #: A file up to this size is hashed whole (Spec 14 section 5).

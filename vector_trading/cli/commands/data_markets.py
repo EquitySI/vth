@@ -30,6 +30,11 @@ data_app.add_typer(markets_app, name="markets")
 
 _MARKET = Annotated[str, typer.Argument(help="The broker market, such as binance_spot.")]
 
+#: How often a read of the markets asks a source again after a network error or a 429/5xx. A
+#: screen that shows the lists waits for the call, and with no network the default of four
+#: retries kept it busy for 7.5 s before it said so.
+MARKET_RETRIES = 1
+
 
 @contextmanager
 def _http(env: Env) -> "Iterator[Http]":
@@ -42,7 +47,7 @@ def _http(env: Env) -> "Iterator[Http]":
     if injected is not None:
         yield injected
         return
-    own = Http(cancel=env.cancel, log=env.notice)
+    own = Http(cancel=env.cancel, log=env.notice, retries=MARKET_RETRIES)
     try:
         yield own
     finally:
