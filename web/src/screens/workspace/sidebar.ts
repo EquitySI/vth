@@ -187,7 +187,8 @@ export function momentOf(time: string | number | null | undefined): Date | null 
 /** How long ago a time was, in the width of a sidebar; nothing ("") when the time names no moment. */
 export function ageOf(time: string | number | null | undefined, now: Date): string {
   const moment = momentOf(time);
-  return moment ? span(moment, now) : "";
+  // A clock that reads the epoch has no "now": an age against it would be the days since 1970.
+  return moment && momentOf(now.getTime()) ? span(moment, now) : "";
 }
 
 /** What stands beside a bot's name: this window's turn, that it is off, else when its newest chat spoke. */
@@ -202,7 +203,7 @@ export function botMeta(bot: SidebarBot, now: Date): string {
     const moment = momentOf(chat.updated_at);
     return moment && (!last || moment > last) ? moment : last;
   }, null);
-  return newest ? span(newest, now) : "";
+  return newest && momentOf(now.getTime()) ? span(newest, now) : "";
 }
 
 /** The tree with the bots this window streams a turn of marked busy (Spec 39 section 9.4). */
@@ -223,6 +224,9 @@ export function scheduleMeta(item: SidebarSchedule, now: Date): string {
   }
   if (!item.next_run_at) {
     return "No next run";
+  }
+  if (!momentOf(now.getTime())) {
+    return "";
   }
   const left = span(now, new Date(item.next_run_at));
   return left === "now" ? "due" : `in ${left}`;

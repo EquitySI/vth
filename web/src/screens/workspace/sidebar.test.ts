@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SidebarBot } from "../../design/contract/workspace";
-import { ageOf, botMeta, momentOf } from "./sidebar";
+import { ageOf, botMeta, momentOf, scheduleMeta } from "./sidebar";
 
 const now = new Date("2026-12-12T10:00:00Z");
 const EPOCH = new Date(0).toISOString();
@@ -36,6 +36,17 @@ describe("a time that names no moment shows no age", () => {
     expect(ageOf("2026-12-09T10:00:00Z", now)).toBe("3d");
     expect(ageOf("2026-12-12T09:59:59Z", now)).toBe("now");
     expect(ageOf(Date.parse("2026-12-12T09:00:00Z"), now)).toBe("1h");
+  });
+});
+
+describe("a clock that reads the epoch gives no age, never the days since 1970", () => {
+  const epoch = new Date(0);
+  it("for a chat, a bot and a schedule", () => {
+    expect(ageOf("2026-12-12T09:15:00Z", epoch)).toBe("");
+    expect(botMeta(bot([{ id: "a", updated_at: "2026-12-12T09:15:00Z" }]), epoch)).toBe("");
+    const item = { id: "s", name: "n", status: "active" as const, next_run_at: "2026-12-12T11:00:00Z" };
+    expect(scheduleMeta(item, epoch)).toBe("");
+    expect(scheduleMeta(item, now)).toBe("in 1h");
   });
 });
 
