@@ -198,6 +198,106 @@ def test_an_ordinary_error_stays_readable(case: Case, tmp_path: Path) -> None:
     assert "[redacted]" not in message
 
 
+#: Other spellings of a secret key and a Basic or cookie credential (NEXT-90). Each is a header
+#: or a pair a CLI can print on stderr; the credential after it is made up.
+HARDENED_SHAPES = {
+    "basic": "authorization: Basic ZQ9fakeBASICvalue0123",
+    "basic-title-case": "Authorization: Basic ZQ9fakeBASICvalue0123",
+    "proxy-basic": "Proxy-Authorization: Basic ZQ9fakeBASICvalue0123",
+    "basic-in-a-sentence": "sent Basic ZQ9fakeBASICvalue0123 to the server",
+    "x-api-key-header": "x-api-key: ZQ9fakeXKEYvalue0123",
+    "x-api-key-cased": "X-Api-Key=ZQ9fakeXKEYvalue0123",
+    "apikey": "apikey=ZQ9fakeAPIKEYvalue0123",
+    "api-key": "api-key: ZQ9fakeAPIKEYvalue0123",
+    "passwd": "passwd=ZQ9fakePASSWDvalue0123",
+    "pwd": "pwd=ZQ9fakePWDvalue0123",
+    "access-key": "access_key=ZQ9fakeACCESSvalue0123",
+    "private-key": "private_key: ZQ9fakePRIVATEvalue0123",
+    "json-api-key": '{"x-api-key": "ZQ9fakeXKEYvalue0123"}',
+    "cookie": "Cookie: session=ZQ9fakeCOOKIEvalue0123; theme=ZQ9fakeSECONDvalue",
+    "set-cookie": "Set-Cookie: sid=ZQ9fakeSETCOOKIEvalue0123; Path=/; HttpOnly",
+}
+SHAPE_IDS = list(HARDENED_SHAPES)
+
+
+@pytest.mark.parametrize("shape", SHAPE_IDS)
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_a_hardened_shape_on_stderr_does_not_reach_the_error(
+    case: Case, shape: str, tmp_path: Path
+) -> None:
+    binary = _fake_cli(tmp_path / "bin", stderr=HARDENED_SHAPES[shape] + "\n")
+    message = _send_error(case.make(), binary, tmp_path)
+    assert "ZQ9fake" not in message
+    assert "[redacted]" in message
+
+
+@pytest.mark.parametrize("shape", SHAPE_IDS)
+@pytest.mark.parametrize("case", [c for c in CASES if c.stdout_error], ids=lambda c: c.name)
+def test_a_hardened_shape_in_a_stdout_error_does_not_reach_the_error(
+    case: Case, shape: str, tmp_path: Path
+) -> None:
+    assert case.stdout_error is not None
+    binary = _fake_cli(
+        tmp_path / "bin",
+        stderr="",
+        stdout=case.stdout_error(HARDENED_SHAPES[shape]),
+        code=case.stdout_error_code,
+    )
+    message = _send_error(case.make(), binary, tmp_path)
+    assert "ZQ9fake" not in message
+
+
+ORDINARY_SENTENCES = [
+    "the password was wrong, try again",
+    "Basic authentication is required by the proxy",
+    "Basic usage: vth chat send <text>",
+    "cookie jar is empty and the cookies were not read",
+    "the api key is not set; set an api key and an access key first",
+    "no private key found in the keychain",
+    "Authorization failed for the request",
+    "pwd of the worker is the project folder",
+    "request for token budget 42 failed: model not found",
+]
+
+
+@pytest.mark.parametrize("sentence", ORDINARY_SENTENCES)
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_ordinary_text_with_a_key_word_is_not_over_redacted(
+    case: Case, sentence: str, tmp_path: Path
+) -> None:
+    binary = _fake_cli(tmp_path / "bin", stderr=sentence + "\n")
+    message = _send_error(case.make(), binary, tmp_path)
+    assert sentence in message
+    assert "[redacted]" not in message
+
+
+def test_the_shared_helper_hides_each_hardened_shape_and_keeps_the_key_name() -> None:
+    from vector_trading.services.chat.redact import redact
+
+    for line in HARDENED_SHAPES.values():
+        cleaned = redact(line)
+        assert "ZQ9fake" not in cleaned
+        assert cleaned.count("[redacted]") >= 1
+    assert redact("authorization: Basic ZQ9fakeBASICvalue0123") == "authorization: [redacted]"
+    assert redact("x-api-key: ZQ9fakeXKEYvalue0123") == "x-api-key: [redacted]"
+    # The whole cookie line goes, not only the first pair.
+    assert redact("Cookie: a=ZQ9fakeONE; b=ZQ9fakeTWO") == "Cookie: [redacted]"
+    # The text around a secret stays.
+    assert redact("retry 3 of 5\npasswd=ZQ9fakeX\ndone") == "retry 3 of 5\npasswd=[redacted]\ndone"
+
+
+def test_a_very_long_word_is_scanned_in_linear_time() -> None:
+    import time
+
+    from vector_trading.services.chat.redact import redact
+
+    # The key pattern once re-scanned a long word from every character (quadratic): minutes.
+    started = time.monotonic()
+    redact("a-" * 50_000)
+    redact("a" * 100_000)
+    assert time.monotonic() - started < 5
+
+
 def test_the_shared_helper_redacts_and_cuts_after_the_redaction() -> None:
     from vector_trading.services.chat.redact import error_detail, redact
 
