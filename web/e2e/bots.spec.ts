@@ -58,13 +58,18 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   await expect(settings).toBeEnabled();
   await settings.click();
-  const popup = page.getByRole("dialog", { name: "Settings of Scout E2E" });
+  // The dock's dialog: one Settings dialog for the page and the dock.
+  const popup = page.getByRole("dialog");
+  await expect(popup.getByRole("heading", { name: "Bot settings: Scout E2E" })).toBeVisible();
+  await expect(popup.getByTestId("config-template")).toBeVisible();
   await popup.getByRole("tab", { name: "AGENTS.md" }).click();
   const agents = popup.getByRole("textbox", { name: "AGENTS.md" });
   await agents.fill(`${await agents.inputValue()}\nRule: answer in one paragraph.\n`);
   await popup.getByRole("tab", { name: "MEMORY.md" }).click();
   await popup.getByRole("textbox", { name: "MEMORY.md" }).fill("# Memory\n- 2026-12-08: the owner reads short answers\n");
   await popup.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(popup.getByRole("status")).toHaveText("Saved");
+  await page.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
 
   const profile = await data<Profile>(request, ["bots", "profile", "show", "--", BOT]);
@@ -108,4 +113,29 @@ test("bots: a disabled bot is muted in the list", async ({ page, request }) => {
   const item = group.getByRole("listitem").filter({ hasText: "Scout E2E" });
   await expect(item.getByText("Cannot be chatted with")).toBeVisible();
   await expect(item.getByText("Off", { exact: true })).toBeVisible();
+});
+
+test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of another bot", async ({ page, request }) => {
+  await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
+  await page.goto(`/bots/${BOT}`);
+  await expect(page.getByText("No chat yet. Its Home chat starts when you first talk to it.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Chat with Scout E2E" }).click();
+
+  // The chat is the bot's Home, and its composer names the bot.
+  await expect(page).toHaveURL(/\/chat\?session=/);
+  await expect(page.getByRole("main").getByPlaceholder("Ask Scout E2E")).toBeVisible();
+  const home = await data<{ session: { bot_id: string; home: boolean } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
+  expect(home.session).toMatchObject({ bot_id: BOT, home: true });
+});
+
+test("bots: /bots/<unknown> shows a not-found screen with a way back to the bots, not a failure to retry", async ({ page }) => {
+  await page.goto("/bots/nope");
+  await expect(page.getByRole("heading", { name: "This bot does not exist" })).toBeVisible();
+  await expect(page.getByText("The bot did not load")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open Bots" }).click();
+  await expect(page).toHaveURL(/\/bots$/);
+  await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
 });

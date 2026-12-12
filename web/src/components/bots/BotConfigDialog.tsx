@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { agentSet, botEdit, memorySet, skillDelete, skillSet } from "../../api/bots";
-import type { BotInfo } from "../../api/bots-types";
 import { ApiError, errorText } from "../../api/cli";
 import { chatHarnessesList, chatModels, chatReasoning } from "../../api/commands";
 import { profileShow, sessionDelete, sessionRename, sessionsOfBot, soulReset, soulSet } from "../../api/dock";
@@ -9,30 +8,47 @@ import type { BotProfile, ProfileFileName } from "../../api/dock-types";
 import { useI18n } from "../../lib/i18n";
 import { isReady } from "../chat/harness";
 import { Loading, Modal, Tabs } from "../ui";
-import { ProfileFileEditor } from "./ProfileFileEditor";
-import { SharedSkillsDialog } from "./SharedSkillsDialog";
-import { newSkillText, SkillsPanel, type SkillDraft } from "./SkillsPanel";
+import { ProfileFileEditor } from "../dock/ProfileFileEditor";
+import { SharedSkillsDialog } from "../dock/SharedSkillsDialog";
+import { newSkillText, SkillsPanel, type SkillDraft } from "../dock/SkillsPanel";
 
-type Tab = "general" | ProfileFileName | "skills" | "sessions";
+export type Tab = "general" | ProfileFileName | "skills" | "sessions";
 const FILES: ProfileFileName[] = ["AGENTS.md", "SOUL.md", "MEMORY.md"];
 
 const isConflict = (e: unknown) => e instanceof ApiError && e.kind === "BOT_CONFLICT";
 
+/** What the dialog needs of a bot: `bots show` and `bots list` rows both have it. */
+export interface ConfiguredBot {
+  id: string;
+  name: string;
+  description: string;
+  kind: "father" | "bot";
+  harness: { name: string | null; model: string | null; reasoning: string | null };
+}
+
 export interface BotConfigDialogProps {
-  bot: BotInfo;
+  bot: ConfiguredBot;
+  /** The tab it opens on; General when none. */
+  initialTab?: Tab | undefined;
   onClose: () => void;
 }
 
+/** A select over what the harness lists, plus the value the bot has when the list does not name it, so it never shows blank. */
+function withCurrent(listed: readonly string[], current: string): string[] {
+  return current !== "" && !listed.includes(current) ? [...listed, current] : [...listed];
+}
+
 /**
- * The settings of one bot in a popup (spec 39 section 8): name, harness, the three profile files, skills and
- * sessions. Save sends only the commands for what changed, each guarded with `--if-match`.
+ * The settings of one bot in a popup (spec 39 section 8), shared by the dock's gear and the bot's page: name, harness,
+ * model and reasoning (both read from the harness), the three profile files, skills and sessions. Save sends only the
+ * commands for what changed, each guarded with `--if-match`.
  */
-export function BotConfigDialog({ bot, onClose }: BotConfigDialogProps) {
+export function BotConfigDialog({ bot, initialTab = "general", onClose }: BotConfigDialogProps) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const isFather = bot.kind === "father";
   const profile = useQuery({ queryKey: ["bot-profile", bot.id], queryFn: () => profileShow(bot.id), gcTime: 0, refetchOnWindowFocus: false });
-  const [tab, setTab] = useState<Tab>("general");
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   const [name, setName] = useState(bot.name);
   const [description, setDescription] = useState(bot.description);
@@ -68,6 +84,11 @@ export function BotConfigDialog({ bot, onClose }: BotConfigDialogProps) {
   const models = useQuery({ queryKey: ["chat-models", harness], queryFn: () => chatModels(harness), enabled: Boolean(harness), staleTime: 60_000 });
   const levels = useQuery({ queryKey: ["chat-reasoning", harness, model], queryFn: () => chatReasoning(harness, model || undefined), enabled: Boolean(harness), staleTime: 60_000 });
   const reasoningLevels = levels.data?.items ?? [];
+  // The model is one of the harness's own list. Only a harness whose list cannot be read (or names no model) takes a typed name.
+  const modelIds = (models.data?.items ?? []).map((m) => m.id).filter((id) => id !== "default");
+  const modelNames = new Map((models.data?.items ?? []).map((m) => [m.id, m.name]));
+  const modelListed = Boolean(harness) && models.isSuccess && modelIds.length > 0;
+  const modelFree = Boolean(harness) && (models.isError || (models.isSuccess && modelIds.length === 0));
 
   const fileChanged = (f: ProfileFileName) => profileData !== undefined && texts[f] !== undefined && texts[f] !== profileData.files[f].text;
   const changedFiles = FILES.filter(fileChanged);
@@ -243,23 +264,34 @@ export function BotConfigDialog({ bot, onClose }: BotConfigDialogProps) {
                       ))}
                     </select>
                   </label>
-                  <label className="block text-xs font-semibold">
-                    {t("bots.model")}
-                    <input className="input mt-1 font-mono" list="cfg-models" value={model} disabled={!harness} onChange={(e) => setModel(e.target.value)} />
-                    <datalist id="cfg-models">
-                      {(models.data?.items ?? []).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </datalist>
-                  </label>
+                  <div>
+                    <label className="block text-xs font-semibold">
+                      {t("bots.model")}
+                      {modelFree ? (
+                        <input className="input mt-1 font-mono" value={model} onChange={(e) => setModel(e.target.value)} aria-describedby="cfg-model-note" />
+                      ) : (
+                        <select className="input mt-1 font-mono" value={model} disabled={!modelListed} onChange={(e) => setModel(e.target.value)}>
+                          <option value="">{t("cfg.harnessDefault")}</option>
+                          {withCurrent(modelListed ? modelIds : [], model).map((id) => (
+                            <option key={id} value={id}>
+                              {modelNames.get(id) && modelNames.get(id) !== id ? `${modelNames.get(id)} (${id})` : id}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </label>
+                    {modelFree && (
+                      <p id="cfg-model-note" className="mt-1 text-xs text-muted">
+                        {t("cfg.modelUnlisted")}
+                      </p>
+                    )}
+                  </div>
                   {reasoningLevels.length > 0 && (
                     <label className="block text-xs font-semibold">
                       {t("settings.reasoning")}
                       <select className="input mt-1" value={reasoning} onChange={(e) => setReasoning(e.target.value)}>
                         <option value="">{t("cfg.harnessDefault")}</option>
-                        {reasoningLevels.map((l) => (
+                        {withCurrent(reasoningLevels, reasoning).map((l) => (
                           <option key={l} value={l}>
                             {l}
                           </option>

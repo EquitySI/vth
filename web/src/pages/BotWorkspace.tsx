@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { BotConfigDialog } from "../components/bots/BotConfigDialog";
 import { UpdatingMark } from "../design/primitives";
 import { BotDetail } from "../screens/bot-detail/BotDetail";
 import { botPlaceOf } from "../screens/bot-detail/botDetail";
@@ -18,7 +19,8 @@ const nowIso = (): string => new Date().toISOString();
 
 /** The bot workspace (S-22, `/bots/:id`): the design's page over `bots show`, `bots profile show`, the memory and files
  * commands and the bot's runs (`bots schedules board --bot ID --range 7d`). The tab, the open memory file and the open
- * folder live in the address (`?tab=`, `&file=`, `&folder=`). A chat of the bot opens in Chat, `/chat?session=<id>`. */
+ * folder live in the address (`?tab=`, `&file=`, `&folder=`). A chat of the bot opens in Chat, `/chat?session=<id>`, and a bot
+ * with no chat yet in `/chat?bot=<id>`. Settings is the dock's dialog (one dialog for both). */
 export function BotWorkspace() {
   const { id = "" } = useParams<{ id: string }>();
   const location = useLocation();
@@ -56,6 +58,7 @@ export function BotWorkspace() {
         place={place}
         onEnable={enable}
         refreshMs={BOT_REREAD_MS}
+        renderSettings={({ bot, tab, onClose }) => <BotConfigDialog key={bot.id} bot={bot} initialTab={tab} onClose={onClose} />}
       />
     </NowProvider>
   );

@@ -10,7 +10,7 @@ import { DockView } from "../../screens/dock/DockView";
 import { useDock } from "../../screens/dock/useDock";
 import { useClock } from "../../screens/schedules/useClock";
 import { NowProvider } from "../../screens/shared/clock";
-import { BotConfigDialog } from "./BotConfigDialog";
+import { BotConfigDialog } from "../bots/BotConfigDialog";
 import { DOCK_MAX_WIDTH, DOCK_MIN_WIDTH } from "./useDockState";
 import type { PageContext } from "./usePageContext";
 

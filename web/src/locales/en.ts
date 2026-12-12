@@ -1662,6 +1662,7 @@ export const en = {
   "cfg.template": "Made from template",
   "cfg.noTemplate": "No template",
   "cfg.harnessDefault": "Platform default",
+  "cfg.modelUnlisted": "This harness did not list its models, so type the model name. Leave it empty for the harness's own.",
   "cfg.save": "Save",
   "cfg.saving": "Saving…",
   "cfg.close": "Close",

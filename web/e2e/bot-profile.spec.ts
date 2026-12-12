@@ -107,3 +107,43 @@ test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's ed
     await purge(request, id);
   }
 });
+
+/** What the General tab offers for the engine: the kind of control the model is, its options, and the reasoning levels. */
+async function engineLists(page: Page, dialog: ReturnType<Page["getByRole"]>) {
+  const model = dialog.getByLabel("Model");
+  await expect(model).toBeEnabled();
+  await page.waitForLoadState("networkidle");
+  const modelKind = await model.evaluate((node) => node.tagName.toLowerCase());
+  const models = modelKind === "select" ? await model.locator("option").allTextContents() : [];
+  const reasoning = dialog.getByLabel("Reasoning");
+  const levels = (await reasoning.count()) === 0 ? [] : await reasoning.locator("option").allTextContents();
+  return { title: await dialog.getByRole("heading", { level: 2 }).textContent(), modelKind, models, levels };
+}
+
+test("the bot's page and the dock's gear open the same Settings dialog with the same model and reasoning lists", async ({ page, request }) => {
+  const id = "cfg-same-e2e";
+  await purge(request, id);
+  await data(request, ["bots", "create", id, "--name", "Same Dialog E2E", "--harness", "claude"]);
+  try {
+    // The dock's gear.
+    await page.goto("/");
+    const fromDock = await engineLists(page, await openConfig(page, /Same Dialog E2E/));
+    await page.keyboard.press("Escape");
+
+    // The bot's page.
+    await page.goto(`/bots/${id}`);
+    const settings = page.getByRole("button", { name: "Settings", exact: true });
+    await expect(settings).toBeEnabled();
+    await settings.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("config-template")).toBeVisible();
+    const fromPage = await engineLists(page, dialog);
+
+    expect(fromPage).toEqual(fromDock);
+    // Model is a list unless the harness cannot name its models; a fixed low, medium, high is never the reasoning list.
+    if (fromPage.modelKind === "select") expect(fromPage.models.length).toBeGreaterThan(1);
+    expect(fromPage.levels).not.toEqual(["Platform default", "low", "medium", "high"]);
+  } finally {
+    await purge(request, id);
+  }
+});

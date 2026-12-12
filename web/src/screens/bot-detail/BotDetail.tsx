@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
-import type { BotFilesView, BotProfile, BotsApi, BotsEvent, MemoryText } from "../../design/contract/bots";
+import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
+import type { BotFilesView, BotProfile, BotsApi, BotsEvent, BotView, MemoryText } from "../../design/contract/bots";
 import { useDevice } from "../../design/primitives";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import { runsAddress } from "../schedules/addresses";
@@ -41,9 +41,12 @@ export interface BotDetailProps {
   onEnable: (id: string, enabled: boolean) => Promise<unknown>;
   /** How often the bot is read again while its page is open, with no mark: the PC pushes no event. */
   refreshMs?: number | undefined;
+  /** The settings dialog of the host, in place of the popup of this screen: the PC's page shares the dock's. It is drawn
+   * while it is open; the page reads the bot and its profile again when `onClose` is called. */
+  renderSettings?: ((open: { bot: BotView["bot"]; tab: SettingsTab | undefined; onClose: () => void }) => ReactNode) | undefined;
 }
 
-export function BotDetail({ api, schedules, now, navigate, id, onBack, place, onEnable, refreshMs }: BotDetailProps) {
+export function BotDetail({ api, schedules, now, navigate, id, onBack, place, onEnable, refreshMs, renderSettings }: BotDetailProps) {
   const { platform } = useDevice();
   const pc = platform === "pc";
   const [ui, dispatch] = useReducer(botDetailReducer, undefined, () => ({ ...initialBotDetailUi, ...place }));
@@ -93,8 +96,20 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   });
   useEffect(() => api.subscribe(onEvent), [api]);
 
+  // The host's dialog, when it has one: null while it is closed, else the tab it opens on.
+  const [hosted, setHosted] = useState<{ tab: SettingsTab | undefined } | null>(null);
+  const closeHosted = () => {
+    setHosted(null);
+    show.refresh();
+    profile.refresh();
+  };
+
   const openSettings = (tab?: SettingsTab) => {
     if (!view || !profile.state.data) {
+      return;
+    }
+    if (renderSettings) {
+      setHosted({ tab });
       return;
     }
     dispatch({ type: "openSettings", bot: view.bot, profile: profile.state.data, ...(tab ? { tab } : {}) });
@@ -155,12 +170,13 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
       changes={changes}
       onBack={onBack}
       onRetry={show.retry}
+      onBots={() => navigate("/bots")}
       onRetryProfile={profile.retry}
       onRetryMemory={memory.retry}
       onRetryFiles={files.retry}
       enableFailed={enableFailed}
       onEnable={enable}
-      onChat={() => navigate(home ? `/chat?session=${encodeURIComponent(home.id)}` : "/chat")}
+      onChat={() => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`)}
       onOpenSession={(sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`)}
       runs={runs.state}
       onRetryRuns={runs.retry}
@@ -186,6 +202,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
           ),
         onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
       }}
+      hosted={renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
     />
   );
 }
