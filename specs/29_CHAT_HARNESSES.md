@@ -363,6 +363,8 @@ Which turns are recorded:
 
 The error's text only chooses the sentence: it must start with the sentence for the current harness id, followed by `:` or the end of the text (the login sentence must match exactly, and `Failed to start harness` must name the harness's resolved path). No other character is copied, so a CLI text that imitates a sentence of another harness, or carries a longer number, stores `null`. A message is at most 200 characters. The error code is always kept.
 
+Every driver redacts the CLI text of its live error (`vector_trading/services/chat/redact.py`): the text from stderr or from the output's error events, and the note of a failed model list, lose key=value secrets, `Bearer` values, well-known token prefixes and long token-shaped runs, and are cut to 300 characters after the redaction. The error still starts with the sentence above; nothing of the CLI's text is stored after a turn (D-99).
+
 Storage: `<home>/chat/harness_status.json`, an object `{"<harness>": <last_turn>}`, written atomically like `harnesses.json` (§3 rule 2) through a temporary file `harness_status.json.tmp.<random>` in the same folder. It is a record, not configuration:
 - A missing, unreadable or malformed file (not JSON, not UTF-8, larger than 1 MiB, not an object, an unknown harness name or an entry of the wrong shape) reads as empty, and the next recorded turn rewrites it.
 - Reading checks a stored `message` the same way: anything that is not exactly one of the sentences above for that row's harness (an old or hand-edited file) reads as `null`, and the row keeps its shape.
