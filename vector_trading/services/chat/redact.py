@@ -32,13 +32,30 @@ _ANSI = re.compile(
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 #: Like ``_CONTROL`` but it keeps the tab and the line feed.
 _CONTROL_KEEP_LINES = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]|\r(?!\n)")
-#: ``access_token=...``, ``"api_key": "..."``, ``Authorization: Bearer ...``: the value is secret.
+#: ``access_token=...``, ``"api_key": "..."``, ``x-api-key: ...``, ``Authorization: Basic ...``: the
+#: value is secret. The key is any word that holds one of these names (``X-Api-Key``,
+#: ``Proxy-Authorization``, ``client_secret``); a ``Bearer`` or ``Basic`` word before the value is
+#: part of the value. The key starts at a word start, so a very long word is scanned once.
 _KEY_VALUE = re.compile(
-    r"""([\w.-]*(?:token|secret|password|api_key|authorization)[\w.-]*["']?\s*[:=]\s*)"""
-    r"""((?:Bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}\]"']+))""",
+    r"""((?<![\w.-])[\w.-]*(?:token|secret|passw(?:or)?d|pwd|api[-_]?key|access[-_]?key"""
+    r"""|private[-_]?key|authorization)[\w.-]*["']?\s*[:=]\s*)"""
+    r"""((?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}\]"']+))""",
+    re.IGNORECASE,
+)
+#: ``Cookie: a=1; b=2`` and ``Set-Cookie: sid=1; Path=/``: a cookie header is a list, so an
+#: unquoted value runs to the end of the line. ``cookies: 3`` and ``cookie jar`` are not headers.
+_COOKIE = re.compile(
+    r"""((?<![\w.-])[\w.-]*cookie["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n"']+)""",
     re.IGNORECASE,
 )
 _BEARER = re.compile(r"\bBearer\s+\S+", re.IGNORECASE)
+#: ``Basic <credential>`` outside a header. The word ``Basic`` is common, so the next word counts
+#: as a credential only when it is 8 or more characters of the base64 alphabet with a digit or a
+#: ``+``, ``/`` or ``=`` in it; ``Basic usage`` and ``Basic authentication`` stay.
+_BASIC = re.compile(
+    r"\bBasic\s+(?=[A-Za-z0-9+/_-]*[0-9+/=])[A-Za-z0-9+/=_-]{8,}",
+    re.IGNORECASE,
+)
 _PREFIXED = re.compile(r"\b(?:eyJ|sk-|ghp_|github_pat_|xox|AKIA)[\w.+/=-]*")
 _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
 
@@ -46,12 +63,17 @@ _LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
 def redact(text: str) -> str:
     """``text`` with every secret-shaped part replaced by ``[redacted]``.
 
-    Covers ``key=value`` and ``"key": "value"`` pairs whose key names a token, secret, password,
-    api key or authorization, a ``Bearer`` value, well-known token prefixes and any long run of
-    token characters. Ordinary words are left as they are.
+    Covers ``key=value``, ``key: value`` and ``"key": "value"`` pairs whose key names a token,
+    secret, password (``passwd``, ``pwd``), api key (``api_key``, ``api-key``, ``apikey``,
+    ``x-api-key``), access key, private key or authorization (``Proxy-Authorization``), the
+    ``Bearer`` or ``Basic`` credential after it, a whole ``Cookie`` or ``Set-Cookie`` header,
+    well-known token prefixes and any long run of token characters. Ordinary words are left as
+    they are.
     """
+    text = _COOKIE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _KEY_VALUE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _BEARER.sub(f"Bearer {REDACTED}", text)
+    text = _BASIC.sub(f"Basic {REDACTED}", text)
     text = _PREFIXED.sub(REDACTED, text)
     return _LONG_RUN.sub(REDACTED, text)
 
