@@ -40,6 +40,7 @@ __all__ = [
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
+    "failed_reply",
     "get_chat_dir",
     "get_config_path",
     "get_db_path",
@@ -150,6 +151,19 @@ def turn_message(harness: str, error_text: str, binary_path: str | None = None) 
             message = template.format(h=harness, n=match.groupdict().get("n", ""))
             return message if len(message) <= _MESSAGE_MAX else None
     return None
+
+
+def failed_reply(harness: str, error_text: str, code: str, binary_path: str | None = None) -> str:
+    """The text stored as the reply of a turn that failed.
+
+    It says the reply failed and why, in a vth sentence (``turn_message``) or else the error code.
+    It never repeats the stop text of a user who pressed Stop, and never copies the harness's own
+    error text.
+    """
+    sentence = turn_message(harness, error_text, binary_path)
+    if sentence is None:
+        return f"The reply failed ({code})."
+    return f"The reply failed. {sentence.rstrip('.')}."
 
 
 def _is_vth_message(harness: str, message: str) -> bool:

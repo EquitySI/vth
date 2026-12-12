@@ -195,18 +195,23 @@ def _apply_harness(
     return changed, bool(reset)
 
 
-def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> None:
-    """Store a failed turn: the error's code and a vth sentence, never the error's text."""
+def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> str:
+    """Store a failed turn: the error's code and a vth sentence, never the error's text.
+
+    Returns the text of the reply that tells the person the turn failed.
+    """
     from vector_trading.cli.runner import error_info
     from vector_trading.errors import VectorTradingError
-    from vector_trading.services.chat import record_turn, turn_message
+    from vector_trading.services.chat import failed_reply, record_turn, turn_message
 
     if isinstance(exc, VectorTradingError):
         code = error_info(exc)[0]["code"]
-        message = turn_message(harness, str(exc).split("\n", 1)[0], binary_path)
+        text = str(exc).split("\n", 1)[0]
+        message = turn_message(harness, text, binary_path)
     else:
-        code, message = "INTERNAL", None
+        code, text, message = "INTERNAL", "", None
     record_turn(home, harness, False, code, message)
+    return failed_reply(harness, text, code, binary_path)
 
 
 def _resolve_send_args(
@@ -954,7 +959,15 @@ def add(app: typer.Typer) -> None:
         except Exception as exc:
             # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
             if not write_failed:
-                _record_failure(home, h_name, resolved_path, exc)
+                failure = _record_failure(home, h_name, resolved_path, exc)
+                # The reply of a turn that failed is stored, so a reload still shows it.
+                store.add_message(
+                    sess.id,
+                    role="assistant",
+                    content=failure,
+                    harness=h_name,
+                    model=selected_model,
+                )
             raise
         record_turn(home, h_name, True, None, None)
 
