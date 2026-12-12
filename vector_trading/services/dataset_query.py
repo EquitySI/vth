@@ -12,7 +12,7 @@ import polars as pl
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import label as interval_label
 from vector_trading.services import data as data_service
-from vector_trading.services import dataset_meta, downloads
+from vector_trading.services import data_errors, dataset_meta, downloads
 from vector_trading.services.settings import Settings
 
 OPS = (
@@ -28,8 +28,9 @@ _TIME = pl.Datetime("ns", "UTC")
 
 def _scan(settings: Settings, dataset_id: str) -> pl.LazyFrame:
     path = data_service._path(settings, dataset_id)
-    lazy = pl.scan_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path).lazy()
-    schema = lazy.collect_schema()
+    with data_errors.reading(path):
+        lazy = pl.scan_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path).lazy()
+        schema = lazy.collect_schema()
     if "datetime" in schema:
         dtype = schema["datetime"]
         col = pl.col("datetime")
@@ -236,7 +237,7 @@ def stats(
 ) -> dict[str, Any]:
     """Overview, per-column description, per-symbol statistics and data-quality counters."""
     lazy = _cut(_scan(settings, dataset_id), symbols, start, end)
-    frame = lazy.collect()
+    frame = data_errors.collected(lazy, data_service._path(settings, dataset_id))
     if frame.height == 0:
         raise DataError(f"dataset '{dataset_id}' has no rows for that selection.")
     missing = [c for c in downloads._SCHEMA if c not in frame.columns]
