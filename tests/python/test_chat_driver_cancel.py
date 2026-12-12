@@ -25,6 +25,7 @@ from vector_trading.services.chat.drivers.devin import DevinDriver
 from vector_trading.services.chat.drivers.grok import GrokDriver
 from vector_trading.services.chat.drivers.omp import OmpDriver
 from vector_trading.services.chat.drivers.opencode import OpencodeDriver
+from vector_trading.services.chat.drivers.pi import PiDriver
 from vector_trading.services.chat.drivers.qwen import QwenDriver
 
 DRIVERS = [
@@ -35,6 +36,7 @@ DRIVERS = [
     GrokDriver,
     OmpDriver,
     OpencodeDriver,
+    PiDriver,
     QwenDriver,
 ]
 WAIT = 10.0

@@ -31,6 +31,7 @@ from vector_trading.services.chat.drivers import (
     GrokDriver,
     OmpDriver,
     OpencodeDriver,
+    PiDriver,
     PlannedDriver,
     QwenDriver,
 )
@@ -65,6 +66,7 @@ KNOWN_DRIVERS: dict[str, Driver] = {
     "grok": GrokDriver(),
     "omp": OmpDriver(),
     "opencode": OpencodeDriver(),
+    "pi": PiDriver(),
     "qwen": QwenDriver(),
 }
 
