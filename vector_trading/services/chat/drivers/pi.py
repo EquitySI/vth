@@ -38,6 +38,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import clean_cli_text
 
 __all__ = [
     "PI_REASONING",
@@ -60,49 +61,8 @@ _PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _STDERR_KEEP = 64 * 1024
 _LIST_TIMEOUT_SECONDS = 10.0
 _VERSION_TIMEOUT_SECONDS = 2.0
-_DETAIL_LIMIT = 300
 
 _SIGN_IN_COMMAND = "Sign pi in on this PC: pi auth login {provider}"
-
-
-_ANSI = re.compile(
-    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # an operating system command (a window title)
-    r"|\x1b\[[0-?]*[ -/]*[@-~]"  # a control sequence (colours, cursor)
-    r"|\x1b[@-Z\\-_]"  # any other two-character escape
-)
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-#: ``access_token=...``, ``"api_key": "..."``, ``Authorization: Bearer ...``: the value is secret.
-_KEY_VALUE = re.compile(
-    r"""([\w.-]*(?:token|secret|password|api_key|authorization)[\w.-]*["']?\s*[:=]\s*)"""
-    r"""((?:Bearer\s+)?(?:"[^"]*"|'[^']*'|[^\s,;}\]"']+))""",
-    re.IGNORECASE,
-)
-_BEARER = re.compile(r"\bBearer\s+\S+", re.IGNORECASE)
-_PREFIXED = re.compile(r"\b(?:eyJ|sk-|ghp_|github_pat_|xox|AKIA)[\w.+/=-]*")
-_LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
-_REDACTED = "[redacted]"
-
-
-def _redact(text: str) -> str:
-    text = _KEY_VALUE.sub(lambda m: m.group(1) + _REDACTED, text)
-    text = _BEARER.sub(f"Bearer {_REDACTED}", text)
-    text = _PREFIXED.sub(_REDACTED, text)
-    return _LONG_RUN.sub(_REDACTED, text)
-
-
-def clean_cli_text(text: str, limit: int = _DETAIL_LIMIT) -> str:
-    """The first real line of a CLI's text, safe to show a person.
-
-    The first line that is not empty and does not start with ``Warning:``, without ANSI codes,
-    with every token-shaped word replaced by ``[redacted]``, cut to ``limit`` characters. The cut
-    comes after the redaction, so a secret is never cut in half and left.
-    """
-    plain = _ANSI.sub("", text)
-    for raw in plain.split("\n"):
-        candidate = _CONTROL.sub("", raw).strip()
-        if candidate and not candidate.startswith("Warning:"):
-            return _redact(candidate)[:limit]
-    return ""
 
 
 # pi's own sign-in sentences in the order they are tried. Group 1 is the provider id; a sentence

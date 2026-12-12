@@ -34,6 +34,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "DEFAULT_GROK_MODELS",
@@ -263,7 +264,8 @@ class GrokDriver(Driver):
                 err_msg = "grok models returned no models"
             else:
                 err_msg = (
-                    f"grok models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                    f"grok models failed with code {res.returncode}: "
+                    f"{error_detail(res.stderr, limit=100)}"
                 )
         except Exception as exc:
             err_msg = f"Failed to run grok models: {exc}"
@@ -475,7 +477,7 @@ class GrokDriver(Driver):
 
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = error_message or err_output.strip() or accumulated_text.strip()
+            err_detail = error_detail(error_message or err_output or accumulated_text)
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"

@@ -35,6 +35,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = ["DEFAULT_OMP_MODELS", "DEFAULT_OMP_REASONING", "OhMyPiDriver", "OmpDriver"]
 
@@ -262,7 +263,8 @@ class OmpDriver(Driver):
                         err_msg = "omp models returned no models (no API keys configured)"
             else:
                 err_msg = (
-                    f"omp models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                    f"omp models failed with code {res.returncode}: "
+                    f"{error_detail(res.stderr, limit=100)}"
                 )
         except Exception as exc:
             err_msg = f"Failed to run omp models: {exc}"
@@ -462,13 +464,14 @@ class OmpDriver(Driver):
             raise CancelledError("Chat send was cancelled")
 
         if proc.returncode != 0:
-            detail = (proc.stderr.read() if proc.stderr else "").strip()
-            if error_message and error_message not in detail:
-                detail = f"{detail} ({error_message})" if detail else error_message
+            detail = error_detail(proc.stderr.read() if proc.stderr else "")
+            shown = error_detail(error_message or "")
+            if shown and shown not in detail:
+                detail = f"{detail} ({shown})" if detail else shown
             raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
         if not accumulated_text and error_message:
-            raise ConfigError(f"Harness '{self.name}' error: {error_message.strip()}")
+            raise ConfigError(f"Harness '{self.name}' error: {error_detail(error_message)}")
 
         if deltas_emitted == 0 and accumulated_text:
             yield {"event": "delta", "text": accumulated_text}

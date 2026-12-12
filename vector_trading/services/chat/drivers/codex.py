@@ -36,6 +36,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = ["DEFAULT_CODEX_MODELS", "DEFAULT_CODEX_REASONING", "CodexDriver"]
 
@@ -325,7 +326,8 @@ class CodexDriver(Driver):
                         )
                         return ListResult(items=parsed, source="live")
             err_msg = (
-                f"codex debug models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                f"codex debug models failed with code {res.returncode}: "
+                f"{error_detail(res.stderr, limit=100)}"
             )
         except Exception as exc:
             err_msg = f"Failed to run codex debug models: {exc}"
@@ -673,13 +675,11 @@ class CodexDriver(Driver):
 
         if proc.returncode != 0:
             err_output = proc.stderr.read() if proc.stderr else ""
-            detail = fatal_error or turn_failed_error or err_output.strip()
-            if not detail:
-                detail = "unknown error"
+            detail = error_detail(fatal_error or turn_failed_error or err_output) or "unknown error"
             raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
 
         if not accumulated_text and (fatal_error or turn_failed_error):
-            msg = fatal_error or turn_failed_error
+            msg = error_detail(fatal_error or turn_failed_error or "")
             raise ConfigError(f"Harness '{self.name}' failed: {msg}")
 
         if deltas_emitted == 0 and accumulated_text:

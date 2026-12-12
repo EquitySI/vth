@@ -28,6 +28,7 @@ from vector_trading.services.chat.drivers.base import (
     spawn_options,
     terminate_process_tree,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "CLAUDE_FAMILY_REASONING",
@@ -353,7 +354,7 @@ class ClaudeDriver(Driver):
 
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = err_output.strip() or error_message or accumulated_text.strip()
+            err_detail = error_detail(err_output or error_message or accumulated_text)
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"

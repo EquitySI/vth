@@ -31,11 +31,11 @@ from vector_trading.services.chat.drivers import (
 )
 
 #: Made-up values; each is distinctive so a piece of one is easy to find.
-FAKE_TOKEN = "sk-ZQ9fakeTOKENvalue0123456789"
+FAKE_TOKEN = "sk-ZQ9fakeTOKENvalue0123456789"  # noqa: S105 - made up
 FAKE_GITHUB = "ghp_ZQ9fakeGITHUBvalue0123456789"
 FAKE_BEARER = "ZQ9fakeBEARERvalue-0123456789"
 FAKE_KEY = "ZQ9fakeKEYvalue0123456789"
-FAKE_PASSWORD = "ZQ9fakePASSWORDvalue"
+FAKE_PASSWORD = "ZQ9fakePASSWORDvalue"  # noqa: S105 - made up
 SECRET_LINE = (
     f"auth failed: {FAKE_TOKEN} {FAKE_GITHUB} "
     f"Authorization header was Bearer {FAKE_BEARER} api_key={FAKE_KEY} password={FAKE_PASSWORD}"
@@ -52,7 +52,9 @@ def _assert_no_secret(text: str) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolated_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))

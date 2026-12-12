@@ -35,6 +35,7 @@ from vector_trading.services.chat.modelcache import (
     resolve_cache_dir,
     save_cached,
 )
+from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
     "DEFAULT_QWEN_MODELS",
@@ -220,7 +221,7 @@ class QwenDriver(Driver):
                     return ListResult(items=parsed, source="live")
                 err_msg = "qwen models returned no valid models"
             else:
-                err_detail = (res.stderr or res.stdout).strip()[:100]
+                err_detail = error_detail(res.stderr or res.stdout, limit=100)
                 err_msg = f"qwen models exited with code {res.returncode}: {err_detail}"
         except Exception as exc:
             err_msg = f"Failed to run qwen models: {exc}"
@@ -485,7 +486,7 @@ class QwenDriver(Driver):
 
         if proc.returncode != 0 or is_error:
             err_output = proc.stderr.read() if proc.stderr else ""
-            err_detail = error_message or err_output.strip() or accumulated_text.strip()
+            err_detail = error_detail(error_message or err_output or accumulated_text)
             msg = f"Harness '{self.name}' exited with code {proc.returncode}"
             if err_detail:
                 msg = f"{msg}: {err_detail}"
