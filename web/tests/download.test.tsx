@@ -27,11 +27,11 @@ const market = (id: string, name: string, intervals: string[]) => ({
   profile: null, suffix: "", timezone: "UTC", tradable: true,
 });
 const SOURCES = [
-  { id: "vietnam", name: "Vietnam market", description: "", notes: [], markets: [{ ...market("hose", "HOSE stocks", ["1d", "1h"]), domestic: true }] },
+  { id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ ...market("hose", "HOSE stocks", ["1d", "1h"]), domestic: true }] },
   { id: "okx", name: "OKX", description: "", notes: [], markets: [market("spot-usdt", "Spot", ["1d", "1m"])] },
   { id: "binance", name: "Binance", description: "", notes: [], markets: [market("spot", "Spot", ["1d", "1h"])] },
 ];
-const SYMBOLS: Record<string, string[]> = { vietnam: ["FPT", "VNM"], okx: ["BTC-USDT", "ETH-USDT"], binance: ["BTCUSDT"] };
+const SYMBOLS: Record<string, string[]> = { dnse: ["FPT", "VNM"], okx: ["BTC-USDT", "ETH-USDT"], binance: ["BTCUSDT"] };
 
 interface Pc {
   streamed: string[][];
@@ -139,8 +139,8 @@ describe("the form's first read", () => {
     releaseSymbols();
     expect(await symbolBox("FPT")).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Loading the symbols" })).toBeNull();
-    // Vietnam and HOSE first: the symbol list of the first source and market is read as soon as they are there
-    expect(pc.calls.find((argv) => argv[1] === "symbols")?.slice(0, 5)).toEqual(["sources", "symbols", "vietnam", "--market", "hose"]);
+    // DNSE and HOSE first: the symbol list of the first source and market is read as soon as they are there
+    expect(pc.calls.find((argv) => argv[1] === "symbols")?.slice(0, 5)).toEqual(["sources", "symbols", "dnse", "--market", "hose"]);
   });
 
   it("says so, with Try again, when the sources do not load", async () => {
@@ -228,10 +228,10 @@ describe("a cancelled download leaves the dataset as it was", () => {
     fireEvent.click(await symbolBox("FPT"));
     fireEvent.click(submit());
     const panel = await screen.findByLabelText("download progress");
-    expect(within(panel).getByRole("progressbar", { name: "Progress of the download of vietnam_hose_1d" })).toBeInTheDocument();
+    expect(within(panel).getByRole("progressbar", { name: "Progress of the download of dnse_hose_1d" })).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));
     expect(pc.cancelled).toHaveLength(1);
-    expect(await within(panel).findByText("The partial download was discarded. vietnam_hose_1d is as it was.")).toBeInTheDocument();
+    expect(await within(panel).findByText("The partial download was discarded. dnse_hose_1d is as it was.")).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: "Stop" })).toBeNull();
     expect(pc.streamed).toHaveLength(1);
     expect(submit()).toBeEnabled();

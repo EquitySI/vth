@@ -597,7 +597,7 @@ export const vi: Messages = {
   "download.vietnam": "Vietnam",
   "download.dataOnly": "chỉ có data",
   "download.vnBefore": "Cổ phiếu, ETF và futures VN30 của Việt Nam nằm trong",
-  "download.vnMarket": "Vietnam market",
+  "download.vnMarket": "DNSE",
   "download.step2": "2 · Symbols (đã chọn {n})",
   "download.searchTicker": "Tìm theo tên hoặc ticker…",
   "download.searchSymbolName": "Tìm symbol hoặc tên…",

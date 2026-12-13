@@ -15,14 +15,14 @@ async function chooseSynthetic(page: Page) {
   await expect(page.getByText("ALPHA", { exact: true }).first()).toBeVisible();
 }
 
-test("Vietnam is offered first, with tradable and data-only markets marked", async ({ page }) => {
+test("DNSE is offered first, with tradable and data-only markets marked", async ({ page }) => {
   await page.goto("/datasets/download");
-  await expect(page.getByRole("button", { name: /Vietnam market/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /DNSE/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^HOSE stocks/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^VN30 futures/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Indices \(data only\)/ })).toBeVisible();
   await expect(page.getByText("data only", { exact: true }).first()).toBeVisible();
-  await shot(page, "download-vietnam");
+  await shot(page, "download-dnse");
 });
 
 test("download shows a progress bar with a percentage and ends with the dataset", async ({ page, request }) => {

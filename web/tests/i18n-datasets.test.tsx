@@ -38,7 +38,7 @@ const ITEMS = [
   { ...BASE, ...NOT_HELD, id: "dnse_stock_1d", kind: "market", source: "dnse", market: null, venues: [{ source: "dnse", market: "hose" }], market_id: "dnse_stock", broker: "dnse", broker_name: "DNSE", type: "stock", listed: [], state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
 ];
 const SOURCES = [
-  { id: "vietnam", name: "Vietnam market", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] },
+  { id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] },
 ];
 
 const transport: Transport = {
@@ -109,7 +109,7 @@ function missing(texts: readonly string[], data: readonly string[]): string[] {
   return texts.filter((text) => !exempt(text) && !data.some((item) => text.includes(item)) && translate(text, "vi") === text).sort();
 }
 
-const DATA = ["1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sample_panel", "okx_spot_1d", "okx_spot_1m", "dnse_stock_1d", "okx spot-usdt", "binance spot-usdt", "dnse hose", "cannot reach okx.com", "FPT", "HOSE", "Vietnam market", "BTC-USDT", "OKX", "Binance"];
+const DATA = ["1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sample_panel", "okx_spot_1d", "okx_spot_1m", "dnse_stock_1d", "okx spot-usdt", "binance spot-usdt", "dnse hose", "cannot reach okx.com", "FPT", "HOSE", "BTC-USDT", "OKX", "Binance"];
 
 describe("English stays the default", () => {
   it("Datasets", async () => {
