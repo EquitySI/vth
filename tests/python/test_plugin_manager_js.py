@@ -766,7 +766,7 @@ def test_list_marks_a_plugin_whose_files_are_gone_or_changed_as_broken(
     (base / "index.html").unlink()
     (item,) = plugin_js.js_list()["items"]
     assert item["status"] == "broken"
-    assert "the entry file index.html is gone" in item["error"]
+    assert "the entry file index.html is missing" in item["error"]
     assert item["name"] == NAME
     assert list(item) == list(contracts.JS_LIST_ITEM_FIELDS)
     (base / "index.html").write_text("x")
@@ -778,20 +778,25 @@ def test_list_marks_a_plugin_whose_files_are_gone_or_changed_as_broken(
 
 
 def test_list_never_follows_a_record_that_points_outside(tmp_path: Path, home: Path) -> None:
+    """The host finds the files by the folder of the plugin only; the record is a note about the
+    source, so a record that points elsewhere changes nothing but the source it shows."""
     _install(path=str(_local(tmp_path)))
     secret = tmp_path / "secret"
     secret.mkdir()
-    (secret / "vth-plugin.json").write_text(json.dumps(MANIFEST))
+    (secret / "vth-plugin.json").write_text(json.dumps({**MANIFEST, "title": "Secret"}))
     record = _installed_root() / NAME / "install.json"
     for bad in ("../../../secret", "/", "..", "x/y", ""):
         record.write_text(json.dumps({"dir": bad, "source": {"kind": "folder", "path": "/x"}}))
         (item,) = plugin_js.js_list()["items"]
-        assert item["status"] == "broken", bad
-        assert "install.json is missing or not valid" in item["error"]
+        assert (item["status"], item["title"], item["source"]) == ("ok", "Fixture chart", None), bad
     record.write_text("[1, 2]")
-    assert plugin_js.js_list()["items"][0]["status"] == "broken"
+    assert plugin_js.js_list()["items"][0]["source"] is None
     record.unlink()
-    assert plugin_js.js_list()["items"][0]["status"] == "broken"
+    (item,) = plugin_js.js_list()["items"]
+    assert (item["status"], item["source"]) == ("ok", None)  # a folder put there by hand
+    (plugin,) = plugin_js.js_list()["installed"]
+    assert plugin["source"] == {"kind": "path", "path": ""}
+    assert plugin["installed_at"] == "1970-01-01T00:00:00Z"
     # and removing a plugin in that state still only removes its own folder
     plugin_js.js_remove(NAME, notice=print, progress=lambda *a, **k: None)
     assert secret.exists()

@@ -15,7 +15,7 @@ from types import ModuleType
 from typing import Any
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions.manifest import JsPluginManifest, parse_js_manifest
+from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_check import _strip_url
 from vector_trading.services.plugin_sources import _clean
 
@@ -35,8 +35,17 @@ def _pm() -> ModuleType:
     return plugin_manager
 
 
+def _host() -> ModuleType:
+    """The reader of the JS plugin host: one definition of the folder, of what is installed and
+    of what is ``ok``, for ``js-list``, the install and the server routes."""
+    from vector_trading.services import js_plugins
+
+    return js_plugins
+
+
 def _root() -> Path:
-    return Path.home() / ".vector-trading" / "plugins-js"
+    root: Path = _host().plugins_root()
+    return root
 
 
 # ---------------------------------------------------------------------- what is installed
@@ -51,62 +60,37 @@ def _read_record(base: Path) -> dict[str, Any] | None:
     return record if ok and isinstance(record.get("source"), dict) else None
 
 
-def _load(name: str) -> tuple[dict[str, Any], JsPluginManifest]:
-    """The record and the checked manifest of an installed plugin; raises when either is bad."""
-    base = _root() / name
-    record = _read_record(base)
-    if record is None:
-        raise ConfigError(f"{RECORD} is missing or not valid")
-    folder = base / record["dir"]
-    if folder.is_symlink() or (folder / MANIFEST).is_symlink():
-        raise ConfigError("a plugin file is a symbolic link")
-    manifest = parse_js_manifest((folder / MANIFEST).read_text(encoding="utf-8"))
-    if manifest.name != name:
-        raise ConfigError(f"its manifest names '{manifest.name}'")
-    entry = folder / manifest.entry
-    if entry.is_symlink() or not entry.is_file():
-        raise ConfigError(f"the entry file {manifest.entry} is gone")
-    return record, manifest
-
-
-def _item(name: str) -> dict[str, Any]:
-    """One installed plugin as ``vt.plugins.js.list.v1`` shows it."""
-    item: dict[str, Any] = {
-        "name": name, "title": None, "version": None, "commit": None, "source": None,
-        "entry": None, "icon": None, "host_api": None, "permissions": [], "connect": [],
-        "sends": None, "status": "broken", "error": None,
-    }  # fmt: skip
-    try:
-        record, manifest = _load(name)
-    except (OSError, ValueError, ConfigError) as error:
-        return {**item, "error": _clean(f"{type(error).__name__}: {error}")}
-    commit = record["dir"] if record["dir"] != "folder" else None
-    source = {k: v for k, v in record["source"].items() if k in ("kind", "url", "folder", "path")}
-    if "url" in source:
-        source = {**source, "url": _strip_url(str(source["url"])), "commit": commit}
-    shown = manifest.to_dict()
-    for key in ("title", "version", "entry", "icon", "host_api", "permissions", "connect", "sends"):
-        item[key] = shown[key]
-    return {**item, "commit": commit, "source": source, "status": "ok"}
-
-
 def _state(name: str) -> dict[str, Any] | None:
-    """``before`` or ``after`` of a change: ``{"version", "commit"}``, or ``None``."""
+    """``before`` or ``after`` of a change: ``{"version", "commit"}``, or ``None`` when the host
+    would not serve the plugin."""
+    host = _host()
     try:
-        record, manifest = _load(name)
-    except (OSError, ValueError, ConfigError):
+        found = host.find(_root(), name)
+    except host.NotFound:
         return None
     return {
-        "version": manifest.version,
-        "commit": None if record["dir"] == "folder" else record["dir"],
+        "version": found.manifest.version,
+        "commit": None if found.version_dir == "folder" else found.version_dir,
     }
 
 
 def _manifest_of(name: str) -> dict[str, Any] | None:
+    host = _host()
     try:
-        return _load(name)[1].to_dict()
-    except (OSError, ValueError, ConfigError):
+        manifest: dict[str, Any] = host.find(_root(), name).manifest.to_dict()
+    except host.NotFound:
         return None
+    return manifest
+
+
+def _item_source(record: dict[str, Any] | None, commit: str | None) -> dict[str, Any] | None:
+    """``source`` of an ``items`` row (Spec 41 section 9.3); null when the folder has no record."""
+    if record is None:
+        return None
+    source = {k: v for k, v in record["source"].items() if k in ("kind", "url", "folder", "path")}
+    if "url" in source:
+        source = {**source, "url": _strip_url(str(source["url"])), "commit": commit}
+    return source
 
 
 _EPOCH = "1970-01-01T00:00:00Z"
@@ -144,29 +128,20 @@ def _checks_of(value: object) -> dict[str, Any]:
             "symlinks": 0, "submodules": 0}  # fmt: skip
 
 
-def _plugin(name: str) -> dict[str, Any]:
-    """One installed plugin as ``JsPlugin`` (``installed`` of ``js-list``). A plugin that does
-    not load is ``broken`` with a placeholder manifest that holds its name."""
-    record = _read_record(_root() / name) or {}
-    error = None
-    try:
-        manifest = _load(name)[1].to_dict()
-    except (OSError, ValueError, ConfigError) as problem:
-        error = _clean(f"{type(problem).__name__}: {problem}")
-        manifest = {
-            "schema": "vth.plugin.v1", "name": name, "title": name, "version": "", "entry": "",
-            "icon": "", "host_api": 1, "permissions": [], "connect": [], "sends": "",
-        }  # fmt: skip
-    directory = str(record.get("dir", ""))
-    stamp = record.get("installed_at")
+def _plugin(row: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
+    """One installed plugin as ``JsPlugin`` (``installed`` of ``js-list``), from the row the host
+    reads. A plugin that does not load is ``broken`` with the placeholder manifest of the host."""
+    keys = ("name", "title", "version", "entry", "icon", "host_api", "permissions", "connect")
+    manifest = {"schema": "vth.plugin.v1", **{k: row[k] for k in keys}, "sends": row["sends"]}
+    stamp = (record or {}).get("installed_at")
     return {
         "manifest": manifest,
-        "source": _source_of(record.get("source")),
-        "commit": directory if _COMMIT.fullmatch(directory) else None,
+        "source": _source_of((record or {}).get("source")),
+        "commit": row["commit"],
         "installed_at": stamp if isinstance(stamp, str) else _EPOCH,
-        "checks": _checks_of(record.get("checks")),
-        "status": "broken" if error else "ok",
-        "error": error,
+        "checks": _checks_of((record or {}).get("checks")),
+        "status": row["status"],
+        "error": row["error"],
     }
 
 
@@ -224,22 +199,28 @@ def _names(root: Path, pattern: str) -> list[str]:
 
 def js_list() -> dict[str, Any]:
     """``vt.plugins.js.list.v1``: the installed plugins and the kept dry runs, read from disk;
-    nothing is run. ``items`` is the flat view of Spec 41 section 9.3, ``installed`` the same
-    plugins as ``JsPlugin``."""
+    nothing is run. The installed plugins are the rows the JS host reads (``items``, with the
+    ``source`` of the install record put after ``commit``), and ``installed`` the same plugins as
+    ``JsPlugin``."""
     pm = _pm()
     mode = pm._install_mode()
     root = _root()
-    names = (
-        sorted(p.name for p in root.iterdir() if p.is_dir() and _NAME.fullmatch(p.name))
-        if root.is_dir()
-        else []
-    )
+    rows = _host().list_installed(root)
+    records = [_read_record(root / row["name"]) for row in rows]
+    items = []
+    for row, record in zip(rows, records, strict=True):
+        flat: dict[str, Any] = {}
+        for key, value in row.items():
+            flat[key] = value
+            if key == "commit":
+                flat["source"] = _item_source(record, row["commit"])
+        items.append(flat)
     reviews = [r for n in _names(_reviews_root(), ".json") if (r := _review(n)) is not None]
     reviews.sort(key=lambda r: (r["staged_at"], r["manifest"]["name"]), reverse=True)
     return {
         "changes": pm._changes(mode, os.name),
         "cli": pm._cli(),
-        "items": [_item(name) for name in names],
-        "installed": [_plugin(name) for name in names],
+        "items": items,
+        "installed": [_plugin(r, rec) for r, rec in zip(rows, records, strict=True)],
         "reviews": reviews,
     }

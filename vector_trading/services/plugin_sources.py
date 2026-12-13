@@ -23,9 +23,9 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.extensions.manifest import PackageManifest, parse_package_manifest
 
 if TYPE_CHECKING:
+    from vector_trading.extensions.manifest import PackageManifest
     from vector_trading.services.plugin_manager import PluginSpec
 
 GIT_TIMEOUT = 30.0
@@ -224,6 +224,8 @@ class Inspected:
 def _manifest(source: str, folder: str, kind: str | None, text: str) -> PackageManifest:
     """The reviewed ``[tool.vth]`` of ``<folder>/pyproject.toml`` (CCR-37-3); ``kind`` is the
     kind of the catalog row it must match, if any."""
+    from vector_trading.extensions.manifest import parse_package_manifest
+
     try:
         manifest = parse_package_manifest(text)
     except ConfigError as error:
