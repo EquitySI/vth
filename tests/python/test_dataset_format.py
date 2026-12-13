@@ -280,6 +280,12 @@ def _crypto(request: httpx.Request) -> httpx.Response:
             "indicators": {"quote": [quote]},
         }
         return httpx.Response(200, json={"chart": {"result": [result]}})
+    if "tradingview" in host:
+        opens = [_epoch(s) for s in starts[::-1]]
+        values = [x for t in opens for x in (1.0, 2.0, 0.5, 1.5, 10.0, t)]
+        return httpx.Response(
+            200, json={"totalCount": 1, "data": [{"s": "NASDAQ:AAPL", "d": [*values, "Etc/UTC"]}]}
+        )
     return httpx.Response(404, json={"path": path})
 
 
@@ -292,6 +298,7 @@ SYMBOL = {
     "hyperliquid": ("perp-usdc", "BTC"),
     "dex": ("pools", "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"),
     "yahoo": ("global", "AAPL"),
+    "tradingview": ("global", "NASDAQ:AAPL"),
     "synthetic": ("random-walk", "ALPHA"),
 }
 
