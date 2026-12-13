@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import httpx
 import polars as pl
 import pytest
 
@@ -16,8 +15,6 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.host import recipe
 from vector_trading.services import ohlcv
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import get_source
-from vector_trading.services.sources.base import Http
 
 POOL = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
 EVM = "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"
@@ -122,23 +119,12 @@ def test_both_spellings_stored_resolve_to_their_own_bars(tmp_path: Path) -> None
 # ---- the names the crypto sources store ------------------------------------------------------
 
 
-def offline() -> Http:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise AssertionError(f"no network in this test: {request.url}")
-
-    return Http(transport=httpx.MockTransport(refuse))
-
-
 def test_names_the_crypto_sources_store_are_selected_by_name(tmp_path: Path) -> None:
     settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
-    hyperliquid = get_source("hyperliquid", offline())
-    dex = get_source("dex", offline())
-    perp = hyperliquid.normalize_symbol(" kPEPE ")
-    put(settings, perp, hyperliquid.market("perp-usdc").suffix, "perp-usdc")
-    pools = [dex.normalize_symbol(p) for p in ("SOLANA:" + POOL.split(":")[1], EVM)]
-    for pool in pools:
-        put(settings, pool, dex.market("pools").suffix, "pools")
-    assert pools == [POOL, EVM]
+    # the names the Hyperliquid and DEX packages give (their tests own the normalising)
+    put(settings, "kPEPE", ".PERP", "perp-usdc")
+    for pool in (POOL, EVM):
+        put(settings, pool, "", "pools")
     names = ["kPEPE.PERP", POOL, EVM]
     _, summary = ohlcv.panel_frame(settings, {"instruments": names, "interval": "1d"})
     assert instruments(summary) == sorted(names)

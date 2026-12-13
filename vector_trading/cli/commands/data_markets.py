@@ -126,7 +126,7 @@ def markets_list(env: Env) -> Result:
     from vector_trading.services import markets, symbol_lists
 
     with _http(env) as http:
-        items = [symbol_lists.get(env.settings, m.id, http) for m in markets.MARKETS]
+        items = [symbol_lists.get(env.settings, m.id, http) for m in markets.available()]
     return Result("vt.data.markets.v1", {"items": items}, lambda: _list_text(items))
 
 

@@ -150,14 +150,13 @@ def _datasets(data_dir: Path) -> list[Path]:
 
 def _moved_markets() -> set[tuple[str, str]]:
     """``(source, market)`` of the markets whose daily bars an earlier version ended too late."""
-    from vector_trading.services.sources import SOURCES
+    from vector_trading.services.sources import known_closes
     from vector_trading.services.sources.base import VN_CLOSE
 
     return {
-        (source, market.id)
-        for source in VIETNAMESE
-        for market in SOURCES[source].markets
-        if market.close == VN_CLOSE
+        (source, market)
+        for (source, market), (_, close) in known_closes().items()
+        if source in VIETNAMESE and close == VN_CLOSE
     }
 
 

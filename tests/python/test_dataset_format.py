@@ -322,7 +322,7 @@ def test_every_source_writes_the_same_columns_and_types(settings: Settings, sour
     assert meta["interval"] == "1d"
 
 
-@pytest.mark.parametrize("source", ["dnse", "vietnam"])
+@pytest.mark.parametrize("source", ["dnse"])
 @pytest.mark.parametrize(("market", "minute"), [("hose", (7, 45)), ("upcom", (8, 0))])
 def test_a_vietnamese_daily_bar_ends_at_its_markets_close(
     settings: Settings, source: str, market: str, minute: tuple[int, int]

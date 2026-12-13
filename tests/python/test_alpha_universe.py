@@ -27,8 +27,27 @@ from vector_trading.host import recipe, registry
 from vector_trading.services import alphas as alpha_service
 from vector_trading.services import dataset_meta, markets, ohlcv, symbol_lists, universe
 from vector_trading.services.settings import Settings, load_settings
+from vector_trading.services.sources import SOURCES
+from vector_trading.services.sources.base import Market, Source
 
 pytestmark = pytest.mark.integration
+
+
+def _stand_in(source_id: str, name: str) -> type[Source]:
+    """What the installed ``bybit`` and ``okx`` packages tell the broker markets: a name, and the
+    currency and time zone of the two markets. The universe never fetches from them here."""
+    markets_ = tuple(
+        Market(m, m, "crypto", "USDT", "UTC", ("1m", "1d")) for m in ("spot-usdt", "perp-usdt")
+    )
+    return type(f"{name}StandIn", (Source,), {"id": source_id, "name": name, "markets": markets_})
+
+
+@pytest.fixture(autouse=True)
+def the_crypto_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    len(SOURCES)  # read the installed ones first
+    for source_id, name in (("bybit", "Bybit"), ("okx", "OKX")):
+        monkeypatch.setitem(SOURCES, source_id, _stand_in(source_id, name))
+
 
 # ---- the markets as the lists hold them -------------------------------------------------------
 
@@ -59,7 +78,7 @@ def market_symbols(market_id: str, symbols: list[dict[str, Any]]) -> dict[str, A
         "broker": market.broker,
         "broker_name": market.broker_name,
         "type": market.type,
-        "currency": market.currency,
+        "currency": "USDT" if market.broker in ("bybit", "okx") else market.currency,
         "symbols": symbols,
         "default_count": len(symbols),
         "added": [],

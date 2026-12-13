@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests and conformance suite are built; discovery of `vector_trading.sources`, the folder install and the JS host are not built yet (section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 6, 8, 9 and 13; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -534,13 +534,13 @@ pointer when its owner next edits it.
 
 ## 14. Tasks
 
-| Id | What | After |
-|---|---|---|
-| COM-01 | This spec, `vector_trading/extensions/`, `Source.load`, `append_bars`, the CCR record | nothing |
-| COM-02 | `discover_sources()`, the contract checks of the built-in sources, `append_bars` in the live feed, a new unofficial source | COM-01 |
-| COM-03 | A community repository with the existing connector and execution packages moved | COM-01 |
-| COM-04 | The Spec 37 changes: `--folder`, the open catalog, the manifest notice, `--dry-run`, the check child, `list`, and `js-install`, `js-remove`, `js-list` | COM-01 |
-| COM-05 | The JS host: `/plugins-static/`, the iframe tab, the host API, the sidebar, the page tab | COM-01 |
-| COM-06 | The JS plugins repository and its first plugin | COM-05 |
-| COM-08 | `docs/extending/` and the templates | COM-02, COM-04, COM-05 |
-| COM-09 | The sources outside the official four leave core | COM-02, COM-04 |
+| Id | What | After | State |
+|---|---|---|---|
+| COM-01 | This spec, `vector_trading/extensions/`, `Source.load`, `append_bars`, the CCR record | nothing | built |
+| COM-02 | `discover_sources()`, the contract checks of the built-in sources, `append_bars` in the live feed, a new unofficial source | COM-01 | built |
+| COM-03 | A community repository with the existing connector and execution packages moved | COM-01 | built |
+| COM-04 | The Spec 37 changes: `--folder`, the open catalog, the manifest notice, `--dry-run`, the check child, `list`, and `js-install`, `js-remove`, `js-list` | COM-01 | built |
+| COM-05 | The JS host: `/plugins-static/`, the iframe tab, the host API, the sidebar, the page tab | COM-01 | built |
+| COM-06 | The JS plugins repository and its first plugin | COM-05 | not built |
+| COM-08 | `docs/extending/` and the templates | COM-02, COM-04, COM-05 | not built |
+| COM-09 | The sources outside the official four leave core | COM-02, COM-04 | built |

@@ -233,7 +233,7 @@ DEFAULT = [f"C{i:03d}USDT" for i in range(129, 29, -1)]
 
 def test_list_gives_every_market_in_order_and_ranks_those_without_a_list(home: Home) -> None:
     items = home.ok("data", "markets", "list")["items"]
-    assert [m["id"] for m in items] == [m.id for m in markets.MARKETS]
+    assert [m["id"] for m in items] == [m.id for m in markets.available()]
     spot = items[0]
     assert (spot["broker"], spot["broker_name"], spot["type"], spot["currency"]) == (
         "binance",
@@ -248,11 +248,10 @@ def test_list_gives_every_market_in_order_and_ranks_those_without_a_list(home: H
     assert spot["symbols"][0]["source_market"] == "spot-usdt"
     by_id = {m["id"]: m for m in items}
     assert symbols_of(by_id["dnse_stock"]) == ["FPT", "ACB", "VNM"]
-    assert symbols_of(by_id["okx_perp"]) == ["OKA-USDT-SWAP", "OKB-USDT-SWAP"]
     assert len(symbols_of(by_id["dnse_futures"])) == 4
     # every market has its file, written once
     assert sorted(p.name for p in (home.settings.data_dir / "markets").iterdir()) == sorted(
-        f"{m.id}.json" for m in markets.MARKETS
+        f"{m.id}.json" for m in markets.available()
     )
 
 
@@ -389,7 +388,7 @@ def test_set_refuses_a_symbol_the_broker_does_not_list_and_names_it(
     # the list is as it was, with no half-written file beside it
     assert home.file("binance_spot").read_bytes() == saved
     assert sorted(p.name for p in home.file("binance_spot").parent.iterdir()) == sorted(
-        f"{m.id}.json" for m in markets.MARKETS
+        f"{m.id}.json" for m in markets.available()
     )
     # a text that cannot be a symbol is refused before any read
     assert (home.sent() > 0) is asks
@@ -555,7 +554,7 @@ def test_a_query_only_filters_what_the_source_listed(home: Home, query: str) -> 
     text = " ".join(f"{r.url} {dict(r.headers)}" for r in home.vendors.requests)
     assert query.strip() not in text
     assert sorted(p.name for p in home.file("binance_spot").parent.iterdir()) == sorted(
-        f"{m.id}.json" for m in markets.MARKETS
+        f"{m.id}.json" for m in markets.available()
     )
 
 

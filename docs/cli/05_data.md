@@ -75,6 +75,11 @@ Extra flag for the dataset commands (not a global option) **[proposed]**: `--dat
 
 ### 1.5 Vietnam market data hosts
 
+The `vietnam` source is an installable package, not part of core: `vth plugins install
+vth-data-vietnam-ssi --url <community URL> --folder data/vietnam-ssi` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md)
+section 7). Without it the commands below say so; a dataset it made stays readable. The hosts are the ones in the
+package's manifest.
+
 A command that fetches from the `vietnam` source calls one or both of two SSI iBoard hosts
 ([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `vth data download` with that
 source (`--source vietnam`, or a `--legs` entry that names it), `vth sources symbols vietnam` on the
