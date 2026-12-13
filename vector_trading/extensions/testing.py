@@ -1,0 +1,334 @@
+"""The conformance suite of the three extension kinds (Spec 41 section 6).
+
+One function per kind. A package's own tests call it, and the install check child runs it. Each
+runs offline: no function here opens a connection (a source gets a transport that refuses every
+request unless the caller passes its own mock). A function raises ``ExtensionCheckError`` that
+lists every problem it found, or returns ``None``.
+"""
+
+from __future__ import annotations
+
+import inspect
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+import polars as pl
+
+from vector_trading.connectors import registry
+from vector_trading.connectors.base import Connector, hostname
+from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.errors import ConfigError, DataError, VectorTradingError
+from vector_trading.extensions.contracts import (
+    CONNECTOR_CONTRACT_REVISION,
+    CONNECTOR_MIN_CONTRACT_REVISION,
+    DATASET_SCHEMA,
+    SOURCE_CONTRACT_REVISION,
+    SOURCE_MIN_CONTRACT_REVISION,
+    Chunk,
+    DownloadRequest,
+    Http,
+    Source,
+)
+from vector_trading.intervals import INTERVAL_SECONDS
+from vector_trading.services.execution import plugins as execution_plugins
+from vector_trading.services.execution.algos import BUILTIN_ALGOS
+from vector_trading.services.execution.errors import ExecutionPluginError
+
+__all__ = ["ExtensionCheckError", "check_algo", "check_connector", "check_source"]
+
+_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_CLOSE = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
+_MARKET_KINDS = frozenset({"stock", "etf", "future", "index", "crypto", "any"})
+_CONNECTOR_METHODS = (
+    "connect",
+    "close",
+    "auth",
+    "instruments",
+    "constraints",
+    "account",
+    "submit",
+    "cancel",
+    "open_orders",
+    "fills_since",
+    "quote",
+    "doctor",
+)
+
+
+class ExtensionCheckError(ConfigError):  # type: ignore[misc]
+    """An extension broke its contract; ``problems`` lists every finding, one per line."""
+
+    def __init__(self, kind: str, subject: str, problems: list[str]) -> None:
+        self.problems = problems
+        lines = "\n".join(f"  - {p}" for p in problems)
+        super().__init__(f"{kind} '{subject}' does not meet the extension contract:\n{lines}")
+
+
+def _finish(kind: str, subject: str, problems: list[str]) -> None:
+    if problems:
+        raise ExtensionCheckError(kind, subject, problems)
+
+
+def _name(thing: object) -> str:
+    return getattr(thing, "__qualname__", None) or type(thing).__name__
+
+
+def _offline() -> Http:
+    """An HTTP layer whose transport refuses every request: a check never reaches a network."""
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("the extension check is offline", request=request)
+
+    return Http(transport=httpx.MockTransport(refuse), retries=0)
+
+
+# ------------------------------------------------------------------------------- source
+
+
+def _check_market(cls: type[Source], market: Any, problems: list[str]) -> None:
+    from vector_trading.services.sources.base import Market
+
+    if not isinstance(market, Market):
+        problems.append(f"markets holds {market!r}, which is not a Market.")
+        return
+    where = f"market '{market.id}'"
+    if not isinstance(market.id, str) or not _ID.fullmatch(market.id):
+        problems.append(f"{where}: id must be lower-case letters, digits and hyphens.")
+    if not isinstance(market.name, str) or not market.name.strip():
+        problems.append(f"{where}: name is empty.")
+    if market.kind not in _MARKET_KINDS:
+        problems.append(f"{where}: kind '{market.kind}' is not one of {sorted(_MARKET_KINDS)}.")
+    if not isinstance(market.currency, str) or not market.currency.strip():
+        problems.append(f"{where}: currency is empty.")
+    try:
+        ZoneInfo(market.timezone)
+    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
+        problems.append(f"{where}: timezone '{market.timezone}' is not an IANA zone.")
+    if not isinstance(market.close, str) or not _CLOSE.fullmatch(market.close):
+        problems.append(f"{where}: close '{market.close}' must be HH:MM or 24:00.")
+    intervals = market.intervals
+    if not isinstance(intervals, tuple) or not intervals:
+        problems.append(f"{where}: intervals must be a non-empty tuple.")
+    else:
+        unknown = [i for i in intervals if i not in INTERVAL_SECONDS]
+        if unknown:
+            problems.append(
+                f"{where}: interval {', '.join(map(repr, unknown))} is not one of "
+                f"{', '.join(INTERVAL_SECONDS)}."
+            )
+
+
+def _check_frame(frame: Any, problems: list[str]) -> None:
+    if not isinstance(frame, pl.DataFrame):
+        problems.append(f"load returned {type(frame).__name__}, not a polars DataFrame.")
+        return
+    if dict(frame.schema) != DATASET_SCHEMA:
+        problems.append(f"load returned the columns {dict(frame.schema)}, not {DATASET_SCHEMA}.")
+        return
+    if frame.is_empty():
+        problems.append("load returned no rows; give check_source a transport that serves one.")
+        return
+    keys = frame.select("symbol", "datetime")
+    if keys.is_duplicated().any():
+        problems.append("load returned a repeated (symbol, datetime).")
+    if not frame.equals(frame.sort("symbol", "datetime")):
+        problems.append("load did not sort its rows by (symbol, datetime).")
+    prices = ("open", "high", "low", "close")
+    if frame.select(pl.any_horizontal(*(pl.col(p) <= 0 for p in prices))).to_series().any():
+        problems.append("load returned a non-positive price.")
+    bad = frame.filter(
+        (pl.col("low") > pl.col("open"))
+        | (pl.col("low") > pl.col("close"))
+        | (pl.col("high") < pl.col("open"))
+        | (pl.col("high") < pl.col("close"))
+    )
+    if bad.height:
+        problems.append("load returned a bar whose low or high does not contain open and close.")
+    if frame.select(pl.col("volume") < 0).to_series().any():
+        problems.append("load returned a negative volume.")
+
+
+def check_source(
+    cls: type[Source],
+    *,
+    http: Http | None = None,
+    request: DownloadRequest | None = None,
+) -> None:
+    """Check a ``Source`` class against the data contract (Spec 41 sections 2.1 and 2.2).
+
+    Without ``http`` the check is static plus a ``plan`` call over a transport that refuses every
+    request (a ``DataError`` from it is accepted). With ``http`` (a mock the package's test
+    builds) it also runs ``load`` for ``request`` (default: the first symbol of the first market
+    over the last two days) and checks the frame it returns."""
+    problems: list[str] = []
+    if not (isinstance(cls, type) and issubclass(cls, Source)):
+        raise ExtensionCheckError("source", _name(cls), ["it is not a subclass of Source."])
+    if not isinstance(cls.id, str) or not _ID.fullmatch(cls.id):
+        problems.append(f"id {cls.id!r} must be lower-case letters, digits and hyphens.")
+    for field in ("name", "description"):
+        if not isinstance(getattr(cls, field), str) or not getattr(cls, field).strip():
+            problems.append(f"{field} is empty.")
+    if not isinstance(cls.notes, tuple) or not all(isinstance(n, str) for n in cls.notes):
+        problems.append("notes must be a tuple of strings.")
+    revision = cls.contract_revision
+    if (
+        not isinstance(revision, int)
+        or isinstance(revision, bool)
+        or not SOURCE_MIN_CONTRACT_REVISION <= revision <= SOURCE_CONTRACT_REVISION
+    ):
+        problems.append(
+            f"contract_revision {revision!r}: this core implements {SOURCE_CONTRACT_REVISION}."
+        )
+    if not isinstance(cls.markets, tuple) or not cls.markets:
+        problems.append("markets must be a non-empty tuple of Market.")
+    else:
+        ids = [getattr(m, "id", None) for m in cls.markets]
+        if len(set(ids)) != len(ids):
+            problems.append("markets repeats an id.")
+        for market in cls.markets:
+            _check_market(cls, market, problems)
+    if cls.plan is Source.plan:
+        problems.append("plan is not implemented.")
+    if cls.fetch is Source.fetch:
+        problems.append("fetch is not implemented.")
+    if not isinstance(cls.streams, bool):
+        problems.append("streams must be a bool.")
+    elif cls.streams and cls.stream is Source.stream:
+        problems.append("streams is True but stream is not implemented.")
+    if cls.load is not Source.load:
+        names = list(inspect.signature(cls.load).parameters)
+        if names[:3] != ["self", "request", "cancel"]:
+            problems.append("load must keep the signature load(self, request, cancel).")
+    if problems:
+        _finish("source", cls.id or _name(cls), problems)
+
+    try:
+        source = cls(http or _offline())
+    except Exception as exc:
+        raise ExtensionCheckError(
+            "source", cls.id, [f"constructing it with an Http failed: {type(exc).__name__}: {exc}"]
+        ) from exc
+    market = source.markets[0]
+    if request is None:
+        end = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        request = DownloadRequest(
+            source=source.id,
+            market=market.id,
+            symbols=[source.normalize_symbol("test")],
+            interval=market.intervals[0],
+            start=end - timedelta(days=2),
+            end=end,
+        )
+    try:
+        chunks = source.plan(request)
+    except (DataError, ConfigError) as exc:
+        if http is not None:
+            problems.append(f"plan failed: {type(exc).__name__}: {exc}")
+        chunks = []
+    except Exception as exc:
+        problems.append(f"plan raised {type(exc).__name__}: {exc}")
+        chunks = []
+    if not isinstance(chunks, list) or not all(isinstance(c, Chunk) for c in chunks):
+        problems.append("plan must return a list of Chunk.")
+    else:
+        for chunk in chunks:
+            if (
+                not isinstance(chunk.symbol, str)
+                or chunk.start.tzinfo is None
+                or chunk.end.tzinfo is None
+                or chunk.start >= chunk.end
+            ):
+                problems.append(
+                    f"plan returned a Chunk with a naive datetime or start >= end: {chunk}."
+                )
+                break
+    if http is not None and not problems:
+        try:
+            _check_frame(source.load(request, None), problems)
+        except VectorTradingError as exc:
+            problems.append(f"load failed: {type(exc).__name__}: {exc}")
+    _finish("source", source.id, problems)
+
+
+# -------------------------------------------------------------------------------- algo
+
+
+def check_algo(algo: Any, *, lint: bool = True) -> None:
+    """Check an ``ExecutionAlgo`` (a class made with no arguments, or an instance) against the
+    seam of Spec 35 section 12: name, version, ``contract_revision``, ``options_schema``, the
+    three methods, and with ``lint`` the ``lint_algo`` review of its source files. It runs no
+    ``decide``: the package's own table-driven tests do that with ``run_algo``."""
+    try:
+        instance = algo() if isinstance(algo, type) else algo
+    except Exception as exc:
+        raise ExtensionCheckError(
+            "execution algorithm",
+            _name(algo),
+            [f"creating it with no arguments failed: {type(exc).__name__}: {exc}"],
+        ) from exc
+    package = type(instance).__module__.partition(".")[0] or "package"
+    problems: list[str] = []
+    try:
+        execution_plugins._check_algo(instance, package, BUILTIN_ALGOS)
+    except ExecutionPluginError as exc:
+        problems.append(str(exc))
+    if lint and not problems:
+        files = execution_plugins._source_files(instance)
+        if files is None:
+            problems.append("its methods have no readable Python source, so lint_algo cannot run.")
+        else:
+            try:
+                execution_plugins._lint_files(package, getattr(instance, "name", None), files)
+            except ExecutionPluginError as exc:
+                problems.append(str(exc))
+    _finish("execution algorithm", str(getattr(instance, "name", _name(algo))), problems)
+
+
+# ----------------------------------------------------------------------------- connector
+
+
+def check_connector(cls: type[Connector]) -> None:
+    """Check a ``Connector`` class without a network (Spec 41 section 2.4).
+
+    It applies the registration rules of the registry (id, fields, auth steps, capabilities, the
+    environment halves, ``contract_revision``), then requires every coroutine of the contract,
+    ``hosts`` declared in lower case for every environment the class serves, and
+    ``sandbox_headers`` and ``base_urls`` that stay on those hosts. The behaviours of Spec 33
+    section 9 run in the package's own tests with ``ConnectorContract``."""
+    if not (isinstance(cls, type) and issubclass(cls, Connector)):
+        raise ExtensionCheckError("connector", _name(cls), ["it is not a subclass of Connector."])
+    problems: list[str] = []
+    try:
+        registry._validate(cls)
+    except ConnectorConfigError as exc:
+        problems.append(str(exc))
+    for method in _CONNECTOR_METHODS:
+        if not inspect.iscoroutinefunction(getattr(cls, method, None)):
+            problems.append(f"{method} must be an async function.")
+    capabilities = getattr(cls, "capabilities", None)
+    environments = list(getattr(capabilities, "environments", ()) or ())
+    for environment in environments:
+        listed = cls.hosts.get(environment, ())
+        if not listed:
+            problems.append(f"hosts declares no host for {environment.value}.")
+        elif any(not isinstance(h, str) or h != h.lower() or "/" in h for h in listed):
+            problems.append(f"hosts for {environment.value} must be lower-case host names.")
+        else:
+            base = cls.base_urls.get(environment)
+            if base is not None and hostname(base) not in listed:
+                problems.append(
+                    f"base_urls for {environment.value} names {hostname(base)}, "
+                    "which is not in hosts."
+                )
+    revision = getattr(cls, "contract_revision", 1)
+    if isinstance(revision, int) and not (
+        CONNECTOR_MIN_CONTRACT_REVISION <= revision <= CONNECTOR_CONTRACT_REVISION
+    ):
+        problems.append(
+            f"contract_revision {revision} is outside {CONNECTOR_MIN_CONTRACT_REVISION} to "
+            f"{CONNECTOR_CONTRACT_REVISION}."
+        )
+    _finish("connector", str(getattr(cls, "id", _name(cls))), problems)

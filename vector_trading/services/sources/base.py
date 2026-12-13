@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
+import polars as pl
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
@@ -19,6 +20,22 @@ from vector_trading.product import PUBLIC_REPOSITORY
 from vector_trading.version import __version__
 
 USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITORY})"
+
+#: The source contract this core implements (Spec 41 section 3). A package declares the revision
+#: it was written against as ``Source.contract_revision``; core refuses one outside this range.
+SOURCE_CONTRACT_REVISION = 1
+SOURCE_MIN_CONTRACT_REVISION = 1
+
+#: The one dataset format a download writes (Spec 27 sections 2 and 10.2).
+DATASET_SCHEMA: dict[str, Any] = {
+    "datetime": pl.Datetime("ns", "UTC"),
+    "symbol": pl.String,
+    "open": pl.Float64,
+    "high": pl.Float64,
+    "low": pl.Float64,
+    "close": pl.Float64,
+    "volume": pl.Float64,
+}
 
 #: The Vietnamese markets: their time zone and the end of the last session of their profiles.
 #: UPCOM trades until 15:00, the other markets until 14:45.
@@ -373,6 +390,9 @@ class NotFound(DataError):  # type: ignore[misc]
 class Source:
     """A data vendor. Subclasses fill the class attributes and implement ``plan`` and ``fetch``."""
 
+    #: The source contract the class was written against (Spec 41 section 3); omitted means 1.
+    contract_revision: int = SOURCE_CONTRACT_REVISION
+
     id: str = ""
     name: str = ""
     description: str = ""
@@ -462,6 +482,56 @@ class Source:
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         raise NotImplementedError
+
+    def load(self, request: DownloadRequest, cancel: Any = None) -> pl.DataFrame:
+        """The request as one dataset frame (Spec 41 section 2.1).
+
+        The default runs ``plan`` and ``fetch``, drops the bars still forming, and gives the
+        columns of ``DATASET_SCHEMA`` sorted by ``(symbol, datetime)`` with unique
+        ``(symbol, datetime)``; prices are multiplied by ``request.scale`` (else the market's
+        default scale). ``cancel`` is checked before every chunk. A source may override ``load``
+        and must return the same frame."""
+        market = self.check(request)
+        scale = request.scale or market.default_scale or 1.0
+        closed = datetime.now(UTC)
+        rows: list[tuple[str, Bar]] = []
+        for chunk in self.plan(request):
+            if cancel is not None:
+                cancel.check()
+            bars = self.fetch(chunk, request)
+            _require_aware(chunk.symbol, bars)
+            rows += [(chunk.symbol, bar) for bar in bars if bar.end <= closed]
+        return bars_frame(rows, scale)
+
+
+def _require_aware(symbol: str, bars: Iterable[Bar]) -> None:
+    if any(bar.end.tzinfo is None for bar in bars):
+        raise DataError(f"a bar end of {symbol} is not timezone-aware; use UTC.")
+
+
+def bars_frame(rows: Iterable[tuple[str, Bar]], scale: float = 1.0) -> pl.DataFrame:
+    """The bars of ``(symbol, bar)`` pairs as the dataset format (``DATASET_SCHEMA``).
+
+    Bars are made acceptable first (``clean``); two bars of one symbol and end keep the later one.
+    Prices are multiplied by ``scale``, volume is not."""
+    kept: dict[tuple[str, datetime], Bar] = {}
+    for symbol, bar in rows:
+        _require_aware(symbol, [bar])
+        for good in clean([bar]):
+            kept[symbol, good.end] = good
+    ordered = sorted(kept)
+    return pl.DataFrame(
+        {
+            "datetime": [end for _, end in ordered],
+            "symbol": [symbol for symbol, _ in ordered],
+            "open": [kept[k].open * scale for k in ordered],
+            "high": [kept[k].high * scale for k in ordered],
+            "low": [kept[k].low * scale for k in ordered],
+            "close": [kept[k].close * scale for k in ordered],
+            "volume": [kept[k].volume for k in ordered],
+        },
+        schema=DATASET_SCHEMA,
+    )
 
 
 def clean(bars: list[Bar]) -> list[Bar]:

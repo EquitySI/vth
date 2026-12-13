@@ -1,0 +1,297 @@
+"""The two manifests (Spec 41 sections 5 and 8).
+
+``PackageManifest`` is the ``[tool.vth]`` table of a Python package's own ``pyproject.toml``;
+``JsPluginManifest`` is the ``vth-plugin.json`` of a JS plugin. Both parsers read text, touch no
+disk or network, and raise ``ConfigError`` naming the field and the rule. The JSON Schema of the
+JS manifest and of the host API is ``vth-plugin.schema.json`` in this folder.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from importlib import resources
+from typing import Any, Final, cast
+
+from vector_trading.errors import ConfigError
+from vector_trading.extensions.contracts import KINDS, Kind, supported_revisions
+
+__all__ = [
+    "HOST_API_VERSION",
+    "JS_PERMISSIONS",
+    "JS_PLUGIN_SCHEMA",
+    "JsPluginManifest",
+    "PackageManifest",
+    "load_plugin_schema",
+    "parse_js_manifest",
+    "parse_package_manifest",
+]
+
+#: The host API version a JS plugin names in ``host_api``; the host serves exactly this one.
+HOST_API_VERSION: Final = 1
+#: The wire protocol of the host API (Spec 41 section 8.4).
+JS_PLUGIN_SCHEMA: Final = "vth.plugin.v1"
+#: The permissions of host API 1.
+JS_PERMISSIONS: Final = frozenset({"market.read"})
+
+_HOST = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?"
+)
+_FIELD = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+_VERSION = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]{1,32})?")
+_ICON = re.compile(r"[a-z0-9-]{1,32}")
+_ORIGIN = re.compile(
+    r"(?:wss|https)://(?P<host>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(?P<port>[0-9]{1,5}))?"
+)
+_PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
+
+_TOOL_KEYS = frozenset({"kind", "contract_revision", "hosts", "sends", "credentials"})
+_JS_KEYS = frozenset(
+    {
+        "schema",
+        "name",
+        "title",
+        "version",
+        "entry",
+        "icon",
+        "host_api",
+        "permissions",
+        "connect",
+        "sends",
+    }
+)
+_MAX_LIST = 32
+_MAX_SENDS = 300
+
+
+def _reject(where: str, message: str) -> ConfigError:
+    return ConfigError(f"{where}: {message}")
+
+
+def _text(where: str, value: Any, key: str, *, limit: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _reject(where, f"{key} must be a non-empty string.")
+    if len(value) > limit or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise _reject(where, f"{key} must be one line of at most {limit} characters.")
+    return value.strip()
+
+
+def _strings(where: str, value: Any, key: str, pattern: re.Pattern[str]) -> tuple[str, ...]:
+    if not isinstance(value, list) or len(value) > _MAX_LIST:
+        raise _reject(where, f"{key} must be a list of at most {_MAX_LIST} strings.")
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not pattern.fullmatch(item):
+            raise _reject(where, f"{key} holds {item!r}, which is not allowed ({pattern.pattern}).")
+        out.append(item)
+    if len(set(out)) != len(out):
+        raise _reject(where, f"{key} repeats an entry.")
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class PackageManifest:
+    """``[tool.vth]`` of a Python package: what the package is and what it may reach.
+
+    ``hosts`` is a declaration the person reviews, not a wall (Spec 41 section 5.2)."""
+
+    kind: Kind
+    contract_revision: int
+    hosts: tuple[str, ...]
+    sends: str
+    credentials: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "contract_revision": self.contract_revision,
+            "hosts": list(self.hosts),
+            "sends": self.sends,
+            "credentials": list(self.credentials),
+        }
+
+
+def parse_package_manifest(pyproject: str) -> PackageManifest:
+    """The ``[tool.vth]`` table of a ``pyproject.toml`` text.
+
+    Rules (Spec 41 section 5.1): unknown keys are refused; ``kind`` is ``source``, ``execution``
+    or ``connector``; ``contract_revision`` is an integer this core supports for that kind;
+    ``hosts`` are lower-case host names (``source`` and ``connector`` name at least one,
+    ``execution`` none); ``sends`` is one line saying what data leaves (required for ``source``
+    and ``connector``); ``credentials`` are upper-case field names (``execution`` has none)."""
+    where = "pyproject.toml [tool.vth]"
+    try:
+        document = tomllib.loads(pyproject)
+    except tomllib.TOMLDecodeError as exc:
+        raise _reject("pyproject.toml", f"is not valid TOML ({exc}).") from exc
+    tool = document.get("tool")
+    table = tool.get("vth") if isinstance(tool, dict) else None
+    if not isinstance(table, dict):
+        raise _reject(where, "the table is missing; add [tool.vth] with kind, contract_revision.")
+    extra = sorted(set(table) - _TOOL_KEYS)
+    if extra:
+        raise _reject(
+            where, f"unknown key {', '.join(extra)}; known: {', '.join(sorted(_TOOL_KEYS))}."
+        )
+    kind = table.get("kind")
+    if kind not in KINDS:
+        raise _reject(where, f"kind must be one of {', '.join(KINDS)}; found {kind!r}.")
+    revision = table.get("contract_revision")
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        raise _reject(where, "contract_revision must be an integer.")
+    low, high = supported_revisions(kind)
+    if not low <= revision <= high:
+        raise _reject(
+            where,
+            f"declares contract_revision {revision}, but this core implements "
+            f"{high if low == high else f'{low} to {high}'} for {kind}.",
+        )
+    hosts = _strings(where, table.get("hosts", []), "hosts", _HOST)
+    credentials = _strings(where, table.get("credentials", []), "credentials", _FIELD)
+    if kind == "execution":
+        if hosts:
+            raise _reject(where, "an execution package has no network access: hosts must be empty.")
+        if credentials:
+            raise _reject(where, "an execution package takes no credentials.")
+        sends = _text(where, table.get("sends", "Nothing."), "sends", limit=_MAX_SENDS)
+    else:
+        if not hosts:
+            raise _reject(where, f"a {kind} package names at least one host in hosts.")
+        if "sends" not in table:
+            raise _reject(where, "sends is required: one sentence saying what data leaves.")
+        sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
+    return PackageManifest(cast(Kind, kind), revision, hosts, sends, credentials)
+
+
+@dataclass(frozen=True)
+class JsPluginManifest:
+    """``vth-plugin.json`` of a JS plugin (schema ``vth.plugin.v1``)."""
+
+    name: str
+    title: str
+    version: str
+    entry: str
+    icon: str
+    host_api: int
+    permissions: tuple[str, ...]
+    connect: tuple[str, ...]
+    sends: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema": JS_PLUGIN_SCHEMA,
+            "name": self.name,
+            "title": self.title,
+            "version": self.version,
+            "entry": self.entry,
+            "icon": self.icon,
+            "host_api": self.host_api,
+            "permissions": list(self.permissions),
+            "connect": list(self.connect),
+            "sends": self.sends,
+        }
+
+
+def _origin(where: str, value: Any) -> str:
+    match = _ORIGIN.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise _reject(
+            where,
+            f"connect holds {value!r}; use an exact origin such as wss://host or https://host "
+            "(no wildcard, no path, no http: or ws:).",
+        )
+    port = match.group("port")
+    if port is not None and not 0 < int(port) < 65536:
+        raise _reject(where, f"connect holds {value!r} with a port outside 1 to 65535.")
+    return cast(str, value)
+
+
+def parse_js_manifest(text: str) -> JsPluginManifest:
+    """The manifest of a JS plugin from its ``vth-plugin.json`` text (Spec 41 section 8.1)."""
+    where = "vth-plugin.json"
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise _reject(where, f"is not valid JSON ({exc}).") from exc
+    if not isinstance(document, dict):
+        raise _reject(where, "must be a JSON object.")
+    extra = sorted(set(document) - _JS_KEYS)
+    if extra:
+        raise _reject(
+            where, f"unknown key {', '.join(extra)}; known: {', '.join(sorted(_JS_KEYS))}."
+        )
+    missing = [
+        k
+        for k in ("schema", "name", "title", "version", "entry", "host_api", "sends")
+        if k not in document
+    ]
+    if missing:
+        raise _reject(where, f"missing {', '.join(missing)}.")
+    if document["schema"] != JS_PLUGIN_SCHEMA:
+        raise _reject(where, f"schema must be {JS_PLUGIN_SCHEMA!r}; found {document['schema']!r}.")
+    name = document["name"]
+    if not isinstance(name, str) or not _NAME.fullmatch(name) or len(name) > 48:
+        raise _reject(
+            where,
+            "name must be lower-case letters, digits and hyphens, starting with a letter or digit, "
+            "at most 48 characters.",
+        )
+    version = document["version"]
+    if not isinstance(version, str) or not _VERSION.fullmatch(version):
+        raise _reject(where, "version must look like 1.0.0.")
+    entry = document["entry"]
+    if (
+        not isinstance(entry, str)
+        or not _PATH.fullmatch(entry)
+        or any(part in ("", ".", "..") for part in entry.split("/"))
+        or not entry.endswith(".html")
+        or len(entry) > 128
+    ):
+        raise _reject(where, "entry must be a relative path to an .html file inside the folder.")
+    host_api = document["host_api"]
+    if not isinstance(host_api, int) or isinstance(host_api, bool) or host_api != HOST_API_VERSION:
+        raise _reject(
+            where,
+            f"host_api must be {HOST_API_VERSION}; this core serves host API {HOST_API_VERSION}.",
+        )
+    icon = document.get("icon", "plugin")
+    if not isinstance(icon, str) or not _ICON.fullmatch(icon):
+        raise _reject(where, "icon must be one word of lower-case letters, digits and hyphens.")
+    permissions = document.get("permissions", [])
+    if (
+        not isinstance(permissions, list)
+        or len(set(map(str, permissions))) != len(permissions)
+        or not all(isinstance(p, str) and p in JS_PERMISSIONS for p in permissions)
+    ):
+        raise _reject(
+            where,
+            f"permissions must be a list without repeats from: "
+            f"{', '.join(sorted(JS_PERMISSIONS))}.",
+        )
+    connect = document.get("connect", [])
+    if not isinstance(connect, list) or len(connect) > _MAX_LIST:
+        raise _reject(where, f"connect must be a list of at most {_MAX_LIST} origins.")
+    origins = tuple(_origin(where, item) for item in connect)
+    if len(set(origins)) != len(origins):
+        raise _reject(where, "connect repeats an origin.")
+    return JsPluginManifest(
+        name=name,
+        title=_text(where, document["title"], "title", limit=80),
+        version=version,
+        entry=entry,
+        icon=icon,
+        host_api=host_api,
+        permissions=tuple(permissions),
+        connect=origins,
+        sends=_text(where, document["sends"], "sends", limit=_MAX_SENDS),
+    )
+
+
+def load_plugin_schema() -> dict[str, Any]:
+    """The JSON Schema of ``vth-plugin.json`` and of the host API messages, as shipped."""
+    text = resources.files("vector_trading.extensions").joinpath("vth-plugin.schema.json")
+    return cast(dict[str, Any], json.loads(text.read_text(encoding="utf-8")))

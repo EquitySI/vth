@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-8 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; the amended text is marked and is not built yet. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
-| **Related** | [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
+| **Related** | [Spec 41](41_EXTENSION_INTERFACES.md) (the manifest, the conformance suite, the JSON fields of section 3 and 9 as amended), [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
 
 A user has one place to install the plugin packages for execution and for connectors, and sees
 whether an installed package loads into this core. `vth plugins` is that place, and the web and
@@ -20,8 +20,8 @@ desktop Plugins page shows it. This spec fixes every name, field, step, message 
 * **In scope.** `vth plugins list` on every surface; `vth plugins install`, `update` and `remove`
   on a person's own terminal (Linux or macOS); a read-only Plugins page on the web and desktop app
   that lists the packages and builds the command to copy into a terminal.
-* **Out of scope.** Writing new connectors or algorithms; any package outside the catalog
-  (section 2); a free pip requirement or `--index-url`; installs from the desktop app, the web
+* **Out of scope.** Writing new connectors or algorithms; a package outside the catalog that has no
+  `--folder` and no manifest (section 2, CCR-37-1); a free pip requirement or `--index-url`; installs from the desktop app, the web
   page, the gateway, bots or the phone; hash-pinned or signed plugin releases (section 13).
 * **Running processes are not refused.** A change touches only the Python environment; the result
   says to restart (section 11).
@@ -30,6 +30,13 @@ desktop Plugins page shows it. This spec fixes every name, field, step, message 
 
 The catalog lives in `services/plugin_manager.py` and has exactly two rows. The package names are
 those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
+
+> Changed by CCR-37-1 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11). The catalog is no longer
+> exactly two rows. The two rows below stay valid and need no `--folder`. **Any other name** is
+> accepted only with `--url` and `--folder` (section 4) and a valid `[tool.vth]` manifest in
+> `<folder>/pyproject.toml` ([Spec 41](41_EXTENSION_INTERFACES.md) section 5); `<name>` is that
+> `pyproject.toml`'s `[project].name`, PEP 503-normalized. A name that is neither a catalog row nor
+> given with `--folder` is refused as an unknown name (section 10).
 
 | `name` | `kind` | `group` | `package` |
 |---|---|---|---|
@@ -40,7 +47,8 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
   `services.execution.plugins.ENTRY_POINT_GROUP` for the second.
 * **The core names no repository, host or URL** for either package (`AGENTS.md`: specs and files
   stand alone). The person types the source every time: an `https://` git URL or a local folder.
-* Any other name is refused (section 10, "unknown name"). Names are compared PEP 503-normalized.
+* Any other name is refused (section 10, "unknown name") unless CCR-37-1 applies. Names are
+  compared PEP 503-normalized.
 
 ```python
 @dataclass(frozen=True)
@@ -88,10 +96,21 @@ Each item is `{name, kind, group, package, installed, version, source, status, e
 
 `source` is one of (a user and password are removed from every URL):
 
-* `{"kind": "git", "url": ..., "commit": ...}`: the record has `vcs_info`;
+* `{"kind": "git", "url": ..., "commit": ..., "folder": ...}`: the record has `vcs_info`; `folder`
+  is the record's `subdirectory`, or null (CCR-37-6);
 * `{"kind": "folder", "path": ..., "editable": bool}`: the record has `dir_info`;
 * `{"kind": "other", "url": ...}`: any other record (for example `archive_info`);
 * `null`: not installed, or no `direct_url.json` (an install from a package index).
+
+> Changed by CCR-37-6 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 9.1 and 11). `items` holds
+> one item per catalog row, in catalog order, **then** one item per other installed distribution
+> that registers an entry point in `vector_trading.connectors`, `vector_trading.execution` or
+> `vector_trading.sources`, sorted by `name` (one item per distribution and group). The item
+> fields are unchanged. `kind` gains `source` and `group` gains `vector_trading.sources`; for a
+> distribution outside the catalog `name` is its PEP 503-normalized name, `package` is the
+> top-level import package of the entry point's value, and `installed` is true. A `git` `source`
+> gains `folder` (a string, or null when the package was built from the repository root). `provides`
+> for `source` is the sorted source ids.
 
 `list` reads metadata in its own process. It starts one check child (section 8) only when a
 catalog distribution is installed, so neither `vth serve` nor the CLI ever imports plugin code or
@@ -101,10 +120,19 @@ cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
 ## 4. The three changes and the source rules
 
 ```text
-vth plugins install <name> (--url <URL> [--commit <SHA>] | --path <DIR>)
+vth plugins install <name> (--url <URL> [--commit <SHA>] [--folder <FOLDER>] [--dry-run] | --path <DIR>)
 vth plugins update <name> [--commit <SHA>]
 vth plugins remove <name>
 ```
+
+> Changed by CCR-37-2 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11). `--folder` and
+> `--dry-run` work only with `--url`. `--folder` must match `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`
+> (no `.` or `..` segment, no second slash) and names the folder of the repository that holds the
+> package; the pip requirement is then `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`. The
+> core still names no repository: the person types the URL. `--dry-run` runs `resolve` and `inspect`
+> (section 6, steps 1 to 3), prints the notice and the manifest, installs nothing, takes no stage
+> and exits 0 (`status: "dry_run"`, section 9). `update` of a package built from a folder
+> re-resolves the same `--folder`, read from the installed `direct_url.json`.
 
 Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `resolve`, `inspect`,
 `stage`, `check`, `install`, `verify`.
@@ -212,14 +240,25 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
      `[project].name` rule. Refuse a `filter=lfs` in any `.gitattributes` of the commit.
    * Then the notice `<name>: <url> at <commit>` (or `<name>: folder <path>`) is printed, still
      before pip runs.
+   > Changed by CCR-37-3 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11). With `--folder`,
+   > every read above is of `<folder>/pyproject.toml` and the file list under `<folder>`, not the
+   > root: the build rule (7.4), the `[project].name` rule and the `[tool.vth]` manifest
+   > (Spec 41 section 5) apply to that file. The whole-commit checks stay: any `.gitmodules`,
+   > any `filter=lfs` in any `.gitattributes` of the commit, any `160000` entry. The manifest is
+   > read here, and the notice that precedes pip also prints its `kind`, `contract_revision`,
+   > `hosts`, `sends` and `credentials`, the folder and the commit.
 4. **Stage** (`stage`).
    `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <requirement>]`,
    900 s. For a URL, `extra_env` is `{"GIT_ATTR_SOURCE": <commit>}`, here and in step 7 (7.2).
 5. **Stage rule.** The stage holds exactly `<package>/` and one `<package>-<version>.dist-info/`.
-   In both catalog rows the dist-info prefix equals the package name. Anything else
+   In both catalog rows the dist-info prefix equals the package name. (CCR-37-4: for a package
+   outside the catalog, `<package>` is the one top-level package its entry point's value names and
+   the dist-info is that distribution's; the rule is otherwise unchanged.) Anything else
    (`vector_trading/`, `bin/`, a second package) gives `check_failed` naming the extra entries,
    because a package could ship files that replace core modules.
-6. **Check** (`check`). The check child (section 8) runs with `<tmp>/stage` first on
+6. **Check** (`check`). The check child (section 8; CCR-37-5: it also imports the entry points of the
+   group the manifest's `kind` names and runs the conformance function of
+   [Spec 41](41_EXTENSION_INTERFACES.md) section 6 offline) runs with `<tmp>/stage` first on
    `PYTHONPATH`. It must report `ok` with the staged version and commit, else `check_failed` with
    its error. The environment has not changed.
 7. **Install** (`install`). The step 4 argv with `--force-reinstall` in place of
@@ -358,26 +397,33 @@ and the check and every later load do. vth does not limit what that code sends (
   half, naming its package. A `contract_revision` outside the core's range is `broken`.
 * **Execution:** `services.execution.plugins.discover_algos()`. An `ExecutionPluginError` makes the
   item `broken` with its message. `provides` comes from `algo_package`.
+* **Sources** (CCR-37-5): the entry points of `vector_trading.sources` are loaded; `provides` is the
+  sorted source ids. Each class goes through `check_source`, each execution algorithm through
+  `check_algo` and each connector class through `check_connector`
+  ([Spec 41](41_EXTENSION_INTERFACES.md) section 6); a finding is the item's `error`. A
+  `contract_revision` outside the range of Spec 41 section 3 is `broken`.
 * A distribution installed without an entry point in its group is `broken`:
   `<name> declares no entry point in <group>`.
 * An error is `"<ExceptionClass>: <message>"`, cut to 500 characters, never a traceback.
 
 ## 9. `vt.plugins.change.v1` and exit codes
 
-Each change returns `{action, name, before, after, status, error, restart_required}`.
+Each change returns `{action, name, before, after, status, error, restart_required}`. CCR-37-6
+adds `manifest` (the reviewed `[tool.vth]` as `{kind, contract_revision, hosts, sends, credentials}`,
+or null) and the status `dry_run` ([Spec 41](41_EXTENSION_INTERFACES.md) section 9.2).
 
 | Field | Type | Meaning |
 |---|---|---|
 | `action` | string | `install`, `update` or `remove` |
 | `name` | string | The catalog name |
 | `before`, `after` | object or null | `{"version", "commit"}` (`commit` is null for a folder), or null when not installed |
-| `status` | string | `changed`, `unchanged` or `check_failed` |
+| `status` | string | `changed`, `unchanged`, `check_failed` or `dry_run` (CCR-37-6; exit 0, `after` is what an install would give, `restart_required` is false) |
 | `error` | string or null | The check child's error when `check_failed` |
 | `restart_required` | bool | True only for `changed` |
 
 | Outcome | Exit code |
 |---|---|
-| `changed`, `unchanged` | 0 |
+| `changed`, `unchanged`, `dry_run` | 0 |
 | `check_failed` (the environment is as it was; `Result.exit_code = 1`) | 1 |
 | a refusal of section 10 (`ConfigError` or `DataError`) | 1 |
 
@@ -394,7 +440,11 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | When | Message |
 |---|---|
 | not typed on the person's own terminal | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
-| unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec` |
+| unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec; any other package needs --folder and a [tool.vth] manifest` (CCR-37-1) |
+| bad `--folder` (CCR-37-2) | `--folder must look like data/<name>, execution/<name> or broker/<name>` |
+| `--folder` with a folder source, or `--dry-run` without `--url` | `--folder and --dry-run work only with a git URL` |
+| no manifest or a bad one (CCR-37-3) | `<source> has no valid [tool.vth] manifest: <the manifest rule that failed>` |
+| the manifest's kind and the folder differ (CCR-37-3) | `<source> is in <folder>, which holds <kind> packages, but its manifest says <manifest kind>` |
 | frozen build | `this vth is the desktop app's bundled build, which cannot install plugin packages; install vth with Python to use them` |
 | lock held | `another plugin change is running in this Python environment; wait for it to finish and run the command again` |
 | no pip | `this Python environment has no pip (<sys.executable>); add pip to it first` |
@@ -448,6 +498,10 @@ The live halves of the connectors (`connectors/venues/__init__.py` `KNOWN_HALVES
 execution algorithms come from these two packages, so installing one changes the code that places
 orders and chooses child orders.
 
+* **The manifest is a declaration** (CCR-37-3). `hosts`, `sends` and `credentials` are printed before
+  pip runs so the person can review them; core's host check stops honest mistakes, not a package
+  that opens a socket itself ([Spec 41](41_EXTENSION_INTERFACES.md) section 5.2). Install only from a
+  repository you trust: `vth plugins install` prints this sentence.
 * **Installing runs code.** The build can run the package's own code; the check and every later
   load run it too, with the person's rights, as `pip install` by hand does. That code can contact
   any host. vth does not limit it.
@@ -615,3 +669,42 @@ starts; `list` starts none while nothing is installed.
 - [ ] A build is staged and checked in a new process before the environment changes; a failed
       check leaves the environment as it was.
 - [ ] A `changed` result says to restart.
+
+## 15. JS plugins (CCR-37-8)
+
+> Added by CCR-37-8 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8 and 11). Not built yet.
+
+A JS plugin is a folder of static files, installed beside the Python packages and shown as a tab in
+the app. [Spec 41](41_EXTENSION_INTERFACES.md) section 8 fixes its manifest, the sandbox and the
+host API; this section fixes the commands and how they differ from the Python install.
+
+```text
+vth plugins js-install <name> (--url <URL> --folder <name> [--commit <SHA>] [--dry-run] | --path <DIR>)
+vth plugins js-remove <name>
+vth plugins js-list
+```
+
+* **Same guard.** `js-install` and `js-remove` run only when a person types them on their own
+  terminal (section 5): `gateway=False`, denied to the Father and to worker bots, refused on the
+  phone, refused on Windows, and not
+  started by the desktop app or the web page, which build the command to copy. `js-list` runs
+  everywhere and is read-only. Section 10's terminal message names `js-install` or `js-remove`.
+* **Same source rules.** `--url`, `--commit` and `--path` follow section 4; `--folder` is the
+  plugin's folder name (`^[a-z0-9][a-z0-9-]*$`) at the repository root, not `data/`, `execution/` or
+  `broker/`. The git settings of section 7.3 and the environment rule of 7.2 apply to every git
+  call, and a repository with a submodule or a `filter=lfs` is refused as in section 6 step 3.
+* **No pip, no build, no stage.** The inspect step reads the file list under the folder: it refuses a
+  symbolic link, a submodule, a file whose extension is not one of `.html .js .css .json .svg .png
+  .woff2 .txt`, more than 5 MB in total, and a missing or invalid `vth-plugin.json`
+  (Spec 41 section 8.1) whose `name` is not the folder name. Then the notice
+  `<name>: <url> at <commit>` and the manifest (`title`, `version`, `permissions`, `connect`,
+  `sends`) is printed, still before anything is copied.
+* **Install.** The files are written to `~/.vector-trading/plugins-js/<name>/<commit>/`
+  (`folder` in place of the commit for `--path`) in a temporary sibling folder that is renamed into
+  place, under the lock of section 6 step 1, and the previous version's folder is removed after the
+  rename. No plugin code runs on the host at any step.
+* **Outbound data.** The install contacts only the host of the URL the person typed, as section
+  12 (1) describes for `--url`; it runs no pip, so (2) does not apply, and a JS plugin's code runs
+  only inside the browser sandbox, not on the host, so (3) does not apply to the install.
+* **Result.** `vt.plugins.js.change.v1` and `vt.plugins.js.list.v1` of
+  [Spec 41](41_EXTENSION_INTERFACES.md) section 9.3 and 9.4. A JS change needs no restart.

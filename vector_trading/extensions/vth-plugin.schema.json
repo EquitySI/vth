@@ -1,0 +1,640 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vth-plugin.schema.json",
+  "title": "vth.plugin.v1",
+  "description": "The manifest of a JS plugin (the file vth-plugin.json) and the messages of host API 1 (Spec 41 section 8). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name",
+    "title",
+    "version",
+    "entry",
+    "host_api",
+    "sends"
+  ],
+  "properties": {
+    "schema": {
+      "const": "vth.plugin.v1"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 48
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}([-+][0-9A-Za-z.-]{1,32})?$"
+    },
+    "entry": {
+      "description": "A relative path to an .html file inside the plugin folder.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.html$",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$",
+      "default": "plugin"
+    },
+    "host_api": {
+      "const": 1
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "default": [],
+      "items": {
+        "enum": [
+          "market.read"
+        ]
+      }
+    },
+    "connect": {
+      "description": "Exact origins the plugin may open (the connect-src of its Content-Security-Policy). No wildcard, no path, no http: or ws:.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "default": [],
+      "items": {
+        "type": "string",
+        "pattern": "^(wss|https)://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$"
+      }
+    },
+    "sends": {
+      "description": "One sentence: what data leaves the browser, and where. Shown before install.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+    }
+  },
+  "$defs": {
+    "protocol": {
+      "const": "vth.plugin.v1"
+    },
+    "datasetId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "isoUtc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "market",
+        "interval",
+        "symbols"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/datasetId"
+        },
+        "source": {
+          "type": "string"
+        },
+        "market": {
+          "type": "string"
+        },
+        "interval": {
+          "type": "string"
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "history": {
+      "description": "Columnar bars: every array has the same length, sorted by (symbol, datetime), datetime is the bar end in UTC.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "datetime",
+        "symbol",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "properties": {
+        "datetime": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/isoUtc"
+          }
+        },
+        "symbol": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "high": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "low": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "close": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "volume": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "streamBar": {
+      "description": "The fields of a StreamBar (Spec 41 section 2.2); end is the bar end in UTC.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "interval",
+        "end",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume"
+      ],
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "interval": {
+          "type": "string"
+        },
+        "end": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "open": {
+          "type": "number"
+        },
+        "high": {
+          "type": "number"
+        },
+        "low": {
+          "type": "number"
+        },
+        "close": {
+          "type": "number"
+        },
+        "volume": {
+          "type": "number"
+        }
+      }
+    },
+    "hostResponse": {
+      "description": "Host to plugin, one per request, with the id of that request: a result or an error.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "result"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        }
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "result": {},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "enum": [
+                "PERMISSION",
+                "NOT_FOUND",
+                "INVALID",
+                "RATE_LIMITED",
+                "TOO_LARGE",
+                "INTERNAL"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 500
+            }
+          }
+        }
+      }
+    },
+    "hostEvent": {
+      "description": "Host to plugin, with no request: a bar of a subscription, or a theme change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "event"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "event": {
+          "enum": [
+            "bar",
+            "theme"
+          ]
+        },
+        "subscription": {
+          "type": "string"
+        },
+        "data": {}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "bar"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "subscription",
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/streamBar"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "theme"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "enum": [
+                  "light",
+                  "dark"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "call_hello": {
+      "description": "Request: hello.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "hello"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    "result_hello": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_api",
+        "theme",
+        "name",
+        "version"
+      ],
+      "properties": {
+        "host_api": {
+          "const": 1
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "call_market_datasets": {
+      "description": "Request: market.datasets.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "market.datasets"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    "result_market_datasets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dataset"
+      }
+    },
+    "call_market_history": {
+      "description": "Request: market.history.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "market.history"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dataset"
+          ],
+          "properties": {
+            "dataset": {
+              "$ref": "#/$defs/datasetId"
+            },
+            "symbols": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string"
+              }
+            },
+            "start": {
+              "$ref": "#/$defs/isoUtc"
+            },
+            "end": {
+              "$ref": "#/$defs/isoUtc"
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000
+            }
+          }
+        }
+      }
+    },
+    "result_market_history": {
+      "$ref": "#/$defs/history"
+    },
+    "call_market_subscribe": {
+      "description": "Request: market.subscribe.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "market.subscribe"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dataset",
+            "symbols"
+          ],
+          "properties": {
+            "dataset": {
+              "$ref": "#/$defs/datasetId"
+            },
+            "symbols": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "result_market_subscribe": {
+      "type": "string",
+      "description": "The subscription id."
+    },
+    "call_market_unsubscribe": {
+      "description": "Request: market.unsubscribe.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "market.unsubscribe"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subscription"
+          ],
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "result_market_unsubscribe": {
+      "type": "null"
+    },
+    "call_ui_setTitle": {
+      "description": "Request: ui.setTitle.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "ui.setTitle"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        }
+      }
+    },
+    "result_ui_setTitle": {
+      "type": "null"
+    },
+    "hostRequest": {
+      "description": "Plugin to host. At most 1 MB, at most 50 messages per second per plugin; the host drops a message whose event.source is not the plugin's iframe.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/call_hello"
+        },
+        {
+          "$ref": "#/$defs/call_market_datasets"
+        },
+        {
+          "$ref": "#/$defs/call_market_history"
+        },
+        {
+          "$ref": "#/$defs/call_market_subscribe"
+        },
+        {
+          "$ref": "#/$defs/call_market_unsubscribe"
+        },
+        {
+          "$ref": "#/$defs/call_ui_setTitle"
+        }
+      ]
+    }
+  }
+}

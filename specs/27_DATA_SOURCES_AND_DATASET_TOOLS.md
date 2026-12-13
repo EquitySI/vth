@@ -14,7 +14,7 @@
 | # | Decision |
 |---|---|
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
-| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `vietnam`, `binance`, `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools), `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
+| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `vietnam`, `binance`, `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools), `yahoo` (global), `synthetic` (offline). `register_source()` adds another. Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md), [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an installed package adds sources through the entry-point group `vector_trading.sources` (planned), `Source` gains `contract_revision` and `load`, and the sources outside the official four are to leave core for community packages once install by folder name works. |
 | D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
 | D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. Every dataset's sidecar is now `vt.dataset.v2` ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10.5). |
 
@@ -65,7 +65,13 @@ class Source:
     def symbols(self, market, group=None, query=None, limit=200) -> list[SymbolInfo]
     def plan(self, request) -> list[Chunk]                        # one request each; the progress unit
     def fetch(self, chunk) -> list[Bar]                           # normalized, bar end in UTC
+    def load(self, request, cancel=None) -> polars.DataFrame      # CCR-27-1: the request as one dataset frame
+    contract_revision: int = 1                                    # CCR-27-1
 ```
+
+> Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md) section 2.1). `load` is new: by default
+> it runs `plan` and `fetch`, drops the bars still forming and returns the columns of section 2 and
+> 10.2, sorted and unique. Download jobs still call `plan` and `fetch` for their per-chunk progress.
 
 `Chunk` = `(symbol, start, end)`. The percentage of a job is `chunks done / chunks planned`. The
 HTTP layer retries 429 and 5xx with exponential back-off, honours `Retry-After`, spaces requests by a
@@ -108,6 +114,11 @@ polls four times per bar (between 15 s and 5 min). Each poll
    latest prices (the Vietnam market uses the exchange snapshot in VND, Binance the 24-hour ticker,
    OKX, Bybit, Hyperliquid and DEX the snapshots of section 6c, the others the close of the newest
    one-minute bar).
+
+> Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md) section 2.2). A feed writes bars through
+> `append_bars(dataset_id, updates)`: an upsert on `(symbol, datetime)` where the new bar wins,
+> never before the dataset's first bar and never a bar that has not ended, under the dataset's
+> lock (section 11.5). A package never writes a dataset.
 
 A failed poll is logged and retried; five in a row end the feed. `POST /datasets/{id}/live` starts a
 feed (one per dataset), `GET` reports it, `DELETE` stops it, `GET /datasets/{id}/quotes` returns the

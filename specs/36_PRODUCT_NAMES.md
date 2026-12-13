@@ -103,8 +103,9 @@ pattern of section 5.1.
 | `vt.sqlite`, the `.vt/` folders, `~/.vector-trading/` | Existing homes and their data stay readable |
 | JSON schema ids `vt.*.v1` | Clients parse them; a change needs `v2` ([Spec 13](13_CLI.md) section 5) |
 | The CI secret `CORE_TOKEN` | The contrib repositories read the core with it |
-| Entry point groups `vector_trading.connectors`, `vector_trading.execution` | Installed plugins register under them |
+| Entry point groups `vector_trading.connectors`, `vector_trading.execution` and, from CCR-36-1, `vector_trading.sources` | Installed plugins register under them |
 | Contrib distributions `vector-trading-connectors`, `vector-trading-exec`; packages `vector_trading_connectors`, `vector_trading_exec` | Installed plugins and their imports |
+| Community packages (CCR-36-1, [Spec 41](41_EXTENSION_INTERFACES.md) section 5.3): distributions `vth-data-<name>`, `vth-exec-<name>`, `vth-broker-<name>`; packages `vth_data_<name>`, `vth_exec_<name>`, `vth_broker_<name>` | One prefix per kind. The two contrib packages above keep their own names |
 | Desktop identifier `com.vectortrading.desktop` | A new identifier is a new app: the installed app's settings and updates would be lost |
 | The mobile name, slug, scheme `vtpair` and ids; the Android release asset name | Installed phone apps and their update check use them; they stay until the mobile ids are decided |
 | The TLS certificate name `VectorTrading Remote` | Paired phones already trust the certificate |
