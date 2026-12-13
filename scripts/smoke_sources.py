@@ -1,6 +1,9 @@
 """Call the real vendors once and print what came back. Run by hand: it needs the network.
 
-Usage: python scripts/smoke_sources.py [vietnam|binance|yahoo ...]
+Usage: python scripts/smoke_sources.py [dnse|binance|yahoo|vietnam ...]
+
+With no name it runs every case of a source that is installed. ``vietnam`` is a community package
+(``vth plugins install``): while it is not installed its cases are skipped, and named, not failed.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ import polars as pl
 
 from vector_trading.services import dataset_query, downloads
 from vector_trading.services.settings import load_settings
-from vector_trading.services.sources import get_source
+from vector_trading.services.sources import SOURCES, get_source, install_command
 
 TODAY = datetime.now(UTC)
 CASES = {
@@ -143,6 +146,9 @@ def main(names: list[str]) -> int:
     with tempfile.TemporaryDirectory() as home:
         settings = load_settings({"VT_HOME": home}).ensure()
         for name in names or list(CASES):
+            if name not in SOURCES:
+                print(f"SKIP {name:8} not installed: {install_command(name) or 'unknown source'}")
+                continue
             for label, body in CASES[name]:
                 dataset = f"{name}_{label}".replace(" ", "_")
                 try:
@@ -161,7 +167,8 @@ def main(names: list[str]) -> int:
                     failures += 1
                     print(f"FAIL {name:8} {label:20} {type(exc).__name__}: {exc}")
         for source in names or []:
-            _ = get_source(source)
+            if source in SOURCES:
+                _ = get_source(source)
         _ = pl
     return failures
 

@@ -596,7 +596,7 @@ export const en = {
   "download.vietnam": "Vietnam",
   "download.dataOnly": "data only",
   "download.vnBefore": "Vietnamese stocks, ETFs and VN30 futures are in",
-  "download.vnMarket": "Vietnam market",
+  "download.vnMarket": "DNSE",
   "download.step2": "2 · Symbols ({n} selected)",
   "download.searchTicker": "Search a name or ticker…",
   "download.searchSymbolName": "Search symbol or name…",

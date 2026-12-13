@@ -15,14 +15,14 @@ async function chooseSynthetic(page: Page) {
   await expect(page.getByText("ALPHA", { exact: true }).first()).toBeVisible();
 }
 
-test("Vietnam is offered first, with tradable and data-only markets marked", async ({ page }) => {
+test("DNSE is offered first, with tradable and data-only markets marked", async ({ page }) => {
   await page.goto("/datasets/download");
-  await expect(page.getByRole("button", { name: /Vietnam market/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /DNSE/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^HOSE stocks/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^VN30 futures/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Indices \(data only\)/ })).toBeVisible();
   await expect(page.getByText("data only", { exact: true }).first()).toBeVisible();
-  await shot(page, "download-vietnam");
+  await shot(page, "download-dnse");
 });
 
 test("download shows a progress bar with a percentage and ends with the dataset", async ({ page, request }) => {
@@ -136,7 +136,7 @@ test("two venue-named symbols merged into one dataset: the page lists both", asy
   for (const id of ["e2e_cmp_a", "e2e_cmp_b", "e2e_venues"]) await cli(request, ["data", "delete", id]);
 });
 
-const MARKET_IDS = ["binance_spot", "binance_perp", "bybit_spot", "bybit_perp", "okx_spot", "okx_perp", "dnse_stock", "dnse_futures"];
+const MARKET_IDS = ["binance_spot", "binance_perp", "dnse_stock", "dnse_futures"];
 
 test("the list: example datasets and every broker market, a start dialog that is cancelled, Open, and /ohlcv", async ({ page, request }) => {
   // The server's web requests go to a closed port: the page itself must call only the server it came from.
@@ -156,25 +156,25 @@ test("the list: example datasets and every broker market, a start dialog that is
   for (const market of MARKET_IDS) {
     for (const bar of ["1m", "1d"]) await expect(list.getByText(`${market}_${bar}`, { exact: true })).toBeVisible();
   }
-  const okx = list.getByRole("row").filter({ hasText: "okx_spot_1d" });
-  await expect(okx.getByText("Not downloaded")).toBeVisible();
-  await expect(okx.getByText("okx spot-usdt")).toBeVisible();
-  await expect(okx.getByText("0 of 3")).toBeVisible();
+  const binance = list.getByRole("row").filter({ hasText: "binance_spot_1d" });
+  await expect(binance.getByText("Not downloaded")).toBeVisible();
+  await expect(binance.getByText("binance spot-usdt")).toBeVisible();
+  await expect(binance.getByText("0 of 3")).toBeVisible();
   await shot(page, "datasets-list");
 
   // Download asks for the start; the test cancels it, so nothing is downloaded
-  await okx.getByRole("button", { name: "Download okx_spot_1d" }).click();
-  const dialog = page.getByRole("dialog", { name: "Download okx_spot_1d" });
+  await binance.getByRole("button", { name: "Download binance_spot_1d" }).click();
+  const dialog = page.getByRole("dialog", { name: "Download binance_spot_1d" });
   await expect(dialog.getByRole("textbox", { name: "From" })).toBeVisible();
   await shot(page, "datasets-start-dialog");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(okx.getByText("Not downloaded")).toBeVisible();
+  await expect(binance.getByText("Not downloaded")).toBeVisible();
 
   // a filter is in the address
   await page.getByRole("searchbox", { name: "Search datasets" }).fill("e2e_list");
   await expect(page).toHaveURL(/\/datasets\?q=e2e_list$/);
-  await expect(list.getByText("okx_spot_1d")).toHaveCount(0);
+  await expect(list.getByText("binance_spot_1d")).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Search datasets" }).fill("");
 
   // Open goes to the dataset
@@ -185,7 +185,7 @@ test("the list: example datasets and every broker market, a start dialog that is
   await page.goto("/ohlcv");
   await expect(page).toHaveURL(/\/datasets\?state=downloaded$/);
   await expect(page.getByRole("region", { name: "Datasets" }).getByText("e2e_list", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Datasets" }).getByText("okx_spot_1d")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Datasets" }).getByText("binance_spot_1d")).toHaveCount(0);
 
   expect(outside).toEqual([]);
   await cli(request, ["data", "delete", "e2e_list"]);

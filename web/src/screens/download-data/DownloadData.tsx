@@ -21,7 +21,7 @@ const YEAR = 365 * 86400_000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** The form's own address keys, at the defaults the form starts with. */
-export const FORM_DEFAULTS = { source: "vietnam", market: "hose", interval: "1d" };
+export const FORM_DEFAULTS = { source: "dnse", market: "hose", interval: "1d" };
 
 export interface DownloadDataProps {
   /** Go to an address of the app. */
@@ -187,7 +187,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
             {source && source.notes.length > 0 && (
               <ul className="mt-3 list-disc space-y-0.5 pl-5 text-xs text-muted">{source.notes.map((n) => <li key={n}>{n}</li>)}</ul>
             )}
-            {vn.length > 0 && sourceId !== "vietnam" && <div className="mt-2 text-xs text-muted">{t("download.vnBefore")} <button className="text-accent" onClick={() => setSourceId("vietnam")}>{t("download.vnMarket")}</button>.</div>}
+            {vn.some((s) => s.id === "dnse") && sourceId !== "dnse" && <div className="mt-2 text-xs text-muted">{t("download.vnBefore")} <button className="text-accent" onClick={() => setSourceId("dnse")}>{t("download.vnMarket")}</button>.</div>}
           </div>
 
           <div className="card p-4">

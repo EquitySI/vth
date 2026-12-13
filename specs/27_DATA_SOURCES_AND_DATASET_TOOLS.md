@@ -14,7 +14,7 @@
 | # | Decision |
 |---|---|
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
-| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `vietnam`, `binance`, `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools), `yahoo` (global), `synthetic` (offline). `register_source()` adds another. Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md), [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an installed package adds sources through the entry-point group `vector_trading.sources` (planned), `Source` gains `contract_revision` and `load`, and the sources outside the official four are to leave core for community packages once install by folder name works. |
+| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `binance`, `yahoo` (global), `tradingview` and `synthetic` (offline). `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools) and `vietnam` are community packages (`vth-community`), not built in: `vth plugins install vth-data-<name> --url <community URL> --folder data/<name>` installs one (`vietnam` is `vth-data-vietnam-ssi`). `register_source()` adds another. Changed by CCR-27-1 ([Spec 41](41_EXTENSION_INTERFACES.md), [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an installed package adds sources through the entry-point group `vector_trading.sources` (planned), `Source` gains `contract_revision` and `load`, and the five sources named above have left core for community packages (COM-09). |
 | D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
 | D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. Every dataset's sidecar is now `vt.dataset.v2` ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10.5). |
 
@@ -152,10 +152,12 @@ become one price series ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 10
 ## 6. Vietnam markets
 
 DNSE (`dnse`, section 6b) is the preferred Vietnamese source: it has the realtime stream and a deeper
-minute history. The `vietnam` source below stays available.
+minute history. The `vietnam` source below is not built in: it is a community package, `vth-data-vietnam-ssi`
+(`vth plugins install vth-data-vietnam-ssi --url <community URL> --folder data/vietnam-ssi`), and keeps the
+source id `vietnam`. Datasets already downloaded from it stay readable without it.
 
 **Hosts.** The `vietnam` source reads public market data from two SSI iBoard hosts, with no key and no
-login (`vector_trading/services/sources/vietnam.py`):
+login (the package `vth-data-vietnam-ssi`):
 
 | Host | Requests |
 |---|---|
@@ -317,8 +319,10 @@ prices. A broken link is retried; five failures in a row end the feed. A source 
 
 ## 6c. Crypto sources: OKX, Bybit, Hyperliquid and DEX pools
 
-Four sources read public crypto market data over HTTPS, with no key and no login
-(`vector_trading/services/sources/okx.py`, `bybit.py`, `hyperliquid.py`, `dex.py`). Each serves
+Four sources read public crypto market data over HTTPS, with no key and no login. They are not built in:
+each is a community package (`vth-data-okx`, `vth-data-bybit`, `vth-data-hyperliquid`, `vth-data-dex`),
+installed with `vth plugins install vth-data-<name> --url <community URL> --folder data/<name>`, and
+datasets already downloaded from one stay readable without it. Each serves
 `1m` and `1d`; the panel resamples other sizes (section 6a).
 
 | Source | Market | Symbols | Panel name |
@@ -1429,7 +1433,7 @@ message. Section 15.8 adds the cases of the market datasets.
 ### 15.1 Broker markets
 
 A broker market is the market of one type that a broker vth trades with serves through its data source.
-Its id is `<source>_<type id>`. The eight are fixed, in this order, as `MARKETS` in
+Its id is `<source>_<type id>`. The eight are fixed, in this order (`bybit_*` and `okx_*` need their community package, section 6c), as `MARKETS` in
 `vector_trading/services/markets.py` (new):
 
 | Id | `broker` (`broker_name`) | `type` | Source markets | Currency | Time zone | Default list (15.3) |
@@ -1449,8 +1453,9 @@ Its id is `<source>_<type id>`. The eight are fixed, in this order, as `MARKETS`
   those of the source markets (sections 6b and 6c), which agree within a broker market.
 - `markets.get(market_id)` gives `id`, `broker`, `broker_name`, `type`, `currency`, `timezone` and
   `source_markets`; `markets.dataset_id(market_id, bar)` and `markets.parse_dataset_id(dataset_id)`
-  make and read `<market>_<bar>`. An unknown market is a `ConfigError` that lists the eight.
-- The other sources (`vietnam`, `yahoo`, `hyperliquid`, `dex`, `synthetic`, `mqtt`) and DNSE's `index`
+  make and read `<market>_<bar>`. An unknown market is a `ConfigError` that lists the eight (the `bybit_*` and `okx_*` markets are usable only where their community package is installed).
+- The other sources (`yahoo`, `tradingview`, `synthetic`, `mqtt`, and the community packages `vietnam`,
+  `hyperliquid` and `dex`) and DNSE's `index`
   market have no broker market: their datasets keep the kinds of 10.4 and are downloaded with
   `--source` and `--market`, as today. A new broker market is a row here and in `MARKETS`.
 
