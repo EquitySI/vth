@@ -18,7 +18,23 @@ from vector_trading.host import recipe, registry
 from vector_trading.services import alphas as alpha_service
 from vector_trading.services import names, ohlcv
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources.base import INTERVAL_SECONDS
+from vector_trading.services.sources import SOURCES
+from vector_trading.services.sources.base import INTERVAL_SECONDS, Market, Source
+
+
+def _stand_in(source_id: str, name: str) -> type[Source]:
+    """What the installed ``bybit`` package tells the broker markets: a name, and the currency and
+    time zone of its two markets. The universe never fetches from it here."""
+    markets = tuple(
+        Market(m, m, "crypto", "USDT", "UTC", ("1m", "1d")) for m in ("spot-usdt", "perp-usdt")
+    )
+    return type(f"{name}StandIn", (Source,), {"id": source_id, "name": name, "markets": markets})
+
+
+@pytest.fixture(autouse=True)
+def the_crypto_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    len(SOURCES)  # read the installed ones first
+    monkeypatch.setitem(SOURCES, "bybit", _stand_in("bybit", "Bybit"))
 
 
 def minutes(first: str, count: int, session: tuple[int, int] | None = None) -> list[datetime]:

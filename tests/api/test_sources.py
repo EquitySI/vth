@@ -35,167 +35,7 @@ def ts(day: str, hour: int = 0) -> int:
     return int(datetime.fromisoformat(f"{day}T{hour:02d}:00:00+00:00").timestamp())
 
 
-# ---- Vietnam -------------------------------------------------------------------------------
-
-
-def vietnam_handler(calls: list[httpx.Request] | None = None) -> Any:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if calls is not None:
-            calls.append(request)
-        url = str(request.url)
-        if "charts/history" in url:
-            symbol = request.url.params["symbol"]
-            if symbol == "NOPE":
-                return httpx.Response(
-                    200, json={"code": "SUCCESS", "data": {"t": None, "s": "no_data"}}
-                )
-            res = request.url.params["resolution"]
-            start = ts("2024-03-04")
-            step = 86400 if res == "1D" else 3600
-            n = 3
-            base = 20.0 if symbol in ("FPT", "ACB") else 1800.0
-            return httpx.Response(
-                200,
-                json={
-                    "code": "SUCCESS",
-                    "data": {
-                        "t": [start + i * step for i in range(n)],
-                        "o": [base + i for i in range(n)],
-                        "h": [base + i + 1 for i in range(n)],
-                        "l": [base + i - 1 for i in range(n)],
-                        "c": [base + i + 0.5 for i in range(n)],
-                        "v": [1000 * (i + 1) for i in range(n)],
-                    },
-                },
-            )
-        if "/stock/exchange/hose" in url:
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "stockSymbol": "FPT",
-                            "exchange": "hose",
-                            "stockType": "s",
-                            "companyNameVi": "FPT Corp",
-                        },
-                        {
-                            "stockSymbol": "CFPT2301",
-                            "exchange": "hose",
-                            "stockType": "w",
-                            "companyNameVi": "CW",
-                        },
-                        {
-                            "stockSymbol": "ACB",
-                            "exchange": "hose",
-                            "stockType": "s",
-                            "companyNameVi": "ACB Bank",
-                        },
-                    ]
-                },
-            )
-        if "/stock/group/VN30" in url:
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "stockSymbol": "ACB",
-                            "exchange": "hose",
-                            "stockType": "s",
-                            "companyNameVi": "ACB",
-                        },
-                    ]
-                },
-            )
-        if url.endswith("/stock/FPT"):
-            return httpx.Response(
-                200,
-                json={
-                    "data": {
-                        "stockSymbol": "FPT",
-                        "matchedPrice": 50100,
-                        "priceChangePercent": 1.11,
-                        "stockVol": 14372200,
-                        "exchangeSession": "LO",
-                    }
-                },
-            )
-        if url.endswith("/exchange-index/VNINDEX"):
-            return httpx.Response(
-                200, json={"data": {"indexValue": 1734.93, "changePercent": 0.01, "allQty": 6.5e8}}
-            )
-        return httpx.Response(404)
-
-    return handler
-
-
-def test_vietnam_prices_are_converted_from_thousand_vnd_and_daily_bars_end_at_the_close() -> None:
-    source = get_source("vietnam", mock_http(vietnam_handler()))
-    request = DownloadRequest("vietnam", "hose", ["FPT"], "1d", NOW - timedelta(days=900), NOW)
-    bars = source.fetch(source.plan(request)[0], request)
-    assert [b.close for b in bars] == [20500.0, 21500.0, 22500.0]
-    assert bars[0].end == datetime(2024, 3, 4, 7, 45, tzinfo=UTC), "14:45 Asia/Ho_Chi_Minh"
-
-
-def test_vietnam_intraday_bar_end_is_start_plus_resolution_and_the_period_is_clamped() -> None:
-    source = get_source("vietnam", mock_http(vietnam_handler()))
-    request = DownloadRequest("vietnam", "hose", ["FPT"], "1m", NOW - timedelta(days=400), NOW)
-    chunks = source.plan(request)
-    assert "clamped_start" in request.extra
-    assert chunks[0].start >= NOW - timedelta(days=32)
-    bars = source.fetch(chunks[0], request)
-    assert bars[0].end == datetime(2024, 3, 4, 0, 1, tzinfo=UTC)
-
-
-def test_vietnam_symbol_lists_exclude_warrants_and_support_groups_and_search() -> None:
-    source = get_source("vietnam", mock_http(vietnam_handler()))
-    hose = source.market("hose")
-    assert [s.symbol for s in source.symbols(hose)] == ["ACB", "FPT"]
-    assert [s.symbol for s in source.symbols(hose, group="VN30")] == ["ACB"]
-    assert [s.symbol for s in source.symbols(hose, query="fpt")] == ["FPT"]
-    assert "VN30" in [g.id for g in source.groups(hose)]
-    futures = source.symbols(source.market("futures"))
-    assert {s.symbol for s in futures} >= {"VN30F1M", "VN30F2M"}
-
-
-def test_vietnam_markets_are_flagged_and_indices_are_not_tradable() -> None:
-    markets = {m.id: m for m in get_source("vietnam", mock_http(vietnam_handler())).markets}
-    assert all(m.domestic for m in markets.values())
-    assert markets["index"].tradable is False and markets["hose"].tradable is True
-    assert markets["futures"].default_scale == 100_000.0
-    assert markets["hose"].profile == "vn_stock_hose"
-
-
-def test_vietnam_download_writes_vnd_prices_and_a_provenance_sidecar(settings: Settings) -> None:
-    result = downloads.run_download(
-        settings,
-        {"source": "vietnam", "market": "hose", "symbols": ["fpt", "ACB", "NOPE"], "interval": "1d",
-         "start": "2024-01-01", "end": "2024-12-31", "dataset_id": "vn_test"},
-        http=mock_http(vietnam_handler()),
-    )  # fmt: skip
-    assert (
-        result["rows"] == 6
-        and result["skipped"] == ["NOPE"]
-        and result["symbols"] == ["ACB", "FPT"]
-    )
-    frame = pl.read_parquet(settings.data_dir / "vn_test.parquet")
-    assert frame.columns == ["datetime", "symbol", "open", "high", "low", "close", "volume"]
-    assert frame.filter(pl.col("symbol") == "FPT")["close"].to_list() == [20500.0, 21500.0, 22500.0]
-    meta = downloads.read_meta(settings, "vn_test")
-    assert meta["source"] == "vietnam" and meta["market"] == "hose" and meta["skipped"] == ["NOPE"]
-
-
-def test_futures_are_scaled_by_the_contract_multiplier(settings: Settings) -> None:
-    downloads.run_download(
-        settings,
-        {"source": "vietnam", "market": "futures", "symbols": ["VN30F1M"], "interval": "1d",
-         "start": "2024-01-01", "end": "2024-12-31", "dataset_id": "vn30f"},
-        http=mock_http(vietnam_handler()),
-    )  # fmt: skip
-    close = pl.read_parquet(settings.data_dir / "vn30f.parquet")["close"].to_list()
-    assert close[0] == pytest.approx(1800.5 * 100_000)
-    assert downloads.read_meta(settings, "vn30f")["scale"] == 100_000.0
+# ---- Markets ---------------------------------------------------------------------------------
 
 
 def test_every_market_with_a_profile_closes_when_its_last_session_ends(
@@ -217,7 +57,6 @@ def test_a_market_without_a_profile_states_its_close() -> None:
         if not m.profile
     }
     assert closes[("dnse", "index")] == ("Asia/Ho_Chi_Minh", "14:45")
-    assert closes[("vietnam", "index")] == ("Asia/Ho_Chi_Minh", "14:45")
     others = {v for (source, _), v in closes.items() if source not in ("dnse", "vietnam")}
     assert others == {("UTC", "24:00")}
 
@@ -395,9 +234,9 @@ def test_no_data_at_all_is_an_error_with_advice(settings: Settings) -> None:
     with pytest.raises(DataError, match="returned no bars"):
         downloads.run_download(
             settings,
-            {"source": "vietnam", "market": "hose", "symbols": ["NOPE"], "interval": "1d",
+            {"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
              "start": "2024-01-01", "end": "2024-02-01", "dataset_id": "x"},
-            http=mock_http(vietnam_handler()),
+            http=mock_http(lambda request: httpx.Response(200, json=[])),
         )  # fmt: skip
 
 
@@ -558,25 +397,3 @@ def test_merge_join_adds_columns_and_save_as_writes_a_dataset(two: Settings) -> 
     assert saved["saved"]["rows"] == 180 and saved["saved"]["valid"] is True
     with pytest.raises(ConfigError, match="at least two"):
         dataset_query.merge(two, {"datasets": ["a"]})
-
-
-def test_a_bar_returned_by_two_adjacent_windows_is_stored_once(settings: Settings) -> None:
-    """Found against the real vendor: the Vietnam source returns the boundary day in both windows of a long
-    daily request (it showed up as a duplicate (symbol, datetime) in the panel validator)."""
-    result = downloads.run_download(
-        settings,
-        {"source": "vietnam", "market": "hose", "symbols": ["FPT"], "interval": "1d",
-         "start": "2016-01-01", "end": "2024-12-31", "dataset_id": "long"},
-        http=mock_http(vietnam_handler()),
-    )  # fmt: skip
-    assert (
-        len(
-            get_source("vietnam").plan(
-                DownloadRequest(
-                    "vietnam", "hose", ["FPT"], "1d", datetime(2016, 1, 1, tzinfo=UTC), NOW
-                )
-            )
-        )
-        > 1
-    )
-    assert result["rows"] == 3

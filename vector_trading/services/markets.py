@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 
 from vector_trading.errors import ConfigError
-from vector_trading.services.sources import SOURCES
+from vector_trading.services.sources import SOURCES, source_class
 from vector_trading.services.sources.base import Market
 
 #: The bar sizes of a market's datasets.
@@ -26,7 +26,8 @@ class BrokerMarket:
 
     @property
     def broker_name(self) -> str:
-        return SOURCES[self.broker].name
+        cls = SOURCES.get(self.broker)  # a source that is not installed is still named
+        return cls.name if cls else self.broker
 
     @property
     def currency(self) -> str:
@@ -43,7 +44,7 @@ class BrokerMarket:
 
     def _source_market(self) -> Market:
         first = self.source_markets[0]
-        return next(m for m in SOURCES[self.broker].markets if m.id == first)
+        return next(m for m in source_class(self.broker).markets if m.id == first)
 
 
 def _crypto(broker: str) -> tuple[BrokerMarket, BrokerMarket]:
@@ -61,6 +62,13 @@ MARKETS: tuple[BrokerMarket, ...] = (
     BrokerMarket("dnse_futures", "dnse", "futures", ("futures",)),
 )
 _BY_ID = {market.id: market for market in MARKETS}
+
+
+def available() -> tuple[BrokerMarket, ...]:
+    """The broker markets whose source is installed: ``bybit`` and ``okx`` are packages, so
+    their markets are listed and ranked only where the package is. A market of another source
+    stays known by id, and a dataset of it stays readable."""
+    return tuple(market for market in MARKETS if market.broker in SOURCES)
 
 
 def get(market_id: str) -> BrokerMarket:

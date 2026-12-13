@@ -269,13 +269,9 @@ def seconds(interval: str) -> int:
 def market_closes() -> dict[tuple[str, str], tuple[str, str]]:
     """``(source, market)`` to ``(time zone, close)`` of every market a source serves: where a
     resampled daily bar ends."""
-    from vector_trading.services.sources import SOURCES
+    from vector_trading.services.sources import known_closes
 
-    return {
-        (cls.id, market.id): (market.timezone, market.close)
-        for cls in SOURCES.values()
-        for market in cls.markets
-    }
+    return known_closes()
 
 
 def panel(settings: Settings, selection: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:

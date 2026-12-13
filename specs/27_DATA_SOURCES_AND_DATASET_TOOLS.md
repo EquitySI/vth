@@ -26,16 +26,24 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | Source | Bar end | Price unit |
 |---|---|---|
 | `binance` | open time + interval (UTC) | quote asset (USDT) |
-| `okx` | open time + interval (UTC); daily bars ask OKX for `1Dutc`, the day that starts 00:00 UTC | USDT |
-| `bybit` | open time + interval (UTC) | USDT |
-| `hyperliquid` | open time + interval (UTC) | USDC |
-| `dex` | open time + interval (UTC) | USD (the price of the pool's base token) |
+| `okx` (installable) | open time + interval (UTC); daily bars ask OKX for `1Dutc`, the day that starts 00:00 UTC | USDT |
+| `bybit` (installable) | open time + interval (UTC) | USDT |
+| `hyperliquid` (installable) | open time + interval (UTC) | USDC |
+| `dex` (installable) | open time + interval (UTC) | USD (the price of the pool's base token) |
 | `dnse` intraday | bar start + 1 minute | stocks VND (the vendor sends thousands; multiplied by 1,000); futures and indices points |
 | `dnse` daily | the market's close of the trading day, 14:45 Asia/Ho_Chi_Minh (07:45 UTC); UPCOM 15:00 (08:00 UTC) | as intraday |
-| `vietnam` intraday | bar start + resolution | VND (the vendor sends thousands; multiplied by 1,000) |
-| `vietnam` daily | the market's close of the day, 14:45 Asia/Ho_Chi_Minh (07:45 UTC); UPCOM 15:00 (08:00 UTC) | VND |
+| `vietnam` (installable) intraday | bar start + resolution | VND (the vendor sends thousands; multiplied by 1,000) |
+| `vietnam` (installable) daily | the market's close of the day, 14:45 Asia/Ho_Chi_Minh (07:45 UTC); UPCOM 15:00 (08:00 UTC) | VND |
 | `yahoo` daily | 00:00 UTC of the next day (so symbols of different exchanges line up) | listing currency |
+| `tradingview` intraday | bar start + interval (the latest bar only) | listing currency |
+| `tradingview` daily | 00:00 UTC of the day after the trading day, read in the exchange's own time zone (the last 3 bars only) | listing currency |
 | `synthetic` | open time + interval | arbitrary |
+
+`dnse`, `binance`, `yahoo`, `tradingview` and `synthetic` ship in core and work on a clean start. A source marked
+*installable* is a package of a community repository, not part of core: `vth plugins install vth-data-<name>
+--url <community URL> --folder data/<name>` installs it ([Spec 41](41_EXTENSION_INTERFACES.md) section 7); `vietnam`
+is `vth-data-vietnam-ssi` and keeps the source id `vietnam`. A dataset of a source that is not installed stays readable;
+refreshing or downloading it says the install command.
 
 A daily bar ends at its market's close, the end of the last session of the market's profile: a
 Vietnamese daily bar ends at 07:45 UTC (14:45 Hanoi), and an UPCOM one at 08:00 UTC (15:00 Hanoi). Every

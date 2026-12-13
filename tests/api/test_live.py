@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_api import wait_job
-from test_sources import mock_http, vietnam_handler
+from test_sources import binance_handler, mock_http
 
 from vector_trading import _core
 from vector_trading.errors import DataError
@@ -24,7 +24,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import downloads
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.settings import Settings, load_settings
-from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources import Http
 
 
 @pytest.fixture
@@ -50,21 +50,6 @@ def synthetic(settings: Settings, dataset_id: str, days_ago: int, **over: Any) -
         **over,
     }  # fmt: skip
     return downloads.run_download(settings, body)
-
-
-def test_vietnam_quotes_are_in_vnd_and_futures_use_the_last_bar() -> None:
-    source = get_source("vietnam", mock_http(vietnam_handler()))
-    [stock] = source.quotes(source.market("hose"), ["FPT", "NOPE"])
-    assert (stock.symbol, stock.price, stock.change_pct, stock.session) == (
-        "FPT",
-        50100.0,
-        1.11,
-        "LO",
-    )
-    [index] = source.quotes(source.market("index"), ["VNINDEX"])
-    assert index.price == 1734.93
-    [future] = source.quotes(source.market("futures"), ["VN30F1M"])
-    assert future.price == pytest.approx(1802.5 * 100_000)
 
 
 def test_a_bar_that_has_not_closed_is_never_stored(settings: Settings) -> None:
@@ -101,11 +86,11 @@ def test_the_live_feed_adds_new_bars_and_reports_quotes(settings: Settings) -> N
 def test_a_live_feed_survives_a_failed_poll_but_not_five(settings: Settings) -> None:
     now = datetime.now(UTC)
     body = {
-        "source": "vietnam", "market": "hose", "symbols": ["FPT"], "interval": "1d",
+        "source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT"], "interval": "1d",
         "start": (now - timedelta(days=900)).isoformat(), "end": now.isoformat(),
         "dataset_id": "vn", "live": True,
     }  # fmt: skip
-    downloads.run_download(settings, body, http=mock_http(vietnam_handler()))
+    downloads.run_download(settings, body, http=mock_http(binance_handler()))
     down = Http(httpx.MockTransport(lambda r: httpx.Response(503)), sleep=lambda s: None)
     messages: list[str] = []
     with pytest.raises(DataError):

@@ -112,9 +112,7 @@ def test_the_eight_markets_and_their_source_markets() -> None:
         "Asia/Ho_Chi_Minh",
         None,
     )
-    spot = markets.get("okx_spot")
-    assert (spot.currency, spot.timezone, spot.source_market) == ("USDT", "UTC", "spot-usdt")
-    for market in markets.MARKETS:
+    for market in markets.available():
         known = {m.id: m for m in SOURCES[market.broker].markets}
         assert {known[m].currency for m in market.source_markets} == {market.currency}
         assert {known[m].timezone for m in market.source_markets} == {market.timezone}
@@ -226,63 +224,6 @@ def test_a_ranking_without_any_value_saves_nothing(settings: Settings, tickers: 
     assert not (settings.data_dir / "markets" / "binance_spot.json").exists()
 
 
-def test_bybit_ranks_by_turnover(settings: Settings) -> None:
-    rows = [
-        {"symbol": "AAAUSDT", "status": "Trading", "quoteCoin": "USDT", "baseCoin": "AAA"},
-        {"symbol": "BBBUSDT", "status": "Trading", "quoteCoin": "USDT", "baseCoin": "BBB"},
-        {"symbol": "OFFUSDT", "status": "Closed", "quoteCoin": "USDT"},
-    ]
-    tickers = [
-        {"symbol": "AAAUSDT", "turnover24h": "10"},
-        {"symbol": "BBBUSDT", "turnover24h": "20"},
-        {"symbol": "OFFUSDT", "turnover24h": "99"},
-    ]
-    vendor = Vendor(
-        {
-            "/v5/market/instruments-info": {"retCode": 0, "result": {"list": rows}},
-            "/v5/market/tickers": {"retCode": 0, "result": {"list": tickers}},
-        }
-    )
-    found = symbol_lists.get(settings, "bybit_spot", vendor.http())["symbols"]
-    assert [(e["symbol"], e["value_per_day"]) for e in found] == [
-        ("BBBUSDT", 20.0),
-        ("AAAUSDT", 10.0),
-    ]
-    assert vendor.calls() == [
-        "api.bybit.com/v5/market/instruments-info",
-        "api.bybit.com/v5/market/tickers",
-    ]
-    assert {r.url.params["category"] for r in vendor.requests} == {"spot"}
-
-
-def test_an_okx_swap_ranks_by_base_volume_times_last_price(settings: Settings) -> None:
-    rows = [
-        {"instId": f"{base}-USDT-SWAP", "state": "live", "settleCcy": "USDT", "ctValCcy": base}
-        for base in ("DEAR", "CHEAP", "NOPRICE")
-    ]
-    tickers = [
-        {"instId": "DEAR-USDT-SWAP", "volCcy24h": "2", "last": "1000"},
-        {"instId": "CHEAP-USDT-SWAP", "volCcy24h": "500", "last": "2"},
-        {"instId": "NOPRICE-USDT-SWAP", "volCcy24h": "900"},
-    ]
-    vendor = Vendor(
-        {
-            "/api/v5/public/instruments": {"code": "0", "data": rows},
-            "/api/v5/market/tickers": {"code": "0", "data": tickers},
-        }
-    )
-    found = symbol_lists.get(settings, "okx_perp", vendor.http())["symbols"]
-    assert [(e["symbol"], e["value_per_day"]) for e in found] == [
-        ("DEAR-USDT-SWAP", 2000.0),
-        ("CHEAP-USDT-SWAP", 1000.0),
-        ("NOPRICE-USDT-SWAP", None),
-    ]
-    assert vendor.calls() == [
-        "www.okx.com/api/v5/public/instruments",
-        "www.okx.com/api/v5/market/tickers",
-    ]
-
-
 def test_dnse_stock_takes_the_vn100_basket_in_its_order(settings: Settings) -> None:
     vendor = _dnse()
     found = symbol_lists.get(settings, "dnse_stock", vendor.http())
@@ -309,7 +250,7 @@ def test_dnse_futures_takes_every_contract_and_asks_nobody(settings: Settings) -
     assert found["default_count"] == 4 and vendor.requests == []
 
 
-@pytest.mark.parametrize("source", ["vietnam", "yahoo", "hyperliquid", "dex", "synthetic"])
+@pytest.mark.parametrize("source", ["yahoo", "tradingview", "synthetic"])
 def test_the_other_sources_rank_nothing(source: str) -> None:
     vendor = Vendor({})
     found = get_source(source, vendor.http())

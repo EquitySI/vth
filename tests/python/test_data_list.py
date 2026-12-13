@@ -155,7 +155,7 @@ def home(tmp_path: Path) -> Iterator[Home]:
 def test_every_market_is_listed_as_not_downloaded_until_its_dataset_exists(home: Home) -> None:
     rows = home.ok("data", "list", "--all")["items"]
     assert [r["id"] for r in rows] == [
-        f"{market.id}_{bar}" for market in markets.MARKETS for bar in ("1m", "1d")
+        f"{market.id}_{bar}" for market in markets.available() for bar in ("1m", "1d")
     ]
     assert {r["state"] for r in rows} == {"not_downloaded"}
     first = rows[0]
@@ -176,8 +176,8 @@ def test_every_market_is_listed_as_not_downloaded_until_its_dataset_exists(home:
 
     home.download("binance_spot_1d")
     rows = home.ok("data", "list", "--all")["items"]
-    assert len(rows) == 16 and rows[0]["id"] == "binance_spot_1d"
-    assert [r["state"] for r in rows].count("not_downloaded") == 15
+    assert len(rows) == 2 * len(markets.available()) and rows[0]["id"] == "binance_spot_1d"
+    assert [r["state"] for r in rows].count("not_downloaded") == 2 * len(markets.available()) - 1
     # the list is the market's, so the 1m row has it too
     assert rows[1]["id"] == "binance_spot_1m"
     assert rows[1]["listed"] == ["AAAUSDT", "BBBUSDT", "CCCUSDT"]
@@ -226,10 +226,10 @@ def test_list_and_show_open_no_socket(home: Home, monkeypatch: pytest.MonkeyPatc
 def test_a_damaged_symbol_list_does_not_hide_the_datasets(home: Home) -> None:
     folder = home.settings.data_dir / "markets"
     folder.mkdir()
-    (folder / "okx_spot.json").write_text("{")
+    (folder / "binance_spot.json").write_text("{")
     envelope = home.run("data", "list", "--all")
-    assert envelope["ok"] and len(envelope["data"]["items"]) == 16
-    assert len(envelope["warnings"]) == 1 and "okx_spot.json" in envelope["warnings"][0]
+    assert envelope["ok"] and len(envelope["data"]["items"]) == 2 * len(markets.available())
+    assert len(envelope["warnings"]) == 1 and "binance_spot.json" in envelope["warnings"][0]
 
 
 # -- the download by list ------------------------------------------------------------------------

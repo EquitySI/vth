@@ -14,7 +14,7 @@ import polars as pl
 from vector_trading.errors import DataError
 from vector_trading.services import data as data_service
 from vector_trading.services import data_cache, dataset_meta, downloads, markets, symbol_lists
-from vector_trading.services.markets import BARS, MARKETS, BrokerMarket
+from vector_trading.services.markets import BARS, MARKETS, BrokerMarket, available
 from vector_trading.services.settings import Settings
 
 
@@ -123,7 +123,7 @@ def items(settings: Settings, everything: bool = False) -> tuple[list[dict[str, 
         held = {row["id"] for row in rows}
         rows += [
             _not_downloaded(settings, market, bar, warnings)
-            for market in MARKETS
+            for market in available()
             for bar in BARS
             if markets.dataset_id(market.id, bar) not in held
         ]
