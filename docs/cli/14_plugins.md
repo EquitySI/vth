@@ -266,3 +266,10 @@ vth plugins js-list [--json]
   of section 4 and the git sign-in of section 5 are the same as for Python packages. `js-install`
   contacts only the host of the URL you typed and runs no pip, so the pip and package-code parts of
   section 7 do not apply to it.
+
+## 9. Write your own
+
+Four short guides, ten steps each, start from a template folder of a community repository:
+[your first data source](../extending/data-source.md),
+[execution algorithm](../extending/execution-algo.md), [broker](../extending/broker.md) and
+[JS plugin](../extending/js-plugin.md).

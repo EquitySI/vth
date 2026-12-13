@@ -9,6 +9,7 @@
 | [`cli/`](cli/README.md) | Developers and AI agents who **implement** or **drive** the `vth` command line | Every command, flag, input, output (text and JSON), exit code, schema and build rule |
 | [`ADD_A_CONNECTOR.md`](ADD_A_CONNECTOR.md) | Developers adding a venue | The three venue modes, the renderer command, what a half may override, and the review checklist |
 | [`venue-template/`](venue-template/REQUIREMENTS.md) | Developers adding a venue | The one-input template, its requirement tags and the mutation matrix that proves them |
+| [`extending/`](extending/data-source.md) | Developers who extend vth | "Your first ..." in ten steps: a [data source](extending/data-source.md), an [execution algorithm](extending/execution-algo.md), a [broker](extending/broker.md) and a [JS plugin](extending/js-plugin.md), each from a template folder of a community repository |
 | [`releasing.md`](releasing.md) | The release owner and developers who change dependencies or release keys | The owner's offline signing key, signing and publishing a draft release, keeping the dependency lock with `make lock`, and key rotation, loss and compromise |
 
 The authoritative design lives in [`../specs/`](../specs/00_INDEX.md). The documents here restate the

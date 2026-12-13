@@ -174,6 +174,17 @@ def test_a_guide_prints_no_credential(name: str) -> None:
     assert "BEGIN PRIVATE KEY" not in text
 
 
+@pytest.mark.parametrize("path", ["docs/README.md", "docs/cli/14_plugins.md"])
+def test_the_docs_index_and_the_plugins_page_link_the_four_guides(path: str) -> None:
+    text = (REPO / path).read_text(encoding="utf-8")
+    here = (REPO / path).parent
+    targets = {
+        (here / t).resolve() for t in re.findall(r"\]\(([^)#\s]+)\)", text) if "://" not in t
+    }
+    for name in ALL_GUIDES:
+        assert (GUIDES / name).resolve() in targets, f"{path} does not link {name}"
+
+
 # ---------------------------------------------------------------------- every command is real
 
 
