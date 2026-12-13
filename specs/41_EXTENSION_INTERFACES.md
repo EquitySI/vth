@@ -310,7 +310,7 @@ command to copy, as it does for Python packages. A JS change needs no restart.
 
 Wire protocol `vth.plugin.v1`: JSON messages through `postMessage`, at most 1 MB each, at most 50
 messages per second per plugin. The host drops a message whose `event.source` is not that
-plugin's iframe. A 2 KB shim the host serves with the plugin exposes `window.vth`.
+plugin's iframe. A small shim (about 3 KB) the host serves with the plugin exposes `window.vth`.
 
 | Method | Params | Result |
 |---|---|---|
@@ -321,13 +321,26 @@ plugin's iframe. A 2 KB shim the host serves with the plugin exposes `window.vth
 | `vth.market.unsubscribe(id)` | `{subscription}` | null |
 | `vth.ui.setTitle(text)` | `{text}`, at most 80 characters | null |
 | `vth.ui.onTheme(cb)` | none (client side) | a `theme` event, `"light"` or `"dark"` |
+| `vth.ui.setStatus({state, detail?})` | `{state, detail?}`, `state` is `"running"` or `"disconnected"`, `detail` at most 200 characters | null; the tab shows the state |
+| `vth.ui.setQuery(params)` | `{params}`: an object of at most 20 keys (`[A-Za-z0-9_-]`, 1 to 40) with string values of at most 200 characters | null; the host replaces the query of the address with it |
+| `vth.ui.onRetry(cb)` | none (client side) | a `retry` event: the person pressed **Retry now**, so the plugin tries its connection again at once |
 
 On the wire a request is `{protocol, id, method, params?}`, a response is `{protocol, id, result}`
 or `{protocol, id, error: {code, message}}` with `code` one of `PERMISSION`, `NOT_FOUND`,
 `INVALID`, `RATE_LIMITED`, `TOO_LARGE`, `INTERNAL`, and an event is `{protocol, event, subscription?,
 data}`. `market.*` needs `market.read` in the manifest. **There is no method to place or cancel an
 order, read an account, a token or a file, use the clipboard, or reach the gateway.** The
-`hostRequest` schema has exactly these six methods, so a message with another name is invalid.
+`hostRequest` schema has exactly these eight methods, so a message with another name is invalid.
+
+**The state of a tab.** The tab shows one of `loading`, `running`, `disconnected`, `blocked` and `crashed`.
+`running` and `disconnected` come from `vth.ui.setStatus`; the host derives the other two itself.
+`blocked`: the frame's content security policy stopped a load or a connection (the shim reports the
+`securitypolicyviolation` event). `crashed`: an uncaught error or rejected promise in the frame, a
+message the host dropped (one with no usable `id`, over 1 MB or over the rate; a request with an `id` that is invalid gets an `INVALID` error and is no crash), or no message for 30 seconds (the
+shim sends an `alive` message every 10 seconds). `blocked` and `crashed` stay until **Retry now**,
+which starts the frame again; from `disconnected` it sends the `retry` event. `vth.ui.setQuery`
+replaces the address with `replace`, never `push`, so a call adds no history entry. The shim reports
+to the host with a `pluginEvent` message (`alive`, `violation`, `error`): it has no id and no answer.
 
 ### 8.5 The app
 

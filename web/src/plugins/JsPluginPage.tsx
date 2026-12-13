@@ -1,0 +1,134 @@
+import { useState } from "react";
+import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { errorText } from "../api/cli";
+import { Badge, Notice, Screen, Skeleton, Stack, Text, useDevice } from "../design/primitives";
+import type { Run, RunState } from "./host";
+import { JsPluginFrame } from "./JsPluginFrame";
+import { useJsPlugins } from "./useJsPlugins";
+
+const LABEL: Record<RunState, string> = {
+  loading: "Loading",
+  running: "Running",
+  disconnected: "Disconnected",
+  blocked: "Blocked by policy",
+  crashed: "Stopped",
+};
+const TONE: Record<RunState, "info" | "success" | "warning" | "danger"> = {
+  loading: "info",
+  running: "success",
+  disconnected: "warning",
+  blocked: "danger",
+  crashed: "danger",
+};
+const HELP: Partial<Record<RunState, string>> = {
+  disconnected: "The plugin says its connection is down; it tries again by itself.",
+  blocked: "The plugin tried to reach a place its manifest does not list, and the sandbox stopped it.",
+  crashed: "The plugin threw an error, sent a message the host dropped, or sent nothing for 30 seconds.",
+};
+
+/** `/plugins/js/<name>?<query>`: one installed JS plugin in its own tab. The URL and its query are the view: the
+ *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). On a
+ *  phone or tablet the tab is read-only: it shows the plugin and its state, with no Retry now. */
+export function JsPluginPage() {
+  const { name = "" } = useParams();
+  const { search } = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const { platform } = useDevice();
+  const plugins = useJsPlugins();
+  const [title, setTitle] = useState<string | null>(null);
+  const [run, setRun] = useState<Run>({ state: "loading", detail: null });
+  const [retryToken, setRetryToken] = useState(0);
+  const [frameKey, setFrameKey] = useState(0);
+  // The frame reads the address once per start: a query the plugin wrote itself must not start it again.
+  const [frameQuery, setFrameQuery] = useState(search);
+  const item = plugins.data?.find((row) => row.name === name);
+
+  if (plugins.isPending) {
+    return (
+      <Screen title="Plugin">
+        <Skeleton label="Loading the plugin" shape="rows" rows={3} />
+      </Screen>
+    );
+  }
+  if (plugins.isError) {
+    return (
+      <Screen title="Plugin">
+        <Notice tone="danger" title="The JS plugins did not load" action={{ label: "Try again", onPress: () => void plugins.refetch() }}>
+          {errorText(plugins.error)}
+        </Notice>
+      </Screen>
+    );
+  }
+  if (!item) {
+    return (
+      <Screen title="Plugin">
+        <Notice tone="warning" title={`No JS plugin named ${name} is installed`}>
+          Install one with a command in a terminal; the Plugins page, tab JS plugins, shows the command.
+        </Notice>
+      </Screen>
+    );
+  }
+  if (item.status !== "ok") {
+    return (
+      <Screen title={item.title}>
+        <Notice tone="danger" title="This plugin does not load">
+          {item.error ?? "Its manifest or files are not valid."}
+        </Notice>
+      </Screen>
+    );
+  }
+  const restart = run.state === "crashed" || run.state === "blocked";
+  const retry = () => {
+    if (restart) {
+      setRun({ state: "loading", detail: null });
+      setFrameQuery(search);
+      setFrameKey((count) => count + 1);
+    } else {
+      setRetryToken((count) => count + 1);
+    }
+  };
+  const help = HELP[run.state];
+  return (
+    <Screen
+      title={title ?? item.title}
+      subtitle={`${item.name} ${item.version}`}
+      aside={
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Badge label={LABEL[run.state]} tone={TONE[run.state]} dot announce />
+          <Badge quiet label={item.connect.length === 0 ? "No network" : `Connects to ${item.connect.join(", ")}`} icon="lock" />
+        </Stack>
+      }
+    >
+      <Stack gap={3}>
+        <Text size="sm" tone="muted">
+          {item.sends}
+        </Text>
+        {help ? (
+          <Notice
+            tone={TONE[run.state] === "danger" ? "danger" : "warning"}
+            title={LABEL[run.state]}
+            action={platform === "pc" ? { label: "Retry now", onPress: retry } : undefined}
+          >
+            {run.detail ? `${help} ${run.detail}` : help}
+          </Notice>
+        ) : null}
+        <div style={{ height: "calc(100vh - 260px)", minHeight: 480 }}>
+          <JsPluginFrame
+            key={`${item.name}@${item.version}@${item.commit ?? ""}@${frameKey}`}
+            item={item}
+            query={frameQuery}
+            onTitle={setTitle}
+            onRun={setRun}
+            onQuery={(params) => setSearchParams(params, { replace: true })}
+            retryToken={retryToken}
+          />
+        </div>
+        {platform === "pc" ? null : (
+          <Text size="sm" tone="muted">
+            Plugins are changed on the PC. This tab only shows the plugin.
+          </Text>
+        )}
+      </Stack>
+    </Screen>
+  );
+}

@@ -278,7 +278,7 @@
       }
     },
     "hostEvent": {
-      "description": "Host to plugin, with no request: a bar of a subscription, or a theme change.",
+      "description": "Host to plugin, with no request: a bar of a subscription, a theme change, or a retry (the person pressed Retry now; the plugin tries its connection again at once).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -292,7 +292,8 @@
         "event": {
           "enum": [
             "bar",
-            "theme"
+            "theme",
+            "retry"
           ]
         },
         "subscription": {
@@ -633,8 +634,130 @@
         },
         {
           "$ref": "#/$defs/call_ui_setTitle"
+        },
+        {
+          "$ref": "#/$defs/call_ui_setStatus"
+        },
+        {
+          "$ref": "#/$defs/call_ui_setQuery"
         }
       ]
+    },
+    "call_ui_setStatus": {
+      "description": "Request: ui.setStatus. The plugin reports the state of its own connection; the tab shows it. The host derives blocked and crashed itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "ui.setStatus"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "running",
+                "disconnected"
+              ]
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      }
+    },
+    "result_ui_setStatus": {
+      "type": "null"
+    },
+    "call_ui_setQuery": {
+      "description": "Request: ui.setQuery. The plugin writes its view state into the query of the address; the host applies it by replacing the address, never by pushing history. The whole query is replaced; an empty object clears it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "ui.setQuery"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "params"
+          ],
+          "properties": {
+            "params": {
+              "type": "object",
+              "maxProperties": 20,
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      }
+    },
+    "result_ui_setQuery": {
+      "type": "null"
+    },
+    "pluginEvent": {
+      "description": "Plugin to host, sent by the shim and not a request: it has no id and no answer. `alive` every 10 s; `violation` when the frame's content security policy stopped a load or a connection (data: the blocked address, at most 500 characters); `error` for an uncaught error or a rejected promise (data: the message, at most 500 characters).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "event"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "event": {
+          "enum": [
+            "alive",
+            "violation",
+            "error"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
     }
   }
 }

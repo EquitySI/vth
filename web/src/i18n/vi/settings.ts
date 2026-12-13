@@ -22,6 +22,9 @@ export const settings: Readonly<Record<string, string>> = {
   // Plugins: what the old page said and the design's does not, kept (Spec 37 sections 4 and 5).
   "Installing a package runs its code with your rights, and that code places orders (connectors) or chooses child orders (execution). Install only a source you reviewed, pinned to a commit you reviewed. A host can serve a commit that is on no branch or tag of the repository, so the URL does not prove that a typed commit belongs to it.":
     "Cài một gói là chạy mã của nó với quyền của bạn, và mã đó đặt lệnh (connector) hoặc chia lệnh con (execution). Chỉ cài từ nguồn bạn đã xem, ghim vào một commit bạn đã xem. Một host có thể trả về commit không nằm trên nhánh hay tag nào của repository, nên URL không chứng minh một commit đã gõ thuộc về nó.",
+  "Plugin kinds": "Loại plugin",
+  "Python packages": "Gói Python",
+  "JS plugins": "Plugin JS",
   "The vth of your PATH": "vth trong PATH của bạn",
   "No vth was found next to the Python of this vth, so the commands start with vth from your PATH. Check that it is the same environment.":
     "Không thấy vth cạnh Python của vth này, nên các lệnh bắt đầu bằng vth trong PATH của bạn. Hãy kiểm tra đó là cùng một môi trường.",

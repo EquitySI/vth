@@ -25,6 +25,7 @@ import { useDockState } from "./dock/useDockState";
 import { usePageContext } from "./dock/usePageContext";
 import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
 import { PaletteHost } from "./workspace/PaletteHost";
+import { SidebarPlugins } from "./workspace/sidebarPlugins";
 import { hasScreen, useRouteTable } from "./workspace/routeTable";
 import { useShell } from "./workspace/useShell";
 import { useShortcuts } from "./workspace/useShortcuts";
@@ -158,6 +159,7 @@ function Workspace() {
           onDismissHalted={() => setHalted(null)}
           topBarAlerts={alerts.bell}
           toasts={alerts.toasts}
+          sidebarExtra={(link) => <SidebarPlugins address={address} link={link} />}
           dockOpen={dock.open}
           dockBusy={busyBot !== null && !dock.open}
           onToggleDock={() => patchDock((state) => ({ open: !state.open }))}
