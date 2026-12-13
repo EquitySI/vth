@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHost } from "./host";
+import { createHost, type Run } from "./host";
 import { MAX_MESSAGE_BYTES, PROTOCOL, RateLimit, checkRequest } from "./protocol";
 
 const history = { datetime: ["2024-01-02T00:00:00Z"], symbol: ["AAA"], open: [1], high: [2], low: [0.5], close: [1.5], volume: [10] };
 
 function make(permissions: string[] = ["market.read"]) {
   const sent: Record<string, any>[] = [];
+  const runs: Run[] = [];
+  const queries: Record<string, string>[] = [];
   const titles: string[] = [];
   const reads = {
     datasets: vi.fn(async () => [{ id: "d1", source: "synthetic", market: "random-walk", interval: "1d", symbols: ["AAA"] }]),
@@ -19,8 +21,10 @@ function make(permissions: string[] = ["market.read"]) {
     reads,
     reply: (message) => sent.push(message),
     setTitle: (text) => titles.push(text),
+    onRun: (run) => runs.push(run),
+    setQuery: (params) => queries.push(params),
   });
-  return { host, sent, titles, reads };
+  return { host, sent, titles, reads, runs, queries };
 }
 const call = (id: number, method: string, params?: unknown) => ({ protocol: PROTOCOL, id, method, ...(params === undefined ? {} : { params }) });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -116,6 +120,99 @@ describe("the host", () => {
     reads.history.mockResolvedValue({ ...history, datetime: ["2024-01-04T00:00:00Z"] });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent.length).toBe(before);
+  });
+});
+
+const last = (runs: Run[]) => runs.at(-1);
+const tell = (event: string, data?: string) => ({ protocol: PROTOCOL, event, ...(data === undefined ? {} : { data }) });
+
+describe("vth.ui.setStatus", () => {
+  it("shows what the plugin reports, and refuses another state", async () => {
+    const { host, sent, runs } = make();
+    expect(last(runs)).toEqual({ state: "loading", detail: null });
+    host.handle(call(1, "hello"));
+    expect(last(runs)?.state).toBe("running");
+    host.handle(call(2, "ui.setStatus", { state: "disconnected", detail: "retrying in 5 s" }));
+    expect(last(runs)).toEqual({ state: "disconnected", detail: "retrying in 5 s" });
+    host.handle(call(3, "ui.setStatus", { state: "running" }));
+    expect(last(runs)).toEqual({ state: "running", detail: null });
+    host.handle(call(4, "ui.setStatus", { state: "blocked" }));
+    await settle();
+    expect(sent.find((m) => m.id === 4)?.error.code).toBe("INVALID");
+    expect(sent.find((m) => m.id === 2)?.result).toBeNull();
+  });
+  it("derives blocked from a policy violation and keeps it over the plugin's own report, until retry", async () => {
+    const { host, sent, runs } = make();
+    host.handle(tell("violation", "https://example.org/"));
+    expect(last(runs)?.state).toBe("blocked");
+    expect(last(runs)?.detail).toContain("https://example.org/");
+    host.handle(call(1, "ui.setStatus", { state: "running" }));
+    expect(last(runs)?.state).toBe("blocked");
+    host.retry();
+    expect(last(runs)?.state).toBe("running");
+    await settle();
+    expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, event: "retry" });
+  });
+  it("derives crashed from an error, a dropped message and a rate overflow", () => {
+    for (const bad of [tell("error", "boom"), { protocol: PROTOCOL, method: "hello" }, { protocol: PROTOCOL, id: 0, method: "hello" }]) {
+      const { host, runs } = make();
+      host.handle(bad);
+      expect(last(runs)?.state).toBe("crashed");
+    }
+    const { host, runs } = make();
+    for (let id = 1; id <= 51; id += 1) host.handle(call(id, "ui.setStatus", { state: "running" }));
+    expect(last(runs)?.state).toBe("crashed");
+  });
+  it("answers a bad request with INVALID and stays running: only a message with no id is dropped", async () => {
+    const { host, sent, runs } = make();
+    host.handle(call(1, "hello"));
+    host.handle(call(2, "orders.place"));
+    await settle();
+    expect(sent.find((m) => m.id === 2)?.error.code).toBe("INVALID");
+    expect(last(runs)?.state).toBe("running");
+  });
+  it("is crashed after 30 s without a message, and an alive message keeps it running", async () => {
+    vi.useFakeTimers();
+    const { host, runs } = make();
+    host.handle(call(1, "hello"));
+    await vi.advanceTimersByTimeAsync(25_000);
+    host.handle(tell("alive"));
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(last(runs)?.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(last(runs)).toMatchObject({ state: "crashed" });
+    host.dispose();
+  });
+});
+
+describe("vth.ui.setQuery", () => {
+  it("hands the query to the page and answers null", async () => {
+    const { host, sent, queries } = make();
+    host.handle(call(1, "ui.setQuery", { params: { symbol: "AAA", range: "1M" } }));
+    host.handle(call(2, "ui.setQuery", { params: {} }));
+    await settle();
+    expect(queries).toEqual([{ symbol: "AAA", range: "1M" }, {}]);
+    expect(sent.map((m) => m.result)).toEqual([null, null]);
+  });
+  it("refuses a bad key, a non-string value, too many keys and a long value", async () => {
+    const { host, sent, queries } = make();
+    host.handle(call(1, "ui.setQuery", { params: { "bad key": "x" } }));
+    host.handle(call(2, "ui.setQuery", { params: { a: 1 } }));
+    host.handle(call(3, "ui.setQuery", { params: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`k${i}`, "v"])) }));
+    host.handle(call(4, "ui.setQuery", { params: { a: "x".repeat(201) } }));
+    await settle();
+    expect(queries).toEqual([]);
+    expect(sent.map((m) => m.error?.code)).toEqual(["INVALID", "INVALID", "INVALID", "INVALID"]);
+  });
+});
+
+describe("retry", () => {
+  it("is a host event the plugin hears, with no data", async () => {
+    const { host, sent } = make();
+    host.handle(call(1, "ui.setStatus", { state: "disconnected" }));
+    host.retry();
+    await settle();
+    expect(sent.at(-1)).toEqual({ protocol: PROTOCOL, event: "retry" });
   });
 });
 

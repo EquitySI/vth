@@ -42,22 +42,24 @@ __all__ = [
 
 PLUGINS_DIR_ENV: Final = "VT_PLUGINS_JS_DIR"
 MANIFEST_FILE: Final = "vth-plugin.json"
-#: Where the host serves its own 2 KB shim: a plugin has no file of this name.
+#: Where the host serves its own small shim: a plugin has no file of this name.
 SHIM_PATH: Final = "__vth__/shim.js"
 HISTORY_MAX: Final = 5000
 HISTORY_DEFAULT: Final = 1000
 
-#: The shim the host serves to every plugin (about 2 KB): ``window.vth`` over ``postMessage``.
+#: The shim the host serves to every plugin (about 3 KB): ``window.vth`` over ``postMessage``.
 SHIM_SOURCE: Final = """(function () {
   "use strict";
-  var P = "vth.plugin.v1", n = 0, pending = {}, subs = {}, themeCbs = [];
+  var P = "vth.plugin.v1", n = 0, pending = {}, subs = {}, themeCbs = [], retryCbs = [];
+  function post(m) { m.protocol = P; parent.postMessage(m, "*"); }
+  function report(event, data) { post({ event: event, data: String(data).slice(0, 500) }); }
   function send(method, params) {
     return new Promise(function (resolve, reject) {
       var id = ++n;
       pending[id] = { resolve: resolve, reject: reject };
-      var m = { protocol: P, id: id, method: method };
+      var m = { id: id, method: method };
       if (params !== undefined) m.params = params;
-      parent.postMessage(m, "*");
+      post(m);
     });
   }
   window.addEventListener("message", function (e) {
@@ -75,7 +77,17 @@ SHIM_SOURCE: Final = """(function () {
       } else p.resolve(m.result);
     } else if (m.event === "bar" && subs[m.subscription]) subs[m.subscription](m.data);
     else if (m.event === "theme") themeCbs.forEach(function (cb) { cb(m.data); });
+    else if (m.event === "retry") retryCbs.forEach(function (cb) { cb(); });
   });
+  document.addEventListener("securitypolicyviolation", function (e) {
+    report("violation", e.blockedURI || e.violatedDirective);
+  });
+  window.addEventListener("error", function (e) { report("error", e.message); });
+  window.addEventListener("unhandledrejection", function (e) {
+    report("error", e.reason && e.reason.message || e.reason);
+  });
+  setInterval(function () { post({ event: "alive" }); }, 10000);
+  post({ event: "alive" });
   window.vth = {
     hello: function () { return send("hello"); },
     market: {
@@ -94,7 +106,10 @@ SHIM_SOURCE: Final = """(function () {
     },
     ui: {
       setTitle: function (text) { return send("ui.setTitle", { text: text }); },
-      onTheme: function (cb) { themeCbs.push(cb); }
+      setStatus: function (s) { return send("ui.setStatus", s); },
+      setQuery: function (params) { return send("ui.setQuery", { params: params }); },
+      onTheme: function (cb) { themeCbs.push(cb); },
+      onRetry: function (cb) { retryCbs.push(cb); }
     }
   };
 })();

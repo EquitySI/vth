@@ -137,7 +137,7 @@ def test_the_entry_page_gets_the_shim_first_and_the_shim_is_served(
     shim = client.get("/plugins-static/demo/folder/__vth__/shim.js")
     assert shim.status_code == 200
     assert "window.vth" in shim.text
-    assert len(shim.content) < 2600
+    assert len(shim.content) < 3300
     assert shim.headers["content-security-policy"].startswith("default-src 'none'")
 
 

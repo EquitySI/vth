@@ -19,7 +19,17 @@ export type Request =
   | { id: number; method: "market.history"; params: { dataset: string; symbols?: string[]; start?: string; end?: string; limit?: number } }
   | { id: number; method: "market.subscribe"; params: { dataset: string; symbols: string[] } }
   | { id: number; method: "market.unsubscribe"; params: { subscription: string } }
-  | { id: number; method: "ui.setTitle"; params: { text: string } };
+  | { id: number; method: "ui.setTitle"; params: { text: string } }
+  | { id: number; method: "ui.setStatus"; params: { state: "running" | "disconnected"; detail?: string } }
+  | { id: number; method: "ui.setQuery"; params: { params: Record<string, string> } };
+
+/** What the shim reports without a request: it has no id and no answer. */
+export type PluginEvent = { event: "alive" } | { event: "violation" | "error"; data: string };
+
+export const QUERY_KEYS_MAX = 20;
+export const QUERY_VALUE_MAX = 200;
+export const STATUS_DETAIL_MAX = 200;
+const QUERY_KEY = /^[A-Za-z0-9_-]{1,40}$/;
 
 export type Checked = { ok: true; request: Request } | { ok: false; id: number | null; message: string };
 
@@ -77,9 +87,39 @@ export function checkRequest(data: unknown): Checked {
         return refuse(`ui.setTitle: text is a string of at most ${TITLE_MAX} characters`);
       }
       return { ok: true, request: { id, method: "ui.setTitle", params: { text: params.text } } };
+    case "ui.setStatus":
+      if (!isObject(params) || !onlyKeys(params, ["state", "detail"]) || (params.state !== "running" && params.state !== "disconnected")) {
+        return refuse('ui.setStatus: state is "running" or "disconnected"');
+      }
+      if (params.detail !== undefined && !(typeof params.detail === "string" && params.detail.length <= STATUS_DETAIL_MAX)) {
+        return refuse(`ui.setStatus: detail is a string of at most ${STATUS_DETAIL_MAX} characters`);
+      }
+      return { ok: true, request: { id, method: "ui.setStatus", params: params as { state: "running" | "disconnected"; detail?: string } } };
+    case "ui.setQuery": {
+      const query = isObject(params) && onlyKeys(params, ["params"]) ? params.params : undefined;
+      const entries = isObject(query) ? Object.entries(query) : null;
+      if (
+        entries === null ||
+        entries.length > QUERY_KEYS_MAX ||
+        !entries.every(([key, value]) => QUERY_KEY.test(key) && typeof value === "string" && value.length <= QUERY_VALUE_MAX)
+      ) {
+        return refuse(`ui.setQuery: params is an object of at most ${QUERY_KEYS_MAX} keys with string values of at most ${QUERY_VALUE_MAX} characters`);
+      }
+      return { ok: true, request: { id, method: "ui.setQuery", params: { params: Object.fromEntries(entries) as Record<string, string> } } };
+    }
     default:
       return refuse("unknown method");
   }
+}
+
+/** A report of the shim, or null. */
+export function checkPluginEvent(data: unknown): PluginEvent | null {
+  if (!isObject(data) || data.protocol !== PROTOCOL || data.id !== undefined || !onlyKeys(data, ["protocol", "event", "data"])) return null;
+  if (data.event === "alive" && data.data === undefined) return { event: "alive" };
+  if ((data.event === "violation" || data.event === "error") && typeof data.data === "string" && data.data.length <= 500) {
+    return { event: data.event, data: data.data };
+  }
+  return null;
 }
 
 /** The size of a message as JSON, or Infinity when it cannot be written as JSON. */

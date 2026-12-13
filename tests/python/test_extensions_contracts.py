@@ -503,6 +503,8 @@ def test_the_schema_is_a_valid_json_schema_with_every_method() -> None:
         "call_market_subscribe",
         "call_market_unsubscribe",
         "call_ui_setTitle",
+        "call_ui_setStatus",
+        "call_ui_setQuery",
     }
     assert "No orders" not in json.dumps(schema)  # nothing in the schema can place an order
     assert not [m for m in schema["$defs"]["hostRequest"]["oneOf"] if "order" in json.dumps(m)]
@@ -518,6 +520,17 @@ def test_the_schema_is_a_valid_json_schema_with_every_method() -> None:
         (call("market.subscribe", dataset="d", symbols=["BTCUSDT"]), True),
         (call("market.unsubscribe", subscription="s1"), True),
         (call("ui.setTitle", text="Yahoo"), True),
+        (call("ui.setStatus", state="running"), True),
+        (call("ui.setStatus", state="disconnected", detail="retrying in 5 s"), True),
+        (call("ui.setStatus", state="blocked"), False),
+        (call("ui.setStatus", state="running", detail="x" * 201), False),
+        (call("ui.setStatus"), False),
+        (call("ui.setQuery", params={"symbol": "AAA", "range": "1M"}), True),
+        (call("ui.setQuery", params={}), True),
+        (call("ui.setQuery", params={"bad key": "x"}), False),
+        (call("ui.setQuery", params={"a": 1}), False),
+        (call("ui.setQuery", params={f"k{i}": "v" for i in range(21)}), False),
+        (call("ui.setQuery", params={"a": "x" * 201}), False),
         (call("market.history", dataset="d", limit=5001), False),
         (call("market.history", dataset="d", limit=0), False),
         (call("market.history"), False),
@@ -576,6 +589,14 @@ def test_host_responses_and_events_are_checked() -> None:
     )
     assert event.is_valid({"protocol": "vth.plugin.v1", "event": "theme", "data": "dark"})
     assert not event.is_valid({"protocol": "vth.plugin.v1", "event": "theme", "data": "blue"})
+    assert event.is_valid({"protocol": "vth.plugin.v1", "event": "retry"})
+    assert not event.is_valid({"protocol": "vth.plugin.v1", "event": "reload"})
+
+    reported = host_validator("pluginEvent")
+    assert reported.is_valid({"protocol": "vth.plugin.v1", "event": "alive"})
+    assert reported.is_valid({"protocol": "vth.plugin.v1", "event": "violation", "data": "x"})
+    assert not reported.is_valid({"protocol": "vth.plugin.v1", "event": "orders"})
+    assert not reported.is_valid({"protocol": "vth.plugin.v1", "event": "error", "data": "x" * 501})
 
 
 def test_the_results_have_the_columnar_history_and_the_dataset_rows() -> None:

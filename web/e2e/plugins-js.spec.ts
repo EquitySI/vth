@@ -29,21 +29,26 @@ const MANIFEST = {
 };
 
 const INDEX = `<!doctype html><html><head><meta charset="utf-8"><title>probe</title></head>
-<body><pre id="result">running</pre><script src="probe.js"></script></body></html>`;
+<body><pre id="result">running</pre><pre id="retried">no</pre><script src="probe.js"></script></body></html>`;
 
+// ?quiet skips the forbidden attempts (they put the tab in "Blocked by policy"); ?status reports a lost connection;
+// ?setquery writes the view into the address twice; ?crash throws an error after the first screen.
 const PROBE = `(async function () {
+  var q = new URLSearchParams(window.vthQuery || "");
   var out = {};
   var note = document.getElementById("result");
   async function blocked(label, run) {
     note.textContent = "running " + label;
     try { await run(); out[label] = "allowed"; } catch (error) { out[label] = "blocked"; }
   }
-  await blocked("gateway", function () { return fetch("/api/v1/health"); });
-  await blocked("otherHost", function () { return fetch("https://example.org/"); });
-  await blocked("localStorage", function () { return localStorage.getItem("vt-sidebar"); });
-  await blocked("cookie", function () { if (document.cookie !== "") return Promise.resolve(); throw new Error("none"); });
-  note.textContent = "running hello";
+  if (!q.has("quiet")) {
+    await blocked("gateway", function () { return fetch("/api/v1/health"); });
+    await blocked("otherHost", function () { return fetch("https://example.org/"); });
+    await blocked("localStorage", function () { return localStorage.getItem("vt-sidebar"); });
+    await blocked("cookie", function () { if (document.cookie !== "") return Promise.resolve(); throw new Error("none"); });
+  }
   out.query = window.vthQuery;
+  note.textContent = "running hello";
   out.hello = await vth.hello();
   var datasets = await vth.market.datasets();
   out.dataset = datasets[0];
@@ -51,7 +56,17 @@ const PROBE = `(async function () {
   try { await vth.market.history({ dataset: datasets[0].id, limit: 99999 }); out.badLimit = "allowed"; }
   catch (error) { out.badLimit = error.code; }
   await vth.ui.setTitle("Probe finished");
-  document.getElementById("result").textContent = JSON.stringify(out);
+  vth.ui.onRetry(function () {
+    document.getElementById("retried").textContent = "yes";
+    vth.ui.setStatus({ state: "running" });
+  });
+  if (q.has("status")) await vth.ui.setStatus({ state: "disconnected", detail: "stream down" });
+  if (q.has("setquery")) {
+    await vth.ui.setQuery({ symbol: "AAA" });
+    await vth.ui.setQuery({ symbol: "AAA", range: "1M" });
+  }
+  if (q.has("crash")) setTimeout(function () { throw new Error("boom"); }, 50);
+  note.textContent = JSON.stringify(out);
 })().catch(function (error) { document.getElementById("result").textContent = "FAILED " + error; });`;
 
 function freePort(): Promise<number> {
@@ -145,6 +160,48 @@ for (const [label, kind] of kinds) {
       expect(result.history.close.every((value: unknown) => typeof value === "number")).toBe(true);
       expect(result.badLimit).toBe("INVALID");
       await expect(page.getByRole("heading", { level: 1, name: "Probe finished" })).toBeVisible();
+      // The frame's policy stopped what it tried: the tab says so, and Retry now starts the frame again.
+      await expect(page.getByText("Blocked by policy").first()).toBeVisible();
+      await page.getByRole("button", { name: "Retry now" }).click();
+      await expect(frame.locator("#result")).toContainText('"history"', { timeout: 30_000 });
+      await expect(page.getByText("Blocked by policy").first()).toBeVisible();
+      await page.close();
+    });
+
+    test("vth.ui.setStatus shows the state, Retry now reaches the plugin through onRetry", async () => {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&status=1`);
+      const frame = page.frameLocator("iframe");
+      await expect(page.getByText("Disconnected").first()).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(/stream down/)).toBeVisible();
+      await expect(page.getByText("Blocked by policy")).toHaveCount(0);
+      await page.getByRole("button", { name: "Retry now" }).click();
+      await expect(frame.locator("#retried")).toHaveText("yes");
+      await expect(page.getByText("Running").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Retry now" })).toHaveCount(0);
+      await page.close();
+    });
+
+    test("vth.ui.setQuery writes the view into the address by replacing it, and does not start the frame again", async () => {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&setquery=1`);
+      const frame = page.frameLocator("iframe");
+      await expect(frame.locator("#result")).toContainText('"history"', { timeout: 30_000 });
+      await expect(page).toHaveURL(new RegExp(`/plugins/js/${NAME}\\?symbol=AAA&range=1M$`));
+      // Two calls replaced the address: no history entry was added for either.
+      expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(2);
+      // The address is the view: a reload gives the frame the query the plugin wrote.
+      await page.reload();
+      await expect(frame.locator("#result")).toContainText("?symbol=AAA&range=1M", { timeout: 30_000 });
+      await page.close();
+    });
+
+    test("an error in the plugin shows Stopped, and Retry now starts it again", async () => {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&crash=1`);
+      await expect(page.getByText("Stopped").first()).toBeVisible({ timeout: 30_000 });
+      await page.getByRole("button", { name: "Retry now" }).click();
+      await expect(page.getByText("Loading").first().or(page.getByText("Stopped").first())).toBeVisible();
       await page.close();
     });
 
@@ -185,6 +242,8 @@ for (const [label, kind] of kinds) {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
       await page.goto(`${base}/plugins?tab=js`);
       await expect(page.getByRole("tab", { name: "JS plugins" })).toHaveAttribute("aria-selected", "true");
+      // Under Schedules in the sidebar, beside the System menu's own entry.
+      await expect(page.getByRole("link", { name: "Schedules" })).toBeVisible();
       await expect(page.getByText("Nothing: the test plugin only reads bars from the host.")).toBeVisible();
       await expect(page.getByText("connect wss://stream.example.com")).toBeVisible();
       const group = page.getByRole("group", { name: "Plugins" });

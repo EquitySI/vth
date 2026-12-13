@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { jsDatasets, jsHistory, jsPluginBase, type JsPluginItem } from "../api/plugins";
 import { buildDocument } from "./document";
 import { useResolvedTheme } from "../lib/theme";
-import { createHost, type Host } from "./host";
+import { createHost, type Host, type Run } from "./host";
 
 const readText = async (url: string): Promise<string> => {
   const response = await fetch(url);
@@ -27,12 +27,17 @@ export interface JsPluginFrameProps {
   /** The query of the address: the plugin reads it from its own `location.search`, so a pasted address restores its view. */
   query: string;
   onTitle: (text: string) => void;
+  onRun: (run: Run) => void;
+  /** The plugin's own view state, for the address (`vth.ui.setQuery`). */
+  onQuery: (params: Record<string, string>) => void;
+  /** Counts the presses of Retry now: each one tells the plugin to try again at once. */
+  retryToken: number;
 }
 
 /** The sandboxed iframe of one JS plugin (Spec 41 section 8.3). `sandbox="allow-scripts"` and nothing more: no
  *  `allow-same-origin`, so the plugin has an opaque origin and cannot reach this app's `localStorage`, cookies, token
  *  or `/api/v1`. Its one door is `postMessage`, and the host drops a message whose `source` is not this frame. */
-export function JsPluginFrame({ item, query, onTitle }: JsPluginFrameProps) {
+export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken }: JsPluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const host = useRef<Host | null>(null);
   const theme = useResolvedTheme();
@@ -40,6 +45,10 @@ export function JsPluginFrame({ item, query, onTitle }: JsPluginFrameProps) {
   themeNow.current = theme;
   const title = useRef(onTitle);
   title.current = onTitle;
+  const run = useRef(onRun);
+  run.current = onRun;
+  const setQuery = useRef(onQuery);
+  setQuery.current = onQuery;
   const { name, version } = item;
   const granted = item.permissions.join(",");
 
@@ -53,6 +62,8 @@ export function JsPluginFrame({ item, query, onTitle }: JsPluginFrameProps) {
       // The plugin's window has an opaque origin: only "*" can reach it, and the message holds only what it may read.
       reply: (message) => frame.current?.contentWindow?.postMessage(message, "*"),
       setTitle: (text) => title.current(text),
+      onRun: (state) => run.current(state),
+      setQuery: (params) => setQuery.current(params),
     });
     host.current = made;
     const onMessage = (event: MessageEvent) => {
@@ -70,6 +81,11 @@ export function JsPluginFrame({ item, query, onTitle }: JsPluginFrameProps) {
   useEffect(() => {
     host.current?.setTheme(theme);
   }, [theme]);
+
+  const first = useRef(retryToken);
+  useEffect(() => {
+    if (retryToken !== first.current) host.current?.retry();
+  }, [retryToken]);
 
   const [page, setPage] = useState<{ html: string } | { error: string } | null>(null);
   const { entry, commit, connect } = item;
