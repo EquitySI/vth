@@ -1,8 +1,10 @@
-"""``plugins`` commands: list, install, update and remove the plugin packages (Spec 37).
+"""``plugins`` commands: list, install, update and remove the plugin packages, and install JS
+plugins (Spec 37).
 
-``list`` runs everywhere. ``install``, ``update`` and ``remove`` change the code that live, paper
-and exec runs load, so each first checks that a person typed it on their own terminal and refuses
-before it imports the service. The service, ``services.plugin_manager``, does the work.
+``list`` and ``js-list`` run everywhere. ``install``, ``update``, ``remove``, ``js-install`` and
+``js-remove`` change the code that live, paper and exec runs load or the app shows, so each first
+checks that a person typed it on their own terminal and refuses before it imports the service.
+The services, ``services.plugin_manager`` and ``services.plugin_js``, do the work.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -19,11 +21,12 @@ from vector_trading.errors import ConfigError
 __all__ = ["add"]
 
 plugins_app = typer.Typer(
-    help="Plugin packages for connectors and execution: list, install, update, remove.",
+    help="Plugin packages (sources, execution, brokers) and JS plugins: list, install, remove.",
     no_args_is_help=True,
 )
 
-Name = Annotated[str, typer.Argument(help="The package: vector-trading-connectors or -exec.")]
+Name = Annotated[str, typer.Argument(help="The package name (its pyproject.toml [project].name).")]
+JsName = Annotated[str, typer.Argument(help="The JS plugin name (its vth-plugin.json name).")]
 Url = Annotated[
     str | None, typer.Option("--url", help="An https git URL: https://host/owner/repo.")
 ]
@@ -31,6 +34,17 @@ Commit = Annotated[
     str | None, typer.Option("--commit", help="A full 40-character commit hash of --url.")
 ]
 Folder = Annotated[str | None, typer.Option("--path", help="A local folder with pyproject.toml.")]
+SubFolder = Annotated[
+    str | None,
+    typer.Option("--folder", help="With --url: data/<name>, execution/<name> or broker/<name>."),
+]
+DryRun = Annotated[
+    bool, typer.Option("--dry-run", help="Show the manifest and the commit; install nothing.")
+]
+JsFolder = Annotated[
+    str | None, typer.Option("--folder", help="With --url: the plugin's folder (its name).")
+]
+JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
 
 
 def _typed_on_terminal(action: str, name: str) -> None:
@@ -50,7 +64,8 @@ def _source_text(source: dict[str, Any] | None) -> str | None:
         return None
     if source["kind"] == "git":
         commit = source.get("commit") or "?"
-        return f"git {source['url']} at {commit[:12]}"
+        where = f" ({source['folder']})" if source.get("folder") else ""
+        return f"git {source['url']} at {commit[:12]}{where}"
     if source["kind"] == "folder":
         editable = " (editable)" if source.get("editable") else ""
         return f"folder {source['path']}{editable}"
@@ -95,10 +110,43 @@ def _change(data: dict[str, Any]) -> Result:
                 ("error", data["error"]),
             ]
         )
+        if data["status"] == "dry_run":
+            return render.join(block, "Dry run: nothing was installed.")
         return render.join(block, RESTART if data["restart_required"] else "")
 
     failed = data["status"] == "check_failed"
     return Result("vt.plugins.change.v1", data, text, exit_code=EXIT_USER if failed else 0)
+
+
+def _js_list_text(data: dict[str, Any]) -> str:
+    rows = [{**item, "source": _source_text(item["source"])} for item in data["items"]]
+    table = render.table(
+        rows,
+        [
+            ("name", "Name", "l"),
+            ("title", "Title", "l"),
+            ("version", "Version", "l"),
+            ("status", "Status", "l"),
+            ("source", "Source", "l"),
+        ],
+    )
+    errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
+    return render.join(table, "\n".join(errors))
+
+
+def _js_change_text(data: dict[str, Any]) -> str:
+    block = render.record(
+        [
+            ("action", data["action"]),
+            ("name", data["name"]),
+            ("status", data["status"]),
+            ("before", _state_text(data["before"])),
+            ("after", _state_text(data["after"])),
+        ]
+    )
+    return render.join(
+        block, "Dry run: nothing was installed." if data["status"] == "dry_run" else ""
+    )
 
 
 def add(app: typer.Typer) -> None:
@@ -121,9 +169,16 @@ def add(app: typer.Typer) -> None:
         stream=True,
     )
     def plugins_install(
-        env: Env, name: Name, url: Url = None, commit: Commit = None, path: Folder = None
+        env: Env,
+        name: Name,
+        url: Url = None,
+        commit: Commit = None,
+        path: Folder = None,
+        folder: SubFolder = None,
+        dry_run: DryRun = False,
     ) -> Result:
-        """Install a plugin package from an https git URL or a local folder (terminal only)."""
+        """Install a plugin package from an https git URL (and --folder) or a local folder
+        (terminal only)."""
         _typed_on_terminal("install", name)
         from vector_trading.services import plugin_manager
 
@@ -133,6 +188,8 @@ def add(app: typer.Typer) -> None:
                 url=url,
                 commit=commit,
                 path=path,
+                folder=folder,
+                dry_run=dry_run,
                 notice=env.notice,
                 progress=env.progress,
             )
@@ -169,3 +226,61 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import plugin_manager
 
         return _change(plugin_manager.remove(name, notice=env.notice, progress=env.progress))
+
+    @cmd(plugins_app, "js-list", "vt.plugins.js.list.v1", group="plugins")
+    def plugins_js_list(env: Env) -> Result:
+        """List the installed JS plugins: version, source and whether their files are intact."""
+        from vector_trading.services import plugin_js
+
+        data = plugin_js.js_list()
+        return Result("vt.plugins.js.list.v1", data, lambda: _js_list_text(data))
+
+    @cmd(
+        plugins_app,
+        "js-install",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_install(
+        env: Env,
+        name: JsName,
+        url: Url = None,
+        commit: Commit = None,
+        path: JsPath = None,
+        folder: JsFolder = None,
+        dry_run: DryRun = False,
+    ) -> Result:
+        """Install a JS plugin from an https git URL (and --folder) or a local folder (terminal
+        only). No plugin code runs on this machine."""
+        _typed_on_terminal("js-install", name)
+        from vector_trading.services import plugin_js
+
+        data = plugin_js.js_install(
+            name,
+            url=url,
+            commit=commit,
+            path=path,
+            folder=folder,
+            dry_run=dry_run,
+            notice=env.notice,
+            progress=env.progress,
+        )
+        return Result("vt.plugins.js.change.v1", data, lambda: _js_change_text(data))
+
+    @cmd(
+        plugins_app,
+        "js-remove",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_remove(env: Env, name: JsName) -> Result:
+        """Remove an installed JS plugin (terminal only)."""
+        _typed_on_terminal("js-remove", name)
+        from vector_trading.services import plugin_js
+
+        data = plugin_js.js_remove(name, notice=env.notice, progress=env.progress)
+        return Result("vt.plugins.js.change.v1", data, lambda: _js_change_text(data))

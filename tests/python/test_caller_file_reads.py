@@ -759,6 +759,8 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("profiles init", "output"): "writes a file; gateway=False",
     ("profiles init", "extends"): "a profile id",
     ("plugins install", "path"): "runner._typed_local; gateway=False",
+    ("plugins js-install", "path"): "runner._typed_local; gateway=False",
+    ("plugins js-install", "folder"): "a folder name inside a git repository; gateway=False",
     ("runs export", "out"): "writes a file",
     ("chat harnesses set", "path"): "a program to run later, not a file read",
     ("chat harnesses set", "harness_home"): "a folder searched for a program, not a file read",
