@@ -13,10 +13,14 @@ export type PluginStatus = "ok" | "broken" | "not_installed";
 export type PluginChanges = "terminal" | "by_hand" | "none";
 
 export type PluginSource =
-  | { kind: "git"; url: string; commit: string }
+  | { kind: "git"; url: string; commit: string; folder?: string | null }
   | { kind: "folder"; path: string; editable: boolean }
   | { kind: "other"; url: string };
 
+/** An item of `vt.plugins.list.v1`. The two catalog rows are `connectors` and `execution`; a community package
+ *  installed with `--folder` has `kind: "source"` and `group: "vector_trading.sources"` (Spec 41 section 9.1). The
+ *  type keeps the two kinds of the design's contract (`design/contract/plugins.ts`), so the page does not yet show a
+ *  `source` row's kind. */
 export interface PluginItem {
   name: string;
   kind: "connectors" | "execution";
@@ -140,12 +144,18 @@ export const pluginsApi: PluginsApi = {
 
 // ---- JS plugins (Spec 41 section 8): the list, the install command and the two market reads of the host API ----
 
+/** Where an item's files came from (`items[].source`); null for a folder put there by hand. */
+export type JsItemSource =
+  | { kind: "git"; url: string; commit: string | null; folder: string }
+  | { kind: "folder"; path: string };
+
 /** An item of `vt.plugins.js.list.v1` (Spec 41 section 9.3). */
 export interface JsPluginItem {
   name: string;
   title: string;
   version: string;
   commit: string | null;
+  source?: JsItemSource | null;
   entry: string;
   icon: string;
   host_api: number;
@@ -154,6 +164,65 @@ export interface JsPluginItem {
   sends: string;
   status: "ok" | "broken";
   error: string | null;
+}
+
+/** `vth-plugin.json` (schema `vth.plugin.v1`). */
+export interface JsPluginManifest {
+  schema: "vth.plugin.v1";
+  name: string;
+  title: string;
+  version: string;
+  entry: string;
+  icon: string;
+  host_api: 1;
+  permissions: string[];
+  connect: string[];
+  sends: string;
+}
+
+/** Where the files came from, as `installed` and `reviews` give it (the commit is a field of the row). */
+export type JsPluginSource = { kind: "git"; url: string; folder: string } | { kind: "path"; path: string };
+
+/** What the host counted before it copied anything (`js-install`, Spec 41 section 9.3). */
+export interface JsPluginChecks {
+  files: number;
+  bytes: number;
+  limit_bytes: number;
+  types_allowed: boolean;
+  symlinks: number;
+  submodules: number;
+}
+
+/** An installed plugin of `installed`: the same plugins as `items`, with the manifest and the install checks. */
+export interface JsPlugin {
+  manifest: JsPluginManifest;
+  source: JsPluginSource;
+  commit: string | null;
+  installed_at: string;
+  checks: JsPluginChecks;
+  status: "ok" | "broken";
+  error: string | null;
+}
+
+/** A `js-install --dry-run` kept for a decision: cloned and checked, NOT installed. `commit` is "" for a path. */
+export interface JsPluginReview {
+  manifest: JsPluginManifest;
+  source: JsPluginSource;
+  commit: string;
+  staged_at: string;
+  checks: JsPluginChecks;
+  problems: string[];
+  installed_version: string | null;
+}
+
+/** The document of `vth plugins js-list` and `GET /api/v1/plugins-js` (`vt.plugins.js.list.v1`). */
+export interface JsPluginsList {
+  schema?: "vt.plugins.js.list.v1";
+  changes: PluginChanges;
+  cli: string;
+  items: JsPluginItem[];
+  installed: JsPlugin[];
+  reviews: JsPluginReview[];
 }
 
 export interface JsDataset {
@@ -203,7 +272,9 @@ async function readJs<T>(path: string): Promise<T> {
   return body as T;
 }
 
-export const listJsPlugins = async (): Promise<JsPluginItem[]> => (await readJs<{ items: JsPluginItem[] }>("")).items;
+export const listJsPluginsView = (): Promise<JsPluginsList> => readJs<JsPluginsList>("");
+
+export const listJsPlugins = async (): Promise<JsPluginItem[]> => (await listJsPluginsView()).items;
 
 export const jsDatasets = (name: string): Promise<JsDataset[]> => readJs<JsDataset[]>(`/${encodeURIComponent(name)}/datasets`);
 
