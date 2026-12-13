@@ -241,7 +241,15 @@ vth plugins js-list [--json]
   `.txt`, a file name outside letters, digits, `.`, `_` and `-`, more than 500 files or more than
   5 MB in total, a missing or invalid manifest, or a manifest `name` that is not the folder name.
 * **Before anything is copied** vth prints the source, the exact commit, the title, version,
-  `permissions`, `connect` origins and `sends`. `--dry-run` stops there and copies nothing.
+  `permissions`, `connect` origins and `sends`, and a `checks:` line with the counts of files,
+  bytes, file types, symbolic links and submodules. `--dry-run` stops there and copies nothing.
+* `--dry-run` clones and checks, installs nothing and takes no lock; it has the same terminal-only
+  rule as the install. It keeps the manifest, the exact commit and the counts in one small file,
+  `~/.vector-trading/plugins-js/.reviews/<name>.json`, which the next `--dry-run` of that name
+  replaces and a real `js-install` of it deletes; `js-list` shows it under `reviews`. When a check
+  fails, the dry run exits 1 and names each failed check (`symlinks`, `types`, `size`, `files` or
+  `entry`), and the review keeps those problems. A missing or invalid manifest, a submodule or
+  `.gitmodules` in the commit, and a `filter=lfs` attribute fail the dry run without a review.
 * The files are copied to `~/.vector-trading/plugins-js/<name>/<commit>/` (`folder` in place of the
   commit for `--path`) in a temporary sibling folder that is renamed into place, under the same lock
   as the Python changes; `install.json` beside it records the source. The previous version's folder
@@ -250,7 +258,10 @@ vth plugins js-list [--json]
   always copied again.
 * `js-list` runs everywhere and reads only the files on disk: each plugin is `ok`, or `broken`
   with the error when its manifest no longer validates, its entry file is gone or this host does
-  not serve its `host_api`.
+  not serve its `host_api`. With `--json` it returns `installed` (each plugin with its manifest,
+  source, commit, install time and the counts of the install checks), `reviews` (the dry runs
+  kept for a decision) and `items` (the first, flat form); the fields are in
+  [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 9.3.
 * The git settings, the environment rule (no `VT_*` variable reaches git), the terminal-only rule
   of section 4 and the git sign-in of section 5 are the same as for Python packages. `js-install`
   contacts only the host of the URL you typed and runs no pip, so the pip and package-code parts of
