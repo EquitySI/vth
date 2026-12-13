@@ -131,7 +131,39 @@ def _js_list_text(data: dict[str, Any]) -> str:
         ],
     )
     errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
-    return render.join(table, "\n".join(errors))
+    return render.join(table, "\n".join(errors), _reviews_text(data["reviews"]))
+
+
+def _reviews_text(reviews: list[dict[str, Any]]) -> str:
+    """The dry runs kept for a decision: what was checked and what stops the install."""
+    if not reviews:
+        return ""
+    rows = [
+        {
+            "name": review["manifest"]["name"],
+            "version": review["manifest"]["version"],
+            "commit": review["commit"][:12] or "-",
+            "files": review["checks"]["files"],
+            "problems": len(review["problems"]),
+        }
+        for review in reviews
+    ]
+    table = render.table(
+        rows,
+        [
+            ("name", "Dry run of", "l"),
+            ("version", "Version", "l"),
+            ("commit", "Commit", "l"),
+            ("files", "Files", "r"),
+            ("problems", "Problems", "r"),
+        ],
+    )
+    notes = [
+        f"{review['manifest']['name']}: {problem}"
+        for review in reviews
+        for problem in review["problems"]
+    ]
+    return render.join(table, "\n".join(notes))
 
 
 def _js_change_text(data: dict[str, Any]) -> str:

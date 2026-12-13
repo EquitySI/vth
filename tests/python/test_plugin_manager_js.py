@@ -503,7 +503,7 @@ def test_install_from_a_url_copies_the_files_and_lists_the_plugin(
         [head, "install.json"]
     )
     listed = plugin_js.js_list()
-    assert list(listed) == ["changes", "cli", "items"]
+    assert list(listed) == ["changes", "cli", "items", "installed", "reviews"]
     (item,) = listed["items"]
     assert list(item) == list(contracts.JS_LIST_ITEM_FIELDS)
     assert item == {
@@ -582,7 +582,8 @@ def test_dry_run_shows_the_manifest_and_copies_nothing(
         "dry_run", {"version": "1.0.0", "commit": head}, MANIFEST,
     )  # fmt: skip
     assert any("Fixture chart" in line for line in lines)
-    assert not _installed_root().exists()
+    assert not (_installed_root() / NAME).exists()  # only the kept review is written
+    assert sorted(p.name for p in _installed_root().iterdir()) == [".reviews"]
     assert not (home / ".vector-trading" / "plugins").exists()  # no lock taken
 
 
