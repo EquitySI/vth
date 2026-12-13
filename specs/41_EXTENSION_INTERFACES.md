@@ -395,21 +395,30 @@ the notice and the manifest, installs nothing and exits 0; `after` then holds th
 `{changes, cli, items, installed, reviews}`. `changes` and `cli` have the meaning of Spec 37
 section 3. The three lists hold the installed plugins twice and the kept dry runs once; a person
 or a page reads `installed` and `reviews`, and `items` stays for the readers of the first form.
+The command and the server's `GET /api/v1/plugins-js` (which adds `schema`) return this one
+document, built by one reader: the plugins are the folders `<name>/<version>/` under
+`~/.vector-trading/plugins-js` (the folder `VT_PLUGINS_JS_DIR` names, when set) that the host
+serves, `<version>` being the commit or `folder`, so a plugin that is `ok` here is served and a
+plugin that is `broken` is not. `js-install` writes that layout and nothing else a host reads:
+`install.json` beside the version folder is a note about the source, and `.reviews/` is not a
+plugin name, so neither is listed or served.
 
-`items`: each item has `name`, `title`, `version`, `commit` (null for a `--path`), `source`
-(`{kind: "git", url, commit, folder}` or `{kind: "folder", path}`; a user and password are
-removed from every URL), `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`, `status`
-(`ok` or `broken`) and `error` (null, or `"<ExceptionClass>: <message>"` cut to 500
-characters). A plugin whose manifest no longer validates, whose files are gone, or whose
-`host_api` this host does not serve is `broken`.
+`items`: each item has `name`, `title`, `version`, `commit` (the version folder; null for a
+`--path`), `source` (`{kind: "git", url, commit, folder}` or `{kind: "folder", path}`; a user and
+password are removed from every URL; null when the folder has no valid `install.json`, as one put
+there by hand), `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`, `status` (`ok` or
+`broken`) and `error` (null, or `"<ExceptionClass>: <message>"` cut to 500 characters). A plugin
+whose manifest no longer validates, whose entry file is gone, or whose `host_api` this host does
+not serve is `broken`, with the name as `title`, an empty `version`, `entry` and `sends`, `icon`
+`"plugin"`, `host_api` 1 and no `permissions` or `connect`.
 
 `installed`: the same plugins, sorted by name, each as `JsPlugin`:
 
 | Field | Meaning |
 |---|---|
-| `manifest` | the `JsPluginManifest.to_dict()` read from the installed files; a `broken` plugin has a placeholder with its `name` as `name` and `title`, empty `version`, `entry`, `icon` and `sends`, `host_api` 1 and no `permissions` or `connect` |
+| `manifest` | the `JsPluginManifest.to_dict()` read from the installed files; a `broken` plugin has the placeholder of `items` (its fields with `schema`) |
 | `source` | `{kind: "git", url, folder}` or `{kind: "path", path}`; the commit is not part of it |
-| `commit` | the 40-character commit that was installed; null for a `--path` |
+| `commit` | the version folder, the 40-character commit that was installed; null for a `--path` |
 | `installed_at` | UTC time of the install, `YYYY-MM-DDTHH:MM:SSZ`; `1970-01-01T00:00:00Z` when the record has none |
 | `checks` | the `checks` below, as counted when it was installed |
 | `status` | `ok` or `broken` |
