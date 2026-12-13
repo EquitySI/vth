@@ -35,8 +35,8 @@ test("the Symbols link of a market row opens its list, with the header, the valu
 });
 
 test("Reset to default asks first, and Keep my list sends nothing", async ({ page, request }) => {
-  const before = await listOf(request, "okx_spot");
-  await page.goto("/datasets/lists/okx_spot");
+  const before = await listOf(request, "binance_spot");
+  await page.goto("/datasets/lists/binance_spot");
   await expect(page.getByRole("table", { name: "Symbols" })).toBeVisible();
   await page.getByRole("button", { name: "Reset to default" }).click();
   const dialog = page.getByRole("dialog", { name: "Go back to the top 100?" });
@@ -44,27 +44,27 @@ test("Reset to default asks first, and Keep my list sends nothing", async ({ pag
   await shot(page, "symbol-list-reset-asks");
   await dialog.getByRole("button", { name: "Keep my list" }).click();
   await expect(dialog).toBeHidden();
-  expect(await listOf(request, "okx_spot")).toEqual(before);
+  expect(await listOf(request, "binance_spot")).toEqual(before);
 });
 
 test("Remove takes a symbol off the list, the page shows it taken off, and `data markets list` shows it gone", async ({ page, request }) => {
-  const before = await listOf(request, "okx_perp");
-  expect(before?.symbols.map((entry) => entry.symbol)).toContain("SOL-USDT-SWAP");
-  await page.goto("/datasets/lists/okx_perp");
+  const before = await listOf(request, "binance_perp");
+  expect(before?.symbols.map((entry) => entry.symbol)).toContain("SOLUSDT");
+  await page.goto("/datasets/lists/binance_perp");
   const table = page.getByRole("table", { name: "Symbols" });
-  await table.getByRole("row").filter({ hasText: "SOL-USDT-SWAP" }).getByRole("checkbox").check();
+  await table.getByRole("row").filter({ hasText: "SOLUSDT" }).getByRole("checkbox").check();
   await page.getByRole("button", { name: "Remove 1" }).click();
-  await expect(table.getByText("SOL-USDT-SWAP")).toHaveCount(0);
+  await expect(table.getByText("SOLUSDT")).toHaveCount(0);
   await expect(page.getByText(/Changed on /)).toBeVisible();
   await expect(page.getByText("Taken off the default list")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add back SOL-USDT-SWAP" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add back SOLUSDT" })).toBeVisible();
   await shot(page, "symbol-list-removed");
-  const after = await listOf(request, "okx_perp");
-  expect(after?.symbols.map((entry) => entry.symbol)).toEqual(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
-  expect(after?.removed).toEqual(["SOL-USDT-SWAP"]);
+  const after = await listOf(request, "binance_perp");
+  expect(after?.symbols.map((entry) => entry.symbol)).toEqual(["BTCUSDT", "ETHUSDT"]);
+  expect(after?.removed).toEqual(["SOLUSDT"]);
   expect(after?.changed).not.toBeNull();
   // a reload shows the same list: it is the file's
   await page.reload();
-  await expect(page.getByRole("table", { name: "Symbols" }).getByText("SOL-USDT-SWAP")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add back SOL-USDT-SWAP" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Symbols" }).getByText("SOLUSDT")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add back SOLUSDT" })).toBeVisible();
 });
