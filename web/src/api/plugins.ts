@@ -137,3 +137,107 @@ export function pluginCommand(cli: string, action: PluginAction, name: string, s
 export const pluginsApi: PluginsApi = {
   list: () => viewed(async () => (await listPlugins()) as PluginsView, "plugins list"),
 };
+
+// ---- JS plugins (Spec 41 section 8): the list, the install command and the two market reads of the host API ----
+
+/** An item of `vt.plugins.js.list.v1` (Spec 41 section 9.3). */
+export interface JsPluginItem {
+  name: string;
+  title: string;
+  version: string;
+  commit: string | null;
+  entry: string;
+  icon: string;
+  host_api: number;
+  permissions: string[];
+  connect: string[];
+  sends: string;
+  status: "ok" | "broken";
+  error: string | null;
+}
+
+export interface JsDataset {
+  id: string;
+  source: string;
+  market: string;
+  interval: string;
+  symbols: string[];
+}
+
+/** Columnar bars of `market.history`. */
+export interface JsHistory {
+  datetime: string[];
+  symbol: string[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  volume: number[];
+}
+
+export interface JsHistoryQuery {
+  dataset: string;
+  symbols?: string[] | undefined;
+  start?: string | undefined;
+  end?: string | undefined;
+  limit?: number | undefined;
+}
+
+/** A refused read: `code` is one of the codes of the host API (`PERMISSION`, `NOT_FOUND`, `INVALID`, ...). */
+export class JsPluginError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function readJs<T>(path: string): Promise<T> {
+  const response = await fetch(`/api/v1/plugins-js${path}`, { headers: { "X-Requested-By": "vth-web" } });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = (body as { error?: { kind?: string; message?: string } } | null)?.error;
+    throw new JsPluginError(error?.kind ?? "INTERNAL", error?.message ?? `the server failed (${response.status})`);
+  }
+  return body as T;
+}
+
+export const listJsPlugins = async (): Promise<JsPluginItem[]> => (await readJs<{ items: JsPluginItem[] }>("")).items;
+
+export const jsDatasets = (name: string): Promise<JsDataset[]> => readJs<JsDataset[]>(`/${encodeURIComponent(name)}/datasets`);
+
+export function jsHistory(name: string, query: JsHistoryQuery): Promise<JsHistory> {
+  const params = new URLSearchParams({ dataset: query.dataset });
+  if (query.symbols && query.symbols.length > 0) params.set("symbols", query.symbols.join(","));
+  if (query.start) params.set("start", query.start);
+  if (query.end) params.set("end", query.end);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  return readJs<JsHistory>(`/${encodeURIComponent(name)}/history?${params.toString()}`);
+}
+
+/** The folder of the repository a plugin lives in: a name of the same rule as the plugin's. */
+const FOLDER_RULE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+/** The command to copy for `vth plugins js-install` (Spec 41 section 8.2), every value single-quoted; null when a
+ *  value fails its rule. The page never runs it: a JS plugin is installed on a terminal. */
+export function jsInstallCommand(name: string, url: string, folder: string, commit: string): string | null {
+  const cleanUrl = checkUrl(url);
+  if (!checkName(name) || cleanUrl === null) return null;
+  const words = [quote("vth"), "plugins", "js-install", quote(name), "--url", quote(cleanUrl)];
+  const where = folder === "" ? name : folder;
+  if (!FOLDER_RULE.test(where) || where.split("/").some((part) => part === "." || part === "..")) return null;
+  words.push("--folder", quote(where));
+  if (commit !== "") {
+    if (checkCommit(commit) === null) return null;
+    words.push("--commit", quote(commit));
+  }
+  return words.join(" ");
+}
+
+/** The address a plugin's tab opens: the URL and its query are the view. */
+export const jsPluginAddress = (name: string): string => `/plugins/js/${encodeURIComponent(name)}`;
+
+/** Where a plugin's files are served from (the folder is the commit, or `folder` for a plugin installed from a path). */
+export const jsPluginBase = (item: Pick<JsPluginItem, "name" | "commit">): string =>
+  `/plugins-static/${encodeURIComponent(item.name)}/${encodeURIComponent(item.commit ?? "folder")}/`;

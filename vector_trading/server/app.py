@@ -44,6 +44,7 @@ from vector_trading.server.routes import (
     mcp,
     ohlcv,
     optimizations,
+    plugins_js,
     runs,
     service,
     sources,
@@ -271,6 +272,7 @@ def create_app(
         v1.include_router(cli.router)
         v1.include_router(connectors.router)
         v1.include_router(live.router)  # GET /api/v1/live/drift, read only
+        v1.include_router(plugins_js.api)  # JS plugins: the list and two market reads
         v1.include_router(export.router)
         v1.include_router(mcp.router)
         v1.include_router(export.catch_all)  # after every other export route
@@ -286,6 +288,7 @@ def create_app(
             v1.include_router(router, deprecated=True)
         app.include_router(v1)
         _add_oauth_discovery(app)  # before the web UI fallback
+        app.include_router(plugins_js.static)  # /plugins-static/, before the web UI fallback
 
         if web_dist is not None:
             dist = web_dist

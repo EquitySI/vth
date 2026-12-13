@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from "react-router-dom";
 import { Connections } from "../pages/Connections";
 import { Devices } from "../pages/Devices";
 import { Plugins } from "../pages/Plugins";
+import { JsPluginPage } from "../plugins/JsPluginPage";
 import { Settings } from "../pages/Settings";
 import { Setup } from "../pages/Setup";
 import { Tutorial } from "../pages/Tutorial";
@@ -13,7 +14,8 @@ export const systemRoutes: RouteObject[] = [
   { path: "/devices", element: <Devices /> },
   // The pair page of a phone's link, in normal mode (Spec 30 section 12.6).
   { path: "/pair", element: <Navigate to="/devices" replace /> },
-  { path: "/plugins", element: <Plugins /> },
+  // `/plugins/js/<name>`: one installed JS plugin in its own tab; its address and query are the view (Spec 41 section 8.5).
+  { path: "/plugins", element: <Plugins />, children: [{ path: "js/:name", element: <JsPluginPage /> }] },
   { path: "/connections", element: <Connections /> },
   { path: "/tutorial", element: <Tutorial /> },
   { path: "/setup", element: <Setup /> },

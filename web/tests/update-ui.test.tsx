@@ -25,7 +25,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
 // No test may touch the network: the browser flow goes through the fake transport below.
-const fetchSpy = vi.fn(async () => { throw new Error("network is off in tests"); });
+const fetchSpy = vi.fn(async (_url?: unknown) => { throw new Error("network is off in tests"); });
+// The sidebar reads the installed JS plugins from the server itself (`/api/v1/plugins-js`); no other call may leave the page.
+const otherFetches = () => fetchSpy.mock.calls.filter(([url]) => !String(url).startsWith("/api/v1/plugins-js"));
 
 const release = {
   current_version: "0.2.0",
@@ -133,7 +135,7 @@ describe("the browser flow (vth update on the server)", () => {
     expect(fake.runs).toContainEqual(["update", "check"]);
     expect(fake.streams).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(otherFetches()).toEqual([]);
   });
 
   it("shows the current version when nothing newer is published", async () => {
@@ -189,7 +191,7 @@ describe("the browser flow (vth update on the server)", () => {
     expect(within(dialog()).queryByRole("button", { name: /Download & Install/ })).toBeNull();
     expect(fake.streams).toHaveLength(1);
     expect(invoke).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(otherFetches()).toEqual([]);
   });
 
   it("keeps the install running when the dialog closes and shows it again on reopen", async () => {
@@ -315,7 +317,7 @@ describe("the desktop flow (the app's updater, mocked Tauri)", () => {
     fireEvent.click(restart);
     fireEvent.click(restart);
     await waitFor(() => expect(invoke.mock.calls.filter(([c]) => c === "app_restart")).toHaveLength(1));
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(otherFetches()).toEqual([]);
   });
 
   it("shows an updater error from the check", async () => {

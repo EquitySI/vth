@@ -99,6 +99,8 @@ export interface WorkspaceViewProps {
   topBarAlerts?: ReactNode;
   /** The toasts of new warning and critical alerts (Spec 16 section 18.34): at most three, and how many more. */
   toasts?: { alerts: readonly Alert[]; more: number; onOpen: (alert: Alert) => void; onDismiss: (id: string) => void } | undefined;
+  /** More of the sidebar, after the Bots section: the Plugins group fills it. */
+  sidebarExtra?: ((link: (to: string) => { href: string; onPress: () => void }) => ReactNode) | undefined;
   dock?: ReactNode;
   dockOpen: boolean;
   dockBusy?: boolean | undefined;
@@ -340,6 +342,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
           </SidebarTree>
         )}
       </SidebarSection>
+      {props.sidebarExtra?.(link)}
     </Sidebar>
   ) : undefined;
 

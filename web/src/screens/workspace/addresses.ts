@@ -55,6 +55,10 @@ export function describeAddress(address: string): Meta {
     }
     return account ? { title: account, icon: "plug" } : fixed;
   }
+  const jsPlugin = /^\/plugins\/js\/([^/]+)$/.exec(path);
+  if (jsPlugin) {
+    return { title: decodeURIComponent(jsPlugin[1] ?? path), icon: "puzzle" };
+  }
   const dataset = /^\/datasets\/([^/]+)$/.exec(path);
   if (dataset && dataset[1] !== "download") {
     return { title: dataset[1] ?? path, icon: "database" };
