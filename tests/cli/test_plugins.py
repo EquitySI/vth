@@ -203,7 +203,7 @@ def test_install_list_update_remove(fake: Fake, tmp_path: Path) -> None:
     listed = _ok(_vth(tmp_path, "plugins", "list"))
     item = listed["items"][1]
     assert (item["status"], item["provides"], item["version"]) == ("ok", ["pkgfix-halves"], "0.4.0")
-    assert item["source"] == {"kind": "git", "url": URL, "commit": SHA}
+    assert item["source"] == {"kind": "git", "url": URL, "commit": SHA, "folder": None}
     assert listed["items"][0]["status"] == "not_installed"
 
     fake.calls.clear()

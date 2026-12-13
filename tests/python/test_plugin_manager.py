@@ -349,7 +349,7 @@ def test_the_catalog_has_two_rows_with_the_loader_groups() -> None:
         pm.find("vector-trading-nope")
     assert str(error.value) == (
         "unknown plugin package 'vector-trading-nope'; known: vector-trading-connectors, "
-        "vector-trading-exec"
+        "vector-trading-exec; any other package needs --folder and a [tool.vth] manifest"
     )
 
 
@@ -816,6 +816,7 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
         "status": "changed",
         "error": None,
         "restart_required": True,
+        "manifest": None,
     }
 
 
@@ -1157,6 +1158,7 @@ def test_remove_uninstalls_and_checks(world: World) -> None:
         "status": "changed",
         "error": None,
         "restart_required": True,
+        "manifest": None,
     }
     py = sys.executable
     assert [(c.argv, c.timeout) for c in world.calls] == [
@@ -1307,7 +1309,7 @@ def test_list_checks_installed_packages_in_one_child(
     assert exec_item["status"] == "ok"
     assert exec_item["provides"] == ["pkgfix-halves"]
     assert exec_item["source"] == {
-        "kind": "git", "url": "https://git.example.test/o/r", "commit": SHA,
+        "kind": "git", "url": "https://git.example.test/o/r", "commit": SHA, "folder": None,
     }  # fmt: skip
     assert "tok" not in json.dumps(listed)
 
@@ -1371,7 +1373,20 @@ def test_a_long_child_error_is_cut(world: World) -> None:
                 "url": "https://me:pw@git.example.test/o/r",
                 "vcs_info": {"vcs": "git", "commit_id": SHA},
             },
-            {"kind": "git", "url": "https://git.example.test/o/r", "commit": SHA},
+            {"kind": "git", "url": "https://git.example.test/o/r", "commit": SHA, "folder": None},
+        ),
+        (
+            {
+                "url": "https://git.example.test/o/r",
+                "subdirectory": "data/fixture",
+                "vcs_info": {"vcs": "git", "commit_id": SHA},
+            },
+            {
+                "kind": "git",
+                "url": "https://git.example.test/o/r",
+                "commit": SHA,
+                "folder": "data/fixture",
+            },
         ),
         (
             {"url": "file:///src/my%20pkg", "dir_info": {}},
@@ -2113,7 +2128,7 @@ def test_real_pip_installs_lists_updates_and_removes_the_inspected_commit(real: 
     assert 'MARKER = "two"' in (real.site / "vector_trading_exec" / "__init__.py").read_text()
     item = pm.list_plugins()["items"][1]
     assert (item["status"], item["version"], item["provides"]) == ("ok", "0.5.0", ["pkgfix-halves"])
-    assert item["source"] == {"kind": "git", "url": url, "commit": feature}
+    assert item["source"] == {"kind": "git", "url": url, "commit": feature, "folder": None}
 
     result = pm.update(spec.name, commit=None, notice=_say, progress=_progress)
     assert (result["status"], result["after"]) == ("changed", {"version": "0.4.0", "commit": main})
