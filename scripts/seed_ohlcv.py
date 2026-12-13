@@ -28,17 +28,17 @@ def plan(start: str) -> list[dict[str, object]]:
     )  # about the depth served
     recent_crypto = (datetime.now(UTC) - timedelta(days=7)).date().isoformat()
     return [
-        {"dataset_id": "vn_futures_1d", "source": "vietnam", "market": "futures",
+        {"dataset_id": "vn_futures_1d", "source": "dnse", "market": "futures",
          "symbols": ["VN30F1M", "VN30F2M"], "interval": "1d", "start": start},
-        {"dataset_id": "vn_index_1d", "source": "vietnam", "market": "index",
+        {"dataset_id": "vn_index_1d", "source": "dnse", "market": "index",
          "symbols": ["VN30", "VNINDEX"], "interval": "1d", "start": start},
-        {"dataset_id": "vn30_stocks_1d", "source": "vietnam", "market": "hose",
+        {"dataset_id": "vn30_stocks_1d", "source": "dnse", "market": "hose",
          "group": VN30_BASKET, "interval": "1d", "start": start},
         {"dataset_id": "crypto_spot_1d", "source": "binance", "market": "spot-usdt",
          "symbols": CRYPTO, "interval": "1d", "start": start},
         {"dataset_id": "crypto_perp_1d", "source": "binance", "market": "perp-usdt",
          "symbols": CRYPTO, "interval": "1d", "start": start},
-        {"dataset_id": "vn_futures_1m", "source": "vietnam", "market": "futures",
+        {"dataset_id": "vn_futures_1m", "source": "dnse", "market": "futures",
          "symbols": ["VN30F1M", "VN30F2M"], "interval": "1m", "start": recent_vn},
         {"dataset_id": "crypto_spot_1m", "source": "binance", "market": "spot-usdt",
          "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1m", "start": recent_crypto},
