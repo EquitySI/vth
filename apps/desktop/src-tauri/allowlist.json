@@ -652,6 +652,10 @@
     "stream": false
   },
   {
+    "name": "plugins js-list",
+    "stream": false
+  },
+  {
     "name": "plugins list",
     "stream": false
   },

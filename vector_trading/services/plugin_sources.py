@@ -7,14 +7,16 @@ rule applies and tests replace that one function.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -23,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from vector_trading.errors import ConfigError, DataError
 
 if TYPE_CHECKING:
+    from vector_trading.extensions.manifest import PackageManifest
     from vector_trading.services.plugin_manager import PluginSpec
 
 GIT_TIMEOUT = 30.0
@@ -35,6 +38,10 @@ ERROR_LIMIT = 500
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+/?")
 _HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+#: ``--folder`` (Spec 37 section 4, CCR-37-2); ``extensions.contracts.FOLDER_PATTERN`` is the same.
+_FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9-]*")
+#: The kind of package each top folder of a community repository holds (Spec 41 section 5.3).
+_FOLDER_KIND = {"data": "source", "execution": "execution", "broker": "connector"}
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
 _REDIRECT = re.compile(r"returned error: 3\d\d\b")
 #: Spaces and tabs only, as pip's requirement parser allows: no line end can hide in a value.
@@ -66,8 +73,13 @@ def _pm() -> ModuleType:
     return plugin_manager
 
 
-def _run(argv: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
-    result: subprocess.CompletedProcess[str] = _pm()._run(argv, timeout=timeout)
+def _run(
+    argv: list[str], *, timeout: float, extra_env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    if extra_env is None:  # the call is as plain as before: tests replace ``plugin_manager._run``
+        result: subprocess.CompletedProcess[str] = _pm()._run(argv, timeout=timeout)
+    else:
+        result = _pm()._run(argv, timeout=timeout, extra_env=extra_env)
     return result
 
 
@@ -110,6 +122,13 @@ def _check_commit(commit: str) -> str:
     if not _COMMIT.fullmatch(commit):
         raise ConfigError("--commit must be a full 40-character lowercase commit hash")
     return commit
+
+
+def _check_folder_name(folder: str) -> str:
+    """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``."""
+    if len(folder) > 100 or not _FOLDER.fullmatch(folder):
+        raise ConfigError("--folder must look like data/<name>, execution/<name> or broker/<name>")
+    return folder
 
 
 def _check_folder(path: str) -> Path:
@@ -176,10 +195,10 @@ def _check_root(source: str, root: Mapping[str, str]) -> None:
         raise _refuse_build(source, f"pyproject.toml as {_KINDS.get(mode, 'a special file')}")
 
 
-def _check_pyproject(spec: PluginSpec, source: str, text: str) -> None:
-    """The build rule and the ``[project].name`` rule. git's line-end conversion on checkout
-    cannot change what they read: tomllib reads LF and CRLF alike, and no accepted value can
-    hold a line end."""
+def _check_pyproject(spec: PluginSpec, source: str, text: str) -> str | None:
+    """The build rule and the ``[project].name`` rule; returns the static ``[project].version``.
+    git's line-end conversion on checkout cannot change what they read: tomllib reads LF and
+    CRLF alike, and no accepted value can hold a line end."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
@@ -190,6 +209,36 @@ def _check_pyproject(spec: PluginSpec, source: str, text: str) -> None:
     found = found if isinstance(found, str) else ""
     if _normalize(found) != spec.name:
         raise ConfigError(f"{source} holds the package '{_clean(found, 100)}', not {spec.name}")
+    version = project.get("version") if isinstance(project, dict) else None
+    return _clean(version, 64) if isinstance(version, str) else None
+
+
+@dataclass(frozen=True)
+class Inspected:
+    """What the inspect read of a source: the manifest (a folder install) and the version."""
+
+    manifest: PackageManifest | None = None
+    version: str | None = None
+
+
+def _manifest(source: str, folder: str, kind: str | None, text: str) -> PackageManifest:
+    """The reviewed ``[tool.vth]`` of ``<folder>/pyproject.toml`` (CCR-37-3); ``kind`` is the
+    kind of the catalog row it must match, if any."""
+    from vector_trading.extensions.manifest import parse_package_manifest
+
+    try:
+        manifest = parse_package_manifest(text)
+    except ConfigError as error:
+        raise ConfigError(
+            f"{source} has no valid [tool.vth] manifest: {_clean(str(error), 300)}"
+        ) from None
+    held = _FOLDER_KIND[folder.partition("/")[0]]
+    if manifest.kind != held or (kind is not None and manifest.kind != kind):
+        raise ConfigError(
+            f"{source} is in {folder}, which holds {kind or held} packages, but its manifest "
+            f"says {manifest.kind}"
+        )
+    return manifest
 
 
 # ---------------------------------------------------------------------- git
@@ -248,21 +297,36 @@ class _Tree:
     blobs: dict[str, str] = field(default_factory=dict)  # top-level file -> blob id
     attributes: list[str] = field(default_factory=list)  # blob ids of .gitattributes files
     submodule: bool = False
+    gitmodules: bool = False  # a .gitmodules at any depth
+    above: str | None = None  # the folder, or a folder above it, is no folder (its mode)
+    links: list[str] = field(default_factory=list)  # symbolic links under the folder
 
 
-def _tree(text: str) -> _Tree:
+def _tree(text: str, folder: str | None = None) -> _Tree:
+    """``root`` and ``blobs`` are those of ``folder`` (default: the repository root); the
+    whole-commit facts (submodule, .gitmodules, .gitattributes) are of every path."""
     tree = _Tree()
     for record in filter(None, text.split("\0")):
         meta, _, path = record.partition("\t")
         mode, _, rest = meta.partition(" ")
         oid = rest.rpartition(" ")[2]
         tree.submodule = tree.submodule or mode == "160000"
+        last = path.rpartition("/")[2]
+        tree.gitmodules = tree.gitmodules or _fold(last) == ".gitmodules"
+        if last == ".gitattributes" and mode in _REGULAR:
+            tree.attributes.append(oid)
+        if folder is not None:
+            if path == folder or folder.startswith(path + "/"):
+                tree.above = mode
+            if not path.startswith(folder + "/"):
+                continue
+            path = path[len(folder) + 1 :]
+            if mode == "120000":
+                tree.links.append(path)
         top, below, _ = path.partition("/")
         tree.root[top] = "040000" if below else mode
         if not below:
             tree.blobs[top] = oid
-        if path.rpartition("/")[2] == ".gitattributes" and mode in _REGULAR:
-            tree.attributes.append(oid)
     return tree
 
 
@@ -289,15 +353,14 @@ def _folder_root(path: Path) -> dict[str, str]:
     return root
 
 
-def _inspect(spec: PluginSpec, *, url: str | None, commit: str | None, path: Path | None) -> None:
-    """Read the source before pip runs (step 3); raises the refusals of section 10."""
-    if path is not None:
-        _check_root(str(path), _folder_root(path))
-        text = (path / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
-        _check_pyproject(spec, str(path), text)
-        return
-    if url is None or commit is None:
-        raise ConfigError("give exactly one of --url and --path")
+@contextlib.contextmanager
+def _clone(
+    url: str, commit: str, folder: str | None
+) -> Iterator[tuple[str, _Tree, Callable[[str], str]]]:
+    """vth's own clone of ``url`` (blobs on demand, nothing checked out): yields the clone's
+    path, the commit's tree (with ``folder`` as its root when given) and a reader of one blob.
+    It has refused the commit if the host does not serve it, a submodule, a ``.gitmodules``
+    (with ``folder``: at any depth) and a ``folder`` that is no folder of the commit."""
     source = f"{url} at {commit}"
     with tempfile.TemporaryDirectory(prefix="vth-plugin-look-") as tmp:
         look = str(Path(tmp) / "look")
@@ -321,19 +384,123 @@ def _inspect(spec: PluginSpec, *, url: str | None, commit: str | None, path: Pat
         done = _run(listing, timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
-        tree = _tree(done.stdout or "")
-        if tree.submodule:
+        tree = _tree(done.stdout or "", folder)
+        if tree.submodule or (folder is not None and tree.gitmodules):
             raise _submodules(source)
+        if folder is not None and (tree.above is not None or not tree.root):
+            raise ConfigError(f"{source} has no folder {folder}")
+        yield look, tree, blob
+
+
+def _refuse_lfs(source: str, tree: _Tree, blob: Callable[[str], str]) -> None:
+    if any(_LFS_ATTRIBUTE.search(blob(oid)) for oid in tree.attributes):
+        raise ConfigError(f"{source} uses Git LFS; vth plugins does not download Git LFS files")
+
+
+def _inspect(
+    spec: PluginSpec,
+    *,
+    url: str | None,
+    commit: str | None,
+    path: Path | None,
+    folder: str | None = None,
+    kind: str | None = None,
+) -> Inspected:
+    """Read the source before pip runs (step 3); raises the refusals of section 10.
+
+    With ``folder`` (a URL source, CCR-37-3) every read is of ``<folder>/pyproject.toml`` and
+    the files under ``<folder>``, the whole-commit checks stay, and the ``[tool.vth]`` manifest
+    is read and returned; ``kind`` is the manifest kind a catalog row requires."""
+    if path is not None:
+        _check_root(str(path), _folder_root(path))
+        text = (path / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
+        return Inspected(None, _check_pyproject(spec, str(path), text))
+    if url is None or commit is None:
+        raise ConfigError("give exactly one of --url and --path")
+    source = f"{url} at {commit}"
+    with _clone(url, commit, folder) as (look, tree, blob):
+        if tree.links:
+            raise ConfigError(
+                f"{source} holds a symbolic link under {folder}: {_clean(tree.links[0], 100)}"
+            )
         _check_root(source, tree.root)
         # what git applies to pyproject.toml when pip checks it out (the commit's attributes
         # and the person's): none may change its text, line ends aside
         names = ["check-attr", "-z", "--source", commit, *_CONTENT_ATTRIBUTES]
-        done = _run(["git", "-C", look, *names, "--", "pyproject.toml"], timeout=FETCH_TIMEOUT)
+        target = f"{folder}/pyproject.toml" if folder is not None else "pyproject.toml"
+        done = _run(["git", "-C", look, *names, "--", target], timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
         changed = _changing_attribute(done.stdout or "")
         if changed is not None:
             raise _refuse_build(source, f"pyproject.toml with the git attribute {changed}")
-        _check_pyproject(spec, source, blob(tree.blobs["pyproject.toml"]))
-        if any(_LFS_ATTRIBUTE.search(blob(oid)) for oid in tree.attributes):
-            raise ConfigError(f"{source} uses Git LFS; vth plugins does not download Git LFS files")
+        text = blob(tree.blobs["pyproject.toml"])
+        version = _check_pyproject(spec, source, text)
+        manifest = _manifest(source, folder, kind, text) if folder is not None else None
+        _refuse_lfs(source, tree, blob)
+        return Inspected(manifest, version)
+
+
+TRUST = (
+    "Install only from a repository you trust: a package is code that runs with your rights, "
+    "and its hosts are a declaration to review, not a wall."
+)
+
+
+def _announce(
+    spec: PluginSpec,
+    url: str | None,
+    commit: str | None,
+    path: Path | None,
+    folder: str | None,
+    found: Inspected,
+    notice: Callable[[str], None],
+) -> None:
+    """The notice of step 3, before pip runs: the source, and for a folder the manifest."""
+    if url is None:
+        notice(f"{spec.name}: folder {path}")
+        return
+    notice(f"{spec.name}: {url} at {commit}")
+    if found.manifest is None:
+        return
+    m = found.manifest
+    notice(f"folder: {folder}")
+    notice(f"kind: {m.kind} (contract revision {m.contract_revision})")
+    notice(f"hosts: {', '.join(m.hosts) or 'none'}")
+    notice(f"sends: {m.sends}")
+    notice(f"credentials: {', '.join(m.credentials) or 'none'}")
+    notice(TRUST)
+
+
+# ---------------------------------------------------------------------- pip
+
+PIP_VERSION_TIMEOUT = 30.0
+_LFS = "smudge filter lfs failed"
+
+
+def _require_pip() -> None:
+    done = _run([sys.executable, "-m", "pip", "--version"], timeout=PIP_VERSION_TIMEOUT)
+    if done.returncode != 0:
+        raise ConfigError(
+            f"this Python environment has no pip ({sys.executable}); add pip to it first"
+        )
+
+
+def _pip(
+    argv: list[str], step: str, *, timeout: float, url: str | None, commit: str | None
+) -> None:
+    # pip's clone checks out the default branch, then the commit: both read the commit's
+    # attributes, which vth judged, never the default branch's
+    pinned = {"GIT_ATTR_SOURCE": commit} if url is not None and commit is not None else None
+    done = _run(argv, timeout=timeout, extra_env=pinned)
+    if done.returncode == 0:
+        return
+    text = f"{done.stdout or ''}\n{done.stderr or ''}"
+    if url is not None and _LFS in text:
+        raise DataError(
+            f"{url} uses Git LFS at {commit} or on its default branch, which pip checks out "
+            "first; vth plugins does not download Git LFS files"
+        )
+    lines = [line for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
+    tail = _clean("\n".join(lines[-5:]).replace("\n", " | "), 1000)
+    raise DataError(f"pip failed ({step}): {tail or f'exit code {done.returncode}'}")

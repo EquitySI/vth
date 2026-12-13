@@ -544,25 +544,50 @@ The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PAC
 
 `{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem]}`.
 
-- `PluginItem = {name: str, kind: enum(connectors,execution), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, in catalog order.
-- `PluginSource` is `{kind: "git", url: str, commit: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
+- `PluginItem = {name: str, kind: enum(connectors,execution,source), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, the two catalog rows first, then every other installed distribution that registers one of the three groups, sorted by `name` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.1). `group` is `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`.
+- `PluginSource` is `{kind: "git", url: str, commit: str?, folder: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
 - `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
-- `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution.
+- `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution, source ids for a source.
 - `cli` is the absolute path of the `vth` next to this Python, else `"vth"`.
 
 ### 4.50 `vt.plugins.change.v1` **[spec]**
 
 One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §9).
 
-`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed), error: str?, restart_required: bool}`.
+`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed,dry_run), error: str?, restart_required: bool, manifest: PackageManifest?}`.
 
 - `PluginState = {version: str, commit: str?}`; `commit` is null for a folder source. `null` means
   not installed.
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
   `before`); `error` is the check's error. `restart_required` is true only for `changed`.
+- `PackageManifest = {kind: enum(connector,execution,source), contract_revision: int, hosts: list[str], sends: str, credentials: list[str]}`, the `[tool.vth]` table the person reviewed before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
+- `install --url ... --folder <data|execution|broker>/<name> --dry-run` clones and inspects, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR` or `DATA_ERROR`, exit 1). With `--ndjson` the
   progress stages are `resolve`, `inspect`, `stage`, `check`, `install` and `verify`, and the source
   line printed before pip runs is a `notice` event.
+
+### 4.51 `vt.plugins.js.list.v1` **[spec]**
+
+The JS plugins from `vth plugins js-list` and `GET /api/v1/plugins-js`
+([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.3, [14_plugins.md](14_plugins.md) §8). The
+server adds `schema` to the same document.
+
+`{changes: enum(terminal,by_hand,none), cli: str, items: list[JsItem], installed: list[JsPlugin], reviews: list[JsReview]}`.
+
+- `JsItem = {name: str, title: str, version: str, commit: str?, source: JsItemSource?, entry: str, icon: str, host_api: int, permissions: list[str], connect: list[str], sends: str, status: enum(ok,broken), error: str?}`; `JsItemSource` is `{kind: "git", url: str, commit: str?, folder: str}` or `{kind: "folder", path: str}`, null for a folder with no `install.json`.
+- `JsPlugin = {manifest: JsManifest, source: JsSource, commit: str?, installed_at: dt, checks: JsChecks, status: enum(ok,broken), error: str?}`; the same plugins as `items`, by name. `JsSource` is `{kind: "git", url: str, folder: str}` or `{kind: "path", path: str}`. `JsManifest` is the `vth-plugin.json` fields (`schema`, `name`, `title`, `version`, `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`).
+- `JsChecks = {files: int, bytes: int, limit_bytes: int, types_allowed: bool, symlinks: int, submodules: int}`: the install checks as counted.
+- `JsReview = {manifest: JsManifest, source: JsSource, commit: str, staged_at: dt, checks: JsChecks, problems: list[str], installed_version: str?}`: a `js-install --dry-run` kept for a decision, newest first; `commit` is `""` for a `--path`; `problems` holds `"<check>: <message>"` for each failed check and is empty when the plugin can be installed.
+- No URL holds a user or password; `error` is `"<ExceptionClass>: <message>"`, at most 500 characters.
+
+### 4.52 `vt.plugins.js.change.v1` **[spec]**
+
+One change from `vth plugins js-install` or `js-remove` ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.4).
+
+`{action: enum(js-install,js-remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,dry_run), error: str?, manifest: JsManifest?}`.
+
+- `js-install --dry-run` installs nothing and exits 0 with `status: "dry_run"`; when a check fails it exits 1 with `vt.error.v1` (`CONFIG_ERROR`, `the dry run failed: <check>: <message>; ...`) and keeps the review with its `problems`.
+- A refusal is `vt.error.v1` (`CONFIG_ERROR`, exit 1). A JS change needs no restart, so there is no `restart_required`.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

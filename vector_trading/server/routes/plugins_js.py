@@ -43,8 +43,11 @@ def serve(name: str, version: str, path: str) -> Response:
 
 @api.get("")
 def listing() -> dict[str, Any]:
-    items = js_plugins.list_installed(js_plugins.plugins_root())
-    return {"schema": "vt.plugins.js.list.v1", "items": items}
+    """The document of ``vth plugins js-list``: the installed plugins the host serves (``items``
+    and ``installed``) and the dry runs kept for a decision (``reviews``), from one reader."""
+    from vector_trading.services import plugin_js_store
+
+    return {"schema": "vt.plugins.js.list.v1", **plugin_js_store.js_list()}
 
 
 def _plugin(name: str) -> js_plugins.Installed | None:

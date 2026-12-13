@@ -392,12 +392,58 @@ the notice and the manifest, installs nothing and exits 0; `after` then holds th
 
 ### 9.3 `vth plugins js-list` (`vt.plugins.js.list.v1`)
 
-`{changes, cli, items}` with the meaning of Spec 37 section 3. Each item has `name`, `title`,
-`version`, `commit` (null for a `--path`), `source` (`{kind: "git", url, commit, folder}` or
-`{kind: "folder", path}`; a user and password are removed from every URL), `entry`, `icon`,
-`host_api`, `permissions`, `connect`, `sends`, `status` (`ok` or `broken`) and `error` (null, or
-`"<ExceptionClass>: <message>"` cut to 500 characters). A plugin whose manifest no longer
-validates, whose files are gone, or whose `host_api` this host does not serve is `broken`.
+`{changes, cli, items, installed, reviews}`. `changes` and `cli` have the meaning of Spec 37
+section 3. The three lists hold the installed plugins twice and the kept dry runs once; a person
+or a page reads `installed` and `reviews`, and `items` stays for the readers of the first form.
+The command and the server's `GET /api/v1/plugins-js` (which adds `schema`) return this one
+document, built by one reader: the plugins are the folders `<name>/<version>/` under
+`~/.vector-trading/plugins-js` (the folder `VT_PLUGINS_JS_DIR` names, when set) that the host
+serves, `<version>` being the commit or `folder`, so a plugin that is `ok` here is served and a
+plugin that is `broken` is not. `js-install` writes that layout and nothing else a host reads:
+`install.json` beside the version folder is a note about the source, and `.reviews/` is not a
+plugin name, so neither is listed or served.
+
+`items`: each item has `name`, `title`, `version`, `commit` (the version folder; null for a
+`--path`), `source` (`{kind: "git", url, commit, folder}` or `{kind: "folder", path}`; a user and
+password are removed from every URL; null when the folder has no valid `install.json`, as one put
+there by hand), `entry`, `icon`, `host_api`, `permissions`, `connect`, `sends`, `status` (`ok` or
+`broken`) and `error` (null, or `"<ExceptionClass>: <message>"` cut to 500 characters). A plugin
+whose manifest no longer validates, whose entry file is gone, or whose `host_api` this host does
+not serve is `broken`, with the name as `title`, an empty `version`, `entry` and `sends`, `icon`
+`"plugin"`, `host_api` 1 and no `permissions` or `connect`.
+
+`installed`: the same plugins, sorted by name, each as `JsPlugin`:
+
+| Field | Meaning |
+|---|---|
+| `manifest` | the `JsPluginManifest.to_dict()` read from the installed files; a `broken` plugin has the placeholder of `items` (its fields with `schema`) |
+| `source` | `{kind: "git", url, folder}` or `{kind: "path", path}`; the commit is not part of it |
+| `commit` | the version folder, the 40-character commit that was installed; null for a `--path` |
+| `installed_at` | UTC time of the install, `YYYY-MM-DDTHH:MM:SSZ`; `1970-01-01T00:00:00Z` when the record has none |
+| `checks` | the `checks` below, as counted when it was installed |
+| `status` | `ok` or `broken` |
+| `error` | as in `items` |
+
+`checks` (`JsPluginChecks`), the result of the install checks of section 8.2:
+`{files, bytes, limit_bytes, types_allowed, symlinks, submodules}`. `files` is the number of
+files in the folder, `bytes` their total size, `limit_bytes` the size limit (5 MB, 5242880),
+`types_allowed` is false when a file has an extension outside the allowed list, `symlinks` and
+`submodules` count those entries of the folder. A git commit that holds a submodule anywhere, a
+`.gitmodules` file or a file under Git LFS is refused as a whole before the folder is read, so a
+git dry run never has `submodules` above 0: it fails instead and keeps no review.
+
+`reviews`: the dry runs kept for a decision, newest `staged_at` first (then by name), each as
+`JsPluginReview`:
+
+| Field | Meaning |
+|---|---|
+| `manifest` | the `JsPluginManifest.to_dict()` of the plugin that was cloned |
+| `source` | as in `installed` |
+| `commit` | the exact commit that was cloned (a moving ref is resolved first); `""` for a `--path`, which has none |
+| `staged_at` | UTC time of the dry run |
+| `checks` | the `checks` above, counted on the cloned folder |
+| `problems` | what stopped the install, one string per failed check, `"<check>: <message>"` with `<check>` one of `submodules`, `symlinks`, `files` (a name or a special file that is not allowed), `types`, `size` (more than 500 files or more than 5 MB) or `entry` (the entry file is not in the folder); empty when the plugin can be installed |
+| `installed_version` | the version of the plugin of this name that is installed now, or null |
 
 ### 9.4 `vth plugins js-install` and `js-remove` (`vt.plugins.js.change.v1`)
 
@@ -405,6 +451,19 @@ validates, whose files are gone, or whose `host_api` this host does not serve is
 `js-remove`; `before` and `after` are `{version, commit}` or null; `status` is `changed`,
 `unchanged` (the same url and commit is installed) or `dry_run`; `manifest` is the
 `JsPluginManifest.to_dict()`. A JS change needs no restart. Exit codes as Spec 37 section 9.
+
+`js-install ... --dry-run` has the guard and the git settings of `js-install`. It clones and
+checks, installs nothing and takes no lock. It prints the notice and the manifest (with a
+`checks:` line), keeps the review of `reviews` as one file, `plugins-js/.reviews/<name>.json`
+under the vth home, and replaces the file of the same name at the next dry run. It holds no
+cloned file. A successful real `js-install` of the name deletes the file. When every check
+passes it exits 0 with `status` `dry_run` and `after` as `{version, commit}` of what an install
+would give. When a check fails it keeps the review with the `problems`, exits 1 and the error
+reads `the dry run failed: <problems joined by "; ">`, so it names each failed check. A manifest
+that is missing, not valid, or names another plugin, a refused commit (a submodule, `.gitmodules`
+or Git LFS) and a git failure exit 1 and keep no review, because a review holds a manifest. The
+file is read back with the same rules as the manifest of an installed plugin; a file that is not
+a valid review is left out of `reviews`.
 
 ## 10. Trust and outbound data
 

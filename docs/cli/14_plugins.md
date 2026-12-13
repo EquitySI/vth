@@ -1,15 +1,28 @@
-# 14. `vth plugins`: the plugin packages
+# 14. `vth plugins`: plugin packages and JS plugins
 
-`vth plugins` lists, installs, updates and removes the two plugin packages of the product
-([Spec 37](../../specs/37_PLUGIN_PACKAGES.md)). Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
+**Install only from a repository you trust.** A Python package is code that runs with your rights:
+installing it builds it, checking it imports it, and every later start of vth loads it. A
+connector package also receives the credentials of the account it trades. The manifest that
+`vth plugins install` shows before pip runs (`hosts`, `sends`, `credentials`) is a declaration for
+you to review, not a wall: vth stops honest mistakes, not a package that opens a socket itself.
+There is no signing yet. A JS plugin is not trusted code either, but it runs in a browser sandbox
+and never on this machine (section 8).
+
+`vth plugins` lists, installs, updates and removes Python plugin packages (a data source, an
+execution algorithm or a broker connector) and installs JS plugins
+([Spec 37](../../specs/37_PLUGIN_PACKAGES.md), [Spec 41](../../specs/41_EXTENSION_INTERFACES.md)).
+Schemas: [07 §4.49 and §4.50](07_json_schemas.md).
 
 | Package | Kind | What it adds |
 |---|---|---|
 | `vector-trading-connectors` | `connectors` | The LIVE halves of the venue connectors (entry point group `vector_trading.connectors`). Live runs place orders through them. |
 | `vector-trading-exec` | `execution` | External execution algorithms (entry point group `vector_trading.execution`). Exec runs choose child orders with them. |
+| any other name, with `--folder` | `source`, `execution` or `connectors` | A package in a folder of a community repository (section 2.1): a data source (group `vector_trading.sources`), an execution algorithm or a broker connector. |
 
-No other package can be installed this way, and vth names no repository or host for either one:
-you type the source every time, an `https://` git URL or a local folder.
+The two catalog names need no `--folder`. Any other name is accepted only with `--url` and
+`--folder` and a valid `[tool.vth]` manifest in the folder's `pyproject.toml`; otherwise it is an
+unknown name. vth names no repository or host: you type the source every time, an `https://` git
+URL or a local folder.
 
 ## 1. `vth plugins list`
 
@@ -20,10 +33,14 @@ vth plugins list [--json]
 It runs everywhere: a terminal, the gateway, the desktop app and the web page. For each package it
 shows whether it is installed, its version and source, whether it loads into this core (`ok`,
 `broken` with the error, or `not_installed`) and what it provides: the `<id>:<ENVIRONMENT>` keys of
-its connectors, or the names of its algorithms.
+its connectors, the names of its algorithms, or the ids of its data sources. The two catalog
+packages come first, then every other installed distribution that registers an entry point in
+`vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`, sorted by name
+(one item per distribution and group). A `git` source also shows its `folder`, or null when the
+package was built from the repository root.
 
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
-loads the installed packages, so their code runs.
+loads the installed packages, so their code runs. It never imports plugin code in its own process.
 
 `changes` says how plugins are changed on this machine: `terminal` (Linux and macOS), `by_hand`
 (Windows, section 6) or `none` (the desktop app's bundled build, which cannot load plugin
@@ -33,14 +50,16 @@ packages). `cli` is the `vth` of this Python environment; start a copied command
 
 ```text
 vth plugins install <name> --url https://<host>/<owner>/<repo> [--commit <40-hex commit>]
+vth plugins install <name> --url https://<host>/<owner>/<repo> --folder <data|execution|broker>/<name> [--commit <40-hex commit>] [--dry-run]
 vth plugins install <name> --path <folder>
 ```
 
 * `--url` must look like `https://<host>/<owner>/<repo>`: no user, password, query, fragment or
   spaces. Without `--commit`, vth asks git for the default branch head and shows the commit before
-  pip runs. Pin the commit you reviewed with `--commit`.
+  pip runs. Pin the commit you reviewed with `--commit`. vth always installs a full commit hash,
+  never a branch or a tag.
 * `--path` is a local folder with a `pyproject.toml` whose `[project].name` is the package name.
-  Do not edit the folder while the install runs.
+  Do not edit the folder while the install runs. It works for the two catalog names only.
 
 Before pip runs, vth reads the source: for a URL, its own clone of the commit from the host you
 typed (nothing is checked out), for a folder, the folder itself. It then prints
@@ -53,6 +72,50 @@ as it was.
 vth plugins install vector-trading-exec --url https://<host>/<owner>/<repo> --commit <commit>
 vth plugins install vector-trading-exec --path ~/src/vector-trading-exec
 ```
+
+### 2.1 A package in a folder: `--folder`
+
+A community repository holds one package per folder: `data/<name>` (a data source),
+`execution/<name>` (an execution algorithm) and `broker/<name>` (a broker connector). Install one
+by the distribution name of its `pyproject.toml` (`[project].name`):
+
+```text
+vth plugins install vth-data-example --url https://<host>/<owner>/<community> --folder data/example --dry-run
+vth plugins install vth-data-example --url https://<host>/<owner>/<community> --folder data/example --commit <commit>
+```
+
+* `--folder` must match `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`, with no `.` or `..` and no
+  second slash. It works only with `--url`. pip gets
+  `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`.
+* The folder's `pyproject.toml` must hold a `[tool.vth]` manifest:
+
+  ```toml
+  [tool.vth]
+  kind = "source"                      # "source" | "execution" | "connector"
+  contract_revision = 1
+  hosts = ["api.example.com"]          # the hosts it contacts
+  sends = "The symbol list, to api.example.com."
+  credentials = ["API_KEY"]            # the fields it asks for
+  ```
+
+  The kind must be the one the folder holds (`data` holds `source`, `execution` holds
+  `execution`, `broker` holds `connector`).
+* vth reads `<folder>/pyproject.toml` and the files under the folder, not the repository root. The
+  build rule of section 5 applies to that file. The whole commit is still checked: a `.gitmodules`
+  anywhere, a submodule anywhere, a `filter=lfs` in any `.gitattributes`, and a symbolic link
+  under the folder are refused.
+* **Before pip runs** vth prints the source, the exact commit, the folder and the manifest (`kind`,
+  `contract_revision`, `hosts`, `sends`, `credentials`) and the sentence "Install only from a
+  repository you trust". Read them first.
+* `--dry-run` prints all of that, installs nothing, takes no stage and exits 0
+  (`status: dry_run`, `after` is the version and commit an install would give).
+* The stage must hold exactly the one package that the entry points of the manifest's group name
+  and its dist-info; anything else, such as a `vector_trading/` folder, is `check_failed`.
+* The check imports the entry points of the package's group in a new process, offline, and runs the
+  conformance function of its kind (`check_source`, `check_algo`, `check_connector`). A finding
+  is the `error` of the item. A data source whose id a built-in source already serves is refused.
+* `update` of such a package re-resolves the folder it was built from. `remove` takes the
+  distribution name.
 
 ## 3. Update and remove
 
@@ -70,8 +133,8 @@ vth plugins remove <name>
 
 ## 4. Who may change plugins, and restart
 
-`install`, `update` and `remove` run only when a person types them on their own terminal (Linux or
-macOS). The gateway, the desktop app, the web page, bots, the phone and programs that start vth are
+`install`, `update`, `remove`, `js-install` and `js-remove` run only when a person types them on
+their own terminal (Linux or macOS). The gateway, the desktop app, the web page, bots, the phone and programs that start vth are
 refused. The web and desktop Plugins page builds the command for you to copy into a terminal.
 
 One change runs at a time per Python environment; a second one is refused until the first ends.
@@ -136,6 +199,10 @@ python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner
 vth plugins list
 ```
 
+For a package in a folder, add `#subdirectory=<folder>` to the requirement, after `^0`.
+`js-install` and `js-remove` are refused on Windows too, and there is no by-hand route for a JS
+plugin; `vth plugins js-list` works.
+
 ## 7. Outbound data
 
 What these commands send, as the owner allowed it:
@@ -147,3 +214,55 @@ the source you type and the commit shown before pip runs.
 
 A host can serve a commit that is on no branch or tag of the repository, so the URL alone does not
 show that a typed `--commit` belongs to it; pin only a commit you reviewed.
+
+## 8. JS plugins
+
+A JS plugin is a folder of static files shown as a tab in the app, in a browser sandbox with one
+door, `postMessage` to the host ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 8). It
+is installed with files only: **no pip, no build, no stage, and no plugin code runs on this
+machine**.
+
+```text
+vth plugins js-install <name> --url https://<host>/<owner>/<repo> --folder <name> [--commit <40-hex commit>] [--dry-run]
+vth plugins js-install <name> --path <folder> [--dry-run]
+vth plugins js-remove <name>
+vth plugins js-list [--json]
+```
+
+* `<name>` is the `name` of the folder's `vth-plugin.json` (lower-case letters, digits and hyphens,
+  at most 48 characters). With `--url`, `--folder` is the plugin's folder at the root of the
+  repository, and it must also be the manifest's `name`. `--path` is the plugin folder itself.
+* The manifest `vth-plugin.json` (`schema`, `name`, `title`, `version`, `entry`, `icon`,
+  `host_api`, `permissions`, `connect`, `sends`) is checked with the same code the host uses. `entry`
+  is a relative path to an `.html` file in the folder; `connect` lists exact `wss://host` or
+  `https://host` origins.
+* vth refuses a plugin that holds a symbolic link, a submodule (or a `.gitmodules` anywhere in the
+  commit), a `filter=lfs` attribute, a file that is not `.html .js .css .json .svg .png .woff2` or
+  `.txt`, a file name outside letters, digits, `.`, `_` and `-`, more than 500 files or more than
+  5 MB in total, a missing or invalid manifest, or a manifest `name` that is not the folder name.
+* **Before anything is copied** vth prints the source, the exact commit, the title, version,
+  `permissions`, `connect` origins and `sends`, and a `checks:` line with the counts of files,
+  bytes, file types, symbolic links and submodules. `--dry-run` stops there and copies nothing.
+* `--dry-run` clones and checks, installs nothing and takes no lock; it has the same terminal-only
+  rule as the install. It keeps the manifest, the exact commit and the counts in one small file,
+  `~/.vector-trading/plugins-js/.reviews/<name>.json`, which the next `--dry-run` of that name
+  replaces and a real `js-install` of it deletes; `js-list` shows it under `reviews`. When a check
+  fails, the dry run exits 1 and names each failed check (`symlinks`, `types`, `size`, `files` or
+  `entry`), and the review keeps those problems. A missing or invalid manifest, a submodule or
+  `.gitmodules` in the commit, and a `filter=lfs` attribute fail the dry run without a review.
+* The files are copied to `~/.vector-trading/plugins-js/<name>/<commit>/` (`folder` in place of the
+  commit for `--path`) in a temporary sibling folder that is renamed into place, under the same lock
+  as the Python changes; `install.json` beside it records the source. The previous version's folder
+  is removed after the rename, so one version is installed. A JS change needs no restart.
+* The same URL and commit as installed is `unchanged`: nothing is cloned or copied. A `--path` is
+  always copied again.
+* `js-list` runs everywhere and reads only the files on disk: each plugin is `ok`, or `broken`
+  with the error when its manifest no longer validates, its entry file is gone or this host does
+  not serve its `host_api`. With `--json` it returns `installed` (each plugin with its manifest,
+  source, commit, install time and the counts of the install checks), `reviews` (the dry runs
+  kept for a decision) and `items` (the first, flat form); the fields are in
+  [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 9.3.
+* The git settings, the environment rule (no `VT_*` variable reaches git), the terminal-only rule
+  of section 4 and the git sign-in of section 5 are the same as for Python packages. `js-install`
+  contacts only the host of the URL you typed and runs no pip, so the pip and package-code parts of
+  section 7 do not apply to it.

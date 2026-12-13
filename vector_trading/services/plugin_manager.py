@@ -21,21 +21,39 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Literal
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.services.plugin_check import _check, _source, _state, child_main
+from vector_trading.services.plugin_check import _DROPPED as _DROPPED
+from vector_trading.services.plugin_check import EMPTY_TREE as EMPTY_TREE
+from vector_trading.services.plugin_check import (
+    GROUP_KIND,
+    MANIFEST_KIND,
+    _check,
+    _child_env,
+    _entry_package,
+    _folder_stage_problem,
+    _others,
+    _source,
+    _stage_problem,
+    _state,
+    child_main,
+)
 from vector_trading.services.plugin_sources import (
+    _announce,
     _check_commit,
     _check_folder,
+    _check_folder_name,
     _check_url,
     _clean,
     _inspect,
     _normalize,
+    _pip,
     _require_git,
+    _require_pip,
     _resolve_head,
 )
 
@@ -58,7 +76,7 @@ class PluginSpec:
     """One catalog row (Spec 37 section 2)."""
 
     name: str
-    kind: Literal["connectors", "execution"]
+    kind: Literal["connectors", "execution", "source"]
     group: str
     package: str
 
@@ -83,34 +101,11 @@ GIT_PROTOCOL = "https"
 
 RESTART = "Restart vth serve, the desktop app and any paper, live or exec run to load the change."
 
-PIP_VERSION_TIMEOUT = 30.0
 PIP_TIMEOUT = 900.0
 UNINSTALL_TIMEOUT = 120.0
 
 Notice = Callable[[str], None]
 Progress = Callable[..., None]
-
-_LFS = "smudge filter lfs failed"
-_GIT_CONFIG_VARIABLE = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)")
-#: Caller variables that would undo or break the git settings.
-_OVERRIDES = frozenset({"GIT_ALLOW_PROTOCOL", "GIT_CONFIG_PARAMETERS", "GIT_PROTOCOL_FROM_USER"})
-#: ``git rev-parse --local-env-vars`` (git 2.43) and ``GIT_NAMESPACE``: they point git at
-#: another repository, object store, index, work tree, history or ref set than the one vth
-#: cloned, so a caller's value would make vth judge (or pip build) something else.
-# fmt: off
-_LOCATION = frozenset({
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_DIR",
-    "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INTERNAL_SUPER_PREFIX",
-    "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
-    "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
-})
-# fmt: on
-#: git reads attributes from a tree, not from the files it checks out: this empty tree by
-#: default, and for pip's clone the commit vth inspected, so no other branch's
-#: ``.gitattributes`` can change a file pip builds from. The person's attribute files apply.
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-_DROPPED = _OVERRIDES | _LOCATION | {"GIT_ATTR_SOURCE"}
-
 
 # ---------------------------------------------------------------------- catalog and text
 
@@ -122,7 +117,33 @@ def find(name: str) -> PluginSpec:
         if spec.name == wanted:
             return spec
     known = ", ".join(spec.name for spec in CATALOG)
-    raise ConfigError(f"unknown plugin package '{_clean(name, 100)}'; known: {known}")
+    raise ConfigError(
+        f"unknown plugin package '{_clean(name, 100)}'; known: {known}; any other package "
+        "needs --folder and a [tool.vth] manifest"
+    )
+
+
+_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+
+
+def _folder_spec(name: str) -> PluginSpec:
+    """A package outside the catalog, named with ``--folder`` (CCR-37-1): its kind and group
+    come from the manifest, its package from the stage."""
+    wanted = _normalize(name)
+    if len(wanted) > 100 or not _NAME.fullmatch(wanted):
+        find(name)
+    return PluginSpec(wanted, "source", "", "")
+
+
+def _installed_spec(name: str) -> PluginSpec:
+    """The catalog row, or the installed distribution that registers a group, of ``name``."""
+    wanted = _normalize(name)
+    if (row := _catalog(name)) is not None:
+        return row
+    for other, _dist, group, entries in _others(_distributions(), [spec.name for spec in CATALOG]):
+        if other == wanted:
+            return PluginSpec(other, GROUP_KIND[group], group, _entry_package(entries[0].value))
+    return find(name)
 
 
 def _changes(install_mode: str, os_name: str) -> str:
@@ -149,40 +170,6 @@ def _install_mode() -> str:
 
 
 # ---------------------------------------------------------------------- the process seam
-
-
-def _child_env(base: Mapping[str, str]) -> dict[str, str]:
-    """The environment of every git, pip and check process (Spec 37 section 7.2).
-
-    No ``VT_*`` variable, none of the variables that override git settings or point git at
-    another repository, then ``GIT_TERMINAL_PROMPT=0``, ``GIT_ATTR_SOURCE`` set to the empty
-    tree and the seven git settings, which take precedence over the person's global and
-    system git config. ``transfer.bundleURI=false``: a server may otherwise send a clone to
-    bundles on other hosts when the person has turned bundle URIs on.
-    """
-    env = {
-        key: value
-        for key, value in base.items()
-        if not key.startswith("VT_")
-        and key not in _DROPPED
-        and not _GIT_CONFIG_VARIABLE.fullmatch(key)
-    }
-    settings = (
-        ("protocol.allow", "never"),
-        (f"protocol.{GIT_PROTOCOL}.allow", "user"),
-        ("http.followRedirects", "false"),
-        ("filter.lfs.process", ""),
-        ("filter.lfs.smudge", ""),
-        ("filter.lfs.required", "true"),
-        ("transfer.bundleURI", "false"),
-    )
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GIT_ATTR_SOURCE"] = EMPTY_TREE
-    env["GIT_CONFIG_COUNT"] = str(len(settings))
-    for index, (key, value) in enumerate(settings):
-        env[f"GIT_CONFIG_KEY_{index}"] = key
-        env[f"GIT_CONFIG_VALUE_{index}"] = value
-    return env
 
 
 def _what(argv: list[str]) -> str:
@@ -234,11 +221,18 @@ def _distribution(name: str) -> metadata.Distribution | None:
         return None
 
 
+def _distributions() -> list[metadata.Distribution]:
+    """Every distribution of this process, to read which ones register a group."""
+    return list(metadata.distributions())
+
+
 # ---------------------------------------------------------------------- list
 
 
-def _item(spec: PluginSpec, check: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-    dist = _distribution(spec.name)
+def _item(
+    spec: PluginSpec, check: Mapping[str, dict[str, Any]], dist: metadata.Distribution | None = None
+) -> dict[str, Any]:
+    dist = dist or _distribution(spec.name)
     item: dict[str, Any] = {
         "name": spec.name,
         "kind": spec.kind,
@@ -251,7 +245,7 @@ def _item(spec: PluginSpec, check: Mapping[str, dict[str, Any]]) -> dict[str, An
         "error": None,
         "provides": [],
     }
-    found = check.get(spec.name)
+    found = check.get(spec.name if spec in CATALOG else f"{spec.name}:{spec.group}")
     if dist is not None and found is not None:
         item["status"] = found["status"]
         item["error"] = found["error"]
@@ -269,78 +263,25 @@ def list_plugins() -> dict[str, Any]:
     if mode == "frozen_sidecar":
         items = [_frozen_item(spec) for spec in CATALOG]
         return {"install_mode": mode, "changes": changes, "cli": _cli(), "items": items}
+    others = _others(_distributions(), [spec.name for spec in CATALOG])
     installed = any(_distribution(spec.name) is not None for spec in CATALOG)
-    check = _check(None) if installed else {}
+    check = (
+        _check(None, discover=[(n, g) for n, _d, g, _e in others]) if installed or others else {}
+    )
     items = [_item(spec, check) for spec in CATALOG]
+    for name, dist, group, entries in others:
+        spec = PluginSpec(name, GROUP_KIND[group], group, _entry_package(entries[0].value))
+        items.append(_item(spec, check, dist))
     return {"install_mode": mode, "changes": changes, "cli": _cli(), "items": items}
 
 
 def _frozen_item(spec: PluginSpec) -> dict[str, Any]:
     """A frozen build runs no check child, so every item reads as not installed."""
     return {
-        "name": spec.name,
-        "kind": spec.kind,
-        "group": spec.group,
-        "package": spec.package,
-        "installed": False,
-        "version": None,
-        "source": None,
-        "status": "not_installed",
-        "error": None,
-        "provides": [],
-    }
-
-
-# ---------------------------------------------------------------------- pip
-
-
-def _require_pip() -> None:
-    done = _run([sys.executable, "-m", "pip", "--version"], timeout=PIP_VERSION_TIMEOUT)
-    if done.returncode != 0:
-        raise ConfigError(
-            f"this Python environment has no pip ({sys.executable}); add pip to it first"
-        )
-
-
-def _pip(
-    argv: list[str], step: str, *, timeout: float, url: str | None, commit: str | None
-) -> None:
-    # pip's clone checks out the default branch, then the commit: both read the commit's
-    # attributes, which vth judged, never the default branch's
-    pinned = {"GIT_ATTR_SOURCE": commit} if url is not None and commit is not None else None
-    done = _run(argv, timeout=timeout, extra_env=pinned)
-    if done.returncode == 0:
-        return
-    text = f"{done.stdout or ''}\n{done.stderr or ''}"
-    if url is not None and _LFS in text:
-        raise DataError(
-            f"{url} uses Git LFS at {commit} or on its default branch, which pip checks out "
-            "first; vth plugins does not download Git LFS files"
-        )
-    lines = [line for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
-    tail = _clean("\n".join(lines[-5:]).replace("\n", " | "), 1000)
-    raise DataError(f"pip failed ({step}): {tail or f'exit code {done.returncode}'}")
-
-
-def _stage_problem(spec: PluginSpec, stage: Path) -> tuple[str | None, str | None]:
-    """``(error, version)``: the stage holds exactly ``<package>/`` and one dist-info, whose
-    metadata gives the staged version."""
-    names = sorted(entry.name for entry in stage.iterdir()) if stage.is_dir() else []
-    pattern = re.compile(re.escape(spec.package) + r"-([^-/]+)\.dist-info")
-    infos = [name for name in names if pattern.fullmatch(name) and (stage / name).is_dir()]
-    package = spec.package if (stage / spec.package).is_dir() else None
-    extra = [name for name in names if name not in infos and name != package]
-    if len(infos) == 1 and package is not None and not extra:
-        version = metadata.PathDistribution(stage / infos[0]).version
-        if isinstance(version, str) and version:
-            return None, version
-        return f"the staged {infos[0]} names no version", None
-    shown = ", ".join(_clean(name, 80) for name in names) or "nothing"
-    if extra:
-        problem = "extra entries " + ", ".join(_clean(name, 80) for name in extra)
-    else:
-        problem = f"not exactly {spec.package}/ and one {spec.package}-<version>.dist-info/"
-    return f"the staged build holds {problem} (found: {shown})", None
+        "name": spec.name, "kind": spec.kind, "group": spec.group, "package": spec.package,
+        "installed": False, "version": None, "source": None, "status": "not_installed",
+        "error": None, "provides": [],
+    }  # fmt: skip
 
 
 # ---------------------------------------------------------------------- changes
@@ -385,6 +326,7 @@ def _result(
     after: dict[str, Any] | None,
     status: str,
     error: str | None = None,
+    manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "action": action,
@@ -394,6 +336,7 @@ def _result(
         "status": status,
         "error": error,
         "restart_required": status == "changed",
+        "manifest": manifest,
     }
 
 
@@ -405,71 +348,117 @@ def _build(
     url: str | None,
     commit: str | None,
     path: Path | None,
+    folder: str | None = None,
+    dry_run: bool = False,
     installed: dict[str, Any] | None,
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
-    """Steps 2 to 8 of a change for a URL (with ``commit`` or ``HEAD``) or a folder."""
+    """Steps 2 to 8 of a change for a URL (with ``commit`` or ``HEAD``) or a folder; ``folder``
+    is the ``--folder`` of a URL source (CCR-37-2)."""
     progress("resolve", 5.0, "checking git and pip")
+    catalog = spec in CATALOG
     if url is not None:
         _require_git(url)
         commit = commit or _resolve_head(url)
         source = installed or {}
         if (
-            source.get("kind") == "git"
+            not dry_run
+            and source.get("kind") == "git"
             and source.get("url") == url
             and source.get("commit") == commit
-            and _check(spec.name)[spec.name]["status"] == "ok"
+            and source.get("folder") == folder
         ):
-            return _result(action, spec, before, before, "unchanged")
+            have = spec if catalog else _installed_or_none(spec.name)
+            if (
+                have is not None
+                and _check(have.name, group=_extra(have))[have.name]["status"] == "ok"
+            ):
+                return _result(action, spec, before, before, "unchanged")
     _require_pip()
     progress("inspect", 15.0, "reading the source")
-    _inspect(spec, url=url, commit=commit, path=path)
-    if url is not None:
-        notice(f"{spec.name}: {url} at {commit}")
-        # ``^0`` names the commit object: no branch or tag can be called that, so pip cannot
-        # resolve it to a ref the host named like the commit (pip prefers such refs).
-        requirement = f"{spec.name} @ git+{url}@{commit}^0"
-    else:
-        notice(f"{spec.name}: folder {path}")
-        requirement = str(path)
+    required = {"connectors": "connector", "execution": "execution"}.get(spec.kind)
+    found = _inspect(
+        spec, url=url, commit=commit, path=path, folder=folder,
+        kind=required if catalog else None,
+    )  # fmt: skip
+    manifest = found.manifest.to_dict() if found.manifest is not None else None
+    if found.manifest is not None and not catalog:
+        spec = replace(
+            spec, kind=MANIFEST_KIND[found.manifest.kind], group=_group_of(found.manifest.kind)
+        )
+    _announce(spec, url, commit, path, folder, found, notice)
+    if dry_run:
+        after = {"version": found.version, "commit": commit}
+        return _result(action, spec, before, after, "dry_run", manifest=manifest)
+    # ``^0`` names the commit object: no branch or tag can be called that, so pip cannot
+    # resolve it to a ref the host named like the commit (pip prefers such refs).
+    requirement = f"{spec.name} @ git+{url}@{commit}^0" if url is not None else str(path)
+    if folder is not None:
+        requirement += f"#subdirectory={folder}"
     pip = [sys.executable, "-m", "pip", "install", "--no-deps", "--no-input"]
     pip.append("--disable-pip-version-check")
+    group = _extra(spec)
     with tempfile.TemporaryDirectory(prefix="vth-plugin-") as tmp:
         stage = Path(tmp) / "stage"
         progress("stage", 30.0, "building into a stage")
         staging = [*pip, "--target", str(stage), requirement]
         _pip(staging, "stage", timeout=PIP_TIMEOUT, url=url, commit=commit)
-        problem, version = _stage_problem(spec, stage)
+        if catalog:
+            problem, version = _stage_problem(spec, stage)
+        else:
+            problem, version, package = _folder_stage_problem(spec.name, spec.group, stage)
+            spec = replace(spec, package=package or "")
         if problem is not None:
-            return _result(action, spec, before, before, "check_failed", problem)
+            return _result(action, spec, before, before, "check_failed", problem, manifest)
         progress("check", 55.0, "checking the stage in a new process")
-        staged = _check(spec.name, stage)[spec.name]
+        staged = _check(spec.name, stage, group)[spec.name]
         if staged["status"] != "ok":
             error = staged["error"] or f"the staged {spec.name} is {staged['status']}"
-            return _result(action, spec, before, before, "check_failed", error)
+            return _result(action, spec, before, before, "check_failed", error, manifest)
         if staged["version"] != version or staged["commit"] != commit:
             error = (
                 f"the check found {spec.name} {staged['version']} at {staged['commit']}, "
                 f"not the staged {version} at {commit}"
             )
-            return _result(action, spec, before, before, "check_failed", _clean(error))
+            return _result(action, spec, before, before, "check_failed", _clean(error), manifest)
     progress("install", 70.0, "installing")
     installing = [*pip, "--force-reinstall", requirement]
     _pip(installing, "install", timeout=PIP_TIMEOUT, url=url, commit=commit)
     progress("verify", 90.0, "checking the install in a new process")
-    found = _check(spec.name)[spec.name]
-    if found["status"] != "ok" or found["version"] != version or found["commit"] != commit:
-        error = found["error"] or (
-            f"it reports {found['status']} {found['version']} at {found['commit']}, "
+    found_now = _check(spec.name, None, group)[spec.name]
+    if (
+        found_now["status"] != "ok"
+        or found_now["version"] != version
+        or found_now["commit"] != commit
+    ):
+        error = found_now["error"] or (
+            f"it reports {found_now['status']} {found_now['version']} at {found_now['commit']}, "
             f"not {version} at {commit}"
         )
         raise DataError(
-            f"{spec.name} {found['version'] or version} is installed, but a new Python process "
-            f"does not load it: {error}. Check pip's target, prefix and user settings "
+            f"{spec.name} {found_now['version'] or version} is installed, but a new Python "
+            f"process does not load it: {error}. Check pip's target, prefix and user settings "
             f"(python -m pip config list), or run: vth plugins remove {spec.name}"
         )
-    return _result(action, spec, before, {"version": version, "commit": commit}, "changed")
+    after = {"version": version, "commit": commit}
+    return _result(action, spec, before, after, "changed", manifest=manifest)
+
+
+def _extra(spec: PluginSpec) -> str | None:
+    """The ``--group`` of the check child: only for a package outside the catalog."""
+    return None if spec in CATALOG else spec.group
+
+
+def _installed_or_none(name: str) -> PluginSpec | None:
+    try:
+        return _installed_spec(name)
+    except ConfigError:
+        return None
+
+
+def _group_of(kind: str) -> str:
+    return next(group for group, name in GROUP_KIND.items() if name == MANIFEST_KIND[kind])
 
 
 def install(
@@ -480,18 +469,27 @@ def install(
     path: str | None,
     notice: Notice,
     progress: Progress,
+    folder: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """``vth plugins install``: from an https git URL (``commit`` or ``HEAD``) or a folder."""
-    spec = find(name)
+    """``vth plugins install``: from an https git URL (``commit`` or ``HEAD``) or a folder.
+
+    ``folder`` (``data/<name>``, ``execution/<name>`` or ``broker/<name>`` of the repository)
+    makes any package name valid that has a ``[tool.vth]`` manifest there (CCR-37-1 to
+    CCR-37-3); ``dry_run`` shows the manifest and the commit and installs nothing."""
+    spec = _catalog(name) or (_folder_spec(name) if folder is not None else find(name))
     _refuse_frozen()
     if (url is None) == (path is None):
         raise ConfigError("give exactly one of --url and --path")
     if commit is not None and url is None:
         raise ConfigError("--commit works only with a git URL")
+    if (folder is not None or dry_run) and url is None:
+        raise ConfigError("--folder and --dry-run work only with a git URL")
+    checked_folder = _check_folder_name(folder) if folder is not None else None
     checked_url = _check_url(url) if url is not None else None
     checked_commit = _check_commit(commit) if commit is not None else None
-    folder = _check_folder(path) if path is not None else None
-    with _locked():
+    source = _check_folder(path) if path is not None else None
+    with contextlib.nullcontext() if dry_run else _locked():
         dist = _distribution(spec.name)
         return _build(
             "install",
@@ -499,16 +497,23 @@ def install(
             _state(dist),
             url=checked_url,
             commit=checked_commit,
-            path=folder,
+            path=source,
+            folder=checked_folder,
+            dry_run=dry_run,
             installed=_source(dist) if dist is not None else None,
             notice=notice,
             progress=progress,
         )
 
 
+def _catalog(name: str) -> PluginSpec | None:
+    wanted = _normalize(name)
+    return next((spec for spec in CATALOG if spec.name == wanted), None)
+
+
 def update(name: str, *, commit: str | None, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins update``: a git source again at ``HEAD`` or ``commit``; a folder rebuilt."""
-    spec = find(name)
+    spec = _installed_spec(name)
     _refuse_frozen()
     checked_commit = _check_commit(commit) if commit is not None else None
     with _locked():
@@ -531,12 +536,20 @@ def update(name: str, *, commit: str | None, notice: Notice, progress: Progress)
             )
         url: str | None = None
         folder: Path | None = None
+        subfolder: str | None = None
         if source["kind"] == "git":
             url = _check_url(source["url"])
+            if source.get("folder") is not None:
+                subfolder = _check_folder_name(source["folder"])
         else:
             if checked_commit is not None:
                 raise ConfigError("--commit works only with a git URL")
             folder = _check_folder(source["path"])
+        if spec not in CATALOG and subfolder is None:
+            raise ConfigError(
+                f"{spec.name} was not installed with --folder; install it again with --url and "
+                "--folder"
+            )
         return _build(
             "update",
             spec,
@@ -544,6 +557,7 @@ def update(name: str, *, commit: str | None, notice: Notice, progress: Progress)
             url=url,
             commit=checked_commit,
             path=folder,
+            folder=subfolder,
             installed=source,
             notice=notice,
             progress=progress,
@@ -552,7 +566,7 @@ def update(name: str, *, commit: str | None, notice: Notice, progress: Progress)
 
 def remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins remove``: pip uninstall, then a new process must find nothing."""
-    spec = find(name)
+    spec = _installed_spec(name)
     _refuse_frozen()
     with _locked():
         dist = _distribution(spec.name)
@@ -565,7 +579,7 @@ def remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
         argv = [sys.executable, "-m", "pip", "uninstall", "-y", "--disable-pip-version-check"]
         _pip([*argv, spec.name], "remove", timeout=UNINSTALL_TIMEOUT, url=None, commit=None)
         progress("verify", 90.0, "checking in a new process")
-        found = _check(spec.name)[spec.name]
+        found = _check(spec.name, None, _extra(spec))[spec.name]
         if found["status"] != "not_installed":
             raise DataError(
                 f"pip removed {spec.name}, but a new Python process still finds "
