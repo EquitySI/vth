@@ -779,6 +779,209 @@ def test_the_module_reads_no_disk_and_opens_no_network() -> None:
         assert word not in source, word
 
 
+# ------------------------------------------------------------------- owners (PLG-16)
+
+
+def js_owned_row(owner: str = "kimnt93", name: str = "yahoo", **extra: Any) -> dict[str, Any]:
+    row = plugin_row(name, "1.0.0", ("1.0.0",))
+    row["owner"] = owner
+    row["versions"] = [
+        {"version": "1.0.0", "folder": f"plugins/{owner}/{name}/1.0.0", "yanked": False}
+    ]
+    return {**row, **extra}
+
+
+def owned_parse(*rows: dict[str, Any]) -> Catalog:
+    folders = {
+        v["folder"]: plugin_manifest(row["name"], v["version"])
+        for row in rows
+        for v in row["versions"]
+    }
+    return parse_catalog(
+        json.dumps(index(*rows)),
+        family="js",
+        source_id="github",
+        revision="a" * 40,
+        manifest_of=folders.get,
+    )
+
+
+def test_a_js_entry_with_an_owner_has_the_owner_folder_and_an_id() -> None:
+    (entry,) = owned_parse(js_owned_row(id="kimnt93/yahoo")).plugins
+    assert (entry.owner, entry.name, entry.slug, entry.id) == (
+        "kimnt93",
+        "yahoo",
+        "yahoo",
+        "kimnt93/yahoo",
+    )
+    assert entry.display == "kimnt93/yahoo"
+    assert entry.versions[0].folder == "plugins/kimnt93/yahoo/1.0.0"
+
+
+def test_a_js_entry_without_an_owner_is_vth_with_the_old_rules() -> None:
+    (entry,) = parse(index()).plugins
+    assert (entry.owner, entry.id) == ("vth", "vth/yahoo-chart")
+    moved = {
+        **plugin_row(),
+        "versions": [{"version": "1.1.0", "folder": "plugins/vth/yahoo-chart/1.1.0"}],
+    }
+    refused(index(moved), "folder must be plugins/yahoo-chart/1.1.0")
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"owner": "js"}, "reserved"),
+        ({"owner": "A_b"}, "owner 'A_b'"),
+        ({"owner": "a--b"}, "owner 'a--b'"),
+        ({"owner": "a" * 40}, "owner"),
+        ({"id": "kimnt93/other"}, "id must be kimnt93/yahoo"),
+        ({"owner": "other"}, "folder must be plugins/other/yahoo/1.0.0"),
+        ({"name": "Yahoo"}, "plugin name"),
+    ],
+)
+def test_a_bad_js_owner_name_or_id_is_refused(change: dict[str, Any], match: str) -> None:
+    with pytest.raises(ConfigError, match=rf"catalog: .*{match}"):
+        owned_parse({**js_owned_row(), **change})
+
+
+def test_vth_is_a_valid_owner_of_a_catalog_line() -> None:
+    (entry,) = owned_parse(js_owned_row("vth", "yahoo-chart")).plugins
+    assert entry.id == "vth/yahoo-chart"
+    assert entry.versions[0].folder == "plugins/vth/yahoo-chart/1.0.0"
+
+
+def test_find_takes_the_id_and_a_bare_name_means_vth() -> None:
+    catalog = owned_parse(js_owned_row("vth", "ppo"), js_owned_row("kimnt93", "ppo"))
+    assert catalog.find("ppo").owner == "vth"
+    assert catalog.find("vth/ppo").owner == "vth"
+    assert catalog.find("kimnt93/ppo").owner == "kimnt93"
+    for missing in ("other/ppo", "../ppo", "kimnt93"):
+        with pytest.raises(ConfigError, match="holds no js plugin"):
+            catalog.find(missing)
+
+
+def test_the_same_name_under_two_owners_is_two_plugins_and_the_same_id_is_one() -> None:
+    assert len(owned_parse(js_owned_row("a", "x"), js_owned_row("b", "x")).plugins) == 2
+    with pytest.raises(ConfigError, match="repeats a name"):
+        owned_parse(js_owned_row("a", "x"), js_owned_row("a", "x"))
+
+
+def py_owned_row(owner: str = "kimnt93", slug: str = "ppo", **extra: Any) -> dict[str, Any]:
+    name = f"{owner}.{slug}"
+    row = py_row(name, "execution", f"execution/{name}", "0.1.0", (py_version("0.1.0", C1),))
+    return {**row, "owner": owner, "slug": slug, **extra}
+
+
+def test_a_namespaced_python_entry_is_read() -> None:
+    (entry,) = py_parse(py_index(py_owned_row(id="kimnt93.ppo"))).plugins
+    assert (entry.owner, entry.slug, entry.name, entry.id) == (
+        "kimnt93",
+        "ppo",
+        "kimnt93.ppo",
+        "kimnt93.ppo",
+    )
+    assert (entry.display, entry.folder) == ("kimnt93/ppo", "execution/kimnt93.ppo")
+
+
+def test_find_takes_the_three_spellings_of_a_python_package() -> None:
+    catalog = py_parse(py_index(py_owned_row(), py_row()))
+    for spelling in ("kimnt93.ppo", "kimnt93/ppo"):
+        assert catalog.find(spelling).name == "kimnt93.ppo"
+    assert catalog.find("vector-trading-exec").id == "vth.exec"
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"slug": "1x"}, "slug '1x'"),
+        ({"slug": "A"}, "slug 'A'"),
+        ({"owner": "js"}, "reserved"),
+        ({"owner": "-a"}, "owner '-a'"),
+        ({"name": "kimnt93-ppo"}, "name must be the id kimnt93.ppo"),
+        ({"folder": "execution/ppo"}, "folder must be execution/kimnt93.ppo"),
+        ({"folder": "data/kimnt93.ppo"}, "folder must be execution/kimnt93.ppo"),
+        ({"id": "kimnt93.other"}, "id must be kimnt93.ppo"),
+    ],
+)
+def test_a_bad_namespaced_python_entry_is_refused(change: dict[str, Any], match: str) -> None:
+    py_refused(py_index({**py_owned_row(), **change}), match)
+
+
+def test_an_owner_without_a_slug_or_a_slug_without_an_owner_is_refused() -> None:
+    row = py_owned_row()
+    del row["slug"]
+    py_refused(py_index(row), "owner and slug come together")
+    row = py_owned_row()
+    del row["owner"]
+    py_refused(py_index(row), "owner and slug come together")
+
+
+def test_a_dotted_name_needs_an_owner() -> None:
+    row = py_owned_row()
+    del row["owner"], row["slug"]
+    py_refused(py_index(row), "name must be lower-case")
+
+
+def test_two_python_names_that_pip_reads_as_one_are_refused() -> None:
+    first = py_owned_row("my-user", "ppo")
+    second = py_owned_row("my", "user-ppo")
+    second["versions"] = [py_version("0.1.0", C2)]
+    py_refused(py_index(first, second), "my-user.ppo and my.user-ppo collide")
+
+
+def test_the_seven_legacy_packages_keep_their_names_with_owner_vth() -> None:
+    from vector_trading.extensions.ids import LEGACY
+
+    rows = []
+    for package in LEGACY.values():
+        row = py_row(
+            package.name, package.kind, package.folder, "0.1.0", (py_version("0.1.0", C1),)
+        )
+        rows.append({**row, "owner": "vth", "slug": package.slug})
+    catalog = py_parse(py_index(*rows))
+    assert [(e.owner, e.id) for e in catalog.plugins] == [
+        ("vth", f"vth.{p.slug}") for p in LEGACY.values()
+    ]
+    bare = py_parse(py_index(py_row()))  # no owner: the merged catalogs stay valid
+    assert (bare.plugins[0].owner, bare.plugins[0].slug) == ("vth", "exec")
+    py_refused(py_index({**rows[1], "slug": "other"}), "is a legacy package")
+
+
+def test_a_vth_package_that_is_not_legacy_takes_the_id_as_its_name() -> None:
+    (entry,) = py_parse(py_index(py_owned_row("vth", "newone"))).plugins
+    assert entry.id == "vth.newone"
+
+
+def test_revision_and_generated_at_are_optional_and_checked() -> None:
+    plain = parse(index())
+    assert (plain.serial, plain.generated_at) == (None, None)
+    stamped = {**index(), "revision": 42, "generated_at": "2026-12-14T09:30:00Z"}
+    catalog = parse(stamped)
+    assert (catalog.serial, catalog.generated_at, catalog.revision) == (
+        42,
+        "2026-12-14T09:30:00Z",
+        "a" * 40,
+    )
+    for bad_revision in (0, -1, "42", 1.5, True, None):
+        refused({**index(), "revision": bad_revision}, "revision must be an integer")
+    for bad_time in (
+        "2026-12-14",
+        "2026-12-14T09:30:00+00:00",
+        "2026-12-14T09:30:00",
+        "2026-13-14T09:30:00Z",
+        20261214,
+    ):
+        refused({**index(), "generated_at": bad_time}, "generated_at must be a UTC time")
+
+
+def test_the_catalog_path_is_the_root_file_of_both_families() -> None:
+    from vector_trading.extensions.contracts import CATALOG_PATH
+
+    assert CATALOG_PATH == "index.json"
+    assert f"`{CATALOG_PATH}` at the repository root" in SPEC
+
+
 # ------------------------------------------------------------------- Spec 41 stays true
 
 
@@ -786,13 +989,17 @@ def test_spec_41_states_the_rules_the_parser_enforces() -> None:
     section = SPEC.split("## 15. ", 1)[1]
     for text in (
         CATALOG_SCHEMA,
-        "plugins/index.json",
+        "index.json",
         "PluginSource",
         "commit",
         "plugin_sources.default.json",
         "yanked",
         "highest",
         "`latest`",
-        "plugins/<name>/<version>",
+        "plugins/<owner>/<name>/<version>",
+        "owner",
+        "slug",
+        "revision",
+        "generated_at",
     ):
         assert text in section, text

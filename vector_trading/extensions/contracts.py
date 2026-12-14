@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from vector_trading.services.settings import Settings
 
 __all__ = [
+    "CATALOG_PATH",
     "CONNECTOR_CONTRACT_REVISION",
     "CONNECTOR_GROUP",
     "CONNECTOR_MIN_CONTRACT_REVISION",
@@ -61,6 +62,7 @@ __all__ = [
     "GROUP_OF_KIND",
     "JS_LIST_ITEM_FIELDS",
     "KINDS",
+    "NAMESPACED_FOLDER_PATTERN",
     "PLUGINS_CHANGE_FIELDS",
     "PLUGINS_LIST_FIELDS",
     "PLUGINS_LIST_ITEM_FIELDS",
@@ -115,6 +117,14 @@ FOLDER_OF_KIND: Final[dict[Kind, str]] = {
     "connector": "broker",
 }
 FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
+#: The folder of a namespaced package, ``execution/kimnt93.ppo`` (Spec 37 section 4, CCR-37-14); the
+#: installer takes it into use with the namespaced install (PLG-19), until then ``FOLDER_PATTERN``
+#: is the ``--folder`` rule.
+NAMESPACED_FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
+
+#: Where the catalog of a default repository is: ``index.json`` at the repository root, the same
+#: name in the repository of JS plugins and in the one of Python packages (Spec 41 section 15.1).
+CATALOG_PATH: Final = "index.json"
 
 #: The JSON of ``vth plugins list`` (``vt.plugins.list.v1``) and of the changes
 #: (``vt.plugins.change.v1``), fixed here so that the command and the Plugins page agree
