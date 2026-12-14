@@ -6,8 +6,9 @@ plugin's manifest) and answers the two market reads of the host API. It installs
 no plugin code; ``vth plugins js-install`` puts the files in place.
 
 It reads the store through ``services.js_plugin_layout`` (Spec 41 section 8.2): a plugin is keyed
-by its id ``owner/name``, a bare ``name`` being ``vth/name``, and its files are in
-``<owner>/<name>/<version>/``. The layout names are re-exported here.
+by its id ``owner/name``, a bare ``name`` and ``vth/name`` being ``equitysi/name`` (a store
+folder ``vth/<name>/`` is read as ``equitysi/<name>`` until its first change moves it), and its
+files are in ``<owner>/<name>/<version>/``. The layout names are re-exported here.
 """
 
 from __future__ import annotations
@@ -196,7 +197,7 @@ def plugins_root(env: dict[str, str] | None = None) -> Path:
 
 
 def find(root: Path, name: str, version: str | None = None) -> Installed:
-    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``vth/name``) and
+    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``equitysi/name``) and
     ``version`` the folder name its URL carries."""
     try:
         folder = plugin_folder(root, name)

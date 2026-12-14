@@ -1,0 +1,6 @@
+{
+  "type": "profile",
+  "files": {
+    "entry.json": "{\n  \"schema\": \"vth.entry.v1\",\n  \"kind\": \"profile\",\n  \"title\": \"Demo market\",\n  \"summary\": \"A small profile entry the checker's tests are built from.\",\n  \"tags\": [\n    \"demo\"\n  ],\n  \"license\": \"MIT\",\n  \"support_url\": \"https://github.com/kimnt93/demo/issues\",\n  \"cover\": {\n    \"file\": \"assets/cover.png\",\n    \"alt\": \"The cover of the demo entry\"\n  },\n  \"screenshots\": [\n    {\n      \"file\": \"assets/shot-1.png\",\n      \"alt\": \"The first screen of the demo entry\"\n    },\n    {\n      \"file\": \"assets/shot-2.png\",\n      \"alt\": \"The second screen of the demo entry\"\n    }\n  ]\n}\n"
+  }
+}

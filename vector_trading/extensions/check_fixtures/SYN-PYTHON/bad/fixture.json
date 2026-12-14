@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "src/vth/community_kimnt93/demo/extra.py": "def broken(:\n    return 1\n"
+  }
+}

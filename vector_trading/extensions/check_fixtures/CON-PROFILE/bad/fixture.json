@@ -1,0 +1,6 @@
+{
+  "type": "profile",
+  "files": {
+    "1.0.0/profile.yaml": "market_id: demo_spot\ndescription: Demo spot market, one fee tier, USD quote\ncurrency: USD\ntimezone: UTC\ntrading_sessions: [\"00:00-24:00\"]\nweekmask: \"1111111\"\ntrading_days_per_year: 365\nallow_short: false\nmax_leverage: 1.0\nlot_size: 0.001\nmin_notional: 5.0\ntick_size: -0.01\ntaker_fee_bps: 10.0\nmaker_fee_bps: 10.0\n"
+  }
+}

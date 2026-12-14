@@ -1,0 +1,6 @@
+{
+  "type": "plugin",
+  "files": {
+    "1.0.0/index.html": "<!doctype html>\n<html>\n  <head>\n    <meta charset=\"utf-8\">\n    <link rel=\"stylesheet\" href=\"style.css\">\n  </head>\n  <body>\n    <ul id=\"list\"></ul>\n    <script>document.title = \"x\";</script>\n    <script src=\"main.js\"></script>\n  </body>\n</html>\n"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "tests/test_mirror.py": "MIRROR = \"https://feed.example/v1\"\n"
+  }
+}

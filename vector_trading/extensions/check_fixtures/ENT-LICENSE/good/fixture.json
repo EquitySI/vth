@@ -1,0 +1,7 @@
+{
+  "type": "dataset",
+  "entry": "datasets/equitysi/demo",
+  "files": {
+    "entry.json": "{\n  \"schema\": \"vth.entry.v1\",\n  \"kind\": \"dataset\",\n  \"title\": \"Demo bars\",\n  \"summary\": \"A small dataset entry the checker's tests are built from.\",\n  \"tags\": [\n    \"vth-community\",\n    \"demo\"\n  ],\n  \"license\": \"Proprietary\",\n  \"support_url\": \"https://github.com/kimnt93/demo/issues\",\n  \"cover\": {\n    \"file\": \"assets/cover.png\",\n    \"alt\": \"The cover of the demo entry\"\n  },\n  \"screenshots\": [\n    {\n      \"file\": \"assets/shot-1.png\",\n      \"alt\": \"The first screen of the demo entry\"\n    },\n    {\n      \"file\": \"assets/shot-2.png\",\n      \"alt\": \"The second screen of the demo entry\"\n    }\n  ]\n}\n"
+  }
+}

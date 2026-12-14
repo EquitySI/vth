@@ -9,9 +9,11 @@ lists every problem it found, or returns ``None``.
 from __future__ import annotations
 
 import inspect
+import math
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -31,13 +33,26 @@ from vector_trading.extensions.contracts import (
     DownloadRequest,
     Http,
     Source,
+    StreamBar,
 )
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.execution import plugins as execution_plugins
 from vector_trading.services.execution.algos import BUILTIN_ALGOS
 from vector_trading.services.execution.errors import ExecutionPluginError
+from vector_trading.services.sources.base import bars_frame
 
-__all__ = ["ExtensionCheckError", "check_algo", "check_connector", "check_source"]
+__all__ = [
+    "FRAME_MAX_ROWS",
+    "ExtensionCheckError",
+    "check_algo",
+    "check_connector",
+    "check_frame",
+    "check_source",
+    "to_frame",
+]
+
+#: The most rows a source's ``load`` may return from a fixture (Spec 41 section 2.1).
+FRAME_MAX_ROWS: Final = 2_000_000
 
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _CLOSE = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
@@ -121,24 +136,57 @@ def _check_market(cls: type[Source], market: Any, problems: list[str]) -> None:
             )
 
 
-def _check_frame(frame: Any, problems: list[str]) -> None:
+_NUMBERS = ("open", "high", "low", "close", "volume")
+
+
+def check_frame(frame: Any, *, what: str = "load returned") -> list[str]:
+    """Every way ``frame`` breaks the dataset format (Spec 41 sections 2.1 and 2.2): a polars
+    ``DataFrame`` of ``DATASET_SCHEMA`` (``datetime`` the bar end in UTC), 1 to ``FRAME_MAX_ROWS``
+    rows, no null, NaN or infinity, a trimmed ``symbol`` with no space, ``datetime`` strictly
+    increasing per symbol, sorted by ``(symbol, datetime)`` and unique on it, positive prices,
+    ``low <= open, close <= high`` and ``volume >= 0``. ``what`` starts each message."""
     if not isinstance(frame, pl.DataFrame):
-        problems.append(f"load returned {type(frame).__name__}, not a polars DataFrame.")
-        return
+        return [f"{what} {type(frame).__name__}, not a polars DataFrame."]
     if dict(frame.schema) != DATASET_SCHEMA:
-        problems.append(f"load returned the columns {dict(frame.schema)}, not {DATASET_SCHEMA}.")
-        return
+        return [f"{what} the columns {dict(frame.schema)}, not {DATASET_SCHEMA}."]
     if frame.is_empty():
-        problems.append("load returned no rows; give check_source a transport that serves one.")
-        return
+        return [f"{what} no rows; give the check a transport that serves one."]
+    if frame.height > FRAME_MAX_ROWS:
+        return [f"{what} {frame.height} rows, over the limit of {FRAME_MAX_ROWS}."]
+    problems: list[str] = []
+    nulls = [
+        name for name, count in zip(frame.columns, frame.null_count().row(0), strict=True) if count
+    ]
+    if nulls:
+        problems.append(f"{what} a null in {', '.join(nulls)}.")
+        frame = frame.drop_nulls()
+    for name in _NUMBERS:
+        values = frame[name]
+        if values.is_nan().any() or values.is_infinite().any():
+            problems.append(f"{what} a NaN or an infinity in {name}.")
+    frame = frame.filter(pl.all_horizontal(pl.col(n).is_finite() for n in _NUMBERS))
+    symbol = pl.col("symbol")
+    if (
+        frame.select(
+            (symbol.str.len_chars() == 0)
+            | (symbol != symbol.str.strip_chars())
+            | symbol.str.contains(r"\s")
+        )
+        .to_series()
+        .any()
+    ):
+        problems.append(f"{what} a symbol that is empty, untrimmed or holds a space.")
     keys = frame.select("symbol", "datetime")
     if keys.is_duplicated().any():
-        problems.append("load returned a repeated (symbol, datetime).")
+        problems.append(f"{what} a repeated (symbol, datetime).")
+    step = pl.col("datetime").cast(pl.Int64).diff().over("symbol")
+    if frame.select(step <= 0).to_series().any():
+        problems.append(f"{what} a datetime that does not increase within its symbol.")
     if not frame.equals(frame.sort("symbol", "datetime")):
-        problems.append("load did not sort its rows by (symbol, datetime).")
+        problems.append(f"{what} rows it did not sort by (symbol, datetime).")
     prices = ("open", "high", "low", "close")
     if frame.select(pl.any_horizontal(*(pl.col(p) <= 0 for p in prices))).to_series().any():
-        problems.append("load returned a non-positive price.")
+        problems.append(f"{what} a non-positive price.")
     bad = frame.filter(
         (pl.col("low") > pl.col("open"))
         | (pl.col("low") > pl.col("close"))
@@ -146,9 +194,27 @@ def _check_frame(frame: Any, problems: list[str]) -> None:
         | (pl.col("high") < pl.col("close"))
     )
     if bad.height:
-        problems.append("load returned a bar whose low or high does not contain open and close.")
+        problems.append(f"{what} a bar whose low or high does not contain open and close.")
     if frame.select(pl.col("volume") < 0).to_series().any():
-        problems.append("load returned a negative volume.")
+        problems.append(f"{what} a negative volume.")
+    return problems
+
+
+def _check_frame(frame: Any, problems: list[str]) -> None:
+    problems.extend(check_frame(frame))
+
+
+def to_frame(updates: Iterable[StreamBar]) -> pl.DataFrame:
+    """The dataset format of realtime updates (Spec 41 section 2.2): the schema of ``load``, one
+    row per ``(symbol, bar end)`` with the later update of a bar winning, sorted. A bar with a
+    non-positive price, a NaN or an infinity is dropped, as ``append_bars`` drops it."""
+    rows = []
+    for update in updates:
+        bar = update.bar
+        numbers = (bar.open, bar.high, bar.low, bar.close, bar.volume)
+        if all(isinstance(v, int | float) and math.isfinite(v) for v in numbers):
+            rows.append((update.symbol, bar))
+    return bars_frame(rows)
 
 
 def check_source(

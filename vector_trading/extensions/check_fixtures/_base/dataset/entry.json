@@ -1,0 +1,26 @@
+{
+  "schema": "vth.entry.v1",
+  "kind": "dataset",
+  "title": "Demo bars",
+  "summary": "A small dataset entry the checker's tests are built from.",
+  "tags": [
+    "vth-community",
+    "demo"
+  ],
+  "license": "MIT",
+  "support_url": "https://github.com/kimnt93/demo/issues",
+  "cover": {
+    "file": "assets/cover.png",
+    "alt": "The cover of the demo entry"
+  },
+  "screenshots": [
+    {
+      "file": "assets/shot-1.png",
+      "alt": "The first screen of the demo entry"
+    },
+    {
+      "file": "assets/shot-2.png",
+      "alt": "The second screen of the demo entry"
+    }
+  ]
+}

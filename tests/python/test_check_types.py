@@ -1,0 +1,396 @@
+"""The community checker per entry type and through its command (``python -m
+vector_trading.extensions.check``), the data-frame rules (``testing.check_frame``,
+``testing.to_frame``) and the scans' redaction and allow-list (Spec 41 sections 2, 6 and 17)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from vector_trading.errors import ConfigError
+from vector_trading.extensions import check, rules, scan, testing
+from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = check.FIXTURES
+MODULE = "src/vth/community_kimnt93/demo/__init__.py"
+
+
+def _cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "vector_trading.extensions.check", *args],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        timeout=300,
+        check=False,
+    )
+
+
+def _base(type_: str, tmp_path: Path) -> Path:
+    folder = tmp_path / check._FIXTURE_ENTRY[type_]
+    shutil.copytree(FIXTURES / "_base" / type_, folder)
+    return folder
+
+
+# ------------------------------------------------------------------------------ the command
+
+
+def test_the_command_passes_a_good_data_fixture_statically() -> None:
+    done = _cli("--type", "data", "--entry", str(FIXTURES / "SEC-PATTERN" / "good"), "--static")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip().endswith("0 failed, 0 warnings.")
+
+
+def test_the_command_fails_a_secret_and_prints_only_its_redacted_prefix() -> None:
+    fixture = json.loads((FIXTURES / "SEC-PATTERN" / "bad" / "fixture.json").read_text())
+    secret = "".join(fixture["files"][MODULE][2:4])
+    assert len(secret) == 20
+    done = _cli("--type", "data", "--entry", str(FIXTURES / "SEC-PATTERN" / "bad"), "--static")
+    assert done.returncode == 1, done.stdout + done.stderr
+    (line,) = [row for row in done.stdout.splitlines() if row.startswith("SEC-")]
+    assert line.startswith(f"SEC-PATTERN {MODULE}:")
+    assert f"{secret[:4]}... (20 characters)" in line
+    assert secret[4:] not in done.stdout + done.stderr
+    assert "rotate" in line
+
+
+def test_the_command_runs_one_entry_folder_and_reports_usage_errors(tmp_path: Path) -> None:
+    folder = _base("profile", tmp_path)
+    done = _cli("--type", "profile", "--entry", str(folder))
+    assert (done.returncode, done.stdout) == (0, "0 failed, 0 warnings.\n")
+    assert _cli("--type", "nope", "--entry", str(folder)).returncode == 2
+    missing = _cli("--type", "profile", "--entry", str(tmp_path / "none"))
+    assert missing.returncode == 2 and "is not a folder" in missing.stderr
+    frame = _cli("--type", "profile", "--entry", str(folder), "--only", "frame")
+    assert frame.returncode == 2 and "data source" in frame.stderr
+
+
+def test_only_frame_runs_the_data_contract_alone(tmp_path: Path) -> None:
+    _type, folder, _base_ref = check.materialize(FIXTURES / "CON-FRAME" / "bad", tmp_path)
+    (folder / "DESCRIPTION.txt").unlink()
+    report = check.run("data", folder, only="frame")
+    assert report.rules() == {"CON-FRAME"}
+    assert "a NaN or an infinity in volume" in report.text()
+    with pytest.raises(ConfigError, match="no author code"):
+        check.run("data", folder, only="frame", static=True)
+
+
+# --------------------------------------------------------------------- static runs no author code
+
+
+@pytest.mark.parametrize("type_", ["data", "execution", "broker"])
+def test_static_mode_never_imports_the_package(type_: str, tmp_path: Path) -> None:
+    folder = _base(type_, tmp_path)
+    flag = tmp_path / "imported"
+    module = folder / MODULE
+    module.write_text(
+        f"from pathlib import Path\nPath({str(flag)!r}).write_text('x')\n" + module.read_text()
+    )
+    static = check.run(type_, folder, static=True)
+    assert not flag.exists()
+    assert {f.rule for f in static.findings} <= {"HC-PATH", "SYN-LINT"}
+    check.run(type_, folder)
+    assert flag.exists()
+
+
+def test_the_contract_step_forgets_the_package_after_it_ran(tmp_path: Path) -> None:
+    folder = _base("data", tmp_path)
+    before = list(sys.path)
+    check.run("data", folder)
+    assert sys.path == before
+    assert not [name for name in sys.modules if name == "vth" or name.startswith("vth.")]
+
+
+def test_a_manifest_problem_skips_the_contract_step(tmp_path: Path) -> None:
+    folder = _base("data", tmp_path)
+    (folder / MODULE).write_text("raise RuntimeError('ran')\n")
+    pyproject = folder / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace("adjusted = false\n", ""))
+    assert check.run("data", folder).rules() == {"MAN-ADJUSTED"}
+
+
+# --------------------------------------------------------------------------- types and layout
+
+
+def test_a_legacy_package_folder_is_official_and_needs_no_community_tag(tmp_path: Path) -> None:
+    folder = tmp_path / "data" / "okx"
+    shutil.copytree(FIXTURES / "_base" / "data", folder)
+    text = json.loads((folder / "entry.json").read_text())
+    text["tags"] = ["okx"]
+    (folder / "entry.json").write_text(json.dumps(text))
+    pyproject = folder / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace("kimnt93.demo", "vth-data-okx"))
+    report = check.run("data", folder, static=True)
+    assert "ENT-OWNER" not in report.rules() and "ENT-TAG" not in report.rules()
+    assert "MAN-NAME" not in report.rules(), report.text()
+
+
+@pytest.mark.parametrize("name", ["demo", "Kim.demo", "vth.demo", "kimnt93.1x"])
+def test_a_package_folder_must_be_owner_dot_slug(name: str, tmp_path: Path) -> None:
+    folder = tmp_path / "data" / name
+    shutil.copytree(FIXTURES / "_base" / "data", folder)
+    assert "ENT-OWNER" in check.run("data", folder, static=True).rules()
+
+
+def test_a_plugin_version_folder_must_match_its_manifest(tmp_path: Path) -> None:
+    folder = _base("plugin", tmp_path)
+    (folder / "1.0.0").rename(folder / "1.0.1")
+    changelog = folder / "CHANGELOG.md"
+    changelog.write_text(changelog.read_text().replace("## 1.0.0", "## 1.0.1"))
+    report = check.run("plugin", folder)
+    assert report.rules() == {"MAN-PARSE"}
+    assert "the folder is demo/1.0.1" in report.text()
+
+
+def test_a_symbolic_link_in_an_entry_is_refused_and_not_followed(tmp_path: Path) -> None:
+    folder = _base("profile", tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("token = 'abcdefgh12345'\n")
+    (folder / "notes.txt").symlink_to(outside)
+    report = check.run("profile", folder)
+    assert report.rules() == {"ENT-FILE"}
+    assert "notes.txt is a symbolic link" in report.text()
+
+
+def test_the_history_scan_reads_only_the_commits_after_the_base(tmp_path: Path) -> None:
+    type_, folder, base = check.materialize(FIXTURES / "SEC-HISTORY" / "bad", tmp_path)
+    assert base is not None
+    assert check.run(type_, folder).findings == ()
+    report = check.run(type_, folder, base=base)
+    (finding,) = report.findings
+    assert finding.rule == "SEC-HISTORY" and finding.path == "NOTES.md" and finding.line == 1
+    assert "ghp_..." in finding.message and "(40 characters)" in finding.message
+    with pytest.raises(ConfigError, match="not a git ref"):
+        check.run(type_, folder, base="--output=x")
+    with pytest.raises(ConfigError, match="git log"):
+        check.run(type_, folder, base="no-such-ref")
+
+
+# -------------------------------------------------------------------------------- the data frame
+
+
+def _frame(rows: int = 3, symbol: str = "AAA") -> pl.DataFrame:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    return pl.DataFrame(
+        {
+            "datetime": [start + timedelta(days=n) for n in range(rows)],
+            "symbol": [symbol] * rows,
+            "open": [10.0] * rows,
+            "high": [11.0] * rows,
+            "low": [9.0] * rows,
+            "close": [10.5] * rows,
+            "volume": [5.0] * rows,
+        },
+        schema=DATASET_SCHEMA,
+    )
+
+
+def test_a_good_frame_passes() -> None:
+    assert testing.check_frame(_frame()) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda f: f.with_columns(close=pl.Series([10.5, None, 10.5])), "a null in close"),
+        (
+            lambda f: f.with_columns(volume=pl.Series([5.0, float("nan"), 5.0])),
+            "NaN or an infinity",
+        ),
+        (
+            lambda f: f.with_columns(high=pl.Series([11.0, float("inf"), 11.0])),
+            "NaN or an infinity",
+        ),
+        (lambda f: f.with_columns(symbol=pl.lit(" AAA")), "untrimmed or holds a space"),
+        (lambda f: f.with_columns(symbol=pl.lit("A A")), "untrimmed or holds a space"),
+        (lambda f: f.with_columns(symbol=pl.lit("")), "empty"),
+        (lambda f: f.reverse(), "does not increase within its symbol"),
+        (lambda f: pl.concat([f, f.head(1)]), "repeated (symbol, datetime)"),
+        (lambda f: f.with_columns(volume=pl.lit(-1.0)), "negative volume"),
+        (lambda f: f.clear(), "no rows"),
+        (lambda f: f.with_columns(pl.col("datetime").dt.replace_time_zone(None)), "the columns"),
+        (lambda f: f.to_dict(), "not a polars DataFrame"),
+    ],
+)
+def test_the_frame_rules(change: object, message: str) -> None:
+    problems = testing.check_frame(change(_frame()))  # type: ignore[operator]
+    assert any(message in p for p in problems), problems
+
+
+def test_a_frame_over_the_row_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(testing, "FRAME_MAX_ROWS", 2)
+    assert testing.check_frame(_frame(3)) == ["load returned 3 rows, over the limit of 2."]
+
+
+def test_to_frame_gives_the_load_schema_with_the_newest_update_winning() -> None:
+    end = datetime(2025, 1, 2, tzinfo=UTC)
+    growing = [StreamBar("BBB", "1d", Bar(end, 10.0, 10.0 + n, 9.0, 10.0 + n, n)) for n in range(4)]
+    later = StreamBar("BBB", "1d", Bar(end + timedelta(days=1), 12.0, 13.0, 11.0, 12.5, 1.0))
+    broken = StreamBar("AAA", "1d", Bar(end, float("nan"), 1.0, 1.0, 1.0, 1.0))
+    frame = testing.to_frame([*growing, later, broken])
+    assert frame.schema == pl.Schema(DATASET_SCHEMA)
+    assert frame["symbol"].to_list() == ["BBB", "BBB"]
+    assert frame["close"].to_list() == [13.0, 12.5]
+    assert frame["volume"].to_list() == [3.0, 1.0]
+    assert testing.check_frame(frame) == []
+
+
+# ------------------------------------------------------------------------------------ the scans
+
+
+def test_redaction_keeps_four_characters_and_the_length() -> None:
+    assert scan.redact("abcdefghij") == "abcd... (10 characters)"
+
+
+def test_a_fake_secret_passes_only_in_a_test_fixture_with_the_mark() -> None:
+    key = "AK" + "IAZQ4X7VB2MK9PL3TR"
+    line = f"KEY = '{key}'"
+    assert [s.rule for s in scan.secrets_in("src/a.py", [(1, line)])] == ["SEC-PATTERN"]
+    assert scan.secrets_in("tests/fixtures/a.py", [(1, f"{line}  # {scan.FIXTURE_MARK}")]) == []
+    assert scan.secrets_in("tests/fixtures/a.py", [(1, line)]) != []
+    assert scan.secrets_in("src/a.py", [(1, f"{line}  # {scan.FIXTURE_MARK}")]) != []
+    known = sorted(scan.KNOWN_FAKES)[0]
+    assert scan.secrets_in("tests/data/k.txt", [(1, known)]) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Authorization: Bearer " + "abcdefghijklmnopqrstuvwxyz012345",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+        "url = 'https://api.example.com/x?api_key=" + "abcd1234efgh'",
+        "password: '" + "correct-horse-battery'",
+        "eyJ" + "hbGciOiJIUzI1NiJ9.eyJ" + "zdWIiOiIxIn0.c2lnbmF0dXJlX3Rlc3Q",
+    ],
+)
+def test_the_secret_rules_catch_the_common_shapes(line: str) -> None:
+    assert scan.secrets_in("src/a.py", [(1, line)]), line
+
+
+def test_secret_files_are_known_by_name_and_an_npmrc_by_its_token() -> None:
+    for name in (".env", ".env.local", "id_rsa", "x.pem", ".netrc", "credentials-prod.json"):
+        assert scan.secret_file(name, b""), name
+    assert scan.secret_file(".npmrc", b"//registry/:_authToken=x")
+    assert not scan.secret_file(".npmrc", b"registry=https://registry.npmjs.org/")
+    assert not scan.secret_file("settings.json", b"{}")
+
+
+def test_the_hardcode_rules_leave_example_hosts_in_tests_alone() -> None:
+    ctx = scan.Context(type="data", hosts=frozenset({"api.demo-feed.com"}))
+    text = "URL = 'http://localhost:8080/x'\nB = 'https://feed.example/y'\n"
+    assert scan.hardcode_findings("tests/test_a.py", text, ctx) == []
+    found = {f.rule for f in scan.hardcode_findings("src/a.py", text, ctx)}
+    assert found == {"HC-HOST", "HC-URL"}
+
+
+def test_the_entry_template_constants_are_the_ones_the_rules_name() -> None:
+    assert rules.COMMUNITY_TAG == "vth-community"
+    assert rules.PLACEHOLDER_MARK == "vth-template-placeholder"
+
+
+# ----------------------------------------------------------------------- the shipped JSON Schema
+
+
+def _listing(base: str) -> dict[str, object]:
+    image = {"sha256": "a" * 64, "bytes": 1000}
+    return {
+        "summary": "A short summary.",
+        "tags": ["vth-community", "demo"],
+        "license": "MIT",
+        "support_url": "https://github.com/kimnt93/demo/issues",
+        "cover": {"path": f"{base}/assets/cover.webp", **image},
+        "screenshots": [
+            {"path": f"{base}/assets/shot-{n}.webp", "alt": "A screen of the demo entry", **image}
+            for n in (1, 2)
+        ],
+        "hosts": ["https://api.demo-feed.com"],
+    }
+
+
+def _catalog() -> dict[str, object]:
+    commit = "b" * 40
+    return {
+        "schema": "vth.plugin.catalog.v1",
+        "revision": 7,
+        "generated_at": "2026-12-14T09:30:00Z",
+        "plugins": [
+            {
+                "id": "kimnt93/demo", "owner": "kimnt93", "tier": "community", "name": "demo",
+                "title": "Demo", "kind": "js", "latest": "1.0.0",
+                "versions": [{"version": "1.0.0", "folder": "plugins/kimnt93/demo/1.0.0"}],
+                **_listing("plugins/kimnt93/demo"),
+            },
+            {
+                "owner": "equitysi", "name": "binance-spot", "title": "Binance spot",
+                "kind": "profile", "latest": "1.0.0",
+                "versions": [{"version": "1.0.0", "built_in": "binance_spot"}],
+            },
+            {
+                "owner": "kimnt93", "name": "vn30", "title": "VN30 daily", "kind": "dataset",
+                "latest": "1.0.0",
+                "versions": [{"version": "1.0.0", "folder": "datasets/kimnt93/vn30/1.0.0"}],
+            },
+            {
+                "id": "kimnt93.ppo", "owner": "kimnt93", "slug": "ppo", "tier": "community",
+                "name": "kimnt93.ppo", "title": "PPO", "kind": "execution",
+                "folder": "execution/kimnt93.ppo", "latest": "1.0.0",
+                "versions": [{"version": "1.0.0", "commit": commit}],
+                "wheels": [
+                    {
+                        "file": "wheels/kimnt93.ppo/1.0.0/kimnt93_ppo-1.0.0-py3-none-any.whl",
+                        "platform": "any", "sha256": "c" * 64, "bytes": 2048,
+                    }
+                ],
+                **_listing("execution/kimnt93.ppo"),
+            },
+        ],
+    }  # fmt: skip
+
+
+def test_the_schema_and_the_parser_accept_a_catalog_of_every_kind_and_field() -> None:
+    import jsonschema
+
+    from vector_trading.extensions import catalog, manifest
+
+    schema = manifest.load_plugin_schema()
+    validator = jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/catalog", "$defs": schema["$defs"]}
+    )
+    document = _catalog()
+    plugin = json.dumps(
+        {
+            "schema": "vth.plugin.v1", "name": "demo", "title": "Demo", "version": "1.0.0",
+            "entry": "index.html", "host_api": 1, "sends": "Nothing.",
+        }
+    )  # fmt: skip
+    parsed = catalog.parse_catalog(
+        json.dumps(document), source_id="community", revision="r1", manifest_of=lambda _f: plugin
+    )
+    assert [entry.id for entry in parsed.plugins] == [
+        "kimnt93/demo", "equitysi/binance-spot", "kimnt93/vn30", "kimnt93.ppo",
+    ]  # fmt: skip
+    assert validator.is_valid(document), list(validator.iter_errors(document))[:1]
+    for path, value in (
+        (("plugins", 0, "tier"), "gold"),
+        (("plugins", 0, "owner"), "Kim_nt"),
+        (("plugins", 0, "cover", "path"), "https://img.example/x.webp"),
+        (("plugins", 1, "versions", 0, "folder"), "profiles/equitysi/binance-spot/1.0.0"),
+        (("plugins", 3, "wheels", 0, "bytes"), 16_000_000),
+        (("plugins", 3, "extra"), 1),
+        (("plugins", 0, "hosts"), ["api.demo-feed.com"]),
+        (("revision",), 0),
+    ):
+        broken = json.loads(json.dumps(document))
+        target = broken
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+        assert not validator.is_valid(broken), path

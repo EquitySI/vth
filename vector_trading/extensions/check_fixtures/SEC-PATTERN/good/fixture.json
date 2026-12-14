@@ -1,0 +1,9 @@
+{
+  "type": "data",
+  "files": {
+    "tests/fixtures/keys.txt": [
+      "AK",
+      "IAIOSFODNN7EXAMPLE\n"
+    ]
+  }
+}

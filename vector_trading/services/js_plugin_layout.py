@@ -1,11 +1,13 @@
 """How the JS plugins are laid out in the store, and how that layout is read (Spec 41 section 8.2).
 
-``<owner>/<name>/<version>/`` with the ``current.json`` that names the served version, and the
-layout before it, ``<name>/<commit or folder>/`` with ``<name>/install.json``, which stays
-readable until the first change of the plugin moves it to ``vth/<name>/``. A plugin is keyed by
-one string, its id ``owner/name``; a bare ``name`` is ``vth/name``. Every path of the store is
-built by ``plugin_folder`` and ``version_folder``: no other code joins an owner, a name and a
-version. ``services.js_plugins`` serves what this reads; ``services.plugin_js_versions`` changes it.
+``<owner>/<name>/<version>/`` with the ``current.json`` that names the served version. Two older
+layouts stay readable until the first change of the plugin moves it to ``equitysi/<name>/``: the
+flat ``<name>/<commit or folder>/`` with ``<name>/install.json``, and ``vth/<name>/``, the folder of
+the official owner before ``equitysi``. A plugin is keyed by one string, its id ``owner/name``; a
+bare ``name`` and ``vth/name`` are ``equitysi/name`` (``ids.normalize_js_id``). Every path of the
+store is built by ``plugin_folder`` and ``version_folder``: no other code joins an owner, a name
+and a version. ``services.js_plugins`` serves what this reads; ``services.plugin_js_versions``
+changes it.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.errors import ConfigError
+from vector_trading.extensions import ids
 from vector_trading.extensions.manifest import JsPluginManifest, parse_js_manifest
 
 MANIFEST_FILE: Final = "vth-plugin.json"
@@ -26,8 +29,6 @@ CURRENT_FILE: Final = "current.json"
 #: In ``<name>/<version>/``: where the files came from. A plugin cannot ship a file of this name.
 RECORD_FILE: Final = "install.json"
 
-#: The owner of a plugin that is named without one: the official one (Spec 41 section 8.1).
-OFFICIAL_OWNER: Final = "vth"
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 _OWNER = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 VERSION_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -44,18 +45,20 @@ def real_dir(path: Path) -> bool:
 
 
 def split_id(plugin_id: str) -> tuple[str, str]:
-    """``(owner, name)`` of a plugin id ``owner/name``; a bare ``name`` is ``vth/name``.
+    """``(owner, name)`` of a plugin id ``owner/name``; a bare ``name`` and ``vth/name`` are
+    ``equitysi/name``.
 
     This is the one place that holds the rule for an id, so that the rule of the shared id module
     can replace it here and nowhere else. ``ConfigError`` when ``plugin_id`` is not an id."""
     owner, slash, name = plugin_id.rpartition("/")
-    if not slash:
-        owner = OFFICIAL_OWNER
+    if not slash or owner == ids.FORMER_OWNER:
+        owner = ids.MAINTAINER_OWNER
     if not _OWNER.fullmatch(owner) or not _NAME.fullmatch(name):
         shown = plugin_id[:60]
         raise ConfigError(
-            f"'{shown}' is not a plugin id: use owner/name, or a bare name for vth/name, in "
-            "lower-case letters, digits and hyphens, starting with a letter or digit"
+            f"'{shown}' is not a plugin id: use owner/name, or a bare name for "
+            f"{ids.MAINTAINER_OWNER}/name, in lower-case letters, digits and hyphens, starting "
+            "with a letter or digit"
         )
     return owner, name
 
@@ -81,14 +84,28 @@ def is_flat_plugin(path: Path) -> bool:
         return False
 
 
+def _former(root: Path, name: str) -> Path | None:
+    """``<root>/vth/<name>``: an official plugin stored under the former official owner, when
+    ``<root>/vth`` is an owner folder and not a flat plugin called ``vth``."""
+    owner = root / ids.FORMER_OWNER
+    folder = owner / name
+    if real_dir(owner) and not is_flat_plugin(owner) and real_dir(folder):
+        return folder
+    return None
+
+
 def plugin_folder(root: Path, plugin_id: str) -> Path:
-    """The folder of a plugin: ``<root>/<owner>/<name>``, or, for ``vth/<name>`` that was installed
-    before the owner folders and has not been changed since, the flat ``<root>/<name>``.
+    """The folder of a plugin: ``<root>/<owner>/<name>``. For ``equitysi/<name>`` that is not there
+    yet and has not been changed since an older layout wrote it, the folder of the former owner
+    ``<root>/vth/<name>``, else the flat ``<root>/<name>``.
 
     The one join of an owner and a name; ``ConfigError`` when ``plugin_id`` is not an id."""
     owner, name = split_id(plugin_id)
     namespaced = root / owner / name
-    if owner == OFFICIAL_OWNER and not os.path.lexists(namespaced):
+    if owner == ids.MAINTAINER_OWNER and not os.path.lexists(namespaced):
+        former = _former(root, name)
+        if former is not None:
+            return former
         flat = root / name
         if is_flat_plugin(flat):
             return flat
@@ -102,21 +119,24 @@ def version_folder(folder: Path, version: str) -> Path:
 
 def plugin_layouts(root: Path) -> list[tuple[str, Path]]:
     """``(plugin id, folder)`` of every plugin in the store, sorted by id: the folders
-    ``<owner>/<name>`` and the flat ``<name>`` that are not yet moved under ``vth``."""
+    ``<owner>/<name>``, and the ``vth/<name>`` and flat ``<name>`` folders that are not yet moved
+    under ``equitysi``. One id has one folder, the one ``plugin_folder`` gives."""
     found: dict[str, Path] = {}
     if not root.is_dir():
         return []
-    for child in root.iterdir():
+    official = ids.MAINTAINER_OWNER
+    for child in sorted(root.iterdir()):
         if not real_dir(child) or not (_OWNER.fullmatch(child.name) or _NAME.fullmatch(child.name)):
             continue
         if is_flat_plugin(child):
             if _NAME.fullmatch(child.name):
-                found.setdefault(f"{OFFICIAL_OWNER}/{child.name}", child)
+                found.setdefault(f"{official}/{child.name}", child)
             continue
+        owner = official if child.name == ids.FORMER_OWNER else child.name
         for plugin in child.iterdir():
             if real_dir(plugin) and _NAME.fullmatch(plugin.name):
-                found[f"{child.name}/{plugin.name}"] = plugin
-    return sorted(found.items())
+                found[f"{owner}/{plugin.name}"] = plugin
+    return sorted((key, plugin_folder(root, key)) for key in found)
 
 
 def valid_version(text: object) -> bool:

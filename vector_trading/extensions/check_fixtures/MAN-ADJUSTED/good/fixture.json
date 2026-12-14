@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "pyproject.toml": "[project]\nname = \"kimnt93.demo\"\nversion = \"1.0.0\"\ndescription = \"A demo data source.\"\nrequires-python = \">=3.11\"\n\n[project.entry-points.\"vector_trading.sources\"]\ndemo = \"vth.community_kimnt93.demo:DemoSource\"\n\n[tool.vth]\nkind = \"source\"\ncontract_revision = 1\nhosts = [\"api.demo-feed.com\"]\nsends = \"The symbols and the dates asked for, to api.demo-feed.com.\"\nadjusted = true\n"
+  }
+}

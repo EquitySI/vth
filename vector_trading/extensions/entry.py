@@ -511,6 +511,7 @@ def check_entry(
     *,
     built_in: bool = False,
     base: str = "",
+    files_only: bool = False,
 ) -> Checked:
     """Every file rule of one entry (Spec 41 section 17), or the first ``ConfigError``.
 
@@ -519,8 +520,8 @@ def check_entry(
     marks a profile whose version is a built-in locator; ``base`` is the entry's folder in the
     repository, put before the image paths of the returned ``Listing``. Checks the text files
     (8000 and 20000 characters, a ``## <version>`` section for each version), the images, that
-    ``assets/`` holds exactly the files ``entry.json`` names (3 MB in all, 5 MB a file), and the
-    profile or dataset files of each version."""
+    ``assets/`` holds exactly the files ``entry.json`` names (3 MB in all, 5 MB a file), and,
+    unless ``files_only`` (the checker reads them), the profile or dataset of each version."""
     for name in ("entry.json", "DESCRIPTION.txt", "CHANGELOG.md"):
         if name not in files:
             raise _entry_fail(f"{name} is missing.")
@@ -541,7 +542,8 @@ def check_entry(
         raise _entry_fail(f"{', '.join(loose)} in assets/ is not named by entry.json.")
     if sum(image.bytes for image in (cover, *shots)) > ENTRY_IMAGES_MAX_BYTES:
         raise _entry_fail(f"the images are over {ENTRY_IMAGES_MAX_BYTES} bytes in total.")
-    _check_versions(kind, files, versions, built_in)
+    if not files_only:
+        _check_versions(kind, files, versions, built_in)
     return Checked(
         entry, Listing(entry.summary, entry.tags, entry.license, entry.support_url, cover, shots)
     )

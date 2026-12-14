@@ -1,0 +1,6 @@
+{
+  "type": "execution",
+  "files": {
+    "README.md": "# Demo slicer\n\nAsk buildbox.lan for the logs.\n"
+  }
+}

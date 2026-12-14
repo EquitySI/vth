@@ -1,0 +1,6 @@
+{
+  "type": "execution",
+  "files": {
+    "src/vth/community_kimnt93/demo/__init__.py": "\"\"\"A demo execution algorithm: one market slice for the whole order.\"\"\"\n\nfrom decimal import Decimal\nfrom typing import Any, ClassVar\n\nfrom vector_trading.extensions.contracts import Finish, Slice\nfrom vector_trading.services.execution.models import PriceRule\n\n\nclass DemoSlicer:\n    name = \"twap-plus\"\n    version = \"1.0.0\"\n    options_schema: ClassVar[dict[str, str]] = {}\n    contract_revision = 1\n    plan_with_history = None\n\n    def validate(self, parent: Any, constraints: Any) -> None:\n        return None\n\n    def plan(self, parent: Any, constraints: Any) -> tuple[Slice, ...]:\n        return (Slice(0, parent.window.start, parent.qty, PriceRule.MARKET, None),)\n\n    def decide(self, snapshot: Any, state: Any) -> Finish:\n        return Finish(\"plan-complete\") if Decimal(\"0\") < state.remaining_qty else Finish(\"done\")\n"
+  }
+}

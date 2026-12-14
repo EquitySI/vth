@@ -1,0 +1,6 @@
+{
+  "type": "broker",
+  "files": {
+    "tests/test_fallback.py": "FALLBACK = \"10.0.0.7\"\n"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "execution",
+  "files": {
+    "config.yaml": "slices: [1, 2\n"
+  }
+}

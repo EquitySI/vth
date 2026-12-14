@@ -1,0 +1,12 @@
+[project]
+name = "kimnt93.demo"
+version = "1.0.0"
+description = "A demo execution algorithm."
+requires-python = ">=3.11"
+
+[project.entry-points."vector_trading.execution"]
+demo = "vth.community_kimnt93.demo:DemoSlicer"
+
+[tool.vth]
+kind = "execution"
+contract_revision = 1

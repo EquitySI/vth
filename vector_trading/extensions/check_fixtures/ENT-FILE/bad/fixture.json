@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "remove": [
+    "DESCRIPTION.txt"
+  ]
+}

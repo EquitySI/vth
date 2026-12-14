@@ -1,0 +1,1 @@
+Demo broker: a fixture of the community checker.

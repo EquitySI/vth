@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "tests/test_shell.py": "import subprocess\n\nsubprocess.run([\"true\"], check=False)\n"
+  }
+}

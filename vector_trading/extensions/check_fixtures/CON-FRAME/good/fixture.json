@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "tests/fixtures/check.json": "{\n  \"request\": {\n    \"market\": \"spot\",\n    \"symbols\": [\n      \"BTCUSD\"\n    ],\n    \"interval\": \"1d\",\n    \"start\": \"2025-01-01T00:00:00+00:00\",\n    \"end\": \"2025-01-05T00:00:00+00:00\"\n  },\n  \"responses\": [\n    {\n      \"url\": \"https://api.demo-feed.com/v1/bars\",\n      \"status\": 200,\n      \"json\": [\n        {\n          \"end\": \"2025-01-01T00:00:00+00:00\",\n          \"open\": 100.0,\n          \"high\": 102.0,\n          \"low\": 99.0,\n          \"close\": 101.0,\n          \"volume\": 10.0\n        },\n        {\n          \"end\": \"2025-01-02T00:00:00+00:00\",\n          \"open\": 100.0,\n          \"high\": 102.0,\n          \"low\": 99.0,\n          \"close\": 101.0,\n          \"volume\": 10.0\n        },\n        {\n          \"end\": \"2025-01-03T00:00:00+00:00\",\n          \"open\": 100.0,\n          \"high\": 102.0,\n          \"low\": 99.0,\n          \"close\": 101.0,\n          \"volume\": 10.0\n        },\n        {\n          \"end\": \"2025-01-04T00:00:00+00:00\",\n          \"open\": 100.0,\n          \"high\": 102.0,\n          \"low\": 99.0,\n          \"close\": 101.0,\n          \"volume\": 10.0\n        }\n      ]\n    }\n  ]\n}\n"
+  }
+}

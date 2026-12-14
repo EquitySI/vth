@@ -106,7 +106,7 @@ def test_the_view_has_the_shape_of_the_screens_and_the_install_checks_are_in_the
         "current", "pinned", "versions",
     ]  # fmt: skip
     assert plugin == {
-        "plugin_id": f"vth/{NAME}",
+        "plugin_id": f"equitysi/{NAME}",
         "manifest": MANIFEST,
         "source": {"kind": "git", "url": repo.as_uri(), "folder": NAME},
         "commit": head,

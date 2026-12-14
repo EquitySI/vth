@@ -1,0 +1,15 @@
+[project]
+name = "kimnt93.demo"
+version = "1.0.0"
+description = "A demo data source."
+requires-python = ">=3.11"
+
+[project.entry-points."vector_trading.sources"]
+demo = "vth.community_kimnt93.demo:DemoSource"
+
+[tool.vth]
+kind = "source"
+contract_revision = 1
+hosts = ["api.demo-feed.com"]
+sends = "The symbols and the dates asked for, to api.demo-feed.com."
+adjusted = false

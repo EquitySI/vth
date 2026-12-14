@@ -1,0 +1,6 @@
+{
+  "type": "plugin",
+  "files": {
+    "1.0.0/extra.js": "var ready = true;\n"
+  }
+}
