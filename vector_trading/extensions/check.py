@@ -156,7 +156,6 @@ class Subject:
     slug: str | None = None
     versions: tuple[str, ...] = ()
     package: PackageManifest | None = None
-    adjusted: bool | None = None
     project: dict[str, Any] = field(default_factory=dict)
     plugin: JsPluginManifest | None = None
     manifest_ok: bool = False

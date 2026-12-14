@@ -15,10 +15,9 @@ import os
 import re
 import shutil
 import subprocess
-import tomllib
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 import yaml
 
@@ -51,28 +50,12 @@ _NODE_TIMEOUT: Final = 20
 # ---------------------------------------------------------------------------- (2) the manifest
 
 
-def _tool_text(table: dict[str, Any]) -> str:
-    """``[tool.vth]`` written back as TOML for the core's parser (strings, integers, booleans and
-    lists of them, which JSON writes as valid TOML)."""
-    lines = ["[tool.vth]"]
-    for key, value in table.items():
-        lines.append(f"{json.dumps(str(key))} = {json.dumps(value)}")
-    return "\n".join(lines) + "\n"
-
-
 def _package_manifest(subject: Subject) -> list[Finding]:
     text = subject.files.text("pyproject.toml")
     if text is None:
         return [Finding("pyproject.toml", 0, "MAN-PARSE", "is missing or not UTF-8 text.")]
     try:
-        document = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        return [Finding("pyproject.toml", 0, "MAN-PARSE", f"is not valid TOML ({exc}).")]
-    tool = document.get("tool")
-    table = dict(tool.get("vth") or {}) if isinstance(tool, dict) else {}
-    adjusted = table.pop("adjusted", None)
-    try:
-        subject.package = parse_package_manifest(_tool_text(table) if table else text)
+        subject.package = parse_package_manifest(text)
     except ConfigError as exc:
         return [Finding("pyproject.toml", 0, "MAN-PARSE", str(exc))]
     out: list[Finding] = []
@@ -83,18 +66,12 @@ def _package_manifest(subject: Subject) -> list[Finding]:
                     f"[tool.vth] kind is {subject.package.kind}; a {subject.type} entry is "
                     f"{wanted}.")
         )  # fmt: skip
-    if subject.type == "data":
-        if not isinstance(adjusted, bool):
-            out.append(
-                Finding("pyproject.toml", 0, "MAN-ADJUSTED",
-                        "[tool.vth] adjusted = true or false: are the prices adjusted for splits "
-                        "and dividends?")
-            )  # fmt: skip
-        subject.adjusted = adjusted if isinstance(adjusted, bool) else None
-    elif adjusted is not None:
+    if subject.type == "data" and subject.package.adjusted is None:
         out.append(
-            Finding("pyproject.toml", 0, "MAN-PARSE", "adjusted is a field of a data source only.")
-        )
+            Finding("pyproject.toml", 0, "MAN-ADJUSTED",
+                    "[tool.vth] adjusted = true or false: are the prices adjusted for splits "
+                    "and dividends?")
+        )  # fmt: skip
     out.extend(_package_names(subject))
     return out
 

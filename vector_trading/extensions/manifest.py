@@ -59,7 +59,19 @@ _ORIGIN = re.compile(
 )
 _PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
-_TOOL_KEYS = frozenset({"kind", "contract_revision", "hosts", "sends", "credentials"})
+_TOOL_KEYS = frozenset(
+    {
+        "kind",
+        "contract_revision",
+        "hosts",
+        "sends",
+        "credentials",
+        "adjusted",
+        "native",
+        "languages",
+    }
+)
+_LANGUAGE = re.compile(r"[a-z][a-z0-9+#-]{0,31}")
 _JS_KEYS = frozenset(
     {
         "schema",
@@ -107,22 +119,47 @@ def _strings(where: str, value: Any, key: str, pattern: re.Pattern[str]) -> tupl
 class PackageManifest:
     """``[tool.vth]`` of a Python package: what the package is and what it may reach.
 
-    ``hosts`` is a declaration the person reviews, not a wall (Spec 41 section 5.2)."""
+    ``hosts`` is a declaration the person reviews, not a wall (Spec 41 section 5.2).
+    ``adjusted`` is ``None`` when a source does not declare it; ``to_dict`` writes ``adjusted``
+    only when declared and ``native`` and ``languages`` only for a native package."""
 
     kind: Kind
     contract_revision: int
     hosts: tuple[str, ...]
     sends: str
     credentials: tuple[str, ...]
+    adjusted: bool | None = None
+    native: bool = False
+    languages: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "kind": self.kind,
             "contract_revision": self.contract_revision,
             "hosts": list(self.hosts),
             "sends": self.sends,
             "credentials": list(self.credentials),
         }
+        if self.adjusted is not None:
+            out["adjusted"] = self.adjusted
+        if self.native:
+            out["native"] = True
+            out["languages"] = list(self.languages)
+        return out
+
+
+def _native(where: str, table: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:
+    native = table.get("native", False)
+    if not isinstance(native, bool):
+        raise _reject(where, "native must be true or false.")
+    if "languages" in table and not native:
+        raise _reject(where, "languages needs native = true.")
+    if not native:
+        return False, ()
+    languages = _strings(where, table.get("languages", []), "languages", _LANGUAGE)
+    if not languages:
+        raise _reject(where, 'a native package names at least one language, e.g. ["rust"].')
+    return True, languages
 
 
 def parse_package_manifest(pyproject: str) -> PackageManifest:
@@ -161,6 +198,12 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
             f"{high if low == high else f'{low} to {high}'} for {kind}.",
         )
     hosts = _strings(where, table.get("hosts", []), "hosts", _HOST)
+    adjusted = table.get("adjusted")
+    if adjusted is not None and not isinstance(adjusted, bool):
+        raise _reject(where, "adjusted must be true or false.")
+    if adjusted is not None and kind != "source":
+        raise _reject(where, "adjusted is a field of a source only.")
+    native, languages = _native(where, table)
     credentials = _strings(where, table.get("credentials", []), "credentials", _FIELD)
     if kind == "execution":
         if hosts:
@@ -174,7 +217,9 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
         if "sends" not in table:
             raise _reject(where, "sends is required: one sentence saying what data leaves.")
         sends = _text(where, table["sends"], "sends", limit=_MAX_SENDS)
-    return PackageManifest(cast(Kind, kind), revision, hosts, sends, credentials)
+    return PackageManifest(
+        cast(Kind, kind), revision, hosts, sends, credentials, adjusted, native, languages
+    )
 
 
 @dataclass(frozen=True)

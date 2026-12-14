@@ -560,7 +560,7 @@ One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../spe
   not installed.
 - `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
   `before`); `error` is the check's error. `restart_required` is true only for `changed`.
-- `PackageManifest = {kind: enum(connector,execution,source), contract_revision: int, hosts: list[str], sends: str, credentials: list[str]}`, the `[tool.vth]` table the person reviewed before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
+- `PackageManifest = {kind: enum(connector,execution,source), contract_revision: int, hosts: list[str], sends: str, credentials: list[str], adjusted?: bool, native?: true, languages?: list[str]}`, the `[tool.vth]` table the person reviewed (`adjusted` only when a source declares it, `native` and `languages` only for a native package) before pip ran; null for a catalog name installed without one ([Spec 41](../../specs/41_EXTENSION_INTERFACES.md) §9.2).
 - `install --url ... --folder <data|execution|broker>/<name> --dry-run` clones and inspects, prints the notice and the manifest, installs nothing and exits 0 with `status: "dry_run"`; `after` is the version and commit an install would give and `restart_required` is false.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR` or `DATA_ERROR`, exit 1). With `--ndjson` the
   progress stages are `resolve`, `inspect`, `stage`, `check`, `install` and `verify`, and the source
