@@ -16,6 +16,7 @@ from typing import Final, Literal
 from vector_trading.errors import ConfigError
 
 __all__ = [
+    "FORMER_OWNER",
     "JS_NAME_MAX",
     "LEGACY",
     "MAINTAINER_OWNER",
@@ -43,6 +44,10 @@ __all__ = [
 #: The owner of the official plugins and packages, the one source of ``tier`` (official exactly
 #: when the owner is this one); only the maintainers may publish under it.
 MAINTAINER_OWNER: Final = "equitysi"
+
+#: The owner of the official JS plugins before ``equitysi``: nobody may claim it, and the id
+#: ``vth/<name>`` and a store folder ``vth/<name>/`` are read as ``equitysi/<name>``.
+FORMER_OWNER: Final = "vth"
 
 #: Owners nobody may claim. ``equitysi`` (``MAINTAINER_OWNER``) is the one the maintainers may use
 #: (``check_owner``); ``vth`` is the product name and nobody may claim it.
@@ -196,10 +201,14 @@ def parse_js_id(text: str, *, maintainer: bool = False) -> tuple[str, str]:
 
 
 def normalize_js_id(text: str) -> str:
-    """The plugin id of ``text``: ``<owner>/<name>`` as it is, and a bare ``<name>`` as
-    ``equitysi/<name>`` (the plugins that shipped before the namespace belong to ``equitysi``)."""
+    """The plugin id of ``text``: ``<owner>/<name>`` as it is, and a bare ``<name>`` or the former
+    official id ``vth/<name>`` as ``equitysi/<name>`` (the plugins that shipped before the
+    namespace belong to ``equitysi``)."""
     if "/" not in text:
         return js_id(MAINTAINER_OWNER, text, maintainer=True)
+    owner, _slash, name = text.partition("/")
+    if owner == FORMER_OWNER:
+        return js_id(MAINTAINER_OWNER, name, maintainer=True)
     owner, name = parse_js_id(text, maintainer=True)
     return f"{owner}/{name}"
 

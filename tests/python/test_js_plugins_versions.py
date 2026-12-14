@@ -355,13 +355,13 @@ def test_a_bare_name_is_the_official_owner_and_an_id_names_another(
         notice=_notice, progress=_progress,
     )  # fmt: skip
     assert done["name"] == "kimnt93/demo"
-    assert (root / "vth" / "demo" / "1.0.0").is_dir()
+    assert (root / "equitysi" / "demo" / "1.0.0").is_dir()
     assert (root / "kimnt93" / "demo" / "2.0.0").is_dir()
     assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == [
-        "kimnt93/demo", "vth/demo",
+        "equitysi/demo", "kimnt93/demo",
     ]  # fmt: skip
     assert js_plugins.find(root, "demo").manifest.version == "1.0.0"
-    assert js_plugins.find(root, "vth/demo").manifest.version == "1.0.0"
+    assert js_plugins.find(root, "equitysi/demo").manifest.version == "1.0.0"
     assert js_plugins.find(root, "kimnt93/demo").manifest.version == "2.0.0"
     stored = json.loads((_ver(root, "2.0.0", "kimnt93/demo") / "install.json").read_text())
     assert stored["owner"] == "kimnt93"
@@ -383,7 +383,7 @@ def test_each_owner_keeps_its_own_versions_and_pin(root: Path, tmp_path: Path) -
     done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
-    assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/demo", "changed")]
+    assert [(d["name"], d["status"]) for d in done["items"]] == [("equitysi/demo", "changed")]
     assert _current(root, "kimnt93/demo")["version"] == "1.0.0"
 
 
@@ -412,29 +412,29 @@ def test_the_manifest_name_must_be_the_name_of_the_id(root: Path, tmp_path: Path
     assert not (root / "kimnt93").exists()
 
 
-def test_a_flat_install_of_versions_is_read_before_and_moved_to_vth_after_js_use(
+def test_a_flat_install_of_versions_is_read_before_and_moved_to_equitysi_after_js_use(
     root: Path,
 ) -> None:
     """The layout before the owner folders: ``plugins-js/<name>/<version>/``."""
     for version in ("1.0.0", "1.1.0"):
         _write(_flat(root) / version, version)
-    assert js_plugins.plugin_layouts(root) == [("vth/demo", _flat(root))]
+    assert js_plugins.plugin_layouts(root) == [("equitysi/demo", _flat(root))]
     assert js_plugins.find(root, "demo", "1.0.0").manifest.version == "1.0.0"
-    assert js_plugins.find(root, "vth/demo", "1.1.0").manifest.version == "1.1.0"
-    assert _row()["plugin_id"] == "vth/demo"
+    assert js_plugins.find(root, "equitysi/demo", "1.1.0").manifest.version == "1.1.0"
+    assert _row()["plugin_id"] == "equitysi/demo"
     assert _flat(root).is_dir()
     done = plugin_js_versions.js_use("demo", "1.0.0", notice=_notice, progress=_progress)
     assert done["status"] == "changed"
     assert not _flat(root).exists()
-    assert sorted(p.name for p in (root / "vth" / "demo").iterdir()) == [
+    assert sorted(p.name for p in (root / "equitysi" / "demo").iterdir()) == [
         "1.0.0", "1.1.0", "current.json",
     ]  # fmt: skip
     assert js_plugins.find(root, "demo").manifest.version == "1.0.0"
-    assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == ["vth/demo"]
+    assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == ["equitysi/demo"]
 
 
 @pytest.mark.parametrize("change", ["pin", "install", "update"])
-def test_every_first_change_moves_a_flat_install_under_vth(
+def test_every_first_change_moves_a_flat_install_under_equitysi(
     root: Path, tmp_path: Path, change: str
 ) -> None:
     src = _write(tmp_path / "src", "1.0.0")
@@ -447,35 +447,104 @@ def test_every_first_change_moves_a_flat_install_under_vth(
         _write(src, "1.0.1", permissions=("market.read",))
         _update()
     assert not _flat(root).exists()
-    assert (root / "vth" / "demo" / "current.json").is_file()
+    assert (root / "equitysi" / "demo" / "current.json").is_file()
     assert _row()["status"] == "ok"
 
 
 def test_a_flat_plugin_named_like_an_owner_is_moved_first_and_blocks_others_until_then(
     root: Path, tmp_path: Path
 ) -> None:
-    """A plugin of the old layout that is called ``vth`` is an old plugin, not the owner folder."""
-    _write(root / "vth" / "folder", "1.0.0", name="vth")
-    (root / "vth" / "install.json").write_text(
-        json.dumps({"name": "vth", "source": {"kind": "folder", "path": "/x"}, "dir": "folder"})
-    )
-    assert js_plugins.plugin_layouts(root) == [("vth/vth", root / "vth")]
+    """A plugin of the old layout that is called ``equitysi`` is an old plugin, not the owner
+    folder; one called ``vth`` is an old plugin, not the folder of the former owner."""
+    for name in ("equitysi", "vth"):
+        _write(root / name / "folder", "1.0.0", name=name)
+        (root / name / "install.json").write_text(
+            json.dumps({"name": name, "source": {"kind": "folder", "path": "/x"}, "dir": "folder"})
+        )
+    assert js_plugins.plugin_layouts(root) == [
+        ("equitysi/equitysi", root / "equitysi"), ("equitysi/vth", root / "vth"),
+    ]  # fmt: skip
     _write(_flat(root) / "folder", "1.0.0")
     with pytest.raises(ConfigError, match="owner folder"):
         plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
     assert _flat(root).is_dir()
-    plugin_js_versions.js_pin("vth/vth", None, notice=_notice, progress=_progress)
-    assert (root / "vth" / "vth" / "current.json").is_file()
+    plugin_js_versions.js_pin("equitysi", None, notice=_notice, progress=_progress)
+    assert (root / "equitysi" / "equitysi" / "current.json").is_file()
     plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
-    assert (root / "vth" / "demo" / "current.json").is_file()
+    assert (root / "equitysi" / "demo" / "current.json").is_file()
+    plugin_js_versions.js_pin("vth/vth", None, notice=_notice, progress=_progress)
+    assert (root / "equitysi" / "vth" / "current.json").is_file()
+    assert not (root / "vth").exists()
+
+
+def _former(root: Path, *versions: str) -> Path:
+    """A plugin of the store written before the official owner was ``equitysi``:
+    ``plugins-js/vth/demo/<version>/`` with ``current.json`` naming the last one."""
+    folder = root / "vth" / NAME
+    for version in versions:
+        _write(folder / version, version)
+    (folder / "current.json").write_text(
+        json.dumps(
+            {"version": versions[-1], "pinned": False, "installed_at": "2026-01-01T00:00:00Z"}
+        )
+    )
+    return folder
+
+
+def test_the_folder_of_the_former_owner_vth_is_read_as_equitysi_and_moved_by_js_use(
+    root: Path,
+) -> None:
+    former = _former(root, "1.0.0", "1.1.0")
+    assert js_plugins.plugin_layouts(root) == [("equitysi/demo", former)]
+    assert js_plugins.plugin_folder(root, "demo") == former
+    assert js_plugins.plugin_folder(root, "vth/demo") == former
+    assert js_plugins.canonical_id("vth/demo") == "equitysi/demo"
+    assert js_plugins.find(root, "demo").manifest.version == "1.1.0"
+    assert js_plugins.find(root, "equitysi/demo", "1.0.0").manifest.version == "1.0.0"
+    assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == ["equitysi/demo"]
+    done = plugin_js_versions.js_use("vth/demo", "1.0.0", notice=_notice, progress=_progress)
+    assert (done["name"], done["status"]) == ("equitysi/demo", "changed")
+    assert not former.exists()
+    assert sorted(p.name for p in (root / "equitysi" / NAME).iterdir()) == [
+        "1.0.0", "1.1.0", "current.json",
+    ]  # fmt: skip
+    assert js_plugins.plugin_layouts(root) == [("equitysi/demo", root / "equitysi" / NAME)]
+    assert js_plugins.find(root, "demo").manifest.version == "1.0.0"
+
+
+@pytest.mark.parametrize("change", ["pin", "install", "remove"])
+def test_every_first_change_moves_the_former_owner_folder_under_equitysi(
+    root: Path, tmp_path: Path, change: str
+) -> None:
+    _former(root, "1.0.0")
+    if change == "pin":
+        plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
+    elif change == "install":
+        _install(_write(tmp_path / "src", "1.2.0"))
+    else:
+        plugin_js_versions.js_remove("demo", notice=_notice, progress=_progress)
+        assert not (root / "vth" / NAME).exists()
+        assert plugin_js_store.js_list()["installed"] == []
+        return
+    assert not (root / "vth" / NAME).exists()
+    assert (root / "equitysi" / NAME / "current.json").is_file()
+    assert _row()["status"] == "ok"
+
+
+def test_an_equitysi_folder_wins_over_the_former_owner_folder(root: Path, tmp_path: Path) -> None:
+    _former(root, "1.0.0")
+    (root / "equitysi").mkdir()
+    _write(root / "equitysi" / NAME / "2.0.0", "2.0.0")
+    assert js_plugins.plugin_layouts(root) == [("equitysi/demo", root / "equitysi" / NAME)]
+    assert js_plugins.find(root, "vth/demo").manifest.version == "2.0.0"
 
 
 def test_the_store_joins_an_owner_a_name_and_a_version_in_one_place(root: Path) -> None:
-    assert js_plugins.plugin_folder(root, "demo") == root / "vth" / "demo"
+    assert js_plugins.plugin_folder(root, "demo") == root / "equitysi" / "demo"
     assert js_plugins.plugin_folder(root, "a/demo") == root / "a" / "demo"
     folder = js_plugins.plugin_folder(root, "a/demo")
     assert js_plugins.version_folder(folder, "1.0.0") == folder / "1.0.0"
-    assert js_plugins.canonical_id("demo") == "vth/demo"
+    assert js_plugins.canonical_id("demo") == "equitysi/demo"
     assert js_plugins.split_id("a/demo") == ("a", "demo")
 
 
@@ -706,7 +775,7 @@ def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: 
     done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress, emit=seen.append
     )
-    assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/one", "changed")]
+    assert [(d["name"], d["status"]) for d in done["items"]] == [("equitysi/one", "changed")]
     assert seen == done["items"]
     assert _current(root, "one")["version"] == "1.1.0"
     assert _current(root, "two")["version"] == "1.0.0"
@@ -723,7 +792,7 @@ def test_update_all_needs_accept_per_plugin_and_goes_on(root: Path, tmp_path: Pa
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     assert [(d["name"], d["status"]) for d in done["items"]] == [
-        ("vth/one", "needs_accept"), ("vth/two", "changed"),
+        ("equitysi/one", "needs_accept"), ("equitysi/two", "changed"),
     ]  # fmt: skip
     assert _current(root, "one")["version"] == "1.0.0"
 
@@ -741,8 +810,8 @@ def test_update_all_reports_a_failing_plugin_and_goes_on(root: Path, tmp_path: P
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     by_name = {d["name"]: d for d in done["items"]}
-    assert by_name["vth/one"]["error"] and by_name["vth/one"]["status"] == "unchanged"
-    assert by_name["vth/two"]["status"] == "changed"
+    assert by_name["equitysi/one"]["error"] and by_name["equitysi/one"]["status"] == "unchanged"
+    assert by_name["equitysi/two"]["status"] == "changed"
 
 
 def test_update_needs_a_name_or_all_not_both(root: Path) -> None:
@@ -928,7 +997,7 @@ def test_update_all_on_the_command_line_lists_each_plugin(
     done = _cli(["plugins", "js-update", "--all"], monkeypatch)
     assert done.exit_code == 2
     (item,) = _data(done)["items"]
-    assert (item["name"], item["status"]) == (f"vth/{NAME}", "needs_accept")
+    assert (item["name"], item["status"]) == (f"equitysi/{NAME}", "needs_accept")
     done = _cli(["plugins", "js-update", "--all", "--accept-changes"], monkeypatch)
     assert done.exit_code == 0
     assert _data(done)["items"][0]["status"] == "changed"
@@ -1009,7 +1078,7 @@ def test_the_commands_take_an_owner_and_a_name_and_remove_leaves_no_owner_folder
     )  # fmt: skip
     bare = _cli(["plugins", "js-use", NAME, "1.0.0"], monkeypatch)
     assert bare.exit_code == 1
-    assert "vth/demo is not installed" in json.loads(bare.stdout)["error"]["message"]
+    assert "equitysi/demo is not installed" in json.loads(bare.stdout)["error"]["message"]
     removed = _data(_cli(["plugins", "js-remove", "kimnt93/demo"], monkeypatch))
     assert (removed["status"], removed["before"]["version"]) == ("changed", "1.0.0")
     assert not (root / "kimnt93").exists()
@@ -1023,7 +1092,7 @@ def test_an_owner_folder_that_is_a_symbolic_link_is_not_written_through(
 ) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    (root / "vth").symlink_to(elsewhere)
+    (root / "equitysi").symlink_to(elsewhere)
     with pytest.raises(ConfigError, match="symbolic link"):
         _install(_write(tmp_path / "a", "1.0.0"))
     assert list(elsewhere.iterdir()) == []

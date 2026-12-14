@@ -42,6 +42,34 @@ def test_vth_is_reserved_for_everyone() -> None:
             ids.check_owner("vth", maintainer=maintainer)
 
 
+def test_the_official_owner_is_equitysi_and_vth_is_its_former_name() -> None:
+    assert ids.MAINTAINER_OWNER == "equitysi"
+    assert ids.FORMER_OWNER == "vth"
+    assert {"equitysi", "vth"} <= set(ids.RESERVED_OWNERS)
+    with pytest.raises(ConfigError, match="reserved for the maintainers"):
+        ids.check_owner("equitysi")
+    assert ids.check_owner("equitysi", maintainer=True) == "equitysi"
+    for package in ids.LEGACY.values():
+        assert package.owner == "equitysi"
+    assert ids.LEGACY["vth-data-bybit"].id == "equitysi.bybit"
+    assert ids.normalize_js_id("yahoo-chart") == "equitysi/yahoo-chart"
+    assert ids.js_parts("yahoo-chart", None) == ("yahoo-chart", "equitysi", "plugins/yahoo-chart")
+
+
+def test_the_former_official_id_vth_name_reads_as_equitysi_and_nobody_may_use_vth() -> None:
+    assert ids.normalize_js_id("vth/yahoo-chart") == "equitysi/yahoo-chart"
+    for bad in ("vth/", "vth/../x", "vth/a/b", "vth/X"):
+        with pytest.raises(ConfigError):
+            ids.normalize_js_id(bad)
+    for maintainer in (False, True):
+        with pytest.raises(ConfigError, match="reserved"):
+            ids.parse_js_id("vth/yahoo-chart", maintainer=maintainer)
+        with pytest.raises(ConfigError, match="reserved"):
+            ids.js_id("vth", "yahoo-chart", maintainer=maintainer)
+        with pytest.raises(ConfigError, match="reserved"):
+            ids.python_id("vth", "exec", maintainer=maintainer)
+
+
 def test_every_other_reserved_owner_fails_even_for_a_maintainer() -> None:
     assert len(ids.RESERVED_OWNERS) == 17
     for owner in ids.RESERVED_OWNERS:
