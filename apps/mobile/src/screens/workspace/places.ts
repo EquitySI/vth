@@ -77,7 +77,6 @@ export const SECTIONS: Record<SectionId, Section> = {
       { id: "settings", label: "Settings", address: "/settings", also: ["/setup"] },
       { id: "devices", label: "Devices", address: "/devices", also: ["/pair"] },
       { id: "connections", label: "Connections", address: "/connections" },
-      { id: "plugins", label: "Plugins", address: "/plugins" },
       { id: "tutorial", label: "Tutorial", address: "/tutorial" },
     ],
   },

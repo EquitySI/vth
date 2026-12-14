@@ -28,7 +28,6 @@ describe("where an address lives", () => {
     ["/devices", "system", "devices"],
     ["/pair", "system", "devices"],
     ["/connections", "system", "connections"],
-    ["/plugins", "system", "plugins"],
     ["/tutorial", "system", "tutorial"],
   ] as const)("puts %s under %s, at %s", (address, section, view) => {
     expect(placeOf(address)).toEqual({ section, view });
@@ -36,6 +35,17 @@ describe("where an address lives", () => {
 
   it("marks nothing for an address of no screen", () => {
     expect(placeOf("/nowhere")).toEqual({ section: "home", view: null });
+  });
+
+  it.each(["/plugins", "/plugins?tab=js", "/plugins/js/yahoo-chart"])("puts %s under no view: it lands on Home", (address) => {
+    expect(placeOf(address)).toEqual({ section: "home", view: null });
+  });
+
+  it("has no Plugins view in any section", () => {
+    const views = Object.values(SECTIONS).flatMap((section) => section.views);
+    expect(views.map((view) => view.id)).not.toContain("plugins");
+    expect(views.map((view) => view.address)).not.toContain("/plugins");
+    expect(views.map((view) => view.label)).not.toContain("Plugins");
   });
 
   it("has five sections beside the system menu, each opening its first view", () => {
