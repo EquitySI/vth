@@ -12,9 +12,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from vector_trading.extensions.contracts import Kind
+
 __all__ = [
+    "CATALOG_KIND_OF",
+    "COMMUNITY_TAG",
+    "KIND_OF",
     "LEVELS",
     "PACKAGE_TYPES",
+    "PLACEHOLDER_MARK",
     "RULES",
     "STEPS",
     "TYPES",
@@ -36,6 +42,26 @@ PACKAGE_TYPES: Final[tuple[Type, ...]] = ("execution", "data", "broker")
 #: The steps in the order they run. ``--static`` skips ``contract``: no author code runs.
 STEPS: Final[tuple[Step, ...]] = ("entry", "manifest", "syntax", "contract", "hardcode", "secret")
 LEVELS: Final[tuple[Level, ...]] = ("fail", "warn")
+#: The catalog kind of each entry type.
+CATALOG_KIND_OF: Final = {
+    "execution": "execution",
+    "data": "source",
+    "broker": "connector",
+    "plugin": "js",
+    "profile": "profile",
+    "dataset": "dataset",
+}
+#: The extension kind of each package type.
+KIND_OF: Final[dict[str, Kind]] = {
+    "execution": "execution",
+    "data": "source",
+    "broker": "connector",
+}
+#: The tag every entry that is not official carries in ``entry.json`` (Spec 41 section 17).
+COMMUNITY_TAG: Final = "vth-community"
+#: The text the template's placeholder files hold (its images too): a file that holds it is not
+#: real content yet, and the checker refuses it outside the ``_template`` folder.
+PLACEHOLDER_MARK: Final = "vth-template-placeholder"
 
 _ALL = TYPES
 _CODE: Final[tuple[Type, ...]] = ("execution", "data", "broker", "plugin")
@@ -80,7 +106,7 @@ RULES: Final[tuple[Rule, ...]] = (
         "entry",
         _ALL,
         "entry.json, DESCRIPTION.txt, CHANGELOG.md or the images break "
-        "the entry template (entry.check_entry_files).",
+        "the entry template (entry.check_entry).",
     ),
     _r(
         "ENT-OWNER",

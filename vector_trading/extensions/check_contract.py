@@ -1,0 +1,240 @@
+"""The contract step of the community checker (``check.py``, step 4): the entry's code runs on
+its own fixtures, offline. A package's entry points are imported and checked (a source loads its
+fixture request through a transport that serves only ``tests/fixtures/check.json``), a profile
+builds a trading calendar in the core, and a dataset's requests are planned by the core's sources
+over a transport that refuses every request. This imports and runs the author's code in this
+process: ``--static`` skips it."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import json
+import sys
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+import httpx
+
+from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
+from vector_trading.extensions.rules import KIND_OF, PACKAGE_TYPES, Finding
+
+if TYPE_CHECKING:
+    from vector_trading.extensions.check import Subject
+
+__all__ = ["step_contract"]
+
+_CALENDAR_WEEK: Final = ("2026-01-05", "2026-01-11")
+_CHECK_FIXTURE: Final = "tests/fixtures/check.json"
+
+
+@contextlib.contextmanager
+def _imported(entry: Path) -> Iterator[None]:
+    """``<entry>/src`` importable for the duration, and the ``vth`` namespace forgotten before and
+    after, so that two entries never see each other's modules."""
+
+    def forget() -> None:
+        for name in [n for n in sys.modules if n == "vth" or n.startswith("vth.")]:
+            del sys.modules[name]
+        importlib.invalidate_caches()
+
+    saved = list(sys.path)
+    forget()
+    sys.path.insert(0, str(entry / "src"))
+    try:
+        yield
+    finally:
+        sys.path[:] = saved
+        forget()
+
+
+def _load(value: str) -> Any:
+    module, _, attribute = value.partition(":")
+    target: Any = importlib.import_module(module.strip())
+    for part in attribute.strip().split("."):
+        if part:
+            target = getattr(target, part)
+    return target
+
+
+def _entry_points(subject: Subject) -> list[str]:
+    if subject.package is None:
+        return []
+    points = subject.project.get("entry-points", {})
+    values = points.get(GROUP_OF_KIND[KIND_OF[subject.type]]) if isinstance(points, dict) else None
+    return [str(values[key]) for key in sorted(values)] if isinstance(values, dict) else []
+
+
+def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any]] | str:
+    """The fixture transport of a source: ``tests/fixtures/check.json`` is ``{"request": {market,
+    symbols, interval, start, end}, "responses": [{url, status, json | text}]}``. A request is
+    answered by the first response whose ``url`` starts the request's URL; any other request is
+    refused, as a network is never reached."""
+    path = entry / _CHECK_FIXTURE
+    if not path.is_file() or path.is_symlink():
+        return f"there is no {_CHECK_FIXTURE}: give the fixture request and responses."
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        answers = list(document["responses"])
+        wanted = dict(document["request"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return f"{_CHECK_FIXTURE} is not a fixture ({type(exc).__name__})."
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        for answer in answers:
+            if isinstance(answer, dict) and url.startswith(str(answer.get("url", "\0"))):
+                status = int(answer.get("status", 200))
+                if "json" in answer:
+                    body = json.dumps(answer["json"])  # NaN and infinity stay as JSON allows
+                    headers = {"Content-Type": "application/json"}
+                    return httpx.Response(status, text=body, headers=headers)
+                return httpx.Response(status, text=str(answer.get("text", "")))
+        raise httpx.ConnectError(f"no fixture answers {url[:120]}", request=request)
+
+    return Http(transport=httpx.MockTransport(serve), retries=0), wanted
+
+
+def _stamp(text: Any) -> datetime:
+    when = datetime.fromisoformat(str(text))
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _run_source(subject: Subject, cls: Any) -> list[Finding]:
+    from vector_trading.extensions import testing
+
+    out: list[Finding] = []
+    try:
+        testing.check_source(cls)
+    except testing.ExtensionCheckError as exc:
+        return [Finding("src", 0, "CON-SOURCE", p) for p in exc.problems]
+    built = _fixture_http(subject.entry)
+    if isinstance(built, str):
+        return [Finding(_CHECK_FIXTURE, 0, "CON-FRAME", built)]
+    http, wanted = built
+    try:
+        request = DownloadRequest(
+            source=cls.id,
+            market=str(wanted["market"]),
+            symbols=[str(s) for s in wanted["symbols"]],
+            interval=str(wanted["interval"]),
+            start=_stamp(wanted["start"]),
+            end=_stamp(wanted["end"]),
+        )
+        frame = cls(http).load(request, None)
+    except Exception as exc:  # the author's code: any failure is a finding
+        return [
+            Finding(_CHECK_FIXTURE, 0, "CON-FRAME", f"load failed: {type(exc).__name__}: {exc}")
+        ]
+    for problem in testing.check_frame(frame):
+        out.append(Finding(_CHECK_FIXTURE, 0, "CON-FRAME", problem))
+    return out
+
+
+def _run_package(subject: Subject) -> list[Finding]:
+    from vector_trading.extensions import testing
+
+    out: list[Finding] = []
+    rule_id = {"data": "CON-SOURCE", "execution": "CON-ALGO", "broker": "CON-CONNECTOR"}
+    with _imported(subject.entry):
+        for value in _entry_points(subject):
+            try:
+                target = _load(value)
+            except Exception as exc:  # the author's import
+                out.append(
+                    Finding("pyproject.toml", 0, rule_id[subject.type],
+                            f"importing {value} failed: {type(exc).__name__}: {exc}")
+                )  # fmt: skip
+                continue
+            try:
+                if subject.type == "data":
+                    out.extend(_run_source(subject, target))
+                elif subject.type == "execution":
+                    testing.check_algo(target, lint=False)
+                else:
+                    testing.check_connector(target)
+            except testing.ExtensionCheckError as exc:
+                out.extend(Finding("src", 0, rule_id[subject.type], p) for p in exc.problems)
+    return out
+
+
+def _run_profile(subject: Subject) -> list[Finding]:
+    from vector_trading import _core
+    from vector_trading.services.profiles import parse_profile
+
+    out: list[Finding] = []
+    for version in subject.versions:
+        path = f"{version}/profile.yaml"
+        try:
+            profile = parse_profile(subject.files.text(path) or "")
+            days = _core.TradingCalendar(profile).trading_days(*_CALENDAR_WEEK)
+        except Exception as exc:  # the core's loader reports every problem in its message
+            out.append(Finding(path, 0, "CON-PROFILE", f"{type(exc).__name__}: {exc}"[:500]))
+            continue
+        if not days:
+            out.append(
+                Finding(path, 0, "CON-PROFILE",
+                        f"has no trading day from {_CALENDAR_WEEK[0]} to {_CALENDAR_WEEK[1]}.")
+            )  # fmt: skip
+    return out
+
+
+def _offline() -> Http:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("the checker is offline", request=request)
+
+    return Http(transport=httpx.MockTransport(refuse), retries=0)
+
+
+def _run_dataset(subject: Subject) -> list[Finding]:
+    from vector_trading.services.sources.binance import BinanceSource
+    from vector_trading.services.sources.dnse import DnseSource
+    from vector_trading.services.sources.yahoo import YahooSource
+
+    classes: dict[str, Any] = {"binance": BinanceSource, "dnse": DnseSource, "yahoo": YahooSource}
+    out: list[Finding] = []
+    for version in subject.versions:
+        path = f"{version}/dataset.json"
+        recipe = parse_dataset(subject.files.text(path) or "")
+        for n, item in enumerate(recipe.requests):
+            where = f"requests[{n}]"
+            source = classes[item.source](_offline())
+            if item.group is not None:
+                if item.market not in [m.id for m in source.markets]:
+                    out.append(
+                        Finding(path, 0, "CON-DATASET",
+                                f"{where}: {item.source} has no market {item.market}.")
+                    )  # fmt: skip
+                continue
+            start = datetime.combine(date.fromisoformat(item.start), datetime.min.time(), UTC)
+            request = DownloadRequest(
+                source=item.source,
+                market=item.market,
+                symbols=list(item.symbols),
+                interval=item.interval,
+                start=start,
+                end=start + timedelta(days=30),
+            )
+            try:
+                source.check(request)
+                chunks = source.plan(request)
+            except Exception as exc:  # the core's sources refuse with their own errors
+                out.append(Finding(path, 0, "CON-DATASET", f"{where}: {type(exc).__name__}: {exc}"))
+                continue
+            if not chunks:
+                out.append(Finding(path, 0, "CON-DATASET", f"{where}: plans no chunk."))
+    return out
+
+
+def step_contract(subject: Subject) -> list[Finding]:
+    if not subject.manifest_ok or not subject.syntax_ok:
+        return []
+    if subject.type in PACKAGE_TYPES:
+        return _run_package(subject)
+    if subject.type == "profile":
+        return _run_profile(subject)
+    if subject.type == "dataset":
+        return _run_dataset(subject)
+    return []

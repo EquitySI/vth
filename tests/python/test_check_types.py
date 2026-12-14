@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import check, entry, scan, testing
+from vector_trading.extensions import check, rules, scan, testing
 from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
 
 REPO = Path(__file__).resolve().parents[2]
@@ -292,8 +292,8 @@ def test_the_hardcode_rules_leave_example_hosts_in_tests_alone() -> None:
 
 
 def test_the_entry_template_constants_are_the_ones_the_rules_name() -> None:
-    assert entry.COMMUNITY_TAG == "vth-community"
-    assert entry.PLACEHOLDER_MARK == "vth-template-placeholder"
+    assert rules.COMMUNITY_TAG == "vth-community"
+    assert rules.PLACEHOLDER_MARK == "vth-template-placeholder"
 
 
 # ----------------------------------------------------------------------- the shipped JSON Schema
