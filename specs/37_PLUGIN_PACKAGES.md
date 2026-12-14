@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-8 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; the amended text is marked and is not built yet. |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-13 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. The amended text is marked and is not built yet. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -22,7 +22,9 @@ desktop Plugins page shows it. This spec fixes every name, field, step, message 
   that lists the packages and builds the command to copy into a terminal.
 * **Out of scope.** Writing new connectors or algorithms; a package outside the catalog that has no
   `--folder` and no manifest (section 2, CCR-37-1); a free pip requirement or `--index-url`; installs from the desktop app, the web
-  page, the gateway, bots or the phone; hash-pinned or signed plugin releases (section 13).
+  page, the gateway, bots or the phone (CCR-37-10 allows installs **from the default
+  repositories** from the web or desktop page on the server's own machine, section 5); hash-pinned
+  or signed plugin releases (section 13).
 * **Running processes are not refused.** A change touches only the Python environment; the result
   says to restart (section 11).
 
@@ -38,6 +40,16 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
 > `pyproject.toml`'s `[project].name`, PEP 503-normalized. A name that is neither a catalog row nor
 > given with `--folder` is refused as an unknown name (section 10).
 
+> Changed by CCR-37-9 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 11 and 15.4). The core ships
+> the **default repositories as data**: `vector_trading/data/plugin_sources.default.json`, one
+> repository of JS plugins and one of Python packages, each with a catalog of versions
+> ([Spec 41](41_EXTENSION_INTERFACES.md) section 15). The code names no repository: a default URL
+> is a line of that file, fixed by a release. A name in the Python catalog installs from there
+> without `--folder`, with the `url`, `folder` and `commit` the catalog gives. **No person,
+> command or file adds a repository**; a later service becomes a source by a new line in the
+> shipped file through a CCR to this spec and a release. The free `--url`, `--folder` and `--path`
+> stay for a person testing their own package (section 4).
+
 | `name` | `kind` | `group` | `package` |
 |---|---|---|---|
 | `vector-trading-connectors` | `connectors` | `vector_trading.connectors` | `vector_trading_connectors` |
@@ -47,6 +59,7 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
   `services.execution.plugins.ENTRY_POINT_GROUP` for the second.
 * **The core names no repository, host or URL** for either package (`AGENTS.md`: specs and files
   stand alone). The person types the source every time: an `https://` git URL or a local folder.
+  CCR-37-9 changes this for the two default repositories only: see the next note.
 * Any other name is refused (section 10, "unknown name") unless CCR-37-1 applies. Names are
   compared PEP 503-normalized.
 
@@ -112,6 +125,15 @@ Each item is `{name, kind, group, package, installed, version, source, status, e
 > gains `folder` (a string, or null when the package was built from the repository root). `provides`
 > for `source` is the sorted source ids.
 
+> Changed by CCR-37-13 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 11 and 15). Each item of a
+> catalog package or of a package in the default Python catalog gains `latest` (the catalog's
+> latest version, or null when no default catalog holds it), `update_available` (bool, false when
+> pinned), `pinned` (bool) and `yanked` (bool: the installed version is yanked in the catalog).
+> `pins.json` under `~/.vector-trading/plugins/` holds the pins of Python packages and JS
+> plugins. `changes` keeps its three values; on `"terminal"` the Plugins page of the web or
+> desktop app on the server's own machine offers a click for the default repositories (section 5),
+> and on `"by_hand"` and `"none"` it offers none.
+
 `list` reads metadata in its own process. It starts one check child (section 8) only when a
 catalog distribution is installed, so neither `vth serve` nor the CLI ever imports plugin code or
 clears its own registry. In `frozen_sidecar` it starts no child, because that `sys.executable`
@@ -133,6 +155,16 @@ vth plugins remove <name>
 > (section 6, steps 1 to 3), prints the notice and the manifest, installs nothing, takes no stage
 > and exits 0 (`status: "dry_run"`, section 9). `update` of a package built from a folder
 > re-resolves the same `--folder`, read from the installed `direct_url.json`.
+
+> Changed by CCR-37-13. From the default Python repository:
+> `vth plugins install <name> [--version <X.Y.Z|latest>] [--allow-yanked]` (no `--url`, no
+> `--path`), `vth plugins update <name> [--version <X.Y.Z>] [--allow-yanked]` (default: latest),
+> `vth plugins pin <name> [<version>]` and `vth plugins unpin <name>`. The catalog gives the `url`,
+> the `folder` and the `commit` of the version, and the rest of this section applies: the pip
+> requirement is `"<name> @ git+<url>@<commit>^0#subdirectory=<folder>"`. `latest` is the highest
+> version that is neither a prerelease nor yanked; a yanked version installs only with
+> `--allow-yanked`. A rollback is `install --version` of an older catalog version. Update never
+> runs by itself, and a pinned package is not moved by `update` without `--version`.
 
 Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `resolve`, `inspect`,
 `stage`, `check`, `install`, `verify`.
@@ -198,6 +230,25 @@ macOS). `list` runs everywhere.
   then `vth plugins list`.
 * **Guard rail, not a wall.** An agent that drives a pty shell with job control passes
   `_typed_local`, as it does for `--unsafe-imports` ([Spec 31](31_BOT_MODE.md) section 4.2).
+* **One click from the default repositories (CCR-37-10).** The rules above bind a **free**
+  `--url`, `--folder` or `--path`, which stays terminal-only. An install, update, remove, use or
+  pin **from the default repositories, by name and version**, is also allowed from the Plugins page
+  of the web or desktop app, on the machine that runs the server, through the two-step API of
+  [Spec 41](41_EXTENSION_INTERFACES.md) section 16: `prepare` shows the review (the full commit,
+  the repository and the manifest, with a widened permission or host highlighted and, for a
+  Python package, the banner that it runs code with the person's rights), `apply` runs only what
+  was reviewed. The guard of that section is: the request's `extra["origin"]` is `local` (never
+  the phone, a tablet, a remote device, a bot, a worker, the Father or a chat turn's harness), the
+  credential is the UI session's, the request's `Origin`, `Sec-Fetch-Site` and `X-Requested-By`
+  headers are the app's, and `apply` needs the single-use, session-bound `confirm_id` of
+  `prepare`. One change runs at a time, under the lock of section 6. It is a guard rail, not a
+  wall, like the terminal check. If the gateway cannot tell the UI session from a bot's or a
+  worker's credential, Python one-click is not offered and only JS plugins ship it.
+* **Not offered.** The desktop bundle (`frozen_sidecar`) cannot run pip, so it offers no Python
+  change (`changes: "none"`); JS plugins there need `git` 2.43 or newer. Windows Python packages
+  stay `by_hand`.
+* **No user sources.** `vth plugins source list` is read-only. There is no `source add` and no
+  `source remove`, no user sources file and no entry-point group for sources.
 
 ## 6. The steps of a change
 
@@ -215,6 +266,10 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
    `finally`.
 2. **Resolve** (`resolve`). `[sys.executable, "-m", "pip", "--version"]` must succeed. For a URL,
    the git version and rewrite checks of section 4 run, then the commit is resolved.
+   > Changed by CCR-37-13. For a catalog install the commit is the version's `commit` in the
+   > default Python catalog (`--version`, default `latest`), read at the catalog's revision; the
+   > `url` and `--folder` come from the shipped list and the catalog entry. A yanked version
+   > resolves only with `--allow-yanked`. Everything after resolve is unchanged.
 3. **Inspect** (`inspect`), before pip runs.
    * For a URL:
      * `git clone --filter=blob:none --no-checkout --quiet <url> <tmp>/look` (300 s);
@@ -439,7 +494,7 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 
 | When | Message |
 |---|---|
-| not typed on the person's own terminal | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
+| a free `--url` or `--path` not typed on the person's own terminal (CCR-37-10) | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
 | unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec; any other package needs --folder and a [tool.vth] manifest` (CCR-37-1) |
 | bad `--folder` (CCR-37-2) | `--folder must look like data/<name>, execution/<name> or broker/<name>` |
 | `--folder` with a folder source, or `--dry-run` without `--url` | `--folder and --dry-run work only with a git URL` |
@@ -491,6 +546,20 @@ The owner allowed this outbound data (2026-11-30), in these words:
 
 Nothing else leaves the machine. Widening any part (another build requirement, another protocol,
 following redirects, submodules, Git LFS) needs a new outbound sentence from the owner.
+
+> **Proposed by CCR-37-11, not in force.** The following sentence is a proposal of
+> [Spec 41](41_EXTENSION_INTERFACES.md) section 15.5 and has no owner approval yet; nothing builds
+> the catalog read or the one-click install until the owner approves or rewords it.
+>
+> A catalog read (`vth plugins js-versions`, `js-outdated`, `js-update`, `update`, `install` and
+> `js-install` by name, each typed by a person, and the Plugins page of the web or desktop app on
+> the person's own machine, on its own request or on a click) runs the person's git over https
+> with the settings of section 7.3: it contacts only the host of each default repository's
+> `https://` URL, by default `github.com`, with git smart-HTTP requests for that repository path,
+> git's User-Agent, the machine's IP address and the person's own git credentials for that host;
+> it follows no redirect and sends nothing about the machine, the installed plugins, the usage or
+> the datasets. An install of a Python package from a default repository then sends what (1) to
+> (3) above allow for a `--url` source. Nothing runs in the background or at start-up.
 
 ## 13. Trust and the money path
 
@@ -673,6 +742,9 @@ starts; `list` starts none while nothing is installed.
 ## 15. JS plugins (CCR-37-8)
 
 > Added by CCR-37-8 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8 and 11). Not built yet.
+> CCR-37-12 changes the store layout and adds the commands marked below: the version folder is the
+> manifest's version, `current.json` names the active one, and `js-install` can take a plugin from
+> a source by name and version ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8.2 and 15).
 
 A JS plugin is a folder of static files, installed beside the Python packages and shown as a tab in
 the app. [Spec 41](41_EXTENSION_INTERFACES.md) section 8 fixes its manifest, the sandbox and the
@@ -682,13 +754,21 @@ host API; this section fixes the commands and how they differ from the Python in
 vth plugins js-install <name> (--url <URL> --folder <name> [--commit <SHA>] [--dry-run] | --path <DIR>)
 vth plugins js-remove <name>
 vth plugins js-list
+vth plugins js-install <name> [--version <X.Y.Z|latest>] [--allow-yanked]        # CCR-37-12, from the default repository
+vth plugins js-update <name> [--to <X.Y.Z>] [--accept-changes] | --all            # CCR-37-12
+vth plugins js-pin <name> [<version>] | js-unpin <name> | js-use <name> <version> | js-prune <name>
+vth plugins js-versions <name> | js-outdated                                      # read-only
+vth plugins source list                                                           # read-only
 ```
 
-* **Same guard.** `js-install` and `js-remove` run only when a person types them on their own
-  terminal (section 5): `gateway=False`, denied to the Father and to worker bots, refused on the
-  phone, refused on Windows, and not
-  started by the desktop app or the web page, which build the command to copy. `js-list` runs
-  everywhere and is read-only. Section 10's terminal message names `js-install` or `js-remove`.
+* **Same guard.** `js-install` with `--url` or `--path`, and `js-remove`, run only when a person
+  types them on their own terminal (section 5): `gateway=False`, denied to the Father and to
+  worker bots, refused on the phone, refused on Windows, and not started by the desktop app or
+  the web page. CCR-37-10 adds the one-click route for the default repository: a plugin installed,
+  updated, used, pinned or removed by name and version through
+  [Spec 41](41_EXTENSION_INTERFACES.md) section 16, with its guard. `js-list`, `js-versions`,
+  `js-outdated` and `source list` run everywhere and are read-only. Section 10's terminal
+  message names `js-install` or `js-remove`.
 * **Same source rules.** `--url`, `--commit` and `--path` follow section 4; `--folder` is the
   plugin's folder name (`^[a-z0-9][a-z0-9-]*$`) at the repository root, not `data/`, `execution/` or
   `broker/`. The git settings of section 7.3 and the environment rule of 7.2 apply to every git
@@ -702,9 +782,16 @@ vth plugins js-list
 * **Install.** The files are written to `~/.vector-trading/plugins-js/<name>/<commit>/`
   (`folder` in place of the commit for `--path`) in a temporary sibling folder that is renamed into
   place, under the lock of section 6 step 1, and the previous version's folder is removed after the
-  rename. No plugin code runs on the host at any step.
-* **Outbound data.** The install contacts only the host of the URL the person typed, as section
-  12 (1) describes for `--url`; it runs no pip, so (2) does not apply, and a JS plugin's code runs
-  only inside the browser sandbox, not on the host, so (3) does not apply to the install.
+  rename. No plugin code runs on the host at any step. **CCR-37-12:** the folder is
+  `<name>/<version>/` with the manifest's version, the previous version's folder is **kept** (so
+  `js-use` can roll back; `js-prune` removes the old ones), `current.json` names the active
+  version, and `js-update` never runs by itself and needs `--accept-changes` when a version adds
+  a permission or a `connect` origin ([Spec 41](41_EXTENSION_INTERFACES.md) section 8.2).
+* **Outbound data.** An install from a typed URL contacts only the host of that URL, as section
+  12 (1) describes for `--url`; one from a default repository contacts the host of that
+  repository (the proposed sentence of section 12). It runs no pip, so (2) does not apply, and a
+  JS plugin's code runs only inside the browser sandbox, not on the host, so (3) does not apply to
+  the install.
 * **Result.** `vt.plugins.js.change.v1` and `vt.plugins.js.list.v1` of
-  [Spec 41](41_EXTENSION_INTERFACES.md) section 9.3 and 9.4. A JS change needs no restart.
+  [Spec 41](41_EXTENSION_INTERFACES.md) section 9.3 and 9.4, and the documents of its sections 9.5
+  to 9.7. A JS change needs no restart. Exit code 2 is `js-update` that needs `--accept-changes`.

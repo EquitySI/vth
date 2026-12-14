@@ -20,6 +20,9 @@ from vector_trading.extensions.contracts import KINDS, Kind, supported_revisions
 
 __all__ = [
     "HOST_API_VERSION",
+    "HOST_API_VERSIONS",
+    "JS_LOCAL_PERMISSIONS",
+    "JS_MARKET_PERMISSIONS",
     "JS_PERMISSIONS",
     "JS_PLUGIN_SCHEMA",
     "JsPluginManifest",
@@ -29,12 +32,19 @@ __all__ = [
     "parse_package_manifest",
 ]
 
-#: The host API version a JS plugin names in ``host_api``; the host serves exactly this one.
-HOST_API_VERSION: Final = 1
+#: The host API versions a JS plugin may name in ``host_api`` (Spec 41 section 8.1).
+HOST_API_VERSIONS: Final = (1, 2)
+#: The newest host API version: the one that adds the local-data namespaces (section 8.6).
+HOST_API_VERSION: Final = HOST_API_VERSIONS[-1]
 #: The wire protocol of the host API (Spec 41 section 8.4).
 JS_PLUGIN_SCHEMA: Final = "vth.plugin.v1"
-#: The permissions of host API 1.
-JS_PERMISSIONS: Final = frozenset({"market.read"})
+#: The permission of host API 1.
+JS_MARKET_PERMISSIONS: Final = frozenset({"market.read"})
+#: The permissions that open local data (host API 2). A plugin that holds one has an empty
+#: ``connect``, so what it reads cannot leave the browser (Spec 41 section 8.6).
+JS_LOCAL_PERMISSIONS: Final = frozenset({"system.read", "usage.read"})
+#: Every permission a manifest may name.
+JS_PERMISSIONS: Final = JS_MARKET_PERMISSIONS | JS_LOCAL_PERMISSIONS
 
 _HOST = re.compile(
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?"
@@ -253,10 +263,15 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
     ):
         raise _reject(where, "entry must be a relative path to an .html file inside the folder.")
     host_api = document["host_api"]
-    if not isinstance(host_api, int) or isinstance(host_api, bool) or host_api != HOST_API_VERSION:
+    if (
+        not isinstance(host_api, int)
+        or isinstance(host_api, bool)
+        or host_api not in HOST_API_VERSIONS
+    ):
         raise _reject(
             where,
-            f"host_api must be {HOST_API_VERSION}; this core serves host API {HOST_API_VERSION}.",
+            f"host_api must be 1 or 2; found {host_api!r}. "
+            f"This core serves host API {HOST_API_VERSIONS[0]} and {HOST_API_VERSIONS[-1]}.",
         )
     icon = document.get("icon", "plugin")
     if not isinstance(icon, str) or not _ICON.fullmatch(icon):
@@ -272,12 +287,25 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
             f"permissions must be a list without repeats from: "
             f"{', '.join(sorted(JS_PERMISSIONS))}.",
         )
+    held_local = sorted(JS_LOCAL_PERMISSIONS.intersection(permissions))
+    if held_local and host_api < 2:
+        raise _reject(
+            where,
+            f"permissions {', '.join(held_local)} need host_api 2; a plugin that declares "
+            "host_api 1 sees no local-data method.",
+        )
     connect = document.get("connect", [])
     if not isinstance(connect, list) or len(connect) > _MAX_LIST:
         raise _reject(where, f"connect must be a list of at most {_MAX_LIST} origins.")
     origins = tuple(_origin(where, item) for item in connect)
     if len(set(origins)) != len(origins):
         raise _reject(where, "connect repeats an origin.")
+    if held_local and origins:
+        raise _reject(
+            where,
+            f"permissions {', '.join(held_local)} read local data, so connect must be empty: "
+            "a plugin that reads local data cannot reach the network.",
+        )
     return JsPluginManifest(
         name=name,
         title=_text(where, document["title"], "title", limit=80),

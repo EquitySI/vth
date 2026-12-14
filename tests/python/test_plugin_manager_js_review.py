@@ -263,7 +263,7 @@ def test_a_missing_entry_file_is_kept_as_a_problem(tmp_path: Path, home: Path) -
 def test_an_invalid_or_missing_manifest_fails_the_dry_run_and_keeps_nothing(
     tmp_path: Path, home: Path
 ) -> None:
-    files = {**FILES, "vth-plugin.json": json.dumps({**MANIFEST, "host_api": 2})}
+    files = {**FILES, "vth-plugin.json": json.dumps({**MANIFEST, "host_api": 3})}
     with pytest.raises(ConfigError, match=r"no valid vth-plugin\.json"):
         _install(path=str(_local(tmp_path, files)), dry_run=True)
     assert _reviews() == []
@@ -296,7 +296,7 @@ def test_a_review_file_that_is_not_a_valid_review_is_left_out(
     commands(dry_run=True)
     good = json.loads((_installed_root() / ".reviews" / f"{NAME}.json").read_text())
     for bad in (
-        "not json", "[1]", "{}", json.dumps({**good, "manifest": {**MANIFEST, "host_api": 2}}),
+        "not json", "[1]", "{}", json.dumps({**good, "manifest": {**MANIFEST, "host_api": 3}}),
         json.dumps({**good, "commit": "../../x"}), json.dumps({**good, "problems": 3}),
         json.dumps({**good, "staged_at": 5}),
         json.dumps({**good, "manifest": {**MANIFEST, "name": "other-chart"}}),
