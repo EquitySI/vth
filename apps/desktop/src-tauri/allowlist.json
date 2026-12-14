@@ -660,6 +660,10 @@
     "stream": false
   },
   {
+    "name": "plugins source list",
+    "stream": false
+  },
+  {
     "name": "profiles calendar",
     "stream": false
   },

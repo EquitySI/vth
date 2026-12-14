@@ -64,7 +64,7 @@ JsVersionFlag = Annotated[
     str | None,
     typer.Option(
         "--version",
-        help="With no --url and no --path: the catalog version, or latest (the default).",
+        help="A plugin installed by id from the catalog: its version, or latest (the default).",
     ),
 ]
 JsTo = Annotated[
