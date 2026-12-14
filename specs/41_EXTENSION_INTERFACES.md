@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -83,6 +83,18 @@ class Source:
   symbol); `load` is the entry for a caller that wants the frame at once, and the shape the
   conformance suite checks.
 
+> Changed by CCR-41-8 (PLG-33). **The data contract is a polars `DataFrame`, always**, of
+> `contracts.DATASET_SCHEMA`; pandas is not a dependency, and a community source that imports it
+> fails (`HC-PANDAS`, section 17.5). `testing.check_frame(frame)` is the one check of a frame and
+> lists every way it breaks the format: a polars `DataFrame` with exactly the columns and types of
+> `DATASET_SCHEMA`; 1 to 2,000,000 rows (`testing.FRAME_MAX_ROWS`); **no null in any column, no
+> NaN and no infinity**; `symbol` not empty, trimmed and without a space; `datetime` (the bar end,
+> UTC) **strictly increasing within each symbol**; sorted by `(symbol, datetime)` and unique on it;
+> positive prices; `low <= open, close <= high`; `volume >= 0`. The interval and the market are
+> the dataset's identity, not columns. **Adjusted prices are not a column:** a source's manifest
+> declares `adjusted = true` (prices adjusted for splits and dividends) or `false` (section 5.1),
+> and the checker requires the declaration of every community source (`MAN-ADJUSTED`).
+
 ### 2.2 Realtime append
 
 ```python
@@ -116,6 +128,12 @@ def append_bars(dataset_id: str, updates: Iterable[StreamBar], *,
   A dataset id that does not exist is a `DataError`; an id that is not a dataset id is a `ConfigError`.
 * A source with `streams = False` is polled with `fetch` four times per bar
   ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 4.1), unchanged.
+
+> Changed by CCR-41-8 (PLG-33). `testing.to_frame(updates: Iterable[StreamBar]) -> pl.DataFrame`
+> turns realtime updates into the **same frame** as `load`: one row per `(symbol, bar end)` with
+> the later update of a bar winning, sorted; a bar with a non-positive price, a NaN or an infinity
+> is dropped, as `append_bars` drops it. `check_frame` accepts what it returns. Replaying a fixture
+> stream through `append_bars` into a temporary dataset is not built yet.
 
 ### 2.3 Execution fired
 
@@ -181,6 +199,9 @@ contract_revision = 1
 hosts = ["api.example.com"]          # the hosts it contacts
 sends = "The symbol list, to api.example.com."
 credentials = ["API_KEY"]            # the fields it asks for
+adjusted = false                     # source only: are the prices adjusted? (CCR-41-8)
+native = true                        # optional (CCR-41-8): compiled code behind the Python interface
+languages = ["rust"]                 # with native = true: the languages of that code
 ```
 
 ### 5.1 Fields and rules
@@ -192,10 +213,17 @@ credentials = ["API_KEY"]            # the fields it asks for
 | `hosts` | list of strings | lower-case host names, optional `:port`, no scheme, path or wildcard, no repeat, at most 32. `source` and `connector`: at least one. `execution`: empty |
 | `sends` | string | one line, at most 300 characters: what data leaves and where. Required for `source` and `connector`; `execution` defaults to `Nothing.` |
 | `credentials` | list of strings | upper-case field names (`[A-Z][A-Z0-9_]*`), no repeat. `execution`: none |
+| `adjusted` (CCR-41-8) | boolean | optional; `true` when the prices are adjusted for splits and dividends, `false` when they are as traded. Only a `source` may declare it. The parser accepts a source without it, so installed packages keep working; the checker of section 6 requires it of every community source (`MAN-ADJUSTED`) |
+| `native` (CCR-41-8) | boolean | optional, default `false`: the package ships compiled code (Rust, C++ or another language) behind the same Python import path, entry point and contract. Any kind may declare it |
+| `languages` (CCR-41-8) | list of strings | only with `native = true`, and then at least one: lower-case names of `[a-z][a-z0-9+#-]*`, at most 32 characters, no repeat, at most 32 (`rust`, `cpp`) |
 
 Any other key in `[tool.vth]` is refused, naming it. `manifest.parse_package_manifest(text)`
 reads a `pyproject.toml` text and returns a `PackageManifest` (`to_dict()` gives the JSON of
-`vth plugins install`); every refusal is a `ConfigError` that names the field.
+`vth plugins install`); every refusal is a `ConfigError` that names the field. `to_dict()` writes
+`adjusted` only when it is declared, and `native` and `languages` only for a native package, so
+the JSON of a package that declares none of them is unchanged. How a native package is built and
+shipped (prebuilt wheels from the community repository's workflow, never a build on the person's
+machine by a click) is PLG-36, not built yet; `native` and `languages` are declarations here.
 
 ### 5.2 What `hosts` means
 
@@ -252,6 +280,27 @@ every request unless the caller passes its own mock. Each raises `ExtensionCheck
 A source folder cannot merge into a community repository without passing `check_source`, an
 execution folder without `check_algo`, a broker folder without `check_connector` and
 `ConnectorContract`.
+
+> Changed by CCR-41-8 (PLG-33). `check_source` checks the frame of `load` with
+> `testing.check_frame` (section 2.1). **The community checker is the conformance suite of an
+> entry**, one runner in core for all six entry types, so the rules exist once and run the same in
+> the community repository's CI, on a developer's machine and for an agent:
+>
+> ```text
+> python -m vector_trading.extensions.check --type <type> --entry <dir> [--static] [--base <git ref>] [--only <step>]
+> ```
+>
+> `<type>` is `execution`, `data`, `broker`, `plugin`, `profile` or `dataset`. The steps run in
+> this order: **entry** (the template of section 17 and the owner), **manifest** (section 5.1 or
+> the manifest of the copy kind), **syntax**, **contract** (the function of the table above, or the
+> core validator of a profile or a dataset, offline: a source gets the entry's own fixture
+> transport or one that refuses every request), **hard-code** and **secret** (section 17.5).
+> `--static` skips the contract step and **never imports or runs the entry's code**: the mode for
+> an untrusted contribution. `--base` also scans every line added in `<base>..HEAD` for secrets.
+> It prints one line per finding, `RULE-ID path:line message`, then `<n> failed, <m> warnings.`; a
+> secret is printed only as its first 4 characters and its length. Exit codes: 0 pass (warnings
+> allowed), 1 a rule failed, 2 usage. The contract step runs the entry's code with the person's
+> rights, as `testing.check_*` does: run untrusted entries with `--static`, or in a sandbox.
 
 ## 7. Where packages live
 
@@ -384,7 +433,8 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 > Changed by CCR-41-6 (built by PLG-02 and PLG-20). A JS plugin has an **owner** and its **plugin
 > id** is `<owner>/<name>` (`kimnt93/yahoo`; `equitysi` is the official owner). The id is the one string
 > of the CLI, the change API, pins, the audit and every cache key (`plugin_id`); a bare `<name>`
-> means `vth/<name>`. The store is
+> means `equitysi/<name>`, and `vth/<name>` (the former official owner) is read as
+> `equitysi/<name>` (CCR-41-8). The store is
 >
 > ```text
 > plugins-js/<owner>/<name>/<version>/...            install.json also records "owner"
@@ -392,8 +442,10 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 > ```
 >
 > One join helper builds every path, from two segments that `ids.py` has checked. The first
-> `js-install`, `js-update`, `js-use` or `js-pin` of a legacy folder `plugins-js/<name>/` moves it
-> to `plugins-js/vth/<name>/`; reads work before that. The catalog folder of a version is
+> `js-install`, `js-update`, `js-use` or `js-pin` of a legacy folder `plugins-js/<name>/`, or of a
+> folder `plugins-js/vth/<name>/` of the former official owner, moves it to
+> `plugins-js/equitysi/<name>/`; reads work before that, and when both `vth/<name>/` and
+> `equitysi/<name>/` exist the `equitysi` folder is the plugin. The catalog folder of a version is
 > `plugins/<owner>/<name>/<version>` (section 15).
 
 * **`latest` is a remote fact**, a field of the catalog (section 15), not a folder. Locally the
@@ -803,6 +855,7 @@ pointer when its owner next edits it.
 | CCR-37-15 | Sections 2, 3 and 12: one default source; one `vth plugins install <id>` front that dispatches on the kind (`profile` is a copy, `dataset` the download job); `list` shows profile and dataset items; the outbound sentence is unchanged for the catalog and a dataset install uses the source hosts the core already has, named in its recipe. | [Spec 37](37_PLUGIN_PACKAGES.md) |
 | CCR-41-5 | Section 16 and the guard of sections 8.2 and 10: the two-step change API `vt.plugins.change.prepare.v1` (catalog, prepare, apply, jobs, pin), its guard, the review, the audit line. | this spec, `vth-plugin.schema.json` |
 | CCR-41-6 | Sections 5.3, 8.1 to 8.5, 10, 15 and 16 and the new 8.7: the owner and the ids of both families (`vector_trading/extensions/ids.py`), the JS plugin id `<owner>/<name>` and its store, routes and folder, the catalog fields `owner`, `slug`, `id`, `revision` and `generated_at`, the root `index.json` (`contracts.CATALOG_PATH`), `plugin_id` in the change API and the audit, host API 3 with `broker.read`. | this spec |
+| CCR-41-8 | Sections 2.1, 2.2, 5.1, 6, 8.2, 16.1 and 17 (the new 17.5): the official owner `equitysi` in the JS plugin id (a bare name and `vth/<name>` are `equitysi/<name>`, and the store moves a `vth/` folder on its first change); the frame rules of `testing.check_frame` (no null, NaN or infinity, strictly increasing `datetime` per symbol, a trimmed `symbol`, at most 2,000,000 rows) and `testing.to_frame`; `adjusted`, `native` and `languages` in `[tool.vth]`; the community checker `python -m vector_trading.extensions.check` as the conformance suite of an entry, its six steps, its 42 rules (`rules.py`), its fixtures and `ENT-TAG`. No new outbound path: the checker opens no connection. | this spec, `manifest.py`, `testing.py`, `check.py`, `rules.py`, `scan.py` |
 | CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
 
 ## 12. Tests
@@ -838,6 +891,13 @@ pointer when its owner next edits it.
   built-in source, and on broken sources; `check_algo` on an iceberg algorithm and broken ones;
   `check_connector` on the fake connectors and broken ones; no check opens a socket.
 * This spec and the constants of section 9 agree.
+* `tests/python/test_package_manifest_fields.py` (CCR-41-8): `adjusted`, `native` and `languages`
+  are read, written by `to_dict` only when declared, and refused when they break a rule of section
+  5.1; the checker reads them from the parsed manifest.
+* `tests/python/test_check_rules.py` and `tests/python/test_check_types.py` (CCR-41-8): every rule
+  of `rules.py` has a failing and a passing fixture and the failing one trips only that rule; each
+  entry type, `--static`, `--base`, the exit codes, the redaction of a secret, the allow-list, and
+  `check_frame` and `to_frame` on good and broken frames.
 
 ## 13. Checklist
 
@@ -868,6 +928,8 @@ pointer when its owner next edits it.
 | PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
 | PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | not built |
 | PLG-27 | Catalog kinds `profile` and `dataset`, `tier`, the entry template and image checks (`entry.py`), the `built_in` locator, no `family`, one default source; the specs of CCR-41-7 | PLG-16 | built |
+| PLG-33 | The community checker (`check.py`, `check_syntax.py`, `check_contract.py`, `rules.py`, `scan.py`, `check_fixtures/`), `check_frame` and `to_frame`; the specs of CCR-41-8 | PLG-27 | built |
+| PLG-35 | The official owner `equitysi` in `ids.py` and the `vth/` store alias | PLG-16 | built |
 | PLG-12 | The catalog `index.json` of the Python community repository, `0.1.0` for each package, and its CI | PLG-01 | not built |
 | PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | not built |
 | PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | not built |
@@ -1129,7 +1191,7 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
 | `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed |
 | `changeApplyRequest` | `{confirm_id}` and nothing else |
-| `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` means `vth/<name>`) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
+| `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` means `equitysi/<name>`) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
 | `changeApplyResponse` | `{job_id}` |
 | `changeJob` | `{state: "running"\|"succeeded"\|"failed", stage, result, error}`; `stage` is `resolve`, `inspect`, `stage`, `check`, `install`, `verify` or null; `result` is `vt.plugins.change.v1` (Spec 37 section 9) for `python` and `vt.plugins.js.change.v1` (section 9.4) for `js`, null until the job ends |
 | `changePinRequest`, `changePinResponse` | `{kind, name, version}` (`version` null unpins) and `{kind, name, pinned, version}`. A pin changes no code, takes the same guard and no `confirm_id` |
@@ -1214,7 +1276,8 @@ plugin and a fixture Python package.
 
 > Added by CCR-41-7. `vector_trading/extensions/entry.py` and `contracts.py` (`parse_dataset`, the
 > limits) are built (PLG-27). The repository's generator and validator, the asset route and the page
-> are not (PLG-17, PLG-03, PLG-30).
+> are not (PLG-17, PLG-03, PLG-30). Changed by CCR-41-8: the checker of section 6 runs these rules
+> and those of section 17.5 (PLG-33).
 
 Every entry has a cover photo, screenshots and a description. The rules are written once in
 `entry.py`, which the generator and the validator of the community repository call; the page never
@@ -1315,3 +1378,28 @@ fails a reserved or foreign owner and a pull request whose author does not own e
 `<owner>` path (repository rules, not in `entry.py`). The catalog parser enforces the catalog-line
 side of these rules (section 15.2) without reading a file.
 
+### 17.5 The rules of the checker (CCR-41-8)
+
+> Added by CCR-41-8 (PLG-33). The rules are written once in `vector_trading/extensions/rules.py`
+> (an id, a step, a level, the entry types and one line); `scan.py` holds the hard-code and secret
+> scans. Every rule has a fixture that breaks only it, `check_fixtures/<rule id>/bad/`, and one that
+> passes, `check_fixtures/<rule id>/good/`, built on the entry of its type in
+> `check_fixtures/_base/<type>/`; a test fails a rule without both. The fixtures ship in the wheel,
+> so the checker can show and test them outside a source checkout.
+
+| Step | Rules |
+|---|---|
+| entry | `ENT-FILE` (the template of sections 17.1 to 17.4), `ENT-OWNER` (a reserved or foreign owner), **`ENT-TAG`** (an entry whose owner is not `equitysi` lacks the tag `vth-community` in `entry.json`), `ENT-LICENSE`, `ENT-PLACEHOLDER` (a file that still holds the template's placeholder mark, outside `_template`) |
+| manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT` |
+| syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace its permissions do not name), `JS-NET` (a network call without a `connect` origin) |
+| contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET` |
+| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
+| secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
+
+A warning never fails a build. The secret allow-list is the checker's, not an entry's: only a
+file under `tests/fixtures/` or `tests/data/`, and only a value marked `vth-fixture-secret` on its
+line or listed in `scan.KNOWN_FAKES`. There is no allow-list for hosts and no `noqa` for these
+rules. A secret finding says the value must be treated as leaked and rotated. The scans are
+heuristics: they miss an encoded secret and the history scan reads only `git log -p` of the range.
+Not built yet: the JS mock host run of a plugin (PLG-34), the native rules `HC-BUILDNET`,
+`HC-NATIVE-NET` and `W-BUILTIN-RUST` (PLG-36), and replaying a stream through `append_bars`.
