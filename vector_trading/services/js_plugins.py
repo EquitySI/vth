@@ -5,10 +5,14 @@ Read-only: it lists the installed JS plugins, resolves one file of one of them f
 plugin's manifest) and answers the two market reads of the host API. It installs nothing and runs
 no plugin code; ``vth plugins js-install`` puts the files in place.
 
-It is the one reader of the store (Spec 41 section 8.2): ``<name>/<version>/`` with the
+It is the one reader of the store (Spec 41 section 8.2): ``<owner>/<name>/<version>/`` with the
 ``current.json`` that names the served version, and the layout before it, ``<name>/<commit or
-folder>/`` with ``<name>/install.json``, which stays readable until a change writes
-``current.json``.
+folder>/`` with ``<name>/install.json``, which stays readable until the first change of the plugin
+moves it to ``vth/<name>/``.
+
+A plugin is keyed by one string, its id ``owner/name``; a bare ``name`` is ``vth/name``. Every path
+of the store is built by ``plugin_folder`` and ``version_folder``: no other code joins an owner,
+a name and a version.
 """
 
 from __future__ import annotations
@@ -38,13 +42,18 @@ __all__ = [
     "Layout",
     "NotFound",
     "PluginRefused",
+    "canonical_id",
     "csp",
     "datasets",
     "find",
     "history",
     "installed_versions",
+    "is_flat_plugin",
     "layout",
     "list_installed",
+    "plugin_folder",
+    "plugin_layouts",
+    "plugin_rows",
     "plugins_root",
     "read_current",
     "read_file",
@@ -134,7 +143,10 @@ SHIM_SOURCE: Final = """(function () {
 })();
 """
 
+#: The owner of a plugin that is named without one: the official one (Spec 41 section 8.1).
+OFFICIAL_OWNER: Final = "vth"
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+_OWNER = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _VERSION_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: ``major.minor.patch[-pre]``, the versions of a catalog (Spec 41 section 15.1); the name of a
 #: version folder.
@@ -184,6 +196,84 @@ def plugins_root(env: dict[str, str] | None = None) -> Path:
 
 def _real_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
+
+
+def split_id(plugin_id: str) -> tuple[str, str]:
+    """``(owner, name)`` of a plugin id ``owner/name``; a bare ``name`` is ``vth/name``.
+
+    This is the one place that holds the rule for an id, so that the rule of the shared id module
+    can replace it here and nowhere else. ``ConfigError`` when ``plugin_id`` is not an id."""
+    owner, slash, name = plugin_id.rpartition("/")
+    if not slash:
+        owner = OFFICIAL_OWNER
+    if not _OWNER.fullmatch(owner) or not _NAME.fullmatch(name):
+        shown = plugin_id[:60]
+        raise ConfigError(
+            f"'{shown}' is not a plugin id: use owner/name, or a bare name for vth/name, in "
+            "lower-case letters, digits and hyphens, starting with a letter or digit"
+        )
+    return owner, name
+
+
+def canonical_id(plugin_id: str) -> str:
+    """The canonical ``owner/name`` of an id or of a bare name."""
+    owner, name = split_id(plugin_id)
+    return f"{owner}/{name}"
+
+
+def is_flat_plugin(path: Path) -> bool:
+    """A folder of the layout before the owner folders: ``<name>/`` with ``install.json`` or with
+    a version folder that holds a manifest, as opposed to an owner folder of plugin folders."""
+    if not _real_dir(path):
+        return False
+    if os.path.lexists(path / RECORD_FILE):
+        return True
+    try:
+        return any(
+            _real_dir(child) and os.path.lexists(child / MANIFEST_FILE) for child in path.iterdir()
+        )
+    except OSError:
+        return False
+
+
+def plugin_folder(root: Path, plugin_id: str) -> Path:
+    """The folder of a plugin: ``<root>/<owner>/<name>``, or, for ``vth/<name>`` that was installed
+    before the owner folders and has not been changed since, the flat ``<root>/<name>``.
+
+    The one join of an owner and a name; ``ConfigError`` when ``plugin_id`` is not an id."""
+    owner, name = split_id(plugin_id)
+    namespaced = root / owner / name
+    if owner == OFFICIAL_OWNER and not os.path.lexists(namespaced):
+        flat = root / name
+        if is_flat_plugin(flat):
+            return flat
+    return namespaced
+
+
+def version_folder(folder: Path, version: str) -> Path:
+    """The folder of one version of a plugin; the one join of a plugin folder and a version."""
+    return folder / version
+
+
+def plugin_layouts(root: Path) -> list[tuple[str, Path]]:
+    """``(plugin id, folder)`` of every plugin in the store, sorted by id: the folders
+    ``<owner>/<name>`` and the flat ``<name>`` that are not yet moved under ``vth``."""
+    found: dict[str, Path] = {}
+    if not root.is_dir():
+        return []
+    for child in root.iterdir():
+        if not _real_dir(child) or not (
+            _OWNER.fullmatch(child.name) or _NAME.fullmatch(child.name)
+        ):
+            continue
+        if is_flat_plugin(child):
+            if _NAME.fullmatch(child.name):
+                found.setdefault(f"{OFFICIAL_OWNER}/{child.name}", child)
+            continue
+        for plugin in child.iterdir():
+            if _real_dir(plugin) and _NAME.fullmatch(plugin.name):
+                found[f"{child.name}/{plugin.name}"] = plugin
+    return sorted(found.items())
 
 
 def valid_version(text: object) -> bool:
@@ -313,7 +403,7 @@ def layout(folder: Path) -> Layout:
     if bad is not None:
         return Layout(None, None, False, None, versions, None, bad, False)
     if current is not None:
-        directory = folder / current["version"]
+        directory = version_folder(folder, current["version"])
         if not _real_dir(directory):
             error = f"the current version {current['version']} is not installed."
             return Layout(None, current["version"], current["pinned"], None, versions, None,
@@ -322,9 +412,10 @@ def layout(folder: Path) -> Layout:
         commit = record["commit"] if record else None
         return Layout(directory, current["version"], current["pinned"], commit, versions, record,
                       None, False)  # fmt: skip
-    directory = _newest(folder)
-    if directory is None:
+    newest = _newest(folder)
+    if newest is None:
         return Layout(None, None, False, None, versions, None, "no files are installed.", True)
+    directory = newest
     name = directory.name
     if _VERSION.fullmatch(name):
         record = read_record(directory)
@@ -380,13 +471,16 @@ def _item(name: str, found: Layout) -> dict[str, Any]:
 
 
 def list_installed(root: Path) -> list[dict[str, Any]]:
-    """Every installed plugin, sorted by name, each with the fields of ``js-list`` items."""
-    if not root.is_dir():
-        return []
+    """Every installed plugin, sorted by id, each with the fields of ``js-list`` items."""
+    return [row for _id, _found, row in plugin_rows(root)]
+
+
+def plugin_rows(root: Path) -> list[tuple[str, Layout, dict[str, Any]]]:
+    """``(plugin id, layout, item)`` of every plugin, sorted by id: what ``js-list`` reads."""
     rows = []
-    for child in sorted(root.iterdir(), key=lambda path: path.name):
-        if _real_dir(child) and _NAME.fullmatch(child.name):
-            rows.append(_item(child.name, layout(child)))
+    for plugin, folder in plugin_layouts(root):
+        found = layout(folder)
+        rows.append((plugin, found, _item(folder.name, found)))
     return rows
 
 
@@ -399,22 +493,24 @@ def _alias(folder: Path, found: Layout, segment: str) -> Path | None:
     if _COMMIT.fullmatch(segment):
         for row in found.versions:
             if row["commit"] == segment:
-                return folder / str(row["version"])
+                return version_folder(folder, str(row["version"]))
     return None
 
 
 def find(root: Path, name: str, version: str | None = None) -> Installed:
-    """An installed plugin that is ``ok``; ``version`` is the folder name its URL carries."""
-    if not _NAME.fullmatch(name):
-        raise NotFound(name)
-    folder = root / name
+    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``vth/name``) and
+    ``version`` the folder name its URL carries."""
+    try:
+        folder = plugin_folder(root, name)
+    except ConfigError:
+        raise NotFound(name) from None
     if not _real_dir(folder):
         raise NotFound(name)
     found = layout(folder)
     if version is None:
         directory = found.directory
-    elif _VERSION_DIR.fullmatch(version) and _real_dir(folder / version):
-        directory = folder / version
+    elif _VERSION_DIR.fullmatch(version) and _real_dir(version_folder(folder, version)):
+        directory = version_folder(folder, version)
     elif _VERSION_DIR.fullmatch(version):
         directory = _alias(folder, found, version)
     else:
@@ -422,7 +518,7 @@ def find(root: Path, name: str, version: str | None = None) -> Installed:
     if directory is None:
         raise NotFound(name)
     try:
-        manifest = read_manifest(directory, name)
+        manifest = read_manifest(directory, split_id(name)[1])
     except (ConfigError, OSError, UnicodeDecodeError) as exc:
         raise NotFound(name) from exc
     return Installed(directory, directory.name, manifest)

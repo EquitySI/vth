@@ -27,7 +27,10 @@ plugins_app = typer.Typer(
 )
 
 Name = Annotated[str, typer.Argument(help="The package name (its pyproject.toml [project].name).")]
-JsName = Annotated[str, typer.Argument(help="The JS plugin name (its vth-plugin.json name).")]
+JsName = Annotated[
+    str,
+    typer.Argument(help="The JS plugin: owner/name, or a name alone for vth/name."),
+]
 Url = Annotated[
     str | None, typer.Option("--url", help="An https git URL: https://host/owner/repo.")
 ]
@@ -47,7 +50,7 @@ JsFolder = Annotated[
 ]
 JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
 JsNameOpt = Annotated[
-    str | None, typer.Argument(help="The JS plugin name (its vth-plugin.json name).")
+    str | None, typer.Argument(help="The JS plugin: owner/name, or a name alone for vth/name.")
 ]
 JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
 JsVersionOpt = Annotated[
@@ -142,14 +145,14 @@ def _change(data: dict[str, Any]) -> Result:
 
 
 def _js_list_text(data: dict[str, Any]) -> str:
-    pins = {plugin["manifest"]["name"]: plugin["pinned"] for plugin in data["installed"]}
     rows = [
         {
             **item,
+            "name": plugin["plugin_id"],
             "source": _source_text(item["source"]),
-            "pin": "pinned" if pins.get(item["name"]) else "",
+            "pin": "pinned" if plugin["pinned"] else "",
         }
-        for item in data["items"]
+        for item, plugin in zip(data["items"], data["installed"], strict=True)
     ]
     table = render.table(
         rows,
@@ -469,7 +472,7 @@ def add(app: typer.Typer) -> None:
     def plugins_js_remove(env: Env, name: JsName) -> Result:
         """Remove an installed JS plugin and all its versions (terminal only)."""
         _typed_on_terminal("js-remove", name)
-        from vector_trading.services import plugin_js
+        from vector_trading.services import plugin_js_store
 
-        data = plugin_js.js_remove(name, notice=env.notice, progress=env.progress)
-        return Result("vt.plugins.js.change.v1", data, lambda: _js_change_text(data))
+        data = plugin_js_store.js_remove(name, notice=env.notice, progress=env.progress)
+        return _js_result(data)

@@ -17,7 +17,7 @@ import pytest
 from test_plugin_manager import _git, _head, _repo, git_home  # noqa: F401
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import js_plugins, plugin_js, plugin_js_store
+from vector_trading.services import js_plugins, plugin_js_store
 
 NAME = "demo"
 KEEP = "The symbols you chart, to the stream."
@@ -44,6 +44,20 @@ def _write(
     for rel, text in (extra or {}).items():
         (folder / rel).write_text(text)
     return folder
+
+
+def _dir(root: Path, name: str = NAME) -> Path:
+    """The folder of a plugin of the store; the one join of the tests."""
+    return js_plugins.plugin_folder(root, name)
+
+
+def _ver(root: Path, version: str, name: str = NAME) -> Path:
+    return js_plugins.version_folder(_dir(root, name), version)
+
+
+def _flat(root: Path) -> Path:
+    """The folder of the layout before the owner folders, which only a legacy test makes."""
+    return root / NAME
 
 
 def _notice(_message: str) -> None:
@@ -97,12 +111,12 @@ def _update(name: str | None = NAME, **kwargs: Any) -> dict[str, Any]:
 
 
 def _current(root: Path, name: str = NAME) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((root / name / "current.json").read_text())
+    data: dict[str, Any] = json.loads((_dir(root, name) / "current.json").read_text())
     return data
 
 
 def _versions(root: Path, name: str = NAME) -> list[str]:
-    return sorted(p.name for p in (root / name).iterdir() if p.is_dir() and p.name[0].isdigit())
+    return sorted(p.name for p in _dir(root, name).iterdir() if p.is_dir() and p.name[0].isdigit())
 
 
 def _row(name: str = NAME) -> dict[str, Any]:
@@ -113,15 +127,15 @@ def _row(name: str = NAME) -> dict[str, Any]:
 def _legacy(root: Path, tmp_path: Path, directory: str = "folder", version: str = "1.0.0") -> Path:
     """A plugin as the install of before the version store left it: ``<name>/<dir>/`` and
     ``<name>/install.json``."""
-    _write(root / NAME / directory, version, permissions=("market.read",))
+    _write(_flat(root) / directory, version, permissions=("market.read",))
     record = {
         "name": NAME, "source": {"kind": "folder", "path": str(tmp_path / "src")},
         "checks": {"files": 2, "bytes": 10, "limit_bytes": 5242880, "types_allowed": True,
                    "symlinks": 0, "submodules": 0},
         "installed_at": "2026-01-02T03:04:05Z", "dir": directory,
     }  # fmt: skip
-    (root / NAME / "install.json").write_text(json.dumps(record))
-    return root / NAME / directory
+    (_flat(root) / "install.json").write_text(json.dumps(record))
+    return _flat(root) / directory
 
 
 # ---------------------------------------------------------------------- the version store
@@ -133,13 +147,13 @@ def test_an_install_lands_in_its_version_folder_and_current_json_names_it(
     done = _install(_write(tmp_path / "src", "1.0.0"))
     assert done["status"] == "changed"
     assert done["after"] == {"version": "1.0.0", "commit": None}
-    assert (root / NAME / "1.0.0" / "index.html").read_text() == "<p>1.0.0</p>\n"
+    assert (_ver(root, "1.0.0") / "index.html").read_text() == "<p>1.0.0</p>\n"
     current = _current(root)
     assert (current["version"], current["pinned"]) == ("1.0.0", False)
-    record = json.loads((root / NAME / "1.0.0" / "install.json").read_text())
+    record = json.loads((_ver(root, "1.0.0") / "install.json").read_text())
     assert record["source"] == {"kind": "folder", "path": str(tmp_path / "src")}
     assert record["commit"] is None
-    assert not [p for p in (root / NAME).iterdir() if p.name.startswith(".")]
+    assert not [p for p in (_dir(root)).iterdir() if p.name.startswith(".")]
     assert js_plugins.find(root, NAME).version_dir == "1.0.0"
 
 
@@ -173,7 +187,7 @@ def test_a_path_install_of_the_same_version_replaces_its_files(root: Path, tmp_p
     (src / "index.html").write_text("<p>edited</p>\n")
     done = _install(src)
     assert done["status"] == "changed"
-    assert (root / NAME / "1.0.0" / "index.html").read_text() == "<p>edited</p>\n"
+    assert (_ver(root, "1.0.0") / "index.html").read_text() == "<p>edited</p>\n"
     assert _versions(root) == ["1.0.0"]
 
 
@@ -194,9 +208,9 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
             NAME, url=git, commit=second, path=None, folder=NAME, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
-    assert (root / NAME / "1.0.0" / "index.html").read_text() == "<p>1.0.0</p>\n"
-    assert json.loads((root / NAME / "1.0.0" / "install.json").read_text())["commit"] == first
-    assert not [p for p in (root / NAME).iterdir() if p.name.startswith(".")]
+    assert (_ver(root, "1.0.0") / "index.html").read_text() == "<p>1.0.0</p>\n"
+    assert json.loads((_ver(root, "1.0.0") / "install.json").read_text())["commit"] == first
+    assert not [p for p in (_dir(root)).iterdir() if p.name.startswith(".")]
 
 
 def test_a_path_install_does_not_replace_a_version_that_came_from_a_commit(
@@ -231,17 +245,17 @@ def test_a_version_with_build_metadata_or_a_reserved_file_is_refused(
         _install(_write(tmp_path / "a", "1.0.0+build5"))
     with pytest.raises(ConfigError, match=r"install\.json"):
         _install(_write(tmp_path / "b", "1.0.0", extra={"install.json": "{}"}))
-    assert not (root / NAME).exists()
+    assert not (_dir(root)).exists()
 
 
 def test_a_failed_install_leaves_no_folder_and_no_stage(root: Path, tmp_path: Path) -> None:
     with pytest.raises(ConfigError):
         _install(_write(tmp_path / "a", "1.0.0", extra={"run.py": "x"}))
-    assert not (root / NAME).exists()
+    assert not (_dir(root)).exists()
     _install(_write(tmp_path / "ok", "1.0.0"))
     with pytest.raises(ConfigError):
         _install(_write(tmp_path / "b", "1.1.0", extra={"run.py": "x"}))
-    assert sorted(p.name for p in (root / NAME).iterdir()) == ["1.0.0", "current.json"]
+    assert sorted(p.name for p in (_dir(root)).iterdir()) == ["1.0.0", "current.json"]
 
 
 # ---------------------------------------------------------------------- the legacy layout
@@ -256,7 +270,7 @@ def test_a_legacy_install_is_still_listed_and_served(root: Path, tmp_path: Path)
     assert row["source"] == {"kind": "path", "path": str(tmp_path / "src")}
     assert row["installed_at"] == "2026-01-02T03:04:05Z"
     assert js_plugins.find(root, NAME).version_dir == "a" * 40
-    assert not (root / NAME / "current.json").exists()
+    assert not (_flat(root) / "current.json").exists()
 
 
 def test_the_first_install_over_a_legacy_one_adopts_it_as_a_version(
@@ -265,10 +279,10 @@ def test_the_first_install_over_a_legacy_one_adopts_it_as_a_version(
     _legacy(root, tmp_path, "folder")
     _install(_write(tmp_path / "new", "1.1.0"))
     assert _versions(root) == ["1.0.0", "1.1.0"]
-    assert not (root / NAME / "folder").exists()
-    assert not (root / NAME / "install.json").exists()
+    assert not (_dir(root) / "folder").exists()
+    assert not (_dir(root) / "install.json").exists()
     assert _current(root)["version"] == "1.1.0"
-    old = json.loads((root / NAME / "1.0.0" / "install.json").read_text())
+    old = json.loads((_ver(root, "1.0.0") / "install.json").read_text())
     assert old["installed_at"] == "2026-01-02T03:04:05Z"
     plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert js_plugins.find(root, NAME).manifest.version == "1.0.0"
@@ -322,6 +336,143 @@ def test_install_json_in_a_version_folder_is_never_served(root: Path, tmp_path: 
     assert js_plugins.read_file(plugin, "index.html")[1].startswith("text/html")
 
 
+# ---------------------------------------------------------------------- owners and the flat layout
+
+
+def test_a_bare_name_is_the_official_owner_and_an_id_names_another(
+    root: Path, tmp_path: Path
+) -> None:
+    _install(_write(tmp_path / "a", "1.0.0"))
+    other = _write(tmp_path / "b", "2.0.0")
+    done = plugin_js_store.js_install(
+        "kimnt93/demo", url=None, commit=None, path=str(other), folder=None, dry_run=False,
+        notice=_notice, progress=_progress,
+    )  # fmt: skip
+    assert done["name"] == "kimnt93/demo"
+    assert (root / "vth" / "demo" / "1.0.0").is_dir()
+    assert (root / "kimnt93" / "demo" / "2.0.0").is_dir()
+    assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == [
+        "kimnt93/demo", "vth/demo",
+    ]  # fmt: skip
+    assert js_plugins.find(root, "demo").manifest.version == "1.0.0"
+    assert js_plugins.find(root, "vth/demo").manifest.version == "1.0.0"
+    assert js_plugins.find(root, "kimnt93/demo").manifest.version == "2.0.0"
+    stored = json.loads((_ver(root, "2.0.0", "kimnt93/demo") / "install.json").read_text())
+    assert stored["owner"] == "kimnt93"
+
+
+def test_each_owner_keeps_its_own_versions_and_pin(root: Path, tmp_path: Path) -> None:
+    mine = _write(tmp_path / "a", "1.0.0")
+    theirs = _write(tmp_path / "b", "1.0.0")
+    _install(mine)
+    plugin_js_store.js_install(
+        "kimnt93/demo", url=None, commit=None, path=str(theirs), folder=None, dry_run=False,
+        notice=_notice, progress=_progress,
+    )  # fmt: skip
+    plugin_js_store.js_pin("kimnt93/demo", None, notice=_notice, progress=_progress)
+    assert _current(root, "kimnt93/demo")["pinned"] is True
+    assert _current(root)["pinned"] is False
+    _write(mine, "1.1.0")
+    _write(theirs, "1.1.0")
+    done = plugin_js_store.js_update(
+        None, to=None, accept_changes=False, notice=_notice, progress=_progress
+    )
+    assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/demo", "changed")]
+    assert _current(root, "kimnt93/demo")["version"] == "1.0.0"
+
+
+@pytest.mark.parametrize(
+    "bad", ["../x", "a/b/c", "Owner/x", "/x", "x/", "o/X", "o wner/x", "x/..", "", "a" * 40 + "/x"]
+)
+def test_a_plugin_id_must_be_owner_and_name(root: Path, tmp_path: Path, bad: str) -> None:
+    src = _write(tmp_path / "a", "1.0.0")
+    with pytest.raises(ConfigError, match="plugin id"):
+        plugin_js_store.js_install(
+            bad, url=None, commit=None, path=str(src), folder=None, dry_run=False,
+            notice=_notice, progress=_progress,
+        )  # fmt: skip
+    with pytest.raises(ConfigError, match="plugin id"):
+        plugin_js_store.js_use(bad, "1.0.0", notice=_notice, progress=_progress)
+    assert list(root.iterdir()) == []
+
+
+def test_the_manifest_name_must_be_the_name_of_the_id(root: Path, tmp_path: Path) -> None:
+    src = _write(tmp_path / "a", "1.0.0")
+    with pytest.raises(ConfigError, match="demo"):
+        plugin_js_store.js_install(
+            "kimnt93/other", url=None, commit=None, path=str(src), folder=None, dry_run=False,
+            notice=_notice, progress=_progress,
+        )  # fmt: skip
+    assert not (root / "kimnt93").exists()
+
+
+def test_a_flat_install_of_versions_is_read_before_and_moved_to_vth_after_js_use(
+    root: Path,
+) -> None:
+    """The layout before the owner folders: ``plugins-js/<name>/<version>/``."""
+    for version in ("1.0.0", "1.1.0"):
+        _write(_flat(root) / version, version)
+    assert js_plugins.plugin_layouts(root) == [("vth/demo", _flat(root))]
+    assert js_plugins.find(root, "demo", "1.0.0").manifest.version == "1.0.0"
+    assert js_plugins.find(root, "vth/demo", "1.1.0").manifest.version == "1.1.0"
+    assert _row()["plugin_id"] == "vth/demo"
+    assert _flat(root).is_dir()
+    done = plugin_js_store.js_use("demo", "1.0.0", notice=_notice, progress=_progress)
+    assert done["status"] == "changed"
+    assert not _flat(root).exists()
+    assert sorted(p.name for p in (root / "vth" / "demo").iterdir()) == [
+        "1.0.0", "1.1.0", "current.json",
+    ]  # fmt: skip
+    assert js_plugins.find(root, "demo").manifest.version == "1.0.0"
+    assert [p["plugin_id"] for p in plugin_js_store.js_list()["installed"]] == ["vth/demo"]
+
+
+@pytest.mark.parametrize("change", ["pin", "install", "update"])
+def test_every_first_change_moves_a_flat_install_under_vth(
+    root: Path, tmp_path: Path, change: str
+) -> None:
+    src = _write(tmp_path / "src", "1.0.0")
+    _legacy(root, tmp_path, "folder")
+    if change == "pin":
+        plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+    elif change == "install":
+        _install(src)
+    else:
+        _write(src, "1.0.1", permissions=("market.read",))
+        _update()
+    assert not _flat(root).exists()
+    assert (root / "vth" / "demo" / "current.json").is_file()
+    assert _row()["status"] == "ok"
+
+
+def test_a_flat_plugin_named_like_an_owner_is_moved_first_and_blocks_others_until_then(
+    root: Path, tmp_path: Path
+) -> None:
+    """A plugin of the old layout that is called ``vth`` is an old plugin, not the owner folder."""
+    _write(root / "vth" / "folder", "1.0.0", name="vth")
+    (root / "vth" / "install.json").write_text(
+        json.dumps({"name": "vth", "source": {"kind": "folder", "path": "/x"}, "dir": "folder"})
+    )
+    assert js_plugins.plugin_layouts(root) == [("vth/vth", root / "vth")]
+    _write(_flat(root) / "folder", "1.0.0")
+    with pytest.raises(ConfigError, match="owner folder"):
+        plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+    assert _flat(root).is_dir()
+    plugin_js_store.js_pin("vth/vth", None, notice=_notice, progress=_progress)
+    assert (root / "vth" / "vth" / "current.json").is_file()
+    plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+    assert (root / "vth" / "demo" / "current.json").is_file()
+
+
+def test_the_store_joins_an_owner_a_name_and_a_version_in_one_place(root: Path) -> None:
+    assert js_plugins.plugin_folder(root, "demo") == root / "vth" / "demo"
+    assert js_plugins.plugin_folder(root, "a/demo") == root / "a" / "demo"
+    folder = js_plugins.plugin_folder(root, "a/demo")
+    assert js_plugins.version_folder(folder, "1.0.0") == folder / "1.0.0"
+    assert js_plugins.canonical_id("demo") == "vth/demo"
+    assert js_plugins.split_id("a/demo") == ("a", "demo")
+
+
 # ---------------------------------------------------------------------- use, pin, unpin
 
 
@@ -356,7 +507,7 @@ def test_use_refuses_a_plugin_that_is_not_installed_and_a_broken_version(
         plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    (root / NAME / "1.0.0" / "vth-plugin.json").write_text("{")
+    (_ver(root, "1.0.0") / "vth-plugin.json").write_text("{")
     with pytest.raises(ConfigError, match=r"1\.0\.0"):
         plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert _current(root)["version"] == "1.1.0"
@@ -430,7 +581,7 @@ def test_an_update_that_adds_a_permission_needs_accept_and_changes_nothing(
     assert done["diff"]["permissions"] == {"added": ["market.read"], "removed": []}
     assert _current(root)["version"] == "1.0.0"
     assert _versions(root) == ["1.0.0"]
-    assert not [p for p in (root / NAME).iterdir() if p.name.startswith(".")]
+    assert not [p for p in (_dir(root)).iterdir() if p.name.startswith(".")]
     done = _update(accept_changes=True)
     assert done["status"] == "changed"
     assert _current(root)["version"] == "1.1.0"
@@ -511,7 +662,7 @@ def test_update_of_a_plugin_that_is_not_installed_or_a_catalog_install_is_refuse
     with pytest.raises(ConfigError, match="not installed"):
         _update()
     _install(_write(tmp_path / "a", "1.0.0"))
-    record = root / NAME / "1.0.0" / "install.json"
+    record = _ver(root, "1.0.0") / "install.json"
     stored = json.loads(record.read_text())
     stored["source"] = {"kind": "catalog", "id": "github", "url": "https://x.test/o/r"}
     record.write_text(json.dumps(stored))
@@ -549,7 +700,7 @@ def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: 
     done = plugin_js_store.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress, emit=seen.append
     )
-    assert [(d["name"], d["status"]) for d in done["items"]] == [("one", "changed")]
+    assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/one", "changed")]
     assert seen == done["items"]
     assert _current(root, "one")["version"] == "1.1.0"
     assert _current(root, "two")["version"] == "1.0.0"
@@ -566,7 +717,7 @@ def test_update_all_needs_accept_per_plugin_and_goes_on(root: Path, tmp_path: Pa
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     assert [(d["name"], d["status"]) for d in done["items"]] == [
-        ("one", "needs_accept"), ("two", "changed"),
+        ("vth/one", "needs_accept"), ("vth/two", "changed"),
     ]  # fmt: skip
     assert _current(root, "one")["version"] == "1.0.0"
 
@@ -584,8 +735,8 @@ def test_update_all_reports_a_failing_plugin_and_goes_on(root: Path, tmp_path: P
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     by_name = {d["name"]: d for d in done["items"]}
-    assert by_name["one"]["error"] and by_name["one"]["status"] == "unchanged"
-    assert by_name["two"]["status"] == "changed"
+    assert by_name["vth/one"]["error"] and by_name["vth/one"]["status"] == "unchanged"
+    assert by_name["vth/two"]["status"] == "changed"
 
 
 def test_update_needs_a_name_or_all_not_both(root: Path) -> None:
@@ -615,7 +766,7 @@ def test_prune_keeps_the_current_and_the_previous_version(root: Path, tmp_path: 
 
 
 def _stamp(root: Path, version: str, stamp: str) -> None:
-    record = root / NAME / version / "install.json"
+    record = _ver(root, version) / "install.json"
     stored = json.loads(record.read_text())
     stored["installed_at"] = stamp
     record.write_text(json.dumps(stored))
@@ -626,11 +777,11 @@ def test_prune_removes_leftovers_of_the_legacy_layout_and_stages(
 ) -> None:
     _legacy(root, tmp_path, "a" * 40)
     _install(_write(tmp_path / "new", "1.1.0"))
-    (root / NAME / ".stage-x").mkdir()
-    (root / NAME / ".old-y").mkdir()
-    (root / NAME / "folder").mkdir()
+    (_dir(root) / ".stage-x").mkdir()
+    (_dir(root) / ".old-y").mkdir()
+    (_dir(root) / "folder").mkdir()
     plugin_js_store.js_prune(NAME, notice=_notice, progress=_progress)
-    assert sorted(p.name for p in (root / NAME).iterdir()) == ["1.0.0", "1.1.0", "current.json"]
+    assert sorted(p.name for p in (_dir(root)).iterdir()) == ["1.0.0", "1.1.0", "current.json"]
 
 
 def test_prune_of_a_plugin_that_is_not_installed_is_refused(root: Path) -> None:
@@ -644,10 +795,10 @@ def test_prune_of_a_plugin_that_is_not_installed_is_refused(root: Path) -> None:
 def test_remove_deletes_every_version(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    done = plugin_js.js_remove(NAME, notice=_notice, progress=_progress)
+    done = plugin_js_store.js_remove(NAME, notice=_notice, progress=_progress)
     assert done["status"] == "changed"
     assert done["before"] == {"version": "1.1.0", "commit": None}
-    assert not (root / NAME).exists()
+    assert not (_dir(root)).exists()
 
 
 # ---------------------------------------------------------------------- the stage seam
@@ -667,20 +818,20 @@ def test_the_stage_seam_takes_a_folder_of_plain_files_and_places_a_version(
     }
     with plugin_js_store.stage(NAME, path=files, commit="d" * 40, source=record) as staged:
         assert staged.manifest.version == "2.0.0"
-        assert staged.directory.parent == root / NAME
+        assert staged.directory.parent == root
         assert (staged.directory / "index.html").is_file()
         assert staged.commit == "d" * 40
         assert staged.checks["files"] == 2
-        assert not (root / NAME / "2.0.0").exists()
+        assert not _ver(root, "2.0.0").exists()
         done = plugin_js_store.place(staged, action="js-install", notice=_notice)
     assert done["status"] == "changed"
     assert done["after"] == {"version": "2.0.0", "commit": "d" * 40}
-    stored = json.loads((root / NAME / "2.0.0" / "install.json").read_text())
+    stored = json.loads((_ver(root, "2.0.0") / "install.json").read_text())
     assert stored["source"] == record
     assert stored["commit"] == "d" * 40
     assert _current(root)["version"] == "2.0.0"
     assert not (tmp_path / "staged" / "install.json").exists()
-    assert not [p for p in (root / NAME).iterdir() if p.name.startswith(".")]
+    assert not [p for p in (_dir(root)).iterdir() if p.name.startswith(".")]
     assert _row()["source"] == {"kind": "catalog", "id": "github", "url": "https://x.test/o/r",
                                 "index_commit": "c" * 40}  # fmt: skip
 
@@ -692,14 +843,14 @@ def test_the_stage_seam_checks_what_it_is_given(root: Path, tmp_path: Path) -> N
         plugin_js_store.stage(NAME, path=files, commit=None, source=None),
     ):
         raise AssertionError("not reached")
-    assert not (root / NAME).exists()
+    assert not (_dir(root)).exists()
 
 
 def test_a_staged_folder_that_is_not_placed_is_removed(root: Path, tmp_path: Path) -> None:
     files = _write(tmp_path / "staged", "2.0.0")
     with plugin_js_store.stage(NAME, path=files, commit=None, source=None):
         pass
-    assert not (root / NAME).exists()
+    assert not (_dir(root)).exists()
 
 
 # ---------------------------------------------------------------------- the command line
@@ -771,7 +922,7 @@ def test_update_all_on_the_command_line_lists_each_plugin(
     done = _cli(["plugins", "js-update", "--all"], monkeypatch)
     assert done.exit_code == 2
     (item,) = _data(done)["items"]
-    assert (item["name"], item["status"]) == (NAME, "needs_accept")
+    assert (item["name"], item["status"]) == (f"vth/{NAME}", "needs_accept")
     done = _cli(["plugins", "js-update", "--all", "--accept-changes"], monkeypatch)
     assert done.exit_code == 0
     assert _data(done)["items"][0]["status"] == "changed"
@@ -792,11 +943,11 @@ def test_the_changes_are_terminal_only(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
 ) -> None:
     _install(_write(tmp_path / "src", "1.0.0"))
-    before = sorted(p.name for p in (root / NAME).iterdir())
+    before = sorted(p.name for p in (_dir(root)).iterdir())
     done = _cli(["plugins", *args], monkeypatch, typed=False)
     assert done.exit_code == 1
     assert "own terminal" in json.loads(done.stdout)["error"]["message"]
-    assert sorted(p.name for p in (root / NAME).iterdir()) == before
+    assert sorted(p.name for p in (_dir(root)).iterdir()) == before
     monkeypatch.setenv("VT_BOT_ID", "bot")
     done = _cli(["plugins", *args], monkeypatch)
     assert done.exit_code == 1
@@ -832,3 +983,30 @@ def _files(version: str) -> dict[str, str]:
         "permissions": [], "connect": [], "sends": KEEP,
     }  # fmt: skip
     return {"vth-plugin.json": json.dumps(manifest), "index.html": f"<p>{version}</p>\n"}
+
+
+def test_the_commands_take_an_owner_and_a_name_and_remove_leaves_no_owner_folder(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _write(tmp_path / "src", "1.0.0")
+    _cli(["plugins", "js-install", "kimnt93/demo", "--path", str(src)], monkeypatch)
+    _write(src, "1.1.0")
+    _cli(["plugins", "js-install", "kimnt93/demo", "--path", str(src)], monkeypatch)
+    assert _data(_cli(["plugins", "js-use", "kimnt93/demo", "1.0.0"], monkeypatch))["name"] == (
+        "kimnt93/demo"
+    )
+    assert _data(_cli(["plugins", "js-pin", "kimnt93/demo"], monkeypatch))["status"] == "changed"
+    listed = json.loads(_cli(["plugins", "js-list"], monkeypatch).stdout)["data"]
+    (installed,) = listed["installed"]
+    assert (installed["plugin_id"], installed["current"], installed["pinned"]) == (
+        "kimnt93/demo", "1.0.0", True,
+    )  # fmt: skip
+    bare = _cli(["plugins", "js-use", NAME, "1.0.0"], monkeypatch)
+    assert bare.exit_code == 1
+    assert "vth/demo is not installed" in json.loads(bare.stdout)["error"]["message"]
+    removed = _data(_cli(["plugins", "js-remove", "kimnt93/demo"], monkeypatch))
+    assert (removed["status"], removed["before"]["version"]) == ("changed", "1.0.0")
+    assert not (root / "kimnt93").exists()
+    assert _data(_cli(["plugins", "js-remove", "kimnt93/demo"], monkeypatch))["status"] == (
+        "unchanged"
+    )

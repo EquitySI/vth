@@ -65,7 +65,7 @@ RECORD = "install.json"
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 _DIRECTORY = re.compile(r"[0-9a-f]{40}|folder")
-_LEFTOVER = re.compile(r"\.(?:stage|old)-.*|\.install\.json\.tmp|\.current\.json\.tmp")
+_LEFTOVER = re.compile(r"\.(?:stage|old|move)-.*|\.install\.json\.tmp|\.current\.json\.tmp")
 
 Notice = Callable[[str], None]
 Progress = Callable[..., None]
@@ -110,7 +110,10 @@ def _state(name: str) -> dict[str, Any] | None:
         found = host.find(_root(), name)
     except host.NotFound:
         return None
-    return {"version": found.manifest.version, "commit": host.layout(_root() / name).commit}
+    return {
+        "version": found.manifest.version,
+        "commit": host.layout(host.plugin_folder(_root(), name)).commit,
+    }
 
 
 def _manifest_of(name: str) -> dict[str, Any] | None:
@@ -175,7 +178,7 @@ def _checks_of(value: object) -> dict[str, Any]:
             "symlinks": 0, "submodules": 0}  # fmt: skip
 
 
-def _plugin(row: dict[str, Any], found: Any) -> dict[str, Any]:
+def _plugin(row: dict[str, Any], found: Any, plugin_id: str) -> dict[str, Any]:
     """One installed plugin as ``JsPlugin`` (``installed`` of ``js-list``), from the row the host
     reads and the layout of its folder. A plugin that does not load is ``broken`` with the
     placeholder manifest of the host. ``current``, ``pinned`` and ``versions`` are those of
@@ -185,6 +188,7 @@ def _plugin(row: dict[str, Any], found: Any) -> dict[str, Any]:
     manifest = {"schema": "vth.plugin.v1", **{k: row[k] for k in keys}, "sends": row["sends"]}
     stamp = record.get("installed_at")
     return {
+        "plugin_id": plugin_id,
         "manifest": manifest,
         "source": _source_of(record.get("source")),
         "commit": row["commit"],
@@ -266,8 +270,10 @@ def js_list() -> dict[str, Any]:
     mode = pm._install_mode()
     root = _root()
     host = _host()
-    rows = host.list_installed(root)
-    layouts = [host.layout(root / row["name"]) for row in rows]
+    plugins = host.plugin_rows(root)
+    ids = [plugin for plugin, _found, _row in plugins]
+    layouts = [found for _plugin_id, found, _row in plugins]
+    rows = [row for _plugin_id, _found, row in plugins]
     records = [found.record for found in layouts]
     items = []
     for row, record in zip(rows, records, strict=True):
@@ -283,7 +289,9 @@ def js_list() -> dict[str, Any]:
         "changes": pm._changes(mode, os.name),
         "cli": pm._cli(),
         "items": items,
-        "installed": [_plugin(r, found) for r, found in zip(rows, layouts, strict=True)],
+        "installed": [
+            _plugin(r, found, pid) for r, found, pid in zip(rows, layouts, ids, strict=True)
+        ],
         "reviews": reviews,
     }
 
@@ -356,15 +364,51 @@ def _version_state(base: Path, version: str) -> dict[str, Any]:
     return {"version": version, "commit": record["commit"] if record else None}
 
 
-def _folder_of(name: str, *, must_exist: bool = True) -> Path:
-    base = _root() / name
+def _pid(name: str) -> str:
+    """The id ``owner/name`` of what a person typed: an id, or a bare name for ``vth/name``."""
+    return str(_host().canonical_id(name))
+
+
+def _folder_of(plugin_id: str, *, must_exist: bool = True) -> Path:
+    """The folder a plugin is read from: its own, or the flat one it has not yet left."""
+    base: Path = _host().plugin_folder(_root(), plugin_id)
     if must_exist and not (base.is_dir() and not base.is_symlink()):
-        raise ConfigError(f"{name} is not installed.")
+        raise ConfigError(f"{plugin_id} is not installed.")
+    return base
+
+
+def _namespace(plugin_id: str) -> Path:
+    """The folder ``<owner>/<name>`` of a plugin, moving there the flat ``<name>`` folder of the
+    layout before the owner folders when that is where the plugin still is."""
+    host = _host()
+    root = _root()
+    flat = host.plugin_folder(root, plugin_id)
+    owner, name = host.split_id(plugin_id)
+    target: Path = root / owner / name
+    if flat == target:
+        return target
+    if flat != root / owner and host.is_flat_plugin(root / owner):
+        raise ConfigError(
+            f"{root / owner} is a plugin of the old layout and also the owner folder of {plugin_id}"
+            "; remove or move it first"
+        )
+    moving = _new_name(root, "move")
+    flat.rename(moving)
+    (root / owner).mkdir(exist_ok=True)
+    moving.rename(target)
+    return target
+
+
+def _prepare(plugin_id: str) -> Path:
+    """The folder ``<owner>/<name>`` of a plugin that is about to change: moved there from the
+    flat layout, with its files in a version folder and ``current.json`` written."""
+    base = _namespace(plugin_id)
+    _adopt_legacy(base)
     return base
 
 
 def _adopt_legacy(base: Path) -> None:
-    """Move a plugin installed before the version store to ``<name>/<version>/`` and write
+    """Move a plugin installed before the version store to ``<version>/`` and write
     ``current.json``. A plugin whose files are unreadable stays where it is (it is not served
     once ``current.json`` names another version); nothing else of the folder changes."""
     host = _host()
@@ -429,22 +473,23 @@ def stage(
 ) -> Iterator[StagedVersion]:
     """The staging seam of the installer: read a source, run every install check on it (the
     manifest, the extension list, no link or submodule, 5 MB) and copy its files to a folder
-    ``<name>/.stage-*`` that this context removes when it ends.
+    ``.stage-*`` of the store that this context removes when it ends.
 
-    The source is a git ``url`` with a ``commit`` and the plugin's ``folder``, or a local ``path``.
-    A source of a catalog gives the ``path`` of the folder of plain files it read, the ``commit``
-    that folder was read at and ``source``, the record to write into ``install.json`` (for a
-    catalog ``{"kind": "catalog", "id", "url", "index_commit"}``). Nothing is placed: the caller
-    holds ``plugin_lock`` and calls ``place`` inside this context. A refusal leaves no folder."""
+    ``name`` is the plugin id (a bare name is ``vth/name``). The source is a git ``url`` with a
+    ``commit`` and the plugin's ``folder``, or a local ``path``. A source of a catalog gives the
+    ``path`` of the folder of plain files it read, the ``commit`` that folder was read at and
+    ``source``, the record to write into ``install.json`` (for a catalog ``{"kind": "catalog",
+    "id", "url", "index_commit"}``). Nothing is placed: the caller holds ``plugin_lock`` and calls
+    ``place`` inside this context. A refusal leaves no folder."""
     pj = _pj()
-    pj._check_name(name)
-    base = _root() / name
-    fresh = not os.path.lexists(base)
-    base.mkdir(parents=True, exist_ok=True)
+    plugin_id = _pid(name)
+    slug = _host().split_id(plugin_id)[1]
+    root = _root()
     directory: Path | None = None
     try:
-        with pj._open(name, url=url, commit=commit, path=path, folder=folder) as plugin:
-            directory = Path(tempfile.mkdtemp(prefix=".stage-", dir=base))
+        with pj._open(slug, url=url, commit=commit, path=path, folder=folder) as plugin:
+            root.mkdir(parents=True, exist_ok=True)
+            directory = Path(tempfile.mkdtemp(prefix=".stage-", dir=root))
             plugin.extract(directory)
             if os.path.lexists(directory / RECORD):
                 raise ConfigError(
@@ -452,15 +497,12 @@ def stage(
                 )
             recorded = source if source is not None else _source_record(url, path, folder)
             yield StagedVersion(
-                name, directory, plugin.manifest, plugin.checks, commit, recorded,
+                plugin_id, directory, plugin.manifest, plugin.checks, commit, recorded,
                 plugin.problems,
             )  # fmt: skip
     finally:
         if directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
-        if fresh:
-            with contextlib.suppress(OSError):
-                base.rmdir()
 
 
 def _manifest_diff(old: dict[str, Any] | None, new: JsPluginManifest) -> dict[str, Any] | None:
@@ -507,20 +549,20 @@ def _announce_diff(diff: dict[str, Any] | None, notice: Notice) -> None:
 def place(staged: StagedVersion, *, action: str, notice: Notice) -> dict[str, Any]:
     """Make a staged version the current one of its plugin; the caller holds ``plugin_lock``.
 
-    The files go to ``<name>/<version>/`` with their ``install.json``, then ``current.json`` names
-    the version, so a reader sees the old files or the new ones. A plugin installed before the
-    version store is moved to its own version folder first. A version number that is installed
-    from another commit is refused; the same commit is not copied again. Only a local folder
-    replaces a version that came from a local folder, because it has no commit to compare.
-    The pin of the plugin stays as it was."""
+    The files go to ``<owner>/<name>/<version>/`` with their ``install.json``, then ``current.json``
+    names the version, so a reader sees the old files or the new ones. A plugin installed before
+    the version store or the owner folders is moved to ``<owner>/<name>/`` first. A version
+    number that is installed from another commit is refused; the same commit is not copied
+    again. Only a local folder replaces a version that came from a local folder, because it has
+    no commit to compare. The pin of the plugin stays as it was."""
     host = _host()
     name, manifest = staged.name, staged.manifest
     version = _check_version(manifest.version)
-    base = _folder_of(name, must_exist=False)
     before, previous = _state(name), _manifest_of(name)
     diff = _manifest_diff(previous, manifest)
-    _adopt_legacy(base)
-    target = base / version
+    base = _prepare(name)
+    base.mkdir(parents=True, exist_ok=True)
+    target = host.version_folder(base, version)
     stale: Path | None = None
     reuse = False
     if os.path.lexists(target):
@@ -546,8 +588,8 @@ def place(staged: StagedVersion, *, action: str, notice: Notice) -> dict[str, An
         _write_json(
             staged.directory / RECORD,
             {
-                "source": staged.source, "commit": staged.commit,
-                "folder": staged.source.get("folder"),
+                "owner": host.split_id(name)[0], "source": staged.source,
+                "commit": staged.commit, "folder": staged.source.get("folder"),
                 "checks": staged.checks, "installed_at": stamp,
             },
         )  # fmt: skip
@@ -598,16 +640,18 @@ def js_install(
     progress: Progress,
 ) -> dict[str, Any]:
     """``vth plugins js-install``: from an https git URL (``commit`` or ``HEAD``, and the
-    plugin's ``folder``) or a local folder, into ``<name>/<version>/``, and make it current. A
-    dry run is the one of ``plugin_js``: it keeps its review and writes no version."""
+    plugin's ``folder``) or a local folder, into ``<owner>/<name>/<version>/``, and make it
+    current; ``name`` is the plugin id, a bare name being ``vth/name``. A dry run is the one of
+    ``plugin_js``, which knows no owner: it keeps its review under the name and writes no
+    version."""
     pj = _pj()
+    name = _pid(name)
     if dry_run:
         done: dict[str, Any] = pj.js_install(
-            name, url=url, commit=commit, path=path, folder=folder, dry_run=True,
-            notice=notice, progress=progress,
+            _host().split_id(name)[1], url=url, commit=commit, path=path, folder=folder,
+            dry_run=True, notice=notice, progress=progress,
         )  # fmt: skip
-        return {**done, "diff": None, "pruned": []}
-    name = pj._check_name(name)
+        return {**done, "name": name, "diff": None, "pruned": []}
     checked_url, checked_commit, local, folder = _check_options(url, commit, path, folder)
     with plugin_lock():
         before = _state(name)
@@ -615,7 +659,7 @@ def js_install(
         if checked_url is not None:
             _require_git(checked_url)
             checked_commit = checked_commit or _resolve_head(checked_url)
-            found = _host().layout(_root() / name)
+            found = _host().layout(_folder_of(name, must_exist=False))
             same = {"kind": "git", "url": checked_url, "folder": folder}
             if (
                 before is not None
@@ -634,7 +678,7 @@ def js_install(
             )  # fmt: skip
             progress("install", 60.0, "copying")
             done = place(staged, action="js-install", notice=notice)
-        _drop_review(name)
+        _drop_review(_host().split_id(name)[1])
         return done
 
 
@@ -728,7 +772,7 @@ def js_update(
     refused unless ``to`` names the version. Without a name every plugin that is not pinned is
     updated and the result lists one document per plugin (``emit`` gets each as it is done)."""
     if name is not None:
-        name = _pj()._check_name(name)
+        name = _pid(name)
         with plugin_lock():
             return _update_one(name, to, accept_changes, notice, progress)
     if to is not None:
@@ -736,9 +780,8 @@ def js_update(
     items: list[dict[str, Any]] = []
     with plugin_lock():
         host = _host()
-        for row in host.list_installed(_root()):
-            plugin = str(row["name"])
-            if host.layout(_root() / plugin).pinned:
+        for plugin, found, _row in host.plugin_rows(_root()):
+            if found.pinned:
                 continue
             try:
                 doc = _update_one(plugin, None, accept_changes, notice, progress)
@@ -760,7 +803,7 @@ def _installed_version(name: str, version: str) -> Path:
         have = ", ".join(v["version"] for v in _host().installed_versions(base)) or "none"
         raise ConfigError(f"{name} {version} is not installed (installed: {have})")
     try:
-        _host().read_manifest(directory, name)
+        _host().read_manifest(directory, _host().split_id(name)[1])
     except (ConfigError, OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{name} {version} cannot be used: {_clean(str(exc), 300)}") from None
     return directory
@@ -771,8 +814,8 @@ def _switch(
 ) -> dict[str, Any]:
     """Make ``version`` (or the current one) current and set the pin to ``pin`` (or keep it)."""
     host = _host()
-    base = _folder_of(name)
-    _adopt_legacy(base)
+    _folder_of(name)
+    base = _prepare(name)
     if version is not None:
         _installed_version(name, version)
     found = host.layout(base)
@@ -796,7 +839,7 @@ def _switch(
 def js_use(name: str, version: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-use``: switch to an installed version (a rollback); nothing is read from
     a source and a pin stays."""
-    name = _pj()._check_name(name)
+    name = _pid(name)
     with plugin_lock():
         return _switch(name, version, pin=None, action="js-use", notice=notice)
 
@@ -804,14 +847,14 @@ def js_use(name: str, version: str, *, notice: Notice, progress: Progress) -> di
 def js_pin(name: str, version: str | None, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-pin``: pin the current version, or switch to an installed ``version`` and
     pin that; ``js-update --all`` and the update check then skip the plugin."""
-    name = _pj()._check_name(name)
+    name = _pid(name)
     with plugin_lock():
         return _switch(name, version, pin=True, action="js-pin", notice=notice)
 
 
 def js_unpin(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
     """``vth plugins js-unpin``: take the pin off; the version stays."""
-    name = _pj()._check_name(name)
+    name = _pid(name)
     with plugin_lock():
         base = _folder_of(name)
         current, _ = _host().read_current(base)
@@ -825,7 +868,7 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
     """``vth plugins js-prune``: delete the installed versions except the current one and the
     previous one (the other version with the newest ``installed_at``), and what an interrupted or
     older install left in the plugin's folder."""
-    name = _pj()._check_name(name)
+    name = _pid(name)
     host = _host()
     with plugin_lock():
         base = _folder_of(name)
@@ -848,9 +891,31 @@ def js_prune(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]
             elif _LEFTOVER.fullmatch(child.name) or child.name == RECORD:
                 touched = True
                 _remove(child)
+        for child in list(_root().iterdir()):
+            if _LEFTOVER.fullmatch(child.name):
+                touched = True
+                _remove(child)
         notice(f"{name}: kept {current['version']}" + (f" and {others[0]}" if others else ""))
         status = "changed" if touched or gone else "unchanged"
         return _doc("js-prune", name, state, state, status, _manifest_of(name), pruned=gone)
+
+
+def js_remove(name: str, *, notice: Notice, progress: Progress) -> dict[str, Any]:
+    """``vth plugins js-remove``: delete the plugin's folder with every version; the owner folder
+    goes too when nothing else is in it. ``name`` is the plugin id."""
+    name = _pid(name)
+    with plugin_lock():
+        base = _folder_of(name, must_exist=False)
+        if not os.path.lexists(base):
+            return _doc("js-remove", name, None, None, "unchanged", None)
+        before, manifest = _state(name), _manifest_of(name)
+        progress("install", 50.0, "removing")
+        _remove(base)
+        if base.parent != _root():
+            with contextlib.suppress(OSError):
+                base.parent.rmdir()
+        notice(f"{name}: removed")
+        return _doc("js-remove", name, before, None, "changed", manifest)
 
 
 def _remove(path: Path) -> None:
