@@ -3,9 +3,10 @@
 
 Each plugin is ``<owner>/<name>/<version>/`` with ``<name>``'s ``current.json`` naming the version
 the tab loads; the commands change it under the plugin lock, and ``plugin_id`` is ``owner/name``
-or a bare name for ``vth/name``. A plugin installed before the version store (``<name>/<commit or
-folder>/`` and ``<name>/install.json``) stays readable; the first change of it moves it to
-``vth/<name>/<version>/``, with no bulk migration.
+or a bare name for ``equitysi/name`` (``vth/name``, the former official owner, is read as
+``equitysi/name``). A plugin installed before the version store (``<name>/<commit or folder>/``
+and ``<name>/install.json``) or under ``vth/<name>/`` stays readable; the first change of it moves
+it to ``equitysi/<name>/<version>/``, with no bulk migration.
 
 No plugin code runs here. Only an install or an update from a git source touches the network, and
 it is the git of Spec 37 section 7 against the URL the person typed or that the install recorded.
@@ -138,7 +139,7 @@ def _version_state(base: Path, version: str) -> dict[str, Any]:
 
 
 def _pid(name: str) -> str:
-    """The id ``owner/name`` of what a person typed: an id, or a bare name for ``vth/name``."""
+    """The id ``owner/name`` of what a person typed: an id, or a bare name for ``equitysi/name``."""
     return str(_host().canonical_id(name))
 
 
@@ -251,7 +252,7 @@ def stage(
     manifest, the extension list, no link or submodule, 5 MB) and copy its files to a folder
     ``.stage-*`` of the store that this context removes when it ends.
 
-    ``name`` is the plugin id (a bare name is ``vth/name``). The source is a git ``url`` with a
+    ``name`` is the plugin id (a bare name is ``equitysi/name``). The source is a git ``url`` with a
     ``commit`` and the plugin's ``folder``, or a local ``path``. A source of a catalog gives the
     ``path`` of the folder of plain files it read, the ``commit`` that folder was read at and
     ``source``, the record to write into ``install.json`` (for a catalog ``{"kind": "catalog",
@@ -417,7 +418,7 @@ def js_install(
 ) -> dict[str, Any]:
     """``vth plugins js-install``: from an https git URL (``commit`` or ``HEAD``, and the
     plugin's ``folder``) or a local folder, into ``<owner>/<name>/<version>/``, and make it
-    current; ``name`` is the plugin id, a bare name being ``vth/name``. A dry run is the one of
+    current; ``name`` is the plugin id, a bare name being ``equitysi/name``. A dry run is the one of
     ``plugin_js``, which knows no owner: it keeps its review under the name and writes no
     version."""
     pj = _pj()
