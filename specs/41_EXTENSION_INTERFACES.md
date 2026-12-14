@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
-| **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 6, 8, 9 and 13; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
+| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
+| **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
 | **Related** | [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 1.3 (time), [Spec 16](16_WEB_UI.md) (the dense style, the sidebar), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (the live halves) |
 
 vth stays a small core. A person extends it in Python (a data source, an execution algorithm, a
@@ -20,8 +20,10 @@ from one text.
 
 * **In scope.** The data contract (historical load, realtime append); the execution and broker
   contracts as they are; the `[tool.vth]` manifest of a Python package; the conformance suite;
-  the `vth-plugin.json` manifest, the sandbox and host API 1 of a JS plugin; the fields of
-  `vth plugins list`, `install`, `js-list` and `js-install`.
+  the `vth-plugin.json` manifest, the sandbox, host API 1 and host API 2 of a JS plugin; the
+  version store of a JS plugin (section 8.2); the one catalog of JS plugins and Python packages
+  and the plugin source seam (section 15); the one-click change API (section 16); the fields of
+  `vth plugins list`, `install`, `js-list`, `js-install` and the commands of section 9.
 * **Not changed.** `ExecutionAlgo` (revision 1, [Spec 35](35_EXECUTION_MODEL.md) section 12) and
   `Connector` (revision 2, [Spec 33](33_LIVE_CONNECTORS.md)). No file of `connectors/` or
   `execution/` changes for this spec.
@@ -232,7 +234,9 @@ execution folder without `check_algo`, a broker folder without `check_connector`
 ## 7. Where packages live
 
 A community repository is a Git repository the person names with a URL; core names none
-([Spec 37](37_PLUGIN_PACKAGES.md) section 2).
+([Spec 37](37_PLUGIN_PACKAGES.md) section 2). The two **default repositories**, one of JS plugins
+and one of Python packages, are the exception of CCR-37-9: they are a line of shipped data
+(section 15.4), not code, and install from them is by name and version.
 
 ```text
 data/<name>/        pyproject.toml  src/vth_data_<name>/__init__.py   tests/    # kind source
@@ -261,6 +265,15 @@ A JS plugin is a folder of static files shown in one tab of the app, in a sandbo
  "connect": ["wss://stream.example.com"], "sends": "The symbols you chart, to the quote stream."}
 ```
 
+A plugin that reads data of this machine declares host API 2, holds `system.read` or `usage.read`
+and connects nowhere:
+
+```json
+{"schema": "vth.plugin.v1", "name": "system-monitor", "title": "System monitor", "version": "1.0.0",
+ "entry": "index.html", "icon": "chart", "host_api": 2, "permissions": ["system.read"],
+ "connect": [], "sends": "Nothing leaves the machine."}
+```
+
 | Field | Rule |
 |---|---|
 | `schema` | exactly `vth.plugin.v1` |
@@ -269,52 +282,121 @@ A JS plugin is a folder of static files shown in one tab of the app, in a sandbo
 | `version` | `major.minor.patch`, with an optional `-` or `+` suffix |
 | `entry` | a relative path to an `.html` file in the folder: no leading `/`, no `.` or `..` segment, only `[A-Za-z0-9._-]` and `/` |
 | `icon` | optional, one word, default `plugin` |
-| `host_api` | exactly `1` |
-| `permissions` | optional, a subset of `["market.read"]`, no repeat |
-| `connect` | optional list of exact origins `wss://host[:port]` or `https://host[:port]`: lower case, no wildcard, no path, no `http:` or `ws:`, port 1 to 65535, no repeat, at most 32 |
+| `host_api` | `1` or `2`. Host API 2 adds the local-data methods of section 8.6; a plugin that declares `1` sees none of them |
+| `permissions` | optional, no repeat, a subset of `["market.read", "system.read", "usage.read"]`. `system.read` and `usage.read` need `host_api` 2 |
+| `connect` | optional list of exact origins `wss://host[:port]` or `https://host[:port]`: lower case, no wildcard, no path, no `http:` or `ws:`, port 1 to 65535, no repeat, at most 32. **Empty when `permissions` holds `system.read` or `usage.read`** |
 | `sends` | one line, at most 300 characters: what data leaves the browser and where. Required |
 
 Any other key is refused. `vector_trading/extensions/vth-plugin.schema.json` is the JSON Schema of
-this manifest (the top level) and of the host API messages (`$defs`); `manifest.parse_js_manifest`
-is the parser, and a test keeps the two in agreement on a table of valid and invalid manifests. The
-port range is the one rule only the parser checks.
+this manifest (the top level), of the host API messages and of the catalog index (`$defs`);
+`manifest.parse_js_manifest` is the parser, and a test keeps the two in agreement on a table of
+valid and invalid manifests. The port range is the one rule only the parser checks.
 
-### 8.2 Install (terminal only)
+**The local-data rule.** A manifest that names `system.read` or `usage.read` has an empty
+`connect`, so its Content-Security-Policy is `connect-src 'none'` with `default-src 'none'`, and
+what the plugin reads cannot leave the browser. The parser refuses the manifest otherwise, at
+install and when the folder is read, and the JSON Schema refuses it too. A plugin that needs both
+local data and the internet is refused until the owner decides otherwise. A plugin that declares
+`host_api` 1 holds only `market.read`: the parser refuses the two new permissions for it.
+
+### 8.2 Install, update and versions
+
+> Changed by CCR-41-2 and CCR-41-5. The store layout, the update commands and the catalog install
+> are not built yet (PLG-02, PLG-03, PLG-14); the first three commands below are built as before.
 
 ```text
 vth plugins js-install <name> (--url <https git URL> --folder <name> [--commit <SHA>] | --path <DIR>) [--dry-run]
 vth plugins js-remove <name>
 vth plugins js-list
+vth plugins js-install <name> [--version <X.Y.Z|latest>] [--allow-yanked]     # from the default repository (section 15.4)
+vth plugins js-update  <name> [--to <X.Y.Z>] [--accept-changes]               # default: latest; refuses a pinned plugin unless --to
+vth plugins js-update  --all [--accept-changes]                               # skips pinned plugins
+vth plugins js-pin <name> [<version>]                                         # pinned: never moved by --all or the check
+vth plugins js-unpin <name>
+vth plugins js-use <name> <version>                                           # switch to an installed version (rollback)
+vth plugins js-prune <name>                                                   # delete installed versions except current and the previous one
+vth plugins js-versions <name>                                                # read-only: remote versions, latest, yanked, installed, current
+vth plugins js-outdated                                                       # read-only update check
+vth plugins source list                                                       # read-only: the default repositories
 ```
 
-`js-install` clones with the git settings of [Spec 37](37_PLUGIN_PACKAGES.md) section 7.3, reads and
-checks the manifest, allows only the extensions `.html .js .css .json .svg .png .woff2 .txt`,
-refuses symbolic links, submodules and a total over 5 MB, and copies the files to
-`~/.vector-trading/plugins-js/<name>/<commit>/` (`<commit>` is `folder` for a `--path`). No code
-runs on the host at install. The same terminal-only guard as Spec 37 section 5 applies to
-`js-install` and `js-remove`; `js-list` runs everywhere and is read-only. The web page builds the
-command to copy, as it does for Python packages. A JS change needs no restart.
+**Who may change a plugin.** There are two ways in, and one rule for each.
+
+* **From the default repository, by name and version**: `js-install <name> [--version V]` and the
+  other commands above that name no `--url` and no `--path`, and the one-click calls of section 16.
+  They are allowed to a person on their own machine: a terminal the person types in, or the
+  Plugins page of the web or desktop app on the machine that runs the server, through the
+  two-step API of section 16 with its guard. Nothing is installed without the review of section
+  16.2.
+* **From anywhere else** (`--url`, `--folder`, `--path`): terminal-only, with the guard of
+  [Spec 37](37_PLUGIN_PACKAGES.md) section 5 unchanged. It is the path of a developer who tests
+  their own plugin.
+
+`js-list`, `js-versions`, `js-outdated` and `source list` run everywhere and are read-only. No
+command, route or file adds a source: the list of repositories is shipped data (section 15.4). A
+JS change needs no restart.
+
+`js-install` from a URL or a path clones with the git settings of
+[Spec 37](37_PLUGIN_PACKAGES.md) section 7.3, reads and checks the manifest, allows only the
+extensions `.html .js .css .json .svg .png .woff2 .txt`, refuses symbolic links, submodules and a
+total over 5 MB, and copies the files to the version folder below. An install from the default
+repository takes the same checks on the staged folder (section 15.3). No code runs on the host at
+install.
+
+**The store.** The root stays `~/.vector-trading/plugins-js/` (the folder `VT_PLUGINS_JS_DIR`
+names, when set):
+
+```text
+plugins-js/<name>/<version>/...            the files; <version> is the manifest's version, never a commit
+plugins-js/<name>/<version>/install.json   {"source": {"id", "url", "index_commit"}, "commit", "folder"}
+plugins-js/<name>/current.json             {"version", "pinned": bool, "installed_at"}: what the tab loads
+```
+
+* **`latest` is a remote fact**, a field of the catalog (section 15), not a folder. Locally the
+  active version is `current.json`. The URL `/plugins-static/<name>/<version>/` already carries
+  the version, so the iframe `src` does not change.
+* **A version number is immutable.** Installing a version number that exists with a different
+  commit is refused (`bump the version`). A yanked version installs only when it is named
+  (`--version`, with `--allow-yanked`, or `allow_yanked` in section 16), never as `latest`; an
+  installed yanked version shows a warning.
+* **Update never runs by itself.** `js-update` prints the diff of the manifest (`permissions`,
+  `connect`, `sends`, `host_api`) before it changes anything. When the new version **adds a
+  permission or a `connect` origin** it exits 2 and changes nothing until `--accept-changes` is
+  typed; the page asks for the same with a second checkbox (section 16.2). The old version folder
+  stays, so `js-use <name> <version>` rolls back. Nothing polls: a catalog is read only on
+  `js-versions`, `js-outdated`, `js-update`, a one-click call and the Plugins page.
+* **A pin protects.** `js-pin` records `"pinned": true`; `js-update --all` and the update check
+  skip the plugin, and `js-update <name>` refuses it unless `--to` is typed.
+* **`js-prune`** deletes every installed version except the current one and the previous one (the
+  other installed version with the newest `installed_at`).
+* **Legacy folders stay readable.** A folder named by a 40-hex commit or by `folder` (the layout
+  before this section) is found when `current.json` is absent: the host takes the newest one. The
+  first `js-install`, `js-update` or `js-use` of that plugin writes `current.json`; there is no
+  bulk migration.
+* **Re-installing the version that is current** with the same commit is `unchanged`.
 
 ### 8.3 Serving and the sandbox
 
 * `GET /plugins-static/<name>/<version>/<path>` serves the installed files read-only, with no token
   in the URL, only for an installed plugin, with the headers
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src <the connect list>; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
-  `Permissions-Policy: ()` and `X-Content-Type-Options: nosniff`.
+  `Permissions-Policy: ()` and `X-Content-Type-Options: nosniff`. An empty `connect` gives
+  `connect-src 'none'`, which a plugin with `system.read` or `usage.read` always has (section 8.1).
+  The served version is the folder `current.json` names (section 8.2).
 * The tab renders `<iframe sandbox="allow-scripts" src="/plugins-static/...">`: never
   `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms` or `allow-modals`.
   The plugin has an opaque origin, so it cannot read the app's `localStorage`, its cookies or the
   gateway token, and cannot call `/api/v1`.
 
-### 8.4 Host API 1
+### 8.4 Host API 1 and the wire protocol
 
-Wire protocol `vth.plugin.v1`: JSON messages through `postMessage`, at most 1 MB each, at most 50
+Wire protocol `vth.plugin.v1`, shared by host API 1 and 2: JSON messages through `postMessage`, at most 1 MB each, at most 50
 messages per second per plugin. The host drops a message whose `event.source` is not that
 plugin's iframe. A small shim (about 3 KB) the host serves with the plugin exposes `window.vth`.
 
 | Method | Params | Result |
 |---|---|---|
-| `vth.hello()` | none | `{host_api: 1, theme: "light" or "dark", name, version}` |
+| `vth.hello()` | none | `{host_api, theme: "light" or "dark", name, version}`; `host_api` is the value the manifest declares, `1` or `2` |
 | `vth.market.datasets()` | none | list of `{id, source, market, interval, symbols}` |
 | `vth.market.history(...)` | `{dataset, symbols?, start?, end?, limit?}`, `limit` at most 5000, times ISO-8601 UTC | columnar `{datetime[], symbol[], open[], high[], low[], close[], volume[]}` |
 | `vth.market.subscribe(...)` | `{dataset, symbols}` | a subscription id; `bar` events with the fields of a `StreamBar` |
@@ -327,10 +409,15 @@ plugin's iframe. A small shim (about 3 KB) the host serves with the plugin expos
 
 On the wire a request is `{protocol, id, method, params?}`, a response is `{protocol, id, result}`
 or `{protocol, id, error: {code, message}}` with `code` one of `PERMISSION`, `NOT_FOUND`,
-`INVALID`, `RATE_LIMITED`, `TOO_LARGE`, `INTERNAL`, and an event is `{protocol, event, subscription?,
+`INVALID`, `RATE_LIMITED`, `TOO_LARGE`, `INTERNAL`, `UNAVAILABLE` (a host that cannot serve the call, such
+as a build without the system sampler, section 8.6), and an event is `{protocol, event, subscription?,
 data}`. `market.*` needs `market.read` in the manifest. **There is no method to place or cancel an
 order, read an account, a token or a file, use the clipboard, or reach the gateway.** The
-`hostRequest` schema has exactly these eight methods, so a message with another name is invalid.
+`hostRequest` schema has exactly these eight methods of host API 1 and the six of host API 2
+(section 8.6), fourteen in all, so a message with another name is invalid. The host serves the six
+of host API 2 only to a plugin whose manifest declares `host_api` 2; to a plugin that declares 1 the
+shim defines no `vth.system` or `vth.usage`, and the host answers a raw `system.*` or `usage.*`
+request with `NOT_FOUND`, so that plugin sees nothing new.
 
 **The state of a tab.** The tab shows one of `loading`, `running`, `disconnected`, `blocked` and `crashed`.
 `running` and `disconnected` come from `vth.ui.setStatus`; the host derives the other two itself.
@@ -348,6 +435,46 @@ One sidebar item, **Plugins** (`/plugins`), opens the Python packages page with 
 **JS plugins** (the install command and the list). Each installed JS plugin is a child item that
 opens `/plugins/js/<name>?<query>` in the tab bar; the URL and its query are the view, so a reload
 or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
+
+### 8.6 Host API 2: local data (CCR-41-1)
+
+> Added by CCR-41-1. The schema and the parser are built (PLG-01); the host, the routes and the
+> shim are not built yet (PLG-04).
+
+Host API 2 adds two namespaces and two permissions, `system.read` and `usage.read`. Every method
+below is a `hostRequest` of the wire protocol of section 8.4; the six names on the wire are
+`system.sample`, `system.subscribe`, `system.unsubscribe`, `usage.summary`, `usage.subscribe` and
+`usage.unsubscribe`. A call without the permission answers `PERMISSION`.
+
+| Method | Params | Result | Rate and limits |
+|---|---|---|---|
+| `vth.system.sample()` | `{metrics?}`, a non-empty subset of `cpu`, `memory`, `disk`, `network`, `process` (default: all five) | one `SystemSample` | 1 call per second |
+| `vth.system.subscribe({metrics, interval_ms})` | `metrics` as above, required; `interval_ms` 1000 to 60000, default 2000 | a subscription id; `system` events with a `SystemSample` | one host-side sampler shared by all tabs; one event per interval; paused while the tab is hidden |
+| `vth.usage.summary({since?, until?, group_by})` | `group_by` is `day`, `model` or `harness`; `since` and `until` are ISO-8601 UTC | `{rows: [{key, turns, input_tokens, output_tokens, cache_tokens, cost_usd, cost_known}], revision}`, at most 400 rows | 1 call per 2 seconds |
+| `vth.usage.subscribe({group_by, since?})` | nothing else | a subscription id; `usage` events `{rows, revision}` when a new turn is stored | the host polls at most every 5 seconds; one event per change |
+| `vth.system.unsubscribe({subscription})` | `{subscription}` | null | |
+| `vth.usage.unsubscribe({subscription})` | `{subscription}` | null | |
+
+`SystemSample` is `{at, cpu: {percent, cores: number[]}, memory: {used, total, percent, swap_used,
+swap_total}, disk: [{mount, fs, used, total}], network: {rx_bytes_per_s, tx_bytes_per_s}, process:
+{pid, cpu_percent, rss, threads, uptime_s}}`. `at` is the sample time in UTC; a key besides `at` is
+present only when its metric was asked for. Network is the totals of all interfaces only: no
+address and no connection list. Disk lists real filesystems only (no `/proc`, `/sys` or tmpfs).
+`process` is the vth server process only; no other process is ever listed. The numbers describe the
+machine that runs the vth server, and the tab says "this server".
+
+A usage row's `key` is a day (`YYYY-MM-DD`, UTC), a model or a harness name. A figure the harness
+did not report is `null` and `cost_known` is `false`: it is never 0, and a plugin shows "unknown".
+The rows read only token and cost figures and the `harness` and `model` of a stored turn: **never
+message text, a session title or an id.** `revision` changes when a turn is stored.
+
+**How it keeps the sandbox.** The host page, not the iframe, calls the authenticated gateway
+(`GET /api/v1/system/sample`, `GET /api/v1/usage/summary`), as it does for `market.history`, and
+forwards the answer by `postMessage`; the iframe keeps its opaque origin, no token and no
+`/api/v1`. The routes check the plugin's manifest permission, as `/plugins-js/{name}/datasets`
+does. A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
+A build that cannot sample (no `psutil`) answers `UNAVAILABLE`, and the plugin shows that. The
+limits of section 8.4 (1 MB, 50 messages per second per plugin) are unchanged.
 
 ## 9. The JSON of `vth plugins`
 
@@ -398,7 +525,8 @@ or a page reads `installed` and `reviews`, and `items` stays for the readers of 
 The command and the server's `GET /api/v1/plugins-js` (which adds `schema`) return this one
 document, built by one reader: the plugins are the folders `<name>/<version>/` under
 `~/.vector-trading/plugins-js` (the folder `VT_PLUGINS_JS_DIR` names, when set) that the host
-serves, `<version>` being the commit or `folder`, so a plugin that is `ok` here is served and a
+serves, `<version>` being the commit or `folder` for the layout built today and the manifest's
+version for the layout of section 8.2 (CCR-41-2), so a plugin that is `ok` here is served and a
 plugin that is `broken` is not. `js-install` writes that layout and nothing else a host reads:
 `install.json` beside the version folder is a note about the source, and `.reviews/` is not a
 plugin name, so neither is listed or served.
@@ -423,6 +551,14 @@ not serve is `broken`, with the name as `title`, an empty `version`, `entry` and
 | `checks` | the `checks` below, as counted when it was installed |
 | `status` | `ok` or `broken` |
 | `error` | as in `items` |
+
+> Changed by CCR-41-3, not built yet (PLG-02). Each entry of `items` and of `installed` gains
+> three fields: `current` (the version `current.json` names, or the legacy folder's name),
+> `pinned` (bool, false when there is no `current.json`) and `versions` (the installed versions,
+> newest `installed_at` first, each `{version, commit, installed_at}`). `source` may also be
+> `{kind: "catalog", id, url, index_commit}` for an install from a source (section 15). A plugin
+> whose manifest declares `host_api` 2 is `ok` when this host serves host API 2, and `broken`
+> with `host_api must be 1 or 2` otherwise. No existing field changes.
 
 `checks` (`JsPluginChecks`), the result of the install checks of section 8.2:
 `{files, bytes, limit_bytes, types_allowed, symlinks, submodules}`. `files` is the number of
@@ -465,6 +601,41 @@ or Git LFS) and a git failure exit 1 and keep no review, because a review holds 
 file is read back with the same rules as the manifest of an installed plugin; a file that is not
 a valid review is left out of `reviews`.
 
+### 9.5 `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune` (`vt.plugins.js.change.v1`)
+
+> CCR-41-3, not built yet (PLG-02).
+
+The document of section 9.4 with `action` one of `js-install`, `js-remove`, `js-update`, `js-use`,
+`js-pin`, `js-unpin` or `js-prune`, and two more fields: `diff` (null, or the change of the
+manifest `{permissions: {added, removed}, connect: {added, removed}, sends: {before, after},
+host_api: {before, after}}`) and `pruned` (the removed versions, `[]` unless `js-prune`). `status`
+gains `needs_accept`: `js-update` found a new permission or `connect` origin and `--accept-changes`
+was not typed; nothing changed, `after` is what the update would give, and the exit code is 2.
+`js-pin`, `js-unpin` and `js-use` return `changed` or `unchanged` with `before` and `after` of the
+current version. `--all` returns one such document per plugin, as NDJSON lines with `--ndjson` and
+a list under `items` with `--json`. Exit codes: 0 for `changed`, `unchanged` and `dry_run`, 1 for
+a refusal, 2 for `needs_accept`.
+
+### 9.6 `js-versions` (`vt.plugins.js.versions.v1`)
+
+> CCR-41-3, not built yet (PLG-03).
+
+`{name, source, revision, latest, versions}`: `source` is the source id, `revision` the catalog
+revision it was read at, `latest` the catalog's latest version, `versions` the released versions,
+newest first, each `{version, yanked, installed, current}` (all but `version` booleans).
+
+### 9.7 `js-outdated` (`vt.plugins.js.outdated.v1`)
+
+> CCR-41-3, not built yet (PLG-03).
+
+`{checked_at, sources, items}`: `checked_at` is a UTC time; `sources` is one `{id, revision, status,
+error}` per default source of the JS family, `status` `ok` or `failed`; `items` is one row per
+installed plugin `{name, current, latest, pinned, yanked, update_available, adds_permission,
+adds_host}` (`latest` is null when the source does not hold the plugin; `update_available` is
+false for a pinned plugin). The Plugins page reads the same facts from `GET /api/v1/plugins/catalog`
+(section 16.1). A catalog read is cached for 10 minutes and makes at most one network call per
+source per 60 seconds.
+
 ## 10. Trust and outbound data
 
 * **A Python package is arbitrary code** that runs with the person's rights and, for a connector,
@@ -474,14 +645,38 @@ a valid review is left out of `reviews`.
   **Install only from a repository you trust**: `vth plugins install` prints this sentence, and the
   docs start with it. There is no signing yet.
 * **A JS plugin is not trusted code**: the sandbox of section 8.3 is the boundary, and the
-  manifest's `connect` and `sends` are what the person reviews. Python and JS installs stay
-  terminal-only.
-* **This spec adds no outbound path.** It changes types, a manifest parser and text. The folder
-  install uses the git and pip settings and the one outbound sentence of
+  manifest's `connect` and `sends` are what the person reviews. An install from a **free** URL
+  or path stays terminal-only; an install from a default repository is by name and version, from
+  a terminal or by one click (section 16).
+* **Sections 1 to 8.5 add no outbound path.** They change types, a manifest parser and text. The
+  folder install uses the git and pip settings and the one outbound sentence of
   [Spec 37](37_PLUGIN_PACKAGES.md) section 12; `js-install` uses the git settings of section 7.3
   of that spec and runs no pip. The first JS plugin that connects anywhere, and the first
   source or connector that moves into a community repository, each carry their own review of the
   data they send.
+* **Local data stays in the browser (section 8.6).** A plugin with `system.read` or `usage.read`
+  has no `connect`, no token and no gateway. The host page reads the numbers of this machine's
+  vth server and hands them to the iframe by `postMessage`; nothing is sent anywhere. A plugin
+  that needs local data and the internet is refused until the owner decides otherwise.
+* **A plugin source is one outbound path (section 15).** A catalog read or an install contacts the
+  host of a default repository, and only when a person asks for it (a command, the Plugins page, a
+  click). The sentence for [Spec 37](37_PLUGIN_PACKAGES.md) section 12 is **proposed** by CCR-41-4
+  and waits for the owner's words; until the owner approves it, no card builds the read. Updates
+  never run by themselves, and an update that widens a permission or a host needs a second,
+  separate consent (`--accept-changes`, or the second checkbox).
+* **One click replaces a typed command for the default repositories (section 16).** A JS plugin is
+  bounded by its sandbox. **A Python package is arbitrary code** that the build, the check and
+  every later load run with the person's rights; a click starts it, not a command typed in a
+  terminal. The safeguards are the review before the install, a confirmation that is a separate
+  call bound to the session, a guard that accepts only the person's own UI session on the machine
+  that runs the server, the one default repository, the commit shown and pinned, yanking, and
+  the audit line. **What is left over:** (a) a malicious or compromised commit in a default
+  repository, run by a person who clicks without reading; there is no signing yet. (b) A program
+  that holds the person's UI-session credential and forges the headers can call the routes; the
+  origin and header checks stop web pages and honest mistakes, not that program, as
+  [Spec 37](37_PLUGIN_PACKAGES.md) section 5 already says of its terminal check (a guard rail,
+  not a wall). (c) A malicious JS plugin is bounded by the sandbox, not by this guard. A
+  **free `--url`, `--folder` or `--path` is never reachable by a click.**
 
 ## 11. CCR record
 
@@ -502,7 +697,17 @@ pointer when its owner next edits it.
 | CCR-37-5 | Sections 6 step 6 and 8: the check child imports the entry points of the group the `kind` names and runs the conformance function offline; `provides` for `source` lists source ids. | Spec 37 sections 6, 8 |
 | CCR-37-6 | Sections 3 and 9: `list` returns every installed distribution that registers one of the three groups plus the two catalog names; `kind` gains `source`, `group` gains `vector_trading.sources`, a git `source` gains `folder`; the change result gains `manifest` and the status `dry_run` (sections 9.1 and 9.2 here). | Spec 37 sections 3, 9 |
 | CCR-37-7 | Sections 5, 7 and 12 do not change: terminal only, the same environment rule, the same git settings, the same locking. | Spec 37 |
-| CCR-37-8 | Section 1 and a new section 15: `vth plugins js-install`, `js-remove` and `js-list` ([section 8.2](#82-install-terminal-only) here). | Spec 37 |
+| CCR-37-8 | Section 1 and a new section 15: `vth plugins js-install`, `js-remove` and `js-list` ([section 8.2](#82-install-update-and-versions) here). | Spec 37 |
+| CCR-37-9 | Section 2: the core ships the **default plugin repositories as data** (`vector_trading/data/plugin_sources.default.json`: one for JS plugins and one for Python packages). The code names no repository. A catalog name installs from there without `--folder`. No person, command or file adds a source. | Spec 37 section 2 |
+| CCR-37-10 | Section 5: install, update, remove, use and pin **from the default repositories, by name and version**, are allowed from the person's own terminal and from the Plugins page of the web or desktop app on the machine that runs the server, through the two-step API and the guard of [section 16](#16-the-one-click-change-api-ccr-41-5). A free `--url`, `--folder` or `--path` stays terminal-only. | Spec 37 sections 5, 15 |
+| CCR-37-11 | Section 12: the outbound sentence of a catalog read and an install from a default repository, **proposed**, not in force until the owner approves its words. | Spec 37 section 12 |
+| CCR-37-12 | Section 15: the JS version folder is `<name>/<version>/` with `current.json`; `js-install` gains `--version` and `--allow-yanked`; the commit is no longer the folder name. | Spec 37 section 15 |
+| CCR-37-13 | Sections 3, 4 and 6: Python packages have versions. `install <name> [--version V] [--allow-yanked]` from the default repository, `update`, `pin`, `unpin`; `list` items gain `latest`, `update_available`, `pinned`, `yanked`; `pins.json` holds the pins of both kinds. | Spec 37 sections 3, 4, 6 |
+| CCR-41-1 | Sections 8.1, 8.4 and the new 8.6: `host_api` is 1 or 2; permissions `system.read` and `usage.read` (host API 2 only, empty `connect`); six methods (`system.sample`, `system.subscribe`, `system.unsubscribe`, `usage.summary`, `usage.subscribe`, `usage.unsubscribe`), the events `system` and `usage`, the error code `UNAVAILABLE`; the `hostRequest` schema has fourteen methods. | this spec, `vth-plugin.schema.json`, `manifest.py` |
+| CCR-41-2 | Sections 8.2 and 8.3: the version store, `current.json`, `install.json`, the update, pin, rollback and prune commands, `--accept-changes`, the legacy fallback. | this spec |
+| CCR-41-3 | Section 9: `current`, `pinned` and `versions` on `js-list`; the documents of sections 9.5 to 9.7. | this spec |
+| CCR-41-4 | Sections 10 and 15: one catalog document for JS plugins and Python packages with a version locator (a `folder` for JS, a `commit` for Python), immutable versions, `latest` computed, yank, the `PluginSource` seam, the shipped list of default sources; the proposed outbound sentence. User-added sources are not allowed. | this spec, `catalog.py` |
+| CCR-41-5 | Section 16 and the guard of sections 8.2 and 10: the two-step change API `vt.plugins.change.prepare.v1` (catalog, prepare, apply, jobs, pin), its guard, the review, the audit line. | this spec, `vth-plugin.schema.json` |
 
 ## 12. Tests
 
@@ -515,8 +720,20 @@ pointer when its owner next edits it.
 * `append_bars`: upsert with the new bar winning, an identical update is 0, nothing before the first
   bar, nothing after `now`, the dataset lock, a missing dataset.
 * `parse_package_manifest`: the good manifest and one case per rule of section 5.1.
-* `parse_js_manifest` and the JSON Schema agree on a table of valid and invalid manifests; every
-  host API message of section 8.4 is valid or invalid as stated; no method places an order.
+* `parse_js_manifest` and the JSON Schema agree on a table of valid and invalid manifests, including
+  `host_api` 1 and 2, the two local-data permissions and the empty-`connect` rule; every host API
+  message of sections 8.4 and 8.6 is valid or invalid as stated; no method places an order; the
+  fourteen methods of the schema are the fourteen of this spec.
+* The documents of the change API (section 16): every field and refusal of `changePrepareRequest`,
+  `changePrepareResponse`, `changeApplyRequest`, `changeJob`, `changePinRequest`, `changeRefusal`,
+  `catalogListing` and `auditLine` is valid or invalid as stated, and no request can carry a URL or
+  a path.
+* `tests/python/test_plugin_catalog.py`: `parse_catalog` reads a good JS and a good Python catalog
+  and refuses a yanked `latest`, a `latest` that is not the highest release, a missing folder, a
+  folder whose manifest names another plugin or version, a Python version with both or neither of
+  `folder` and `commit`, a Python `commit` that is not 40 hex, and every other rule of section
+  15.2; the JSON Schema agrees on the structure; `parse_source_list` reads the shipped list and
+  refuses a URL that is not `https://`; a fake source satisfies `PluginSource`.
 * `check_source` on the built-in `binance` source (static, and with a mock transport), on every
   built-in source, and on broken sources; `check_algo` on an iceberg algorithm and broken ones;
   `check_connector` on the fake connectors and broken ones; no check opens a socket.
@@ -530,6 +747,8 @@ pointer when its owner next edits it.
 - [ ] `check_source`, `check_algo` and `check_connector` accept the built-ins and refuse a broken class with every problem listed.
 - [ ] The JSON Schema and the Python parser agree on the JS manifest.
 - [ ] The JS host API has no method that orders, reads an account or reaches the gateway.
+- [ ] A manifest with `system.read` or `usage.read` has no `connect` and declares `host_api` 2; a plugin that declares 1 sees no local-data method.
+- [ ] `parse_catalog` refuses a yanked `latest`, a `latest` that is not the highest release and a missing folder.
 - [ ] The fields of `vth plugins list`, `install`, `js-list` and `js-install` are the ones of section 9.
 
 ## 14. Tasks
@@ -544,3 +763,255 @@ pointer when its owner next edits it.
 | COM-06 | The JS plugins repository and its first plugin | COM-05 | not built |
 | COM-08 | `docs/extending/` and the templates | COM-02, COM-04, COM-05 | not built |
 | COM-09 | The sources outside the official four leave core | COM-02, COM-04 | built |
+| PLG-01 | CCRs of sections 8, 9, 10, 15 and 16, `host_api` 2 in the manifest and the schema, `catalog.py` | COM-05 | built |
+| PLG-02 | The version store: `<name>/<version>/`, `current.json`, `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune`, the `--accept-changes` diff, the legacy fallback, `js-list` fields | PLG-01 | not built |
+| PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
+| PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | not built |
+| PLG-12 | The catalog `index.json` of the Python community repository, `0.1.0` for each package, and its CI | PLG-01 | not built |
+| PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | not built |
+| PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | not built |
+| PLG-15 | The Plugins page: install, remove, version choice, review, update, roll back, pin | PLG-14 | not built |
+
+## 15. The plugin catalog and sources (CCR-41-4)
+
+> Added by CCR-41-4. `catalog.py` (the types, `parse_catalog`, `parse_source_list`,
+> `PluginSource`) and the schema in `vth-plugin.schema.json` are built (PLG-01); the `github`
+> source, the shipped list file and the commands are not built yet (PLG-03).
+
+A JS plugin or a Python package has released versions and one of them is `latest`. One catalog
+document, `vth.plugin.catalog.v1`, lists them for one **family**: `js` or `python`. A **source**
+publishes a catalog. The core installer takes only a folder of plain files from a JS source, or a
+`url`, a `folder` and a `commit` from a Python one, so a later service is another entry of the
+shipped list and needs no change of the installer.
+
+### 15.1 Versions in a repository
+
+```text
+vth-plugins/   plugins/index.json                     the JS catalog
+               plugins/yahoo-chart/1.0.0/             vth-plugin.json  index.html  main.js  style.css
+               plugins/yahoo-chart/1.1.0/
+vth-community/ index.json                             the Python catalog
+               execution/exec/  broker/connectors/  data/okx/ ...   the packages, each with its own pyproject.toml
+```
+
+* **JS**: one folder per released version, **immutable once on the default branch**: a released
+  folder is never edited. Marking a release `latest` is adding its folder and its catalog line in
+  one commit; there is no pointer to move.
+* **Python**: a package keeps its one folder. Releasing a version is bumping `[project].version`
+  in its `pyproject.toml`, merging, and adding one catalog line `{"version", "commit"}` in the next
+  commit, where `commit` is the merge commit that holds that version. A package is built by pip
+  from its folder at a commit (Spec 37 section 6), so a copy of the folder per version would only
+  duplicate source and tests. A catalog line is never edited except `yanked`.
+* **A bad release is yanked, never deleted**, so an older version stays reachable for a rollback.
+
+### 15.2 The catalog document
+
+```json
+{"schema": "vth.plugin.catalog.v1", "plugins": [
+  {"name": "yahoo-chart", "title": "Yahoo chart", "latest": "1.1.0", "versions": [
+    {"version": "1.0.0", "folder": "plugins/yahoo-chart/1.0.0", "yanked": false},
+    {"version": "1.1.0", "folder": "plugins/yahoo-chart/1.1.0", "yanked": false}]}]}
+```
+
+```json
+{"schema": "vth.plugin.catalog.v1", "plugins": [
+  {"name": "vector-trading-exec", "kind": "execution", "folder": "execution/exec",
+   "title": "Exec algorithms", "latest": "0.1.0", "versions": [
+    {"version": "0.1.0", "commit": "0123456789abcdef0123456789abcdef01234567", "yanked": false}]}]}
+```
+
+`catalog.parse_catalog(text, *, family, source_id, revision, manifest_of=None)` is the parser, and
+the CI of each repository enforces the same rules. A catalog that breaks a rule is refused whole
+with a `ConfigError` that names the plugin and the rule. For `js`, `manifest_of(folder)` is
+required and gives the `vth-plugin.json` text of a folder at that revision, or `None` when the
+folder is missing, so the parser opens no file or network itself. For `python` the parser reads the
+document only: the CI checks that at each `commit` the folder's `pyproject.toml` has that name and
+version, and that every catalog commit is reachable from the default branch.
+
+| Rule | |
+|---|---|
+| family | a `js` catalog holds only JS plugins and a `python` catalog only packages, so a plugin repository cannot list code that runs on the host |
+| keys | `schema` and `plugins`. A JS plugin has `name`, `title`, `latest`, `versions` and optionally `kind` (only `js`); a Python plugin has `name`, `title`, `kind`, `folder`, `latest`, `versions`. A JS version has `version`, `folder` and optionally `yanked`; a Python version has `version`, `commit` and optionally `yanked`. Any other key, and any repeated key, is refused |
+| size | the text is at most 1 MB; at most 200 plugins and 200 versions per plugin |
+| `name` | JS: as in section 8.1. Python: the PEP 503 name, `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64. Unique in the catalog. `title`: one line, 1 to 80 characters |
+| `kind` (Python) | `source`, `execution` or `connector`; `folder` is `data/<name>`, `execution/<name>` or `broker/<name>` to match, by the folder rule of section 7 |
+| `version` | `major.minor.patch` with an optional `-prerelease`, unique per plugin. Order is semver precedence |
+| locator | **JS: a `folder`, exactly `plugins/<name>/<version>`**; it exists at the revision and its `vth-plugin.json` is valid and has the same `name` and `version`. **Python: a `commit`, 40 lower-case hex characters, and never a `folder`**; two versions never name one commit. A Python version with both a `folder` and a `commit`, or with neither, is refused. A yanked version's locator must be valid too |
+| `latest` | one of the versions, **not yanked**, and **the highest version that is neither a prerelease nor yanked**: it is computed, never chosen. A plugin with no such version is refused |
+| yank | `"yanked": true` keeps the version installable when it is named and hides it from `latest`; an installed yanked version shows a warning |
+
+### 15.3 `PluginSource`
+
+```python
+@dataclass(frozen=True)
+class CatalogVersion: version: str; folder: str | None; commit: str | None; yanked: bool
+@dataclass(frozen=True)
+class CatalogEntry: name: str; title: str; kind: str; folder: str | None; latest: str; versions: tuple[CatalogVersion, ...]
+@dataclass(frozen=True)
+class Catalog: source_id: str; family: Family; revision: str; plugins: tuple[CatalogEntry, ...]
+@dataclass(frozen=True)
+class Staged: path: Path; revision: str
+
+class PluginSource(Protocol):
+    id: str            # ^[a-z0-9-]+$, such as "github"
+    kind: Family       # "js" or "python"
+    url: str           # the https repository
+    hosts: tuple[str, ...]   # what the source connects to, shown to the person
+    sends: str         # one sentence on what leaves the machine, shown in the review
+    def catalog(self) -> Catalog: ...      # read-only, no side effect
+    def stage(self, name: str, version: str, revision: str, into: Path) -> Staged: ...
+```
+
+`revision` is a commit SHA or any opaque pin: everything of one install is read at the revision of
+its catalog, so the install is reproducible and pins the commit as Spec 37 requires. For a JS
+plugin the installer takes `Staged.path`, runs the install checks of section 8.2 (the manifest,
+the extension allow-list, no symbolic link or submodule, 5 MB), copies the files to
+`<name>/<version>/` and writes `install.json`; it reads nothing else of a source. A Python source
+never stages: pip builds the package from `url`, the entry's `folder` and the version's `commit`
+under the steps of [Spec 37](37_PLUGIN_PACKAGES.md) section 6. The only source built is `github`,
+git over https; a later service is another `PluginSource` added to the shipped list by a Spec 37
+CCR and a release. **There is no entry-point group for sources**: nothing a person installs can
+register one.
+
+### 15.4 The shipped list of default sources
+
+The default repositories are **data, not code**: `vector_trading/data/plugin_sources.default.json`,
+read by `catalog.parse_source_list`:
+
+```json
+[{"id": "github", "kind": "js", "url": "https://github.com/<owner>/<plugins repository>", "title": "Plugins"},
+ {"id": "github", "kind": "python", "url": "https://github.com/<owner>/<community repository>", "title": "Community packages"}]
+```
+
+`(id, kind)` is unique; `url` follows the URL rule of Spec 37 section 4 (`https://`, no user,
+password, query, fragment or dot segment). The file ships with the release; **no command, route
+or file edits it at run time, and there is no user sources file**, so no program that can write a
+file can point the page at its own repository. No screen lists a pending, unreviewed or
+user-added repository. `vth plugins source list` prints the list and is read-only; there is no
+`source add` and no `source remove`. The `github` source reads a repository with `git` over https
+under the settings, the environment rule and the commit pinning of
+[Spec 37](37_PLUGIN_PACKAGES.md) section 7 (no redirect, no LFS, no bundle URI,
+`GIT_TERMINAL_PROMPT=0`): `ls-remote HEAD`, a blobless no-checkout clone, and `cat-file` of the
+catalog and of a JS version folder's blobs at that commit. It names the host class `github.com`
+over https and **no repository**.
+
+### 15.5 What a catalog read and an install send (proposed)
+
+A catalog read or an install sends git smart-HTTP requests to `github.com` for the path of a
+default repository (the URL path, git protocol headers, the machine's IP address and git's user
+agent) and the person's own credentials to their own git credential helper. For a Python package
+the install adds what Spec 37 section 12 already allows for a build. It sends nothing about the
+machine, the installed plugins, the usage or the datasets. It runs only on a command, on the
+Plugins page's own request or on a click; there is no background polling and no call at start-up.
+This is the sentence CCR-41-4 proposes for Spec 37 section 12; it is not in force until the owner
+approves its words (section 10).
+
+## 16. The one-click change API (CCR-41-5)
+
+> Added by CCR-41-5. The documents are fixed in `vth-plugin.schema.json` (`$defs`, built by
+> PLG-01); the routes, the guard and the page are not built yet (PLG-14, PLG-15). The owner asked
+> for one-click install and remove from the default repositories on 2026-12-14, for plugins and
+> packages.
+
+One contract serves JS plugins and Python packages: **`vt.plugins.change.prepare.v1`**. A change
+is two calls. `prepare` resolves the version in the catalog, stages and inspects (the git clone,
+the manifest, the inspect and the build rule of Spec 37 section 6; **no pip install, nothing
+copied**), keeps the exact plan on the server and returns what the person must read. `apply` runs
+only that plan.
+
+```text
+GET  /api/v1/plugins/catalog?kind=js|python      -> catalogListing
+POST /api/v1/plugins/changes/prepare             changePrepareRequest  -> changePrepareResponse
+POST /api/v1/plugins/changes/apply               changeApplyRequest    -> changeApplyResponse
+GET  /api/v1/plugins/changes/jobs/{job_id}       -> changeJob
+POST /api/v1/plugins/pin                         changePinRequest      -> changePinResponse
+```
+
+### 16.1 The documents
+
+| `$defs` name | Fields |
+|---|---|
+| `catalogListing` | `{schema: "vt.plugins.catalog.v1", kind, revision, checked_at, changes, reason, entries}`. `entries` is one `{name, title, kind, latest, versions: [{version, yanked}], installed, current, pinned, update_available}` per plugin of the default catalog; `changes` and `reason` are those of `vt.plugins.list.v1` (Spec 37 section 3): the page offers a click only when `changes` is `terminal` |
+| `changePrepareRequest` | `{kind: "js"\|"python", action: "install"\|"update"\|"remove"\|"use", name, version?: "latest"\|X.Y.Z, allow_yanked?: bool}`. `version` defaults to `latest`. `use` is JS only and names an installed version (a rollback needs no download); a Python rollback is `install` of an older catalog version. **There is no `url`, no `path` and no `commit`: any other field is invalid** |
+| `changePrepareResponse` | `{confirm_id, expires_at, review}` |
+| `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed |
+| `changeApplyRequest` | `{confirm_id}` and nothing else |
+| `changeApplyResponse` | `{job_id}` |
+| `changeJob` | `{state: "running"\|"succeeded"\|"failed", stage, result, error}`; `stage` is `resolve`, `inspect`, `stage`, `check`, `install`, `verify` or null; `result` is `vt.plugins.change.v1` (Spec 37 section 9) for `python` and `vt.plugins.js.change.v1` (section 9.4) for `js`, null until the job ends |
+| `changePinRequest`, `changePinResponse` | `{kind, name, version}` (`version` null unpins) and `{kind, name, pinned, version}`. A pin changes no code, takes the same guard and no `confirm_id` |
+| `changeRefusal` | `{code, reason, message}`: `code` is `FORBIDDEN`, `NOT_FOUND`, `INVALID`, `RATE_LIMITED`, `BUSY` or `UNAVAILABLE`; `reason` is one of section 16.3 |
+| `auditLine` | one line of `~/.vector-trading/plugins/audit.jsonl`, section 16.5 |
+
+### 16.2 What the person sees before anything is installed
+
+One screen, the review: kind, name, `from_version -> to_version`, the full commit and the
+repository, the manifest, and the `widened` block that highlights a new permission or host on an
+update. A chosen yanked version shows "yanked version, chosen on purpose". A Python package shows
+the banner "This runs code on this computer with your rights" and a required checkbox. The button
+reads `Install <name> <version> (<commit7>)`, and only a click on it calls `apply`. A widened
+update needs its own second checkbox (what `--accept-changes` is in the terminal). `prepare` takes
+`version: "latest"` by default; the page offers a version dropdown (the non-yanked versions with
+`latest` marked; **Show yanked** reveals the others behind the "chosen on purpose" checkbox, which
+sets `allow_yanked`) beside **Install**, **Update**, **Roll back** and **Pin**.
+
+`apply` runs only the kept plan: if the commit it resolves now differs from the reviewed one it
+refuses with `commit_moved`. The plan runs as a background job with the stages of Spec 37 section
+6 (`resolve`, `inspect`, `stage`, `check`, `install`, `verify`) and the same functions as the
+terminal: the build rule, the stage rule, the check child, the environment rule that drops the
+`VT_*` credentials from a build, and the plugins lock. One change runs at a time.
+
+### 16.3 Who may click
+
+Checked on `prepare`, `apply` and `pin`; every refusal is `FORBIDDEN` with one `reason` and
+**nothing changes**:
+
+1. The request's `extra["origin"]` is `local` (the flag `alphas._person_turns_on` already reads):
+   the web or desktop app on the machine that runs the server. Never a phone, a tablet or any
+   remote or paired device, a bot, a worker, the Father, or a chat turn's harness, which reach vth
+   as programs. Reason `not_local`.
+2. The credential is the UI session's, not a bot's or a worker's, and `VT_BOT_ID` is unset. Reason
+   `not_ui_session`.
+3. Request integrity: `Origin` equals the server's own origin (`bad_origin`); `Sec-Fetch-Site:
+   same-origin` (`bad_fetch_site`); the header `X-Requested-By: vth-ui` (`missing_requested_by`);
+   `Content-Type: application/json` (`bad_content_type`). `apply` also needs a `confirm_id` that
+   only the session that called `prepare` received: it is single use, bound to the session id,
+   valid for 120 seconds and void when the server restarts (`confirm_unknown`, `confirm_expired`,
+   `confirm_used`, `confirm_other_session`).
+4. The commit is the reviewed one (`commit_moved`) and a yanked version needs `allow_yanked`
+   (`yanked_not_allowed`).
+5. Rate limit: one change at a time (`BUSY`, reason `change_running`), `prepare` 6 per minute and
+   `apply` 10 per hour (`RATE_LIMITED`, reason `rate_limited`).
+
+The other reasons: `NOT_FOUND` with `unknown_plugin` or `unknown_version`; `INVALID` with
+`bad_request`; `UNAVAILABLE` with `frozen_bundle` (the desktop bundle cannot run pip: Python
+changes are not offered and the page says so, with `changes: "none"`), `no_git` (JS needs git 2.43
+or newer: the page says so and shows the command) or `windows_python` (Python stays `by_hand` on
+Windows).
+
+**Hard stop.** If the gateway has no credential kind that tells the UI session apart from a bot, a
+worker or a harness credential, `not_ui_session` cannot be checked, and then Python changes are
+**not offered**: only JS changes ship, and Python stays terminal-only. The guard is never weakened
+to ship Python.
+
+### 16.4 The terminal
+
+`vth plugins install <name> [--version V]` and `js-install <name> [--version V]` with no `--url`
+and no `--path` resolve from the default repository and run the same service functions. A free
+`--url`, `--folder` or `--path` stays terminal-only under the guard of Spec 37 section 5.
+
+### 16.5 The audit line
+
+Every refused `prepare`, every `apply` and every `pin` appends one JSON line (`auditLine`) to
+`~/.vector-trading/plugins/audit.jsonl`: `time`, `step` (`prepare`, `apply`, `pin`), `action`,
+`kind`, `name`, `from`, `to`, `commit`, `source_url`, `origin`, `session` (the first 16 hex
+characters of the SHA-256 of the session id), `result` (`prepared`, `changed`, `unchanged`,
+`failed`, `refused`) and `reason`. No secret and no file content.
+
+### 16.6 Tests
+
+`test_extensions_contracts.py` checks every document of 16.1 and this section's routes, reasons
+and guard words against the schema. The tests of the routes (PLG-14) must show a refusal for a bot
+credential, a worker credential, a harness turn, an origin that is not local, a wrong `Origin`, a
+missing `X-Requested-By`, a reused, expired or foreign `confirm_id`, a commit that moved and a
+yanked version without `allow_yanked`, and an allowed `prepare` then `apply` of a fixture JS
+plugin and a fixture Python package.

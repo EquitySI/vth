@@ -428,10 +428,25 @@ JS_CASES: list[tuple[dict[str, Any], bool]] = [
     (variant(entry="./index.html"), False),
     (variant(entry="main.js"), False),
     (variant(entry="https://x.example.com/a.html"), False),
-    (variant(host_api=2), False),
+    (variant(host_api=2), True),
+    (variant(host_api=3), False),
+    (variant(host_api=0), False),
+    (variant(host_api=True), False),
     (variant(host_api="1"), False),
     (variant(host_api=...), False),
     (variant(permissions=["market.write"]), False),
+    (variant(permissions=["fs.read"]), False),
+    (variant(host_api=2, permissions=["system.read"], connect=[]), True),
+    (variant(host_api=2, permissions=["usage.read"], connect=...), True),
+    (
+        variant(host_api=2, permissions=["market.read", "system.read", "usage.read"], connect=[]),
+        True,
+    ),
+    (variant(host_api=2, permissions=["system.read"]), False),  # connect is not empty
+    (variant(host_api=2, permissions=["usage.read", "market.read"]), False),
+    (variant(host_api=1, permissions=["system.read"], connect=[]), False),  # needs host_api 2
+    (variant(host_api=1, permissions=["usage.read"], connect=...), False),
+    (variant(host_api=2, permissions=["system.read", "system.read"], connect=[]), False),
     (variant(permissions=["market.read", "market.read"]), False),
     (variant(connect=["wss://*.example.com"]), False),
     (variant(connect=["ws://example.com"]), False),
@@ -466,6 +481,61 @@ def test_the_parser_reads_the_example_of_the_plan() -> None:
     assert parsed.permissions == ("market.read",)
     defaults = parse_js_manifest(json.dumps(variant(icon=..., permissions=..., connect=...)))
     assert (defaults.icon, defaults.permissions, defaults.connect) == ("plugin", (), ())
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        (
+            {"host_api": 2, "permissions": ["system.read"]},
+            r"permissions system\.read read local data, so connect must be empty",
+        ),
+        (
+            {"host_api": 2, "permissions": ["market.read", "usage.read"]},
+            r"permissions usage\.read read local data, so connect must be empty",
+        ),
+        (
+            {"host_api": 2, "permissions": ["usage.read", "system.read"]},
+            r"permissions system\.read, usage\.read read local data",
+        ),
+        (
+            {"host_api": 1, "permissions": ["system.read"], "connect": []},
+            r"permissions system\.read need host_api 2",
+        ),
+        ({"host_api": 3}, r"host_api must be 1 or 2; found 3"),
+        ({"host_api": "2"}, r"host_api must be 1 or 2"),
+        ({"host_api": True}, r"host_api must be 1 or 2"),
+    ],
+)
+def test_the_parser_names_the_local_data_and_host_api_rules(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ConfigError, match=rf"vth-plugin\.json: {message}"):
+        parse_js_manifest(json.dumps(variant(**changes)))
+
+
+def test_a_plugin_that_reads_local_data_is_read_and_one_that_declares_one_sees_no_new_permission() -> (
+    None
+):
+    local = parse_js_manifest(
+        json.dumps(variant(host_api=2, permissions=["system.read", "usage.read"], connect=[]))
+    )
+    assert (local.host_api, local.permissions, local.connect) == (
+        2,
+        ("system.read", "usage.read"),
+        (),
+    )
+    assert manifest.HOST_API_VERSIONS == (1, 2)
+    assert set(manifest.JS_LOCAL_PERMISSIONS) == {"system.read", "usage.read"}
+    assert set(manifest.JS_MARKET_PERMISSIONS) == {"market.read"}
+    assert set(manifest.JS_PERMISSIONS) == {"market.read", "system.read", "usage.read"}
+    # a host API 1 plugin keeps working as before
+    old = parse_js_manifest(json.dumps(variant()))
+    assert (old.host_api, old.permissions) == (1, ("market.read",))
+    # host API 2 may still name market.read and a host
+    assert parse_js_manifest(json.dumps(variant(host_api=2))).connect == (
+        "wss://streamer.finance.yahoo.com",
+    )
 
 
 @pytest.mark.parametrize(
@@ -505,6 +575,12 @@ def test_the_schema_is_a_valid_json_schema_with_every_method() -> None:
         "call_ui_setTitle",
         "call_ui_setStatus",
         "call_ui_setQuery",
+        "call_system_sample",
+        "call_system_subscribe",
+        "call_system_unsubscribe",
+        "call_usage_summary",
+        "call_usage_subscribe",
+        "call_usage_unsubscribe",
     }
     assert "No orders" not in json.dumps(schema)  # nothing in the schema can place an order
     assert not [m for m in schema["$defs"]["hostRequest"]["oneOf"] if "order" in json.dumps(m)]
@@ -538,6 +614,50 @@ def test_the_schema_is_a_valid_json_schema_with_every_method() -> None:
         (call("market.history", dataset="d", start="2024-01-01T00:00:00+07:00"), False),
         (call("market.subscribe", dataset="d", symbols=[]), False),
         (call("market.subscribe", dataset="d"), False),
+        (call("system.sample"), True),
+        (call("system.sample", metrics=["cpu", "memory", "disk", "network", "process"]), True),
+        (call("system.sample", metrics=["cpu"]), True),
+        (call("system.sample", metrics=[]), False),
+        (call("system.sample", metrics=["cpu", "cpu"]), False),
+        (call("system.sample", metrics=["gpu"]), False),
+        (call("system.sample", metrics="cpu"), False),
+        (call("system.sample", interval_ms=1000), False),
+        (call("system.subscribe", metrics=["cpu", "memory"]), True),
+        (call("system.subscribe", metrics=["process"], interval_ms=1000), True),
+        (call("system.subscribe", metrics=["process"], interval_ms=60000), True),
+        (call("system.subscribe", metrics=["process"], interval_ms=999), False),
+        (call("system.subscribe", metrics=["process"], interval_ms=60001), False),
+        (call("system.subscribe", metrics=["process"], interval_ms=2.5), False),
+        (call("system.subscribe", metrics=["process"], interval_ms="2000"), False),
+        (call("system.subscribe", interval_ms=2000), False),
+        (call("system.subscribe"), False),
+        (call("system.unsubscribe", subscription="s1"), True),
+        (call("system.unsubscribe"), False),
+        (call("system.unsubscribe", subscription=1), False),
+        (call("usage.summary", group_by="day"), True),
+        (call("usage.summary", group_by="model", since="2024-01-01T00:00:00Z"), True),
+        (
+            call(
+                "usage.summary",
+                group_by="harness",
+                since="2024-01-01T00:00:00Z",
+                until="2024-02-01T00:00:00Z",
+            ),
+            True,
+        ),
+        (call("usage.summary", group_by="session"), False),
+        (call("usage.summary", group_by="day", since="2024-01-01T00:00:00+07:00"), False),
+        (call("usage.summary", group_by="day", limit=10), False),
+        (call("usage.summary", since="2024-01-01T00:00:00Z"), False),
+        (call("usage.summary"), False),
+        (call("usage.subscribe", group_by="day"), True),
+        (call("usage.subscribe", group_by="model", since="2024-01-01T00:00:00Z"), True),
+        (call("usage.subscribe", group_by="model", until="2024-01-01T00:00:00Z"), False),
+        (call("usage.subscribe"), False),
+        (call("usage.unsubscribe", subscription="u1"), True),
+        (call("usage.unsubscribe"), False),
+        (call("system.read"), False),
+        (call("usage.export", group_by="day"), False),
         (call("orders.submit", symbol="BTCUSDT"), False),
         (call("fetch", url="https://example.com"), False),
         (call("hello", extra=1), False),
@@ -568,6 +688,9 @@ def test_host_responses_and_events_are_checked() -> None:
     assert not response.is_valid(
         {"protocol": "vth.plugin.v1", "id": 1, "error": {"code": "BOOM", "message": "x"}}
     )
+    assert response.is_valid(
+        {"protocol": "vth.plugin.v1", "id": 1, "error": {"code": "UNAVAILABLE", "message": "no"}}
+    )
 
     event = host_validator("hostEvent")
     bar_data = {
@@ -592,11 +715,110 @@ def test_host_responses_and_events_are_checked() -> None:
     assert event.is_valid({"protocol": "vth.plugin.v1", "event": "retry"})
     assert not event.is_valid({"protocol": "vth.plugin.v1", "event": "reload"})
 
+    sample = {"at": "2024-01-01T00:00:00Z", "cpu": {"percent": 3.5, "cores": [1.0, 6.0]}}
+    assert event.is_valid(
+        {"protocol": "vth.plugin.v1", "event": "system", "subscription": "s1", "data": sample}
+    )
+    assert not event.is_valid({"protocol": "vth.plugin.v1", "event": "system", "data": sample})
+    assert not event.is_valid(
+        {"protocol": "vth.plugin.v1", "event": "system", "subscription": "s1", "data": {}}
+    )
+    assert not event.is_valid(
+        {"protocol": "vth.plugin.v1", "event": "system", "subscription": "s1", "data": "x"}
+    )
+    summary = {"rows": [USAGE_ROW], "revision": "r1"}
+    assert event.is_valid(
+        {"protocol": "vth.plugin.v1", "event": "usage", "subscription": "u1", "data": summary}
+    )
+    assert not event.is_valid({"protocol": "vth.plugin.v1", "event": "usage", "data": summary})
+    assert not event.is_valid(
+        {"protocol": "vth.plugin.v1", "event": "usage", "subscription": "u1", "data": {"rows": []}}
+    )
+
     reported = host_validator("pluginEvent")
     assert reported.is_valid({"protocol": "vth.plugin.v1", "event": "alive"})
     assert reported.is_valid({"protocol": "vth.plugin.v1", "event": "violation", "data": "x"})
     assert not reported.is_valid({"protocol": "vth.plugin.v1", "event": "orders"})
     assert not reported.is_valid({"protocol": "vth.plugin.v1", "event": "error", "data": "x" * 501})
+
+
+USAGE_ROW: dict[str, Any] = {
+    "key": "2024-01-01",
+    "turns": 3,
+    "input_tokens": 1200,
+    "output_tokens": 300,
+    "cache_tokens": 0,
+    "cost_usd": 0.42,
+    "cost_known": True,
+}
+FULL_SAMPLE: dict[str, Any] = {
+    "at": "2024-01-01T00:00:00Z",
+    "cpu": {"percent": 12.5, "cores": [10.0, 15.0]},
+    "memory": {
+        "used": 8_000_000_000,
+        "total": 16_000_000_000,
+        "percent": 50.0,
+        "swap_used": 0,
+        "swap_total": 2_000_000_000,
+    },
+    "disk": [{"mount": "/", "fs": "ext4", "used": 100, "total": 200}],
+    "network": {"rx_bytes_per_s": 1024.5, "tx_bytes_per_s": 0},
+    "process": {"pid": 42, "cpu_percent": 1.5, "rss": 100_000_000, "threads": 12, "uptime_s": 60.2},
+}
+
+
+def test_the_system_sample_and_the_usage_summary_have_the_fields_of_the_plan() -> None:
+    sample = host_validator("result_system_sample")
+    assert sample.is_valid(FULL_SAMPLE)
+    assert sample.is_valid({"at": "2024-01-01T00:00:00Z"})
+    assert sample.is_valid({"at": "2024-01-01T00:00:00Z", "disk": []})
+    assert not sample.is_valid({k: v for k, v in FULL_SAMPLE.items() if k != "at"})
+    assert not sample.is_valid({**FULL_SAMPLE, "at": "2024-01-01T00:00:00+07:00"})
+    assert not sample.is_valid({**FULL_SAMPLE, "hostname": "box"})
+    assert not sample.is_valid({**FULL_SAMPLE, "network": {"rx_bytes_per_s": 1}})
+    assert not sample.is_valid({**FULL_SAMPLE, "network": {**FULL_SAMPLE["network"], "ip": "x"}})
+    assert not sample.is_valid(
+        {**FULL_SAMPLE, "process": {**FULL_SAMPLE["process"], "cmdline": "x"}}
+    )
+    assert not sample.is_valid({**FULL_SAMPLE, "disk": [{"mount": "/"}]})
+    assert not sample.is_valid({**FULL_SAMPLE, "cpu": {"percent": -1, "cores": []}})
+    assert {k for k in FULL_SAMPLE} == {"at", "cpu", "memory", "disk", "network", "process"}
+
+    summary = host_validator("result_usage_summary")
+    assert summary.is_valid({"rows": [], "revision": "0"})
+    assert summary.is_valid({"rows": [USAGE_ROW], "revision": "r1"})
+    unknown = {
+        **USAGE_ROW,
+        "input_tokens": None,
+        "output_tokens": None,
+        "cache_tokens": None,
+        "cost_usd": None,
+        "cost_known": False,
+    }
+    assert summary.is_valid({"rows": [unknown], "revision": "r1"})
+    assert not summary.is_valid({"rows": [USAGE_ROW]})
+    assert not summary.is_valid({"rows": [{**USAGE_ROW, "text": "hello"}], "revision": "r"})
+    assert not summary.is_valid({"rows": [{**USAGE_ROW, "session": "s1"}], "revision": "r"})
+    assert not summary.is_valid({"rows": [{**USAGE_ROW, "cost_known": None}], "revision": "r"})
+    assert not summary.is_valid({"rows": [{**USAGE_ROW, "turns": -1}], "revision": "r"})
+    assert not summary.is_valid({"rows": [{"key": "x"}], "revision": "r"})
+    assert summary.is_valid({"rows": [USAGE_ROW] * 400, "revision": "r"})
+    assert not summary.is_valid({"rows": [USAGE_ROW] * 401, "revision": "r"})
+
+
+def test_the_results_of_the_new_methods_are_the_ones_of_the_plan() -> None:
+    assert host_validator("result_system_subscribe").is_valid("s1")
+    assert not host_validator("result_system_subscribe").is_valid(1)
+    assert host_validator("result_usage_subscribe").is_valid("u1")
+    assert host_validator("result_system_unsubscribe").is_valid(None)
+    assert host_validator("result_usage_unsubscribe").is_valid(None)
+    assert not host_validator("result_usage_unsubscribe").is_valid("x")
+    hello = host_validator("result_hello")
+    for version in (1, 2):
+        assert hello.is_valid(
+            {"host_api": version, "theme": "dark", "name": "a", "version": "1.0.0"}
+        )
+    assert not hello.is_valid({"host_api": 3, "theme": "dark", "name": "a", "version": "1.0.0"})
 
 
 def test_the_results_have_the_columnar_history_and_the_dataset_rows() -> None:
@@ -614,6 +836,266 @@ def test_the_results_have_the_columnar_history_and_the_dataset_rows() -> None:
     }
     assert datasets.is_valid([row])
     assert not datasets.is_valid([{**row, "extra": 1}])
+
+
+# ------------------------------------------------------------ the change API (Spec 41 section 16)
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+CONFIRM = "c0nfirm-0123456789abcdef"
+REVIEW: dict[str, Any] = {
+    "kind": "js",
+    "name": "yahoo-chart",
+    "from_version": "1.0.0",
+    "to_version": "1.1.0",
+    "commit": COMMIT,
+    "source_url": "https://github.com/example/plugins",
+    "manifest": parse_js_manifest(json.dumps(JS_GOOD)).to_dict(),
+    "widened": {"permissions": [], "hosts": ["wss://new.example.com"], "credentials": []},
+    "yanked": False,
+    "runs_code": False,
+    "files": 4,
+    "size_bytes": 12345,
+}
+PY_MANIFEST = {
+    "kind": "execution",
+    "contract_revision": 1,
+    "hosts": [],
+    "sends": "Nothing.",
+    "credentials": [],
+}
+
+
+@pytest.mark.parametrize(
+    ("message", "valid"),
+    [
+        ({"kind": "js", "action": "install", "name": "yahoo-chart"}, True),
+        (
+            {
+                "kind": "python",
+                "action": "install",
+                "name": "vector-trading-exec",
+                "version": "latest",
+            },
+            True,
+        ),
+        (
+            {
+                "kind": "js",
+                "action": "update",
+                "name": "a",
+                "version": "1.2.3",
+                "allow_yanked": True,
+            },
+            True,
+        ),
+        ({"kind": "js", "action": "use", "name": "a", "version": "1.0.0-rc.1"}, True),
+        ({"kind": "python", "action": "remove", "name": "a"}, True),
+        ({"kind": "js", "action": "install"}, False),
+        ({"kind": "js", "name": "a"}, False),
+        ({"action": "install", "name": "a"}, False),
+        ({"kind": "ruby", "action": "install", "name": "a"}, False),
+        ({"kind": "js", "action": "pin", "name": "a"}, False),
+        ({"kind": "js", "action": "install", "name": "../a"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "version": "newest"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "version": "1.0"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "allow_yanked": "yes"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "url": "https://x.example/a/b"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "path": "../a"}, False),
+        ({"kind": "js", "action": "install", "name": "a", "commit": COMMIT}, False),
+    ],
+)
+def test_a_prepare_request_has_no_url_and_no_path(message: dict[str, Any], valid: bool) -> None:
+    assert host_validator("changePrepareRequest").is_valid(message) is valid
+
+
+def test_a_prepare_response_carries_the_review_and_a_confirmation() -> None:
+    response = host_validator("changePrepareResponse")
+    document = {"confirm_id": CONFIRM, "expires_at": "2024-01-01T00:02:00Z", "review": REVIEW}
+    assert response.is_valid(document)
+    python_review = {
+        **REVIEW,
+        "kind": "python",
+        "name": "vector-trading-exec",
+        "from_version": None,
+        "to_version": "0.1.0",
+        "manifest": PY_MANIFEST,
+        "widened": {"permissions": [], "hosts": [], "credentials": []},
+        "runs_code": True,
+    }
+    assert response.is_valid({**document, "review": python_review})
+    assert not response.is_valid(
+        {**document, "review": {**python_review, "manifest": {"kind": "x"}}}
+    )
+    removed = {**REVIEW, "to_version": None, "manifest": None, "commit": None, "source_url": None}
+    assert response.is_valid({**document, "review": removed})
+    for key in REVIEW:
+        assert not response.is_valid(
+            {**document, "review": {k: v for k, v in REVIEW.items() if k != key}}
+        ), key
+    assert not response.is_valid({**document, "review": {**REVIEW, "commit": "main"}})
+    assert not response.is_valid({**document, "review": {**REVIEW, "commit": COMMIT[:39]}})
+    assert not response.is_valid(
+        {**document, "review": {**REVIEW, "source_url": "http://x.example/a/b"}}
+    )
+    assert not response.is_valid({**document, "review": {**REVIEW, "widened": {"permissions": []}}})
+    assert not response.is_valid({**document, "review": {**REVIEW, "secret": "x"}})
+    assert not response.is_valid({**document, "expires_at": "tomorrow"})
+    assert not response.is_valid({"confirm_id": CONFIRM, "review": REVIEW})
+    assert not response.is_valid({**document, "confirm_id": "short"})
+
+
+def test_apply_takes_only_a_confirmation_and_a_job_has_a_state() -> None:
+    assert host_validator("changeApplyRequest").is_valid({"confirm_id": CONFIRM})
+    assert not host_validator("changeApplyRequest").is_valid({})
+    assert not host_validator("changeApplyRequest").is_valid({"confirm_id": CONFIRM, "name": "a"})
+    assert not host_validator("changeApplyRequest").is_valid(
+        {"confirm_id": CONFIRM, "commit": COMMIT}
+    )
+    assert host_validator("changeApplyResponse").is_valid({"job_id": "job-12345678"})
+    job = host_validator("changeJob")
+    assert job.is_valid({"state": "running", "stage": "inspect", "result": None, "error": None})
+    assert job.is_valid({"state": "running", "stage": None, "result": None, "error": None})
+    assert job.is_valid(
+        {"state": "succeeded", "stage": "verify", "result": {"status": "changed"}, "error": None}
+    )
+    assert job.is_valid(
+        {"state": "failed", "stage": "check", "result": None, "error": "check failed"}
+    )
+    for stage in ("resolve", "inspect", "stage", "check", "install", "verify"):
+        assert job.is_valid({"state": "running", "stage": stage, "result": None, "error": None})
+    assert not job.is_valid({"state": "running", "stage": "pip", "result": None, "error": None})
+    assert not job.is_valid({"state": "done", "stage": None, "result": None, "error": None})
+    assert not job.is_valid({"state": "running", "stage": None})
+
+
+def test_a_pin_and_a_refusal_and_an_audit_line_have_the_fields_of_the_spec() -> None:
+    pin = host_validator("changePinRequest")
+    assert pin.is_valid({"kind": "js", "name": "a", "version": "1.0.0"})
+    assert pin.is_valid({"kind": "python", "name": "a", "version": None})
+    assert not pin.is_valid({"kind": "js", "name": "a"})
+    assert not pin.is_valid({"kind": "js", "name": "a", "version": "latest"})
+    assert host_validator("changePinResponse").is_valid(
+        {"kind": "js", "name": "a", "pinned": True, "version": "1.0.0"}
+    )
+    refusal = host_validator("changeRefusal")
+    assert refusal.is_valid({"code": "FORBIDDEN", "reason": "not_local", "message": "no"})
+    for code in ("FORBIDDEN", "NOT_FOUND", "INVALID", "RATE_LIMITED", "BUSY", "UNAVAILABLE"):
+        assert refusal.is_valid({"code": code, "reason": "x", "message": "m"})
+    assert not refusal.is_valid({"code": "BOOM", "reason": "x", "message": "m"})
+    assert not refusal.is_valid({"code": "FORBIDDEN", "message": "m"})
+    assert not refusal.is_valid({"code": "FORBIDDEN", "reason": "Not Local", "message": "m"})
+    line = {
+        "time": "2024-01-01T00:00:00Z",
+        "step": "apply",
+        "action": "install",
+        "kind": "python",
+        "name": "vector-trading-exec",
+        "from": None,
+        "to": "0.1.0",
+        "commit": COMMIT,
+        "source_url": "https://github.com/example/community",
+        "origin": "local",
+        "session": "0123456789abcdef",
+        "result": "changed",
+        "reason": None,
+    }
+    audit = host_validator("auditLine")
+    assert audit.is_valid(line)
+    assert audit.is_valid({**line, "step": "prepare", "result": "refused", "reason": "not_local"})
+    assert not audit.is_valid({**line, "session": "not-a-hash"})
+    assert not audit.is_valid({**line, "token": "secret"})
+    assert not audit.is_valid({k: v for k, v in line.items() if k != "origin"})
+
+
+def test_the_catalog_listing_is_the_one_of_the_page() -> None:
+    entry = {
+        "name": "yahoo-chart",
+        "title": "Yahoo chart",
+        "kind": "js",
+        "latest": "1.1.0",
+        "versions": [{"version": "1.0.0", "yanked": False}, {"version": "1.1.0", "yanked": False}],
+        "installed": True,
+        "current": "1.0.0",
+        "pinned": False,
+        "update_available": True,
+    }
+    document = {
+        "schema": "vt.plugins.catalog.v1",
+        "kind": "js",
+        "revision": COMMIT,
+        "checked_at": "2024-01-01T00:00:00Z",
+        "changes": "terminal",
+        "reason": None,
+        "entries": [entry],
+    }
+    listing = host_validator("catalogListing")
+    assert listing.is_valid(document)
+    assert listing.is_valid(
+        {**document, "changes": "none", "reason": "the desktop bundle", "entries": []}
+    )
+    assert listing.is_valid(
+        {**document, "entries": [{**entry, "installed": False, "current": None}]}
+    )
+    assert not listing.is_valid({**document, "changes": "click"})
+    assert not listing.is_valid({**document, "kind": "ruby"})
+    assert not listing.is_valid({**document, "entries": [{**entry, "update_available": "yes"}]})
+    assert not listing.is_valid(
+        {**document, "entries": [{k: v for k, v in entry.items() if k != "pinned"}]}
+    )
+    assert not listing.is_valid({**document, "entries": [{**entry, "commit": COMMIT}]})
+
+
+def test_spec_41_section_16_names_the_routes_the_refusals_and_the_guard() -> None:
+    section = SPEC.split("## 16. ", 1)[1]
+    for text in (
+        "vt.plugins.change.prepare.v1",
+        "/api/v1/plugins/catalog",
+        "/api/v1/plugins/changes/prepare",
+        "/api/v1/plugins/changes/apply",
+        "/api/v1/plugins/changes/jobs/{job_id}",
+        "/api/v1/plugins/pin",
+        "audit.jsonl",
+        "X-Requested-By: vth-ui",
+        "Sec-Fetch-Site",
+        "confirm_id",
+        "120 seconds",
+        "FORBIDDEN",
+        'extra["origin"]',
+        "allow_yanked",
+    ):
+        assert text in section, text
+    schema = manifest.load_plugin_schema()
+    for reason in (
+        "not_local",
+        "not_ui_session",
+        "bad_origin",
+        "bad_fetch_site",
+        "missing_requested_by",
+        "bad_content_type",
+        "confirm_unknown",
+        "confirm_expired",
+        "confirm_used",
+        "confirm_other_session",
+        "commit_moved",
+        "yanked_not_allowed",
+    ):
+        assert f"`{reason}`" in section, reason
+    for definition in (
+        "changePrepareRequest",
+        "changePrepareResponse",
+        "changeApplyRequest",
+        "changeJob",
+        "changePinRequest",
+        "changeRefusal",
+        "catalogListing",
+        "auditLine",
+    ):
+        assert definition in schema["$defs"]
+        assert f"`{definition}`" in section, definition
+    # no free URL and no path can reach the change API
+    props = schema["$defs"]["changePrepareRequest"]["properties"]
+    assert set(props) == {"kind", "action", "name", "version", "allow_yanked"}
+    assert schema["$defs"]["changePrepareRequest"]["additionalProperties"] is False
 
 
 # ----------------------------------------------------------------------- the conformance
@@ -855,6 +1337,21 @@ def table_names(section: str) -> list[str]:
     """The backticked first column of the table that follows ``section`` in Spec 41."""
     body = SPEC.split(section, 1)[1].split("\n\n", 2)[1]
     return re.findall(r"^\| `([a-z_.]+)`", body, flags=re.MULTILINE)
+
+
+def test_spec_41_names_every_method_of_the_host_api() -> None:
+    schema = manifest.load_plugin_schema()
+    wire = [
+        schema["$defs"][c["$ref"].rsplit("/", 1)[1]]["properties"]["method"]["const"]
+        for c in schema["$defs"]["hostRequest"]["oneOf"]
+    ]
+    assert len(wire) == 14
+    api = SPEC.split("### 8.4 Host API 1", 1)[1].split("## 9. ", 1)[0]
+    for method in wire:
+        assert f"vth.{method}(" in api, method
+    assert not [m for m in wire if "order" in m or "account" in m or "token" in m or "file" in m]
+    for method in ("system.sample", "usage.summary", "system.subscribe", "usage.subscribe"):
+        assert method in wire
 
 
 def test_spec_41_fixes_the_list_fields_of_the_code() -> None:
