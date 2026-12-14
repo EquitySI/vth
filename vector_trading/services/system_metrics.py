@@ -212,7 +212,7 @@ class Sampler:
     def _network(self, module: Any) -> dict[str, Any]:
         counters = module.net_io_counters()
         if counters is None:
-            return {"rx_bytes_per_s": None, "tx_bytes_per_s": None}
+            return {"rx_bytes_per_s": 0.0, "tx_bytes_per_s": 0.0}  # no interface: nothing moves
         if self._net is None:
             self._net = (self._clock(), int(counters.bytes_recv), int(counters.bytes_sent))
             self._net_rate = None
@@ -227,11 +227,8 @@ class Sampler:
             # A counter that went down (an interface was reset) is a rate of 0, not a negative one.
             self._net_rate = (max(0, received - rx0) / span, max(0, sent - tx0) / span)
             self._net = (now, received, sent)
-        rate = self._net_rate
-        return {
-            "rx_bytes_per_s": None if rate is None else _round(rate[0]),
-            "tx_bytes_per_s": None if rate is None else _round(rate[1]),
-        }
+        rx, tx = self._net_rate or (0.0, 0.0)
+        return {"rx_bytes_per_s": _round(rx), "tx_bytes_per_s": _round(tx)}
 
     def _own_process(self, module: Any) -> dict[str, Any]:
         process = self._proc

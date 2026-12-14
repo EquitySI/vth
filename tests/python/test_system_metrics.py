@@ -272,6 +272,26 @@ def test_the_loader_turns_an_import_error_into_unavailable(
         system_metrics._load()
 
 
+def sample_validator() -> Any:
+    import jsonschema
+
+    from vector_trading.extensions import manifest as manifest_module
+
+    schema = manifest_module.load_plugin_schema()
+    return jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/systemSample", "$defs": schema["$defs"]}
+    )
+
+
+def test_a_sample_is_what_the_schema_of_the_wire_protocol_says(
+    sampler: system_metrics.Sampler,
+) -> None:
+    validator = sample_validator()
+    validator.validate(sampler.sample())
+    for metrics in (["cpu"], ["disk", "network"], ["process", "memory"]):
+        validator.validate(sampler.sample(metrics))
+
+
 def test_the_real_machine_gives_a_sample() -> None:
     body = system_metrics.Sampler().sample()
     assert 0.0 <= body["cpu"]["percent"] <= 100.0
@@ -286,7 +306,7 @@ def test_the_real_machine_gives_a_sample() -> None:
     assert body["process"]["pid"] == os.getpid()
     assert body["process"]["rss"] > 0
     assert body["process"]["threads"] >= 1
-    json.dumps(body)
+    sample_validator().validate(body)
 
 
 # ---------------------------------------------------------------------- the route

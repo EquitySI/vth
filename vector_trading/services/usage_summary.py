@@ -40,6 +40,7 @@ _CACHE: Final = (
 )
 _COST: Final = ("total_cost_usd", "cost")
 _UNKNOWN: Final = "unknown"
+_KEY_MAX: Final = 200  # the schema's limit of a row key
 
 
 class Invalid(ValueError):
@@ -78,10 +79,11 @@ def _figures(usage: Any) -> tuple[Any, Any, Any, Any]:
         return (None, None, None, None)
     cached = [_number(usage.get(name)) for name in _CACHE]
     present = [value for value in cached if value is not None]
+    tokens_in, tokens_out = _first(usage, _INPUT), _first(usage, _OUTPUT)
     return (
-        _first(usage, _INPUT),
-        _first(usage, _OUTPUT),
-        sum(present) if present else None,
+        None if tokens_in is None else int(tokens_in),
+        None if tokens_out is None else int(tokens_out),
+        int(sum(present)) if present else None,
         _first(usage, _COST),
     )
 
@@ -169,7 +171,7 @@ def summary(
             usage = None
         key = {"day": when.date().isoformat(), "model": model, "harness": harness}[group_by]
         row = groups.setdefault(
-            str(key) if key else _UNKNOWN,
+            str(key)[:_KEY_MAX] if key else _UNKNOWN,
             {
                 "turns": 0,
                 "input_tokens": None,

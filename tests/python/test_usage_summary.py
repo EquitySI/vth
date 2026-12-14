@@ -93,6 +93,24 @@ def test_rows_are_grouped_by_harness_and_summed(store: ChatStore) -> None:
     ]  # fmt: skip
 
 
+def test_a_summary_is_what_the_schema_of_the_wire_protocol_says(store: ChatStore) -> None:
+    import jsonschema
+
+    from vector_trading.extensions import manifest as manifest_module
+
+    schema = manifest_module.load_plugin_schema()
+    validator = jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/usageSummary", "$defs": schema["$defs"]}
+    )
+    validator.validate(usage_summary.summary(store.db_path, "day"))
+    turn(
+        store, "2026-03-01", {"input_tokens": 10.7, "total_cost_usd": 0.5, "cached_input_tokens": 3}
+    )
+    turn(store, "2026-03-01", {"output_tokens": 2}, "codex", "m" * 300)
+    for group in usage_summary.GROUPS:
+        validator.validate(usage_summary.summary(store.db_path, group))
+
+
 def test_rows_by_model_and_by_day(store: ChatStore) -> None:
     turn(store, "2026-03-01", {"input_tokens": 1}, model="opus")
     turn(store, "2026-03-01", {"input_tokens": 2}, model="sonnet")
