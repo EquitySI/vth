@@ -940,8 +940,8 @@ pointer when its owner next edits it.
 > Added by CCR-41-4, rewritten by CCR-41-7. `catalog.py` (the types, `parse_catalog`),
 > `contracts.py` (`parse_source_list`, `PluginSource`, the kinds) and `entry.py` (the entry template,
 > section 17) are built (PLG-01, PLG-16, PLG-27) with the shipped list
-> `vector_trading/data/plugin_sources.default.json`; the `github` source and the commands are not
-> built yet (PLG-03).
+> `vector_trading/data/plugin_sources.default.json`; the `github` source reads the catalog over raw
+> HTTPS and stages the files of an install with git (PLG-03, section 15.4).
 
 An entry (a JS plugin, a Python package, a market profile or a dataset recipe) has released
 versions and one of them is `latest`. **One catalog document, `vth.plugin.catalog.v1`, lists every
@@ -1105,9 +1105,9 @@ the installer takes `Staged.path`, runs the install checks of section 8.2 (the m
 the extension allow-list, no symbolic link or submodule, 5 MB), copies the files to
 `<name>/<version>/` and writes `install.json`; it reads nothing else of a source. A package kind
 never stages: pip builds the package from `url`, the entry's `folder` and the version's `commit`
-under the steps of [Spec 37](37_PLUGIN_PACKAGES.md) section 6. The only source built is `github`,
-git over https; a later service is another `PluginSource` added to the shipped list by a Spec 37
-CCR and a release. **There is no entry-point group for sources**: nothing a person installs can
+under the steps of [Spec 37](37_PLUGIN_PACKAGES.md) section 6. The only source built is `github`
+(the catalog over raw HTTPS, the files of an install over git, section 15.4); a later service is
+another `PluginSource` added to the shipped list by a Spec 37 CCR and a release. **There is no entry-point group for sources**: nothing a person installs can
 register one.
 
 ### 15.4 The shipped list of default sources
@@ -1128,23 +1128,33 @@ password, query, fragment or dot segment). The file ships with the release; **no
 or file edits it at run time, and there is no user sources file**, so no program that can write a
 file can point the page at its own repository. No screen lists a pending, unreviewed or
 user-added repository. `vth plugins source list` prints the list and is read-only; there is no
-`source add` and no `source remove`. The `github` source reads a repository with `git` over https
-under the settings, the environment rule and the commit pinning of
-[Spec 37](37_PLUGIN_PACKAGES.md) section 7 (no redirect, no LFS, no bundle URI,
-`GIT_TERMINAL_PROMPT=0`): `ls-remote HEAD`, a blobless no-checkout clone, and `cat-file` of the
-catalog and of a JS version folder's blobs at that commit. It names the host class `github.com`
-over https and **no repository**.
+`source add` and no `source remove`.
 
-### 15.5 What a catalog read and an install send (proposed)
+The `github` source reads the **catalog over raw HTTPS**: one `GET` of the repository's root
+`index.json` from `raw.githubusercontent.com` (`plugin_sources/raw_http.py`), with `If-None-Match`
+and the ETag of the copy it keeps in the plugins cache folder (`~/.vector-trading/plugins/cache`).
+The host is pinned and a redirect is refused. The caps are 1 MB for the catalog, 400 KB for an
+image, 20 KB for a text and 15 MB for a wheel, with a 10 s timeout per request. A copy checked less
+than 10 minutes ago is used without a request; when the host cannot be read the last copy is served
+**marked offline**, and a catalog whose `revision` is lower than the copy's is refused. **No git
+command reads the catalog**, and `vth plugins list` reads only the local copy. **git over https to
+`github.com`** runs only to stage the files of an install, anonymously, under the settings and the
+environment rule of [Spec 37](37_PLUGIN_PACKAGES.md) section 7 (no redirect, no LFS, no bundle URI,
+`GIT_TERMINAL_PROMPT=0`): `ls-remote HEAD`, a blobless no-checkout clone and `cat-file` of a JS
+version folder, a `profile.yaml` or a `dataset.json` at that commit. The source names the hosts
+`raw.githubusercontent.com` and `github.com` and **no repository**.
 
-A catalog read or an install sends git smart-HTTP requests to `github.com` for the path of a
-default repository (the URL path, git protocol headers, the machine's IP address and git's user
-agent). For a Python package
-the install adds what Spec 37 section 12 already allows for a build. It sends nothing about the
-machine, the installed plugins, the usage or the datasets. It runs only on a command, on the
-Plugins page's own request or on a click; there is no background polling and no call at start-up.
-This is the sentence CCR-41-4 proposes for Spec 37 section 12; it is not in force until the owner
-approves its words (section 10).
+### 15.5 What a catalog read and an install send
+
+A catalog read sends one HTTPS `GET` to `raw.githubusercontent.com` for the path of the default
+repository's `index.json` (the path, the ETag of the copy, vth's fixed User-Agent and the machine's
+IP address). An install adds anonymous git smart-HTTP requests to `github.com` for the same
+repository to stage its files; for a Python package it adds what
+[Spec 37](37_PLUGIN_PACKAGES.md) section 12 already allows for a build, and for a dataset the
+download job to the hosts of section 17.3. It sends nothing about the machine, the installed
+plugins, the usage or the datasets. It runs only on a command, on the Plugins page's own request
+or on a click; there is no background polling and no call at start-up. Spec 37 section 12 holds
+the same rule.
 
 ## 16. The one-click change API (CCR-41-5)
 

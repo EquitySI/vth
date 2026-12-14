@@ -155,9 +155,9 @@ FOLDER_OF_KIND: Final[dict[Kind, str]] = {
     "connector": "broker",
 }
 FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
-#: The folder of a namespaced package, ``execution/kimnt93.ppo`` (Spec 37 section 4, CCR-37-14); the
-#: installer takes it into use with the namespaced install (PLG-19), until then ``FOLDER_PATTERN``
-#: is the ``--folder`` rule.
+#: The folder of a namespaced package, ``execution/kimnt93.ppo`` (Spec 37 section 4, CCR-37-14), and
+#: the installer's ``--folder`` rule; ``FOLDER_PATTERN`` stays the rule of a catalog line with no
+#: owner.
 NAMESPACED_FOLDER_PATTERN: Final = r"^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
 
 #: Where the catalog of the community repository is: ``index.json`` at the repository root
@@ -216,6 +216,13 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "status",
     "error",
     "provides",
+    "latest",
+    "update_available",
+    "pinned",
+    "yanked",
+    "owner",
+    "slug",
+    "display",
 )
 PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source")
 PLUGINS_CHANGE_FIELDS: Final = (

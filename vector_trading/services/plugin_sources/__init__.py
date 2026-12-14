@@ -38,8 +38,9 @@ ERROR_LIMIT = 500
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+/?")
 _HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-#: ``--folder`` (Spec 37 section 4, CCR-37-2); ``extensions.contracts.FOLDER_PATTERN`` is the same.
-_FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9-]*")
+#: ``--folder`` (Spec 37 section 4, CCR-37-2 and CCR-37-14): a namespaced package's folder is its
+#: id (``data/kimnt93.ppo``); ``extensions.contracts.NAMESPACED_FOLDER_PATTERN`` is the same.
+_FOLDER = re.compile(r"(data|execution|broker)/[a-z0-9][a-z0-9.-]*")
 #: The kind of package each top folder of a community repository holds (Spec 41 section 5.3).
 _FOLDER_KIND = {"data": "source", "execution": "execution", "broker": "connector"}
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
@@ -125,10 +126,31 @@ def _check_commit(commit: str) -> str:
 
 
 def _check_folder_name(folder: str) -> str:
-    """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``."""
+    """``--folder``: ``data/<name>``, ``execution/<name>`` or ``broker/<name>``; a ``<name>``
+    with a dot is a package id (``kimnt93.ppo``)."""
+    bad = ConfigError("--folder must look like data/<name>, execution/<name> or broker/<name>")
     if len(folder) > 100 or not _FOLDER.fullmatch(folder):
-        raise ConfigError("--folder must look like data/<name>, execution/<name> or broker/<name>")
+        raise bad
+    name = folder.partition("/")[2]
+    if "." in name and namespaced_id(name) is None:
+        raise bad
     return folder
+
+
+def namespaced_id(name: str) -> tuple[str, str] | None:
+    """``(owner, slug)`` when ``name`` is the id of a namespaced package (``kimnt93.ppo`` or
+    ``kimnt93/ppo``, CCR-37-14); ``None`` for a legacy or any other name."""
+    from vector_trading.extensions import ids
+
+    if "." not in name and "/" not in name:
+        return None
+    try:
+        owner, slug = ids.parse_python_id(name, maintainer=True)
+    except ConfigError:
+        return None
+    if ids.legacy_package(name) is not None or name.replace("/", ".", 1) != f"{owner}.{slug}":
+        return None
+    return owner, slug
 
 
 def _check_folder(path: str) -> Path:
@@ -195,10 +217,15 @@ def _check_root(source: str, root: Mapping[str, str]) -> None:
         raise _refuse_build(source, f"pyproject.toml as {_KINDS.get(mode, 'a special file')}")
 
 
+class NameMismatch(ConfigError):  # type: ignore[misc]
+    """``[project].name`` is not the package's name (a namespaced package: not its id)."""
+
+
 def _check_pyproject(spec: PluginSpec, source: str, text: str) -> str | None:
     """The build rule and the ``[project].name`` rule; returns the static ``[project].version``.
-    git's line-end conversion on checkout cannot change what they read: tomllib reads LF and
-    CRLF alike, and no accepted value can hold a line end."""
+    A namespaced package's name is its id exactly (CCR-37-14). git's line-end conversion on
+    checkout cannot change what they read: tomllib reads LF and CRLF alike, and no accepted
+    value can hold a line end."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
@@ -207,8 +234,12 @@ def _check_pyproject(spec: PluginSpec, source: str, text: str) -> str | None:
     project = data.get("project")
     found = project.get("name") if isinstance(project, dict) else None
     found = found if isinstance(found, str) else ""
-    if _normalize(found) != spec.name:
-        raise ConfigError(f"{source} holds the package '{_clean(found, 100)}', not {spec.name}")
+    if namespaced_id(spec.name) is not None and found != spec.name:
+        raise NameMismatch(
+            f"{source}: [project].name must be the id {spec.name}; found '{_clean(found, 100)}'"
+        )
+    if _normalize(found) != _normalize(spec.name):
+        raise NameMismatch(f"{source} holds the package '{_clean(found, 100)}', not {spec.name}")
     version = project.get("version") if isinstance(project, dict) else None
     return _clean(version, 64) if isinstance(version, str) else None
 

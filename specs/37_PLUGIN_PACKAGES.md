@@ -612,27 +612,36 @@ The owner allowed this outbound data (2026-11-30), in these words:
 Nothing else leaves the machine. Widening any part (another build requirement, another protocol,
 following redirects, submodules, Git LFS) needs a new outbound sentence from the owner.
 
-> **Proposed by CCR-37-11, not in force.** The following sentence is a proposal of
-> [Spec 41](41_EXTENSION_INTERFACES.md) section 15.5 and has no owner approval yet; nothing builds
-> the catalog read or the one-click install until the owner approves or rewords it.
+> **The catalog read (CCR-37-11 as built by PLG-03).** A catalog read (`vth plugins js-versions`,
+> `js-outdated`, `update`, `install` by id, each typed by a person, and the Plugins page of the web
+> or desktop app on the person's own machine, on its own request or on a click) is one HTTPS `GET`
+> of the default repository's root `index.json` from `raw.githubusercontent.com`, with
+> `If-None-Match` and the ETag of the copy kept in the plugins cache folder
+> (`~/.vector-trading/plugins/cache`): a `304` costs no body. The host is pinned (no other host is
+> read, and no proxy setting moves it) and a redirect is refused, never followed. Each read is
+> capped: 1 MB for
+> the catalog, 400 KB for an image, 20 KB for a text, 15 MB for a wheel, and 10 s per request. A
+> copy checked less than 10 minutes ago is used without a request, at most one request a minute is
+> sent after a failure, and when the host cannot be read the last copy is served marked offline; a
+> catalog whose `revision` is lower than the copy's is refused. The request carries vth's fixed
+> User-Agent, the path and the machine's IP address, and nothing about the machine, the installed
+> plugins, the usage or the datasets. Nothing reads the catalog with git, and `vth plugins list`
+> reads only the local copy. Nothing runs in the background or at start-up.
 >
-> A catalog read (`vth plugins js-versions`, `js-outdated`, `js-update`, `update`, `install` and
-> `js-install` by name, each typed by a person, and the Plugins page of the web or desktop app on
-> the person's own machine, on its own request or on a click) runs the person's git over https
-> with the settings of section 7.3: it contacts only the host of each default repository's
-> `https://` URL, by default `github.com`, with git smart-HTTP requests for that repository path,
-> git's User-Agent and the machine's IP address; it follows no redirect and sends nothing about the machine, the installed plugins, the usage or
-> the datasets. An install of a Python package from a default repository then sends what (1) to
-> (3) above allow for a `--url` source. Nothing runs in the background or at start-up.
+> Git over https to `github.com` runs only to **stage the files of an install**, anonymously
+> (no credential is asked for or sent) and with the settings of section 7.3: the version folder of
+> a JS plugin, the `profile.yaml` of a profile or the `dataset.json` of a dataset, read at the head
+> of the default repository. An install of a Python package from a default repository then sends
+> what (1) to (3) above allow for a `--url` source.
 
-> **CCR-37-15: no new outbound path.** The sentence above and the proposed one are unchanged for
-> the catalog: one default source, read with the person's git over https. A **dataset install** is a
-> download job the person already starts from the Datasets page, to the source hosts the core
-> already knows (`https://api.dnse.com.vn`, `https://data-api.binance.vision`,
+> **CCR-37-15: no new outbound path.** One default source, its catalog read as above. A **dataset
+> install** is a download job the person already starts from the Datasets page, to the source hosts
+> the core already knows (`https://api.dnse.com.vn`, `https://data-api.binance.vision`,
 > `https://fapi.binance.com`, `https://query1.finance.yahoo.com`); the recipe names them, the core
 > refuses a recipe whose hosts differ, and the review lists the requests and the hosts before the
-> click. A profile install sends nothing after the catalog read. Images and text of an entry are
-> read from the pinned git blobs and never fetched from another host.
+> click. A profile install sends nothing after the catalog read and the staging read of its
+> `profile.yaml`. Images and texts of an entry are read from `raw.githubusercontent.com` as above
+> (an image against the SHA-256 the catalog lists) and never fetched from another host.
 
 ## 13. Trust and the money path
 

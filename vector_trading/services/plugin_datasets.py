@@ -1,0 +1,251 @@
+"""Dataset recipes from the catalog (Spec 41 section 17.3, Spec 37 CCR-37-15).
+
+A dataset item is a recipe (``dataset.json``, ``vth.dataset.v1``), not a file: the install reads it
+with git, checks it and runs the **existing download job** (``downloads.run_download``, the one
+behind ``vth data download`` and the Datasets page) into the dataset named like the item. No new
+host: every request's host must be the one the core knows for its source (``contracts.
+DATASET_HOSTS``, and Binance perpetual futures' own), a recipe that names any other host is refused
+before anything runs, at most 4 requests and 200 symbols, one interval, and no live feed starts.
+The record of the install is kept in ``~/.vector-trading/plugins/datasets/<dataset id>.json``; a
+dataset of that id that vth did not install from this item is never written over.
+
+``remove`` deletes only the dataset vth installed from the item, and its record.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from vector_trading.errors import ConfigError
+from vector_trading.extensions.catalog import CatalogVersion
+from vector_trading.extensions.contracts import DATASET_HOSTS, Dataset, parse_dataset
+from vector_trading.services import data as data_service
+from vector_trading.services import downloads, sources
+from vector_trading.services.settings import Settings
+
+if TYPE_CHECKING:
+    from vector_trading.services.plugin_install import Item
+
+__all__ = [
+    "ALLOWED_HOSTS",
+    "RECIPE_BYTES",
+    "install_dataset",
+    "pin_record",
+    "record_of",
+    "records_dir",
+    "remove_dataset",
+]
+
+RECIPE_BYTES = 20_000
+RECORD_SCHEMA = "vt.plugins.dataset.v1"
+_MAX_SYMBOLS = 200
+#: The hosts a recipe may reach, by source: the core's table (Binance perpetual futures reach
+#: their own host); no other host is ever reached by a recipe.
+ALLOWED_HOSTS: dict[str, frozenset[str]] = {
+    "dnse": frozenset({DATASET_HOSTS["dnse"]}),
+    "binance": frozenset({DATASET_HOSTS["binance"], "https://fapi.binance.com"}),
+    "yahoo": frozenset({DATASET_HOSTS["yahoo"]}),
+}
+
+Notice = Callable[[str], None]
+Progress = Callable[..., None]
+
+
+def records_dir() -> Path:
+    return Path.home() / ".vector-trading" / "plugins" / "datasets"
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_name(f".{path.name}.tmp")
+    scratch.write_bytes(data)
+    os.replace(scratch, path)
+
+
+def _records() -> list[dict[str, Any]]:
+    folder = records_dir()
+    out = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            isinstance(record, dict)
+            and record.get("schema") == RECORD_SCHEMA
+            and isinstance(record.get("dataset_id"), str)
+            and path.stem == record["dataset_id"]
+        ):
+            out.append(record)
+    return out
+
+
+def record_of(item_id: str) -> dict[str, Any] | None:
+    """The record of the dataset installed from ``item_id`` (``owner/name``), or ``None``."""
+    return next((r for r in _records() if r.get("id") == item_id), None)
+
+
+def check_recipe(text: str) -> Dataset:
+    """The recipe of a ``dataset.json`` text after every rule; ``ConfigError`` names the first
+    one it breaks. A host that is not the core's for its source is refused here."""
+    try:
+        document = json.loads(text)
+    except ValueError:
+        document = None
+    if isinstance(document, dict):
+        hosts = document.get("hosts")
+        known = set().union(*ALLOWED_HOSTS.values())
+        unknown = [h for h in hosts if h not in known] if isinstance(hosts, list) else []
+        if unknown:
+            raise ConfigError(
+                f"dataset.json names a host the core does not reach for a download: "
+                f"{str(unknown[0])[:80]}; a recipe reaches only {', '.join(sorted(known))}"
+            )
+    recipe = parse_dataset(text)
+    for request in recipe.requests:
+        if request.host not in ALLOWED_HOSTS.get(request.source, frozenset()):
+            raise ConfigError(f"dataset.json: {request.source} does not reach {request.host}")
+    if len({request.interval for request in recipe.requests}) != 1:
+        raise ConfigError(
+            "dataset.json: a recipe makes one dataset, so its requests share one interval"
+        )
+    return recipe
+
+
+def _symbols(request: Any, http: Any) -> list[str]:
+    """The symbols of one request: its list, or its ``group`` read from the source (the same host
+    the download reaches)."""
+    if request.symbols:
+        return list(request.symbols)
+    source = sources.get_source(request.source, http)
+    market = source.market(request.market)
+    if request.group not in {group.id for group in source.groups(market)}:
+        raise ConfigError(f"{request.source} {request.market} has no group {request.group}")
+    return [info.symbol for info in source.symbols(market, group=request.group, limit=_MAX_SYMBOLS)]
+
+
+def _http(cancel: Any, log: Notice) -> sources.Http:
+    """The transport of the download job (the tests give it a recorded vendor)."""
+    return sources.Http(cancel=cancel, log=log)
+
+
+def _doc(
+    action: str, name: str, before: Any, after: Any, status: str, manifest: Any = None
+) -> dict[str, Any]:
+    return {
+        "action": action, "name": name, "before": before, "after": after, "status": status,
+        "error": None, "restart_required": False, "manifest": manifest,
+    }  # fmt: skip
+
+
+def _state(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    if record is None:
+        return None
+    return {"version": record["version"], "commit": record.get("commit")}
+
+
+def _exists(settings: Settings, dataset_id: str) -> bool:
+    return any((settings.data_dir / f"{dataset_id}{s}").is_file() for s in (".parquet", ".csv"))
+
+
+def install_dataset(
+    item: Item,
+    chosen: CatalogVersion,
+    *,
+    settings: Settings,
+    dry_run: bool,
+    notice: Notice,
+    progress: Progress,
+    action: str = "install",
+    cancel: Any = None,
+) -> dict[str, Any]:
+    """Run the recipe of ``chosen`` as the download job into the dataset ``<name>``."""
+    from vector_trading.services.plugin_install import read_payload
+
+    if chosen.folder is None:
+        raise ConfigError(f"{item.id} {chosen.version} has no folder")
+    text, commit = read_payload(item, chosen.folder, "dataset.json", RECIPE_BYTES)
+    recipe = check_recipe(text)
+    dataset_id = item.entry.name
+    if not data_service.ID_RE.match(dataset_id):
+        raise ConfigError(f"{item.id} cannot name a dataset")
+    mine = record_of(item.id)
+    if _exists(settings, dataset_id) and mine is None:
+        raise ConfigError(
+            f"a dataset {dataset_id} exists that vth did not install from {item.id}; nothing ran"
+        )
+    for request in recipe.requests:
+        what = ", ".join(request.symbols) if request.symbols else f"group {request.group}"
+        notice(
+            f"request: {request.source} {request.market} {request.interval} from "
+            f"{request.start}: {what[:200]}"
+        )
+    notice(f"hosts: {', '.join(recipe.hosts)}")
+    notice(f"sends: {recipe.sends}")
+    manifest = {
+        "kind": "dataset", "dataset_id": dataset_id, "hosts": list(recipe.hosts),
+        "sends": recipe.sends, "requests": len(recipe.requests),
+    }  # fmt: skip
+    after = {"version": chosen.version, "commit": commit}
+    if dry_run:
+        return _doc(action, item.id, _state(mine), after, "dry_run", manifest)
+    http = _http(cancel, notice)
+    legs = [
+        {"source": r.source, "market": r.market, "symbols": _symbols(r, http), "start": r.start}
+        for r in recipe.requests
+    ]
+    if sum(len(leg["symbols"]) for leg in legs) > _MAX_SYMBOLS:
+        raise ConfigError(f"the recipe of {item.id} comes to more than {_MAX_SYMBOLS} symbols")
+    body = {
+        "dataset_id": dataset_id, "legs": legs, "interval": recipe.requests[0].interval,
+        "start": min(r.start for r in recipe.requests), "end": None, "mode": "replace",
+    }  # fmt: skip
+    progress("install", 20.0, "downloading")
+    result = downloads.run_download(settings, body, cancel=cancel, log=notice, http=http)
+    record = {
+        "schema": RECORD_SCHEMA, "id": item.id, "version": chosen.version, "commit": commit,
+        "source": {"id": item.source.id, "url": item.source.url}, "dataset_id": dataset_id,
+        "pinned": bool(mine and mine.get("pinned")),
+        "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }  # fmt: skip
+    _write(records_dir() / f"{dataset_id}.json", json.dumps(record, indent=1).encode("utf-8"))
+    rows = result.get("rows") if isinstance(result, dict) else None
+    notice(f"{dataset_id}: downloaded" + (f", {rows} rows" if rows is not None else ""))
+    return _doc(action, item.id, _state(mine), after, "changed", manifest)
+
+
+def remove_dataset(item_id: str, *, settings: Settings, notice: Notice) -> dict[str, Any]:
+    """Delete the dataset vth installed from ``item_id``, and its record."""
+    record = record_of(item_id)
+    if record is None:
+        raise ConfigError(f"no dataset was installed from {item_id}")
+    dataset_id = str(record["dataset_id"])
+    if _exists(settings, dataset_id):
+        data_service.delete_dataset(settings, dataset_id)
+    (records_dir() / f"{dataset_id}.json").unlink(missing_ok=True)
+    notice(f"{item_id}: removed the dataset {dataset_id}")
+    return _doc("remove", item_id, _state(record), None, "changed")
+
+
+def pin_record(
+    item_id: str, version: str | None, *, pinned: bool, notice: Notice
+) -> dict[str, Any]:
+    """Pin or unpin an installed dataset in its record: ``update`` then needs ``--version``."""
+    record = record_of(item_id)
+    if record is None:
+        raise ConfigError(f"no dataset was installed from {item_id}")
+    if version is not None and version != record["version"]:
+        raise ConfigError(f"{item_id} {record['version']} is installed, not {version[:64]}")
+    state = _state(record)
+    action = "pin" if pinned else "unpin"
+    if bool(record.get("pinned")) == pinned:
+        return _doc(action, item_id, state, state, "unchanged")
+    record["pinned"] = pinned
+    _write(records_dir() / f"{record['dataset_id']}.json", json.dumps(record, indent=1).encode())
+    notice(f"{item_id}: " + (f"pinned at {record['version']}" if pinned else "unpinned"))
+    return _doc(action, item_id, state, state, "changed")
