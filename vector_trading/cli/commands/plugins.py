@@ -1,10 +1,12 @@
 """``plugins`` commands: list, install, update and remove the plugin packages, and install, update,
 roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 
-``list`` and ``js-list`` run everywhere. ``install``, ``update``, ``remove``, ``js-install``,
-``js-remove``, ``js-update``, ``js-use``, ``js-pin``, ``js-unpin`` and ``js-prune`` change the code
-that live, paper and exec runs load or the app shows, so each first checks that a person typed it
-on their own terminal and refuses before it imports the service. The services,
+``list``, ``js-list`` and ``source list`` run everywhere; ``js-versions`` and ``js-outdated`` read a
+plugin catalog from its repository, so like the changes they run only when a person types them.
+``install``, ``update``, ``remove``, ``js-install``, ``js-remove``, ``js-update``, ``js-use``,
+``js-pin``, ``js-unpin`` and ``js-prune`` change the code that live, paper and exec runs load or
+the app shows, so each first checks that a person typed it on their own terminal and refuses
+before it imports the service. The services,
 ``services.plugin_manager``, ``services.plugin_js``, ``services.plugin_js_versions`` and
 ``services.plugin_js_update``, do the work.
 
@@ -17,6 +19,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render, runner
+from vector_trading.cli.commands import plugins_source
 from vector_trading.cli.runner import EXIT_USER, Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -56,6 +59,13 @@ JsNameOpt = Annotated[
 JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
 JsVersionOpt = Annotated[
     str | None, typer.Argument(help="An installed version to switch to and pin; default: now.")
+]
+JsVersionFlag = Annotated[
+    str | None,
+    typer.Option(
+        "--version",
+        help="A plugin installed by id from the catalog: its version, or latest (the default).",
+    ),
 ]
 JsTo = Annotated[
     str | None,
@@ -241,8 +251,63 @@ def _js_result(data: dict[str, Any]) -> Result:
     )
 
 
+def _versions_text(data: dict[str, Any]) -> str:
+    block = render.record(
+        [
+            ("name", data["name"]),
+            ("source", data["source"]),
+            ("revision", data["revision"]),
+            ("latest", data["latest"]),
+        ]
+    )
+    rows = [{**row, "note": "yanked" if row["yanked"] else ""} for row in data["versions"]]
+    table = render.table(
+        rows,
+        [
+            ("version", "Version", "l"),
+            ("installed", "Installed", "l"),
+            ("current", "Current", "l"),
+            ("note", "", "l"),
+        ],
+    )
+    return render.join(block, table)
+
+
+def _outdated_text(data: dict[str, Any]) -> str:
+    sources = render.table(
+        data["sources"],
+        [
+            ("id", "Source", "l"),
+            ("revision", "Revision", "l"),
+            ("status", "Status", "l"),
+            ("error", "Error", "l"),
+        ],
+    )
+    rows = [
+        {
+            **row,
+            "state": "yanked" if row["yanked"] else ("update" if row["update_available"] else ""),
+        }
+        for row in data["items"]
+    ]
+    items = render.table(
+        rows,
+        [
+            ("name", "Plugin", "l"),
+            ("current", "Current", "l"),
+            ("latest", "Latest", "l"),
+            ("pinned", "Pinned", "l"),
+            ("state", "", "l"),
+            ("adds_permission", "+Permission", "l"),
+            ("adds_host", "+Host", "l"),
+        ],
+    )
+    return render.join(f"checked at {data['checked_at']}", sources, items)
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(plugins_app, name="plugins")
+    plugins_source.add(plugins_app)
 
     @cmd(plugins_app, "list", "vt.plugins.list.v1", group="plugins")
     def plugins_list(env: Env) -> Result:
@@ -329,6 +394,38 @@ def add(app: typer.Typer) -> None:
 
     @cmd(
         plugins_app,
+        "js-versions",
+        "vt.plugins.js.versions.v1",
+        group="plugins",
+        gateway=False,
+    )
+    def plugins_js_versions(env: Env, name: JsName) -> Result:
+        """List the versions of a JS plugin that the catalog holds, and which are installed
+        (reads the catalog from its repository; terminal only)."""
+        _typed_on_terminal("js-versions", name)
+        from vector_trading.services.plugin_sources.views import js_versions
+
+        data = js_versions(name)
+        return Result("vt.plugins.js.versions.v1", data, lambda: _versions_text(data))
+
+    @cmd(
+        plugins_app,
+        "js-outdated",
+        "vt.plugins.js.outdated.v1",
+        group="plugins",
+        gateway=False,
+    )
+    def plugins_js_outdated(env: Env) -> Result:
+        """Compare the installed JS plugins with the catalog: which have a newer version, which
+        are yanked, and whether an update adds a permission or a host (terminal only)."""
+        _typed_on_terminal("js-outdated", "--all")
+        from vector_trading.services.plugin_sources.views import js_outdated
+
+        data = js_outdated()
+        return Result("vt.plugins.js.outdated.v1", data, lambda: _outdated_text(data))
+
+    @cmd(
+        plugins_app,
         "js-install",
         "vt.plugins.js.change.v1",
         group="plugins",
@@ -343,11 +440,24 @@ def add(app: typer.Typer) -> None:
         path: JsPath = None,
         folder: JsFolder = None,
         dry_run: DryRun = False,
+        version: JsVersionFlag = None,
     ) -> Result:
-        """Install a JS plugin from an https git URL (and --folder) or a local folder (terminal
-        only), as <name>/<version>, and make it the current version. No plugin code runs on this
-        machine."""
+        """Install a JS plugin as <name>/<version> and make it the current version (terminal only):
+        by id from the catalog (the latest version, or --version), or from an https git URL (and
+        --folder) or a local folder. No plugin code runs on this machine."""
         _typed_on_terminal("js-install", name)
+        if url is None and path is None:
+            if folder is not None or commit is not None:
+                raise ConfigError("--folder and --commit work only with --url")
+            from vector_trading.services.plugin_sources.install import js_install_from_catalog
+
+            return _js_result(
+                js_install_from_catalog(
+                    name, version, dry_run=dry_run, notice=env.notice, progress=env.progress
+                )
+            )
+        if version is not None:
+            raise ConfigError("--version works with an install by id: leave out --url and --path")
         from vector_trading.services import plugin_js_versions
 
         data = plugin_js_versions.js_install(

@@ -1,0 +1,218 @@
+"""What a catalog says next to what is installed: ``js-versions`` (``vt.plugins.js.versions.v1``),
+``js-outdated`` (``vt.plugins.js.outdated.v1``) and the listing of ``GET /api/v1/plugins/catalog``
+(``vt.plugins.catalog.v1``), Spec 41 sections 9.6, 9.7 and 16.1.
+
+Each reads the catalog of the shipped sources through ``lookup`` (so, at most one network call per
+source per minute and none for a copy younger than ten minutes) and the store through the JS host's
+reader. Nothing here installs, and nothing reads a source except the catalog and, for an update that
+is available, its one manifest.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions import ids
+from vector_trading.extensions.catalog import CatalogEntry, version_key
+from vector_trading.extensions.manifest import parse_js_manifest
+from vector_trading.services.plugin_js_store import _host, _pm, _root
+from vector_trading.services.plugin_sources import registry
+from vector_trading.services.plugin_sources.base import (
+    CatalogUnavailable,
+    FileMissing,
+    PluginSource,
+    SourceCatalog,
+)
+from vector_trading.services.plugin_sources.lookup import find_item
+
+__all__ = ["catalog_listing", "js_outdated", "js_versions"]
+
+_MANIFEST_LIMIT = 100_000
+
+
+def _stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _newer(latest: str, current: str | None) -> bool:
+    """Whether ``latest`` is above ``current``; false when either is not a version."""
+    host = _host()
+    if current is None or not (host.valid_version(latest) and host.valid_version(current)):
+        return False
+    return version_key(latest) > version_key(current)
+
+
+def _state(plugin_id: str) -> tuple[bool, str | None, bool, tuple[str, ...]]:
+    """``(installed, current, pinned, installed versions)`` of a JS plugin in the store."""
+    host = _host()
+    base = host.plugin_folder(_root(), plugin_id)
+    found = host.layout(base)
+    have = tuple(row["version"] for row in found.versions)
+    return found.directory is not None, found.current, found.pinned, have
+
+
+def js_versions(plugin: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
+    """``vt.plugins.js.versions.v1``: the versions the catalog lists for ``plugin``, newest first,
+    each with whether it is installed and whether it is the current one."""
+    plugin_id = ids.normalize_js_id(plugin)
+    found = find_item(plugin_id, sources)
+    entry = found.listing.entry
+    _installed, current, _pinned, have = _state(plugin_id)
+    ordered = sorted(entry.versions, key=lambda v: version_key(v.version), reverse=True)
+    return {
+        "name": plugin_id,
+        "source": found.source.id,
+        "revision": found.catalog.revision,
+        "latest": entry.latest,
+        "versions": [
+            {
+                "version": item.version,
+                "yanked": item.yanked,
+                "installed": item.version in have,
+                "current": item.version == current,
+            }
+            for item in ordered
+        ],
+    }
+
+
+def _widening(
+    source: PluginSource, catalog: SourceCatalog, entry: CatalogEntry, row: dict[str, Any]
+) -> tuple[bool | None, bool | None]:
+    """``(adds_permission, adds_host)`` of the catalog's latest manifest over the installed one;
+    ``(None, None)`` when that manifest cannot be read."""
+    folder = entry.version(entry.latest).folder
+    if folder is None:
+        return None, None
+    try:
+        raw = source.read_file(f"{folder}/vth-plugin.json", limit=_MANIFEST_LIMIT)
+        manifest = parse_js_manifest(raw.decode("utf-8"))
+    except (ConfigError, DataError, FileMissing, UnicodeDecodeError):
+        return None, None
+    return (
+        bool(set(manifest.permissions) - set(row["permissions"])),
+        bool(set(manifest.connect) - set(row["connect"])),
+    )
+
+
+def js_outdated(
+    *,
+    sources: Sequence[PluginSource] | None = None,
+    clock: Callable[[], float] = time.time,
+) -> dict[str, Any]:
+    """``vt.plugins.js.outdated.v1``: one row per installed JS plugin, compared with the catalog.
+
+    A source whose catalog cannot be refreshed is ``failed`` with the reason; its last good copy,
+    when there is one, is still what the rows are compared with."""
+    host = _host()
+    chosen = registry.sources() if sources is None else sources
+    catalogs: list[tuple[PluginSource, SourceCatalog]] = []
+    rows: list[dict[str, Any]] = []
+    for source in chosen:
+        try:
+            catalog = source.catalog()
+        except CatalogUnavailable as exc:
+            rows.append({"id": source.id, "revision": None, "status": "failed", "error": str(exc)})
+            continue
+        catalogs.append((source, catalog))
+        rows.append(
+            {
+                "id": source.id,
+                "revision": catalog.revision,
+                "status": "failed" if catalog.offline else "ok",
+                "error": f"{catalog.as_of}: {catalog.error}" if catalog.offline else None,
+            }
+        )
+    items = []
+    for plugin_id, found, row in host.plugin_rows(_root()):
+        held = next(
+            (
+                (source, catalog, listing)
+                for source, catalog in catalogs
+                if (listing := catalog.holds(plugin_id)) is not None and listing.entry.kind == "js"
+            ),
+            None,
+        )
+        current = found.current
+        latest = yanked = None
+        update = False
+        adds: tuple[bool | None, bool | None] = (False, False)
+        if held is not None:
+            source, catalog, listing = held
+            entry = listing.entry
+            latest = entry.latest
+            yanked = any(v.yanked for v in entry.versions if v.version == current)
+            update = not found.pinned and _newer(latest, current)
+            if update:
+                adds = _widening(source, catalog, entry, row)
+        items.append(
+            {
+                "name": plugin_id, "current": current, "latest": latest, "pinned": found.pinned,
+                "yanked": bool(yanked), "update_available": update,
+                "adds_permission": adds[0], "adds_host": adds[1],
+            }
+        )  # fmt: skip
+    return {"checked_at": _stamp(clock()), "sources": rows, "items": items}
+
+
+def _python_state(name: str) -> tuple[bool, str | None]:
+    dist = _pm()._distribution(name)
+    return (dist is not None), (dist.version if dist is not None else None)
+
+
+def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
+    """``vt.plugins.catalog.v1`` for ``kind`` ``js`` or ``python`` (every kind but ``js``): the
+    catalog's items next to what is installed, as the Plugins page lists them.
+
+    ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
+    ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
+    if kind not in ("js", "python"):
+        raise ConfigError("kind must be js or python")
+    chosen = registry.sources() if sources is None else sources
+    first: SourceCatalog | None = None
+    failure: CatalogUnavailable | None = None
+    entries: list[dict[str, Any]] = []
+    for source in chosen:
+        try:
+            catalog = source.catalog()
+        except CatalogUnavailable as exc:
+            failure = exc
+            continue
+        first = first or catalog
+        for listing in catalog.entries:
+            entry = listing.entry
+            if entry.kind in ("profile", "dataset") or (entry.kind == "js") != (kind == "js"):
+                continue
+            if kind == "js":
+                installed, current, pinned, _have = _state(listing.id)
+            else:
+                installed, current = _python_state(entry.name)
+                pinned = False
+            entries.append(
+                {
+                    "name": entry.name, "title": entry.title, "kind": entry.kind,
+                    "latest": entry.latest,
+                    "versions": [
+                        {"version": v.version, "yanked": v.yanked} for v in entry.versions
+                    ],
+                    "installed": installed, "current": current, "pinned": pinned,
+                    "update_available": installed and not pinned and _newer(entry.latest, current),
+                }
+            )  # fmt: skip
+    if first is None:
+        raise failure or CatalogUnavailable("catalog unavailable")
+    pm = _pm()
+    return {
+        "schema": "vt.plugins.catalog.v1",
+        "kind": kind,
+        "revision": first.revision,
+        "checked_at": first.checked_at,
+        "changes": pm._changes(pm._install_mode(), os.name),
+        "reason": first.as_of if first.offline else None,
+        "entries": entries,
+    }

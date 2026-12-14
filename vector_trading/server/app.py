@@ -44,6 +44,7 @@ from vector_trading.server.routes import (
     mcp,
     ohlcv,
     optimizations,
+    plugins_catalog,
     plugins_js,
     runs,
     service,
@@ -273,6 +274,8 @@ def create_app(
         v1.include_router(connectors.router)
         v1.include_router(live.router)  # GET /api/v1/live/drift, read only
         v1.include_router(plugins_js.api)  # JS plugins: the list and two market reads
+        v1.include_router(plugins_js.catalog)  # GET /api/v1/plugins/catalog
+        v1.include_router(plugins_catalog.router)  # the catalog's images and entry text
         v1.include_router(export.router)
         v1.include_router(mcp.router)
         v1.include_router(export.catch_all)  # after every other export route
