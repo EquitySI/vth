@@ -960,3 +960,28 @@ def test_an_id_that_is_not_owner_slash_name_is_refused_by_the_parser() -> None:
         read_index(_index([line]), source_id="github", revision="a" * 40)
     with pytest.raises(ConfigError, match="reserved"):
         read_index(_index([_owned("admin", "chart")]), source_id="github", revision="a" * 40)
+
+
+def test_every_kind_reads_and_the_python_listing_holds_only_packages(
+    store: Path, source: RawSource, community: Path, clock: Clock
+) -> None:
+    package = {
+        "owner": "alice", "slug": "ppo", "name": "alice.ppo", "title": "PPO", "kind": "execution",
+        "folder": "execution/alice.ppo", "latest": "1.0.0",
+        "versions": [{"version": "1.0.0", "commit": "a" * 40}],
+    }  # fmt: skip
+    profile = {
+        "owner": OWNER, "name": "vn", "title": "Vietnam", "kind": "profile", "latest": "1.0.0",
+        "versions": [{"version": "1.0.0", "built_in": "vn"}],
+    }  # fmt: skip
+    line = _line("demo", {"1.0.0": False, "1.1.0": False}, "1.1.0")
+    _commit(community, {"index.json": _index([line, package, profile], 2)}, "kinds")
+    catalog = source.catalog()
+    assert [(item.id, item.entry.kind) for item in catalog.entries] == [
+        (f"{OWNER}/demo", "js"), ("alice.ppo", "execution"), (f"{OWNER}/vn", "profile"),
+    ]  # fmt: skip
+    assert catalog.entries[1].entry_dir == "execution/alice.ppo"
+    assert [e["name"] for e in views.catalog_listing("python", sources=[source])["entries"]] == [
+        "alice.ppo"
+    ]
+    assert [e["name"] for e in views.catalog_listing("js", sources=[source])["entries"]] == ["demo"]

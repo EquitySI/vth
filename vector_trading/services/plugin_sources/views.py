@@ -186,7 +186,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
         first = first or catalog
         for listing in catalog.entries:
             entry = listing.entry
-            if (entry.kind == "js") != (kind == "js"):
+            if entry.kind in ("profile", "dataset") or (entry.kind == "js") != (kind == "js"):
                 continue
             if kind == "js":
                 installed, current, pinned, _have = _state(listing.id)

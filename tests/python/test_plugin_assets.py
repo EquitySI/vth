@@ -43,6 +43,8 @@ JPEG = b"\xff\xd8\xff\xe0" + b"jpeg body " * 20
 BASE = "plugins/demo"
 COVER = f"{BASE}/assets/cover.png"
 SHOT = f"{BASE}/assets/shot-1.webp"
+SHOT2 = f"{BASE}/assets/shot-2.webp"
+ALT2 = "The order book depth view"
 DESCRIPTION = "Demo shows candles.\n<script>alert(1)</script> & <b>not bold</b>\n"
 CHANGELOG = "## 1.0.0\nFirst release.\n"
 HEADERS = {
@@ -59,8 +61,10 @@ def _asset(path: str, data: bytes, **over: Any) -> dict[str, Any]:
 
 def _index(cover: dict[str, Any], shots: list[dict[str, Any]], revision: int = 1) -> str:
     line = _line("demo", {"1.0.0": False}, "1.0.0")
-    line["cover"] = cover
-    line["screenshots"] = shots
+    line.update(
+        summary="Candles for the symbols you chart.", tags=["chart", "demo"], license="MIT",
+        support_url="https://example.com/support", cover=cover, screenshots=shots,
+    )  # fmt: skip
     return json.dumps(
         {"schema": "vth.plugin.catalog.v1", "revision": revision, "generated_at": STAMP,
          "plugins": [line]}
@@ -76,9 +80,14 @@ def _files(
         f"{BASE}/CHANGELOG.md": CHANGELOG,
         COVER: PNG,
         SHOT: WEBP,
+        SHOT2: WEBP,
         f"{BASE}/assets/unlisted.png": PNG,
         "index.json": _index(
-            cover or _asset(COVER, PNG), [shot or _asset(SHOT, WEBP, alt="A candle chart of VN30")]
+            cover or _asset(COVER, PNG),
+            [
+                shot or _asset(SHOT, WEBP, alt="A candle chart of VN30"),
+                _asset(SHOT2, WEBP, alt=ALT2),
+            ],
         ),
     }
 
@@ -292,7 +301,10 @@ def test_the_entry_gives_plain_text_and_the_urls_of_its_images(world: World) -> 
     assert entry["description"] == DESCRIPTION  # tags stay text; nothing is rendered or removed
     assert entry["changelog"] == CHANGELOG
     assert entry["cover"]["url"] == world.url(COVER)
-    assert entry["screenshots"] == [{"url": world.url(SHOT), "alt": "A candle chart of VN30"}]
+    assert entry["screenshots"] == [
+        {"url": world.url(SHOT), "alt": "A candle chart of VN30"},
+        {"url": world.url(SHOT2), "alt": ALT2},
+    ]
     assert (entry["offline"], entry["kind"], entry["source"]) == (False, "js", "github")
     assert world.client.get(entry["cover"]["url"]).content == PNG
     same = world.client.get("/api/v1/plugins/entry", params={"id": f"{OWNER}/demo"}).json()
