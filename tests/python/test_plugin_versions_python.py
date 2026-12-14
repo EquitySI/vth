@@ -270,7 +270,8 @@ def world(git_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Wo
             return real(argv, timeout=timeout, cwd=cwd, extra_env=extra_env)
         if argv[1] == "-P":  # the real check child, which sees the fake site
             env = dict(extra_env or {})
-            env["PYTHONPATH"] = os.pathsep.join(filter(None, [env.get("PYTHONPATH"), str(site)]))
+            inherited = env.get("PYTHONPATH") or os.environ.get("PYTHONPATH")
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, [inherited, str(site)]))
             return real(argv, timeout=timeout, cwd=cwd, extra_env=env)
         return pip(argv, extra_env)
 

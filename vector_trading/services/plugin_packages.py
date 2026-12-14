@@ -202,7 +202,7 @@ def choose(entry: CatalogEntry, version: str | None, allow_yanked: bool) -> Cata
 
 def _spec(entry: CatalogEntry) -> Any:
     pm = _pm()
-    return pm._catalog(entry.name) or pm._folder_spec(entry.name)
+    return pm._catalog(entry.name) or pm._folder_spec(entry.name, entry.folder)
 
 
 def _announce(package: Package, chosen: CatalogVersion, notice: Notice) -> None:

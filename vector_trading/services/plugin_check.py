@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from vector_trading.errors import DataError
-from vector_trading.services.plugin_sources import _clean, _normalize
+from vector_trading.services.plugin_sources import _clean, _normalize, namespaced_id
 
 if TYPE_CHECKING:
     from vector_trading.services.plugin_manager import PluginSpec
@@ -219,6 +219,73 @@ def _folder_stage_problem(
     return None, dist.version, package
 
 
+def _namespaced_stage_problem(
+    name: str, group: str, package: str, stage: Path
+) -> tuple[str | None, str | None]:
+    """``(error, version)`` for a namespaced package (CCR-37-14): the stage holds exactly
+    ``vth/`` and one dist-info of ``name``; below ``vth/`` only ``community_<owner_>/<slug_>/``
+    (``package``), with no ``__init__.py`` above that folder, and every entry point of ``group``
+    names a module inside ``package``."""
+    names = sorted(entry.name for entry in stage.iterdir()) if stage.is_dir() else []
+
+    def listing(folder: Path) -> list[str]:
+        return sorted(entry.name for entry in folder.iterdir()) if folder.is_dir() else []
+
+    def refuse(problem: str, found: list[str] = names) -> tuple[str | None, str | None]:
+        shown = ", ".join(_clean(entry, 80) for entry in found) or "nothing"
+        return f"the staged build holds {problem} (found: {shown})", None
+
+    infos = [n for n in names if n.endswith(".dist-info") and (stage / n).is_dir()]
+    if len(infos) != 1:
+        return refuse("not exactly one <package>-<version>.dist-info/")
+    extra = [n for n in names if n not in (infos[0], "vth")]
+    if extra or not (stage / "vth").is_dir():
+        return refuse(
+            "extra entries " + ", ".join(_clean(n, 80) for n in extra) if extra else "no vth/"
+        )
+    dist = metadata.PathDistribution(stage / infos[0])
+    if _normalize(dist.metadata["Name"] or "") != _normalize(name) or not dist.version:
+        return refuse(f"a dist-info that is not {name}'s")
+    _vth, community, slug = package.split(".")
+    for folder, inner in ((stage / "vth", community), (stage / "vth" / community, slug)):
+        found = listing(folder)
+        if found != [inner] or not (folder / inner).is_dir():
+            where = folder.relative_to(stage).as_posix()
+            return refuse(f"in {where}/ more than {inner}/ (no __init__.py there)", found)
+    entries = [entry for entry in dist.entry_points if entry.group == group]
+    outside = [
+        e.value
+        for e in entries
+        if not (e.value.partition(":")[0].strip() + ".").startswith(package + ".")
+    ]
+    if not entries or outside:
+        return refuse(f"{group} entry points outside {package}: " + ", ".join(outside[:3]))
+    return None, dist.version
+
+
+def _namespace_problem(name: str, entries: list[metadata.EntryPoint]) -> str | None:
+    """In the child: a namespaced package must load as ``vth.community_<owner_>.<slug_>``, with
+    ``vth`` and ``vth.community_<owner_>`` implicit namespace packages (CCR-37-14)."""
+    from vector_trading.extensions import ids
+
+    parts = namespaced_id(name)
+    if parts is None:
+        return None
+    package = ids.import_path(*parts)
+    for entry in entries:
+        module = entry.value.partition(":")[0].strip()
+        if not (module + ".").startswith(package + "."):
+            return f"{name}: the entry point {entry.name} is outside {package}"
+    import importlib
+
+    importlib.import_module(package)
+    for parent in ("vth", package.rpartition(".")[0]):
+        loaded = sys.modules.get(parent)
+        if loaded is None or getattr(loaded, "__file__", None) is not None:
+            return f"{name}: {parent} must be a namespace package, with no __init__.py"
+    return None
+
+
 def _stage_problem(spec: PluginSpec, stage: Path) -> tuple[str | None, str | None]:
     """``(error, version)``: the stage holds exactly ``<package>/`` and one dist-info, whose
     metadata gives the staged version."""
@@ -282,7 +349,8 @@ def _algo_provides(spec: PluginSpec, conform: bool) -> list[str]:
     from vector_trading.services.execution.plugins import algo_package, discover_algos
 
     algos = discover_algos()
-    names = sorted(name for name in algos if _normalize(algo_package(name)) == spec.name)
+    wanted = _normalize(spec.name)
+    names = sorted(name for name in algos if _normalize(algo_package(name)) == wanted)
     if conform:
         from vector_trading.extensions.testing import check_algo
 
@@ -335,6 +403,9 @@ def _check_item(spec: PluginSpec, conform: bool = False) -> dict[str, Any]:
         error = f"{spec.name} declares no entry point in {spec.group}"
         return {**item, "status": "broken", "error": error}
     try:
+        problem = _namespace_problem(spec.name, entries)
+        if problem is not None:
+            return {**item, "status": "broken", "error": _clean(problem)}
         if spec.kind == "connectors":
             provides = _connector_provides(entries, conform)
         elif spec.kind == "execution":

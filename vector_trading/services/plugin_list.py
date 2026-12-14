@@ -2,7 +2,8 @@
 
 Every catalog row, then every other installed distribution that registers a group, checked in one
 new process when installed. Each item carries its version fields (``latest``, ``update_available``,
-``pinned``, ``yanked``) from the local copy of the catalog only, so ``list`` sends nothing. The
+``pinned``, ``yanked``) from the local copy of the catalog only, so ``list`` sends nothing, and its
+identity (``owner``, ``slug``, ``display``, CCR-37-14). The
 seams (``_distribution``, ``_install_mode``, ``_check``) are looked up on ``plugin_manager`` at
 call time, where the tests replace them.
 """
@@ -14,8 +15,10 @@ from importlib import metadata
 from types import ModuleType
 from typing import Any
 
+from vector_trading.extensions import ids
 from vector_trading.services import plugin_packages
 from vector_trading.services.plugin_check import GROUP_KIND, _entry_package, _others, _source
+from vector_trading.services.plugin_sources import namespaced_id
 
 __all__ = ["list_plugins"]
 
@@ -63,7 +66,11 @@ def _item(
         if found["status"] == "not_installed":
             item["status"] = "broken"
             item["error"] = f"{spec.name} is installed here, but a new Python process finds none"
-    item.update(plugin_packages.version_fields(_raw_name(spec, dist), version, source))
+    raw = _raw_name(spec, dist)
+    item.update(plugin_packages.version_fields(raw, version, source))
+    item.update(_identity(raw))
+    if (parts := namespaced_id(raw)) is not None:  # its id and import path (CCR-37-14)
+        item.update({"name": raw, "package": ids.import_path(*parts)})
     return item
 
 
@@ -74,7 +81,13 @@ def _frozen_item(spec: Any) -> dict[str, Any]:
         "installed": False, "version": None, "source": None, "status": "not_installed",
         "error": None, "provides": [],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
+        **_identity(spec.name),
     }  # fmt: skip
+
+
+def _identity(name: str) -> dict[str, str]:
+    who = plugin_packages.identity(name)
+    return {"owner": who.owner, "slug": who.slug, "display": who.display}
 
 
 def list_plugins() -> dict[str, Any]:

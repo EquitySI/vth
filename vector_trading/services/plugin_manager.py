@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions import ids
 from vector_trading.services.plugin_check import _DROPPED as _DROPPED
 from vector_trading.services.plugin_check import EMPTY_TREE as EMPTY_TREE
 from vector_trading.services.plugin_check import (
@@ -36,6 +37,7 @@ from vector_trading.services.plugin_check import (
     _child_env,
     _entry_package,
     _folder_stage_problem,
+    _namespaced_stage_problem,
     _others,
     _source,
     _stage_problem,
@@ -43,6 +45,7 @@ from vector_trading.services.plugin_check import (
     child_main,
 )
 from vector_trading.services.plugin_sources import (
+    NameMismatch,
     _announce,
     _check_commit,
     _check_folder,
@@ -55,6 +58,7 @@ from vector_trading.services.plugin_sources import (
     _require_git,
     _require_pip,
     _resolve_head,
+    namespaced_id,
 )
 
 __all__ = [
@@ -126,9 +130,18 @@ def find(name: str) -> PluginSpec:
 _NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
-def _folder_spec(name: str) -> PluginSpec:
+def _folder_spec(name: str, folder: str | None = None) -> PluginSpec:
     """A package outside the catalog, named with ``--folder`` (CCR-37-1): its kind and group
-    come from the manifest, its package from the stage."""
+    come from the manifest, its package from the stage. A namespaced id (``kimnt93.ppo`` or
+    ``kimnt93/ppo``) whose folder is ``<top>/<id>`` keeps the dot form, and its package is the
+    import path ``vth.community_<owner_>.<slug_>`` (CCR-37-14)."""
+    if (parts := namespaced_id(name)) is not None:
+        if folder is None or folder.partition("/")[2] != ".".join(parts):
+            raise ConfigError(
+                f"unknown plugin package '{_clean(name, 100)}': a package id needs --folder "
+                f"<kind>/{'.'.join(parts)} (data, execution or broker)"
+            )
+        return PluginSpec(".".join(parts), "source", "", ids.import_path(*parts))
     wanted = _normalize(name)
     if len(wanted) > 100 or not _NAME.fullmatch(wanted):
         find(name)
@@ -136,12 +149,18 @@ def _folder_spec(name: str) -> PluginSpec:
 
 
 def _installed_spec(name: str) -> PluginSpec:
-    """The catalog row, or the installed distribution that registers a group, of ``name``."""
+    """The catalog row, or the installed distribution that registers a group, of ``name``
+    (an id in either spelling names its distribution)."""
+    if (parts := namespaced_id(name)) is not None:
+        name = ".".join(parts)
     wanted = _normalize(name)
     if (row := _catalog(name)) is not None:
         return row
-    for other, _dist, group, entries in _others(_distributions(), [spec.name for spec in CATALOG]):
+    for other, dist, group, entries in _others(_distributions(), [spec.name for spec in CATALOG]):
         if other == wanted:
+            raw = str(dist.metadata["Name"] or "")
+            if (parts := namespaced_id(raw)) is not None:
+                return PluginSpec(raw, GROUP_KIND[group], group, ids.import_path(*parts))
             return PluginSpec(other, GROUP_KIND[group], group, _entry_package(entries[0].value))
     return find(name)
 
@@ -329,10 +348,15 @@ def _build(
     _require_pip()
     progress("inspect", 15.0, "reading the source")
     required = {"connectors": "connector", "execution": "execution"}.get(spec.kind)
-    found = _inspect(
-        spec, url=url, commit=commit, path=path, folder=folder,
-        kind=required if catalog else None,
-    )  # fmt: skip
+    try:
+        found = _inspect(
+            spec, url=url, commit=commit, path=path, folder=folder,
+            kind=required if catalog else None,
+        )  # fmt: skip
+    except NameMismatch as mismatch:
+        if namespaced_id(spec.name) is None:
+            raise
+        return _result(action, spec, before, before, "check_failed", str(mismatch))
     if expect_version is not None and found.version != expect_version:
         raise ConfigError(
             f"the catalog lists {spec.name} {expect_version} at {commit}, but its pyproject.toml "
@@ -362,6 +386,8 @@ def _build(
         _pip(staging, "stage", timeout=PIP_TIMEOUT, url=url, commit=commit)
         if catalog:
             problem, version = _stage_problem(spec, stage)
+        elif namespaced_id(spec.name) is not None:
+            problem, version = _namespaced_stage_problem(spec.name, spec.group, spec.package, stage)
         else:
             problem, version, package = _folder_stage_problem(spec.name, spec.group, stage)
             spec = replace(spec, package=package or "")
@@ -433,7 +459,7 @@ def install(
     ``folder`` (``data/<name>``, ``execution/<name>`` or ``broker/<name>`` of the repository)
     makes any package name valid that has a ``[tool.vth]`` manifest there (CCR-37-1 to
     CCR-37-3); ``dry_run`` shows the manifest and the commit and installs nothing."""
-    spec = _catalog(name) or (_folder_spec(name) if folder is not None else find(name))
+    spec = _catalog(name) or (_folder_spec(name, folder) if folder is not None else find(name))
     _refuse_frozen()
     if (url is None) == (path is None):
         raise ConfigError("give exactly one of --url and --path")
