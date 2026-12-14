@@ -64,6 +64,7 @@ include = [
     "vector_trading/services/bots/templates/*/*.json",
     "vector_trading/services/bots/templates/*/*.md",
     "vector_trading/services/bots/templates/*/skills/*/SKILL.md",
+    "vector_trading/extensions/check_fixtures/**/*",
 ]
 
 [tool.ruff]
