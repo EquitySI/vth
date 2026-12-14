@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../api/cli";
-import { Badge, Notice, Screen, Skeleton, Stack, Text, useDevice } from "../design/primitives";
+import { Badge, Notice, Screen, Skeleton, Stack, Text } from "../design/primitives";
 import type { Run, RunState } from "./host";
 import { JsPluginFrame } from "./JsPluginFrame";
 import { useJsPlugins } from "./useJsPlugins";
@@ -27,13 +27,11 @@ const HELP: Partial<Record<RunState, string>> = {
 };
 
 /** `/plugins/js/<name>?<query>`: one installed JS plugin in its own tab. The URL and its query are the view: the
- *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). On a
- *  phone or tablet the tab is read-only: it shows the plugin and its state, with no Retry now. */
+ *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). */
 export function JsPluginPage() {
   const { name = "" } = useParams();
   const { search } = useLocation();
   const [, setSearchParams] = useSearchParams();
-  const { platform } = useDevice();
   const plugins = useJsPlugins();
   const [title, setTitle] = useState<string | null>(null);
   const [run, setRun] = useState<Run>({ state: "loading", detail: null });
@@ -107,7 +105,7 @@ export function JsPluginPage() {
           <Notice
             tone={TONE[run.state] === "danger" ? "danger" : "warning"}
             title={LABEL[run.state]}
-            action={platform === "pc" ? { label: "Retry now", onPress: retry } : undefined}
+            action={{ label: "Retry now", onPress: retry }}
           >
             {run.detail ? `${help} ${run.detail}` : help}
           </Notice>
@@ -123,11 +121,6 @@ export function JsPluginPage() {
             retryToken={retryToken}
           />
         </div>
-        {platform === "pc" ? null : (
-          <Text size="sm" tone="muted">
-            Plugins are changed on the PC. This tab only shows the plugin.
-          </Text>
-        )}
       </Stack>
     </Screen>
   );

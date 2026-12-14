@@ -2,7 +2,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DeviceProvider, type Device } from "../design/primitives";
 import { JsPluginPage } from "./JsPluginPage";
 import { JsPluginsPanel } from "./JsPluginsPanel";
 
@@ -36,41 +35,29 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const PC: Device = { platform: "pc", widthClass: "tabletWide" };
-const PHONE: Device = { platform: "app", widthClass: "phone" };
-
-function view(device: Device, ui: React.ReactElement, at = "/plugins/js/demo") {
+function view(ui: React.ReactElement, at = "/plugins/js/demo") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <DeviceProvider value={device}>
-        <MemoryRouter initialEntries={[at]}>
-          <Routes>
-            <Route path="/plugins/js/:name" element={ui} />
-            <Route path="*" element={ui} />
-          </Routes>
-        </MemoryRouter>
-      </DeviceProvider>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/plugins/js/:name" element={ui} />
+          <Route path="*" element={ui} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-describe("a JS plugin tab on a phone or tablet", () => {
-  it("shows the state without Retry now, and says plugins change on the PC", async () => {
-    view(PHONE, <JsPluginPage />);
+describe("a JS plugin tab on the PC", () => {
+  it("shows the state of the plugin with Retry now", async () => {
+    view(<JsPluginPage />);
     expect(await screen.findByText(/boom/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
-    expect(screen.getByText(/Plugins are changed on the PC/)).toBeInTheDocument();
-  });
-  it("has Retry now on the PC", async () => {
-    view(PC, <JsPluginPage />);
     expect(await screen.findByRole("button", { name: "Retry now" })).toBeInTheDocument();
   });
-  it("lists the plugins without the install command", async () => {
-    view(PHONE, <JsPluginsPanel />, "/plugins");
+  it("lists the plugins with the install command", async () => {
+    view(<JsPluginsPanel />, "/plugins");
     await screen.findByText("Demo");
-    expect(screen.queryByText("Install a JS plugin")).toBeNull();
-    view(PC, <JsPluginsPanel />, "/plugins");
     await waitFor(() => expect(screen.getAllByText("Install a JS plugin").length).toBe(1));
   });
 });

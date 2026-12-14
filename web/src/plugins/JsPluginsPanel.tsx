@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { errorText } from "../api/cli";
 import { jsInstallCommand, jsPluginAddress, type JsPluginItem } from "../api/plugins";
-import { Badge, Button, Card, CopyCode, Heading, Notice, Skeleton, Stack, Text, TextField, useDevice } from "../design/primitives";
+import { Badge, Button, Card, CopyCode, Heading, Notice, Skeleton, Stack, Text, TextField } from "../design/primitives";
 import { copyText } from "../screens/connections/copyText";
 import { useJsPlugins } from "./useJsPlugins";
 
@@ -12,15 +12,13 @@ export function JsPluginsPanel() {
   const plugins = useJsPlugins();
   const navigate = useNavigate();
   const open = (address: string) => navigate(address);
-  // On a phone or tablet the tab only reads: the install command is typed on the PC.
-  const readOnly = useDevice().platform !== "pc";
   return (
     <Stack gap={4}>
       <Notice tone="info" icon="terminal" title="JS plugins are installed in a terminal, not here">
         A JS plugin runs in a sandbox in this page and can read your datasets through the host API; it cannot place orders, read an account or reach this
         server. Read its manifest first: <b>connect</b> lists the only places it can talk to and <b>sends</b> says what leaves your browser.
       </Notice>
-      {readOnly ? null : <InstallCommand />}
+      <InstallCommand />
       <Stack gap={2}>
         <Stack direction="row" gap={2} align="center">
           <Heading level={3}>Installed JS plugins</Heading>
