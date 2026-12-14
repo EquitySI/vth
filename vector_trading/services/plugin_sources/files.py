@@ -1,4 +1,4 @@
-"""The images and the entry text of a catalog item, read from the pinned revision of its source.
+"""The images and the entry text of a catalog item, read from the repository of its source.
 
 ``read_asset`` answers only for a path the cached catalog lists, at the revision of that catalog,
 and checks the bytes against what the catalog states (size and SHA-256) and against the magic bytes
@@ -26,6 +26,7 @@ from vector_trading.services.plugin_sources.base import (
     asset_map,
 )
 from vector_trading.services.plugin_sources.lookup import Found, find_item
+from vector_trading.services.plugin_sources.raw_http import TEXT_BYTES
 
 __all__ = [
     "CHANGELOG_CHARS",
@@ -92,12 +93,14 @@ def read_asset(
     source = _source(source_id, sources)
     catalog = source.catalog()
     listed: Asset | None = asset_map(catalog).get(path)
-    if listed is None or revision != catalog.commit:
+    if listed is None or revision != catalog.revision:
         raise NotListed(path[:80])
     try:
-        data = source.read_file(catalog.commit, path, limit=listed.bytes)
+        data = source.read_file(path, limit=listed.bytes, sha256=listed.sha256)
     except FileMissing:
-        raise ConfigError(f"{path} is listed by the catalog but is not in its revision") from None
+        raise ConfigError(
+            f"{path} is listed by the catalog but the repository has no such file"
+        ) from None
     media = sniff(data)
     expected = _EXTENSIONS.get(PurePosixPath(path).suffix.lower())
     if len(data) != listed.bytes:
@@ -111,9 +114,9 @@ def read_asset(
     return data, media
 
 
-def _text(source: PluginSource, commit: str, path: str, chars: int) -> str | None:
+def _text(source: PluginSource, path: str, chars: int) -> str | None:
     try:
-        raw = source.read_file(commit, path, limit=chars * 4)
+        raw = source.read_file(path, limit=TEXT_BYTES)
     except FileMissing:
         return None
     try:
@@ -147,7 +150,7 @@ def read_entry(plugin_id: str, *, sources: Sequence[PluginSource] | None = None)
     listing, catalog, source = found.listing, found.catalog, found.source
     base = listing.entry_dir
     shown = [
-        {"url": asset_url(source.id, catalog.commit, asset.path), "alt": asset.alt}
+        {"url": asset_url(source.id, catalog.revision, asset.path), "alt": asset.alt}
         for asset in listing.screenshots
     ]
     cover = listing.cover
@@ -155,17 +158,17 @@ def read_entry(plugin_id: str, *, sources: Sequence[PluginSource] | None = None)
         "schema": "vt.plugins.entry.v1",
         "id": listing.id,
         "source": source.id,
-        "revision": catalog.commit,
+        "revision": catalog.revision,
         "kind": listing.entry.kind,
         "title": listing.entry.title,
         "offline": catalog.offline,
         "as_of": catalog.as_of,
-        "description": _text(source, catalog.commit, f"{base}/DESCRIPTION.txt", DESCRIPTION_CHARS),
-        "changelog": _text(source, catalog.commit, f"{base}/CHANGELOG.md", CHANGELOG_CHARS),
+        "description": _text(source, f"{base}/DESCRIPTION.txt", DESCRIPTION_CHARS),
+        "changelog": _text(source, f"{base}/CHANGELOG.md", CHANGELOG_CHARS),
         "cover": (
             None
             if cover is None
-            else {"url": asset_url(source.id, catalog.commit, cover.path), "alt": cover.alt}
+            else {"url": asset_url(source.id, catalog.revision, cover.path), "alt": cover.alt}
         ),
         "screenshots": shown,
     }

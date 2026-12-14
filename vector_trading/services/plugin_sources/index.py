@@ -8,7 +8,7 @@ the parser does not know. Ids, owners and folders are the parser's (``extensions
 the catalog parser changes again, this is the one function that changes.
 
 It reads no disk and opens no network. The folder of a JS version is not opened here (a source
-reads one blob, the index): ``stage`` reads the folder at install and the install is refused when
+reads one file, the index): ``stage`` reads the folder at install and the install is refused when
 its manifest is not the version the catalog lists; the CI of the repository checks every folder.
 """
 
@@ -25,6 +25,7 @@ from vector_trading.extensions.catalog import CatalogEntry, Family, parse_catalo
 from vector_trading.extensions.contracts import CATALOG_PATH
 from vector_trading.extensions.manifest import JS_PLUGIN_SCHEMA
 from vector_trading.services.plugin_sources.base import Asset, Listing
+from vector_trading.services.plugin_sources.raw_http import IMAGE_BYTES
 
 __all__ = ["CATALOG_PATH", "MAX_INDEX_BYTES", "Index", "read_index"]
 
@@ -35,7 +36,7 @@ _PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _IMAGES = (".webp", ".png", ".jpg", ".jpeg")
 _MAX_SCREENSHOTS = 6
-_MAX_ASSET_BYTES = 5_000_000
+_MAX_ASSET_BYTES = IMAGE_BYTES
 _REASON = "the catalog"
 
 
@@ -140,8 +141,8 @@ def _lines(document: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[st
     return js, python
 
 
-def read_index(text: str, *, source_id: str, commit: str) -> Index:
-    """The items of the catalog ``text`` read at ``commit``; ``ConfigError`` when it breaks a rule.
+def read_index(text: str, *, source_id: str, revision: str) -> Index:
+    """The items of the catalog ``text`` (``revision`` names it); ``ConfigError`` on a broken rule.
 
     The size is at most 1 MB, ``schema`` is ``vth.plugin.catalog.v1``, no key repeats, the items
     pass ``parse_catalog`` (JS items as a ``js`` catalog and every other kind as a ``python`` one),
@@ -172,7 +173,7 @@ def read_index(text: str, *, source_id: str, commit: str) -> Index:
         lines = [{k: v for k, v in raw.items() if k not in _OWN_KEYS} for raw in raws]
         catalog = parse_catalog(
             json.dumps({**top, "plugins": lines}),
-            family=family, source_id=source_id, revision=commit, manifest_of=_declared,
+            family=family, source_id=source_id, revision=revision, manifest_of=_declared,
         )  # fmt: skip
         serial, stamp = catalog.serial, catalog.generated_at
         for entry, raw in zip(catalog.plugins, raws, strict=True):

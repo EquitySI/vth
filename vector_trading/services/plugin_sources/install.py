@@ -1,15 +1,16 @@
 """``vth plugins js-install <id> [--version V]``: install a JS plugin by id from a catalog.
 
 The id is looked up in the catalog of the shipped sources, ``latest`` (or no version) resolves to
-the catalog's latest, and the folder of that version is read at the catalog's pin by the source's
-``stage``. It then goes through the installer's own ``stage`` and ``place`` of
-``services.plugin_js_versions``, under the plugin lock, so every install check, the version store
-and the record of where the files came from are the ones of any other install.
+the catalog's latest, and the folder of that version is read from the repository's head by the
+source's ``stage`` (git over https, anonymous). It then goes through the installer's own
+``stage`` and ``place`` of ``services.plugin_js_versions``, under the plugin lock, so every install
+check, the version store and the record of where the files came from are the ones of any other
+install.
 
 Refused: an item that is not a JS plugin; a yanked ``latest``; a folder whose manifest is not the
 version the catalog lists; and a version that is installed from other files than the catalog holds
 now (a released folder is immutable). A version that is installed from the same files is only made
-current. A stale catalog still installs: the files are read from git at the pinned commit and
+current. A stale catalog still installs: the files are read from git, not from the catalog, and
 checked as for any install.
 """
 
@@ -83,9 +84,9 @@ def js_install_from_catalog(
             )
         if chosen.yanked:
             notice(f"{plugin_id} {chosen.version} is yanked: you named it, so it is installed")
-        notice(f"source: {found.source.id} {found.source.url} at {found.catalog.commit}")
+        notice(f"source: {found.source.id} {found.source.url}")
         if found.catalog.offline:
-            notice(f"the catalog is {found.catalog.as_of}; the files are read at its commit")
+            notice(f"the catalog is {found.catalog.as_of}; the files are read from git")
         progress("inspect", 20.0, "reading the folder")
         root = _root()
         root.mkdir(parents=True, exist_ok=True)
@@ -105,14 +106,13 @@ def _install(
     notice: Notice,
     progress: Progress,
 ) -> dict[str, Any]:
-    catalog = found.catalog
-    folder = found.source.stage(found.listing, version, catalog.commit, into)
+    folder = found.source.stage(found.listing, version, into)
     record = {
         "kind": "catalog", "id": found.source.id, "url": found.source.url,
-        "index_commit": catalog.commit, "content": folder.content_id,
+        "index_commit": folder.revision, "content": folder.content_id,
     }  # fmt: skip
     with versions.stage(
-        plugin_id, path=folder.path, commit=catalog.commit, source=record
+        plugin_id, path=folder.path, commit=folder.revision, source=record
     ) as staged:
         if staged.manifest.version != version:
             raise ConfigError(

@@ -4,14 +4,14 @@
 
 An image is served only when the cached catalog lists its path, at the revision of that catalog, and
 its size, SHA-256 and magic bytes are what the catalog says; the four headers are exactly those of
-the plan. The source is a real ``file://`` git repository in a throwaway ``HOME``: no network.
+the plan. The repository is a real git repository in a throwaway ``HOME`` that a fake raw host
+serves (no network); the image is read by the same transport as the catalog.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +22,11 @@ from fastapi.testclient import TestClient
 from test_plugin_manager import _git, _repo, git_home  # noqa: F401
 from test_plugin_sources import (
     FRESH_SECONDS,
+    OWNER,
+    REPO,
     STAMP,
     Clock,
+    FakeRaw,
     _folder,
     _line,
 )
@@ -32,7 +35,7 @@ from vector_trading.extensions import manifest
 from vector_trading.server.routes import plugins_catalog, plugins_js
 from vector_trading.services import js_plugins
 from vector_trading.services.plugin_sources import registry
-from vector_trading.services.plugin_sources.git_source import GitSource
+from vector_trading.services.plugin_sources.raw_source import RawSource
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"png body " * 20
 WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"webp body " * 20
@@ -94,12 +97,14 @@ def _make(root: Path, files: dict[str, str | bytes]) -> Path:
 
 
 class World:
-    def __init__(self, repo: Path, source: GitSource, client: TestClient, clock: Clock) -> None:
-        self.repo, self.source, self.client, self.clock = repo, source, client, clock
+    def __init__(
+        self, repo: Path, source: RawSource, raw: FakeRaw, client: TestClient, clock: Clock
+    ) -> None:
+        self.repo, self.source, self.raw, self.client, self.clock = repo, source, raw, client, clock
 
     @property
     def revision(self) -> str:
-        return _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        return self.source.catalog().revision
 
     def url(self, path: str, revision: str | None = None) -> str:
         return f"/api/v1/plugins/assets/github/{revision or self.revision}/{path}"
@@ -108,7 +113,10 @@ class World:
 def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str | bytes]) -> World:
     repo = _make(tmp_path / "community", files)
     clock = Clock()
-    source = GitSource("github", repo.as_uri(), cache=tmp_path / "cache", clock=clock)
+    raw = FakeRaw(repo)
+    source = RawSource(
+        "github", REPO, cache=tmp_path / "cache", clock=clock, http=raw, stage_url=repo.as_uri()
+    )
     monkeypatch.setattr(registry, "sources", lambda: (source,))
     monkeypatch.setenv(js_plugins.PLUGINS_DIR_ENV, str(tmp_path / "store"))
     app = FastAPI()
@@ -116,7 +124,7 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str
     v1.include_router(plugins_js.catalog)
     v1.include_router(plugins_catalog.router)
     app.include_router(v1)
-    return World(repo, source, TestClient(app), clock)
+    return World(repo, source, raw, TestClient(app), clock)
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +209,7 @@ def test_a_blob_whose_sha256_differs_is_refused(
     world = _world(tmp_path, monkeypatch, _files(cover=liar))
     reply = world.client.get(world.url(COVER))
     assert reply.status_code == 422
-    assert b"SHA-256" in reply.content and b"png body" not in reply.content
+    assert b"sha256" in reply.content and b"png body" not in reply.content
     assert "content-security-policy" not in reply.headers  # an error is no image
     assert world.client.get(world.url(SHOT)).status_code == 200  # the others still are
 
@@ -248,7 +256,7 @@ def test_a_catalog_that_lists_another_type_is_refused_whole(
 ) -> None:
     path = f"{BASE}/assets/{name}"
     world = _world(tmp_path, monkeypatch, _files(cover=_asset(path, PNG)) | {path: PNG})
-    assert world.client.get(world.url(path)).status_code == 503
+    assert world.client.get(world.url(path, "0" * 16)).status_code == 503
     assert world.client.get("/api/v1/plugins/catalog").status_code == 503
 
 
@@ -267,7 +275,7 @@ def test_an_image_that_cannot_be_read_is_unavailable_not_empty(
     world = _world(tmp_path, monkeypatch, _files())
     assert world.client.get("/api/v1/plugins/catalog").status_code == 200
     url = world.url(COVER)
-    shutil.move(world.repo, tmp_path / "gone")
+    world.raw.down = True
     reply = world.client.get(url)
     assert reply.status_code == 503
     assert b"png body" not in reply.content
@@ -280,14 +288,14 @@ def test_the_entry_gives_plain_text_and_the_urls_of_its_images(world: World) -> 
     reply = world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
     assert reply.status_code == 200
     entry = reply.json()
-    assert entry["id"] == "vth/demo" and entry["revision"] == world.revision
+    assert entry["id"] == f"{OWNER}/demo" and entry["revision"] == world.revision
     assert entry["description"] == DESCRIPTION  # tags stay text; nothing is rendered or removed
     assert entry["changelog"] == CHANGELOG
     assert entry["cover"]["url"] == world.url(COVER)
     assert entry["screenshots"] == [{"url": world.url(SHOT), "alt": "A candle chart of VN30"}]
     assert (entry["offline"], entry["kind"], entry["source"]) == (False, "js", "github")
     assert world.client.get(entry["cover"]["url"]).content == PNG
-    same = world.client.get("/api/v1/plugins/entry", params={"id": "vth/demo"}).json()
+    same = world.client.get("/api/v1/plugins/entry", params={"id": f"{OWNER}/demo"}).json()
     assert same == entry
 
 
@@ -362,15 +370,54 @@ def test_the_catalog_route_is_unavailable_when_nothing_was_ever_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     world = _world(tmp_path, monkeypatch, _files())
-    shutil.move(world.repo, tmp_path / "gone")
+    world.raw.down = True
     reply = world.client.get("/api/v1/plugins/catalog")
     assert reply.status_code == 503 and "catalog unavailable" in reply.text
 
 
 def test_the_catalog_route_serves_the_copy_when_the_remote_is_gone(world: World) -> None:
     assert world.client.get("/api/v1/plugins/catalog").status_code == 200
-    shutil.move(world.repo, world.repo.with_name("gone"))
+    world.raw.down = True
     world.clock.after(FRESH_SECONDS + 1)
     reply = world.client.get("/api/v1/plugins/catalog")
     assert reply.status_code == 200
     assert reply.json()["reason"] == f"as of {STAMP}, offline"
+
+
+# ------------------------------------------------------------- the cache and the late host
+
+
+def test_an_image_that_matches_the_catalog_is_asked_for_once(world: World) -> None:
+    url = world.url(COVER)
+    for _ in range(3):
+        assert world.client.get(url).content == PNG
+    assert [path for path, _etag in world.raw.requests].count(f"/test/community/main/{COVER}") == 1
+
+
+def test_a_stale_image_is_a_try_again_and_is_never_kept(world: World) -> None:
+    """``raw`` serves ``main`` a few minutes late: the old file does not match the new catalog."""
+    stale = (world.repo / COVER).read_bytes()
+    (world.repo / COVER).write_bytes(PNG + b" newer")
+    new = _asset(COVER, PNG + b" newer")
+    index = json.loads((world.repo / "index.json").read_text())
+    index["plugins"][0]["cover"] = new
+    index["revision"] = 2
+    (world.repo / "index.json").write_text(json.dumps(index))
+    (world.repo / COVER).write_bytes(stale)  # the host still serves the old image
+    world.clock.after(FRESH_SECONDS + 1)
+    url = world.url(COVER)
+    first = world.client.get(url)
+    assert (first.status_code, b"try again" in first.content) == (422, True)
+    (world.repo / COVER).write_bytes(PNG + b" newer")  # the host caught up
+    assert world.client.get(url).content == PNG + b" newer"
+
+
+def test_an_entry_text_is_asked_for_once_in_ten_minutes_then_with_its_etag(world: World) -> None:
+    path = f"/test/community/main/{BASE}/DESCRIPTION.txt"
+    for _ in range(2):
+        world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+    assert [p for p, _etag in world.raw.requests].count(path) == 1
+    world.clock.after(FRESH_SECONDS + 1)
+    world.client.get("/api/v1/plugins/entry", params={"id": "demo"})
+    asked = [etag for p, etag in world.raw.requests if p == path]
+    assert len(asked) == 2 and asked[0] is None and asked[1] is not None

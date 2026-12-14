@@ -1,17 +1,20 @@
-"""The plugin source (Spec 41 section 15): the root ``index.json`` of a git repository read over
-git with a cache keyed by the ``ls-remote`` SHA, the stale and offline rules, a revision that never
-goes down, ``js-install`` by id with ``--version``, ``js-versions`` and ``js-outdated``.
+"""The plugin source (Spec 41 section 15): the root ``index.json`` of a GitHub repository read by
+an HTTPS GET with ``If-None-Match`` (a fake host, and a local server for the real transport), the
+ten minutes and the one minute, the stale and offline rules, a revision that never goes down,
+``js-install`` by id with ``--version``, ``js-versions`` and ``js-outdated``.
 
-Every test reads a real ``file://`` git repository in a throwaway ``HOME`` (``GIT_PROTOCOL`` is
-``file``): no network. A clock the test moves stands for time.
+The files of a version come from git: every test reads a real ``file://`` git repository in a
+throwaway ``HOME`` (``GIT_PROTOCOL`` is ``file``). No network. A clock the test moves stands for
+time.
 """
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import json
-import shutil
-import subprocess
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,27 +25,41 @@ from typer.testing import CliRunner
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import app
-from vector_trading.errors import ConfigError
-from vector_trading.extensions import manifest
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions import ids, manifest
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion
 from vector_trading.services import js_plugins, plugin_manager
 from vector_trading.services.plugin_sources import registry, views
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
     FileMissing,
+    FileTooLarge,
     Listing,
     PluginSource,
     SourceCatalog,
     StagedFolder,
-)
-from vector_trading.services.plugin_sources.git_source import (
-    FRESH_SECONDS,
-    RETRY_SECONDS,
-    GitSource,
+    WheelFetcher,
 )
 from vector_trading.services.plugin_sources.index import read_index
 from vector_trading.services.plugin_sources.install import js_install_from_catalog
+from vector_trading.services.plugin_sources.raw_http import (
+    CATALOG_BYTES,
+    IMAGE_BYTES,
+    RAW_HOST,
+    TEXT_BYTES,
+    WHEEL_BYTES,
+    RawHttp,
+    Reply,
+    raw_path,
+)
+from vector_trading.services.plugin_sources.raw_source import (
+    FRESH_SECONDS,
+    RETRY_SECONDS,
+    RawSource,
+)
 
+REPO = "https://github.com/test/community"
+OWNER = ids.MAINTAINER_OWNER
 STAMP = "2026-12-14T09:30:00Z"
 START = 1_800_000_000.0
 KEEP = "The symbols you chart, to the stream."
@@ -130,9 +147,46 @@ def store(git_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:  # noqa: F81
     return where
 
 
+class FakeRaw:
+    """The raw host, served from the working tree of the fixture repository: it answers a path
+    under ``/test/community/main/`` with the file, honours ``If-None-Match`` and records every
+    request as ``(path, etag sent)``."""
+
+    prefix = "/test/community/main/"
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.requests: list[tuple[str, str | None]] = []
+        self.down = False
+
+    def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
+        self.requests.append((path, etag))
+        if self.down:
+            raise DataError("cannot read raw.githubusercontent.com: OSError")
+        assert path.startswith(self.prefix), path
+        file = self.repo / path[len(self.prefix) :]
+        if not file.is_file():
+            return Reply(404, None, b"")
+        body = file.read_bytes()
+        tag = f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+        if etag == tag:
+            return Reply(304, tag, b"")
+        if len(body) > limit:
+            raise FileTooLarge(f"{file.name} is larger than {limit} bytes")
+        return Reply(200, tag, body)
+
+
 @pytest.fixture
-def source(community: Path, tmp_path: Path, clock: Clock) -> GitSource:
-    return GitSource("github", community.as_uri(), cache=tmp_path / "cache", clock=clock)
+def raw(community: Path) -> FakeRaw:
+    return FakeRaw(community)
+
+
+@pytest.fixture
+def source(community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock) -> RawSource:
+    return RawSource(
+        "github", REPO, cache=tmp_path / "cache", clock=clock, http=raw,
+        stage_url=community.as_uri(),
+    )  # fmt: skip
 
 
 @pytest.fixture
@@ -149,12 +203,10 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     return calls
 
 
-def _heads(calls: list[list[str]]) -> int:
-    return sum(1 for argv in calls if "ls-remote" in argv and "HEAD" in argv)
-
-
-def _fetches(calls: list[list[str]]) -> int:
-    return sum(1 for argv in calls if "fetch" in argv)
+def _fresh(tmp_path: Path, name: str, community: Path, raw: FakeRaw, clock: Clock) -> RawSource:
+    return RawSource(
+        "github", REPO, cache=tmp_path / name, clock=clock, http=raw, stage_url=community.as_uri()
+    )
 
 
 def _notice(_message: str) -> None:
@@ -177,113 +229,103 @@ def _install(
 # ------------------------------------------------------------------------ reading the catalog
 
 
-def test_the_catalog_is_read_with_one_shallow_treeless_fetch(
-    source: GitSource, community: Path, seen: list[list[str]]
+def test_the_catalog_is_one_https_get_and_no_git_process(
+    source: RawSource, raw: FakeRaw, seen: list[list[str]]
 ) -> None:
     catalog = source.catalog()
-    assert [item.id for item in catalog.entries] == ["vth/demo"]
-    assert catalog.commit == _git(community, "rev-parse", "HEAD").stdout.strip()
+    assert [item.id for item in catalog.entries] == [f"{OWNER}/demo"]
     assert (catalog.index_revision, catalog.generated_at, catalog.offline) == (1, STAMP, False)
     assert catalog.entries[0].entry.latest == "1.1.0"
-    fetch = next(argv for argv in seen if "fetch" in argv)
-    assert fetch[fetch.index("--depth") : fetch.index("--depth") + 2] == ["--depth", "1"]
-    assert "--filter=tree:0" in fetch
-    assert (_heads(seen), _fetches(seen)) == (1, 1)
-    assert (source.repository / "HEAD").is_file()
+    assert raw.requests == [("/test/community/main/index.json", None)]
+    assert seen == []  # no ls-remote, no fetch: git is for staging only
 
 
 def test_a_copy_younger_than_ten_minutes_is_not_checked(
-    source: GitSource, clock: Clock, seen: list[list[str]]
+    source: RawSource, clock: Clock, raw: FakeRaw
 ) -> None:
     first = source.catalog()
     clock.after(FRESH_SECONDS - 1)
     assert source.catalog() == first
-    assert (_heads(seen), _fetches(seen)) == (1, 1)
+    assert len(raw.requests) == 1
 
 
-def test_the_same_head_after_ten_minutes_is_checked_but_not_fetched(
-    source: GitSource, clock: Clock, seen: list[list[str]]
-) -> None:
+def test_a_304_reuses_the_cache(source: RawSource, clock: Clock, raw: FakeRaw) -> None:
     first = source.catalog()
     clock.after(FRESH_SECONDS + 1)
     again = source.catalog()
-    assert again.commit == first.commit
-    assert (_heads(seen), _fetches(seen)) == (2, 1)
+    assert again.revision == first.revision and again.entries == first.entries
+    assert again.offline is False
+    assert [etag is not None for _path, etag in raw.requests] == [False, True]
+    assert raw.requests[1][1] is not None and raw.requests[1][1].startswith('"')
     clock.after(30)
     source.catalog()  # fresh again: the ten minutes count from the last check
-    assert _heads(seen) == 2
+    assert len(raw.requests) == 2
 
 
-def test_a_new_head_is_fetched_once(
-    source: GitSource, community: Path, clock: Clock, seen: list[list[str]]
+def test_a_new_body_is_read_once(
+    source: RawSource, community: Path, clock: Clock, raw: FakeRaw
 ) -> None:
     first = source.catalog()
-    new = _commit(
+    _commit(
         community,
         {**_folder("demo", "1.2.0"), "index.json": _index(
             [_line("demo", {"1.0.0": False, "1.1.0": False, "1.2.0": False}, "1.2.0")], 2)},
     )  # fmt: skip
     clock.after(FRESH_SECONDS + 1)
     catalog = source.catalog()
-    assert (catalog.commit, catalog.index_revision) == (new, 2)
-    assert catalog.commit != first.commit
+    assert catalog.index_revision == 2
+    assert catalog.revision != first.revision
     assert catalog.entries[0].entry.latest == "1.2.0"
-    assert (_heads(seen), _fetches(seen)) == (2, 2)
+    assert len(raw.requests) == 2
 
 
 def test_a_source_is_asked_at_most_once_per_minute(
-    source: GitSource, clock: Clock, seen: list[list[str]]
+    source: RawSource, clock: Clock, raw: FakeRaw
 ) -> None:
     source.catalog()
     clock.after(RETRY_SECONDS - 1)
     source.catalog(refresh=True)
     source.catalog(refresh=True)
-    assert _heads(seen) == 1
+    assert len(raw.requests) == 1
     clock.after(2)
     source.catalog(refresh=True)
-    assert _heads(seen) == 2
+    assert len(raw.requests) == 2
 
 
 def test_the_cache_is_read_by_another_object_of_the_same_source(
-    source: GitSource, community: Path, tmp_path: Path, clock: Clock, seen: list[list[str]]
+    source: RawSource, community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
     source.catalog()
-    other = GitSource("github", community.as_uri(), cache=tmp_path / "cache", clock=clock)
-    assert other.catalog().entries[0].id == "vth/demo"
-    assert (_heads(seen), _fetches(seen)) == (1, 1)
+    other = RawSource("github", REPO, cache=tmp_path / "cache", clock=clock, http=raw)
+    assert other.catalog().entries[0].id == f"{OWNER}/demo"
+    assert len(raw.requests) == 1
 
 
 # ------------------------------------------------------------- stale, offline and refused
 
 
-def _break_remote(community: Path) -> Path:
-    moved = community.with_name("community-gone")
-    shutil.move(community, moved)
-    return moved
-
-
 def test_a_failed_read_serves_the_last_good_copy_marked_offline(
-    source: GitSource, community: Path, clock: Clock, seen: list[list[str]]
+    source: RawSource, clock: Clock, raw: FakeRaw
 ) -> None:
     first = source.catalog()
-    _break_remote(community)
+    raw.down = True
     clock.after(FRESH_SECONDS + 1)
     stale = source.catalog()
     assert stale.offline is True
     assert stale.error
     assert stale.as_of == f"as of {STAMP}, offline"
-    assert (stale.commit, stale.entries) == (first.commit, first.entries)
-    calls = len(seen)
+    assert (stale.revision, stale.entries) == (first.revision, first.entries)
+    calls = len(raw.requests)
     clock.after(RETRY_SECONDS - 1)
     assert source.catalog().offline is True
-    assert len(seen) == calls  # the minute holds after a failure too
+    assert len(raw.requests) == calls  # the minute holds after a failure too
 
 
 def test_a_failed_read_with_no_copy_is_unavailable(
-    community: Path, tmp_path: Path, clock: Clock
+    raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
-    _break_remote(community)
-    empty = GitSource("github", community.as_uri(), cache=tmp_path / "fresh", clock=clock)
+    raw.down = True
+    empty = RawSource("github", REPO, cache=tmp_path / "fresh", clock=clock, http=raw)
     with pytest.raises(CatalogUnavailable, match="catalog unavailable"):
         empty.catalog()
     clock.after(RETRY_SECONDS + 1)
@@ -292,7 +334,7 @@ def test_a_failed_read_with_no_copy_is_unavailable(
 
 
 def test_a_lower_revision_is_refused_and_the_copy_stays(
-    source: GitSource, community: Path, clock: Clock
+    source: RawSource, community: Path, clock: Clock
 ) -> None:
     line = _line("demo", {"1.0.0": False, "1.1.0": False}, "1.1.0")
     _commit(community, {"index.json": _index([line], 5)}, "five")
@@ -302,50 +344,82 @@ def test_a_lower_revision_is_refused_and_the_copy_stays(
     clock.after(FRESH_SECONDS + 1)
     refused = source.catalog()
     assert refused.offline is True
-    assert refused.commit == five.commit
+    assert refused.revision == five.revision
     assert refused.error is not None and "rolled back" in refused.error
     clock.after(RETRY_SECONDS + 1)
-    new = _commit(community, {"index.json": _index([line], 6)}, "six")
-    assert source.catalog().commit == new
+    _commit(community, {"index.json": _index([line], 6)}, "six")
+    assert source.catalog().index_revision == 6
 
 
-def test_an_equal_revision_is_taken(source: GitSource, community: Path, clock: Clock) -> None:
-    source.catalog()
-    new = _commit(community, {"README.md": "x\n"}, "readme")
+def test_an_equal_revision_is_taken(source: RawSource, community: Path, clock: Clock) -> None:
+    first = source.catalog()
+    line = {**_line("demo", {"1.0.0": False, "1.1.0": False}, "1.1.0"), "title": "Demo two"}
+    _commit(community, {"index.json": _index([line], 1)}, "same revision, new title")
     clock.after(FRESH_SECONDS + 1)
-    assert source.catalog().commit == new
+    taken = source.catalog()
+    assert taken.revision != first.revision
+    assert taken.entries[0].entry.title == "Demo two"
 
 
 def test_a_catalog_that_breaks_a_rule_is_never_taken(
-    source: GitSource, community: Path, clock: Clock
+    source: RawSource, community: Path, clock: Clock
 ) -> None:
     first = source.catalog()
     bad = _line("demo", {"1.0.0": True, "1.1.0": False}, "1.0.0")  # latest is yanked
     _commit(community, {"index.json": _index([bad], 2)}, "bad")
     clock.after(FRESH_SECONDS + 1)
     stale = source.catalog()
-    assert (stale.offline, stale.commit) == (True, first.commit)
+    assert (stale.offline, stale.revision) == (True, first.revision)
     assert stale.error is not None and "yanked" in stale.error
 
 
-def test_an_index_over_one_megabyte_is_refused(
-    community: Path, tmp_path: Path, clock: Clock
+def test_an_oversize_body_is_refused(
+    community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
     _commit(community, {"index.json": _index([], 2) + " " * 1_000_001}, "big")
-    empty = GitSource("github", community.as_uri(), cache=tmp_path / "big", clock=clock)
+    empty = RawSource("github", REPO, cache=tmp_path / "big", clock=clock, http=raw)
     with pytest.raises(CatalogUnavailable, match="larger"):
         empty.catalog()
 
 
-def test_the_index_is_read_from_git_and_never_from_a_web_host() -> None:
+def test_a_host_other_than_raw_githubusercontent_is_refused(tmp_path: Path) -> None:
+    for url in (
+        "https://gitlab.com/test/community",
+        "https://github.com.example.com/test/community",
+        "https://example.com/test/community",
+        "https://github.com/test",
+    ):
+        with pytest.raises(ConfigError, match=r"github\.com"):
+            RawSource("other", url, cache=tmp_path / "c")
+    for host in ("example.com", "github.com", "raw.githubusercontent.com.evil.test"):
+        with pytest.raises(ConfigError, match="reads from that host only"):
+            RawHttp(host=host)
+    with pytest.raises(ConfigError, match="reads from that host only"):
+        RawHttp(host="example.com", secure=False)
+    with pytest.raises(ConfigError, match="not a path"):
+        raw_path(REPO, "../etc/passwd")
+
+
+def test_the_wheel_hook_is_an_interface_only(source: RawSource) -> None:
+    assert WHEEL_BYTES == 15_000_000
+    assert (CATALOG_BYTES, IMAGE_BYTES, TEXT_BYTES) == (1_000_000, 400_000, 20_000)
+    assert not isinstance(source, WheelFetcher)  # no source downloads a wheel yet
+
+
+def test_the_pinned_host_is_a_constant_and_no_repository_url_is_in_the_code() -> None:
+    assert RAW_HOST == "raw.githubusercontent.com"
+    package = Path(registry.__file__).parents[2]
+    for file in package.rglob("*.py"):
+        assert "github.com/EquitySI" not in file.read_text(encoding="utf-8"), file
     source_dir = Path(registry.__file__).parent
     for file in source_dir.glob("*.py"):
         text = file.read_text(encoding="utf-8")
-        assert "raw.githubusercontent" not in text, file
+        if file.name == "raw_http.py":
+            continue
         for word in (
-            "urllib.request",
             "http.client",
             "socket",
+            "urllib.request",
             "httpx",
             "aiohttp",
             "import requests",
@@ -353,23 +427,103 @@ def test_the_index_is_read_from_git_and_never_from_a_web_host() -> None:
             assert word not in text, (word, file)
 
 
+class _Server:
+    """A local HTTP server for the real transport: a table of ``path -> (status, headers, body)``
+    and the requests it received."""
+
+    def __init__(self) -> None:
+        self.routes: dict[str, tuple[int, dict[str, str], bytes]] = {}
+        self.received: list[tuple[str, dict[str, str]]] = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                outer.received.append((self.path, dict(self.headers.items())))
+                status, headers, body = outer.routes.get(self.path, (404, {}, b""))
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args: Any) -> None:
+                return None
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def transport(self) -> RawHttp:
+        return RawHttp(host="127.0.0.1", port=self.server.server_address[1], secure=False)
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def server() -> Iterator[_Server]:
+    running = _Server()
+    yield running
+    running.close()
+
+
+def test_the_transport_sends_only_standard_headers_and_if_none_match(server: _Server) -> None:
+    server.routes["/a/b/main/index.json"] = (200, {"ETag": '"v1"', "Content-Length": "2"}, b"{}")
+    transport = server.transport()
+    first = transport.get("/a/b/main/index.json", etag=None, limit=100)
+    assert (first.status, first.etag, first.body) == (200, '"v1"', b"{}")
+    server.routes["/a/b/main/index.json"] = (304, {}, b"")
+    again = transport.get("/a/b/main/index.json", etag='"v1"', limit=100)
+    assert again.status == 304
+    sent = [{key.lower() for key in headers} for _path, headers in server.received]
+    assert sent[0] == {"host", "user-agent", "accept-encoding"}
+    assert sent[1] == {"host", "user-agent", "accept-encoding", "if-none-match"}
+    assert server.received[1][1]["If-None-Match"] == '"v1"'
+
+
+def test_a_redirect_is_refused_and_not_followed(server: _Server) -> None:
+    server.routes["/a/b/main/index.json"] = (
+        302, {"Location": "http://127.0.0.1:1/elsewhere", "Content-Length": "0"}, b"",
+    )  # fmt: skip
+    with pytest.raises(ConfigError, match="redirect"):
+        server.transport().get("/a/b/main/index.json", etag=None, limit=100)
+    assert [path for path, _headers in server.received] == ["/a/b/main/index.json"]
+
+
+def test_a_body_over_the_cap_is_refused_with_or_without_a_length(server: _Server) -> None:
+    server.routes["/a/b/main/big.png"] = (200, {"Content-Length": "500"}, b"x" * 500)
+    with pytest.raises(FileTooLarge):
+        server.transport().get("/a/b/main/big.png", etag=None, limit=100)
+    server.routes["/a/b/main/stream.png"] = (200, {}, b"x" * 500)  # closes the connection
+    with pytest.raises(FileTooLarge):
+        server.transport().get("/a/b/main/stream.png", etag=None, limit=100)
+    assert server.transport().get("/a/b/main/none", etag=None, limit=100).status == 404
+
+
+def test_a_host_that_cannot_be_reached_is_a_data_error() -> None:
+    gone = RawHttp(host="127.0.0.1", port=1, secure=False)
+    with pytest.raises(DataError, match="cannot read"):
+        gone.get("/a/b/main/index.json", etag=None, limit=100, timeout=2.0)
+
+
 # ----------------------------------------------------------------------- install by id
 
 
 def _installed(store: Path, version: str, name: str = "demo") -> Path:
-    return js_plugins.version_folder(js_plugins.plugin_folder(store, f"vth/{name}"), version)
+    return js_plugins.version_folder(js_plugins.plugin_folder(store, f"{OWNER}/{name}"), version)
 
 
 def _current(store: Path, name: str = "demo") -> dict[str, Any]:
-    folder = js_plugins.plugin_folder(store, f"vth/{name}")
+    folder = js_plugins.plugin_folder(store, f"{OWNER}/{name}")
     data: dict[str, Any] = json.loads((folder / "current.json").read_text())
     return data
 
 
-def test_install_by_id_resolves_latest(store: Path, source: GitSource, community: Path) -> None:
+def test_install_by_id_resolves_latest(store: Path, source: RawSource, community: Path) -> None:
     done = _install(source_=source)
     head = _git(community, "rev-parse", "HEAD").stdout.strip()
-    assert (done["status"], done["name"]) == ("changed", "vth/demo")
+    assert (done["status"], done["name"]) == ("changed", f"{OWNER}/demo")
     assert done["after"] == {"version": "1.1.0", "commit": head}
     assert _current(store)["version"] == "1.1.0"
     assert (_installed(store, "1.1.0") / "index.html").read_text() == "<p>1.1.0</p>\n"
@@ -378,34 +532,34 @@ def test_install_by_id_resolves_latest(store: Path, source: GitSource, community
     assert record["source"]["index_commit"] == head and record["commit"] == head
 
 
-def test_install_with_latest_is_the_same_as_no_version(store: Path, source: GitSource) -> None:
+def test_install_with_latest_is_the_same_as_no_version(store: Path, source: RawSource) -> None:
     assert _install("demo", "latest", source)["after"]["version"] == "1.1.0"
 
 
-def test_install_names_a_version(store: Path, source: GitSource) -> None:
+def test_install_names_a_version(store: Path, source: RawSource) -> None:
     done = _install("demo", "1.0.0", source)
     assert done["after"]["version"] == "1.0.0"
     assert _current(store)["version"] == "1.0.0"
 
 
 def test_install_of_a_version_the_catalog_does_not_hold_is_refused(
-    store: Path, source: GitSource
+    store: Path, source: RawSource
 ) -> None:
     with pytest.raises(ConfigError, match=r"no version 9\.9\.9"):
         _install("demo", "9.9.9", source)
-    with pytest.raises(ConfigError, match="no source holds vth/ghost"):
+    with pytest.raises(ConfigError, match=f"no source holds {OWNER}/ghost"):
         _install("ghost", None, source)
     assert not list(store.iterdir())
 
 
-def test_a_dry_run_changes_nothing(store: Path, source: GitSource) -> None:
+def test_a_dry_run_changes_nothing(store: Path, source: RawSource) -> None:
     done = _install("demo", None, source, dry_run=True)
     assert (done["status"], done["after"]) == ("dry_run", None)
     assert [p.name for p in store.iterdir() if not p.name.startswith(".")] == []
 
 
 def test_a_yanked_version_installs_only_when_it_is_named(
-    store: Path, community: Path, source: GitSource
+    store: Path, community: Path, source: RawSource
 ) -> None:
     line = _line("demo", {"1.0.0": True, "1.1.0": False}, "1.1.0")
     _commit(community, {"index.json": _index([line], 2)}, "yank")
@@ -424,24 +578,24 @@ def test_a_latest_that_is_yanked_is_refused(store: Path) -> None:
             CatalogVersion("1.1.0", "plugins/demo/1.1.0", None, True),
         ),
     )  # fmt: skip
-    fake = FakeSource({"vth/demo": entry}, {})
-    with pytest.raises(ConfigError, match=r"latest version of vth/demo, 1\.1\.0, is yanked"):
+    fake = FakeSource({f"{OWNER}/demo": entry}, {})
+    with pytest.raises(ConfigError, match=rf"latest version of {OWNER}/demo, 1\.1\.0, is yanked"):
         _install("demo", None, fake)
     assert fake.staged == []
 
 
 def test_a_catalog_with_a_yanked_latest_is_refused_whole(
-    community: Path, tmp_path: Path, clock: Clock
+    community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
     bad = _line("demo", {"1.0.0": False, "1.1.0": True}, "1.1.0")
     _commit(community, {"index.json": _index([bad], 2)}, "bad")
-    empty = GitSource("github", community.as_uri(), cache=tmp_path / "bad", clock=clock)
+    empty = _fresh(tmp_path, "bad", community, raw, clock)
     with pytest.raises(CatalogUnavailable, match="yanked"):
         empty.catalog()
 
 
 def test_a_released_folder_that_changed_is_refused(
-    store: Path, source: GitSource, community: Path, clock: Clock
+    store: Path, source: RawSource, community: Path, clock: Clock
 ) -> None:
     _install("demo", "1.0.0", source)
     line = _line("demo", {"1.0.0": False, "1.1.0": False}, "1.1.0")
@@ -457,7 +611,7 @@ def test_a_released_folder_that_changed_is_refused(
 
 
 def test_a_released_folder_that_did_not_change_is_not_copied_again(
-    store: Path, source: GitSource, community: Path, clock: Clock
+    store: Path, source: RawSource, community: Path, clock: Clock
 ) -> None:
     _install("demo", "1.0.0", source)
     _install("demo", "1.1.0", source)
@@ -472,21 +626,15 @@ def test_a_released_folder_that_did_not_change_is_not_copied_again(
 
 
 def test_a_stale_catalog_still_installs_what_it_lists(
-    store: Path, source: GitSource, clock: Clock, monkeypatch: pytest.MonkeyPatch
+    store: Path, source: RawSource, community: Path, clock: Clock, raw: FakeRaw
 ) -> None:
-    first = source.catalog()
-    real = plugin_manager._run
-
-    def down(argv: list[str], **kwargs: Any) -> Any:
-        if "ls-remote" in argv and "HEAD" in argv:
-            return subprocess.CompletedProcess(argv, 128, "", "fatal: unable to access\n")
-        return real(argv, **kwargs)
-
-    monkeypatch.setattr(plugin_manager, "_run", down)
+    source.catalog()
+    raw.down = True
     clock.after(FRESH_SECONDS + 1)
     said: list[str] = []
     done = _install("demo", None, source, notice=said.append)
-    assert done["status"] == "changed" and done["after"]["commit"] == first.commit
+    head = _git(community, "rev-parse", "HEAD").stdout.strip()
+    assert done["status"] == "changed" and done["after"] == {"version": "1.1.0", "commit": head}
     assert any("offline" in line for line in said)
     assert source.catalog().offline is True
 
@@ -497,16 +645,15 @@ def test_a_stale_catalog_still_installs_what_it_lists(
         (lambda repo: (repo / "plugins/demo/1.1.0/link.html").symlink_to("index.html"), "symbolic"),
         (lambda repo: (repo / "plugins/demo/1.1.0/run.exe").write_text("MZ"), "not an allowed"),
         (
-            lambda repo: (repo / "plugins/demo/1.1.0/big.json").write_text(
-                "version https://git-lfs.github.com/spec/v1\noid sha256:aa\nsize 1\n"
-            ),
+            lambda repo: (repo / ".gitattributes").write_text("*.json filter=lfs -text\n"),
             "Git LFS",
         ),
     ],
 )
-def test_a_folder_with_a_link_a_bad_type_or_an_lfs_pointer_is_refused(
+def test_a_folder_with_a_link_a_bad_type_or_an_lfs_attribute_is_refused(
     store: Path,
     community: Path,
+    raw: FakeRaw,
     tmp_path: Path,
     clock: Clock,
     make: Callable[[Path], None],
@@ -515,18 +662,18 @@ def test_a_folder_with_a_link_a_bad_type_or_an_lfs_pointer_is_refused(
     make(community)
     _git(community, "add", "-A")
     _git(community, "commit", "-q", "-m", "hostile")
-    fresh = GitSource("github", community.as_uri(), cache=tmp_path / "hostile", clock=clock)
+    fresh = _fresh(tmp_path, "hostile", community, raw, clock)
     with pytest.raises(ConfigError, match=match):
         _install("demo", None, fresh)
     assert not list(store.iterdir())
 
 
 def test_a_folder_whose_manifest_is_another_version_is_refused(
-    store: Path, community: Path, tmp_path: Path, clock: Clock
+    store: Path, community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
     _commit(community, _folder("demo", "1.1.0", body="x") | {
         "plugins/demo/1.1.0/vth-plugin.json": _manifest("demo", "1.0.5")})  # fmt: skip
-    fresh = GitSource("github", community.as_uri(), cache=tmp_path / "other", clock=clock)
+    fresh = _fresh(tmp_path, "other", community, raw, clock)
     with pytest.raises(ConfigError, match=r"holds version 1\.0\.5"):
         _install("demo", None, fresh)
 
@@ -551,13 +698,13 @@ class FakeSource:
         rows = tuple(Listing(i, e, f"plugins/{e.name}", None, ()) for i, e in self.entries.items())
         return SourceCatalog(self.id, "f" * 40, 7, STAMP, STAMP, False, None, rows)
 
-    def stage(self, listing: Listing, version: str, commit: str, into: Path) -> StagedFolder:
+    def stage(self, listing: Listing, version: str, into: Path) -> StagedFolder:
         self.staged.append(version)
         (into / "vth-plugin.json").write_text(_manifest(listing.entry.name, version))
         (into / "index.html").write_text(f"<p>{version}</p>\n")
-        return StagedFolder(into, commit, f"content-{version}")
+        return StagedFolder(into, "e" * 40, f"content-{version}")
 
-    def read_file(self, commit: str, path: str, *, limit: int) -> bytes:
+    def read_file(self, path: str, *, limit: int, sha256: str | None = None) -> bytes:
         if path not in self.files:
             raise FileMissing(path)
         return self.files[path]
@@ -573,7 +720,7 @@ def _fake_entry(name: str = "thing", latest: str = "2.0.0") -> CatalogEntry:
 
 
 def test_a_fake_second_source_works_with_no_core_change(store: Path) -> None:
-    fake = FakeSource({"vth/thing": _fake_entry()}, {})
+    fake = FakeSource({f"{OWNER}/thing": _fake_entry()}, {})
     assert isinstance(fake, PluginSource)
     assert not isinstance(object(), PluginSource)
     done = _install("thing", None, fake)
@@ -587,12 +734,12 @@ def test_a_fake_second_source_works_with_no_core_change(store: Path) -> None:
     assert outdated["sources"] == [
         {"id": "service", "revision": "f" * 40, "status": "ok", "error": None}
     ]
-    assert outdated["items"][0]["name"] == "vth/thing"
+    assert outdated["items"][0]["name"] == f"{OWNER}/thing"
 
 
 def test_the_first_source_that_holds_an_item_wins(store: Path) -> None:
     first = FakeSource({}, {})
-    second = FakeSource({"vth/thing": _fake_entry()}, {})
+    second = FakeSource({f"{OWNER}/thing": _fake_entry()}, {})
     done = js_install_from_catalog(
         "thing", None, notice=_notice, progress=_progress, sources=[first, second]
     )
@@ -602,14 +749,12 @@ def test_the_first_source_that_holds_an_item_wins(store: Path) -> None:
 # ------------------------------------------------------------- versions, outdated, the list
 
 
-def test_js_versions_lists_the_catalog_against_the_store(
-    store: Path, source: GitSource, community: Path
-) -> None:
+def test_js_versions_lists_the_catalog_against_the_store(store: Path, source: RawSource) -> None:
     _install("demo", "1.0.0", source)
     doc = views.js_versions("demo", sources=[source])
-    head = _git(community, "rev-parse", "HEAD").stdout.strip()
+    head = source.catalog().revision
     assert doc == {
-        "name": "vth/demo", "source": "github", "revision": head, "latest": "1.1.0",
+        "name": f"{OWNER}/demo", "source": "github", "revision": head, "latest": "1.1.0",
         "versions": [
             {"version": "1.1.0", "yanked": False, "installed": False, "current": False},
             {"version": "1.0.0", "yanked": False, "installed": True, "current": True},
@@ -618,7 +763,7 @@ def test_js_versions_lists_the_catalog_against_the_store(
 
 
 def test_js_outdated_finds_an_update_and_what_it_adds(
-    store: Path, community: Path, source: GitSource, clock: Clock
+    store: Path, community: Path, source: RawSource, clock: Clock
 ) -> None:
     _install("demo", "1.0.0", source)
     line = _line("demo", {"1.0.0": False, "1.1.0": False, "1.2.0": False}, "1.2.0")
@@ -632,7 +777,7 @@ def test_js_outdated_finds_an_update_and_what_it_adds(
     assert doc["sources"][0]["status"] == "ok"
     assert doc["items"] == [
         {
-            "name": "vth/demo", "current": "1.0.0", "latest": "1.2.0", "pinned": False,
+            "name": f"{OWNER}/demo", "current": "1.0.0", "latest": "1.2.0", "pinned": False,
             "yanked": False, "update_available": True, "adds_permission": True,
             "adds_host": False,
         }
@@ -640,7 +785,7 @@ def test_js_outdated_finds_an_update_and_what_it_adds(
 
 
 def test_js_outdated_skips_a_pinned_plugin_and_flags_a_yanked_current(
-    store: Path, community: Path, source: GitSource, clock: Clock
+    store: Path, community: Path, source: RawSource, clock: Clock
 ) -> None:
     _install("demo", "1.0.0", source)
     pinned = plugin_js_pin()
@@ -659,7 +804,7 @@ def plugin_js_pin() -> dict[str, Any]:
 
 
 def test_js_outdated_has_no_latest_for_a_plugin_the_catalog_does_not_hold(
-    store: Path, source: GitSource, tmp_path: Path
+    store: Path, source: RawSource, tmp_path: Path
 ) -> None:
     other = tmp_path / "mine"
     other.mkdir()
@@ -672,20 +817,20 @@ def test_js_outdated_has_no_latest_for_a_plugin_the_catalog_does_not_hold(
         notice=_notice, progress=_progress,
     )  # fmt: skip
     [row] = views.js_outdated(sources=[source])["items"]
-    assert (row["name"], row["latest"], row["update_available"]) == ("vth/mine", None, False)
+    assert (row["name"], row["latest"], row["update_available"]) == (f"{OWNER}/mine", None, False)
 
 
 def test_js_outdated_marks_a_source_that_could_not_be_read(
-    store: Path, community: Path, tmp_path: Path, clock: Clock
+    store: Path, community: Path, raw: FakeRaw, tmp_path: Path, clock: Clock
 ) -> None:
-    _break_remote(community)
-    empty = GitSource("github", community.as_uri(), cache=tmp_path / "none", clock=clock)
+    raw.down = True
+    empty = _fresh(tmp_path, "none", community, raw, clock)
     doc = views.js_outdated(sources=[empty], clock=clock)
     assert doc["sources"][0]["status"] == "failed"
     assert doc["sources"][0]["revision"] is None and "unavailable" in doc["sources"][0]["error"]
 
 
-def test_the_catalog_listing_follows_the_published_schema(store: Path, source: GitSource) -> None:
+def test_the_catalog_listing_follows_the_published_schema(store: Path, source: RawSource) -> None:
     _install("demo", "1.0.0", source)
     document = views.catalog_listing("js", sources=[source])
     schema = manifest.load_plugin_schema()
@@ -703,10 +848,10 @@ def test_the_catalog_listing_follows_the_published_schema(store: Path, source: G
 
 
 def test_the_catalog_listing_says_offline(
-    store: Path, source: GitSource, community: Path, clock: Clock
+    store: Path, source: RawSource, raw: FakeRaw, clock: Clock
 ) -> None:
     source.catalog()
-    _break_remote(community)
+    raw.down = True
     clock.after(FRESH_SECONDS + 1)
     assert views.catalog_listing("js", sources=[source])["reason"] == f"as of {STAMP}, offline"
 
@@ -720,13 +865,7 @@ def test_the_default_source_is_data_and_names_one_https_repository() -> None:
     assert entry["id"] == "github"
     assert entry["url"].startswith("https://github.com/") and entry["url"].count("/") == 4
     [one] = registry.default_sources()
-    assert (one.id, one.url, one.hosts) == (entry["id"], entry["url"], ("github.com",))
-
-
-def test_no_code_names_the_repository() -> None:
-    root = Path(registry.__file__).parents[2]
-    for file in root.rglob("*.py"):
-        assert "github.com/EquitySI" not in file.read_text(encoding="utf-8"), file
+    assert (one.id, one.url, one.hosts) == (entry["id"], entry["url"], (RAW_HOST, "github.com"))
 
 
 @pytest.mark.parametrize(
@@ -795,9 +934,9 @@ def _owned(owner: str, name: str, version: str = "1.0.0") -> dict[str, Any]:
 
 def test_the_index_reads_owner_ids_and_the_stamps_through_the_one_parser() -> None:
     text = _index([_line("demo", {"1.0.0": False}, "1.0.0"), _owned("kimnt93", "yahoo")], 7)
-    index = read_index(text, source_id="github", commit="a" * 40)
+    index = read_index(text, source_id="github", revision="a" * 40)
     assert (index.revision, index.generated_at) == (7, STAMP)
-    assert [item.id for item in index.entries] == ["vth/demo", "kimnt93/yahoo"]
+    assert [item.id for item in index.entries] == [f"{OWNER}/demo", "kimnt93/yahoo"]
     owned = index.entries[1]
     assert owned.entry_dir == "plugins/kimnt93/yahoo"
     assert owned.entry.display == "kimnt93/yahoo"
@@ -805,17 +944,19 @@ def test_the_index_reads_owner_ids_and_the_stamps_through_the_one_parser() -> No
 
 def test_the_same_name_under_two_owners_is_two_items() -> None:
     text = _index([_owned("alice", "chart"), _owned("bob", "chart")])
-    index = read_index(text, source_id="github", commit="a" * 40)
+    index = read_index(text, source_id="github", revision="a" * 40)
     assert [item.id for item in index.entries] == ["alice/chart", "bob/chart"]
     with pytest.raises(ConfigError, match="repeats"):
         read_index(
-            _index([_owned("bob", "chart"), _owned("bob", "chart")]), source_id="g", commit="b" * 40
+            _index([_owned("bob", "chart"), _owned("bob", "chart")]),
+            source_id="g",
+            revision="b" * 40,
         )
 
 
 def test_an_id_that_is_not_owner_slash_name_is_refused_by_the_parser() -> None:
     line = {**_owned("alice", "chart"), "id": "bob/chart"}
     with pytest.raises(ConfigError, match="id must be alice/chart"):
-        read_index(_index([line]), source_id="github", commit="a" * 40)
+        read_index(_index([line]), source_id="github", revision="a" * 40)
     with pytest.raises(ConfigError, match="reserved"):
-        read_index(_index([_owned("admin", "chart")]), source_id="github", commit="a" * 40)
+        read_index(_index([_owned("admin", "chart")]), source_id="github", revision="a" * 40)

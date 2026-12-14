@@ -67,7 +67,7 @@ def js_versions(plugin: str, *, sources: Sequence[PluginSource] | None = None) -
     return {
         "name": plugin_id,
         "source": found.source.id,
-        "revision": found.catalog.commit,
+        "revision": found.catalog.revision,
         "latest": entry.latest,
         "versions": [
             {
@@ -90,7 +90,7 @@ def _widening(
     if folder is None:
         return None, None
     try:
-        raw = source.read_file(catalog.commit, f"{folder}/vth-plugin.json", limit=_MANIFEST_LIMIT)
+        raw = source.read_file(f"{folder}/vth-plugin.json", limit=_MANIFEST_LIMIT)
         manifest = parse_js_manifest(raw.decode("utf-8"))
     except (ConfigError, DataError, FileMissing, UnicodeDecodeError):
         return None, None
@@ -123,7 +123,7 @@ def js_outdated(
         rows.append(
             {
                 "id": source.id,
-                "revision": catalog.commit,
+                "revision": catalog.revision,
                 "status": "failed" if catalog.offline else "ok",
                 "error": f"{catalog.as_of}: {catalog.error}" if catalog.offline else None,
             }
@@ -210,7 +210,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     return {
         "schema": "vt.plugins.catalog.v1",
         "kind": kind,
-        "revision": first.commit,
+        "revision": first.revision,
         "checked_at": first.checked_at,
         "changes": pm._changes(pm._install_mode(), os.name),
         "reason": first.as_of if first.offline else None,

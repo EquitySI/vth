@@ -17,7 +17,7 @@ import vector_trading
 from vector_trading.errors import ConfigError
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources.base import PluginSource
-from vector_trading.services.plugin_sources.git_source import GitSource
+from vector_trading.services.plugin_sources.raw_source import RawSource
 
 __all__ = ["DEFAULT_LIST", "default_sources", "find_source", "parse_list", "sources"]
 
@@ -63,7 +63,7 @@ def parse_list(text: str) -> tuple[dict[str, str], ...]:
 def default_sources() -> tuple[PluginSource, ...]:
     """The sources of the shipped list, one object each so that its lock is shared."""
     entries = parse_list(DEFAULT_LIST.read_text(encoding="utf-8"))
-    return tuple(GitSource(e["id"], e["url"], title=e["title"]) for e in entries)
+    return tuple(RawSource(e["id"], e["url"], title=e["title"]) for e in entries)
 
 
 def sources() -> tuple[PluginSource, ...]:

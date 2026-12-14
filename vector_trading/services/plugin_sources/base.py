@@ -2,8 +2,8 @@
 
 A source publishes one catalog, the root ``index.json`` of a repository, for every kind of item. The
 core installer takes only a folder of plain files from a source (``stage``) and reads nothing else
-of it; the assets and the entry text of an item are blobs of the pinned revision (``read_file``).
-So a later service is another entry of the shipped list and needs no change of the installer.
+of it; the assets and the entry text of an item are files of the repository (``read_file``). So a
+later service is another entry of the shipped list and needs no change of the installer.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ __all__ = [
     "PluginSource",
     "SourceCatalog",
     "StagedFolder",
+    "WheelFetcher",
 ]
 
 
@@ -73,25 +74,21 @@ class Listing:
 
 @dataclass(frozen=True)
 class SourceCatalog:
-    """What one source holds at ``commit``, the pin every install and every file read uses.
+    """What one source holds at ``revision``, the token of one body of the catalog.
 
-    ``index_revision`` and ``generated_at`` are the fields of the document; ``checked_at`` is when
-    the source last asked its remote. ``offline`` is true when the last read of the remote failed
-    and this is the last good copy; ``error`` then says why."""
+    ``revision`` names the exact text that was read (a digest of it), so a URL that holds it never
+    changes its content. ``index_revision`` and ``generated_at`` are the fields of the document;
+    ``checked_at`` is when the source last asked its host. ``offline`` is true when the last read
+    failed and this is the last good copy; ``error`` then says why."""
 
     source_id: str
-    commit: str
+    revision: str
     index_revision: int | None
     generated_at: str | None
     checked_at: str
     offline: bool
     error: str | None
     entries: tuple[Listing, ...]
-
-    @property
-    def revision(self) -> str:
-        """The pin of this read (a commit SHA, or any opaque pin of a service)."""
-        return self.commit
 
     @property
     def as_of(self) -> str:
@@ -113,7 +110,8 @@ class SourceCatalog:
 
 @dataclass(frozen=True)
 class StagedFolder:
-    """The files of one version, written into ``path`` as plain files, read at ``revision``.
+    """The files of one version, written into ``path`` as plain files, read at ``revision`` (for
+    git, the commit).
 
     ``content_id`` names the content (for git, the tree of the folder): a version that is released
     again with other files has another one."""
@@ -130,9 +128,10 @@ class PluginSource(Protocol):
     shown to the person.
 
     ``catalog`` is read-only for the caller: it may refresh a local cache, at most once per 60 s,
-    and never in the background. ``stage`` writes the files of one JS version at the pin ``commit``
-    into the empty folder ``into``. ``read_file`` gives the bytes of one file of that pin, at most
-    ``limit`` of them; ``FileMissing`` when there is none."""
+    and never in the background. ``stage`` writes the files of one JS version into the empty folder
+    ``into``. ``read_file`` gives the bytes of one repository-relative file, at most ``limit`` of
+    them (``sha256``, when given, is the digest the file must have); ``FileMissing`` when there is
+    none."""
 
     id: str
     url: str
@@ -141,9 +140,19 @@ class PluginSource(Protocol):
 
     def catalog(self, *, refresh: bool = False) -> SourceCatalog: ...
 
-    def stage(self, listing: Listing, version: str, commit: str, into: Path) -> StagedFolder: ...
+    def stage(self, listing: Listing, version: str, into: Path) -> StagedFolder: ...
 
-    def read_file(self, commit: str, path: str, *, limit: int) -> bytes: ...
+    def read_file(self, path: str, *, limit: int, sha256: str | None = None) -> bytes: ...
+
+
+@runtime_checkable
+class WheelFetcher(Protocol):
+    """The hook of a source that serves prebuilt wheels (a later card). ``fetch_wheel`` gives the
+    bytes of the wheel at the repository-relative ``path``, at most the 15 MB cap, whose SHA-256
+    is ``sha256``; the caller checks the file list of the wheel before pip sees it. No source
+    implements it yet and nothing calls it."""
+
+    def fetch_wheel(self, path: str, *, sha256: str, size: int) -> bytes: ...
 
 
 def asset_map(catalog: SourceCatalog) -> Mapping[str, Asset]:
