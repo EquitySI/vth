@@ -40,11 +40,14 @@ __all__ = [
     "python_parts",
 ]
 
-#: The owner of the official plugins and packages; only the maintainers may publish under it.
-MAINTAINER_OWNER: Final = "vth"
+#: The owner of the official plugins and packages, the one source of ``tier`` (official exactly
+#: when the owner is this one); only the maintainers may publish under it.
+MAINTAINER_OWNER: Final = "equitysi"
 
-#: Owners nobody may claim. ``vth`` is the one the maintainers may use (``check_owner``).
+#: Owners nobody may claim. ``equitysi`` (``MAINTAINER_OWNER``) is the one the maintainers may use
+#: (``check_owner``); ``vth`` is the product name and nobody may claim it.
 RESERVED_OWNERS: Final = (
+    "equitysi",
     "vth",
     "vector-trading",
     "js",
@@ -77,7 +80,7 @@ _PIP_SEPARATORS = re.compile(r"[-_.]+")
 @dataclass(frozen=True)
 class LegacyPackage:
     """One of the seven packages that shipped before the namespace: it keeps its distribution
-    name, module and version, and is owned by ``vth``; ``slug`` is the folder name."""
+    name, module and version, and is owned by ``equitysi``; ``slug`` is the folder name."""
 
     name: str
     slug: str
@@ -118,8 +121,8 @@ def check_owner(owner: str, *, maintainer: bool = False) -> str:
     """``owner`` when it is a valid owner, else ``ConfigError``.
 
     1 to 39 characters of ``[a-z0-9-]`` with no leading, trailing or doubled hyphen. A reserved
-    owner is refused; ``vth`` alone passes, and only when ``maintainer`` is true (the caller knows
-    whether the author is a maintainer; this module cannot)."""
+    owner is refused; ``equitysi`` alone passes, and only when ``maintainer`` is true (the
+    caller knows whether the author is a maintainer; this module cannot)."""
     if not isinstance(owner, str) or not _OWNER.fullmatch(owner) or len(owner) > OWNER_MAX:
         raise ConfigError(
             f"owner {owner!r} must be 1 to {OWNER_MAX} lower-case letters, digits and single "
@@ -194,7 +197,7 @@ def parse_js_id(text: str, *, maintainer: bool = False) -> tuple[str, str]:
 
 def normalize_js_id(text: str) -> str:
     """The plugin id of ``text``: ``<owner>/<name>`` as it is, and a bare ``<name>`` as
-    ``vth/<name>`` (the plugins that shipped before the namespace belong to ``vth``)."""
+    ``equitysi/<name>`` (the plugins that shipped before the namespace belong to ``equitysi``)."""
     if "/" not in text:
         return js_id(MAINTAINER_OWNER, text, maintainer=True)
     owner, name = parse_js_id(text, maintainer=True)
@@ -237,7 +240,7 @@ def legacy_package(name: str) -> LegacyPackage | None:
 
 def js_parts(name: str, owner: str | None) -> tuple[str, str, str]:
     """``(name, owner, prefix)`` of a catalog line of a JS plugin; ``prefix`` is the version
-    folder without its number. No ``owner`` means ``vth`` and the folder ``plugins/<name>``."""
+    folder without its number. No ``owner`` means ``equitysi`` and the folder ``plugins/<name>``."""
     if owner is None:
         return check_js_name(name), MAINTAINER_OWNER, f"plugins/{name}"
     check_owner(owner, maintainer=True)
@@ -250,9 +253,9 @@ def python_parts(
     """``(owner, slug, folder)`` of a catalog line of a Python package of ``kind``, whose folder in
     its repository is ``kind_folder``. ``owner`` and ``slug`` come together or not at all.
 
-    Without them the line is ``vth`` with the old name rule (``[a-z0-9]+(-[a-z0-9]+)*``, at most
-    64). With them ``name`` is the id and ``folder`` is ``<kind_folder>/<name>``; the legacy seven
-    keep their name, kind and folder and give their folder name as slug."""
+    Without them the line is ``equitysi`` with the old name rule (``[a-z0-9]+(-[a-z0-9]+)*``,
+    at most 64). With them ``name`` is the id and ``folder`` is ``<kind_folder>/<name>``; the
+    legacy seven keep their name, kind and folder and give their folder name as slug."""
     legacy = legacy_package(name)
     if owner is None and slug is None:
         if not _LEGACY_PYTHON_NAME.fullmatch(name) or len(name) > 64:

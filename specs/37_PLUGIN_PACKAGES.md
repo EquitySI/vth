@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-13 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. The amended text is marked and is not built yet. |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. The amended text is marked and is not built yet. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -59,20 +59,36 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
 > * `owner` is the author's GitHub login, lower-cased: 1 to 39 characters of `[a-z0-9-]`, no
 >   leading, trailing or doubled hyphen. `slug` is `[a-z][a-z0-9]*(-[a-z0-9]+)*`, 1 to 40
 >   characters, and starts with a letter because it becomes a Python identifier.
-> * Reserved owners nobody may claim, and `vth` only for the maintainers: `vth`, `vector-trading`,
+> * Reserved owners nobody may claim, and `equitysi` (`ids.MAINTAINER_OWNER`) only for the maintainers:
+>   `equitysi`, `vth`, `vector-trading`,
 >   `js`, `py`, `api`, `static`, `plugins`, `packages`, `catalog`, `install`, `admin`, `root`,
 >   `core`, `official`, `community`, `example`.
 > * For a namespaced package `[project].name` **equals the id**. Two ids whose PEP 503 forms are
 >   equal (`my-user.ppo` and `my.user-ppo`) collide, and the catalog refuses both.
 > * The seven packages of the table below and the next rows, **`LEGACY`** in `ids.py`
 >   (`vector-trading-connectors`, `vector-trading-exec`, `vth-data-bybit`, `vth-data-dex`,
->   `vth-data-hyperliquid`, `vth-data-okx`, `vth-data-vietnam-ssi`), are owned by `vth` with the
->   folder name as slug (`vth/connectors`, `vth/exec`, `vth/bybit`, `vth/dex`, `vth/hyperliquid`,
->   `vth/okx`, `vth/vietnam-ssi`); they keep their distribution names, modules and versions.
->   A catalog entry with no `owner` is `vth` with the rules that held before (a release of grace).
+>   `vth-data-hyperliquid`, `vth-data-okx`, `vth-data-vietnam-ssi`), are owned by `equitysi` with the
+>   folder name as slug (`equitysi/connectors`, `equitysi/exec`, `equitysi/bybit`, `equitysi/dex`,
+>   `equitysi/hyperliquid`, `equitysi/okx`, `equitysi/vietnam-ssi`); they keep their distribution names, modules and versions.
+>   A catalog entry with no `owner` is `equitysi` with the rules that held before (a release of grace).
 > * The default catalog entries have `owner` and `slug` (Spec 41 section 15.2); the official core
 >   sources (`binance`, `yahoo`, `dnse`, `tradingview`, `synthetic`) are not packages and have no
 >   namespace.
+
+> Changed by CCR-37-15 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 7, 15, 16 and 17, built as
+> the parser by PLG-27). There is **one default source**: the community repository, one line of
+> `plugin_sources.default.json` with no `kind`, one catalog (`index.json`) for every entry. The
+> install front is **`vth plugins install <id> [--version V]`** (also `update`, `remove`, `pin`):
+> it looks the id up in the catalog and dispatches on the entry's kind, `js` to the JS store, `source`,
+> `execution` and `connector` to the pip path of section 6, **`profile`** to a copy and
+> **`dataset`** to the existing download job. A profile install reads one YAML at the pinned
+> commit, runs the core's own profile validation, writes `<profiles dir>/<market_id>.yaml` and
+> nothing else, and refuses the `market_id` of a built-in profile and an existing file of another
+> origin; the six built-in profiles are listed as official entries with a `built_in` locator and
+> have no install. A dataset install runs the requests of its recipe through the download job the
+> Datasets page already has, to the hosts the recipe names and the core knows for those sources.
+> Nothing here adds a repository, a host or a source to the core. These install kinds are not built
+> yet (PLG-28).
 
 | `name` | `kind` | `group` | `package` |
 |---|---|---|---|
@@ -166,6 +182,11 @@ Each item is `{name, kind, group, package, installed, version, source, status, e
 catalog distribution is installed, so neither `vth serve` nor the CLI ever imports plugin code or
 clears its own registry. In `frozen_sidecar` it starts no child, because that `sys.executable`
 cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
+
+> Changed by CCR-37-15 (not built yet, PLG-28). `list` also shows the installed profiles and
+> datasets of the catalog (`kind` `profile` and `dataset`, `owner`, `tier`); a profile read from the
+> catalog shows `source: community:<id>` in `vth profiles list`, and a built-in profile shows
+> `source: built-in`.
 
 ## 4. The three changes and the source rules
 
@@ -600,10 +621,18 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 > the person's own machine, on its own request or on a click) runs the person's git over https
 > with the settings of section 7.3: it contacts only the host of each default repository's
 > `https://` URL, by default `github.com`, with git smart-HTTP requests for that repository path,
-> git's User-Agent, the machine's IP address and the person's own git credentials for that host;
-> it follows no redirect and sends nothing about the machine, the installed plugins, the usage or
+> git's User-Agent and the machine's IP address; it follows no redirect and sends nothing about the machine, the installed plugins, the usage or
 > the datasets. An install of a Python package from a default repository then sends what (1) to
 > (3) above allow for a `--url` source. Nothing runs in the background or at start-up.
+
+> **CCR-37-15: no new outbound path.** The sentence above and the proposed one are unchanged for
+> the catalog: one default source, read with the person's git over https. A **dataset install** is a
+> download job the person already starts from the Datasets page, to the source hosts the core
+> already knows (`https://api.dnse.com.vn`, `https://data-api.binance.vision`,
+> `https://fapi.binance.com`, `https://query1.finance.yahoo.com`); the recipe names them, the core
+> refuses a recipe whose hosts differ, and the review lists the requests and the hosts before the
+> click. A profile install sends nothing after the catalog read. Images and text of an entry are
+> read from the pinned git blobs and never fetched from another host.
 
 ## 13. Trust and the money path
 

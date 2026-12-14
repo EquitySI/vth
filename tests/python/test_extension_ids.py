@@ -30,16 +30,22 @@ def test_a_bad_or_reserved_owner_fails(owner: str) -> None:
         ids.check_owner(owner)
 
 
-def test_vth_passes_only_for_a_maintainer() -> None:
+def test_the_maintainer_owner_passes_only_for_a_maintainer() -> None:
     with pytest.raises(ConfigError, match="reserved for the maintainers"):
-        ids.check_owner("vth")
-    assert ids.check_owner("vth", maintainer=True) == "vth"
+        ids.check_owner(ids.MAINTAINER_OWNER)
+    assert ids.check_owner(ids.MAINTAINER_OWNER, maintainer=True) == ids.MAINTAINER_OWNER
+
+
+def test_vth_is_reserved_for_everyone() -> None:
+    for maintainer in (False, True):
+        with pytest.raises(ConfigError, match="reserved"):
+            ids.check_owner("vth", maintainer=maintainer)
 
 
 def test_every_other_reserved_owner_fails_even_for_a_maintainer() -> None:
-    assert len(ids.RESERVED_OWNERS) == 16
+    assert len(ids.RESERVED_OWNERS) == 17
     for owner in ids.RESERVED_OWNERS:
-        if owner == "vth":
+        if owner == ids.MAINTAINER_OWNER:
             continue
         with pytest.raises(ConfigError, match="reserved"):
             ids.check_owner(owner, maintainer=True)
@@ -66,9 +72,10 @@ def test_the_two_families_build_their_ids() -> None:
     assert ids.python_id("kimnt93", "ppo") == "kimnt93.ppo"
     assert ids.js_id("kimnt93", "yahoo") == "kimnt93/yahoo"
     assert ids.display_id("kimnt93", "ppo") == "kimnt93/ppo"
-    assert ids.python_id("vth", "exec", maintainer=True) == "vth.exec"
+    maintainer = ids.MAINTAINER_OWNER
+    assert ids.python_id(maintainer, "exec", maintainer=True) == f"{maintainer}.exec"
     with pytest.raises(ConfigError):
-        ids.python_id("vth", "exec")
+        ids.python_id(maintainer, "exec")
 
 
 def test_both_spellings_of_a_python_id_give_the_dot_form() -> None:
@@ -80,11 +87,12 @@ def test_both_spellings_of_a_python_id_give_the_dot_form() -> None:
             ids.parse_python_id(bad)
 
 
-def test_a_js_id_needs_an_owner_and_a_bare_name_means_vth() -> None:
+def test_a_js_id_needs_an_owner_and_a_bare_name_means_the_maintainer_owner() -> None:
     assert ids.parse_js_id("kimnt93/yahoo") == ("kimnt93", "yahoo")
     assert ids.normalize_js_id("kimnt93/yahoo") == "kimnt93/yahoo"
-    assert ids.normalize_js_id("yahoo-chart") == "vth/yahoo-chart"
-    assert ids.normalize_js_id("vth/yahoo-chart") == "vth/yahoo-chart"
+    official = f"{ids.MAINTAINER_OWNER}/yahoo-chart"
+    assert ids.normalize_js_id("yahoo-chart") == official
+    assert ids.normalize_js_id(official) == official
     for bad in ("kimnt93", "/x", "a/", "a/b/c", "js/x", "A/x", "a/../x", "a/.x"):
         with pytest.raises(ConfigError):
             ids.parse_js_id(bad)
@@ -117,7 +125,7 @@ def test_two_ids_that_pip_reads_as_one_collide() -> None:
 # ----------------------------------------------------------------------------- the legacy seven
 
 
-def test_the_seven_legacy_names_resolve_to_owner_vth() -> None:
+def test_the_seven_legacy_names_resolve_to_the_maintainer_owner() -> None:
     assert sorted(ids.LEGACY) == [
         "vector-trading-connectors",
         "vector-trading-exec",
@@ -130,8 +138,8 @@ def test_the_seven_legacy_names_resolve_to_owner_vth() -> None:
     for name in ids.LEGACY:
         package = ids.legacy_package(name)
         assert package is not None
-        assert (package.owner, package.name) == ("vth", name)
-        assert package.id == f"vth.{package.slug}"
+        assert (package.owner, package.name) == (ids.MAINTAINER_OWNER, name)
+        assert package.id == f"{ids.MAINTAINER_OWNER}.{package.slug}"
         assert package.folder.endswith(f"/{package.slug}")
         ids.check_slug(package.slug)
         assert ids.legacy_package(name.replace("-", "_")) is package
