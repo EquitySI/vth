@@ -14,13 +14,19 @@ only these figures:
 
 from __future__ import annotations
 
-import importlib
 import os
 import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
+
+# A plain import, not a load by name: PyInstaller finds modules by reading imports, so the desktop
+# bundle carries psutil only because of this line.
+try:
+    import psutil as _psutil_module  # type: ignore[import-untyped, unused-ignore]
+except ImportError:  # a build that cannot import it answers UNAVAILABLE
+    _psutil_module = None  # type: ignore[assignment, unused-ignore]
 
 __all__ = ["METRICS", "Invalid", "Sampler", "Unavailable", "available", "sample"]
 
@@ -74,12 +80,9 @@ class Invalid(ValueError):
 
 
 def _load() -> Any:
-    try:
-        return importlib.import_module("psutil")
-    except ImportError as exc:
-        raise Unavailable(
-            "the system sampler is not in this build (psutil cannot be imported)"
-        ) from exc
+    if _psutil_module is None:
+        raise Unavailable("the system sampler is not in this build (psutil cannot be imported)")
+    return _psutil_module
 
 
 def available() -> bool:

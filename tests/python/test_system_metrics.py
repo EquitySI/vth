@@ -258,18 +258,21 @@ def test_a_build_without_psutil_is_unavailable(clock: Clock) -> None:
         sampler.sample()
 
 
-def test_the_loader_turns_an_import_error_into_unavailable(
+def test_the_loader_turns_a_failed_import_into_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import importlib
-
-    def refuse(name: str, package: str | None = None) -> Any:
-        raise ImportError(name)
-
-    monkeypatch.setattr(importlib, "import_module", refuse)
+    assert system_metrics.available() is True
+    monkeypatch.setattr(system_metrics, "_psutil_module", None)
     assert system_metrics.available() is False
     with pytest.raises(system_metrics.Unavailable):
-        system_metrics._load()
+        system_metrics.Sampler().sample()
+
+
+def test_psutil_is_a_plain_import_so_the_desktop_bundle_carries_it() -> None:
+    """PyInstaller finds modules by reading the imports: a load by name at run time would be left out."""
+    source = Path(system_metrics.__file__).read_text(encoding="utf-8")
+    assert re.search(r"^\s+import psutil as _psutil_module", source, re.MULTILINE)
+    assert "import_module" not in source
 
 
 def sample_validator() -> Any:
