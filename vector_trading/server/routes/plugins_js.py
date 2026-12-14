@@ -33,7 +33,7 @@ def serve(name: str, version: str, path: str) -> Response:
         plugin = js_plugins.find(js_plugins.plugins_root(), name, version)
         headers = js_plugins.response_headers(plugin)
         if path == js_plugins.SHIM_PATH:
-            return Response(js_plugins.shim(), media_type="text/javascript", headers=headers)
+            return Response(js_plugins.shim(plugin), media_type="text/javascript", headers=headers)
         body, media = js_plugins.read_file(plugin, path)
     except js_plugins.NotFound:
         return _refuse("NOT_FOUND", "not found", 404)

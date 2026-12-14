@@ -49,7 +49,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
   run.current = onRun;
   const setQuery = useRef(onQuery);
   setQuery.current = onQuery;
-  const { name, version } = item;
+  const { name, version, host_api: hostApi } = item;
   const granted = item.permissions.join(",");
 
   useEffect(() => {
@@ -57,6 +57,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       name,
       version,
       permissions: granted === "" ? [] : granted.split(","),
+      hostApi,
       theme: () => themeNow.current,
       reads: { datasets: () => jsDatasets(name), history: (q) => jsHistory(name, q) },
       // The plugin's window has an opaque origin: only "*" can reach it, and the message holds only what it may read.
@@ -76,7 +77,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       made.dispose();
       host.current = null;
     };
-  }, [name, version, granted]);
+  }, [name, version, hostApi, granted]);
 
   useEffect(() => {
     host.current?.setTheme(theme);
