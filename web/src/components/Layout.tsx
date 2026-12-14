@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { keys as connectorKeys } from "../api/connectors";
 import { cancelJob } from "../api/jobs";
 import { announceHalted, onHaltedAnswer } from "../api/trading";
@@ -15,6 +15,7 @@ import { nextTheme } from "../screens/workspace/theme";
 import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
+import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
 import { HaltSheet } from "./halt/HaltSheet";
@@ -26,7 +27,7 @@ import { usePageContext } from "./dock/usePageContext";
 import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
 import { PaletteHost } from "./workspace/PaletteHost";
 import { SidebarPlugins } from "./workspace/sidebarPlugins";
-import { hasScreen, useRouteTable } from "./workspace/routeTable";
+import { hasScreen, isPluginsPath, useRouteTable, withoutPlugins } from "./workspace/routeTable";
 import { useShell } from "./workspace/useShell";
 import { useShortcuts } from "./workspace/useShortcuts";
 import { useMinuteClock, useSidebar } from "./workspace/useSidebar";
@@ -46,7 +47,10 @@ function usePopped(): [number, () => void] {
 /** The workspace (Spec 16 section 14): the sidebar with its five sections and the system menu, the top bar, one view
  * and the Bot Dock. The sidebar and the palette list the routes of the router that have a `handle` (section 13.1). */
 function Workspace() {
-  const table = useRouteTable();
+  const routes = useRouteTable();
+  // A phone and a tablet have no Plugins: the table they list and open from has none of its pages (`/plugins`, `/plugins/js/:name`).
+  const pluginsShown = usePluginsAvailable();
+  const table = useMemo(() => (pluginsShown ? routes : withoutPlugins(routes)), [routes, pluginsShown]);
   const location = useLocation();
   const navigate = useNavigate();
   const address = `${location.pathname}${location.search}`;
@@ -177,7 +181,7 @@ function Workspace() {
         >
           {/* The page is the window's main landmark; the box itself adds nothing to the layout. */}
           <main className="contents">
-            <Outlet />
+            {!pluginsShown && isPluginsPath(location.pathname) ? <Navigate to="/" replace /> : <Outlet />}
           </main>
         </WorkspaceView>
       </div>

@@ -26,7 +26,6 @@ describe("the system menu", () => {
       "open:/settings",
       "open:/devices",
       "open:/connections",
-      "open:/plugins",
       "open:/tutorial",
       "palette",
       "theme:auto",
@@ -49,6 +48,14 @@ describe("the system menu", () => {
       "language:vi",
       "update",
     ]);
+  });
+
+  it("never lists Plugins, on the PC menu or the app's", () => {
+    for (const platform of ["pc", "app"] as const) {
+      expect(ids(systemMenu(shell(), "auto", "en", platform))).not.toContain("open:/plugins");
+      const labels = systemMenu(shell(), "auto", "en", platform).groups.flatMap((group) => group.items.map((item) => item.label));
+      expect(labels).not.toContain("Plugins");
+    }
   });
 
   it("names the update only when a check found one", () => {

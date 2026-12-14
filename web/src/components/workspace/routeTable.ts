@@ -72,6 +72,13 @@ export function hasScreen(table: RouteTable, address: string): boolean {
   });
 }
 
+export const isPluginsPath = (path: string): boolean => path === "/plugins" || path.startsWith("/plugins/");
+
+/** The table without the pages of Plugins (`/plugins` and `/plugins/js/:name`): what a phone or a tablet lists and opens. */
+export function withoutPlugins(table: RouteTable): RouteTable {
+  return { views: table.views.filter((view) => !isPluginsPath(view.address)), paths: table.paths.filter((path) => !isPluginsPath(path)) };
+}
+
 /** The route table the app was mounted with, read from its router: a package that adds a route to its own file adds its
  * sidebar entry with it, and nothing here lists a view by hand. */
 export function useRouteTable(): RouteTable {

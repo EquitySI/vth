@@ -43,7 +43,6 @@ export function systemMenu(data: ShellView | null, theme: ThemeChoice, lang: Lan
       ? [
           { id: "open:/devices", label: "Devices", icon: "phone" as const, hint: code ? "Pairing code" : undefined },
           { id: "open:/connections", label: "Connections", icon: "key" as const },
-          { id: "open:/plugins", label: "Plugins", icon: "puzzle" as const },
           { id: "open:/tutorial", label: "Tutorial", icon: "book" as const },
         ]
       : []),
