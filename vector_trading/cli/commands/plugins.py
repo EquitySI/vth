@@ -40,7 +40,9 @@ plugins_app = typer.Typer(
 
 Name = Annotated[
     str,
-    typer.Argument(help="The package: its id (owner.slug or owner/slug) or its name."),
+    typer.Argument(
+        help="The item's id (owner.slug, owner/slug or owner/name) or a package's name."
+    ),
 ]
 Version = Annotated[
     str | None,
@@ -186,16 +188,18 @@ def add(app: typer.Typer) -> None:
         version: Version = None,
         allow_yanked: AllowYanked = False,
     ) -> Result:
-        """Install a plugin package (terminal only): by id or name from the catalog (the latest
-        version, or --version), or from an https git URL (and --folder) or a local folder."""
+        """Install a catalog item by id (terminal only): a package, a JS plugin, a market profile
+        or a dataset, at its latest version or --version; or a package from an https git URL (and
+        --folder) or a local folder."""
         _typed_on_terminal("install", name)
         if url is None and path is None and commit is None and folder is None:
-            from vector_trading.services import plugin_packages
+            from vector_trading.services import plugin_install
 
             return _change(
-                plugin_packages.install_from_catalog(
+                plugin_install.install(
                     name,
                     version,
+                    settings=env.settings,
                     allow_yanked=allow_yanked,
                     dry_run=dry_run,
                     notice=env.notice,
@@ -237,15 +241,17 @@ def add(app: typer.Typer) -> None:
         version: Version = None,
         allow_yanked: AllowYanked = False,
     ) -> Result:
-        """Update a plugin package (terminal only): one from the catalog to its latest version or
-        --version (a pinned one only with --version), any other from the source it came from."""
+        """Update what is installed under a name (terminal only): a catalog item to its latest
+        version or --version (a pinned one only with --version), a package from a URL or folder
+        from the source it came from."""
         _typed_on_terminal("update", name)
-        from vector_trading.services import plugin_packages
+        from vector_trading.services import plugin_install
 
         return _change(
-            plugin_packages.update_package(
+            plugin_install.update(
                 name,
-                version=version,
+                version,
+                settings=env.settings,
                 commit=commit,
                 allow_yanked=allow_yanked,
                 notice=env.notice,
@@ -255,20 +261,33 @@ def add(app: typer.Typer) -> None:
 
     @cmd(plugins_app, "pin", "vt.plugins.change.v1", group="plugins", gateway=False)
     def plugins_pin(env: Env, name: Name, version: PinVersion = None) -> Result:
-        """Pin an installed plugin package at its version (terminal only): update then moves it
-        only to a version named with --version."""
+        """Pin what is installed under a name at its version (terminal only): update then moves
+        it only to a version named with --version."""
         _typed_on_terminal("pin", name)
-        from vector_trading.services import plugin_packages
+        from vector_trading.services import plugin_install
 
-        return _change(plugin_packages.pin_package(name, version, notice=env.notice))
+        return _change(
+            plugin_install.pin(
+                name, version, settings=env.settings, notice=env.notice, progress=env.progress
+            )
+        )
 
     @cmd(plugins_app, "unpin", "vt.plugins.change.v1", group="plugins", gateway=False)
     def plugins_unpin(env: Env, name: Name) -> Result:
-        """Take the pin off a plugin package (terminal only); its version stays."""
+        """Take the pin off what is installed under a name (terminal only); its version stays."""
         _typed_on_terminal("unpin", name)
-        from vector_trading.services import plugin_packages
+        from vector_trading.services import plugin_install
 
-        return _change(plugin_packages.unpin_package(name, notice=env.notice))
+        return _change(
+            plugin_install.pin(
+                name,
+                None,
+                settings=env.settings,
+                unpin=True,
+                notice=env.notice,
+                progress=env.progress,
+            )
+        )
 
     @cmd(
         plugins_app,
@@ -279,11 +298,16 @@ def add(app: typer.Typer) -> None:
         stream=True,
     )
     def plugins_remove(env: Env, name: Name) -> Result:
-        """Remove a plugin package (terminal only)."""
+        """Remove what is installed under a name (terminal only): a package, a JS plugin, or a
+        profile or dataset vth installed from the catalog; it reads no catalog."""
         _typed_on_terminal("remove", name)
-        from vector_trading.services import plugin_manager
+        from vector_trading.services import plugin_install
 
-        return _change(plugin_manager.remove(name, notice=env.notice, progress=env.progress))
+        return _change(
+            plugin_install.remove(
+                name, settings=env.settings, notice=env.notice, progress=env.progress
+            )
+        )
 
     @cmd(plugins_app, "js-list", "vt.plugins.js.list.v1", group="plugins")
     def plugins_js_list(env: Env) -> Result:

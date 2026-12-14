@@ -50,7 +50,7 @@ def add(app: typer.Typer) -> None:
     @cmd(profiles_app, "list", "vt.profiles.list.v1", group="profiles")
     def profiles_list(env: Env) -> Result:
         """List the built-in and user profiles."""
-        from vector_trading.services import profiles
+        from vector_trading.services import plugin_profiles, profiles
 
         rows = profiles.list_profiles(env.settings)
         for r in rows:
@@ -59,7 +59,9 @@ def add(app: typer.Typer) -> None:
         shown = [
             {
                 "id": r["id"],
-                "source": "built-in" if r["builtin"] else "user",
+                "source": "built-in"
+                if r["builtin"]
+                else plugin_profiles.origin_of(env.settings.profiles_dir / r["file"]) or "user",
                 "kind": r["kind"],
                 "currency": (r["profile"] or {}).get("currency"),
                 "valid": r["valid"],
@@ -103,12 +105,16 @@ def add(app: typer.Typer) -> None:
 
     @cmd(profiles_app, "validate", "vt.profiles.validate.v1", group="profiles")
     def profiles_validate(
-        env: Env, file: Annotated[str, typer.Argument(help="YAML file, or - for stdin.")]
+        env: Env,
+        file: Annotated[str, typer.Argument(help="A profile id, a YAML file, or - for stdin.")],
     ) -> Result:
         """Validate a profile file and list every problem."""
         from vector_trading.services import profiles
 
-        if file != "-" and not _local(env, file):
+        local = file != "-" and _local(env, file)
+        if file != "-" and not profiles.is_path(file) and not (local and Path(file).is_file()):
+            file = str(profiles.find_profile(env.settings, file).path)  # a profile id
+        elif file != "-" and not local:
             file = str(profiles.profile_path(env.settings, file))
         text_in = c.text_arg(env, "-" if file == "-" else f"@{file}")
         data = profiles.validate_yaml(text_in, env.settings)
