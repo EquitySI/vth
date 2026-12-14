@@ -9,7 +9,7 @@
 | **Related** | [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 1.3 (time), [Spec 16](16_WEB_UI.md) (the dense style, the sidebar), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (the live halves) |
 
 vth stays a small core. A person extends it in Python (a data source, an execution algorithm, a
-broker) against interfaces this spec fixes, and in JS (a read-only tab in the app). This spec
+broker) against interfaces this spec fixes, and in JS (a sandboxed tab in the web UI and the desktop app on a PC). This spec
 writes down the three Python contracts, the two manifests, the conformance suite and the JSON
 that `vth plugins` returns, so that the cards that build discovery, install and the JS host start
 from one text.
@@ -435,6 +435,11 @@ One sidebar item, **Plugins** (`/plugins`), opens the Python packages page with 
 **JS plugins** (the install command and the list). Each installed JS plugin is a child item that
 opens `/plugins/js/<name>?<query>` in the tab bar; the URL and its query are the view, so a reload
 or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
+
+Plugins is a PC feature. A phone and a tablet do not show it: the mobile app has no Plugins item,
+and the web UI below the desktop width (1 024 px) has no sidebar item, no System menu item, no
+palette entry and no JS plugin tab. A link to `/plugins` or `/plugins/js/<name>` there opens Home
+and reads no plugin list. The desktop app keeps Plugins at any window width.
 
 ### 8.6 Host API 2: local data (CCR-41-1)
 
