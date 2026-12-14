@@ -1,8 +1,10 @@
 """The plugin catalog and the source seam (Spec 41 section 15).
 
 One catalog document, ``vth.plugin.catalog.v1``, lists the plugins of a source for one family:
-JS plugins (a version is a folder, ``plugins/<name>/<version>``) or Python packages (a version is
-a commit of the package's folder). ``parse_catalog`` reads its text and refuses every catalog that
+JS plugins (a version is a folder, ``plugins/<owner>/<name>/<version>``) or Python packages (a
+version is a commit of the package's folder). An entry has an ``owner``; one without it is owned
+by ``vth`` and follows the rules that held before the namespace (``extensions/ids.py`` holds the
+id rules of both families). ``parse_catalog`` reads its text and refuses every catalog that
 breaks a rule, so a bad catalog never reaches the installer. The module reads no disk and opens no
 network: the folder check of a JS catalog runs through a reader the caller gives (a source reads
 blobs of one pinned revision). ``PluginSource`` is the seam a source implements; the list of
@@ -15,11 +17,18 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol, runtime_checkable
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions.contracts import FOLDER_OF_KIND, FOLDER_PATTERN, KINDS
+from vector_trading.extensions import ids
+from vector_trading.extensions.contracts import (
+    FOLDER_OF_KIND,
+    FOLDER_PATTERN,
+    KINDS,
+    NAMESPACED_FOLDER_PATTERN,
+)
 from vector_trading.extensions.manifest import parse_js_manifest
 
 __all__ = [
@@ -36,7 +45,7 @@ __all__ = [
     "version_key",
 ]
 
-#: The ``schema`` of a catalog document (``plugins/index.json``, ``index.json``).
+#: The ``schema`` of a catalog document (``index.json`` at the root of a repository).
 CATALOG_SCHEMA: Final = "vth.plugin.catalog.v1"
 
 Family = Literal["js", "python"]
@@ -54,10 +63,15 @@ _MAX_BYTES = 1_000_000
 _MAX_PLUGINS = 200
 _MAX_VERSIONS = 200
 _MAX_SOURCES = 16
-_TOP_KEYS = frozenset({"schema", "plugins"})
-_JS_KEYS = frozenset({"name", "title", "kind", "latest", "versions"})
+_TOP_KEYS = frozenset({"schema", "plugins", "revision", "generated_at"})
+_TOP_REQUIRED = frozenset({"schema", "plugins"})
+_JS_KEYS = frozenset({"id", "owner", "name", "title", "kind", "latest", "versions"})
 _JS_REQUIRED = frozenset({"name", "title", "latest", "versions"})
-_PYTHON_KEYS = frozenset({"name", "title", "kind", "folder", "latest", "versions"})
+_PYTHON_KEYS = frozenset(
+    {"id", "owner", "slug", "name", "title", "kind", "folder", "latest", "versions"}
+)
+_PYTHON_REQUIRED = frozenset({"name", "title", "kind", "folder", "latest", "versions"})
+_GENERATED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _JS_VERSION_KEYS = frozenset({"version", "folder", "yanked"})
 _PYTHON_VERSION_KEYS = frozenset({"version", "commit", "yanked"})
 _SOURCE_KEYS = frozenset({"id", "kind", "url", "title"})
@@ -80,7 +94,8 @@ class CatalogEntry:
     """One plugin or package: its ``latest`` and every released version, oldest first.
 
     ``kind`` is ``js``, ``source``, ``execution`` or ``connector``; ``folder`` is the package's
-    folder in its repository (``data/<name>``) and is ``None`` for a JS plugin."""
+    folder in its repository and is ``None`` for a JS plugin. ``owner`` is ``vth`` when the line
+    has none; ``slug`` is the Python slug (the JS ``name`` for a JS plugin)."""
 
     name: str
     title: str
@@ -88,6 +103,20 @@ class CatalogEntry:
     folder: str | None
     latest: str
     versions: tuple[CatalogVersion, ...]
+    owner: str = ids.MAINTAINER_OWNER
+    slug: str = ""
+
+    @property
+    def id(self) -> str:
+        """``<owner>/<name>`` (JS) or ``<owner>.<slug>`` (Python)."""
+        if self.kind == "js":
+            return f"{self.owner}/{self.name}"
+        return f"{self.owner}.{self.slug}"
+
+    @property
+    def display(self) -> str:
+        """``<owner>/<slug>``: how a person reads the id of either family."""
+        return ids.display_id(self.owner, self.slug or self.name)
 
     def version(self, version: str) -> CatalogVersion:
         """The released ``version``, yanked or not; ``ConfigError`` for one never released."""
@@ -113,11 +142,24 @@ class Catalog:
     family: Family
     revision: str
     plugins: tuple[CatalogEntry, ...]
+    serial: int | None = None
+    generated_at: str | None = None
 
     def find(self, name: str) -> CatalogEntry:
-        """The plugin called ``name``; ``ConfigError`` when the source does not hold it."""
+        """The plugin ``name`` names; ``ConfigError`` when the source does not hold it.
+
+        JS: the id ``<owner>/<name>``, a bare ``<name>`` meaning ``vth/<name>``. Python: the
+        distribution name, the id (``kimnt93.ppo``) or the display form (``kimnt93/ppo``).
+        ``serial`` and ``generated_at`` are the document's own fields, ``None`` when absent."""
         for entry in self.plugins:
-            if entry.name == name:
+            if self.family == "js":
+                try:
+                    wanted = ids.normalize_js_id(name)
+                except ConfigError:
+                    break
+                if entry.id == wanted:
+                    return entry
+            elif name in (entry.name, entry.id, entry.display):
                 return entry
         raise ConfigError(f"the source {self.source_id} holds no {self.family} plugin {name}.")
 
@@ -234,48 +276,91 @@ def _title(where: str, value: Any) -> str:
     return value.strip()
 
 
-def _entry_header(
-    raw: Any, index: int, family: Family
-) -> tuple[dict[str, Any], str, str, str, str | None]:
-    """The checked fields every entry has: the object, its name, kind, title and folder."""
+@dataclass(frozen=True)
+class _Header:
+    """The checked fields every entry has."""
+
+    item: dict[str, Any]
+    name: str
+    kind: str
+    title: str
+    folder: str | None
+    owner: str
+    slug: str
+    prefix: str  # JS: the version folder without its number
+
+
+def _js_header(item: dict[str, Any], where: str) -> tuple[str, str, str, str]:
+    try:
+        name, owner, prefix = ids.js_parts(item["name"], item.get("owner"))
+    except ConfigError as exc:
+        raise _reject(f"{where}: {exc}") from exc
+    return name, owner, name, prefix
+
+
+def _python_header(
+    item: dict[str, Any], where: str, kind: str, folder: Any
+) -> tuple[str, str, str, str]:
+    name = item["name"]
+    if not isinstance(name, str):
+        raise _reject(f"{where}: name must be lower-case letters, digits and hyphens.")
+    if not isinstance(folder, str):
+        raise _reject(f"{where}: folder must look like {FOLDER_OF_KIND[kind]}/<name>.")  # type: ignore[index]
+    try:
+        owner, slug, folder = ids.python_parts(
+            name,
+            item.get("owner"),
+            item.get("slug"),
+            kind,
+            folder,
+            FOLDER_OF_KIND[kind],  # type: ignore[index]
+        )
+    except ConfigError as exc:
+        raise _reject(f"{where}: {exc}") from exc
+    return name, owner, slug, folder
+
+
+def _entry_header(raw: Any, index: int, family: Family) -> _Header:
     where = f"plugins[{index}]"
     if not isinstance(raw, dict):
         raise _reject(f"{where} must be a JSON object.")
+    folder: str | None = None
     if family == "js":
         item = _object(raw, where, _JS_KEYS, _JS_REQUIRED)
         kind = item.get("kind", "js")
         if kind != "js":
             raise _reject(f"{where}: kind must be js in a JS catalog; found {kind!r}.")
-        pattern, limit = _NAME, 48
+        name, owner, slug, prefix = _js_header(item, where)
     else:
-        item = _object(raw, where, _PYTHON_KEYS, _PYTHON_KEYS)
+        item = _object(raw, where, _PYTHON_KEYS, _PYTHON_REQUIRED)
         kind = item["kind"]
         if kind not in KINDS:
             raise _reject(f"{where}: kind must be one of {', '.join(KINDS)}; found {kind!r}.")
-        pattern, limit = _PYTHON_NAME, 64
-    name = item["name"]
-    if not isinstance(name, str) or not pattern.fullmatch(name) or len(name) > limit:
-        raise _reject(
-            f"{where}: name must be lower-case letters, digits and hyphens, starting with a "
-            f"letter or digit, at most {limit} characters."
-        )
-    folder: str | None = None
-    if family == "python":
-        folder = item["folder"]
+        name, owner, slug, folder = _python_header(item, where, kind, item["folder"])
+        prefix = ""
         expected = FOLDER_OF_KIND[kind]
+        pattern = NAMESPACED_FOLDER_PATTERN if "owner" in item else FOLDER_PATTERN
         if (
             not isinstance(folder, str)
-            or not re.fullmatch(FOLDER_PATTERN, folder)
+            or not re.fullmatch(pattern, folder)
             or not folder.startswith(f"{expected}/")
         ):
             raise _reject(
                 f"plugin {name}: folder must look like {expected}/<name> for a {kind} "
                 f"package; found {folder!r}."
             )
-    return item, name, kind, _title(f"plugin {name}", item["title"]), folder
+    header = _Header(
+        item, name, kind, _title(f"plugin {name}", item["title"]), folder, owner, slug, prefix
+    )
+    if "id" in item:
+        derived = f"{owner}/{name}" if family == "js" else f"{owner}.{slug}"
+        if item["id"] != derived:
+            raise _reject(f"plugin {name}: id must be {derived}; found {item['id']!r}.")
+    return header
 
 
-def _versions(name: str, family: Family, listed: Any) -> list[CatalogVersion]:
+def _versions(header: _Header, family: Family, listed: Any) -> list[CatalogVersion]:
+    name = header.name
     where = f"plugin {name}"
     if not isinstance(listed, list) or not 0 < len(listed) <= _MAX_VERSIONS:
         raise _reject(f"{where}: versions must be a list of 1 to {_MAX_VERSIONS} entries.")
@@ -286,8 +371,8 @@ def _versions(name: str, family: Family, listed: Any) -> list[CatalogVersion]:
             item = _object(raw, at, _JS_VERSION_KEYS, frozenset({"version", "folder"}))
             number = _version(at, item["version"], "version")
             folder = item["folder"]
-            if folder != f"plugins/{name}/{number}":
-                raise _reject(f"{at}: folder must be plugins/{name}/{number}; found {folder!r}.")
+            if folder != f"{header.prefix}/{number}":
+                raise _reject(f"{at}: folder must be {header.prefix}/{number}; found {folder!r}.")
             locator: tuple[str | None, str | None] = (folder, None)
         else:
             if isinstance(raw, dict) and "folder" in raw:
@@ -363,16 +448,42 @@ def _entry(
     family: Family,
     manifest_of: Callable[[str], str | None] | None,
 ) -> CatalogEntry:
-    item, name, kind, title, folder = _entry_header(raw, index, family)
-    latest = _version(f"plugin {name}", item["latest"], "latest")
-    versions = _versions(name, family, item["versions"])
+    header = _entry_header(raw, index, family)
+    name = header.name
+    latest = _version(f"plugin {name}", header.item["latest"], "latest")
+    versions = _versions(header, family, header.item["versions"])
     if family == "js":
         if manifest_of is None:
             raise TypeError("a JS catalog needs manifest_of to check that each folder exists.")
         _check_folders(name, versions, manifest_of)
     _check_latest(name, latest, versions)
     ordered = tuple(sorted(versions, key=lambda v: version_key(v.version)))
-    return CatalogEntry(name, title, kind, folder, latest, ordered)
+    return CatalogEntry(
+        name, header.title, header.kind, header.folder, latest, ordered, header.owner, header.slug
+    )
+
+
+def _stamp(top: dict[str, Any]) -> tuple[int | None, str | None]:
+    """The optional ``revision`` (an integer) and ``generated_at`` (UTC) of a document."""
+    serial: int | None = None
+    if "revision" in top:
+        value = top["revision"]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise _reject(f"revision must be an integer of 1 or more; found {value!r}.")
+        serial = value
+    stamp: str | None = None
+    if "generated_at" in top:
+        value = top["generated_at"]
+        try:
+            if not isinstance(value, str) or not _GENERATED_AT.fullmatch(value):
+                raise ValueError(value)
+            datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            raise _reject(
+                f"generated_at must be a UTC time like 2026-12-14T09:30:00Z; found {value!r}."
+            ) from None
+        stamp = value
+    return serial, stamp
 
 
 def parse_catalog(
@@ -394,12 +505,18 @@ def parse_catalog(
 
     Rules: ``schema`` is ``vth.plugin.catalog.v1``; unknown keys and repeated keys are refused;
     names and versions are unique; a version is ``major.minor.patch`` with an optional ``-pre``.
-    A JS version has only a ``folder``, ``plugins/<name>/<version>``, that exists and holds a
-    manifest of the same name and version. A Python plugin has a ``kind`` (``source``,
-    ``execution`` or ``connector``) and a ``folder`` (``data/<name>``, ``execution/<name>`` or
-    ``broker/<name>`` to match the kind), and each version has only a ``commit`` of 40 lower-case
-    hex characters, never a ``folder``. ``latest`` is one of the versions, is not yanked, and is
-    the highest version that is neither a prerelease nor yanked."""
+    A JS version has only a ``folder``, ``plugins/<owner>/<name>/<version>`` (``plugins/<name>/
+    <version>`` when the entry has no ``owner``), that exists and holds a manifest of the same name
+    and version. A Python plugin has a ``kind`` (``source``, ``execution`` or ``connector``) and a
+    ``folder`` (``data/<name>``, ``execution/<name>`` or ``broker/<name>`` to match the kind), and
+    each version has only a ``commit`` of 40 lower-case hex characters, never a ``folder``.
+    ``latest`` is one of the versions, is not yanked, and is the highest version that is neither a
+    prerelease nor yanked.
+
+    **Owners** (``extensions/ids.py``): ``owner`` is optional; absent means ``vth`` with the old
+    name rules. A Python entry with an ``owner`` has a ``slug`` and ``name == <owner>.<slug>`` (the
+    legacy seven keep theirs); names pip reads as one are refused. ``id`` (checked), ``revision``
+    and ``generated_at`` are optional."""
     if family not in ("js", "python"):
         raise ConfigError(f"family must be js or python; found {family!r}.")
     if family == "js" and manifest_of is None:
@@ -414,17 +531,21 @@ def parse_catalog(
         document = json.loads(text, object_pairs_hook=_no_duplicate_keys)
     except ValueError as exc:
         raise _reject(f"is not valid JSON ({exc}).") from exc
-    top = _object(document, "the catalog", _TOP_KEYS, _TOP_KEYS)
+    top = _object(document, "the catalog", _TOP_KEYS, _TOP_REQUIRED)
     if top["schema"] != CATALOG_SCHEMA:
         raise _reject(f"schema must be {CATALOG_SCHEMA!r}; found {top['schema']!r}.")
     listed = top["plugins"]
     if not isinstance(listed, list) or len(listed) > _MAX_PLUGINS:
         raise _reject(f"plugins must be a list of at most {_MAX_PLUGINS} entries.")
     entries = tuple(_entry(raw, index, family, manifest_of) for index, raw in enumerate(listed))
-    names = [entry.name for entry in entries]
-    if len(set(names)) != len(names):
+    keys = [entry.id for entry in entries]
+    if len(set(keys)) != len(keys):
         raise _reject("plugins repeats a name.")
-    return Catalog(source_id, family, revision, entries)
+    if family == "python":
+        for first, second in ids.find_collisions([entry.name for entry in entries]):
+            raise _reject(f"plugins {first} and {second} collide: pip reads them as one name.")
+    serial, generated_at = _stamp(top)
+    return Catalog(source_id, family, revision, entries, serial, generated_at)
 
 
 def parse_source_list(text: str) -> tuple[SourceEntry, ...]:

@@ -214,6 +214,28 @@ mistakes; for `execution` the AST lint forbids network imports. Neither stops ma
 
 The `--folder` rule is `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`.
 
+> Changed by CCR-41-6 (names), CCR-36-2 and CCR-37-14. A package has an **owner** and a **slug**;
+> its id is `<owner>.<slug>`, listed as `<owner>/<slug>`. The rules are in
+> `vector_trading/extensions/ids.py` and are not repeated anywhere else: `owner` is the author's
+> GitHub login, lower-cased, 1 to 39 characters of `[a-z0-9-]` with no leading, trailing or doubled
+> hyphen; `slug` is `[a-z][a-z0-9]*(-[a-z0-9]+)*`, 1 to 40 characters, starting with a letter; the
+> reserved owners (`vth` for the maintainers only) are listed in
+> [Spec 37](37_PLUGIN_PACKAGES.md) section 2.
+>
+> | Item | Rule |
+> |---|---|
+> | Distribution | `[project].name` equals the id (`kimnt93.ppo`; pip reads it as `kimnt93-ppo`). Two ids with one PEP 503 form (`my-user.ppo`, `my.user-ppo`) collide and are refused |
+> | Import path | `vth.community_<owner_>.<slug_>`, each `-` turned into `_` (`vth.community_kimnt93.ppo`), an implicit namespace package: the package ships `vth/community_<owner_>/<slug_>/__init__.py` and no `__init__.py` above that folder. Core never ships a top-level `vth` ([Spec 36](36_PRODUCT_NAMES.md) section 4) |
+> | Entry point | the group of the kind, value `vth.community_kimnt93.ppo:PpoAlgo` |
+> | Folder | `data/<id>`, `execution/<id>`, `broker/<id>`: one real folder with `pyproject.toml`, `src/vth/community_<owner_>/<slug_>/` and `tests/`; `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (`contracts.NAMESPACED_FOLDER_PATTERN`) |
+> | Versions | catalog only: the `commit` of a catalog line, never a folder per version; `kimnt93.ppo/<version>` is the display and the `--version` of an install |
+> | Legacy | the seven packages of the table above and of [Spec 37](37_PLUGIN_PACKAGES.md) section 2 (`LEGACY` in `ids.py`) keep their names, modules and versions, with owner `vth` and the folder name as slug |
+>
+> Who may publish under an owner is a repository rule, not a signature: the CI of the packages
+> repository fails a pull request that touches `<kind>/<owner>.*` unless the author's GitHub login,
+> lower-cased, is the owner; `vth` and the reserved names need a maintainer. A person with write
+> access could still push as another owner until signing exists (UPD-07, UPD-10).
+
 ## 6. The conformance suite
 
 `vector_trading/extensions/testing.py`: one function per kind. A package's own tests call it, and
@@ -277,7 +299,7 @@ and connects nowhere:
 | Field | Rule |
 |---|---|
 | `schema` | exactly `vth.plugin.v1` |
-| `name` | `^[a-z0-9][a-z0-9-]*$`, at most 48; also the folder name and the id in the URL |
+| `name` | `^[a-z0-9][a-z0-9-]*$`, at most 48; also the folder name and the id in the URL (CCR-41-6: the last segment of the **plugin id** `<owner>/<name>`; the manifest has **no `owner` field**, the owner comes from the path and the catalog, so a released folder is never edited) |
 | `title` | one line, 1 to 80 characters |
 | `version` | `major.minor.patch`, with an optional `-` or `+` suffix |
 | `entry` | a relative path to an `.html` file in the folder: no leading `/`, no `.` or `..` segment, only `[A-Za-z0-9._-]` and `/` |
@@ -352,6 +374,21 @@ plugins-js/<name>/<version>/install.json   {"source": {"id", "url", "index_commi
 plugins-js/<name>/current.json             {"version", "pinned": bool, "installed_at"}: what the tab loads
 ```
 
+> Changed by CCR-41-6 (built by PLG-02 and PLG-20). A JS plugin has an **owner** and its **plugin
+> id** is `<owner>/<name>` (`kimnt93/yahoo`; `vth` is the official owner). The id is the one string
+> of the CLI, the change API, pins, the audit and every cache key (`plugin_id`); a bare `<name>`
+> means `vth/<name>`. The store is
+>
+> ```text
+> plugins-js/<owner>/<name>/<version>/...            install.json also records "owner"
+> plugins-js/<owner>/<name>/current.json
+> ```
+>
+> One join helper builds every path, from two segments that `ids.py` has checked. The first
+> `js-install`, `js-update`, `js-use` or `js-pin` of a legacy folder `plugins-js/<name>/` moves it
+> to `plugins-js/vth/<name>/`; reads work before that. The catalog folder of a version is
+> `plugins/<owner>/<name>/<version>` (section 15).
+
 * **`latest` is a remote fact**, a field of the catalog (section 15), not a folder. Locally the
   active version is `current.json`. The URL `/plugins-static/<name>/<version>/` already carries
   the version, so the iframe `src` does not change.
@@ -383,6 +420,12 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
   `Permissions-Policy: ()` and `X-Content-Type-Options: nosniff`. An empty `connect` gives
   `connect-src 'none'`, which a plugin with `system.read` or `usage.read` always has (section 8.1).
   The served version is the folder `current.json` names (section 8.2).
+* **CCR-41-6:** the path is `GET /plugins-static/<owner>/<name>/<version>/<path>`; the one-segment
+  form `/plugins-static/<name>/...` is read only for a legacy store folder, until the first change
+  migrates it (section 8.2). Files are read only under `plugins-js/<owner>/<name>/<version>/`,
+  after the traversal checks, with the two segments validated by `ids.py`. The CSP, the opaque
+  origin and the storage are unchanged: the plugin has no `localStorage`, cookie or token, so the
+  owner adds no storage origin.
 * The tab renders `<iframe sandbox="allow-scripts" src="/plugins-static/...">`: never
   `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms` or `allow-modals`.
   The plugin has an opaque origin, so it cannot read the app's `localStorage`, its cookies or the
@@ -441,6 +484,12 @@ and the web UI below the desktop width (1 024 px) has no sidebar item, no System
 palette entry and no JS plugin tab. A link to `/plugins` or `/plugins/js/<name>` there opens Home
 and reads no plugin list. The desktop app keeps Plugins at any window width.
 
+> Changed by CCR-41-6. The page is `/plugins/<owner>/<name>?<query>` (the query is still the view)
+> and the sidebar child reads `<owner>/<name>`. The API is `/api/v1/plugins-js/<owner>/<name>/...`.
+> `/plugins/js/<name>` stays as a client redirect to `/plugins/<owner>/<name>`, looked up from the
+> installed list and done with `replace`, never a history push; `js` is a reserved owner, so
+> `/plugins/js/x` can never be an owner's page.
+
 ### 8.6 Host API 2: local data (CCR-41-1)
 
 > Added by CCR-41-1. The schema and the parser are built (PLG-01); the host, the routes and the
@@ -480,6 +529,31 @@ forwards the answer by `postMessage`; the iframe keeps its opaque origin, no tok
 does. A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
 A build that cannot sample (no `psutil`) answers `UNAVAILABLE`, and the plugin shows that. The
 limits of section 8.4 (1 MB, 50 messages per second per plugin) are unchanged.
+
+### 8.7 Host API 3: the connected account, read only (CCR-41-6)
+
+> Added by CCR-41-6. Not built yet (PLG-21). Only the contract is fixed here.
+
+A plugin that declares `host_api` 3 and holds the permission **`broker.read`** can read the state of
+a broker account the person has already connected. A manifest with `broker.read` **has an empty
+`connect`**, as for `system.read` (section 8.1), so what it reads cannot leave the browser; the
+parser and the JSON Schema refuse it otherwise. The plugin never holds a credential, a token or an
+account secret: the host page asks the gateway, and core holds the credentials. The routes take the
+plugin as the query parameter `plugin=<owner>/<name>` and look it up with the plugin id of
+section 8.2.
+
+| Method | Result |
+|---|---|
+| `vth.broker.accounts()` | `[{account_id, connector, environment: "SANDBOX"\|"LIVE", name}]`; `account_id` is an opaque alias |
+| `vth.broker.snapshot({account_id})` | `{at, cash, positions[{symbol, qty, avg_price}], open_orders[{client_order_id, symbol, side, type, qty, filled, price, status, at}], fills[<=200 newest]}`; decimals are strings |
+| `vth.broker.quote({account_id, symbol})` | `{bid, ask, bid_size, ask_size, at}`, or `null` when the connector cannot prove a touch |
+| `vth.broker.subscribe({account_id, interval_ms})` / `unsubscribe` | `broker` events with the full snapshot; `interval_ms` is at least 2000 |
+
+Limits: one call per second per plugin; a hidden tab pauses; the tab shows the banner "LIVE account,
+read only" for `LIVE`. There is **no** method that submits, cancels or amends an order or reads a
+credential: the `hostRequest` schema has none, and the route module may not import a connector's
+`submit` or `cancel` (an AST test proves it). Reading a LIVE account is local and read only: no
+order is sent and no money moves. Order placing from a plugin is not part of this contract.
 
 ## 9. The JSON of `vth plugins`
 
@@ -659,6 +733,10 @@ source per 60 seconds.
   of that spec and runs no pip. The first JS plugin that connects anywhere, and the first
   source or connector that moves into a community repository, each carry their own review of the
   data they send.
+* **The namespace adds no outbound path (CCR-41-6).** An owner, a slug, an id, the root catalog
+  path, the `revision` and `generated_at` fields and host API 3 are names, types and text: the
+  catalog read is still git over https to the host of a default repository (section 15.4), a
+  plugin's `connect` is still the only list its CSP allows, and `broker.read` forces an empty one.
 * **Local data stays in the browser (section 8.6).** A plugin with `system.read` or `usage.read`
   has no `connect`, no token and no gateway. The host page reads the numbers of this machine's
   vth server and hands them to the iframe by `postMessage`; nothing is sent anywhere. A plugin
@@ -712,7 +790,10 @@ pointer when its owner next edits it.
 | CCR-41-2 | Sections 8.2 and 8.3: the version store, `current.json`, `install.json`, the update, pin, rollback and prune commands, `--accept-changes`, the legacy fallback. | this spec |
 | CCR-41-3 | Section 9: `current`, `pinned` and `versions` on `js-list`; the documents of sections 9.5 to 9.7. | this spec |
 | CCR-41-4 | Sections 10 and 15: one catalog document for JS plugins and Python packages with a version locator (a `folder` for JS, a `commit` for Python), immutable versions, `latest` computed, yank, the `PluginSource` seam, the shipped list of default sources; the proposed outbound sentence. User-added sources are not allowed. | this spec, `catalog.py` |
+| CCR-36-2 | `vth` is a reserved implicit namespace package; a package that is not one of the legacy seven is `vth.community_<owner_>.<slug_>`; core never ships a top-level `vth`. CCR-36-1 stays for the legacy seven. | [Spec 36](36_PRODUCT_NAMES.md) section 4 |
+| CCR-37-14 | Sections 2, 3, 4 and 6 step 5: ids `<owner>.<slug>`, the reserved owners and the legacy list, `list` gains `owner`, `slug` and `display`, install by id, the dotted `--folder` rule and name equality, the stage rule for a namespaced package. | [Spec 37](37_PLUGIN_PACKAGES.md) |
 | CCR-41-5 | Section 16 and the guard of sections 8.2 and 10: the two-step change API `vt.plugins.change.prepare.v1` (catalog, prepare, apply, jobs, pin), its guard, the review, the audit line. | this spec, `vth-plugin.schema.json` |
+| CCR-41-6 | Sections 5.3, 8.1 to 8.5, 10, 15 and 16 and the new 8.7: the owner and the ids of both families (`vector_trading/extensions/ids.py`), the JS plugin id `<owner>/<name>` and its store, routes and folder, the catalog fields `owner`, `slug`, `id`, `revision` and `generated_at`, the root `index.json` (`contracts.CATALOG_PATH`), `plugin_id` in the change API and the audit, host API 3 with `broker.read`. | this spec |
 
 ## 12. Tests
 
@@ -792,12 +873,19 @@ shipped list and needs no change of the installer.
 ### 15.1 Versions in a repository
 
 ```text
-vth-plugins/   plugins/index.json                     the JS catalog
-               plugins/yahoo-chart/1.0.0/             vth-plugin.json  index.html  main.js  style.css
-               plugins/yahoo-chart/1.1.0/
-vth-community/ index.json                             the Python catalog
-               execution/exec/  broker/connectors/  data/okx/ ...   the packages, each with its own pyproject.toml
+vth-plugins/   index.json                             the JS catalog, at the repository root
+               plugins/vth/yahoo-chart/1.0.0/         vth-plugin.json  index.html  main.js  style.css
+               plugins/kimnt93/yahoo/1.2.0/
+vth-community/ index.json                             the Python catalog, at the repository root
+               execution/kimnt93.ppo/  broker/connectors/  data/okx/ ...   the packages, each with its own pyproject.toml
 ```
+
+> Changed by CCR-41-6. Both default repositories keep **`index.json` at the repository root**, one
+> name and one schema, `vth.plugin.catalog.v1`; `contracts.CATALOG_PATH` is that one constant.
+> A JS version folder is `plugins/<owner>/<name>/<version>`. A catalog written before owners
+> (`plugins/<name>/<version>` and no `owner`) is read as owner `vth` for one release. The catalog
+> is written by a generator, never by hand: a pull request may change `index.json` only to flip a
+> `yanked` flag, and a stale or hand-edited file is a failed build of the repository.
 
 * **JS**: one folder per released version, **immutable once on the default branch**: a released
   folder is never edited. Marking a release `latest` is adding its folder and its catalog line in
@@ -825,6 +913,26 @@ vth-community/ index.json                             the Python catalog
     {"version": "0.1.0", "commit": "0123456789abcdef0123456789abcdef01234567", "yanked": false}]}]}
 ```
 
+> Changed by CCR-41-6. A plugin line may carry `owner`, `id` and (Python) `slug`, and the document
+> may carry `revision` (an integer that rises by one at every regeneration) and `generated_at`
+> (UTC, `YYYY-MM-DDTHH:MM:SSZ`):
+>
+> ```json
+> {"schema": "vth.plugin.catalog.v1", "revision": 42, "generated_at": "2026-12-14T09:30:00Z", "plugins": [
+>   {"id": "kimnt93/yahoo", "owner": "kimnt93", "name": "yahoo", "title": "Yahoo chart", "latest": "1.2.0",
+>    "versions": [{"version": "1.2.0", "folder": "plugins/kimnt93/yahoo/1.2.0", "yanked": false}]},
+>   {"id": "kimnt93.ppo", "owner": "kimnt93", "slug": "ppo", "name": "kimnt93.ppo", "title": "PPO",
+>    "kind": "execution", "folder": "execution/kimnt93.ppo", "latest": "0.2.0",
+>    "versions": [{"version": "0.2.0", "commit": "0123456789abcdef0123456789abcdef01234567", "yanked": false}]}]}
+> ```
+>
+> `owner` absent means owner `vth` with the name rules above, and `revision` and `generated_at` are
+> optional for one release, so the merged catalogs stay valid; after the migration they are
+> required. `id` is derived (JS `<owner>/<name>`, Python `<owner>.<slug>`), written by the
+> generator and checked by the parser. The rules of an owner, a slug and an id are those of
+> section 5.3. A newer `revision` than the cached one is the only catalog a source accepts; a lower
+> one is refused as a rollback.
+
 `catalog.parse_catalog(text, *, family, source_id, revision, manifest_of=None)` is the parser, and
 the CI of each repository enforces the same rules. A catalog that breaks a rule is refused whole
 with a `ConfigError` that names the plugin and the rule. For `js`, `manifest_of(folder)` is
@@ -836,6 +944,7 @@ version, and that every catalog commit is reachable from the default branch.
 | Rule | |
 |---|---|
 | family | a `js` catalog holds only JS plugins and a `python` catalog only packages, so a plugin repository cannot list code that runs on the host |
+| owner (CCR-41-6) | optional; absent is `vth`. With an owner: a JS `name` is the plugin name and the folder of a version is `plugins/<owner>/<name>/<version>`; a Python entry has `slug` too, `name` is `<owner>.<slug>` (the legacy seven keep their name, folder and kind and give their folder name as slug) and `folder` is `<kind folder>/<name>`. Two Python names with one PEP 503 form are refused. `id` and the top-level `revision` and `generated_at` are optional |
 | keys | `schema` and `plugins`. A JS plugin has `name`, `title`, `latest`, `versions` and optionally `kind` (only `js`); a Python plugin has `name`, `title`, `kind`, `folder`, `latest`, `versions`. A JS version has `version`, `folder` and optionally `yanked`; a Python version has `version`, `commit` and optionally `yanked`. Any other key, and any repeated key, is refused |
 | size | the text is at most 1 MB; at most 200 plugins and 200 versions per plugin |
 | `name` | JS: as in section 8.1. Python: the PEP 503 name, `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64. Unique in the catalog. `title`: one line, 1 to 80 characters |
@@ -941,6 +1050,7 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 | `changePrepareResponse` | `{confirm_id, expires_at, review}` |
 | `changeReview` (`review`) | `{kind, name, from_version, to_version, commit, source_url, manifest, widened, yanked, runs_code, files, size_bytes}`: `commit` is the full 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); `source_url` the default repository; `manifest` is the JS manifest (`permissions`, `connect`, `sends`, `host_api`) or the Python `[tool.vth]` (`kind`, `contract_revision`, `hosts`, `sends`, `credentials`), null for a remove; `widened` is `changeWidened`, `{permissions, hosts, credentials}`, what the new version adds over the installed one and empty otherwise; `yanked` says the chosen version is yanked; `runs_code` is true for a Python package; `files` and `size_bytes` count what would be installed |
 | `changeApplyRequest` | `{confirm_id}` and nothing else |
+| `plugin_id` (CCR-41-6) | in the requests, the responses and the audit, `name` is the plugin id: `<owner>/<name>` for a JS plugin (a bare `<name>` means `vth/<name>`) and `<owner>.<slug>` or the legacy distribution name for a Python package; every pin, subscription and audit key uses the full id |
 | `changeApplyResponse` | `{job_id}` |
 | `changeJob` | `{state: "running"\|"succeeded"\|"failed", stage, result, error}`; `stage` is `resolve`, `inspect`, `stage`, `check`, `install`, `verify` or null; `result` is `vt.plugins.change.v1` (Spec 37 section 9) for `python` and `vt.plugins.js.change.v1` (section 9.4) for `js`, null until the job ends |
 | `changePinRequest`, `changePinResponse` | `{kind, name, version}` (`version` null unpins) and `{kind, name, pinned, version}`. A pin changes no code, takes the same guard and no `confirm_id` |
