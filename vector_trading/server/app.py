@@ -49,6 +49,8 @@ from vector_trading.server.routes import (
     runs,
     service,
     sources,
+    system_metrics,
+    usage,
 )
 from vector_trading.server.running import RunningCalls, stop_running_calls
 from vector_trading.server.schemas import ErrorResponse
@@ -276,6 +278,8 @@ def create_app(
         v1.include_router(plugins_js.api)  # JS plugins: the list and two market reads
         v1.include_router(plugins_js.catalog)  # GET /api/v1/plugins/catalog
         v1.include_router(plugins_catalog.router)  # the catalog's images and entry text
+        v1.include_router(system_metrics.api)  # GET /api/v1/system/sample, read only
+        v1.include_router(usage.api)  # GET /api/v1/usage/summary, read only
         v1.include_router(export.router)
         v1.include_router(mcp.router)
         v1.include_router(export.catch_all)  # after every other export route
