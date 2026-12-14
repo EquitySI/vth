@@ -1,0 +1,143 @@
+"""``vth plugins js-install <id> [--version V]``: install a JS plugin by id from a catalog.
+
+The id is looked up in the catalog of the shipped sources, ``latest`` (or no version) resolves to
+the catalog's latest, and the folder of that version is read at the catalog's pin by the source's
+``stage``. It then goes through the installer's own ``stage`` and ``place`` of
+``services.plugin_js_versions``, under the plugin lock, so every install check, the version store
+and the record of where the files came from are the ones of any other install.
+
+Refused: an item that is not a JS plugin; a yanked ``latest``; a folder whose manifest is not the
+version the catalog lists; and a version that is installed from other files than the catalog holds
+now (a released folder is immutable). A version that is installed from the same files is only made
+current. A stale catalog still installs: the files are read from git at the pinned commit and
+checked as for any install.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import ConfigError
+from vector_trading.extensions import ids
+from vector_trading.services import plugin_js_versions as versions
+from vector_trading.services.plugin_js_store import (
+    Notice,
+    Progress,
+    _drop_review,
+    _host,
+    _root,
+    _state,
+)
+from vector_trading.services.plugin_sources.base import PluginSource
+from vector_trading.services.plugin_sources.lookup import find_item
+
+__all__ = ["js_install_from_catalog"]
+
+
+def _installed_content(plugin_id: str, version: str) -> str | None:
+    """The ``content`` the record of an installed version holds; ``None`` when that version is
+    not installed from a catalog."""
+    host = _host()
+    base = host.plugin_folder(_root(), plugin_id)
+    directory = base / version
+    if not (directory.is_dir() and not directory.is_symlink()):
+        return None
+    record = host.read_record(directory)
+    source = record["source"] if record else None
+    content = source.get("content") if isinstance(source, dict) else None
+    return content if isinstance(content, str) else None
+
+
+def js_install_from_catalog(
+    plugin: str,
+    version: str | None,
+    *,
+    dry_run: bool = False,
+    notice: Notice,
+    progress: Progress,
+    sources: Sequence[PluginSource] | None = None,
+) -> dict[str, Any]:
+    """Install ``plugin`` (an id, or a bare name for ``vth/name``) at ``version`` (``None`` or
+    ``"latest"`` for the catalog's latest) and make it current; ``vt.plugins.js.change.v1``. A dry
+    run reads and checks everything and changes nothing."""
+    plugin_id = versions._pid(plugin)
+    wanted = None if version in (None, "latest") else versions._check_version(str(version))
+    with versions.plugin_lock():
+        progress("resolve", 5.0, "reading the catalog")
+        found = find_item(plugin_id, sources)
+        entry = found.listing.entry
+        if entry.kind != "js":
+            raise ConfigError(
+                f"{plugin_id} is a {entry.kind} package, not a JS plugin: install it with "
+                "vth plugins install"
+            )
+        chosen = entry.resolve(wanted)
+        if wanted is None and chosen.yanked:
+            raise ConfigError(
+                f"the latest version of {plugin_id}, {chosen.version}, is yanked: name a version "
+                "with --version"
+            )
+        if chosen.yanked:
+            notice(f"{plugin_id} {chosen.version} is yanked: you named it, so it is installed")
+        notice(f"source: {found.source.id} {found.source.url} at {found.catalog.commit}")
+        if found.catalog.offline:
+            notice(f"the catalog is {found.catalog.as_of}; the files are read at its commit")
+        progress("inspect", 20.0, "reading the folder")
+        root = _root()
+        root.mkdir(parents=True, exist_ok=True)
+        into = Path(tempfile.mkdtemp(prefix=".stage-src-", dir=root))
+        try:
+            return _install(plugin_id, chosen.version, found, into, dry_run, notice, progress)
+        finally:
+            shutil.rmtree(into, ignore_errors=True)
+
+
+def _install(
+    plugin_id: str,
+    version: str,
+    found: Any,
+    into: Path,
+    dry_run: bool,
+    notice: Notice,
+    progress: Progress,
+) -> dict[str, Any]:
+    catalog = found.catalog
+    folder = found.source.stage(found.listing, version, catalog.commit, into)
+    record = {
+        "kind": "catalog", "id": found.source.id, "url": found.source.url,
+        "index_commit": catalog.commit, "content": folder.content_id,
+    }  # fmt: skip
+    with versions.stage(
+        plugin_id, path=folder.path, commit=catalog.commit, source=record
+    ) as staged:
+        if staged.manifest.version != version:
+            raise ConfigError(
+                f"the folder of {plugin_id} {version} holds version {staged.manifest.version}"
+            )
+        notice(f"title: {staged.manifest.title}")
+        notice(f"version: {staged.manifest.version}")
+        notice(f"permissions: {', '.join(staged.manifest.permissions) or 'none'}")
+        notice(f"connect: {', '.join(staged.manifest.connect) or 'none'}")
+        notice(f"sends: {staged.manifest.sends}")
+        have = _installed_content(plugin_id, version)
+        if have is not None and have != folder.content_id:
+            raise ConfigError(
+                f"{plugin_id} {version} is installed from other files than the catalog holds "
+                "now; a released version never changes: nothing was changed"
+            )
+        if dry_run:
+            state = _state(plugin_id)
+            return versions._doc("js-install", plugin_id, state, None, "dry_run", staged.manifest)
+        progress("install", 60.0, "copying")
+        if have is not None:
+            done = versions._switch(
+                plugin_id, version, pin=None, action="js-install", notice=notice
+            )
+        else:
+            done = versions.place(staged, action="js-install", notice=notice)
+    _drop_review(ids.parse_js_id(plugin_id, maintainer=True)[1])
+    return done

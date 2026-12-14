@@ -20,6 +20,7 @@ from vector_trading.services import js_plugins
 
 static = APIRouter(tags=["js plugins"], include_in_schema=False)
 api = APIRouter(prefix="/plugins-js", tags=["js plugins"])
+catalog = APIRouter(prefix="/plugins", tags=["js plugins"])
 
 
 def _refuse(code: str, message: str, status: int) -> JSONResponse:
@@ -48,6 +49,22 @@ def listing() -> dict[str, Any]:
     from vector_trading.services import plugin_js_store
 
     return {"schema": "vt.plugins.js.list.v1", **plugin_js_store.js_list()}
+
+
+@catalog.get("/catalog", response_model=None)
+def plugin_catalog(kind: str = Query("js")) -> Any:
+    """``vt.plugins.catalog.v1``: the items of the catalog next to what is installed. It reads the
+    local copy of the catalog first and asks the source at most once per minute, never for a copy
+    younger than ten minutes (Spec 41 section 15)."""
+    from vector_trading.errors import ConfigError, DataError
+    from vector_trading.services.plugin_sources import views
+
+    try:
+        return views.catalog_listing(kind)
+    except ConfigError as exc:
+        return _refuse("INVALID", str(exc), 422)
+    except DataError as exc:
+        return _refuse("UNAVAILABLE", str(exc)[:300], 503)
 
 
 def _plugin(name: str) -> js_plugins.Installed | None:
