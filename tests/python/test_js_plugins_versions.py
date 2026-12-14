@@ -17,7 +17,12 @@ import pytest
 from test_plugin_manager import _git, _head, _repo, git_home  # noqa: F401
 
 from vector_trading.errors import ConfigError
-from vector_trading.services import js_plugins, plugin_js_store
+from vector_trading.services import (
+    js_plugins,
+    plugin_js_store,
+    plugin_js_update,
+    plugin_js_versions,
+)
 
 NAME = "demo"
 KEEP = "The symbols you chart, to the stream."
@@ -87,7 +92,8 @@ def git(git_home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:  # noqa: F811
     monkeypatch.setenv(js_plugins.PLUGINS_DIR_ENV, str(git_home.parent / "plugins-js"))
     (git_home.parent / "plugins-js").mkdir(exist_ok=True)
     # ``file://`` repositories pass the https-only rule of a typed URL for these tests only
-    monkeypatch.setattr(plugin_js_store, "_check_url", lambda url: url)
+    monkeypatch.setattr(plugin_js_versions, "_check_url", lambda url: url)
+    monkeypatch.setattr(plugin_js_update, "_check_url", lambda url: url)
     return git_home
 
 
@@ -97,14 +103,14 @@ def root(home: Path) -> Path:
 
 
 def _install(path: Path, name: str = NAME, **extra: Any) -> dict[str, Any]:
-    return plugin_js_store.js_install(
+    return plugin_js_versions.js_install(
         name, url=None, commit=None, path=str(path), folder=None, dry_run=False,
         notice=_notice, progress=_progress, **extra,
     )  # fmt: skip
 
 
 def _update(name: str | None = NAME, **kwargs: Any) -> dict[str, Any]:
-    return plugin_js_store.js_update(
+    return plugin_js_update.js_update(
         name, to=kwargs.pop("to", None), accept_changes=kwargs.pop("accept_changes", False),
         notice=_notice, progress=_progress,
     )  # fmt: skip
@@ -196,7 +202,7 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
     first = _head(repo)
     git = repo.as_uri()
-    plugin_js_store.js_install(
+    plugin_js_versions.js_install(
         NAME, url=git, commit=first, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
@@ -204,7 +210,7 @@ def test_a_version_number_is_not_reused_for_another_commit(git: Path, tmp_path: 
     _git(repo, "commit", "-qam", "same version, other file")
     second = _head(repo)
     with pytest.raises(ConfigError, match="bump the version"):
-        plugin_js_store.js_install(
+        plugin_js_versions.js_install(
             NAME, url=git, commit=second, path=None, folder=NAME, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
@@ -217,7 +223,7 @@ def test_a_path_install_does_not_replace_a_version_that_came_from_a_commit(
     git: Path, tmp_path: Path
 ) -> None:
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
-    plugin_js_store.js_install(
+    plugin_js_versions.js_install(
         NAME, url=repo.as_uri(), commit=_head(repo), path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
@@ -232,8 +238,8 @@ def test_the_same_commit_again_is_unchanged(git: Path, tmp_path: Path) -> None:
         "url": repo.as_uri(), "commit": _head(repo), "path": None, "folder": NAME,
         "dry_run": False, "notice": _notice, "progress": _progress,
     }  # fmt: skip
-    assert plugin_js_store.js_install(NAME, **args)["status"] == "changed"
-    done = plugin_js_store.js_install(NAME, **args)
+    assert plugin_js_versions.js_install(NAME, **args)["status"] == "changed"
+    done = plugin_js_versions.js_install(NAME, **args)
     assert done["status"] == "unchanged"
     assert _versions(root) == ["1.0.0"]
 
@@ -284,7 +290,7 @@ def test_the_first_install_over_a_legacy_one_adopts_it_as_a_version(
     assert _current(root)["version"] == "1.1.0"
     old = json.loads((_ver(root, "1.0.0") / "install.json").read_text())
     assert old["installed_at"] == "2026-01-02T03:04:05Z"
-    plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+    plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert js_plugins.find(root, NAME).manifest.version == "1.0.0"
 
 
@@ -295,9 +301,9 @@ def test_use_pin_and_update_write_current_json_for_a_legacy_install(
     src = _write(tmp_path / "src", "1.0.0", permissions=("market.read",))
     _legacy(root, tmp_path, "folder")
     if change == "use":
-        plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+        plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     elif change == "pin":
-        plugin_js_store.js_pin(NAME, None, notice=_notice, progress=_progress)
+        plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)
     else:
         _write(src, "1.0.1", permissions=("market.read",))
         _update()
@@ -344,7 +350,7 @@ def test_a_bare_name_is_the_official_owner_and_an_id_names_another(
 ) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     other = _write(tmp_path / "b", "2.0.0")
-    done = plugin_js_store.js_install(
+    done = plugin_js_versions.js_install(
         "kimnt93/demo", url=None, commit=None, path=str(other), folder=None, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
@@ -365,16 +371,16 @@ def test_each_owner_keeps_its_own_versions_and_pin(root: Path, tmp_path: Path) -
     mine = _write(tmp_path / "a", "1.0.0")
     theirs = _write(tmp_path / "b", "1.0.0")
     _install(mine)
-    plugin_js_store.js_install(
+    plugin_js_versions.js_install(
         "kimnt93/demo", url=None, commit=None, path=str(theirs), folder=None, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
-    plugin_js_store.js_pin("kimnt93/demo", None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin("kimnt93/demo", None, notice=_notice, progress=_progress)
     assert _current(root, "kimnt93/demo")["pinned"] is True
     assert _current(root)["pinned"] is False
     _write(mine, "1.1.0")
     _write(theirs, "1.1.0")
-    done = plugin_js_store.js_update(
+    done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/demo", "changed")]
@@ -387,19 +393,19 @@ def test_each_owner_keeps_its_own_versions_and_pin(root: Path, tmp_path: Path) -
 def test_a_plugin_id_must_be_owner_and_name(root: Path, tmp_path: Path, bad: str) -> None:
     src = _write(tmp_path / "a", "1.0.0")
     with pytest.raises(ConfigError, match="plugin id"):
-        plugin_js_store.js_install(
+        plugin_js_versions.js_install(
             bad, url=None, commit=None, path=str(src), folder=None, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
     with pytest.raises(ConfigError, match="plugin id"):
-        plugin_js_store.js_use(bad, "1.0.0", notice=_notice, progress=_progress)
+        plugin_js_versions.js_use(bad, "1.0.0", notice=_notice, progress=_progress)
     assert list(root.iterdir()) == []
 
 
 def test_the_manifest_name_must_be_the_name_of_the_id(root: Path, tmp_path: Path) -> None:
     src = _write(tmp_path / "a", "1.0.0")
     with pytest.raises(ConfigError, match="demo"):
-        plugin_js_store.js_install(
+        plugin_js_versions.js_install(
             "kimnt93/other", url=None, commit=None, path=str(src), folder=None, dry_run=False,
             notice=_notice, progress=_progress,
         )  # fmt: skip
@@ -417,7 +423,7 @@ def test_a_flat_install_of_versions_is_read_before_and_moved_to_vth_after_js_use
     assert js_plugins.find(root, "vth/demo", "1.1.0").manifest.version == "1.1.0"
     assert _row()["plugin_id"] == "vth/demo"
     assert _flat(root).is_dir()
-    done = plugin_js_store.js_use("demo", "1.0.0", notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_use("demo", "1.0.0", notice=_notice, progress=_progress)
     assert done["status"] == "changed"
     assert not _flat(root).exists()
     assert sorted(p.name for p in (root / "vth" / "demo").iterdir()) == [
@@ -434,7 +440,7 @@ def test_every_first_change_moves_a_flat_install_under_vth(
     src = _write(tmp_path / "src", "1.0.0")
     _legacy(root, tmp_path, "folder")
     if change == "pin":
-        plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+        plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
     elif change == "install":
         _install(src)
     else:
@@ -456,11 +462,11 @@ def test_a_flat_plugin_named_like_an_owner_is_moved_first_and_blocks_others_unti
     assert js_plugins.plugin_layouts(root) == [("vth/vth", root / "vth")]
     _write(_flat(root) / "folder", "1.0.0")
     with pytest.raises(ConfigError, match="owner folder"):
-        plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+        plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
     assert _flat(root).is_dir()
-    plugin_js_store.js_pin("vth/vth", None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin("vth/vth", None, notice=_notice, progress=_progress)
     assert (root / "vth" / "vth" / "current.json").is_file()
-    plugin_js_store.js_pin("demo", None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
     assert (root / "vth" / "demo" / "current.json").is_file()
 
 
@@ -479,14 +485,14 @@ def test_the_store_joins_an_owner_a_name_and_a_version_in_one_place(root: Path) 
 def test_use_switches_the_current_version_and_nothing_else(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    done = plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert (done["status"], done["before"]["version"], done["after"]["version"]) == (
         "changed", "1.1.0", "1.0.0",
     )  # fmt: skip
     assert done["action"] == "js-use"
     assert _versions(root) == ["1.0.0", "1.1.0"]
     assert js_plugins.find(root, NAME).manifest.version == "1.0.0"
-    again = plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+    again = plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert again["status"] == "unchanged"
 
 
@@ -496,7 +502,7 @@ def test_use_refuses_a_version_that_is_not_installed(
 ) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     with pytest.raises(ConfigError):
-        plugin_js_store.js_use(NAME, version, notice=_notice, progress=_progress)
+        plugin_js_versions.js_use(NAME, version, notice=_notice, progress=_progress)
     assert _current(root)["version"] == "1.0.0"
 
 
@@ -504,32 +510,32 @@ def test_use_refuses_a_plugin_that_is_not_installed_and_a_broken_version(
     root: Path, tmp_path: Path
 ) -> None:
     with pytest.raises(ConfigError, match="not installed"):
-        plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+        plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
     (_ver(root, "1.0.0") / "vth-plugin.json").write_text("{")
     with pytest.raises(ConfigError, match=r"1\.0\.0"):
-        plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+        plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert _current(root)["version"] == "1.1.0"
 
 
 def test_pin_records_the_pin_and_unpin_removes_it(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
-    done = plugin_js_store.js_pin(NAME, None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)
     assert (done["status"], done["action"], done["after"]["version"]) == (
         "changed", "js-pin", "1.0.0",
     )  # fmt: skip
     assert _current(root)["pinned"] is True
     assert (_row()["current"], _row()["pinned"]) == ("1.0.0", True)
-    assert plugin_js_store.js_pin(NAME, None, notice=_notice, progress=_progress)["status"] == (
+    assert plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)["status"] == (
         "unchanged"
     )
-    done = plugin_js_store.js_unpin(NAME, notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_unpin(NAME, notice=_notice, progress=_progress)
     assert (done["status"], done["action"]) == ("changed", "js-unpin")
     assert _current(root)["pinned"] is False
-    assert plugin_js_store.js_unpin(NAME, notice=_notice, progress=_progress)["status"] == (
+    assert plugin_js_versions.js_unpin(NAME, notice=_notice, progress=_progress)["status"] == (
         "unchanged"
     )
 
@@ -537,16 +543,16 @@ def test_pin_records_the_pin_and_unpin_removes_it(root: Path, tmp_path: Path) ->
 def test_pin_with_a_version_uses_it_and_pins_it(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    done = plugin_js_store.js_pin(NAME, "1.0.0", notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_pin(NAME, "1.0.0", notice=_notice, progress=_progress)
     assert (done["before"]["version"], done["after"]["version"]) == ("1.1.0", "1.0.0")
     assert _current(root) == {**_current(root), "version": "1.0.0", "pinned": True}
     with pytest.raises(ConfigError):
-        plugin_js_store.js_pin(NAME, "7.7.7", notice=_notice, progress=_progress)
+        plugin_js_versions.js_pin(NAME, "7.7.7", notice=_notice, progress=_progress)
 
 
 def test_a_pin_survives_use_and_install(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
-    plugin_js_store.js_pin(NAME, None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)
     _install(_write(tmp_path / "b", "1.1.0"))
     assert _current(root) == {**_current(root), "version": "1.1.0", "pinned": True}
 
@@ -611,7 +617,7 @@ def test_an_update_that_removes_or_only_changes_text_needs_no_accept(
 def test_updating_a_pinned_plugin_is_refused_unless_to_is_given(root: Path, tmp_path: Path) -> None:
     src = _write(tmp_path / "src", "1.0.0")
     _install(src)
-    plugin_js_store.js_pin(NAME, None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin(NAME, None, notice=_notice, progress=_progress)
     _write(src, "1.1.0")
     with pytest.raises(ConfigError, match="pinned"):
         _update()
@@ -650,7 +656,7 @@ def test_an_update_to_a_version_that_is_installed_but_not_current_switches(
     _install(src)
     _write(src, "1.1.0")
     _update()
-    plugin_js_store.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
+    plugin_js_versions.js_use(NAME, "1.0.0", notice=_notice, progress=_progress)
     done = _update()
     assert done["status"] == "changed"
     assert _current(root)["version"] == "1.1.0"
@@ -673,7 +679,7 @@ def test_update_of_a_plugin_that_is_not_installed_or_a_catalog_install_is_refuse
 def test_update_from_a_git_source_follows_its_head(git: Path, tmp_path: Path) -> None:
     root = js_plugins.plugins_root()
     repo = _repo(tmp_path / "repo", {f"{NAME}/{n}": t for n, t in _files("1.0.0").items()})
-    plugin_js_store.js_install(
+    plugin_js_versions.js_install(
         NAME, url=repo.as_uri(), commit=None, path=None, folder=NAME, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
@@ -693,11 +699,11 @@ def test_update_all_skips_pinned_plugins_and_reports_each(root: Path, tmp_path: 
     two = _write(tmp_path / "two", "1.0.0", name="two")
     _install(one, "one")
     _install(two, "two")
-    plugin_js_store.js_pin("two", None, notice=_notice, progress=_progress)
+    plugin_js_versions.js_pin("two", None, notice=_notice, progress=_progress)
     _write(one, "1.1.0", name="one")
     _write(two, "1.1.0", name="two")
     seen: list[dict[str, Any]] = []
-    done = plugin_js_store.js_update(
+    done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress, emit=seen.append
     )
     assert [(d["name"], d["status"]) for d in done["items"]] == [("vth/one", "changed")]
@@ -713,7 +719,7 @@ def test_update_all_needs_accept_per_plugin_and_goes_on(root: Path, tmp_path: Pa
     _install(two, "two")
     _write(one, "1.1.0", name="one", permissions=("market.read",))
     _write(two, "1.1.0", name="two")
-    done = plugin_js_store.js_update(
+    done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     assert [(d["name"], d["status"]) for d in done["items"]] == [
@@ -731,7 +737,7 @@ def test_update_all_reports_a_failing_plugin_and_goes_on(root: Path, tmp_path: P
         child.unlink()
     one.rmdir()
     _write(two, "1.1.0", name="two")
-    done = plugin_js_store.js_update(
+    done = plugin_js_update.js_update(
         None, to=None, accept_changes=False, notice=_notice, progress=_progress
     )
     by_name = {d["name"]: d for d in done["items"]}
@@ -741,7 +747,7 @@ def test_update_all_reports_a_failing_plugin_and_goes_on(root: Path, tmp_path: P
 
 def test_update_needs_a_name_or_all_not_both(root: Path) -> None:
     with pytest.raises(ConfigError):
-        plugin_js_store.js_update(
+        plugin_js_update.js_update(
             None, to="1.0.0", accept_changes=False, notice=_notice, progress=_progress
         )
 
@@ -755,13 +761,13 @@ def test_prune_keeps_the_current_and_the_previous_version(root: Path, tmp_path: 
         _write(src, version)
         _install(src)
         _stamp(root, version, f"2026-01-0{int(version[2]) + 1}T00:00:00Z")
-    plugin_js_store.js_use(NAME, "1.1.0", notice=_notice, progress=_progress)
-    done = plugin_js_store.js_prune(NAME, notice=_notice, progress=_progress)
+    plugin_js_versions.js_use(NAME, "1.1.0", notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_prune(NAME, notice=_notice, progress=_progress)
     assert (done["action"], done["status"]) == ("js-prune", "changed")
     assert sorted(done["pruned"]) == ["1.0.0", "1.2.0"]
     assert _versions(root) == ["1.1.0", "1.3.0"]
     assert _current(root)["version"] == "1.1.0"
-    again = plugin_js_store.js_prune(NAME, notice=_notice, progress=_progress)
+    again = plugin_js_versions.js_prune(NAME, notice=_notice, progress=_progress)
     assert (again["status"], again["pruned"]) == ("unchanged", [])
 
 
@@ -780,13 +786,13 @@ def test_prune_removes_leftovers_of_the_legacy_layout_and_stages(
     (_dir(root) / ".stage-x").mkdir()
     (_dir(root) / ".old-y").mkdir()
     (_dir(root) / "folder").mkdir()
-    plugin_js_store.js_prune(NAME, notice=_notice, progress=_progress)
+    plugin_js_versions.js_prune(NAME, notice=_notice, progress=_progress)
     assert sorted(p.name for p in (_dir(root)).iterdir()) == ["1.0.0", "1.1.0", "current.json"]
 
 
 def test_prune_of_a_plugin_that_is_not_installed_is_refused(root: Path) -> None:
     with pytest.raises(ConfigError, match="not installed"):
-        plugin_js_store.js_prune(NAME, notice=_notice, progress=_progress)
+        plugin_js_versions.js_prune(NAME, notice=_notice, progress=_progress)
 
 
 # ---------------------------------------------------------------------- remove still works
@@ -795,7 +801,7 @@ def test_prune_of_a_plugin_that_is_not_installed_is_refused(root: Path) -> None:
 def test_remove_deletes_every_version(root: Path, tmp_path: Path) -> None:
     _install(_write(tmp_path / "a", "1.0.0"))
     _install(_write(tmp_path / "b", "1.1.0"))
-    done = plugin_js_store.js_remove(NAME, notice=_notice, progress=_progress)
+    done = plugin_js_versions.js_remove(NAME, notice=_notice, progress=_progress)
     assert done["status"] == "changed"
     assert done["before"] == {"version": "1.1.0", "commit": None}
     assert not (_dir(root)).exists()
@@ -816,14 +822,14 @@ def test_the_stage_seam_takes_a_folder_of_plain_files_and_places_a_version(
         "url": "https://x.test/o/r",
         "index_commit": "c" * 40,
     }
-    with plugin_js_store.stage(NAME, path=files, commit="d" * 40, source=record) as staged:
+    with plugin_js_versions.stage(NAME, path=files, commit="d" * 40, source=record) as staged:
         assert staged.manifest.version == "2.0.0"
         assert staged.directory.parent == root
         assert (staged.directory / "index.html").is_file()
         assert staged.commit == "d" * 40
         assert staged.checks["files"] == 2
         assert not _ver(root, "2.0.0").exists()
-        done = plugin_js_store.place(staged, action="js-install", notice=_notice)
+        done = plugin_js_versions.place(staged, action="js-install", notice=_notice)
     assert done["status"] == "changed"
     assert done["after"] == {"version": "2.0.0", "commit": "d" * 40}
     stored = json.loads((_ver(root, "2.0.0") / "install.json").read_text())
@@ -840,7 +846,7 @@ def test_the_stage_seam_checks_what_it_is_given(root: Path, tmp_path: Path) -> N
     files = _write(tmp_path / "staged", "2.0.0", extra={"run.py": "x"})
     with (
         pytest.raises(ConfigError, match=r"run\.py"),
-        plugin_js_store.stage(NAME, path=files, commit=None, source=None),
+        plugin_js_versions.stage(NAME, path=files, commit=None, source=None),
     ):
         raise AssertionError("not reached")
     assert not (_dir(root)).exists()
@@ -848,7 +854,7 @@ def test_the_stage_seam_checks_what_it_is_given(root: Path, tmp_path: Path) -> N
 
 def test_a_staged_folder_that_is_not_placed_is_removed(root: Path, tmp_path: Path) -> None:
     files = _write(tmp_path / "staged", "2.0.0")
-    with plugin_js_store.stage(NAME, path=files, commit=None, source=None):
+    with plugin_js_versions.stage(NAME, path=files, commit=None, source=None):
         pass
     assert not (_dir(root)).exists()
 

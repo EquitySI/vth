@@ -5,7 +5,8 @@ roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 ``js-remove``, ``js-update``, ``js-use``, ``js-pin``, ``js-unpin`` and ``js-prune`` change the code
 that live, paper and exec runs load or the app shows, so each first checks that a person typed it
 on their own terminal and refuses before it imports the service. The services,
-``services.plugin_manager``, ``services.plugin_js`` and ``services.plugin_js_store``, do the work.
+``services.plugin_manager``, ``services.plugin_js``, ``services.plugin_js_versions`` and
+``services.plugin_js_update``, do the work.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -347,9 +348,9 @@ def add(app: typer.Typer) -> None:
         only), as <name>/<version>, and make it the current version. No plugin code runs on this
         machine."""
         _typed_on_terminal("js-install", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_install(
+        data = plugin_js_versions.js_install(
             name,
             url=url,
             commit=commit,
@@ -383,9 +384,9 @@ def add(app: typer.Typer) -> None:
         if (name is None) == (not all_plugins):
             raise ConfigError("give a plugin name, or --all")
         _typed_on_terminal("js-update", name or "--all")
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_update
 
-        data = plugin_js_store.js_update(
+        data = plugin_js_update.js_update(
             name,
             to=to,
             accept_changes=accept_changes,
@@ -406,9 +407,9 @@ def add(app: typer.Typer) -> None:
     def plugins_js_use(env: Env, name: JsName, version: JsVersion) -> Result:
         """Switch a JS plugin to an installed version, a rollback (terminal only)."""
         _typed_on_terminal("js-use", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_use(name, version, notice=env.notice, progress=env.progress)
+        data = plugin_js_versions.js_use(name, version, notice=env.notice, progress=env.progress)
         return _js_result(data)
 
     @cmd(
@@ -423,9 +424,9 @@ def add(app: typer.Typer) -> None:
         """Pin a JS plugin at its current version, or at an installed version (terminal only):
         js-update --all and the update check skip a pinned plugin."""
         _typed_on_terminal("js-pin", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_pin(name, version, notice=env.notice, progress=env.progress)
+        data = plugin_js_versions.js_pin(name, version, notice=env.notice, progress=env.progress)
         return _js_result(data)
 
     @cmd(
@@ -439,9 +440,9 @@ def add(app: typer.Typer) -> None:
     def plugins_js_unpin(env: Env, name: JsName) -> Result:
         """Take the pin off a JS plugin (terminal only); its version stays."""
         _typed_on_terminal("js-unpin", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_unpin(name, notice=env.notice, progress=env.progress)
+        data = plugin_js_versions.js_unpin(name, notice=env.notice, progress=env.progress)
         return _js_result(data)
 
     @cmd(
@@ -456,9 +457,9 @@ def add(app: typer.Typer) -> None:
         """Delete the installed versions of a JS plugin except the current one and the previous
         one (terminal only)."""
         _typed_on_terminal("js-prune", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_prune(name, notice=env.notice, progress=env.progress)
+        data = plugin_js_versions.js_prune(name, notice=env.notice, progress=env.progress)
         return _js_result(data)
 
     @cmd(
@@ -472,7 +473,7 @@ def add(app: typer.Typer) -> None:
     def plugins_js_remove(env: Env, name: JsName) -> Result:
         """Remove an installed JS plugin and all its versions (terminal only)."""
         _typed_on_terminal("js-remove", name)
-        from vector_trading.services import plugin_js_store
+        from vector_trading.services import plugin_js_versions
 
-        data = plugin_js_store.js_remove(name, notice=env.notice, progress=env.progress)
+        data = plugin_js_versions.js_remove(name, notice=env.notice, progress=env.progress)
         return _js_result(data)
