@@ -468,3 +468,26 @@ def test_the_install_refuses_system_read_with_a_connect_and_copies_nothing(
             notice=lambda _line: None, progress=lambda *_a, **_k: None,
         )  # fmt: skip
     assert list(root.iterdir()) == []
+
+
+# ---------------------------------------------------------------------- the shim of the plugin
+
+
+def test_the_shim_has_vth_system_and_vth_usage_only_for_host_api_2(
+    root: Path, client: TestClient
+) -> None:
+    put(root, "newer")
+    put(
+        root, "older", host_api=1, permissions=["market.read"], connect=["wss://stream.example.com"]
+    )
+    newer = client.get("/plugins-static/newer/folder/__vth__/shim.js")
+    older = client.get("/plugins-static/older/folder/__vth__/shim.js")
+    assert newer.status_code == older.status_code == 200
+    for name in ("system.sample", "system.subscribe", "usage.summary", "usage.subscribe"):
+        assert f'"{name}"' in newer.text
+        assert f'"{name}"' not in older.text
+    assert "window.vth.system" in newer.text
+    assert "vth.system" not in older.text
+    assert "vth.usage" not in older.text
+    # The part both share is the same: only the two namespaces are added.
+    assert older.text.count("market.datasets") == newer.text.count("market.datasets") == 1

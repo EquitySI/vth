@@ -1,6 +1,6 @@
-/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1 (Spec 41 section 8.4): what a plugin may send and the
- *  checks the host makes before it acts. Pure: no DOM, no network. The JSON Schema of the same messages is
- *  `vector_trading/extensions/vth-plugin.schema.json`. */
+/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1 and 2 (Spec 41 sections 8.4 and 8.6): what a plugin
+ *  may send and the checks the host makes before it acts. Pure: no DOM, no network. The JSON Schema of the same
+ *  messages is `vector_trading/extensions/vth-plugin.schema.json`. */
 
 export const PROTOCOL = "vth.plugin.v1";
 /** At most this many bytes in a message, as JSON. */
@@ -11,7 +11,25 @@ export const HISTORY_MAX = 5000;
 export const MAX_SYMBOLS = 200;
 export const TITLE_MAX = 80;
 
-export type ErrorCode = "PERMISSION" | "NOT_FOUND" | "INVALID" | "RATE_LIMITED" | "TOO_LARGE" | "INTERNAL";
+export type ErrorCode = "PERMISSION" | "NOT_FOUND" | "INVALID" | "RATE_LIMITED" | "TOO_LARGE" | "INTERNAL" | "UNAVAILABLE";
+
+/** The metrics of `vth.system.*`, in the order of a `SystemSample`. */
+export const SYSTEM_METRICS = ["cpu", "memory", "disk", "network", "process"] as const;
+export type SystemMetric = (typeof SYSTEM_METRICS)[number];
+/** `vth.system.subscribe`: one event per interval, from 1 second to 1 minute (default 2 seconds). */
+export const INTERVAL_MIN_MS = 1000;
+export const INTERVAL_MAX_MS = 60_000;
+export const INTERVAL_DEFAULT_MS = 2000;
+/** `vth.system.sample`: one call per second; `vth.usage.summary`: one call per 2 seconds. */
+export const SYSTEM_SAMPLE_EVERY_MS = 1000;
+export const USAGE_SUMMARY_EVERY_MS = 2000;
+export const USAGE_GROUPS = ["day", "model", "harness"] as const;
+export type UsageGroup = (typeof USAGE_GROUPS)[number];
+export type UsageQuery = { group_by: UsageGroup; since?: string; until?: string };
+
+/** The six methods of host API 2: only a plugin that declares `host_api` 2 and holds the permission is served them. */
+export const LOCAL_METHODS = ["system.sample", "system.subscribe", "system.unsubscribe", "usage.summary", "usage.subscribe", "usage.unsubscribe"] as const;
+export type LocalMethod = (typeof LOCAL_METHODS)[number];
 
 export type Request =
   | { id: number; method: "hello" }
@@ -21,7 +39,13 @@ export type Request =
   | { id: number; method: "market.unsubscribe"; params: { subscription: string } }
   | { id: number; method: "ui.setTitle"; params: { text: string } }
   | { id: number; method: "ui.setStatus"; params: { state: "running" | "disconnected"; detail?: string } }
-  | { id: number; method: "ui.setQuery"; params: { params: Record<string, string> } };
+  | { id: number; method: "ui.setQuery"; params: { params: Record<string, string> } }
+  | { id: number; method: "system.sample"; params: { metrics?: SystemMetric[] } }
+  | { id: number; method: "system.subscribe"; params: { metrics: SystemMetric[]; interval_ms: number } }
+  | { id: number; method: "system.unsubscribe"; params: { subscription: string } }
+  | { id: number; method: "usage.summary"; params: UsageQuery }
+  | { id: number; method: "usage.subscribe"; params: { group_by: UsageGroup; since?: string } }
+  | { id: number; method: "usage.unsubscribe"; params: { subscription: string } };
 
 /** What the shim reports without a request: it has no id and no answer. */
 export type PluginEvent = { event: "alive" } | { event: "violation" | "error"; data: string };
@@ -48,7 +72,58 @@ export function idOf(data: unknown): number | null {
   return null;
 }
 
-/** A message of the plugin as a request, or why it is not one. Only the six methods of host API 1 exist. */
+const isMetrics = (value: unknown): value is SystemMetric[] =>
+  Array.isArray(value) &&
+  value.length >= 1 &&
+  value.length <= SYSTEM_METRICS.length &&
+  new Set(value).size === value.length &&
+  value.every((item) => (SYSTEM_METRICS as readonly unknown[]).includes(item));
+const isGroup = (value: unknown): value is UsageGroup => (USAGE_GROUPS as readonly unknown[]).includes(value);
+
+/** A method of host API 2 as a request, or why it is not one. */
+function checkLocal(id: number, method: LocalMethod, params: unknown): Checked {
+  const refuse = (message: string): Checked => ({ ok: false, id, message });
+  switch (method) {
+    case "system.sample": {
+      if (params === undefined) return { ok: true, request: { id, method, params: {} } };
+      if (!isObject(params) || !onlyKeys(params, ["metrics"])) return refuse("system.sample: unknown params");
+      if (params.metrics !== undefined && !isMetrics(params.metrics)) return refuse(`system.sample: metrics is a non-empty subset of ${SYSTEM_METRICS.join(", ")}`);
+      return { ok: true, request: { id, method, params: params.metrics === undefined ? {} : { metrics: params.metrics } } };
+    }
+    case "system.subscribe": {
+      if (!isObject(params) || !onlyKeys(params, ["metrics", "interval_ms"])) return refuse("system.subscribe: unknown or missing params");
+      if (!isMetrics(params.metrics)) return refuse(`system.subscribe: metrics is a non-empty subset of ${SYSTEM_METRICS.join(", ")}`);
+      const interval = params.interval_ms ?? INTERVAL_DEFAULT_MS;
+      if (!(typeof interval === "number" && Number.isInteger(interval) && interval >= INTERVAL_MIN_MS && interval <= INTERVAL_MAX_MS)) {
+        return refuse(`system.subscribe: interval_ms is an integer from ${INTERVAL_MIN_MS} to ${INTERVAL_MAX_MS}`);
+      }
+      return { ok: true, request: { id, method, params: { metrics: params.metrics, interval_ms: interval } } };
+    }
+    case "usage.summary": {
+      if (!isObject(params) || !onlyKeys(params, ["since", "until", "group_by"])) return refuse("usage.summary: unknown or missing params");
+      if (!isGroup(params.group_by)) return refuse(`usage.summary: group_by is one of ${USAGE_GROUPS.join(", ")}`);
+      if (params.since !== undefined && !isTime(params.since)) return refuse("usage.summary: since is an ISO-8601 UTC time");
+      if (params.until !== undefined && !isTime(params.until)) return refuse("usage.summary: until is an ISO-8601 UTC time");
+      const query: UsageQuery = { group_by: params.group_by };
+      if (params.since !== undefined) query.since = params.since;
+      if (params.until !== undefined) query.until = params.until;
+      return { ok: true, request: { id, method, params: query } };
+    }
+    case "usage.subscribe": {
+      if (!isObject(params) || !onlyKeys(params, ["group_by", "since"])) return refuse("usage.subscribe: unknown or missing params");
+      if (!isGroup(params.group_by)) return refuse(`usage.subscribe: group_by is one of ${USAGE_GROUPS.join(", ")}`);
+      if (params.since !== undefined && !isTime(params.since)) return refuse("usage.subscribe: since is an ISO-8601 UTC time");
+      return { ok: true, request: { id, method, params: params.since === undefined ? { group_by: params.group_by } : { group_by: params.group_by, since: params.since } } };
+    }
+    case "system.unsubscribe":
+    case "usage.unsubscribe":
+      if (!isObject(params) || !onlyKeys(params, ["subscription"]) || typeof params.subscription !== "string") return refuse(`${method}: subscription is a string`);
+      return { ok: true, request: { id, method, params: { subscription: params.subscription } } };
+  }
+}
+
+/** A message of the plugin as a request, or why it is not one. Only the eight methods of host API 1 and the six of
+ *  host API 2 exist; which of them a plugin is served is the host's decision. */
 export function checkRequest(data: unknown): Checked {
   const id = idOf(data);
   if (!isObject(data) || data.protocol !== PROTOCOL) return { ok: false, id: null, message: "not a vth.plugin.v1 message" };
@@ -108,6 +183,7 @@ export function checkRequest(data: unknown): Checked {
       return { ok: true, request: { id, method: "ui.setQuery", params: { params: Object.fromEntries(entries) as Record<string, string> } } };
     }
     default:
+      if ((LOCAL_METHODS as readonly unknown[]).includes(data.method)) return checkLocal(id, data.method as LocalMethod, params);
       return refuse("unknown method");
   }
 }
@@ -131,12 +207,15 @@ export function sizeOf(data: unknown): number {
   }
 }
 
-/** A sliding window of one second: `take(now)` is false for the 51st message inside it. */
+/** A sliding window (one second by default): `take(now)` is false for the 51st message inside it. */
 export class RateLimit {
   private stamps: number[] = [];
-  constructor(private readonly limit = MAX_PER_SECOND) {}
+  constructor(
+    private readonly limit = MAX_PER_SECOND,
+    private readonly windowMs = 1000,
+  ) {}
   take(now: number): boolean {
-    this.stamps = this.stamps.filter((stamp) => now - stamp < 1000);
+    this.stamps = this.stamps.filter((stamp) => now - stamp < this.windowMs);
     if (this.stamps.length >= this.limit) return false;
     this.stamps.push(now);
     return true;
