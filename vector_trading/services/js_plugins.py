@@ -52,6 +52,7 @@ from vector_trading.services.settings import Settings
 __all__ = [
     "CURRENT_FILE",
     "HISTORY_MAX",
+    "LOCAL_SHIM_SOURCE",
     "MANIFEST_FILE",
     "RECORD_FILE",
     "SHIM_PATH",
@@ -116,8 +117,9 @@ SHIM_SOURCE: Final = """(function () {
         err.code = m.error.code;
         p.reject(err);
       } else p.resolve(m.result);
-    } else if (m.event === "bar" && subs[m.subscription]) subs[m.subscription](m.data);
-    else if (m.event === "theme") themeCbs.forEach(function (cb) { cb(m.data); });
+    } else if (/^(bar|system|usage)$/.test(m.event) && subs[m.subscription]) {
+      subs[m.subscription](m.data);
+    } else if (m.event === "theme") themeCbs.forEach(function (cb) { cb(m.data); });
     else if (m.event === "retry") retryCbs.forEach(function (cb) { cb(); });
   });
   document.addEventListener("securitypolicyviolation", function (e) {
@@ -153,7 +155,33 @@ SHIM_SOURCE: Final = """(function () {
       onRetry: function (cb) { retryCbs.push(cb); }
     }
   };
-})();
+/*LOCAL*/})();
+"""
+
+#: ``vth.system`` and ``vth.usage`` (host API 2, Spec 41 section 8.6): added only for a plugin whose
+#: manifest declares ``host_api`` 2, so a plugin that declares 1 sees neither.
+LOCAL_SHIM_SOURCE: Final = """  function watch(method, q, cb) {
+    return send(method, q).then(function (id) {
+      if (typeof cb === "function") subs[id] = cb;
+      return id;
+    });
+  }
+  window.vth.system = {
+    sample: function (q) { return send("system.sample", q); },
+    subscribe: function (q, cb) { return watch("system.subscribe", q, cb); },
+    unsubscribe: function (id) {
+      delete subs[id];
+      return send("system.unsubscribe", { subscription: id });
+    }
+  };
+  window.vth.usage = {
+    summary: function (q) { return send("usage.summary", q); },
+    subscribe: function (q, cb) { return watch("usage.subscribe", q, cb); },
+    unsubscribe: function (id) {
+      delete subs[id];
+      return send("usage.unsubscribe", { subscription: id });
+    }
+  };
 """
 
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
@@ -272,8 +300,10 @@ def read_file(plugin: Installed, path: str) -> tuple[bytes, str]:
     return target.read_bytes(), media
 
 
-def shim() -> bytes:
-    return SHIM_SOURCE.encode()
+def shim(plugin: Installed | None = None) -> bytes:
+    """The shim of ``plugin``; ``vth.system`` and ``vth.usage`` only if it declares host API 2."""
+    local = LOCAL_SHIM_SOURCE if plugin is not None and plugin.manifest.host_api >= 2 else ""
+    return SHIM_SOURCE.replace("/*LOCAL*/", local).encode()
 
 
 def with_shim(html: bytes, base: str) -> bytes:
