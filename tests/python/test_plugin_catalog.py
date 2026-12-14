@@ -14,11 +14,10 @@ import pytest
 
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import catalog as catalog_module
-from vector_trading.extensions import manifest
+from vector_trading.extensions import contracts, ids, manifest
 from vector_trading.extensions.catalog import (
     CATALOG_SCHEMA,
     Catalog,
-    Family,
     PluginSource,
     Staged,
     parse_catalog,
@@ -26,6 +25,7 @@ from vector_trading.extensions.catalog import (
     version_key,
 )
 
+OFFICIAL = ids.MAINTAINER_OWNER
 REPO = Path(__file__).resolve().parents[2]
 SPEC = (REPO / "specs" / "41_EXTENSION_INTERFACES.md").read_text(encoding="utf-8")
 
@@ -79,13 +79,10 @@ class Repo:
         return self.folders.get(folder)
 
 
-def parse(
-    document: Any, repo: Repo | None = None, *, text: str | None = None, family: Family = "js"
-) -> Catalog:
+def parse(document: Any, repo: Repo | None = None, *, text: str | None = None) -> Catalog:
     holder = repo or Repo(document if isinstance(document, dict) else {})
     return parse_catalog(
         text if text is not None else json.dumps(document),
-        family=family,
         source_id="github",
         revision="a" * 40,
         manifest_of=holder.read,
@@ -102,7 +99,7 @@ def refused(document: Any, match: str, repo: Repo | None = None) -> None:
 
 def test_a_good_catalog_is_read() -> None:
     catalog = parse(index())
-    assert (catalog.source_id, catalog.family, catalog.revision) == ("github", "js", "a" * 40)
+    assert (catalog.source_id, catalog.revision) == ("github", "a" * 40)
     (entry,) = catalog.plugins
     assert (entry.name, entry.title, entry.latest) == ("yahoo-chart", "Yahoo chart", "1.1.0")
     assert (entry.kind, entry.folder) == ("js", None)
@@ -166,7 +163,7 @@ def test_a_version_that_was_never_released_does_not_resolve() -> None:
     entry = parse(index()).plugins[0]
     with pytest.raises(ConfigError, match=r"yahoo-chart has no version 9\.9\.9; released versions"):
         entry.resolve("9.9.9")
-    with pytest.raises(ConfigError, match="holds no js plugin other"):
+    with pytest.raises(ConfigError, match="holds no plugin other"):
         parse(index()).find("other")
 
 
@@ -330,7 +327,6 @@ def test_a_source_id_and_a_revision_are_checked() -> None:
         with pytest.raises(ConfigError, match="source id"):
             parse_catalog(
                 json.dumps(index()),
-                family="js",
                 source_id=bad,
                 revision="a" * 40,
                 manifest_of=Repo(index()).read,
@@ -339,14 +335,12 @@ def test_a_source_id_and_a_revision_are_checked() -> None:
         with pytest.raises(ConfigError, match="revision"):
             parse_catalog(
                 json.dumps(index()),
-                family="js",
                 source_id="github",
                 revision=bad,
                 manifest_of=Repo(index()).read,
             )
     opaque = parse_catalog(
         json.dumps(index()),
-        family="js",
         source_id="my-service",
         revision="etag:42",
         manifest_of=Repo(index()).read,
@@ -354,21 +348,26 @@ def test_a_source_id_and_a_revision_are_checked() -> None:
     assert opaque.revision == "etag:42"
 
 
-def test_a_js_catalog_needs_the_reader_of_folders() -> None:
+def test_a_catalog_with_a_js_plugin_needs_the_reader_of_folders() -> None:
     with pytest.raises(TypeError, match="manifest_of"):
-        parse_catalog(json.dumps(index()), family="js", source_id="github", revision="r")
+        parse_catalog(json.dumps(index()), source_id="github", revision="r")
+    parse_catalog(json.dumps(py_index()), source_id="github", revision="r")  # packages need none
 
 
-def test_a_js_kind_may_be_left_out_or_named_js_and_nothing_else() -> None:
+def test_a_js_kind_may_be_left_out_or_named_js_and_a_bad_kind_is_refused() -> None:
     row = plugin_row()
     row["kind"] = "js"
     assert parse(index(row)).plugins[0].kind == "js"
-    for bad in ("source", "execution", "python"):
+    for bad in ("python", "plugin", "Profile", "", None, 3):
         row["kind"] = bad
-        refused(index(row), "kind must be js in a JS catalog", Repo(index()))
+        refused(index(row), "kind must be one of js, source, execution", Repo(index()))
+    row["kind"] = "bot-template"
+    refused(index(row), "bot-template is reserved", Repo(index()))
 
 
-def test_a_js_plugin_has_no_folder_and_a_js_version_has_no_commit() -> None:
+def test_a_js_plugin_has_no_folder_and_a_js_version_has_no_commit() -> (
+    None
+):  # one catalog, six kinds
     row = plugin_row()
     row["folder"] = "data/x"
     refused(index(row), "unknown key folder")
@@ -386,9 +385,7 @@ def test_the_parser_asks_for_each_folder_once_and_touches_nothing_else() -> None
         asked.append(folder)
         return repo.read(folder)
 
-    parse_catalog(
-        json.dumps(document), family="js", source_id="s", revision="r", manifest_of=reader
-    )
+    parse_catalog(json.dumps(document), source_id="s", revision="r", manifest_of=reader)
     assert asked == ["plugins/a/1.0.0", "plugins/b/1.0.0"]
 
 
@@ -425,7 +422,6 @@ def py_index(*plugins: dict[str, Any]) -> dict[str, Any]:
 def py_parse(document: Any, *, text: str | None = None) -> Catalog:
     return parse_catalog(
         text if text is not None else json.dumps(document),
-        family="python",
         source_id="github",
         revision="b" * 40,
     )
@@ -438,7 +434,7 @@ def py_refused(document: Any, match: str) -> None:
 
 def test_a_python_catalog_is_read_with_no_folder_reader() -> None:
     catalog = py_parse(py_index())
-    assert (catalog.family, catalog.revision) == ("python", "b" * 40)
+    assert catalog.revision == "b" * 40
     (entry,) = catalog.plugins
     assert (entry.name, entry.kind, entry.folder, entry.latest) == (
         "vector-trading-exec",
@@ -482,7 +478,7 @@ def test_every_python_kind_has_its_folder() -> None:
 def test_a_python_version_with_both_folder_and_commit_is_refused() -> None:
     row = py_row()
     row["versions"][0]["folder"] = "execution/exec"
-    py_refused(py_index(row), "a Python version has a commit, not a folder")
+    py_refused(py_index(row), "a package version has a commit, not a folder")
 
 
 def test_a_python_version_with_neither_folder_nor_commit_is_refused() -> None:
@@ -494,7 +490,7 @@ def test_a_python_version_with_neither_folder_nor_commit_is_refused() -> None:
 def test_a_python_version_with_only_a_folder_is_refused() -> None:
     row = py_row()
     row["versions"][0] = {"version": "0.1.0", "folder": "execution/exec"}
-    py_refused(py_index(row), "a Python version has a commit, not a folder")
+    py_refused(py_index(row), "a package version has a commit, not a folder")
 
 
 @pytest.mark.parametrize(
@@ -527,9 +523,10 @@ def test_two_python_versions_cannot_name_one_commit() -> None:
 @pytest.mark.parametrize(
     ("changes", "match"),
     [
-        ({"kind": "js"}, "kind must be one of"),
+        ({"kind": "js"}, "unknown key folder"),  # a plugin has no folder: it is not a package
         ({"kind": "python"}, "kind must be one of"),
         ({"kind": "broker"}, "kind must be one of"),
+        ({"kind": "bot-template"}, "bot-template is reserved"),
         ({"folder": "broker/exec"}, r"folder must look like execution/<name> for a execution"),
         ({"folder": "execution/exec/x"}, "folder must look like"),
         ({"folder": "execution/"}, "folder must look like"),
@@ -552,16 +549,22 @@ def test_a_python_plugin_that_breaks_a_rule_is_refused(changes: dict[str, Any], 
 
 
 def test_a_python_plugin_needs_its_kind_and_its_folder() -> None:
-    for key in ("kind", "folder"):
-        row = py_row()
-        del row[key]
-        py_refused(py_index(row), f"missing {key}")
+    row = py_row()
+    del row["folder"]
+    py_refused(py_index(row), "missing folder")
+    row = py_row()
+    del row["kind"]  # a line with no kind is a JS plugin, and a plugin has no folder
+    py_refused(py_index(row), "unknown key folder")
 
 
-def test_a_python_catalog_holds_no_js_plugin_and_a_js_catalog_no_package() -> None:
-    py_refused(py_index(plugin_row()), "missing folder, kind")
+def test_one_catalog_holds_a_plugin_and_a_package_and_each_keeps_its_rules() -> None:
+    row, package = plugin_row(), py_row()
+    catalog = parse(index(row, package), Repo(index(row)))
+    assert [e.kind for e in catalog.plugins] == ["js", "execution"]
     with pytest.raises(ConfigError, match="unknown key folder"):
-        parse(py_index(), Repo({}))
+        parse(index(dict(row, folder="data/x")), Repo(index(row)))
+    with pytest.raises(ConfigError, match="a package version has a commit, not a folder"):
+        parse(index(dict(package, versions=[version_row("exec", "0.1.0")])), Repo(index(row)))
 
 
 def test_python_names_are_unique() -> None:
@@ -575,33 +578,45 @@ def test_a_python_catalog_is_checked_for_size_and_json_like_a_js_one() -> None:
         py_parse(None, text='{"schema": "x", "schema": "y", "plugins": []}')
 
 
-def test_the_family_is_checked() -> None:
-    with pytest.raises(ConfigError, match="family must be js or python"):
-        parse_catalog("{}", family="rust", source_id="a", revision="r")  # type: ignore[arg-type]
+def test_there_is_no_family_any_more() -> None:
+    with pytest.raises(TypeError):
+        parse_catalog(json.dumps(py_index()), family="python", source_id="a", revision="r")  # type: ignore[call-arg]
+    assert not hasattr(catalog_module, "Family")
+    assert not hasattr(parse(index()), "family")
 
 
 # ------------------------------------------------------------------ the shipped source list
 
 GOOD_SOURCES = [
-    {"id": "github", "kind": "js", "url": "https://github.com/example/plugins", "title": "Plugins"},
-    {"id": "github", "kind": "python", "url": "https://github.com/example/community/"},
+    {"id": "github", "url": "https://github.com/example/community/", "title": "Community"},
+    {"id": "mirror", "url": "https://git.example.test/example/community"},
 ]
 
 
 def test_the_source_list_is_read() -> None:
     sources = parse_source_list(json.dumps(GOOD_SOURCES))
-    assert [(s.id, s.kind, s.url, s.title) for s in sources] == [
-        ("github", "js", "https://github.com/example/plugins", "Plugins"),
-        ("github", "python", "https://github.com/example/community", "github"),
+    assert [(s.id, s.url, s.title) for s in sources] == [
+        ("github", "https://github.com/example/community", "Community"),
+        ("mirror", "https://git.example.test/example/community", "mirror"),
     ]
+
+
+def test_the_shipped_list_is_one_default_source_and_it_has_no_kind() -> None:
+    text = (REPO / "vector_trading" / "data" / "plugin_sources.default.json").read_text("utf-8")
+    sources = parse_source_list(text)
+    assert [(s.id, s.url, s.title) for s in sources] == [
+        ("github", "https://github.com/EquitySI/vth-community", "EquitySI community")
+    ]
+    assert "kind" not in text and "vth-plugins" not in text
+    assert len(sources) == 1
 
 
 @pytest.mark.parametrize(
     ("edit", "match"),
     [
         (lambda d: d.clear(), "list of 1 to"),
-        (lambda d: d.append(dict(d[0])), "repeats an id for the same kind"),
-        (lambda d: d[0].update(kind="rust"), "kind must be js or python"),
+        (lambda d: d.append(dict(d[0])), "repeats an id"),
+        (lambda d: d[0].update(kind="js"), "unknown key kind"),
         (lambda d: d[0].update(id="Git Hub"), "id must match"),
         (lambda d: d[0].update(extra=1), "unknown key extra"),
         (lambda d: d[0].pop("url"), "missing url"),
@@ -637,7 +652,7 @@ def test_the_module_has_no_way_to_add_a_source() -> None:
     assert not {
         n for n in names if "add_source" in n or "register_source" in n or "user_source" in n
     }
-    text = Path(catalog_module.__file__).read_text(encoding="utf-8")
+    text = Path(contracts.__file__).read_text(encoding="utf-8")
     assert "plugin_sources" in text and "entry_points" not in text and "environ" not in text
 
 
@@ -740,7 +755,6 @@ def test_the_schema_and_the_parser_refuse_the_same_python_catalogs() -> None:
 
 class FakeSource:
     id = "fake"
-    kind: Family = "js"
     url = "https://example.test/owner/plugins"
     hosts = ("example.test",)
     sends = "Nothing."
@@ -749,7 +763,6 @@ class FakeSource:
         document = index()
         return parse_catalog(
             json.dumps(document),
-            family="js",
             source_id=self.id,
             revision="r1",
             manifest_of=Repo(document).read,
@@ -770,13 +783,16 @@ def test_a_source_needs_only_the_protocol(tmp_path: Path) -> None:
         manifest.parse_js_manifest((staged.path / "vth-plugin.json").read_text()).version == "1.1.0"
     )
     assert not isinstance(object(), PluginSource)
-    assert (source.kind, source.url) == ("js", "https://example.test/owner/plugins")
+    assert source.url == "https://example.test/owner/plugins"
 
 
-def test_the_module_reads_no_disk_and_opens_no_network() -> None:
-    source = Path(catalog_module.__file__).read_text(encoding="utf-8")
-    for word in ("open(", "socket", "urllib", "httpx", "subprocess", "read_text", "os.environ"):
-        assert word not in source, word
+def test_the_modules_read_no_disk_and_open_no_network() -> None:
+    from vector_trading.extensions import entry as entry_module
+
+    for module in (catalog_module, entry_module):
+        source = Path(module.__file__ or "").read_text(encoding="utf-8")
+        for word in ("open(", "socket", "urllib", "httpx", "subprocess", "read_text", "os.environ"):
+            assert word not in source, (module.__name__, word)
 
 
 # ------------------------------------------------------------------- owners (PLG-16)
@@ -799,7 +815,6 @@ def owned_parse(*rows: dict[str, Any]) -> Catalog:
     }
     return parse_catalog(
         json.dumps(index(*rows)),
-        family="js",
         source_id="github",
         revision="a" * 40,
         manifest_of=folders.get,
@@ -818,12 +833,12 @@ def test_a_js_entry_with_an_owner_has_the_owner_folder_and_an_id() -> None:
     assert entry.versions[0].folder == "plugins/kimnt93/yahoo/1.0.0"
 
 
-def test_a_js_entry_without_an_owner_is_vth_with_the_old_rules() -> None:
+def test_a_js_entry_without_an_owner_is_official_owner_with_the_old_rules() -> None:
     (entry,) = parse(index()).plugins
-    assert (entry.owner, entry.id) == ("vth", "vth/yahoo-chart")
+    assert (entry.owner, entry.id) == (OFFICIAL, f"{OFFICIAL}/yahoo-chart")
     moved = {
         **plugin_row(),
-        "versions": [{"version": "1.1.0", "folder": "plugins/vth/yahoo-chart/1.1.0"}],
+        "versions": [{"version": "1.1.0", "folder": f"plugins/{OFFICIAL}/yahoo-chart/1.1.0"}],
     }
     refused(index(moved), "folder must be plugins/yahoo-chart/1.1.0")
 
@@ -845,19 +860,19 @@ def test_a_bad_js_owner_name_or_id_is_refused(change: dict[str, Any], match: str
         owned_parse({**js_owned_row(), **change})
 
 
-def test_vth_is_a_valid_owner_of_a_catalog_line() -> None:
-    (entry,) = owned_parse(js_owned_row("vth", "yahoo-chart")).plugins
-    assert entry.id == "vth/yahoo-chart"
-    assert entry.versions[0].folder == "plugins/vth/yahoo-chart/1.0.0"
+def test_official_owner_is_a_valid_owner_of_a_catalog_line() -> None:
+    (entry,) = owned_parse(js_owned_row(OFFICIAL, "yahoo-chart")).plugins
+    assert entry.id == f"{OFFICIAL}/yahoo-chart"
+    assert entry.versions[0].folder == f"plugins/{OFFICIAL}/yahoo-chart/1.0.0"
 
 
-def test_find_takes_the_id_and_a_bare_name_means_vth() -> None:
-    catalog = owned_parse(js_owned_row("vth", "ppo"), js_owned_row("kimnt93", "ppo"))
-    assert catalog.find("ppo").owner == "vth"
-    assert catalog.find("vth/ppo").owner == "vth"
+def test_find_takes_the_id_and_a_bare_name_means_official_owner() -> None:
+    catalog = owned_parse(js_owned_row(OFFICIAL, "ppo"), js_owned_row("kimnt93", "ppo"))
+    assert catalog.find("ppo").owner == OFFICIAL
+    assert catalog.find(f"{OFFICIAL}/ppo").owner == OFFICIAL
     assert catalog.find("kimnt93/ppo").owner == "kimnt93"
     for missing in ("other/ppo", "../ppo", "kimnt93"):
-        with pytest.raises(ConfigError, match="holds no js plugin"):
+        with pytest.raises(ConfigError, match="holds no plugin"):
             catalog.find(missing)
 
 
@@ -888,7 +903,7 @@ def test_find_takes_the_three_spellings_of_a_python_package() -> None:
     catalog = py_parse(py_index(py_owned_row(), py_row()))
     for spelling in ("kimnt93.ppo", "kimnt93/ppo"):
         assert catalog.find(spelling).name == "kimnt93.ppo"
-    assert catalog.find("vector-trading-exec").id == "vth.exec"
+    assert catalog.find("vector-trading-exec").id == f"{OFFICIAL}.exec"
 
 
 @pytest.mark.parametrize(
@@ -930,7 +945,7 @@ def test_two_python_names_that_pip_reads_as_one_are_refused() -> None:
     py_refused(py_index(first, second), "my-user.ppo and my.user-ppo collide")
 
 
-def test_the_seven_legacy_packages_keep_their_names_with_owner_vth() -> None:
+def test_the_seven_legacy_packages_keep_their_names_with_owner_official_owner() -> None:
     from vector_trading.extensions.ids import LEGACY
 
     rows = []
@@ -938,19 +953,19 @@ def test_the_seven_legacy_packages_keep_their_names_with_owner_vth() -> None:
         row = py_row(
             package.name, package.kind, package.folder, "0.1.0", (py_version("0.1.0", C1),)
         )
-        rows.append({**row, "owner": "vth", "slug": package.slug})
+        rows.append({**row, "owner": OFFICIAL, "slug": package.slug})
     catalog = py_parse(py_index(*rows))
     assert [(e.owner, e.id) for e in catalog.plugins] == [
-        ("vth", f"vth.{p.slug}") for p in LEGACY.values()
+        (OFFICIAL, f"{OFFICIAL}.{p.slug}") for p in LEGACY.values()
     ]
     bare = py_parse(py_index(py_row()))  # no owner: the merged catalogs stay valid
-    assert (bare.plugins[0].owner, bare.plugins[0].slug) == ("vth", "exec")
+    assert (bare.plugins[0].owner, bare.plugins[0].slug) == (OFFICIAL, "exec")
     py_refused(py_index({**rows[1], "slug": "other"}), "is a legacy package")
 
 
-def test_a_vth_package_that_is_not_legacy_takes_the_id_as_its_name() -> None:
-    (entry,) = py_parse(py_index(py_owned_row("vth", "newone"))).plugins
-    assert entry.id == "vth.newone"
+def test_an_official_owner_package_that_is_not_legacy_takes_the_id_as_its_name() -> None:
+    (entry,) = py_parse(py_index(py_owned_row(OFFICIAL, "newone"))).plugins
+    assert entry.id == f"{OFFICIAL}.newone"
 
 
 def test_revision_and_generated_at_are_optional_and_checked() -> None:
@@ -975,11 +990,630 @@ def test_revision_and_generated_at_are_optional_and_checked() -> None:
         refused({**index(), "generated_at": bad_time}, "generated_at must be a UTC time")
 
 
-def test_the_catalog_path_is_the_root_file_of_both_families() -> None:
+def test_the_catalog_path_is_the_one_root_file() -> None:
     from vector_trading.extensions.contracts import CATALOG_PATH
 
     assert CATALOG_PATH == "index.json"
     assert f"`{CATALOG_PATH}` at the repository root" in SPEC
+
+
+# ------------------------------------------------- kinds, tier, built-in profiles, entry fields
+
+SHA = "a" * 64
+
+
+def image(base: str, name: str, size: int = 1000, alt: str | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {"path": f"{base}/assets/{name}", "sha256": SHA, "bytes": size}
+    if alt is not None:
+        out["alt"] = alt
+    return out
+
+
+def with_listing(row: dict[str, Any], base: str, **change: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "summary": "Explore DNSE datasets with a candle chart.",
+        "tags": ["dnse", "vietnam"],
+        "license": "MIT",
+        "support_url": "https://github.com/EquitySI/vth-community/issues",
+        "cover": image(base, "cover.webp"),
+        "screenshots": [
+            image(base, "shot-1.webp", 2000, "Candle chart of VN30F1M with volume"),
+            image(base, "shot-2.webp", 3000, "Dataset list with last bar and feed"),
+        ],
+    }
+    fields.update(change)
+    return {**row, **fields}
+
+
+def copy_row(
+    kind: str, owner: str = "kimnt93", name: str = "thing", **extra: Any
+) -> dict[str, Any]:
+    top = {"js": "plugins", "profile": "profiles", "dataset": "datasets"}[kind]
+    row: dict[str, Any] = {
+        "owner": owner,
+        "name": name,
+        "title": "A thing",
+        "kind": kind,
+        "latest": "1.0.0",
+        "versions": [{"version": "1.0.0", "folder": f"{top}/{owner}/{name}/1.0.0"}],
+    }
+    row.update(extra)
+    return row
+
+
+def built_in_row(name: str = "binance-spot", market: str = "binance_spot") -> dict[str, Any]:
+    row = copy_row("profile", OFFICIAL, name)
+    row["versions"] = [{"version": "1.0.0", "built_in": market}]
+    return row
+
+
+def kinds_parse(*rows: dict[str, Any]) -> Catalog:
+    document = index(*rows)
+    repo = Repo({"plugins": [r for r in rows if r.get("kind", "js") == "js"]})
+    for row in rows:
+        if row.get("kind", "js") == "js":
+            for item in row["versions"]:
+                if "folder" in item:
+                    repo.folders[item["folder"]] = plugin_manifest(row["name"], item["version"])
+    return parse(document, repo)
+
+
+def kinds_refused(row: dict[str, Any], match: str) -> None:
+    with pytest.raises(ConfigError, match=rf"catalog: .*{match}"):
+        kinds_parse(row)
+
+
+def test_the_catalog_kinds_are_the_six_of_the_plan_and_bot_template_is_reserved() -> None:
+    assert contracts.CATALOG_KINDS == (
+        "js",
+        "source",
+        "execution",
+        "connector",
+        "profile",
+        "dataset",
+    )
+    assert contracts.RESERVED_KINDS == ("bot-template",)
+    assert contracts.COPY_KINDS == ("js", "profile", "dataset")
+    assert contracts.KINDS == (
+        "source",
+        "execution",
+        "connector",
+    )  # the package kinds are unchanged
+    assert contracts.CATALOG_KIND_FOLDER == {
+        "js": "plugins",
+        "profile": "profiles",
+        "dataset": "datasets",
+        "source": "data",
+        "execution": "execution",
+        "connector": "broker",
+    }
+    assert list(contracts.CATALOG_KIND_LABELS.values()) == [
+        "Plugin", "Data", "Execution", "Broker", "Profile", "Dataset",
+    ]  # fmt: skip
+
+
+def test_a_profile_and_a_dataset_entry_are_read() -> None:
+    catalog = kinds_parse(copy_row("profile"), copy_row("dataset", name="vn30-1d", owner=OFFICIAL))
+    profile, dataset = catalog.plugins
+    assert (profile.kind, profile.id, profile.display, profile.label) == (
+        "profile", "kimnt93/thing", "kimnt93/thing", "Profile",
+    )  # fmt: skip
+    assert profile.versions[0].folder == "profiles/kimnt93/thing/1.0.0"
+    assert (dataset.id, dataset.label, dataset.tier) == (
+        f"{OFFICIAL}/vn30-1d",
+        "Dataset",
+        "official",
+    )
+    assert catalog.find("kimnt93/thing") is profile
+    assert (
+        catalog.find("vn30-1d") is dataset
+    )  # a bare name of a copy kind is owned by the official owner
+
+
+def test_a_profile_or_dataset_needs_its_owner_and_its_kind_folder() -> None:
+    for kind in ("profile", "dataset"):
+        row = copy_row(kind)
+        del row["owner"]
+        kinds_refused(row, f"a {kind} entry needs an owner")
+        row = copy_row(kind)
+        row["versions"][0]["folder"] = "plugins/kimnt93/thing/1.0.0"
+        kinds_refused(row, "folder must be")
+
+
+def test_a_package_and_a_copy_kind_cannot_share_a_display_id() -> None:
+    package = {**py_owned_row("kimnt93", "thing"), "versions": [py_version("0.1.0", C1)]}
+    document = index(copy_row("profile"), package)
+    with pytest.raises(ConfigError, match=r"catalog: .*plugins repeats a name"):
+        parse(document)
+
+
+def test_the_tier_is_derived_from_the_owner() -> None:
+    cases = {OFFICIAL: "official", "kimnt93": "community"}
+    for owner, tier in cases.items():
+        (entry,) = kinds_parse(copy_row("profile", owner)).plugins
+        assert entry.tier == tier
+    (bare,) = parse(index()).plugins  # no owner: the official owner
+    assert bare.tier == "official"
+    (package,) = py_parse(py_index(py_owned_row("kimnt93", "ppo"))).plugins
+    assert package.tier == "community"
+    legacy = py_parse(py_index(py_row())).plugins[0]
+    assert legacy.tier == "official"
+
+
+@pytest.mark.parametrize(
+    ("owner", "tier", "ok"),
+    [
+        (OFFICIAL, "official", True),
+        (OFFICIAL, "community", False),
+        ("kimnt93", "community", True),
+        ("kimnt93", "official", False),
+        (OFFICIAL, "Official", False),
+        ("kimnt93", "", False),
+        ("kimnt93", None, False),
+        ("kimnt93", True, False),
+    ],
+)
+def test_a_tier_that_disagrees_with_the_owner_fails(owner: str, tier: Any, ok: bool) -> None:
+    for row in (
+        copy_row("js", owner, "thing", tier=tier),
+        copy_row("profile", owner, "thing", tier=tier),
+        copy_row("dataset", owner, "thing", tier=tier),
+    ):
+        if ok:
+            assert kinds_parse(row).plugins[0].tier == tier
+        else:
+            kinds_refused(
+                row,
+                f"tier must be {'official' if owner == OFFICIAL else 'community'} for owner {owner}",
+            )
+    package = py_owned_row(owner, "thing", tier=tier)
+    package["versions"] = [py_version("0.1.0", C1)]
+    if ok:
+        assert py_parse(py_index(package)).plugins[0].tier == tier
+    else:
+        py_refused(py_index(package), "tier must be")
+
+
+def test_a_legacy_line_with_a_tier_of_official_owner_is_checked_too() -> None:
+    row = plugin_row()
+    assert parse(index({**row, "tier": "official"})).plugins[0].tier == "official"
+    refused(index({**row, "tier": "community"}), f"tier must be official for owner {OFFICIAL}")
+
+
+def test_a_built_in_profile_has_a_market_id_and_no_folder() -> None:
+    (entry,) = kinds_parse(built_in_row()).plugins
+    assert entry.built_in
+    assert [(v.version, v.folder, v.commit, v.built_in) for v in entry.versions] == [
+        ("1.0.0", None, None, "binance_spot")
+    ]
+    assert entry.resolve(None).built_in == "binance_spot"
+    assert not kinds_parse(copy_row("profile")).plugins[0].built_in
+
+
+def test_a_built_in_profile_line_with_a_folder_fails() -> None:
+    row = built_in_row()
+    row["versions"][0]["folder"] = f"profiles/{OFFICIAL}/binance-spot/1.0.0"
+    kinds_refused(row, "a built-in profile version has a built_in locator and no folder")
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (
+            lambda r: r["versions"][0].update(built_in="Binance Spot"),
+            "built_in must be a market id",
+        ),
+        (lambda r: r["versions"][0].update(built_in=""), "built_in must be a market id"),
+        (lambda r: r["versions"][0].update(built_in=5), "built_in must be a market id"),
+        (lambda r: r["versions"][0].update(built_in="../etc"), "built_in must be a market id"),
+        (lambda r: r.update(owner="kimnt93"), "only an official"),
+        (
+            lambda r: r.update(
+                latest="1.1.0",
+                versions=[
+                    *r["versions"],
+                    {"version": "1.1.0", "folder": f"profiles/{OFFICIAL}/binance-spot/1.1.0"},
+                ],
+            ),
+            "exactly one version",
+        ),
+        (
+            lambda r: r.update(
+                latest="1.1.0",
+                versions=[*r["versions"], {"version": "1.1.0", "built_in": "other"}],
+            ),
+            "exactly one version",
+        ),
+    ],
+)
+def test_a_built_in_profile_that_breaks_a_rule_fails(
+    change: Callable[[Any], Any], match: str
+) -> None:
+    row = built_in_row()
+    change(row)
+    kinds_refused(row, match)
+
+
+def test_only_a_profile_may_be_built_in_and_a_copied_profile_needs_a_folder() -> None:
+    for kind in ("js", "dataset"):
+        row = copy_row(kind, OFFICIAL)
+        row["versions"] = [{"version": "1.0.0", "built_in": "x"}]
+        kinds_refused(row, "unknown key built_in")
+    row = copy_row("profile")
+    row["versions"] = [{"version": "1.0.0"}]
+    kinds_refused(row, "a profile version has a folder or a built_in locator")
+    row = copy_row("profile")
+    row["versions"][0]["commit"] = "a" * 40
+    kinds_refused(row, "unknown key commit")
+
+
+def test_a_profile_never_takes_a_commit_and_a_package_never_takes_built_in() -> None:
+    package = py_row()
+    package["versions"][0]["built_in"] = "x"
+    py_refused(py_index(package), "unknown key built_in")
+
+
+def test_a_reserved_kind_is_refused() -> None:
+    row = copy_row("profile")
+    row["kind"] = "bot-template"
+    kinds_refused(row, "bot-template is reserved")
+
+
+def test_there_is_no_family_key_on_a_line() -> None:
+    kinds_refused(copy_row("profile", family="js"), "unknown key family")
+
+
+def test_the_seven_legacy_packages_and_yahoo_chart_still_parse_in_one_catalog() -> None:
+    from vector_trading.extensions.ids import LEGACY
+
+    rows = [
+        py_row(p.name, p.kind, p.folder, "0.1.0", (py_version("0.1.0", C1),))
+        for p in LEGACY.values()
+    ]
+    yahoo = plugin_row("yahoo-chart", "1.0.0", ("1.0.0",))
+    catalog = parse(index(yahoo, *rows), Repo(index(yahoo)))
+    assert len(catalog.plugins) == 8
+    assert {e.tier for e in catalog.plugins} == {"official"}
+    assert catalog.find("yahoo-chart").versions[0].folder == "plugins/yahoo-chart/1.0.0"
+    assert catalog.find("vector-trading-exec").id == f"{OFFICIAL}.exec"
+    namespaced = {**copy_row("js", OFFICIAL, "yahoo-chart"), "title": "Yahoo chart"}
+    (moved,) = kinds_parse(namespaced).plugins  # the layout of the community repository
+    assert (moved.id, moved.tier, moved.versions[0].folder) == (
+        f"{OFFICIAL}/yahoo-chart", "official", f"plugins/{OFFICIAL}/yahoo-chart/1.0.0",
+    )  # fmt: skip
+
+
+def test_find_takes_every_spelling_and_does_not_confuse_owners() -> None:
+    catalog = kinds_parse(
+        copy_row("js", OFFICIAL, "tool"),
+        copy_row("js", "kimnt93", "tool"),
+        copy_row("profile", OFFICIAL, "p"),
+    )
+    assert catalog.find("tool").id == f"{OFFICIAL}/tool"
+    assert catalog.find("kimnt93/tool").owner == "kimnt93"
+    assert catalog.find(f"{OFFICIAL}/p").kind == "profile"
+    with pytest.raises(ConfigError, match="holds no plugin nope"):
+        catalog.find("nope")
+    with pytest.raises(ConfigError, match="holds no plugin kimnt93/p"):
+        catalog.find("kimnt93/p")
+
+
+@pytest.mark.parametrize("kind", ["js", "profile", "dataset"])
+def test_a_copy_kind_with_entry_fields_gets_a_listing(kind: str) -> None:
+    base = (
+        f"{ {'js': 'plugins', 'profile': 'profiles', 'dataset': 'datasets'}[kind] }/kimnt93/thing"
+    )
+    (entry,) = kinds_parse(with_listing(copy_row(kind), base)).plugins
+    listing = entry.listing
+    assert listing is not None
+    assert (listing.summary, listing.license, listing.tags) == (
+        "Explore DNSE datasets with a candle chart.", "MIT", ("dnse", "vietnam"),
+    )  # fmt: skip
+    assert listing.cover.path == f"{base}/assets/cover.webp"
+    assert (listing.cover.sha256, listing.cover.bytes, listing.cover.alt) == (SHA, 1000, None)
+    assert [(s.bytes, s.alt) for s in listing.screenshots] == [
+        (2000, "Candle chart of VN30F1M with volume"),
+        (3000, "Dataset list with last bar and feed"),
+    ]
+
+
+def test_a_package_gets_a_listing_under_its_own_folder() -> None:
+    row = py_owned_row("kimnt93", "ppo")
+    row["versions"] = [py_version("0.1.0", C1)]
+    base = "execution/kimnt93.ppo"
+    (entry,) = py_parse(py_index(with_listing(row, base))).plugins
+    assert entry.listing is not None and entry.listing.cover.path == f"{base}/assets/cover.webp"
+    legacy = with_listing(py_row(), "execution/exec")
+    assert py_parse(py_index(legacy)).plugins[0].listing is not None
+    py_refused(py_index(with_listing(row, "execution/other.ppo")), "cover: path must be")
+
+
+def test_a_line_without_entry_fields_has_no_listing() -> None:
+    assert parse(index()).plugins[0].listing is None
+    assert py_parse(py_index()).plugins[0].listing is None
+
+
+def test_the_entry_fields_come_together() -> None:
+    base = "plugins/kimnt93/thing"
+    full = with_listing(copy_row("js"), base)
+    for key in ("summary", "tags", "license", "support_url", "cover", "screenshots"):
+        row = {k: v for k, v in full.items() if k != key}
+        kinds_refused(row, f"is missing {key}")
+    kinds_refused({**copy_row("js"), "hosts": ["https://api.dnse.com.vn"]}, "need the entry fields")
+    kinds_refused({**copy_row("js"), "permissions": ["market.read"]}, "need the entry fields")
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"summary": "x" * 141}, "summary must be plain text of 1 to 140"),
+        ({"summary": "<img src=x onerror=alert(1)>"}, "no HTML tag"),
+        ({"tags": ["Bad Tag"]}, "tags must be 1 to 8"),
+        ({"license": "WTFPL"}, "license must be one of"),
+        ({"support_url": "http://example.test"}, "support_url must be an https"),
+        (
+            {"cover": {"path": "https://example.test/c.webp", "sha256": SHA, "bytes": 5}},
+            "never a URL",
+        ),
+        (
+            {"cover": {"path": "http://example.test/c.webp", "sha256": SHA, "bytes": 5}},
+            "never a URL",
+        ),
+        (
+            {"cover": {"path": "plugins/kimnt93/thing/assets/c.svg", "sha256": SHA, "bytes": 5}},
+            "an SVG",
+        ),
+        (
+            {"cover": {"path": "plugins/kimnt93/thing/assets/c.gif", "sha256": SHA, "bytes": 5}},
+            "never a URL",
+        ),
+        (
+            {"cover": {"path": "plugins/kimnt93/other/assets/c.webp", "sha256": SHA, "bytes": 5}},
+            "never a URL",
+        ),
+        (
+            {
+                "cover": {
+                    "path": "plugins/kimnt93/thing/assets/../c.webp",
+                    "sha256": SHA,
+                    "bytes": 5,
+                }
+            },
+            "never a URL",
+        ),
+        (
+            {
+                "cover": {
+                    "path": "plugins/kimnt93/thing/assets/c.webp",
+                    "sha256": "A" * 64,
+                    "bytes": 5,
+                }
+            },
+            "sha256 must be",
+        ),
+        (
+            {
+                "cover": {
+                    "path": "plugins/kimnt93/thing/assets/c.webp",
+                    "sha256": "a" * 63,
+                    "bytes": 5,
+                }
+            },
+            "sha256 must be",
+        ),
+        (
+            {
+                "cover": {
+                    "path": "plugins/kimnt93/thing/assets/c.webp",
+                    "sha256": SHA,
+                    "bytes": 301_000,
+                }
+            },
+            "bytes must be an integer from 1 to 300000",
+        ),
+        (
+            {"cover": {"path": "plugins/kimnt93/thing/assets/c.webp", "sha256": SHA, "bytes": 0}},
+            "bytes must be",
+        ),
+        (
+            {
+                "cover": {
+                    "path": "plugins/kimnt93/thing/assets/c.webp",
+                    "sha256": SHA,
+                    "bytes": True,
+                }
+            },
+            "bytes must be",
+        ),
+        (
+            {"cover": {"path": "plugins/kimnt93/thing/assets/c.webp", "sha256": SHA}},
+            "cover must be an object with exactly",
+        ),
+        ({"screenshots": []}, "screenshots must be a list of 2 to 6"),
+        (
+            {"screenshots": [image("plugins/kimnt93/thing", "s.webp", 1, "A screenshot alt")]},
+            "2 to 6",
+        ),
+        ({"hosts": ["http://example.test"]}, "hosts must be a list"),
+        ({"permissions": ["MARKET"]}, "permissions must be a list"),
+    ],
+)
+def test_a_catalog_line_whose_entry_fields_break_a_rule_fails(
+    change: dict[str, Any], match: str
+) -> None:
+    kinds_refused(with_listing(copy_row("js"), "plugins/kimnt93/thing", **change), match)
+
+
+def test_a_screenshot_bigger_than_400_kb_or_without_alt_fails() -> None:
+    base = "plugins/kimnt93/thing"
+    shots = [
+        image(base, "s1.webp", 400_000, "A screenshot of the plugin"),
+        image(base, "s2.webp", 400_001, "A screenshot two"),
+    ]
+    kinds_refused(
+        with_listing(copy_row("js"), base, screenshots=shots),
+        r"screenshots\[1\]: bytes must be an integer from 1 to 400000",
+    )
+    shots = [image(base, "s1.webp", 10, "A screenshot of the plugin"), image(base, "s2.webp", 10)]
+    kinds_refused(
+        with_listing(copy_row("js"), base, screenshots=shots), "exactly alt, bytes, path, sha256"
+    )
+    shots = [
+        image(base, "s1.webp", 10, "A screenshot of the plugin"),
+        image(base, "s2.webp", 10, "short"),
+    ]
+    kinds_refused(
+        with_listing(copy_row("js"), base, screenshots=shots), "alt must be plain text of 10"
+    )
+
+
+def test_the_images_of_a_line_repeat_no_file_and_stay_under_three_megabytes() -> None:
+    base = "plugins/kimnt93/thing"
+    same = [
+        image(base, "cover.webp", 10, "A screenshot of the plugin"),
+        image(base, "s2.webp", 10, "A screenshot two"),
+    ]
+    kinds_refused(with_listing(copy_row("js"), base, screenshots=same), "repeat a file")
+    assert contracts.ENTRY_IMAGES_MAX_BYTES >= 300_000 + 6 * 400_000  # the caps cannot reach it
+    six = [image(base, f"s{n}.webp", 400_000, "A screenshot of the plugin") for n in range(6)]
+    (entry,) = kinds_parse(
+        with_listing(
+            copy_row("js"), base, cover=image(base, "cover.webp", 300_000), screenshots=six
+        )
+    ).plugins
+    assert entry.listing is not None and len(entry.listing.screenshots) == 6
+
+
+def test_hosts_and_permissions_are_copied_for_the_listing() -> None:
+    base = "plugins/kimnt93/thing"
+    row = with_listing(
+        copy_row("js"), base, hosts=["https://api.dnse.com.vn"], permissions=["market.read"]
+    )
+    (entry,) = kinds_parse(row).plugins
+    assert entry.listing is not None
+    assert (entry.listing.hosts, entry.listing.permissions) == (
+        ("https://api.dnse.com.vn",), ("market.read",),
+    )  # fmt: skip
+
+
+def test_a_catalog_with_many_full_entries_stays_under_the_one_megabyte_cap() -> None:
+    row = with_listing(copy_row("profile"), "profiles/kimnt93/thing")
+    one = len(json.dumps(row))
+    assert one * contracts_max_plugins() < 1_000_000
+
+
+def contracts_max_plugins() -> int:
+    return 200
+
+
+def test_the_catalog_line_has_no_install_command_field() -> None:
+    kinds_refused({**copy_row("js"), "install": "vth plugins install x"}, "unknown key install")
+    kinds_refused({**copy_row("js"), "command": "x"}, "unknown key command")
+
+
+# ------------------------------------------------------------------------ wheels and owners
+
+
+def wheel(
+    version: str = "0.1.0", platform: str = "manylinux_2_28_x86_64", **change: Any
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "file": f"wheels/kimnt93.ppo/{version}/kimnt93_ppo-{version}-{platform}.whl",
+        "platform": platform,
+        "sha256": SHA,
+        "bytes": 4_000_000,
+    }
+    item.update(change)
+    return item
+
+
+def wheel_row(*wheels: dict[str, Any]) -> dict[str, Any]:
+    row = py_owned_row("kimnt93", "ppo")
+    row["versions"] = [py_version("0.1.0", C1)]
+    row["wheels"] = list(wheels)
+    return row
+
+
+def test_a_package_line_may_list_prebuilt_wheels() -> None:
+    (entry,) = py_parse(py_index(wheel_row(wheel(), wheel(platform="win_amd64")))).plugins
+    assert [(w.platform, w.bytes, w.sha256) for w in entry.wheels] == [
+        ("manylinux_2_28_x86_64", 4_000_000, SHA),
+        ("win_amd64", 4_000_000, SHA),
+    ]
+    assert (
+        entry.wheels[0].file
+        == "wheels/kimnt93.ppo/0.1.0/kimnt93_ppo-0.1.0-manylinux_2_28_x86_64.whl"
+    )
+    assert py_parse(py_index(wheel_row())).plugins[0].wheels == ()
+    assert py_parse(py_index(py_row())).plugins[0].wheels == ()  # the key is optional
+
+
+@pytest.mark.parametrize(
+    ("item", "match"),
+    [
+        (
+            {"file": "wheels/kimnt93.ppo/0.2.0/x.whl"},
+            "file must be wheels/kimnt93.ppo/<version>/<name>.whl",
+        ),
+        ({"file": "wheels/other.ppo/0.1.0/x.whl"}, "file must be wheels/"),
+        ({"file": "wheels/kimnt93.ppo/0.1.0/../x.whl"}, "file must be wheels/"),
+        ({"file": "wheels/kimnt93.ppo/0.1.0/x.zip"}, "file must be wheels/"),
+        ({"file": "https://example.test/x.whl"}, "file must be wheels/"),
+        ({"file": 5}, "file must be wheels/"),
+        ({"platform": ""}, "platform must be"),
+        ({"platform": "a b"}, "platform must be"),
+        ({"sha256": "A" * 64}, "sha256 must be"),
+        ({"bytes": 15_000_001}, "bytes must be an integer from 1 to 15000000"),
+        ({"bytes": 0}, "bytes must be"),
+        ({"bytes": True}, "bytes must be"),
+        ({"extra": 1}, "exactly bytes, file, platform, sha256"),
+    ],
+)
+def test_a_wheel_that_breaks_a_rule_is_refused(item: dict[str, Any], match: str) -> None:
+    if "platform" in item:  # keep the file valid so only the platform is wrong
+        item = {"file": wheel()["file"], **item}
+    py_refused(py_index(wheel_row(wheel(**item))), match)
+
+
+def test_wheels_repeat_no_file_and_no_platform_of_one_version() -> None:
+    py_refused(py_index(wheel_row(wheel(), wheel())), "repeats a file")
+    twice = wheel(file="wheels/kimnt93.ppo/0.1.0/other.whl")
+    py_refused(py_index(wheel_row(wheel(), twice)), "repeats a file, or a platform")
+
+
+def test_wheels_are_a_list_of_at_most_sixteen_and_only_for_packages() -> None:
+    py_refused(py_index({**wheel_row(), "wheels": "x"}), "wheels must be a list")
+    many = [wheel(platform=f"p{n}") for n in range(17)]
+    py_refused(py_index(wheel_row(*many)), "at most 16")
+    kinds_refused({**copy_row("js"), "wheels": []}, "unknown key wheels")
+    kinds_refused({**copy_row("profile"), "wheels": []}, "unknown key wheels")
+
+
+def test_a_wheel_is_a_file_of_a_released_version() -> None:
+    row = wheel_row(wheel(version="0.2.0"))
+    py_refused(py_index(row), "file must be wheels/kimnt93.ppo/<version>/<name>.whl")
+    row["versions"].append(py_version("0.2.0", C2))
+    row["latest"] = "0.2.0"
+    assert py_parse(py_index(row)).plugins[0].wheels[0].file.split("/")[2] == "0.2.0"
+
+
+def test_vth_is_reserved_for_everyone_and_the_official_owner_is_for_the_maintainers() -> None:
+    assert ids.MAINTAINER_OWNER == "equitysi"
+    assert "vth" in ids.RESERVED_OWNERS and ids.MAINTAINER_OWNER in ids.RESERVED_OWNERS
+    kinds_refused(copy_row("profile", "vth"), "owner 'vth' is reserved")
+    kinds_refused(copy_row("js", "vth"), "owner 'vth' is reserved")
+    py_refused(py_index(py_owned_row("vth", "newone")), "owner 'vth' is reserved")
+    with pytest.raises(ConfigError, match="reserved"):
+        ids.check_owner("vth", maintainer=True)
+    with pytest.raises(ConfigError, match="for the maintainers"):
+        ids.check_owner(ids.MAINTAINER_OWNER)
+    assert ids.check_owner(ids.MAINTAINER_OWNER, maintainer=True) == ids.MAINTAINER_OWNER
+
+
+def test_the_files_of_this_card_name_no_literal_official_owner() -> None:
+    for name in ("entry.py", "catalog.py"):
+        text = (REPO / "vector_trading" / "extensions" / name).read_text("utf-8")
+        assert '"equitysi"' not in text and '"vth"' not in text, name
 
 
 # ------------------------------------------------------------------- Spec 41 stays true
@@ -1001,5 +1635,12 @@ def test_spec_41_states_the_rules_the_parser_enforces() -> None:
         "slug",
         "revision",
         "generated_at",
+        "tier",
+        "built_in",
+        "profile",
+        "dataset",
+        "bot-template",
+        "vth.entry.v1",
     ):
         assert text in section, text
+    assert "There is no `family`" in section

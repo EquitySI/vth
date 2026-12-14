@@ -283,6 +283,13 @@ allow_short: true
 max_leverage: 2.0
 ```
 
+> Note (CCR-41-7, [Spec 41](41_EXTENSION_INTERFACES.md) section 17). A profile may also come from
+> the community catalog: a self-contained `kind: spot` profile (no `extends`, no `stock` or `future`
+> field) that `vth plugins install` copies into the profiles folder under its `market_id` after the
+> loader above has validated it. The six built-in profiles are listed there as official entries
+> with a built-in locator and nothing to install. Nothing in the model, the fields or the
+> validation of this spec changes.
+
 ## 7. CLI
 
 ```bash

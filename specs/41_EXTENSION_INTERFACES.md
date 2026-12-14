@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
+| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
 | **Related** | [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 1.3 (time), [Spec 16](16_WEB_UI.md) (the dense style, the sidebar), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (the live halves) |
 
@@ -219,7 +219,7 @@ The `--folder` rule is `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`.
 > `vector_trading/extensions/ids.py` and are not repeated anywhere else: `owner` is the author's
 > GitHub login, lower-cased, 1 to 39 characters of `[a-z0-9-]` with no leading, trailing or doubled
 > hyphen; `slug` is `[a-z][a-z0-9]*(-[a-z0-9]+)*`, 1 to 40 characters, starting with a letter; the
-> reserved owners (`vth` for the maintainers only) are listed in
+> reserved owners (`equitysi` for the maintainers only; `vth` itself is reserved and nobody may claim it) are listed in
 > [Spec 37](37_PLUGIN_PACKAGES.md) section 2.
 >
 > | Item | Rule |
@@ -229,7 +229,7 @@ The `--folder` rule is `^(data|execution|broker)/[a-z0-9][a-z0-9-]*$`.
 > | Entry point | the group of the kind, value `vth.community_kimnt93.ppo:PpoAlgo` |
 > | Folder | `data/<id>`, `execution/<id>`, `broker/<id>`: one real folder with `pyproject.toml`, `src/vth/community_<owner_>/<slug_>/` and `tests/`; `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (`contracts.NAMESPACED_FOLDER_PATTERN`) |
 > | Versions | catalog only: the `commit` of a catalog line, never a folder per version; `kimnt93.ppo/<version>` is the display and the `--version` of an install |
-> | Legacy | the seven packages of the table above and of [Spec 37](37_PLUGIN_PACKAGES.md) section 2 (`LEGACY` in `ids.py`) keep their names, modules and versions, with owner `vth` and the folder name as slug |
+> | Legacy | the seven packages of the table above and of [Spec 37](37_PLUGIN_PACKAGES.md) section 2 (`LEGACY` in `ids.py`) keep their names, modules and versions, with owner `equitysi` and the folder name as slug |
 >
 > Who may publish under an owner is a repository rule, not a signature: the CI of the packages
 > repository fails a pull request that touches `<kind>/<owner>.*` unless the author's GitHub login,
@@ -273,6 +273,13 @@ sits in `execution/exec`, and `vector-trading-connectors` (package `vector_tradi
 `broker/connectors`. A folder installs by the distribution name of its `pyproject.toml`
 (`[project].name`, PEP 503), and builds under the rules of [Spec 37](37_PLUGIN_PACKAGES.md)
 section 7.4 applied to `<folder>/pyproject.toml`.
+
+> Changed by CCR-41-7. There is **one community repository** and one catalog. Its top-level folders
+> are the kinds: `plugins/<owner>/<name>/<version>/` (a JS plugin), `profiles/<owner>/<name>/
+> <version>/` (a market profile), `datasets/<owner>/<name>/<version>/` (a dataset recipe), and the
+> packages `data/`, `execution/`, `broker/` (`<owner>.<slug>`, a version is a commit). Every entry
+> folder also holds the files of the entry template (section 17). A JS plugin is no longer in a
+> repository of its own.
 
 ## 8. JS plugins
 
@@ -375,7 +382,7 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 ```
 
 > Changed by CCR-41-6 (built by PLG-02 and PLG-20). A JS plugin has an **owner** and its **plugin
-> id** is `<owner>/<name>` (`kimnt93/yahoo`; `vth` is the official owner). The id is the one string
+> id** is `<owner>/<name>` (`kimnt93/yahoo`; `equitysi` is the official owner). The id is the one string
 > of the CLI, the change API, pins, the audit and every cache key (`plugin_id`); a bare `<name>`
 > means `vth/<name>`. The store is
 >
@@ -708,7 +715,7 @@ newest first, each `{version, yanked, installed, current}` (all but `version` bo
 > CCR-41-3, not built yet (PLG-03).
 
 `{checked_at, sources, items}`: `checked_at` is a UTC time; `sources` is one `{id, revision, status,
-error}` per default source of the JS family, `status` `ok` or `failed`; `items` is one row per
+error}` per default source, `status` `ok` or `failed`; `items` is one row per
 installed plugin `{name, current, latest, pinned, yanked, update_available, adds_permission,
 adds_host}` (`latest` is null when the source does not hold the plugin; `update_available` is
 false for a pinned plugin). The Plugins page reads the same facts from `GET /api/v1/plugins/catalog`
@@ -792,8 +799,11 @@ pointer when its owner next edits it.
 | CCR-41-4 | Sections 10 and 15: one catalog document for JS plugins and Python packages with a version locator (a `folder` for JS, a `commit` for Python), immutable versions, `latest` computed, yank, the `PluginSource` seam, the shipped list of default sources; the proposed outbound sentence. User-added sources are not allowed. | this spec, `catalog.py` |
 | CCR-36-2 | `vth` is a reserved implicit namespace package; a package that is not one of the legacy seven is `vth.community_<owner_>.<slug_>`; core never ships a top-level `vth`. CCR-36-1 stays for the legacy seven. | [Spec 36](36_PRODUCT_NAMES.md) section 4 |
 | CCR-37-14 | Sections 2, 3, 4 and 6 step 5: ids `<owner>.<slug>`, the reserved owners and the legacy list, `list` gains `owner`, `slug` and `display`, install by id, the dotted `--folder` rule and name equality, the stage rule for a namespaced package. | [Spec 37](37_PLUGIN_PACKAGES.md) |
+| CCR-36-3 | One community repository with one catalog and six kinds; no second repository for JS plugins; a repository name is data, not code. | [Spec 36](36_PRODUCT_NAMES.md) section 4 |
+| CCR-37-15 | Sections 2, 3 and 12: one default source; one `vth plugins install <id>` front that dispatches on the kind (`profile` is a copy, `dataset` the download job); `list` shows profile and dataset items; the outbound sentence is unchanged for the catalog and a dataset install uses the source hosts the core already has, named in its recipe. | [Spec 37](37_PLUGIN_PACKAGES.md) |
 | CCR-41-5 | Section 16 and the guard of sections 8.2 and 10: the two-step change API `vt.plugins.change.prepare.v1` (catalog, prepare, apply, jobs, pin), its guard, the review, the audit line. | this spec, `vth-plugin.schema.json` |
 | CCR-41-6 | Sections 5.3, 8.1 to 8.5, 10, 15 and 16 and the new 8.7: the owner and the ids of both families (`vector_trading/extensions/ids.py`), the JS plugin id `<owner>/<name>` and its store, routes and folder, the catalog fields `owner`, `slug`, `id`, `revision` and `generated_at`, the root `index.json` (`contracts.CATALOG_PATH`), `plugin_id` in the change API and the audit, host API 3 with `broker.read`. | this spec |
+| CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
 
 ## 12. Tests
 
@@ -814,8 +824,12 @@ pointer when its owner next edits it.
   `changePrepareResponse`, `changeApplyRequest`, `changeJob`, `changePinRequest`, `changeRefusal`,
   `catalogListing` and `auditLine` is valid or invalid as stated, and no request can carry a URL or
   a path.
-* `tests/python/test_plugin_catalog.py`: `parse_catalog` reads a good JS and a good Python catalog
-  and refuses a yanked `latest`, a `latest` that is not the highest release, a missing folder, a
+* `tests/python/test_entry_template.py` (CCR-41-7): a 1280x720 WebP, PNG and JPEG pass; an SVG, an
+  animated WebP, an APNG, a PNG renamed `.webp`, a 1281x720 file and a cover over 300 KB are refused;
+  every rule of `entry.json`, the text files, the profile and the dataset recipe (section 17).
+* `tests/python/test_plugin_catalog.py`: `parse_catalog` reads a good JS and a good Python catalog,
+  a profile, a built-in profile and a dataset, refuses a `tier` that disagrees with the owner and a
+  built-in profile with a `folder`, reads the seven legacy packages and `yahoo-chart`, and refuses a yanked `latest`, a `latest` that is not the highest release, a missing folder, a
   folder whose manifest names another plugin or version, a Python version with both or neither of
   `folder` and `commit`, a Python `commit` that is not 40 hex, and every other rule of section
   15.2; the JSON Schema agrees on the structure; `parse_source_list` reads the shipped list and
@@ -853,6 +867,7 @@ pointer when its owner next edits it.
 | PLG-02 | The version store: `<name>/<version>/`, `current.json`, `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune`, the `--accept-changes` diff, the legacy fallback, `js-list` fields | PLG-01 | not built |
 | PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
 | PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | not built |
+| PLG-27 | Catalog kinds `profile` and `dataset`, `tier`, the entry template and image checks (`entry.py`), the `built_in` locator, no `family`, one default source; the specs of CCR-41-7 | PLG-16 | built |
 | PLG-12 | The catalog `index.json` of the Python community repository, `0.1.0` for each package, and its CI | PLG-01 | not built |
 | PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | not built |
 | PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | not built |
@@ -860,37 +875,49 @@ pointer when its owner next edits it.
 
 ## 15. The plugin catalog and sources (CCR-41-4)
 
-> Added by CCR-41-4. `catalog.py` (the types, `parse_catalog`, `parse_source_list`,
-> `PluginSource`) and the schema in `vth-plugin.schema.json` are built (PLG-01); the `github`
-> source, the shipped list file and the commands are not built yet (PLG-03).
+> Added by CCR-41-4, rewritten by CCR-41-7. `catalog.py` (the types, `parse_catalog`),
+> `contracts.py` (`parse_source_list`, `PluginSource`, the kinds) and `entry.py` (the entry template,
+> section 17) are built (PLG-01, PLG-16, PLG-27) with the shipped list
+> `vector_trading/data/plugin_sources.default.json`; the `github` source and the commands are not
+> built yet (PLG-03).
 
-A JS plugin or a Python package has released versions and one of them is `latest`. One catalog
-document, `vth.plugin.catalog.v1`, lists them for one **family**: `js` or `python`. A **source**
-publishes a catalog. The core installer takes only a folder of plain files from a JS source, or a
-`url`, a `folder` and a `commit` from a Python one, so a later service is another entry of the
-shipped list and needs no change of the installer.
+An entry (a JS plugin, a Python package, a market profile or a dataset recipe) has released
+versions and one of them is `latest`. **One catalog document, `vth.plugin.catalog.v1`, lists every
+entry** of the community repository, each with a **kind**: `js`, `source`, `execution`,
+`connector`, `profile` or `dataset` (`contracts.CATALOG_KINDS`; `bot-template` is reserved and
+refused). There is no `family`: the parser no longer splits a catalog into JS plugins and
+packages. A **source** publishes a catalog. The core installer takes only a folder of plain files
+from a copy kind (`js`, `profile`, `dataset`), or a `url`, a `folder` and a `commit` from a
+package kind, so a later service is another entry of the shipped list and needs no change of the
+installer.
 
 ### 15.1 Versions in a repository
 
 ```text
-vth-plugins/   index.json                             the JS catalog, at the repository root
-               plugins/vth/yahoo-chart/1.0.0/         vth-plugin.json  index.html  main.js  style.css
-               plugins/kimnt93/yahoo/1.2.0/
-vth-community/ index.json                             the Python catalog, at the repository root
-               execution/kimnt93.ppo/  broker/connectors/  data/okx/ ...   the packages, each with its own pyproject.toml
+community repository/
+  index.json                           the one catalog, at the repository root
+  plugins/equitysi/yahoo-chart/1.0.0/       vth-plugin.json  index.html  main.js  style.css
+  plugins/kimnt93/yahoo/1.2.0/
+  profiles/kimnt93/my-spot/1.0.0/      profile.yaml
+  datasets/equitysi/vn30-1d/1.0.0/          dataset.json
+  execution/kimnt93.ppo/  broker/connectors/  data/okx/ ...   the packages, each with its own pyproject.toml
 ```
 
-> Changed by CCR-41-6. Both default repositories keep **`index.json` at the repository root**, one
-> name and one schema, `vth.plugin.catalog.v1`; `contracts.CATALOG_PATH` is that one constant.
+Each entry folder (`plugins/<owner>/<name>`, `profiles/<owner>/<name>`, `datasets/<owner>/<name>`,
+`<kind folder>/<owner>.<slug>`) also holds the files of the entry template (section 17).
+
+> Changed by CCR-41-6 and CCR-41-7. The community repository keeps
+> **`index.json` at the repository root**, one name and one schema, `vth.plugin.catalog.v1`; `contracts.CATALOG_PATH` is that one
+> constant.
 > A JS version folder is `plugins/<owner>/<name>/<version>`. A catalog written before owners
-> (`plugins/<name>/<version>` and no `owner`) is read as owner `vth` for one release. The catalog
+> (`plugins/<name>/<version>` and no `owner`) is read as owner `equitysi` for one release. The catalog
 > is written by a generator, never by hand: a pull request may change `index.json` only to flip a
 > `yanked` flag, and a stale or hand-edited file is a failed build of the repository.
 
-* **JS**: one folder per released version, **immutable once on the default branch**: a released
+* **Copy kinds** (`js`, `profile`, `dataset`): one folder per released version, **immutable once on the default branch**: a released
   folder is never edited. Marking a release `latest` is adding its folder and its catalog line in
   one commit; there is no pointer to move.
-* **Python**: a package keeps its one folder. Releasing a version is bumping `[project].version`
+* **Packages** (`source`, `execution`, `connector`): a package keeps its one folder. Releasing a version is bumping `[project].version`
   in its `pyproject.toml`, merging, and adding one catalog line `{"version", "commit"}` in the next
   commit, where `commit` is the merge commit that holds that version. A package is built by pip
   from its folder at a commit (Spec 37 section 6), so a copy of the folder per version would only
@@ -926,31 +953,60 @@ vth-community/ index.json                             the Python catalog, at the
 >    "versions": [{"version": "0.2.0", "commit": "0123456789abcdef0123456789abcdef01234567", "yanked": false}]}]}
 > ```
 >
-> `owner` absent means owner `vth` with the name rules above, and `revision` and `generated_at` are
+> `owner` absent means owner `equitysi` with the name rules above, and `revision` and `generated_at` are
 > optional for one release, so the merged catalogs stay valid; after the migration they are
 > required. `id` is derived (JS `<owner>/<name>`, Python `<owner>.<slug>`), written by the
 > generator and checked by the parser. The rules of an owner, a slug and an id are those of
 > section 5.3. A newer `revision` than the cached one is the only catalog a source accepts; a lower
 > one is refused as a rollback.
 
-`catalog.parse_catalog(text, *, family, source_id, revision, manifest_of=None)` is the parser, and
-the CI of each repository enforces the same rules. A catalog that breaks a rule is refused whole
-with a `ConfigError` that names the plugin and the rule. For `js`, `manifest_of(folder)` is
+> Changed by CCR-41-7. A line of any kind may carry **`tier`** and the **entry fields**; a profile
+> or a dataset is a copy kind with an owner; a built-in profile has a `built_in` locator:
+>
+> ```json
+> {"id": "equitysi/binance-spot", "owner": "equitysi", "name": "binance-spot", "title": "Binance spot", "kind": "profile",
+>  "tier": "official", "latest": "1.0.0", "versions": [{"version": "1.0.0", "built_in": "binance_spot", "yanked": false}],
+>  "summary": "Binance spot with the default fee tier, long only.", "tags": ["binance", "spot", "crypto"],
+>  "license": "Proprietary", "support_url": "https://example.test/issues",
+>  "cover": {"path": "profiles/equitysi/binance-spot/assets/cover.webp", "sha256": "<64 hex>", "bytes": 120345},
+>  "screenshots": [{"path": "profiles/equitysi/binance-spot/assets/shot-1.webp", "sha256": "<64 hex>", "bytes": 90211,
+>                   "alt": "The profile's fees and trading hours in the Profiles page"},
+>                  {"path": "profiles/equitysi/binance-spot/assets/shot-2.webp", "sha256": "<64 hex>", "bytes": 88120,
+>                   "alt": "A backtest report that names the profile"}],
+>  "hosts": [], "permissions": []}
+> ```
+>
+> The **`tier`** is derived: `official` exactly when `owner` is `equitysi` (`ids.MAINTAINER_OWNER`), else `community`. It is never
+> a field an author sets, and the parser refuses a line whose `tier` disagrees with its owner. The
+> page shows Official or Community and a kind chip (Plugin for `js`, Data for `source`, Execution,
+> Broker for `connector`, Profile, Dataset). Only the maintainers can add a path under `equitysi`
+> (repository rule). The entry fields come from `entry.json` (section 17) and are checked by
+> `entry.parse_listing`; every path is **repo-relative** and a file of the entry's own `assets/`
+> folder, never a URL. The whole file stays under the parser's 1 MB cap.
+
+`catalog.parse_catalog(text, *, source_id, revision, manifest_of=None)` is the parser, and the CI of
+the repository enforces the same rules. A catalog that breaks a rule is refused whole with a
+`ConfigError` that names the plugin and the rule. For a `js` entry, `manifest_of(folder)` is
 required and gives the `vth-plugin.json` text of a folder at that revision, or `None` when the
-folder is missing, so the parser opens no file or network itself. For `python` the parser reads the
-document only: the CI checks that at each `commit` the folder's `pyproject.toml` has that name and
-version, and that every catalog commit is reachable from the default branch.
+folder is missing, so the parser opens no file or network itself. The files of a profile or dataset
+version and the commits of a package are checked by the CI (`entry.check_entry`, and the rule that
+at each `commit` the folder's `pyproject.toml` has that name and version and that every catalog
+commit is reachable from the default branch).
 
 | Rule | |
 |---|---|
-| family | a `js` catalog holds only JS plugins and a `python` catalog only packages, so a plugin repository cannot list code that runs on the host |
-| owner (CCR-41-6) | optional; absent is `vth`. With an owner: a JS `name` is the plugin name and the folder of a version is `plugins/<owner>/<name>/<version>`; a Python entry has `slug` too, `name` is `<owner>.<slug>` (the legacy seven keep their name, folder and kind and give their folder name as slug) and `folder` is `<kind folder>/<name>`. Two Python names with one PEP 503 form are refused. `id` and the top-level `revision` and `generated_at` are optional |
-| keys | `schema` and `plugins`. A JS plugin has `name`, `title`, `latest`, `versions` and optionally `kind` (only `js`); a Python plugin has `name`, `title`, `kind`, `folder`, `latest`, `versions`. A JS version has `version`, `folder` and optionally `yanked`; a Python version has `version`, `commit` and optionally `yanked`. Any other key, and any repeated key, is refused |
+| kind (CCR-41-7) | one of `js`, `source`, `execution`, `connector`, `profile`, `dataset`; absent means `js`. `bot-template` is reserved and refused. A package kind needs `kind`, as before. There is **no `family`** |
+| owner (CCR-41-6) | optional for a JS entry and for the seven legacy packages (absent is `equitysi` with the old name rules); **required** for a `profile` and a `dataset`. With an owner: a copy-kind `name` is the entry name (the JS name rule of section 8.1) and the folder of a version is `<plugins\|profiles\|datasets>/<owner>/<name>/<version>`; a package has `slug` too, `name` is `<owner>.<slug>` (the legacy seven keep their name, folder and kind and give their folder name as slug) and `folder` is `<kind folder>/<name>`. Two package names with one PEP 503 form are refused. `id` and the top-level `revision` and `generated_at` are optional |
+| tier (CCR-41-7) | optional, derived: `official` when the owner is `equitysi`, else `community`; a line whose `tier` disagrees is refused |
+| ids | `id` is unique, and so is the display form `<owner>/<slug>`: a plugin and a package cannot share `kimnt93/ppo`, so `vth plugins install kimnt93/ppo` names one entry of one kind |
+| keys | `schema` and `plugins`. A copy-kind line has `name`, `title`, `latest`, `versions` (`kind` too for `profile` and `dataset`); a package line has `name`, `title`, `kind`, `folder`, `latest`, `versions`; both may add `owner`, `id`, `tier`, the entry fields and (a package) `slug`. A `js`, `dataset` version has `version`, `folder` and optionally `yanked`; a `profile` version has `version` and `folder` or `built_in`, and optionally `yanked`; a package version has `version`, `commit` and optionally `yanked`. Any other key, and any repeated key, is refused |
+| entry fields (CCR-41-7) | `summary`, `tags`, `license`, `support_url`, `cover`, `screenshots` come together or not at all (a catalog written before the template still reads; the generator and the CI of the repository require them); `hosts` and `permissions` are optional advisory copies of the latest version's manifest. Their rules are those of section 17.1 and `entry.parse_listing` |
+| wheels (CCR-41-7) | optional, a package line only: a list of at most 16 `{file, platform, sha256, bytes}`, the prebuilt wheels the repository's workflow wrote. `file` is `wheels/<id>/<version>/<name>.whl` for a released `version` of the entry (`<id>` is `<owner>.<slug>`); `platform` is 1 to 64 characters of `[A-Za-z0-9_.-]`; `sha256` is 64 lower-case hex characters; `bytes` is at most 15 MB. A file, and a platform of one version, appear once. The parser only reads the list; fetching a wheel and the stage rule on its file list are the installer's (PLG-36) |
 | size | the text is at most 1 MB; at most 200 plugins and 200 versions per plugin |
-| `name` | JS: as in section 8.1. Python: the PEP 503 name, `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64. Unique in the catalog. `title`: one line, 1 to 80 characters |
-| `kind` (Python) | `source`, `execution` or `connector`; `folder` is `data/<name>`, `execution/<name>` or `broker/<name>` to match, by the folder rule of section 7 |
+| `name` | JS, profile and dataset: as in section 8.1. Package: the PEP 503 name, `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64. Unique in the catalog. `title`: one line, 1 to 80 characters |
+| `kind` (package) | `source`, `execution` or `connector`; `folder` is `data/<name>`, `execution/<name>` or `broker/<name>` to match, by the folder rule of section 7 |
 | `version` | `major.minor.patch` with an optional `-prerelease`, unique per plugin. Order is semver precedence |
-| locator | **JS: a `folder`, exactly `plugins/<name>/<version>`**; it exists at the revision and its `vth-plugin.json` is valid and has the same `name` and `version`. **Python: a `commit`, 40 lower-case hex characters, and never a `folder`**; two versions never name one commit. A Python version with both a `folder` and a `commit`, or with neither, is refused. A yanked version's locator must be valid too |
+| locator | **Copy kinds: a `folder`, exactly `<plugins\|profiles\|datasets>/<owner>/<name>/<version>`** (`plugins/<name>/<version>` for a JS entry with no `owner`); for a JS entry it exists at the revision and its `vth-plugin.json` is valid and has the same `name` and `version`. **A built-in profile** (owner `equitysi` only) has **one** version with `built_in`, the `market_id` of a profile that ships with the core (`^[a-z0-9_]{1,48}$`), and **no `folder`**: a line with both is refused, and the CI refuses a `profile.yaml` in its folder so a copy cannot drift from the core. **Packages: a `commit`, 40 lower-case hex characters, and never a `folder`**; two versions never name one commit. A package version with both a `folder` and a `commit`, or with neither, is refused. A yanked version's locator must be valid too |
 | `latest` | one of the versions, **not yanked**, and **the highest version that is neither a prerelease nor yanked**: it is computed, never chosen. A plugin with no such version is refused |
 | yank | `"yanked": true` keeps the version installable when it is named and hides it from `latest`; an installed yanked version shows a warning |
 
@@ -958,17 +1014,18 @@ version, and that every catalog commit is reachable from the default branch.
 
 ```python
 @dataclass(frozen=True)
-class CatalogVersion: version: str; folder: str | None; commit: str | None; yanked: bool
+class CatalogVersion: version: str; folder: str | None; commit: str | None; yanked: bool; built_in: str | None = None
 @dataclass(frozen=True)
-class CatalogEntry: name: str; title: str; kind: str; folder: str | None; latest: str; versions: tuple[CatalogVersion, ...]
+class CatalogEntry:  # + properties id, display, tier, label, built_in; wheels: tuple[Wheel, ...]
+    name: str; title: str; kind: str; folder: str | None; latest: str; versions: tuple[CatalogVersion, ...]
+    owner: str = "equitysi"; slug: str = ""; listing: Listing | None = None
 @dataclass(frozen=True)
-class Catalog: source_id: str; family: Family; revision: str; plugins: tuple[CatalogEntry, ...]
+class Catalog: source_id: str; revision: str; plugins: tuple[CatalogEntry, ...]; serial: int | None; generated_at: str | None
 @dataclass(frozen=True)
 class Staged: path: Path; revision: str
 
 class PluginSource(Protocol):
     id: str            # ^[a-z0-9-]+$, such as "github"
-    kind: Family       # "js" or "python"
     url: str           # the https repository
     hosts: tuple[str, ...]   # what the source connects to, shown to the person
     sends: str         # one sentence on what leaves the machine, shown in the review
@@ -976,11 +1033,15 @@ class PluginSource(Protocol):
     def stage(self, name: str, version: str, revision: str, into: Path) -> Staged: ...
 ```
 
+`Catalog.find` takes the id (`kimnt93/yahoo`, `kimnt93.ppo`) or the display form, and a bare name
+for a package's distribution name or for a copy kind of `vth`. `PluginSource` and `Staged` live in
+`contracts.py` and are re-exported by `catalog.py`.
+
 `revision` is a commit SHA or any opaque pin: everything of one install is read at the revision of
-its catalog, so the install is reproducible and pins the commit as Spec 37 requires. For a JS
-plugin the installer takes `Staged.path`, runs the install checks of section 8.2 (the manifest,
+its catalog, so the install is reproducible and pins the commit as Spec 37 requires. For a copy kind
+the installer takes `Staged.path`, runs the install checks of section 8.2 (the manifest,
 the extension allow-list, no symbolic link or submodule, 5 MB), copies the files to
-`<name>/<version>/` and writes `install.json`; it reads nothing else of a source. A Python source
+`<name>/<version>/` and writes `install.json`; it reads nothing else of a source. A package kind
 never stages: pip builds the package from `url`, the entry's `folder` and the version's `commit`
 under the steps of [Spec 37](37_PLUGIN_PACKAGES.md) section 6. The only source built is `github`,
 git over https; a later service is another `PluginSource` added to the shipped list by a Spec 37
@@ -993,11 +1054,14 @@ The default repositories are **data, not code**: `vector_trading/data/plugin_sou
 read by `catalog.parse_source_list`:
 
 ```json
-[{"id": "github", "kind": "js", "url": "https://github.com/<owner>/<plugins repository>", "title": "Plugins"},
- {"id": "github", "kind": "python", "url": "https://github.com/<owner>/<community repository>", "title": "Community packages"}]
+[{"id": "github", "url": "https://github.com/<owner>/<community repository>", "title": "Community"}]
 ```
 
-`(id, kind)` is unique; `url` follows the URL rule of Spec 37 section 4 (`https://`, no user,
+> Changed by CCR-41-7. One entry: the community repository, the only default source. The `kind` key
+> of a source line is dropped and refused. The shipped file holds that one line: id `github`, the URL
+> of the community repository and the title "EquitySI community".
+
+`id` is unique; `url` follows the URL rule of Spec 37 section 4 (`https://`, no user,
 password, query, fragment or dot segment). The file ships with the release; **no command, route
 or file edits it at run time, and there is no user sources file**, so no program that can write a
 file can point the page at its own repository. No screen lists a pending, unreviewed or
@@ -1013,7 +1077,7 @@ over https and **no repository**.
 
 A catalog read or an install sends git smart-HTTP requests to `github.com` for the path of a
 default repository (the URL path, git protocol headers, the machine's IP address and git's user
-agent) and the person's own credentials to their own git credential helper. For a Python package
+agent). For a Python package
 the install adds what Spec 37 section 12 already allows for a build. It sends nothing about the
 machine, the installed plugins, the usage or the datasets. It runs only on a command, on the
 Plugins page's own request or on a click; there is no background polling and no call at start-up.
@@ -1040,6 +1104,21 @@ POST /api/v1/plugins/changes/apply               changeApplyRequest    -> change
 GET  /api/v1/plugins/changes/jobs/{job_id}       -> changeJob
 POST /api/v1/plugins/pin                         changePinRequest      -> changePinResponse
 ```
+
+> Changed by CCR-41-7. `kind` in the change API is the **catalog kind**: it gains `profile` and
+> `dataset` (`js`, `source`, `execution`, `connector`, `profile`, `dataset`), and one front,
+> `vth plugins install <id> [--version V]` (also `update`, `remove`, `pin`), looks the id up in the
+> catalog and dispatches on `kind`: `js` to the JS store, a package kind to the pip path, `profile`
+> to a copy and `dataset` to the existing download job. `prepare` is that command's `--dry-run` and
+> `apply` is the same call, so a click and the typed command cannot differ. A profile install reads
+> one YAML at the pinned commit, runs the core's own profile validation, writes
+> `<profiles dir>/<market_id>.yaml` and nothing else, and refuses the `market_id` of a built-in
+> profile and an existing file of another origin; `remove` deletes only a file vth installed. A
+> dataset install shows the requests and the hosts of its recipe (`dataset.json`, section 17.3) and
+> runs them as a download job; the core refuses a recipe whose hosts are not those it knows for the
+> named sources. A built-in profile has no install. `catalogListing.kind` and `entries[]` gain
+> `tier`, the kind and the entry fields; the schema file and the routes follow with the cards that
+> build them (PLG-28, PLG-14), and this section is their text.
 
 ### 16.1 The documents
 
@@ -1130,3 +1209,109 @@ credential, a worker credential, a harness turn, an origin that is not local, a 
 missing `X-Requested-By`, a reused, expired or foreign `confirm_id`, a commit that moved and a
 yanked version without `allow_yanked`, and an allowed `prepare` then `apply` of a fixture JS
 plugin and a fixture Python package.
+
+## 17. The entry template and the validator rules (CCR-41-7)
+
+> Added by CCR-41-7. `vector_trading/extensions/entry.py` and `contracts.py` (`parse_dataset`, the
+> limits) are built (PLG-27). The repository's generator and validator, the asset route and the page
+> are not (PLG-17, PLG-03, PLG-30).
+
+Every entry has a cover photo, screenshots and a description. The rules are written once in
+`entry.py`, which the generator and the validator of the community repository call; the page never
+reads an entry's text as markup or an image as anything but a checked file.
+
+### 17.1 The files of an entry
+
+`<entry>` is `plugins/<owner>/<name>`, `profiles/<owner>/<name>`, `datasets/<owner>/<name>` or the
+package folder `<kind folder>/<owner>.<slug>`.
+
+```text
+<entry>/
+  entry.json            the metadata (schema vth.entry.v1)
+  DESCRIPTION.txt       long description, plain text, at most 8000 characters
+  CHANGELOG.md          plain text, at most 20000 characters, a section "## <version>" for every released version
+  LICENSE               or the SPDX id in entry.json for a one-file entry; packages keep their own
+  assets/cover.webp     exactly 1280x720, WebP, PNG or JPEG, at most 300 KB
+  assets/shot-1.webp .. shot-6.webp   2 to 6 screenshots, each 1280x720, at most 400 KB
+  <version>/ ...        a copy kind: the plugin files, profile.yaml or dataset.json (immutable)
+  pyproject.toml  src/  tests/        packages only, as before ([tool.vth] unchanged)
+```
+
+```json
+{"schema": "vth.entry.v1", "kind": "js", "title": "DNSE data",
+ "summary": "OHLCV explorer for DNSE datasets (140 characters at most).",
+ "tags": ["dnse", "vietnam", "ohlcv"], "license": "MIT",
+ "support_url": "https://github.com/<owner>/<repository>/issues",
+ "cover": {"file": "assets/cover.webp", "alt": "DNSE data plugin showing candles and volume"},
+ "screenshots": [{"file": "assets/shot-1.webp", "alt": "Candle chart of VN30F1M with volume"},
+                 {"file": "assets/shot-2.webp", "alt": "Dataset list with last bar and feed state"}]}
+```
+
+| Field | Rule |
+|---|---|
+| `schema` | `vth.entry.v1` |
+| `kind` | equals the kind of the folder |
+| `title` | 1 to 60 characters, plain text |
+| `summary` | 1 to 140 characters, plain text |
+| `tags` | 1 to 8 distinct tags of `[a-z0-9-]`, 2 to 24 characters |
+| `license` | an SPDX id of `contracts.LICENSES`: `MIT`, `Apache-2.0`, `BSD-3-Clause`, `GPL-3.0-only`, `MPL-2.0`, and `Proprietary` for official entries |
+| `support_url` | an `https://` URL; the page shows it as text and opens it with `rel="noopener noreferrer"` |
+| `cover`, `screenshots[]` | `{file, alt}`: a `.webp`, `.png` or `.jpg` file directly in `assets/`; `alt` is 10 to 140 characters |
+| any other key | refused. **An install command is not a field**: the page builds the command from the catalog id and version, so an author cannot plant one to copy |
+
+What an item sends and needs comes from its **own manifest**: a plugin from `vth-plugin.json`
+(`connect`, `sends`, `permissions`, `host_api`), a package from `[tool.vth]` (`hosts`, `sends`,
+`credentials`, `contract_revision`), a dataset from `dataset.json` (`requests`, `hosts`, `sends`); a
+profile has none (no host, no credential, no code). The generator copies `hosts`, `permissions` and
+`version` of the latest version into the catalog line for fast listing; the install review always
+re-reads the manifest at the pinned commit, so the catalog is advisory.
+
+### 17.2 Images and text
+
+* **Types** by the file header, never decoded (`entry.image_header`, no imaging dependency):
+  `.webp`, `.png`, `.jpg`; the **magic bytes must match the extension** (a PNG renamed `.webp` is
+  refused). **No SVG** (an SVG can carry script), **no animated WebP** (a `VP8X` animation flag, or
+  an `ANIM` or `ANMF` chunk), **no APNG** (an `acTL` chunk before the first `IDAT`), no GIF.
+* **Size**: exactly 1280x720; at most 300 KB for a cover and 400 KB for a screenshot (decimal KB,
+  300 000 and 400 000 bytes); at most 3 MB of images in one entry; any file anywhere at most 5 MB.
+* **No remote image**: an asset field is a file of `assets/`, never an `http` URL or an image host;
+  every file of `assets/` is named by `entry.json`, and every named file exists.
+* **Text**: `DESCRIPTION.txt`, `CHANGELOG.md` and every string of `entry.json` are UTF-8 plain text
+  with no HTML tag and no control character (a newline and a tab are allowed in the two files); the
+  page shows them as text, never as markdown or HTML.
+* **Serving** (PLG-03): `GET /api/v1/plugins/assets/<source>/<catalog revision>/<path>` answers
+  only for a path listed in the cached catalog, reads the blob of the pinned revision, **checks its
+  sha256, size and magic bytes against the catalog**, and serves it as `image/webp|png|jpeg` with
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'`,
+  `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: immutable`.
+
+### 17.3 Profile and dataset files
+
+* **`profile.yaml`** is one market profile of [Spec 07](07_MARKET_PROFILES.md): the simplest
+  supported one, a self-contained `kind: spot` profile with no `extends`, no `stock` or `future`
+  field and no other file (`entry.check_profile_text`). The core's own loader still validates it
+  before anything is installed. A **built-in profile** has the locator `built_in` and **no
+  `profile.yaml`**, so a copy cannot drift from the core.
+* **`dataset.json`** (`vth.dataset.v1`) is a recipe the core runs as its existing download job:
+  `{"schema", "requests": [{"source", "market", "interval", "symbols" or "group", "start"}],
+  "hosts": [...], "sends": "..."}`. At most 4 requests and 200 symbols in all; `source` is one the
+  core has (`dnse`, `binance`, `yahoo`); `interval` is an interval of the core; `start` is a date;
+  `hosts` is **exactly** the hosts those requests reach (`contracts.DATASET_HOSTS`:
+  `https://api.dnse.com.vn`, `https://data-api.binance.vision` and, for a Binance perpetual market,
+  `https://fapi.binance.com`, `https://query1.finance.yahoo.com`), so a recipe cannot name another
+  URL. A live feed is never started by a recipe (`contracts.parse_dataset`).
+
+### 17.4 What the validator refuses
+
+The CI of the community repository calls `entry.check_entry` and fails on: a missing or unreadable
+`entry.json`, `DESCRIPTION.txt` or `CHANGELOG.md`; a changelog without the section of a released
+version; a missing cover; a cover or screenshot that is not exactly 1280x720, or over its size cap;
+fewer than 2 or more than 6 screenshots; a missing or too short `alt`; a file in `assets/` that is
+not referenced, or any other extension; magic bytes that do not match; an SVG, an animated WebP or
+an APNG; more than 3 MB of images in an entry or any file over 5 MB; a URL in an asset field; a
+built-in profile with a `profile.yaml`; a profile that is not the simplest `spot` one; a dataset
+whose hosts differ from its requests'; a text file with an HTML tag or a control character. It also
+fails a reserved or foreign owner and a pull request whose author does not own every changed
+`<owner>` path (repository rules, not in `entry.py`). The catalog parser enforces the catalog-line
+side of these rules (section 15.2) without reading a file.
+
