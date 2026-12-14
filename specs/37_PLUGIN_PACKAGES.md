@@ -50,6 +50,30 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
 > shipped file through a CCR to this spec and a release. The free `--url`, `--folder` and `--path`
 > stay for a person testing their own package (section 4).
 
+> Changed by CCR-37-14 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 5.3 and 15). Every package
+> has an **owner** and a **slug**, and an id `<owner>.<slug>` (`kimnt93.ppo`); a person reads it as
+> `kimnt93/ppo`, and the terminal and the API accept both spellings and store the dot form. The
+> rules are written once, in `vector_trading/extensions/ids.py`, and used by the core and by the
+> validators of both plugin repositories:
+>
+> * `owner` is the author's GitHub login, lower-cased: 1 to 39 characters of `[a-z0-9-]`, no
+>   leading, trailing or doubled hyphen. `slug` is `[a-z][a-z0-9]*(-[a-z0-9]+)*`, 1 to 40
+>   characters, and starts with a letter because it becomes a Python identifier.
+> * Reserved owners nobody may claim, and `vth` only for the maintainers: `vth`, `vector-trading`,
+>   `js`, `py`, `api`, `static`, `plugins`, `packages`, `catalog`, `install`, `admin`, `root`,
+>   `core`, `official`, `community`, `example`.
+> * For a namespaced package `[project].name` **equals the id**. Two ids whose PEP 503 forms are
+>   equal (`my-user.ppo` and `my.user-ppo`) collide, and the catalog refuses both.
+> * The seven packages of the table below and the next rows, **`LEGACY`** in `ids.py`
+>   (`vector-trading-connectors`, `vector-trading-exec`, `vth-data-bybit`, `vth-data-dex`,
+>   `vth-data-hyperliquid`, `vth-data-okx`, `vth-data-vietnam-ssi`), are owned by `vth` with the
+>   folder name as slug (`vth/connectors`, `vth/exec`, `vth/bybit`, `vth/dex`, `vth/hyperliquid`,
+>   `vth/okx`, `vth/vietnam-ssi`); they keep their distribution names, modules and versions.
+>   A catalog entry with no `owner` is `vth` with the rules that held before (a release of grace).
+> * The default catalog entries have `owner` and `slug` (Spec 41 section 15.2); the official core
+>   sources (`binance`, `yahoo`, `dnse`, `tradingview`, `synthetic`) are not packages and have no
+>   namespace.
+
 | `name` | `kind` | `group` | `package` |
 |---|---|---|---|
 | `vector-trading-connectors` | `connectors` | `vector_trading.connectors` | `vector_trading_connectors` |
@@ -94,6 +118,10 @@ def main(argv: list[str] | None = None) -> int  # --check [--only NAME]; run und
 | `changes` | string | How a person changes plugins on this machine: `"terminal"` (POSIX, not frozen), `"by_hand"` (Windows: pip by hand as `docs/cli/14_plugins.md` shows), `"none"` (`frozen_sidecar`, which wins over `"by_hand"`) |
 | `cli` | string | The absolute path of `vth` (`vth.exe` on Windows) next to `sys.executable` when that file exists, else `"vth"`. Copied commands start with it, so they change this environment |
 | `items` | list | One item per catalog row, in catalog order |
+
+> Changed by CCR-37-14 (built by PLG-19). Each item gains `owner`, `slug` and `display`
+> (`kimnt93/ppo`); for a package with no namespace (the legacy seven and any other name) `owner` is
+> `vth`, `slug` is the folder name or the name, and `name` is unchanged.
 
 Each item is `{name, kind, group, package, installed, version, source, status, error, provides}`:
 
@@ -165,6 +193,16 @@ vth plugins remove <name>
 > version that is neither a prerelease nor yanked; a yanked version installs only with
 > `--allow-yanked`. A rollback is `install --version` of an older catalog version. Update never
 > runs by itself, and a pinned package is not moved by `update` without `--version`.
+
+> Changed by CCR-37-14 (built by PLG-19; `contracts.NAMESPACED_FOLDER_PATTERN` holds the rule).
+> `install` takes an id: `vth plugins install kimnt93.ppo [--version V]` (also `kimnt93/ppo`)
+> installs from the default repository, and the click does the same. The developer path is
+> `--url <repo> --folder execution/kimnt93.ppo`. For a namespaced package the `--folder` regex is
+> `^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$` (still no `.` or `..` segment, no second slash, no
+> leading dot), the folder is `<kind folder>/<id>`, and the inspect step also demands that
+> `[project].name` equals the id and that the package holds the import path
+> `vth/community_<owner_>/<slug_>/` (Spec 36 section 4). The legacy seven install by their old name
+> with the rule above.
 
 Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `resolve`, `inspect`,
 `stage`, `check`, `install`, `verify`.
@@ -311,6 +349,12 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
    the dist-info is that distribution's; the rule is otherwise unchanged.) Anything else
    (`vector_trading/`, `bin/`, a second package) gives `check_failed` naming the extra entries,
    because a package could ship files that replace core modules.
+   > Changed by CCR-37-14 (built by PLG-19). For a namespaced package the stage holds exactly
+   > `vth/` and one dist-info. Below `vth/` there is only `vth/community_<owner_>/<slug_>/`, and
+   > no `__init__.py` in `vth/` or in `vth/community_<owner_>/`, so many packages share the `vth`
+   > namespace and none can replace another's files. Anything else (a top-level `vth/__init__.py`,
+   > a second top-level folder, a path of another owner or slug) is `check_failed`, as today. The
+   > legacy seven keep the stage rule above.
 6. **Check** (`check`). The check child (section 8; CCR-37-5: it also imports the entry points of the
    group the manifest's `kind` names and runs the conformance function of
    [Spec 41](41_EXTENSION_INTERFACES.md) section 6 offline) runs with `<tmp>/stage` first on
@@ -770,7 +814,8 @@ vth plugins source list                                                         
   `js-outdated` and `source list` run everywhere and are read-only. Section 10's terminal
   message names `js-install` or `js-remove`.
 * **Same source rules.** `--url`, `--commit` and `--path` follow section 4; `--folder` is the
-  plugin's folder name (`^[a-z0-9][a-z0-9-]*$`) at the repository root, not `data/`, `execution/` or
+  plugin's folder at the repository root (`^[a-z0-9][a-z0-9-]*$`; CCR-37-14: `plugins/<owner>/<name>`
+  for a plugin of the default repository, the manifest's `name` is still the last segment), not `data/`, `execution/` or
   `broker/`. The git settings of section 7.3 and the environment rule of 7.2 apply to every git
   call, and a repository with a submodule or a `filter=lfs` is refused as in section 6 step 3.
 * **No pip, no build, no stage.** The inspect step reads the file list under the folder: it refuses a
