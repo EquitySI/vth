@@ -1,7 +1,7 @@
 """What the JS plugins on this machine are: the installed ones and the kept dry runs.
 
 Read-only except for the one small review file a dry run keeps (Spec 41 section 9.3). Nothing
-here runs plugin code or touches the network.
+here runs plugin code or touches the network; ``services.plugin_js_versions`` changes the store.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -17,7 +18,9 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_check import _strip_url
-from vector_trading.services.plugin_sources import _clean
+from vector_trading.services.plugin_sources import (
+    _clean,
+)
 
 __all__ = ["js_list"]
 
@@ -27,6 +30,10 @@ RECORD = "install.json"
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
 _DIRECTORY = re.compile(r"[0-9a-f]{40}|folder")
+_LEFTOVER = re.compile(r"\.(?:stage|old|move)-.*|\.install\.json\.tmp|\.current\.json\.tmp")
+
+Notice = Callable[[str], None]
+Progress = Callable[..., None]
 
 
 def _pm() -> ModuleType:
@@ -70,7 +77,7 @@ def _state(name: str) -> dict[str, Any] | None:
         return None
     return {
         "version": found.manifest.version,
-        "commit": None if found.version_dir == "folder" else found.version_dir,
+        "commit": host.layout(host.plugin_folder(_root(), name)).commit,
     }
 
 
@@ -87,7 +94,8 @@ def _item_source(record: dict[str, Any] | None, commit: str | None) -> dict[str,
     """``source`` of an ``items`` row (Spec 41 section 9.3); null when the folder has no record."""
     if record is None:
         return None
-    source = {k: v for k, v in record["source"].items() if k in ("kind", "url", "folder", "path")}
+    keys = ("kind", "url", "folder", "path", "id", "index_commit")
+    source = {k: v for k, v in record["source"].items() if k in keys}
     if "url" in source:
         source = {**source, "url": _strip_url(str(source["url"])), "commit": commit}
     return source
@@ -102,13 +110,20 @@ def _now() -> str:
 
 
 def _source_of(source: object) -> dict[str, Any]:
-    """``JsPluginSource``: ``{kind: "git", url, folder}`` or ``{kind: "path", path}``; a user and
-    password are removed from the URL."""
+    """``JsPluginSource``: ``{kind: "git", url, folder}``, ``{kind: "path", path}`` or ``{kind:
+    "catalog", id, url, index_commit}``; a user and password are removed from the URL."""
     if isinstance(source, dict) and source.get("kind") == "git":
         return {
             "kind": "git",
             "url": _strip_url(str(source.get("url", ""))),
             "folder": str(source.get("folder", "")),
+        }
+    if isinstance(source, dict) and source.get("kind") == "catalog":
+        return {
+            "kind": "catalog",
+            "id": _clean(str(source.get("id", "")), 40),
+            "url": _strip_url(str(source.get("url", ""))),
+            "index_commit": _clean(str(source.get("index_commit", "")), 64),
         }
     path = source.get("path", "") if isinstance(source, dict) else ""
     return {"kind": "path", "path": _clean(str(path), 300)}
@@ -128,21 +143,35 @@ def _checks_of(value: object) -> dict[str, Any]:
             "symlinks": 0, "submodules": 0}  # fmt: skip
 
 
-def _plugin(row: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
+def _plugin(row: dict[str, Any], found: Any, plugin_id: str) -> dict[str, Any]:
     """One installed plugin as ``JsPlugin`` (``installed`` of ``js-list``), from the row the host
-    reads. A plugin that does not load is ``broken`` with the placeholder manifest of the host."""
+    reads and the layout of its folder. A plugin that does not load is ``broken`` with the
+    placeholder manifest of the host. ``current``, ``pinned`` and ``versions`` are those of
+    Spec 41 section 9.3."""
+    record = found.record or {}
     keys = ("name", "title", "version", "entry", "icon", "host_api", "permissions", "connect")
     manifest = {"schema": "vth.plugin.v1", **{k: row[k] for k in keys}, "sends": row["sends"]}
-    stamp = (record or {}).get("installed_at")
+    stamp = record.get("installed_at")
     return {
+        "plugin_id": plugin_id,
         "manifest": manifest,
-        "source": _source_of((record or {}).get("source")),
+        "source": _source_of(record.get("source")),
         "commit": row["commit"],
         "installed_at": stamp if isinstance(stamp, str) else _EPOCH,
-        "checks": _checks_of((record or {}).get("checks")),
+        "checks": _checks_of(record.get("checks")),
         "status": row["status"],
         "error": row["error"],
+        "current": found.current,
+        "pinned": found.pinned,
+        "versions": [dict(v) for v in found.versions]
+        or ([] if found.current is None else [_legacy_version(found, stamp)]),
     }
+
+
+def _legacy_version(found: Any, stamp: object) -> dict[str, Any]:
+    """The one version of a plugin installed before the version store."""
+    when = stamp if isinstance(stamp, str) else _EPOCH
+    return {"version": found.current, "commit": found.commit, "installed_at": when}
 
 
 def _reviews_root() -> Path:
@@ -205,8 +234,12 @@ def js_list() -> dict[str, Any]:
     pm = _pm()
     mode = pm._install_mode()
     root = _root()
-    rows = _host().list_installed(root)
-    records = [_read_record(root / row["name"]) for row in rows]
+    host = _host()
+    plugins = host.plugin_rows(root)
+    ids = [plugin for plugin, _found, _row in plugins]
+    layouts = [found for _plugin_id, found, _row in plugins]
+    rows = [row for _plugin_id, _found, row in plugins]
+    records = [found.record for found in layouts]
     items = []
     for row, record in zip(rows, records, strict=True):
         flat: dict[str, Any] = {}
@@ -221,6 +254,8 @@ def js_list() -> dict[str, Any]:
         "changes": pm._changes(mode, os.name),
         "cli": pm._cli(),
         "items": items,
-        "installed": [_plugin(r, rec) for r, rec in zip(rows, records, strict=True)],
+        "installed": [
+            _plugin(r, found, pid) for r, found, pid in zip(rows, layouts, ids, strict=True)
+        ],
         "reviews": reviews,
     }

@@ -264,3 +264,110 @@ def test_the_service_never_lists_a_name_outside_the_rule(root: Path) -> None:
     (root / "Bad_Name").mkdir()
     (root / "-x").mkdir()
     assert [item["name"] for item in js_plugins.list_installed(root)] == ["demo"]
+
+
+# ---------------------------------------------------------------------- the version store (Spec 41 8.2)
+
+
+def install_version(
+    root: Path, version: str, *, current: str | None = None, pinned: bool = False, **extra: Any
+) -> Path:
+    """``<name>/<version>/`` of the version store; ``current`` writes ``current.json``."""
+    folder = install(root, "demo", version, **extra)
+    written = json.loads((folder / "vth-plugin.json").read_text(encoding="utf-8"))
+    (folder / "vth-plugin.json").write_text(
+        json.dumps({**written, "version": version}), encoding="utf-8"
+    )
+    if current is not None:
+        (root / "demo" / "current.json").write_text(
+            json.dumps(
+                {"version": current, "pinned": pinned, "installed_at": "2026-01-01T00:00:00Z"}
+            ),
+            encoding="utf-8",
+        )
+    return folder
+
+
+def test_current_json_names_the_version_that_is_served(root: Path, client: TestClient) -> None:
+    install_version(root, "1.0.0")
+    install_version(root, "1.1.0", current="1.0.0")
+    (root / "demo" / "1.1.0" / "app.js").write_text("window.ok = 'new';", encoding="utf-8")
+    assert js_plugins.find(root, "demo").version_dir == "1.0.0"
+    assert client.get("/plugins-static/demo/1.0.0/app.js").text == "window.ok = true;"
+    assert client.get("/plugins-static/demo/1.1.0/app.js").text == "window.ok = 'new';"
+    (item,) = client.get("/api/v1/plugins-js").json()["installed"]
+    assert (item["current"], item["pinned"]) == ("1.0.0", False)
+    assert item["manifest"]["version"] == "1.0.0"
+
+
+def test_a_plugin_installed_from_a_path_is_still_reached_by_the_folder_segment(
+    root: Path, client: TestClient
+) -> None:
+    install_version(root, "1.0.0", current="1.0.0")
+    assert client.get("/plugins-static/demo/folder/app.js").status_code == 200
+    assert client.get("/plugins-static/demo/1.0.0/app.js").status_code == 200
+
+
+def test_a_commit_segment_reaches_the_version_installed_from_it(
+    root: Path, client: TestClient
+) -> None:
+    sha = "c" * 40
+    install_version(root, "1.0.0", current="1.0.0")
+    (root / "demo" / "1.0.0" / "install.json").write_text(
+        json.dumps({"source": {"kind": "git", "url": "https://x.test/o/r", "folder": "demo"},
+                    "commit": sha, "installed_at": "2026-01-01T00:00:00Z"}),
+        encoding="utf-8",
+    )  # fmt: skip
+    assert client.get(f"/plugins-static/demo/{sha}/app.js").status_code == 200
+    assert client.get("/plugins-static/demo/folder/app.js").status_code == 404
+    assert client.get(f"/plugins-static/demo/{'d' * 40}/app.js").status_code == 404
+    (item,) = client.get("/api/v1/plugins-js").json()["items"]
+    assert item["commit"] == sha
+
+
+def test_the_note_of_the_installer_is_not_served(root: Path, client: TestClient) -> None:
+    install_version(root, "1.0.0", current="1.0.0")
+    (root / "demo" / "1.0.0" / "install.json").write_text("{}", encoding="utf-8")
+    assert client.get("/plugins-static/demo/1.0.0/install.json").status_code == 404
+    assert client.get("/plugins-static/demo/1.0.0/vth-plugin.json").status_code == 200
+
+
+def test_a_current_json_that_names_a_missing_version_or_is_not_valid_is_broken(
+    root: Path, client: TestClient
+) -> None:
+    install_version(root, "1.0.0", current="2.0.0")
+    (item,) = js_plugins.list_installed(root)
+    assert item["status"] == "broken"
+    assert "2.0.0" in item["error"]
+    assert client.get("/plugins-static/demo/1.0.0/app.js").status_code == 200
+    (root / "demo" / "current.json").write_text("{", encoding="utf-8")
+    (item,) = js_plugins.list_installed(root)
+    assert (item["status"], "current.json" in item["error"]) == ("broken", True)
+    with pytest.raises(js_plugins.NotFound):
+        js_plugins.find(root, "demo")
+
+
+def test_a_current_json_is_never_followed_out_of_the_folder(root: Path, tmp_path: Path) -> None:
+    install_version(root, "1.0.0")
+    outside = tmp_path / "elsewhere.json"
+    outside.write_text(json.dumps({"version": "1.0.0", "pinned": True}), encoding="utf-8")
+    (root / "demo" / "current.json").symlink_to(outside)
+    (item,) = js_plugins.list_installed(root)
+    assert item["status"] == "broken"
+    elsewhere = tmp_path / "somewhere"
+    install_version(root, "1.1.0", current="1.1.0")
+    (root / "demo" / "1.1.0").rename(elsewhere)
+    (root / "demo" / "1.1.0").symlink_to(elsewhere)
+    assert js_plugins.list_installed(root)[0]["status"] == "broken"
+
+
+def test_a_legacy_commit_folder_is_still_found_beside_no_current_json(
+    root: Path, client: TestClient
+) -> None:
+    sha = "a" * 40
+    install(root, version=sha)
+    assert js_plugins.find(root, "demo").version_dir == sha
+    assert client.get(f"/plugins-static/demo/{sha}/app.js").status_code == 200
+    (item,) = client.get("/api/v1/plugins-js").json()["installed"]
+    assert (item["current"], item["pinned"], item["commit"]) == (sha, False, sha)
+    assert [v["version"] for v in item["versions"]] == [sha]

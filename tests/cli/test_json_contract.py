@@ -668,6 +668,11 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins js-list": ((), None),
     "plugins js-install": (("nope", "--path", "nope"), None),
     "plugins js-remove": (("nope",), None),
+    "plugins js-update": (("nope",), None),
+    "plugins js-use": (("nope", "1.0.0"), None),
+    "plugins js-pin": (("nope",), None),
+    "plugins js-unpin": (("nope",), None),
+    "plugins js-prune": (("nope",), None),
     "examples generate": ((), None),
     "examples status": ((), None),
 }  # fmt: skip

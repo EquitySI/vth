@@ -4,6 +4,10 @@ Read-only: it lists the installed JS plugins, resolves one file of one of them f
 ``/plugins-static/``, builds the response headers (the content security policy comes only from the
 plugin's manifest) and answers the two market reads of the host API. It installs nothing and runs
 no plugin code; ``vth plugins js-install`` puts the files in place.
+
+It reads the store through ``services.js_plugin_layout`` (Spec 41 section 8.2): a plugin is keyed
+by its id ``owner/name``, a bare ``name`` being ``vth/name``, and its files are in
+``<owner>/<name>/<version>/``. The layout names are re-exported here.
 """
 
 from __future__ import annotations
@@ -17,31 +21,67 @@ from typing import Any, Final
 import polars as pl
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.extensions.manifest import JsPluginManifest, parse_js_manifest
+from vector_trading.extensions.manifest import JsPluginManifest
 from vector_trading.services import data
+from vector_trading.services.js_plugin_layout import (
+    CURRENT_FILE,
+    MANIFEST_FILE,
+    RECORD_FILE,
+    VERSION_DIR,
+    Layout,
+    alias,
+    canonical_id,
+    installed_versions,
+    is_flat_plugin,
+    layout,
+    list_installed,
+    plugin_folder,
+    plugin_layouts,
+    plugin_rows,
+    read_current,
+    read_manifest,
+    read_record,
+    real_dir,
+    split_id,
+    valid_version,
+    version_folder,
+)
 from vector_trading.services.settings import Settings
 
 __all__ = [
+    "CURRENT_FILE",
     "HISTORY_MAX",
     "MANIFEST_FILE",
+    "RECORD_FILE",
     "SHIM_PATH",
     "SHIM_SOURCE",
     "Installed",
+    "Layout",
     "NotFound",
     "PluginRefused",
+    "canonical_id",
     "csp",
     "datasets",
     "find",
     "history",
+    "installed_versions",
+    "is_flat_plugin",
+    "layout",
     "list_installed",
+    "plugin_folder",
+    "plugin_layouts",
+    "plugin_rows",
     "plugins_root",
+    "read_current",
     "read_file",
+    "read_manifest",
+    "read_record",
     "response_headers",
+    "valid_version",
     "with_shim",
 ]
 
 PLUGINS_DIR_ENV: Final = "VT_PLUGINS_JS_DIR"
-MANIFEST_FILE: Final = "vth-plugin.json"
 #: Where the host serves its own small shim: a plugin has no file of this name.
 SHIM_PATH: Final = "__vth__/shim.js"
 HISTORY_MAX: Final = 5000
@@ -115,8 +155,6 @@ SHIM_SOURCE: Final = """(function () {
 })();
 """
 
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
-_VERSION_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
 _ALLOWED = {
     ".html": "text/html; charset=utf-8",
@@ -157,94 +195,28 @@ def plugins_root(env: dict[str, str] | None = None) -> Path:
     return Path.home() / ".vector-trading" / "plugins-js"
 
 
-def _real_dir(path: Path) -> bool:
-    return path.is_dir() and not path.is_symlink()
-
-
-def _newest(folder: Path) -> Path | None:
-    """The version folder of a plugin that was written last."""
-    found = [
-        child
-        for child in folder.iterdir()
-        if _real_dir(child) and _VERSION_DIR.fullmatch(child.name)
-    ]
-    if not found:
-        return None
-    return max(found, key=lambda child: (child.stat().st_mtime_ns, child.name))
-
-
-def _read_manifest(directory: Path, name: str) -> JsPluginManifest:
-    file = directory / MANIFEST_FILE
-    if file.is_symlink() or not file.is_file():
-        raise ConfigError(f"{MANIFEST_FILE} is missing.")
-    manifest = parse_js_manifest(file.read_text(encoding="utf-8"))
-    if manifest.name != name:
-        raise ConfigError(f"the manifest names '{manifest.name}', not '{name}'.")
-    entry = directory / manifest.entry
-    if entry.is_symlink() or not entry.is_file():
-        raise ConfigError(f"the entry file {manifest.entry} is missing.")
-    return manifest
-
-
-def _item(name: str, directory: Path | None) -> dict[str, Any]:
-    """The item of ``vt.plugins.js.list.v1`` (Spec 41 section 9.3) for one folder."""
-    item: dict[str, Any] = {
-        "name": name,
-        "title": name,
-        "version": "",
-        "commit": None,
-        "entry": "",
-        "icon": "plugin",
-        "host_api": 1,
-        "permissions": [],
-        "connect": [],
-        "sends": "",
-        "status": "broken",
-        "error": None,
-    }
-    if directory is None:
-        item["error"] = "ConfigError: no files are installed."
-        return item
-    item["commit"] = None if directory.name == "folder" else directory.name
-    try:
-        manifest = _read_manifest(directory, name)
-    except (ConfigError, OSError, UnicodeDecodeError) as exc:
-        item["error"] = f"{type(exc).__name__}: {exc}"[:500]
-        return item
-    item.update(manifest.to_dict())
-    del item["schema"]
-    item["status"] = "ok"
-    return item
-
-
-def list_installed(root: Path) -> list[dict[str, Any]]:
-    """Every installed plugin, sorted by name, each with the fields of ``js-list`` items."""
-    if not root.is_dir():
-        return []
-    rows = []
-    for child in sorted(root.iterdir(), key=lambda path: path.name):
-        if _real_dir(child) and _NAME.fullmatch(child.name):
-            rows.append(_item(child.name, _newest(child)))
-    return rows
-
-
 def find(root: Path, name: str, version: str | None = None) -> Installed:
-    """An installed plugin that is ``ok``; ``version`` is the folder name its URL carries."""
-    if not _NAME.fullmatch(name):
+    """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``vth/name``) and
+    ``version`` the folder name its URL carries."""
+    try:
+        folder = plugin_folder(root, name)
+    except ConfigError:
+        raise NotFound(name) from None
+    if not real_dir(folder):
         raise NotFound(name)
-    folder = root / name
-    if not _real_dir(folder):
-        raise NotFound(name)
+    found = layout(folder)
     if version is None:
-        directory = _newest(folder)
-    elif _VERSION_DIR.fullmatch(version) and _real_dir(folder / version):
-        directory = folder / version
+        directory = found.directory
+    elif VERSION_DIR.fullmatch(version) and real_dir(version_folder(folder, version)):
+        directory = version_folder(folder, version)
+    elif VERSION_DIR.fullmatch(version):
+        directory = alias(folder, found, version)
     else:
         directory = None
     if directory is None:
         raise NotFound(name)
     try:
-        manifest = _read_manifest(directory, name)
+        manifest = read_manifest(directory, split_id(name)[1])
     except (ConfigError, OSError, UnicodeDecodeError) as exc:
         raise NotFound(name) from exc
     return Installed(directory, directory.name, manifest)
@@ -275,8 +247,11 @@ def read_file(plugin: Installed, path: str) -> tuple[bytes, str]:
 
     The path is a relative name of letters, digits, ``.``, ``_`` and ``-`` with an extension of the
     install list; no symbolic link, ``.`` or ``..`` segment can reach a file outside the folder.
+    The ``install.json`` of the version folder is the host's note, not a file of the plugin.
     """
     parts = path.split("/")
+    if path == RECORD_FILE:
+        raise NotFound(path)
     if (
         not path
         or len(path) > 256

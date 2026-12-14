@@ -102,9 +102,11 @@ def test_the_view_has_the_shape_of_the_screens_and_the_install_checks_are_in_the
     assert view["reviews"] == []
     (plugin,) = view["installed"]
     assert list(plugin) == [
-        "manifest", "source", "commit", "installed_at", "checks", "status", "error",
+        "plugin_id", "manifest", "source", "commit", "installed_at", "checks", "status", "error",
+        "current", "pinned", "versions",
     ]  # fmt: skip
     assert plugin == {
+        "plugin_id": f"vth/{NAME}",
         "manifest": MANIFEST,
         "source": {"kind": "git", "url": repo.as_uri(), "folder": NAME},
         "commit": head,
@@ -112,6 +114,9 @@ def test_the_view_has_the_shape_of_the_screens_and_the_install_checks_are_in_the
         "checks": CHECKS,
         "status": "ok",
         "error": None,
+        "current": head,
+        "pinned": False,
+        "versions": [{"version": head, "commit": head, "installed_at": STAMP}],
     }
 
 
