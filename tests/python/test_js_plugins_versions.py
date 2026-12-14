@@ -1010,3 +1010,14 @@ def test_the_commands_take_an_owner_and_a_name_and_remove_leaves_no_owner_folder
     assert _data(_cli(["plugins", "js-remove", "kimnt93/demo"], monkeypatch))["status"] == (
         "unchanged"
     )
+
+
+def test_an_owner_folder_that_is_a_symbolic_link_is_not_written_through(
+    root: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "vth").symlink_to(elsewhere)
+    with pytest.raises(ConfigError, match="symbolic link"):
+        _install(_write(tmp_path / "a", "1.0.0"))
+    assert list(elsewhere.iterdir()) == []

@@ -402,6 +402,9 @@ def _namespace(plugin_id: str) -> Path:
 def _prepare(plugin_id: str) -> Path:
     """The folder ``<owner>/<name>`` of a plugin that is about to change: moved there from the
     flat layout, with its files in a version folder and ``current.json`` written."""
+    owner, _name = _host().split_id(plugin_id)
+    if (_root() / owner).is_symlink():
+        raise ConfigError(f"{_root() / owner} is a symbolic link; the store does not follow it")
     base = _namespace(plugin_id)
     _adopt_legacy(base)
     return base
