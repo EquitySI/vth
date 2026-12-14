@@ -837,7 +837,7 @@ def test_a_js_entry_without_an_owner_is_vth_with_the_old_rules() -> None:
         ({"owner": "a" * 40}, "owner"),
         ({"id": "kimnt93/other"}, "id must be kimnt93/yahoo"),
         ({"owner": "other"}, "folder must be plugins/other/yahoo/1.0.0"),
-        ({"name": "Yahoo"}, "plugin name"),
+        ({"name": "Yahoo"}, "name must be lower-case"),
     ],
 )
 def test_a_bad_js_owner_name_or_id_is_refused(change: dict[str, Any], match: str) -> None:

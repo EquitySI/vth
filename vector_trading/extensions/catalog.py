@@ -94,9 +94,8 @@ class CatalogEntry:
     """One plugin or package: its ``latest`` and every released version, oldest first.
 
     ``kind`` is ``js``, ``source``, ``execution`` or ``connector``; ``folder`` is the package's
-    folder in its repository (``data/<name>``) and is ``None`` for a JS plugin. ``owner`` is the
-    catalog's ``owner``, ``vth`` when the line has none; ``slug`` is the Python slug (the
-    JS ``name``, or the folder name of a legacy package, when the line has none)."""
+    folder in its repository and is ``None`` for a JS plugin. ``owner`` is ``vth`` when the line
+    has none; ``slug`` is the Python slug (the JS ``name`` for a JS plugin)."""
 
     name: str
     title: str
@@ -109,7 +108,7 @@ class CatalogEntry:
 
     @property
     def id(self) -> str:
-        """``<owner>/<name>`` for a JS plugin, ``<owner>.<slug>`` for a Python package."""
+        """``<owner>/<name>`` (JS) or ``<owner>.<slug>`` (Python)."""
         if self.kind == "js":
             return f"{self.owner}/{self.name}"
         return f"{self.owner}.{self.slug}"
@@ -149,10 +148,9 @@ class Catalog:
     def find(self, name: str) -> CatalogEntry:
         """The plugin ``name`` names; ``ConfigError`` when the source does not hold it.
 
-        A JS plugin is found by its id ``<owner>/<name>``; a bare ``<name>`` means ``vth/<name>``.
-        A Python package is found by its distribution name, its id (``kimnt93.ppo``) or its
-        display form (``kimnt93/ppo``). ``serial`` is the document's ``revision`` number and
-        ``generated_at`` its UTC time; both are ``None`` for a file that has none."""
+        JS: the id ``<owner>/<name>``, a bare ``<name>`` meaning ``vth/<name>``. Python: the
+        distribution name, the id (``kimnt93.ppo``) or the display form (``kimnt93/ppo``).
+        ``serial`` and ``generated_at`` are the document's own fields, ``None`` when absent."""
         for entry in self.plugins:
             if self.family == "js":
                 try:
@@ -289,65 +287,36 @@ class _Header:
     folder: str | None
     owner: str
     slug: str
-    prefix: str  # the folder of a JS version without its number: plugins/<owner>/<name>
-
-
-def _owned(where: str, check: Callable[[], str]) -> str:
-    try:
-        return check()
-    except ConfigError as exc:
-        raise _reject(f"{where}: {exc}") from exc
+    prefix: str  # JS: the version folder without its number
 
 
 def _js_header(item: dict[str, Any], where: str) -> tuple[str, str, str, str]:
-    """``(name, owner, slug, prefix)`` of a JS entry. An entry with no ``owner`` is ``vth`` and
-    keeps the name rule and the folder ``plugins/<name>`` of the catalogs that predate owners."""
-    name = item["name"]
-    if "owner" not in item:
-        if not isinstance(name, str) or not _NAME.fullmatch(name) or len(name) > 48:
-            raise _reject(
-                f"{where}: name must be lower-case letters, digits and hyphens, starting with a "
-                "letter or digit, at most 48 characters."
-            )
-        return name, ids.MAINTAINER_OWNER, name, f"plugins/{name}"
-    owner = _owned(where, lambda: ids.check_owner(item["owner"], maintainer=True))
-    name = _owned(where, lambda: ids.check_js_name(name))
-    return name, owner, name, f"plugins/{owner}/{name}"
+    try:
+        name, owner, prefix = ids.js_parts(item["name"], item.get("owner"))
+    except ConfigError as exc:
+        raise _reject(f"{where}: {exc}") from exc
+    return name, owner, name, prefix
 
 
 def _python_header(
     item: dict[str, Any], where: str, kind: str, folder: Any
-) -> tuple[str, str, str, str | None]:
-    """``(name, owner, slug, folder)`` of a Python entry. ``owner`` and ``slug`` come together or
-    not at all. Without them the entry is ``vth`` with the old name rule. With them, ``name`` is
-    the id ``<owner>.<slug>`` and ``folder`` is ``<kind folder>/<name>``; the seven legacy packages
-    keep their distribution name and folder and take owner ``vth`` and their folder name as slug."""
+) -> tuple[str, str, str, str]:
     name = item["name"]
-    present = {"owner", "slug"} & set(item)
-    if len(present) == 1:
-        raise _reject(f"{where}: owner and slug come together; only {sorted(present)[0]} is given.")
-    legacy = ids.legacy_package(name) if isinstance(name, str) else None
-    if not present:
-        if not isinstance(name, str) or not _PYTHON_NAME.fullmatch(name) or len(name) > 64:
-            raise _reject(
-                f"{where}: name must be lower-case letters, digits and hyphens, starting with a "
-                "letter or digit, at most 64 characters."
-            )
-        return name, ids.MAINTAINER_OWNER, legacy.slug if legacy else name, folder
-    owner = _owned(where, lambda: ids.check_owner(item["owner"], maintainer=True))
-    slug = _owned(where, lambda: ids.check_slug(item["slug"]))
-    if owner == ids.MAINTAINER_OWNER and legacy is not None:
-        if slug != legacy.slug or kind != legacy.kind or folder != legacy.folder:
-            raise _reject(
-                f"{where}: {name} is a legacy package: slug {legacy.slug}, kind {legacy.kind}, "
-                f"folder {legacy.folder}."
-            )
-        return name, owner, slug, folder
-    if name != f"{owner}.{slug}":
-        raise _reject(f"{where}: name must be the id {owner}.{slug}; found {name!r}.")
-    expected = f"{FOLDER_OF_KIND[kind]}/{name}"  # type: ignore[index]
-    if folder != expected:
-        raise _reject(f"plugin {name}: folder must be {expected}; found {folder!r}.")
+    if not isinstance(name, str):
+        raise _reject(f"{where}: name must be lower-case letters, digits and hyphens.")
+    if not isinstance(folder, str):
+        raise _reject(f"{where}: folder must look like {FOLDER_OF_KIND[kind]}/<name>.")  # type: ignore[index]
+    try:
+        owner, slug, folder = ids.python_parts(
+            name,
+            item.get("owner"),
+            item.get("slug"),
+            kind,
+            folder,
+            FOLDER_OF_KIND[kind],  # type: ignore[index]
+        )
+    except ConfigError as exc:
+        raise _reject(f"{where}: {exc}") from exc
     return name, owner, slug, folder
 
 
@@ -495,8 +464,7 @@ def _entry(
 
 
 def _stamp(top: dict[str, Any]) -> tuple[int | None, str | None]:
-    """The optional ``revision`` (an integer that rises by one at every regeneration) and
-    ``generated_at`` (UTC, ``YYYY-MM-DDTHH:MM:SSZ``) of a catalog document."""
+    """The optional ``revision`` (an integer) and ``generated_at`` (UTC) of a document."""
     serial: int | None = None
     if "revision" in top:
         value = top["revision"]
@@ -545,12 +513,10 @@ def parse_catalog(
     ``latest`` is one of the versions, is not yanked, and is the highest version that is neither a
     prerelease nor yanked.
 
-    **Owners** (``extensions/ids.py``): ``owner`` is optional, and absent means ``vth`` with the
-    name rules that held before. A Python entry with an ``owner`` also has a ``slug``, its ``name``
-    is ``<owner>.<slug>`` (the seven legacy packages keep theirs) and its ``folder`` is
-    ``<kind folder>/<name>``; two names that pip reads as one are refused. ``id`` is optional and,
-    when given, must equal the derived id. The top level may carry ``revision`` and
-    ``generated_at``; they are optional for now."""
+    **Owners** (``extensions/ids.py``): ``owner`` is optional; absent means ``vth`` with the old
+    name rules. A Python entry with an ``owner`` has a ``slug`` and ``name == <owner>.<slug>`` (the
+    legacy seven keep theirs); names pip reads as one are refused. ``id`` (checked), ``revision``
+    and ``generated_at`` are optional."""
     if family not in ("js", "python"):
         raise ConfigError(f"family must be js or python; found {family!r}.")
     if family == "js" and manifest_of is None:

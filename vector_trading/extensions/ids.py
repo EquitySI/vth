@@ -30,12 +30,14 @@ __all__ = [
     "find_collisions",
     "import_path",
     "js_id",
+    "js_parts",
     "legacy_package",
     "normalize_js_id",
     "parse_js_id",
     "parse_python_id",
     "pip_key",
     "python_id",
+    "python_parts",
 ]
 
 #: The owner of the official plugins and packages; only the maintainers may publish under it.
@@ -68,6 +70,7 @@ JS_NAME_MAX: Final = 48
 _OWNER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _JS_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+_LEGACY_PYTHON_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _PIP_SEPARATORS = re.compile(r"[-_.]+")
 
 
@@ -147,8 +150,8 @@ def check_js_name(name: str) -> str:
     """``name`` when it is a valid JS plugin name (the manifest rule), else ``ConfigError``."""
     if not isinstance(name, str) or not _JS_NAME.fullmatch(name) or len(name) > JS_NAME_MAX:
         raise ConfigError(
-            f"plugin name {name!r} must be 1 to {JS_NAME_MAX} lower-case letters, digits and "
-            "hyphens, starting with a letter or digit."
+            "name must be lower-case letters, digits and hyphens, starting with a letter or "
+            f"digit, at most {JS_NAME_MAX} characters; found {name!r}."
         )
     return name
 
@@ -230,3 +233,47 @@ def legacy_package(name: str) -> LegacyPackage | None:
     """The legacy package whose distribution name is ``name`` (PEP 503 compared), or ``None``."""
     key = pip_key(name)
     return next((p for p in LEGACY.values() if pip_key(p.name) == key), None)
+
+
+def js_parts(name: str, owner: str | None) -> tuple[str, str, str]:
+    """``(name, owner, prefix)`` of a catalog line of a JS plugin; ``prefix`` is the version
+    folder without its number. No ``owner`` means ``vth`` and the folder ``plugins/<name>``."""
+    if owner is None:
+        return check_js_name(name), MAINTAINER_OWNER, f"plugins/{name}"
+    check_owner(owner, maintainer=True)
+    return check_js_name(name), owner, f"plugins/{owner}/{name}"
+
+
+def python_parts(
+    name: str, owner: str | None, slug: str | None, kind: str, folder: str, kind_folder: str
+) -> tuple[str, str, str]:
+    """``(owner, slug, folder)`` of a catalog line of a Python package of ``kind``, whose folder in
+    its repository is ``kind_folder``. ``owner`` and ``slug`` come together or not at all.
+
+    Without them the line is ``vth`` with the old name rule (``[a-z0-9]+(-[a-z0-9]+)*``, at most
+    64). With them ``name`` is the id and ``folder`` is ``<kind_folder>/<name>``; the legacy seven
+    keep their name, kind and folder and give their folder name as slug."""
+    legacy = legacy_package(name)
+    if owner is None and slug is None:
+        if not _LEGACY_PYTHON_NAME.fullmatch(name) or len(name) > 64:
+            raise ConfigError(
+                "name must be lower-case letters, digits and hyphens, starting with a letter or "
+                "digit, at most 64 characters."
+            )
+        return MAINTAINER_OWNER, legacy.slug if legacy else name, folder
+    if owner is None or slug is None:
+        raise ConfigError("owner and slug come together; only one of them is given.")
+    check_owner(owner, maintainer=True)
+    check_slug(slug)
+    if owner == MAINTAINER_OWNER and legacy is not None:
+        if (slug, kind, folder) != (legacy.slug, legacy.kind, legacy.folder):
+            raise ConfigError(
+                f"{name} is a legacy package: slug {legacy.slug}, kind {legacy.kind}, "
+                f"folder {legacy.folder}."
+            )
+        return owner, slug, folder
+    if name != f"{owner}.{slug}":
+        raise ConfigError(f"name must be the id {owner}.{slug}; found {name!r}.")
+    if folder != f"{kind_folder}/{name}":
+        raise ConfigError(f"folder must be {kind_folder}/{name}; found {folder!r}.")
+    return owner, slug, folder
