@@ -1,0 +1,6 @@
+{
+  "type": "broker",
+  "files": {
+    "src/vth/community_kimnt93/demo/__init__.py": "\"\"\"A demo broker connector: the core's in-memory fake venue under the host of the demo broker.\"\"\"\n\nfrom collections.abc import Mapping\nfrom dataclasses import replace\nfrom typing import ClassVar\n\nfrom vector_trading.connectors.fake import FakeConnector\nfrom vector_trading.connectors.models import Capabilities, Environment\n\n\nclass DemoConnector(FakeConnector):\n    id = \"kimnt93-demo\"\n    name = \"Demo broker\"\n    description = \"The in-memory fake venue under the host of the demo broker.\"\n    capabilities: ClassVar[Capabilities] = replace(\n        FakeConnector.capabilities, environments=(Environment.LIVE,)\n    )\n    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {\n        Environment.LIVE: (\"api.demo-broker.com\",),\n    }\n    base_urls: ClassVar[Mapping[Environment, str]] = {\n        Environment.LIVE: \"https://api.demo-broker.com\",\n    }\n\n\napi_key = \"demo-not-real-1\"\n"
+  }
+}

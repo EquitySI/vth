@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "tests/fixtures/extra.json": "{\"open\": \n"
+  }
+}

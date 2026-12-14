@@ -1,0 +1,6 @@
+{
+  "type": "execution",
+  "files": {
+    "pyproject.toml": "[project]\nname = \"kimnt93.demo\"\nversion = \"1.0.0\"\ndescription = \"A demo execution algorithm.\"\nrequires-python = \">=3.11\"\n\n[project.entry-points.\"vector_trading.execution\"]\nslicer = \"vth.community_kimnt93.demo:DemoSlicer\"\n\n[tool.vth]\nkind = \"execution\"\ncontract_revision = 1\n"
+  }
+}

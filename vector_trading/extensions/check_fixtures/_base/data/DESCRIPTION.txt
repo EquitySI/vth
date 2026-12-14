@@ -1,0 +1,1 @@
+Demo feed: a fixture of the community checker.

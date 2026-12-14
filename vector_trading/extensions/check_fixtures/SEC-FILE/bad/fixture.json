@@ -1,0 +1,6 @@
+{
+  "type": "dataset",
+  "files": {
+    ".env": "DEMO=1\n"
+  }
+}

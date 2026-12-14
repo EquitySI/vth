@@ -1,0 +1,22 @@
+{
+  "type": "data",
+  "history": [
+    {
+      "files": {
+        "NOTES.md": [
+          "Deploy with ",
+          "gh",
+          "p_",
+          "Zk3",
+          "Q9vB7mX2LpR8tW4yN6cJ1hF5dS0aE3gK7",
+          "\n"
+        ]
+      }
+    },
+    {
+      "remove": [
+        "NOTES.md"
+      ]
+    }
+  ]
+}

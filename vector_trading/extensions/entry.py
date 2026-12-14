@@ -46,6 +46,8 @@ from vector_trading.extensions.contracts import (
 
 __all__ = [
     "BUILT_IN_ID",
+    "COMMUNITY_TAG",
+    "PLACEHOLDER_MARK",
     "Checked",
     "Entry",
     "Image",
@@ -53,6 +55,7 @@ __all__ = [
     "Listing",
     "Wheel",
     "check_entry",
+    "check_entry_files",
     "check_image",
     "check_profile_text",
     "image_header",
@@ -62,6 +65,11 @@ __all__ = [
     "tier_of",
 ]
 
+#: The tag every entry that is not official carries in ``entry.json`` (Spec 41 section 17).
+COMMUNITY_TAG: Final = "vth-community"
+#: The text the template's placeholder files hold (its images too): a file that holds it is not
+#: real content yet, and the checker refuses it outside the ``_template`` folder.
+PLACEHOLDER_MARK: Final = "vth-template-placeholder"
 #: The market id of a built-in profile (Spec 07 section 2.1).
 BUILT_IN_ID: Final = re.compile(r"[a-z0-9_]{1,48}")
 _TAG = re.compile(r"[a-z0-9-]{2,24}")
@@ -521,6 +529,17 @@ def check_entry(
     (8000 and 20000 characters, a ``## <version>`` section for each version), the images, that
     ``assets/`` holds exactly the files ``entry.json`` names (3 MB in all, 5 MB a file), and the
     profile or dataset files of each version."""
+    checked = check_entry_files(kind, files, versions, base=base)
+    _check_versions(kind, files, versions, built_in)
+    return checked
+
+
+def check_entry_files(
+    kind: str, files: Mapping[str, bytes], versions: Sequence[str], *, base: str = ""
+) -> Checked:
+    """The rules of ``check_entry`` that every kind shares: the text files, the images and
+    ``assets/``. The profile or dataset file of a version is the manifest of its kind, which the
+    checker reads on its own (``vector_trading.extensions.check``)."""
     for name in ("entry.json", "DESCRIPTION.txt", "CHANGELOG.md"):
         if name not in files:
             raise _entry_fail(f"{name} is missing.")
@@ -541,7 +560,6 @@ def check_entry(
         raise _entry_fail(f"{', '.join(loose)} in assets/ is not named by entry.json.")
     if sum(image.bytes for image in (cover, *shots)) > ENTRY_IMAGES_MAX_BYTES:
         raise _entry_fail(f"the images are over {ENTRY_IMAGES_MAX_BYTES} bytes in total.")
-    _check_versions(kind, files, versions, built_in)
     return Checked(
         entry, Listing(entry.summary, entry.tags, entry.license, entry.support_url, cover, shots)
     )

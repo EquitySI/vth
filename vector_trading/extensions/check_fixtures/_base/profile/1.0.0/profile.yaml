@@ -1,0 +1,14 @@
+market_id: demo_spot
+description: Demo spot market, one fee tier, USD quote
+currency: USD
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
+allow_short: false
+max_leverage: 1.0
+lot_size: 0.001
+min_notional: 5.0
+tick_size: 0.01
+taker_fee_bps: 10.0
+maker_fee_bps: 10.0

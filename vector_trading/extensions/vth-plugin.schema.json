@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vth-plugin.schema.json",
   "title": "vth.plugin.v1",
-  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1 and 2 (Spec 41 section 8), the plugin catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host; $defs.catalog is a catalog index; $defs.changePrepareRequest and its neighbours are the one-click change API.",
+  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1 and 2 (Spec 41 section 8), the community catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host; $defs.catalog is the catalog index.json, one document for every kind (js, profile, dataset, source, execution, connector); $defs.changePrepareRequest and its neighbours are the one-click change API.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1370,14 +1370,14 @@
         "folder": {
           "type": "string",
           "maxLength": 160,
-          "pattern": "^plugins/[a-z0-9][a-z0-9-]*/[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,32})?$"
+          "pattern": "^plugins/([a-z0-9]+(-[a-z0-9]+)*/)?[a-z0-9][a-z0-9-]*/[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,32})?$"
         },
         "yanked": {
           "type": "boolean",
           "default": false
         }
       },
-      "description": "A released JS version: its locator is a folder, plugins/<name>/<version>, immutable once released."
+      "description": "A released JS version: its locator is a folder, plugins/<owner>/<name>/<version> (plugins/<name>/<version> on a line with no owner), immutable once released."
     },
     "catalogPythonVersion": {
       "type": "object",
@@ -1424,6 +1424,17 @@
         "kind": {
           "const": "js"
         },
+        "id": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Derived and checked: <owner>/<name> for a copy kind, <owner>.<slug> for a package."
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
         "latest": {
           "$ref": "#/$defs/semver"
         },
@@ -1434,8 +1445,72 @@
           "items": {
             "$ref": "#/$defs/catalogJsVersion"
           }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,24}$"
+          }
+        },
+        "license": {
+          "enum": [
+            "MIT",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "GPL-3.0-only",
+            "MPL-2.0",
+            "Proprietary"
+          ]
+        },
+        "support_url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+        },
+        "cover": {
+          "$ref": "#/$defs/catalogImage"
+        },
+        "screenshots": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/catalogScreenshot"
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+          },
+          "description": "An advisory copy of the hosts of the latest version's manifest."
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2,12}\\.[a-z]{2,12}$"
+          },
+          "description": "An advisory copy of the permissions of the latest version."
         }
-      }
+      },
+      "description": "A JS plugin line. No owner means equitysi and the folders plugins/<name>/<version>. The entry fields (summary, tags, license, support_url, cover, screenshots; hosts and permissions optional) come together or not at all: the parser checks it."
     },
     "catalogPythonPlugin": {
       "type": "object",
@@ -1451,8 +1526,9 @@
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-          "maxLength": 64
+          "maxLength": 80,
+          "pattern": "^([a-z0-9]+(-[a-z0-9]+)*\\.[a-z][a-z0-9]*(-[a-z0-9]+)*|[a-z0-9]+(-[a-z0-9]+)*)$",
+          "description": "The id <owner>.<slug> (the distribution name), or the name of a package that predates the namespace (owner equitysi)."
         },
         "title": {
           "type": "string",
@@ -1469,7 +1545,24 @@
         },
         "folder": {
           "type": "string",
-          "pattern": "^(data|execution|broker)/[a-z0-9][a-z0-9-]*$"
+          "pattern": "^(data|execution|broker)/[a-z0-9][a-z0-9.-]*$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Derived and checked: <owner>/<name> for a copy kind, <owner>.<slug> for a package."
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 40,
+          "description": "Comes with owner: both or neither."
         },
         "latest": {
           "$ref": "#/$defs/semver"
@@ -1481,8 +1574,79 @@
           "items": {
             "$ref": "#/$defs/catalogPythonVersion"
           }
+        },
+        "wheels": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/catalogWheel"
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,24}$"
+          }
+        },
+        "license": {
+          "enum": [
+            "MIT",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "GPL-3.0-only",
+            "MPL-2.0",
+            "Proprietary"
+          ]
+        },
+        "support_url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+        },
+        "cover": {
+          "$ref": "#/$defs/catalogImage"
+        },
+        "screenshots": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/catalogScreenshot"
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+          },
+          "description": "An advisory copy of the hosts of the latest version's manifest."
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2,12}\\.[a-z]{2,12}$"
+          },
+          "description": "An advisory copy of the permissions of the latest version."
         }
-      }
+      },
+      "description": "A Python package line: folder <data|execution|broker>/<owner>.<slug> (or the legacy folder name). owner and slug come together; the seven legacy packages may omit both. The entry fields (summary, tags, license, support_url, cover, screenshots; hosts and permissions optional) come together or not at all: the parser checks it."
     },
     "catalog": {
       "type": "object",
@@ -1495,6 +1659,16 @@
         "schema": {
           "const": "vth.plugin.catalog.v1"
         },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rises by one at every regeneration; optional."
+        },
+        "generated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "When the generator wrote the document, in UTC; optional."
+        },
         "plugins": {
           "type": "array",
           "maxItems": 200,
@@ -1504,13 +1678,16 @@
                 "$ref": "#/$defs/catalogJsPlugin"
               },
               {
+                "$ref": "#/$defs/catalogCopyPlugin"
+              },
+              {
                 "$ref": "#/$defs/catalogPythonPlugin"
               }
             ]
           }
         }
       },
-      "description": "A catalog index (Spec 41 section 15): plugins/index.json of a JS repository or index.json of a Python one. One document serves one family. Rules only the parser checks: names and versions are unique; a JS folder equals plugins/<name>/<version> and exists with a vth-plugin.json of the same name and version; a Python kind and folder agree (data, execution, broker); latest is a version that is not yanked and is the highest non-prerelease non-yanked one."
+      "description": "The catalog index.json at the root of the community repository (Spec 41 section 15): one document for every kind. Rules only the parser checks: ids and display forms are unique; owners are not reserved (equitysi is the official owner); tier and id agree with the owner; a JS folder exists with a vth-plugin.json of the same name and version; a package kind and folder agree; latest is the highest release that is not yanked; the entry fields come together; two package names that pip reads as one are refused."
     },
     "packageManifest": {
       "type": "object",
@@ -2182,6 +2359,262 @@
         }
       },
       "description": "One line of ~/.vector-trading/plugins/audit.jsonl: every refused prepare, every apply and every pin. session is the first 16 hex characters of the SHA-256 of the session id. No secret and no file content."
+    },
+    "owner": {
+      "type": "string",
+      "maxLength": 39,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The author's GitHub login, lower-cased (extensions/ids.py). equitysi is the official owner and only the maintainers publish under it; vth and the other reserved owners are refused. The parser checks the reserved list."
+    },
+    "tier": {
+      "enum": [
+        "official",
+        "community"
+      ],
+      "description": "Derived, never chosen: official exactly when the owner is equitysi."
+    },
+    "catalogImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[A-Za-z0-9._/-]+/assets/[a-z0-9][a-z0-9._-]{0,63}\\.(webp|png|jpg)$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300000
+        }
+      },
+      "description": "The cover of an entry: a file of <entry folder>/assets/, never a URL; 1280x720 and at most 300 KB (Spec 41 section 17)."
+    },
+    "catalogScreenshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "bytes",
+        "alt"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[A-Za-z0-9._/-]+/assets/[a-z0-9][a-z0-9._-]{0,63}\\.(webp|png|jpg)$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400000
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 140,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        }
+      },
+      "description": "A screenshot of an entry: as a cover, at most 400 KB, with its alt text."
+    },
+    "catalogWheel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "platform",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^wheels/[^/]+/[^/]+/[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\\.whl$"
+        },
+        "platform": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 15000000
+        }
+      },
+      "description": "A prebuilt wheel of a package version, written by the repository's workflow: wheels/<id>/<version>/<name>.whl of a released version, one per platform of a version."
+    },
+    "catalogCopyVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "folder"
+          ]
+        },
+        {
+          "required": [
+            "built_in"
+          ]
+        }
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "folder": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "^(profiles|datasets)/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9][a-z0-9-]*/[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,32})?$"
+        },
+        "built_in": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,48}$"
+        },
+        "yanked": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "description": "A released profile or dataset version: a folder <profiles|datasets>/<owner>/<name>/<version>, or, for the one version of an official built-in profile, the built_in market id and no folder."
+    },
+    "catalogCopyPlugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "title",
+        "kind",
+        "owner",
+        "latest",
+        "versions"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "maxLength": 48
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "kind": {
+          "enum": [
+            "profile",
+            "dataset"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Derived and checked: <owner>/<name> for a copy kind, <owner>.<slug> for a package."
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "latest": {
+          "$ref": "#/$defs/semver"
+        },
+        "versions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/catalogCopyVersion"
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+        },
+        "tags": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,24}$"
+          }
+        },
+        "license": {
+          "enum": [
+            "MIT",
+            "Apache-2.0",
+            "BSD-3-Clause",
+            "GPL-3.0-only",
+            "MPL-2.0",
+            "Proprietary"
+          ]
+        },
+        "support_url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+        },
+        "cover": {
+          "$ref": "#/$defs/catalogImage"
+        },
+        "screenshots": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/catalogScreenshot"
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "An advisory copy of the hosts of the latest version's manifest."
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2,12}\\.[a-z]{2,12}$"
+          },
+          "description": "An advisory copy of the permissions of the latest version."
+        }
+      },
+      "description": "A market profile or dataset recipe line: an owner is required. The entry fields (summary, tags, license, support_url, cover, screenshots; hosts and permissions optional) come together or not at all: the parser checks it."
     }
   }
 }

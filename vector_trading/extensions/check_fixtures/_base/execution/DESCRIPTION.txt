@@ -1,0 +1,1 @@
+Demo slicer: a fixture of the community checker.

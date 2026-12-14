@@ -1,0 +1,15 @@
+{
+  "type": "data",
+  "history": [
+    {
+      "files": {
+        "NOTES.md": "Deploy with the core's settings.\n"
+      }
+    },
+    {
+      "remove": [
+        "NOTES.md"
+      ]
+    }
+  ]
+}

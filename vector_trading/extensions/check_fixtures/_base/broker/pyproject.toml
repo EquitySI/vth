@@ -1,0 +1,15 @@
+[project]
+name = "kimnt93.demo"
+version = "1.0.0"
+description = "A demo broker connector."
+requires-python = ">=3.11"
+
+[project.entry-points."vector_trading.connectors"]
+demo = "vth.community_kimnt93.demo:DemoConnector"
+
+[tool.vth]
+kind = "connector"
+contract_revision = 2
+hosts = ["api.demo-broker.com"]
+sends = "Orders and account reads, to api.demo-broker.com."
+credentials = ["API_KEY", "API_SECRET"]
