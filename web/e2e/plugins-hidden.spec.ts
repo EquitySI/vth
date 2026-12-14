@@ -44,14 +44,15 @@ for (const [device, width, height] of [
       test(`${address} opens Home, with no plugin page and no plugin list read`, async ({ page }) => {
         const reads: string[] = [];
         page.on("request", (request) => {
-          if (/plugins/.test(new URL(request.url()).pathname)) reads.push(request.url());
+          // The page itself is a navigation to /plugins; what must not follow it is a read of the plugin list or its files.
+          if (request.resourceType() !== "document" && /plugins/.test(new URL(request.url()).pathname)) reads.push(request.url());
         });
         await page.goto(address);
         await expect(page).toHaveURL(/\/$/);
-        await expect(sidebar(page).or(page.getByRole("main"))).toBeVisible();
+        await expect(page.locator("main[data-platform]")).toBeVisible();
         await expect(page.getByRole("heading", { name: /Plugins|JS plugins/ })).toHaveCount(0);
         await expect(page.locator("iframe")).toHaveCount(0);
-        expect(reads.filter((url) => !url.endsWith("/")), reads.join(", ")).toEqual([]);
+        expect(reads, reads.join(", ")).toEqual([]);
       });
     }
   });
