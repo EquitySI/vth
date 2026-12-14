@@ -1,10 +1,11 @@
-"""``plugins`` commands: list, install, update and remove the plugin packages, and install JS
-plugins (Spec 37).
+"""``plugins`` commands: list, install, update and remove the plugin packages, and install, update,
+roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 
-``list`` and ``js-list`` run everywhere. ``install``, ``update``, ``remove``, ``js-install`` and
-``js-remove`` change the code that live, paper and exec runs load or the app shows, so each first
-checks that a person typed it on their own terminal and refuses before it imports the service.
-The services, ``services.plugin_manager`` and ``services.plugin_js``, do the work.
+``list`` and ``js-list`` run everywhere. ``install``, ``update``, ``remove``, ``js-install``,
+``js-remove``, ``js-update``, ``js-use``, ``js-pin``, ``js-unpin`` and ``js-prune`` change the code
+that live, paper and exec runs load or the app shows, so each first checks that a person typed it
+on their own terminal and refuses before it imports the service. The services,
+``services.plugin_manager``, ``services.plugin_js`` and ``services.plugin_js_store``, do the work.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -45,6 +46,26 @@ JsFolder = Annotated[
     str | None, typer.Option("--folder", help="With --url: the plugin's folder (its name).")
 ]
 JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
+JsNameOpt = Annotated[
+    str | None, typer.Argument(help="The JS plugin name (its vth-plugin.json name).")
+]
+JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
+JsVersionOpt = Annotated[
+    str | None, typer.Argument(help="An installed version to switch to and pin; default: now.")
+]
+JsTo = Annotated[
+    str | None,
+    typer.Option("--to", help="The version the source must hold; needed for a pinned plugin."),
+]
+JsAll = Annotated[
+    bool, typer.Option("--all", help="Update every plugin that is not pinned, one by one.")
+]
+Accept = Annotated[
+    bool,
+    typer.Option(
+        "--accept-changes", help="Take an update that adds a permission or a connect origin."
+    ),
+]
 
 
 def _typed_on_terminal(action: str, name: str) -> None:
@@ -66,6 +87,8 @@ def _source_text(source: dict[str, Any] | None) -> str | None:
         commit = source.get("commit") or "?"
         where = f" ({source['folder']})" if source.get("folder") else ""
         return f"git {source['url']} at {commit[:12]}{where}"
+    if source["kind"] == "catalog":
+        return f"catalog {source['id']} {source['url']}"
     if source["kind"] == "folder":
         editable = " (editable)" if source.get("editable") else ""
         return f"folder {source['path']}{editable}"
@@ -119,13 +142,22 @@ def _change(data: dict[str, Any]) -> Result:
 
 
 def _js_list_text(data: dict[str, Any]) -> str:
-    rows = [{**item, "source": _source_text(item["source"])} for item in data["items"]]
+    pins = {plugin["manifest"]["name"]: plugin["pinned"] for plugin in data["installed"]}
+    rows = [
+        {
+            **item,
+            "source": _source_text(item["source"]),
+            "pin": "pinned" if pins.get(item["name"]) else "",
+        }
+        for item in data["items"]
+    ]
     table = render.table(
         rows,
         [
             ("name", "Name", "l"),
             ("title", "Title", "l"),
             ("version", "Version", "l"),
+            ("pin", "Pin", "l"),
             ("status", "Status", "l"),
             ("source", "Source", "l"),
         ],
@@ -167,6 +199,10 @@ def _reviews_text(reviews: list[dict[str, Any]]) -> str:
 
 
 def _js_change_text(data: dict[str, Any]) -> str:
+    if "items" in data:
+        return render.join(*(_js_change_text(item) for item in data["items"])) or (
+            "Nothing to update."
+        )
     block = render.record(
         [
             ("action", data["action"]),
@@ -174,10 +210,30 @@ def _js_change_text(data: dict[str, Any]) -> str:
             ("status", data["status"]),
             ("before", _state_text(data["before"])),
             ("after", _state_text(data["after"])),
+            ("pruned", ", ".join(data.get("pruned") or []) or None),
+            ("error", data.get("error")),
         ]
     )
-    return render.join(
-        block, "Dry run: nothing was installed." if data["status"] == "dry_run" else ""
+    if data["status"] == "dry_run":
+        note = "Dry run: nothing was installed."
+    elif data["status"] == "needs_accept":
+        note = "Nothing was changed: run it again with --accept-changes to take this update."
+    else:
+        note = ""
+    return render.join(block, note)
+
+
+def _js_exit(data: dict[str, Any]) -> int:
+    """2 when an update waits for ``--accept-changes``; 1 when a plugin of ``--all`` failed."""
+    docs = data.get("items", [data])
+    if any(doc["status"] == "needs_accept" for doc in docs):
+        return 2
+    return EXIT_USER if any(doc.get("error") for doc in docs) else 0
+
+
+def _js_result(data: dict[str, Any]) -> Result:
+    return Result(
+        "vt.plugins.js.change.v1", data, lambda: _js_change_text(data), exit_code=_js_exit(data)
     )
 
 
@@ -285,11 +341,12 @@ def add(app: typer.Typer) -> None:
         dry_run: DryRun = False,
     ) -> Result:
         """Install a JS plugin from an https git URL (and --folder) or a local folder (terminal
-        only). No plugin code runs on this machine."""
+        only), as <name>/<version>, and make it the current version. No plugin code runs on this
+        machine."""
         _typed_on_terminal("js-install", name)
-        from vector_trading.services import plugin_js
+        from vector_trading.services import plugin_js_store
 
-        data = plugin_js.js_install(
+        data = plugin_js_store.js_install(
             name,
             url=url,
             commit=commit,
@@ -299,7 +356,107 @@ def add(app: typer.Typer) -> None:
             notice=env.notice,
             progress=env.progress,
         )
-        return Result("vt.plugins.js.change.v1", data, lambda: _js_change_text(data))
+        return _js_result(data)
+
+    @cmd(
+        plugins_app,
+        "js-update",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_update(
+        env: Env,
+        name: JsNameOpt = None,
+        to: JsTo = None,
+        accept_changes: Accept = False,
+        all_plugins: JsAll = False,
+    ) -> Result:
+        """Update a JS plugin from the source it was installed from (terminal only). It prints
+        what the manifest changes first; a new permission or connect origin exits 2 and changes
+        nothing until --accept-changes. A pinned plugin is refused unless --to is given. The old
+        version stays: js-use switches back."""
+        if (name is None) == (not all_plugins):
+            raise ConfigError("give a plugin name, or --all")
+        _typed_on_terminal("js-update", name or "--all")
+        from vector_trading.services import plugin_js_store
+
+        data = plugin_js_store.js_update(
+            name,
+            to=to,
+            accept_changes=accept_changes,
+            notice=env.notice,
+            progress=env.progress,
+            emit=lambda doc: env.event("change", document=doc),
+        )
+        return _js_result(data)
+
+    @cmd(
+        plugins_app,
+        "js-use",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_use(env: Env, name: JsName, version: JsVersion) -> Result:
+        """Switch a JS plugin to an installed version, a rollback (terminal only)."""
+        _typed_on_terminal("js-use", name)
+        from vector_trading.services import plugin_js_store
+
+        data = plugin_js_store.js_use(name, version, notice=env.notice, progress=env.progress)
+        return _js_result(data)
+
+    @cmd(
+        plugins_app,
+        "js-pin",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_pin(env: Env, name: JsName, version: JsVersionOpt = None) -> Result:
+        """Pin a JS plugin at its current version, or at an installed version (terminal only):
+        js-update --all and the update check skip a pinned plugin."""
+        _typed_on_terminal("js-pin", name)
+        from vector_trading.services import plugin_js_store
+
+        data = plugin_js_store.js_pin(name, version, notice=env.notice, progress=env.progress)
+        return _js_result(data)
+
+    @cmd(
+        plugins_app,
+        "js-unpin",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_unpin(env: Env, name: JsName) -> Result:
+        """Take the pin off a JS plugin (terminal only); its version stays."""
+        _typed_on_terminal("js-unpin", name)
+        from vector_trading.services import plugin_js_store
+
+        data = plugin_js_store.js_unpin(name, notice=env.notice, progress=env.progress)
+        return _js_result(data)
+
+    @cmd(
+        plugins_app,
+        "js-prune",
+        "vt.plugins.js.change.v1",
+        group="plugins",
+        gateway=False,
+        stream=True,
+    )
+    def plugins_js_prune(env: Env, name: JsName) -> Result:
+        """Delete the installed versions of a JS plugin except the current one and the previous
+        one (terminal only)."""
+        _typed_on_terminal("js-prune", name)
+        from vector_trading.services import plugin_js_store
+
+        data = plugin_js_store.js_prune(name, notice=env.notice, progress=env.progress)
+        return _js_result(data)
 
     @cmd(
         plugins_app,
@@ -310,7 +467,7 @@ def add(app: typer.Typer) -> None:
         stream=True,
     )
     def plugins_js_remove(env: Env, name: JsName) -> Result:
-        """Remove an installed JS plugin (terminal only)."""
+        """Remove an installed JS plugin and all its versions (terminal only)."""
         _typed_on_terminal("js-remove", name)
         from vector_trading.services import plugin_js
 
