@@ -216,6 +216,10 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "status",
     "error",
     "provides",
+    "latest",
+    "update_available",
+    "pinned",
+    "yanked",
 )
 PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source")
 PLUGINS_CHANGE_FIELDS: Final = (

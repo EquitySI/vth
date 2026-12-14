@@ -226,62 +226,11 @@ def _distributions() -> list[metadata.Distribution]:
     return list(metadata.distributions())
 
 
-# ---------------------------------------------------------------------- list
-
-
-def _item(
-    spec: PluginSpec, check: Mapping[str, dict[str, Any]], dist: metadata.Distribution | None = None
-) -> dict[str, Any]:
-    dist = dist or _distribution(spec.name)
-    item: dict[str, Any] = {
-        "name": spec.name,
-        "kind": spec.kind,
-        "group": spec.group,
-        "package": spec.package,
-        "installed": dist is not None,
-        "version": dist.version if dist is not None else None,
-        "source": _source(dist) if dist is not None else None,
-        "status": "not_installed",
-        "error": None,
-        "provides": [],
-    }
-    found = check.get(spec.name if spec in CATALOG else f"{spec.name}:{spec.group}")
-    if dist is not None and found is not None:
-        item["status"] = found["status"]
-        item["error"] = found["error"]
-        item["provides"] = found["provides"]
-        if found["status"] == "not_installed":
-            item["status"] = "broken"
-            item["error"] = f"{spec.name} is installed here, but a new Python process finds none"
-    return item
-
-
 def list_plugins() -> dict[str, Any]:
-    """``vt.plugins.list.v1``: every catalog row, checked in one new process when installed."""
-    mode = _install_mode()
-    changes = _changes(mode, os.name)
-    if mode == "frozen_sidecar":
-        items = [_frozen_item(spec) for spec in CATALOG]
-        return {"install_mode": mode, "changes": changes, "cli": _cli(), "items": items}
-    others = _others(_distributions(), [spec.name for spec in CATALOG])
-    installed = any(_distribution(spec.name) is not None for spec in CATALOG)
-    check = (
-        _check(None, discover=[(n, g) for n, _d, g, _e in others]) if installed or others else {}
-    )
-    items = [_item(spec, check) for spec in CATALOG]
-    for name, dist, group, entries in others:
-        spec = PluginSpec(name, GROUP_KIND[group], group, _entry_package(entries[0].value))
-        items.append(_item(spec, check, dist))
-    return {"install_mode": mode, "changes": changes, "cli": _cli(), "items": items}
+    """``vt.plugins.list.v1`` (``plugin_list``)."""
+    from vector_trading.services.plugin_list import list_plugins as listing
 
-
-def _frozen_item(spec: PluginSpec) -> dict[str, Any]:
-    """A frozen build runs no check child, so every item reads as not installed."""
-    return {
-        "name": spec.name, "kind": spec.kind, "group": spec.group, "package": spec.package,
-        "installed": False, "version": None, "source": None, "status": "not_installed",
-        "error": None, "provides": [],
-    }  # fmt: skip
+    return listing()
 
 
 # ---------------------------------------------------------------------- changes
@@ -353,9 +302,11 @@ def _build(
     installed: dict[str, Any] | None,
     notice: Notice,
     progress: Progress,
+    expect_version: str | None = None,
 ) -> dict[str, Any]:
     """Steps 2 to 8 of a change for a URL (with ``commit`` or ``HEAD``) or a folder; ``folder``
-    is the ``--folder`` of a URL source (CCR-37-2)."""
+    is the ``--folder`` of a URL source (CCR-37-2). ``expect_version`` is the version a catalog
+    lists for ``commit``: the ``pyproject.toml`` there must hold it (CCR-37-13)."""
     progress("resolve", 5.0, "checking git and pip")
     catalog = spec in CATALOG
     if url is not None:
@@ -382,6 +333,11 @@ def _build(
         spec, url=url, commit=commit, path=path, folder=folder,
         kind=required if catalog else None,
     )  # fmt: skip
+    if expect_version is not None and found.version != expect_version:
+        raise ConfigError(
+            f"the catalog lists {spec.name} {expect_version} at {commit}, but its pyproject.toml "
+            f"there holds version {found.version or 'none'}"
+        )
     manifest = found.manifest.to_dict() if found.manifest is not None else None
     if found.manifest is not None and not catalog:
         spec = replace(

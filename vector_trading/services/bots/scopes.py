@@ -539,6 +539,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "plugins install",
         "plugins update",
         "plugins remove",
+        "plugins pin",
+        "plugins unpin",
         "plugins js-install",
         "plugins js-remove",
         "plugins js-update",

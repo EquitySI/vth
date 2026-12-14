@@ -1287,7 +1287,7 @@ def test_list_starts_no_child_when_nothing_is_installed(world: World) -> None:
     assert [item["status"] for item in listed["items"]] == ["not_installed", "not_installed"]
     assert set(listed["items"][0]) == {
         "name", "kind", "group", "package", "installed", "version", "source", "status", "error",
-        "provides",
+        "provides", "latest", "update_available", "pinned", "yanked",
     }  # fmt: skip
     assert world.calls == []
 

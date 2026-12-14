@@ -20,6 +20,14 @@ import typer
 
 from vector_trading.cli import render, runner
 from vector_trading.cli.commands import plugins_source
+from vector_trading.cli.commands.plugins_text import (
+    _js_change_text,
+    _js_list_text,
+    _list_text,
+    _outdated_text,
+    _state_text,
+    _versions_text,
+)
 from vector_trading.cli.runner import EXIT_USER, Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -30,7 +38,24 @@ plugins_app = typer.Typer(
     no_args_is_help=True,
 )
 
-Name = Annotated[str, typer.Argument(help="The package name (its pyproject.toml [project].name).")]
+Name = Annotated[
+    str,
+    typer.Argument(help="The package: its id (owner.slug or owner/slug) or its name."),
+]
+Version = Annotated[
+    str | None,
+    typer.Option(
+        "--version",
+        help="A package of the catalog: the version to install, or latest (the default).",
+    ),
+]
+AllowYanked = Annotated[
+    bool,
+    typer.Option("--allow-yanked", help="Install a yanked version named with --version."),
+]
+PinVersion = Annotated[
+    str | None, typer.Argument(help="The installed version to pin; default: the installed one.")
+]
 JsName = Annotated[
     str,
     typer.Argument(help="The JS plugin: owner/name, or a name alone for vth/name."),
@@ -94,45 +119,6 @@ def _typed_on_terminal(action: str, name: str) -> None:
     )
 
 
-def _source_text(source: dict[str, Any] | None) -> str | None:
-    if source is None:
-        return None
-    if source["kind"] == "git":
-        commit = source.get("commit") or "?"
-        where = f" ({source['folder']})" if source.get("folder") else ""
-        return f"git {source['url']} at {commit[:12]}{where}"
-    if source["kind"] == "catalog":
-        return f"catalog {source['id']} {source['url']}"
-    if source["kind"] == "folder":
-        editable = " (editable)" if source.get("editable") else ""
-        return f"folder {source['path']}{editable}"
-    return str(source.get("url") or "other")
-
-
-def _list_text(data: dict[str, Any]) -> str:
-    rows = [{**item, "source": _source_text(item["source"])} for item in data["items"]]
-    table = render.table(
-        rows,
-        [
-            ("name", "Name", "l"),
-            ("kind", "Kind", "l"),
-            ("status", "Status", "l"),
-            ("version", "Version", "l"),
-            ("source", "Source", "l"),
-            ("provides", "Provides", "l"),
-        ],
-    )
-    errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
-    return render.join(table, "\n".join(errors))
-
-
-def _state_text(state: dict[str, Any] | None) -> str | None:
-    if state is None:
-        return None
-    commit = state.get("commit")
-    return f"{state['version']} at {commit}" if commit else str(state["version"])
-
-
 def _change(data: dict[str, Any]) -> Result:
     def text() -> str:
         from vector_trading.services.plugin_manager import RESTART
@@ -155,88 +141,6 @@ def _change(data: dict[str, Any]) -> Result:
     return Result("vt.plugins.change.v1", data, text, exit_code=EXIT_USER if failed else 0)
 
 
-def _js_list_text(data: dict[str, Any]) -> str:
-    rows = [
-        {
-            **item,
-            "name": plugin["plugin_id"],
-            "source": _source_text(item["source"]),
-            "pin": "pinned" if plugin["pinned"] else "",
-        }
-        for item, plugin in zip(data["items"], data["installed"], strict=True)
-    ]
-    table = render.table(
-        rows,
-        [
-            ("name", "Name", "l"),
-            ("title", "Title", "l"),
-            ("version", "Version", "l"),
-            ("pin", "Pin", "l"),
-            ("status", "Status", "l"),
-            ("source", "Source", "l"),
-        ],
-    )
-    errors = [f"{item['name']}: {item['error']}" for item in data["items"] if item["error"]]
-    return render.join(table, "\n".join(errors), _reviews_text(data["reviews"]))
-
-
-def _reviews_text(reviews: list[dict[str, Any]]) -> str:
-    """The dry runs kept for a decision: what was checked and what stops the install."""
-    if not reviews:
-        return ""
-    rows = [
-        {
-            "name": review["manifest"]["name"],
-            "version": review["manifest"]["version"],
-            "commit": review["commit"][:12] or "-",
-            "files": review["checks"]["files"],
-            "problems": len(review["problems"]),
-        }
-        for review in reviews
-    ]
-    table = render.table(
-        rows,
-        [
-            ("name", "Dry run of", "l"),
-            ("version", "Version", "l"),
-            ("commit", "Commit", "l"),
-            ("files", "Files", "r"),
-            ("problems", "Problems", "r"),
-        ],
-    )
-    notes = [
-        f"{review['manifest']['name']}: {problem}"
-        for review in reviews
-        for problem in review["problems"]
-    ]
-    return render.join(table, "\n".join(notes))
-
-
-def _js_change_text(data: dict[str, Any]) -> str:
-    if "items" in data:
-        return render.join(*(_js_change_text(item) for item in data["items"])) or (
-            "Nothing to update."
-        )
-    block = render.record(
-        [
-            ("action", data["action"]),
-            ("name", data["name"]),
-            ("status", data["status"]),
-            ("before", _state_text(data["before"])),
-            ("after", _state_text(data["after"])),
-            ("pruned", ", ".join(data.get("pruned") or []) or None),
-            ("error", data.get("error")),
-        ]
-    )
-    if data["status"] == "dry_run":
-        note = "Dry run: nothing was installed."
-    elif data["status"] == "needs_accept":
-        note = "Nothing was changed: run it again with --accept-changes to take this update."
-    else:
-        note = ""
-    return render.join(block, note)
-
-
 def _js_exit(data: dict[str, Any]) -> int:
     """2 when an update waits for ``--accept-changes``; 1 when a plugin of ``--all`` failed."""
     docs = data.get("items", [data])
@@ -249,60 +153,6 @@ def _js_result(data: dict[str, Any]) -> Result:
     return Result(
         "vt.plugins.js.change.v1", data, lambda: _js_change_text(data), exit_code=_js_exit(data)
     )
-
-
-def _versions_text(data: dict[str, Any]) -> str:
-    block = render.record(
-        [
-            ("name", data["name"]),
-            ("source", data["source"]),
-            ("revision", data["revision"]),
-            ("latest", data["latest"]),
-        ]
-    )
-    rows = [{**row, "note": "yanked" if row["yanked"] else ""} for row in data["versions"]]
-    table = render.table(
-        rows,
-        [
-            ("version", "Version", "l"),
-            ("installed", "Installed", "l"),
-            ("current", "Current", "l"),
-            ("note", "", "l"),
-        ],
-    )
-    return render.join(block, table)
-
-
-def _outdated_text(data: dict[str, Any]) -> str:
-    sources = render.table(
-        data["sources"],
-        [
-            ("id", "Source", "l"),
-            ("revision", "Revision", "l"),
-            ("status", "Status", "l"),
-            ("error", "Error", "l"),
-        ],
-    )
-    rows = [
-        {
-            **row,
-            "state": "yanked" if row["yanked"] else ("update" if row["update_available"] else ""),
-        }
-        for row in data["items"]
-    ]
-    items = render.table(
-        rows,
-        [
-            ("name", "Plugin", "l"),
-            ("current", "Current", "l"),
-            ("latest", "Latest", "l"),
-            ("pinned", "Pinned", "l"),
-            ("state", "", "l"),
-            ("adds_permission", "+Permission", "l"),
-            ("adds_host", "+Host", "l"),
-        ],
-    )
-    return render.join(f"checked at {data['checked_at']}", sources, items)
 
 
 def add(app: typer.Typer) -> None:
@@ -333,10 +183,30 @@ def add(app: typer.Typer) -> None:
         path: Folder = None,
         folder: SubFolder = None,
         dry_run: DryRun = False,
+        version: Version = None,
+        allow_yanked: AllowYanked = False,
     ) -> Result:
-        """Install a plugin package from an https git URL (and --folder) or a local folder
-        (terminal only)."""
+        """Install a plugin package (terminal only): by id or name from the catalog (the latest
+        version, or --version), or from an https git URL (and --folder) or a local folder."""
         _typed_on_terminal("install", name)
+        if url is None and path is None and commit is None and folder is None:
+            from vector_trading.services import plugin_packages
+
+            return _change(
+                plugin_packages.install_from_catalog(
+                    name,
+                    version,
+                    allow_yanked=allow_yanked,
+                    dry_run=dry_run,
+                    notice=env.notice,
+                    progress=env.progress,
+                )
+            )
+        if version is not None or allow_yanked:
+            raise ConfigError(
+                "--version and --allow-yanked work with an install from the catalog: leave out "
+                "--url, --path, --commit and --folder"
+            )
         from vector_trading.services import plugin_manager
 
         return _change(
@@ -360,14 +230,45 @@ def add(app: typer.Typer) -> None:
         gateway=False,
         stream=True,
     )
-    def plugins_update(env: Env, name: Name, commit: Commit = None) -> Result:
-        """Update a plugin package from the source it was installed from (terminal only)."""
+    def plugins_update(
+        env: Env,
+        name: Name,
+        commit: Commit = None,
+        version: Version = None,
+        allow_yanked: AllowYanked = False,
+    ) -> Result:
+        """Update a plugin package (terminal only): one from the catalog to its latest version or
+        --version (a pinned one only with --version), any other from the source it came from."""
         _typed_on_terminal("update", name)
-        from vector_trading.services import plugin_manager
+        from vector_trading.services import plugin_packages
 
         return _change(
-            plugin_manager.update(name, commit=commit, notice=env.notice, progress=env.progress)
+            plugin_packages.update_package(
+                name,
+                version=version,
+                commit=commit,
+                allow_yanked=allow_yanked,
+                notice=env.notice,
+                progress=env.progress,
+            )
         )
+
+    @cmd(plugins_app, "pin", "vt.plugins.change.v1", group="plugins", gateway=False)
+    def plugins_pin(env: Env, name: Name, version: PinVersion = None) -> Result:
+        """Pin an installed plugin package at its version (terminal only): update then moves it
+        only to a version named with --version."""
+        _typed_on_terminal("pin", name)
+        from vector_trading.services import plugin_packages
+
+        return _change(plugin_packages.pin_package(name, version, notice=env.notice))
+
+    @cmd(plugins_app, "unpin", "vt.plugins.change.v1", group="plugins", gateway=False)
+    def plugins_unpin(env: Env, name: Name) -> Result:
+        """Take the pin off a plugin package (terminal only); its version stays."""
+        _typed_on_terminal("unpin", name)
+        from vector_trading.services import plugin_packages
+
+        return _change(plugin_packages.unpin_package(name, notice=env.notice))
 
     @cmd(
         plugins_app,

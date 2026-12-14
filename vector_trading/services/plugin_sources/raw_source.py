@@ -225,6 +225,20 @@ class RawSource:
                 self._save_quietly(state)
                 return self._served(state, have, True)
 
+    def cached(self) -> SourceCatalog | None:
+        """The local copy of the catalog without any request (``vth plugins list`` reads only
+        this); ``None`` when there is none. A copy whose last read failed is marked offline."""
+        with self._lock:
+            state = self._load()
+            if not self._cached(state):
+                return None
+            return self._view(state, offline=state.get("error") is not None)
+
+    @property
+    def git_url(self) -> str:
+        """Where git reads a version to install: the repository (a test names a local one)."""
+        return self._stage_url
+
     def _served(self, state: dict[str, Any], have: bool, failed: bool) -> SourceCatalog:
         if have:
             return self._view(state, offline=failed)
