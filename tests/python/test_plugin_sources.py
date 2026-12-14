@@ -800,7 +800,7 @@ def test_js_outdated_skips_a_pinned_plugin_and_flags_a_yanked_current(
 def plugin_js_pin() -> dict[str, Any]:
     from vector_trading.services import plugin_js_versions
 
-    return plugin_js_versions.js_pin("demo", None, notice=_notice, progress=_progress)
+    return plugin_js_versions.js_pin(f"{OWNER}/demo", None, notice=_notice, progress=_progress)
 
 
 def test_js_outdated_has_no_latest_for_a_plugin_the_catalog_does_not_hold(
@@ -813,7 +813,7 @@ def test_js_outdated_has_no_latest_for_a_plugin_the_catalog_does_not_hold(
     from vector_trading.services import plugin_js_versions
 
     plugin_js_versions.js_install(
-        "mine", url=None, commit=None, path=str(other), folder=None, dry_run=False,
+        f"{OWNER}/mine", url=None, commit=None, path=str(other), folder=None, dry_run=False,
         notice=_notice, progress=_progress,
     )  # fmt: skip
     [row] = views.js_outdated(sources=[source])["items"]

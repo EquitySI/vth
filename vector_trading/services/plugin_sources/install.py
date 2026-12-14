@@ -65,7 +65,7 @@ def js_install_from_catalog(
     """Install ``plugin`` (an id, or a bare name for ``vth/name``) at ``version`` (``None`` or
     ``"latest"`` for the catalog's latest) and make it current; ``vt.plugins.js.change.v1``. A dry
     run reads and checks everything and changes nothing."""
-    plugin_id = versions._pid(plugin)
+    plugin_id = ids.normalize_js_id(plugin)
     wanted = None if version in (None, "latest") else versions._check_version(str(version))
     with versions.plugin_lock():
         progress("resolve", 5.0, "reading the catalog")
