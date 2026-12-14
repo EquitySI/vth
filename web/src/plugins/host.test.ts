@@ -572,6 +572,23 @@ describe("the page's gateway reads and their cache", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith("/api/v1/system/sample?plugin=monitor", { headers: { "X-Requested-By": "vth-web" } });
   });
+  it("sends the plugin as an id in the query, never in the path", async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: unknown) => answer(sample()));
+    vi.stubGlobal("fetch", fetcher);
+    await gatewayReads("vth/monitor").system();
+    await gatewayReads("vth/cost").usage({ group_by: "model" });
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/v1/system/sample?plugin=vth%2Fmonitor",
+      "/api/v1/usage/summary?plugin=vth%2Fcost&group_by=model",
+    ]);
+  });
+  it("keeps two owners' plugins of one name apart in the cache", async () => {
+    const fetcher = vi.fn(async () => answer(sample()));
+    vi.stubGlobal("fetch", fetcher);
+    await gatewayReads("vth/monitor").system();
+    await gatewayReads("someone/monitor").system();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it("reads the usage route with the query", async () => {
     const fetcher = vi.fn(async (_url: string, _init?: unknown) => answer(summary()));
     vi.stubGlobal("fetch", fetcher);

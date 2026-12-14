@@ -464,3 +464,48 @@ def test_the_route_is_read_only(root: Path, client: TestClient) -> None:
             "/api/v1/usage/summary", params={"plugin": "cost", "group_by": "day"}
         )
         assert answer.status_code in (404, 405)
+
+
+def test_a_bare_name_is_the_official_owners_plugin(root: Path, client: TestClient) -> None:
+    put(root)
+    params = {"group_by": "day"}
+    bare = client.get("/api/v1/usage/summary", params={"plugin": "cost", **params})
+    full = client.get("/api/v1/usage/summary", params={"plugin": "vth/cost", **params})
+    assert bare.status_code == full.status_code == 200
+    assert bare.json() == full.json()
+
+
+def test_a_plugin_of_another_owner_is_not_found(root: Path, client: TestClient) -> None:
+    put(root)
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": "someone/cost", "group_by": "day"}
+    )
+    assert answer.status_code == 404
+
+
+@pytest.mark.parametrize("plugin", ["vth/cost/extra", "/cost", "../cost", "Vth/cost", "vth//cost"])
+def test_an_id_that_is_not_owner_slash_name_is_invalid(
+    root: Path, client: TestClient, plugin: str
+) -> None:
+    put(root)
+    answer = client.get("/api/v1/usage/summary", params={"plugin": plugin, "group_by": "day"})
+    assert answer.status_code == 422
+    assert answer.json()["error"]["kind"] == "INVALID"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/usage/summary/cost",
+        "/api/v1/usage/summary/vth/cost",
+        "/api/v1/usage/vth/cost/summary",
+    ],
+)
+def test_the_identity_is_never_a_path_segment(root: Path, client: TestClient, path: str) -> None:
+    put(root)
+    answer = client.get(path, params={"group_by": "day"})
+    # Not an API route: the app's page fallback answers (HTML), never a summary.
+    assert answer.status_code in (404, 405) or answer.headers["content-type"].startswith(
+        "text/html"
+    )
+    assert '"rows"' not in answer.text

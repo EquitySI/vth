@@ -41,8 +41,8 @@ const MONITOR = `(async function () {
     try { await run(); out[label] = "allowed"; } catch (error) { out[label] = "blocked"; }
   }
   await blocked("gatewaySystem", function () { return fetch("/api/v1/system/sample"); });
-  await blocked("gatewaySystemAsHost", function () { return fetch("/api/v1/system/sample?plugin=monitor"); });
-  await blocked("gatewayUsage", function () { return fetch("/api/v1/usage/summary?plugin=monitor&group_by=day"); });
+  await blocked("gatewaySystemAsHost", function () { return fetch("/api/v1/system/sample?plugin=vth%2Fmonitor"); });
+  await blocked("gatewayUsage", function () { return fetch("/api/v1/usage/summary?plugin=vth%2Fmonitor&group_by=day"); });
   await blocked("otherHost", function () { return fetch("https://example.org/"); });
   await blocked("localStorage", function () { return localStorage.getItem("vt-sidebar"); });
   out.hello = await vth.hello();
@@ -287,6 +287,19 @@ test("the gateway answers the host page, and a call without the permission or th
     const refused = await fetch(`${base}${path}`, { headers: { "X-Requested-By": "vth-web" } });
     expect(refused.status).toBe(403);
     expect((await refused.json()).error.kind).toBe("PERMISSION");
+  }
+  // The id is `<owner>/<name>` in the query; a bare name is the official owner's; a path never names the plugin.
+  const full = await fetch(`${base}/api/v1/system/sample?plugin=vth%2Fmonitor&metrics=cpu`, { headers: { "X-Requested-By": "vth-web" } });
+  expect(full.status).toBe(200);
+  const other = await fetch(`${base}/api/v1/system/sample?plugin=someone%2Fmonitor`, { headers: { "X-Requested-By": "vth-web" } });
+  expect(other.status).toBe(404);
+  const bad = await fetch(`${base}/api/v1/system/sample?plugin=vth%2Fmonitor%2Fx`, { headers: { "X-Requested-By": "vth-web" } });
+  expect(bad.status).toBe(422);
+  for (const path of ["/api/v1/system/sample/vth/monitor", "/api/v1/system/vth/monitor/sample"]) {
+    // Not an API route: the page fallback (HTML) or a 404, never a sample.
+    const answer = await fetch(`${base}${path}`, { headers: { "X-Requested-By": "vth-web" } });
+    expect(answer.status === 404 || (answer.headers.get("content-type") ?? "").startsWith("text/html")).toBe(true);
+    expect(await answer.text()).not.toContain('"cpu"');
   }
   const missing = await fetch(`${base}/api/v1/system/sample?plugin=nobody`, { headers: { "X-Requested-By": "vth-web" } });
   expect(missing.status).toBe(404);

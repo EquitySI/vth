@@ -494,3 +494,62 @@ def test_the_shim_has_vth_system_and_vth_usage_only_for_host_api_2(
     assert "vth.usage" not in older.text
     # The part both share is the same: only the two namespaces are added.
     assert older.text.count("market.datasets") == newer.text.count("market.datasets") == 1
+
+
+# ---------------------------------------------------------------------- the plugin id
+
+
+def test_a_bare_name_is_the_official_owners_plugin(root: Path, client: TestClient) -> None:
+    put(root)
+    bare = client.get("/api/v1/system/sample", params={"plugin": "monitor", "metrics": "cpu"})
+    full = client.get("/api/v1/system/sample", params={"plugin": "vth/monitor", "metrics": "cpu"})
+    assert bare.status_code == full.status_code == 200
+    assert list(bare.json()) == list(full.json()) == ["at", "cpu"]
+
+
+def test_a_plugin_of_another_owner_is_not_found(root: Path, client: TestClient) -> None:
+    put(root)
+    answer = client.get("/api/v1/system/sample", params={"plugin": "someone/monitor"})
+    assert answer.status_code == 404
+    assert answer.json()["error"]["kind"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    "plugin",
+    [
+        "vth/monitor/extra",
+        "/monitor",
+        "monitor/",
+        "../monitor",
+        "vth/../monitor",
+        "Vth/monitor",
+        "a b",
+        "vth//monitor",
+    ],
+)
+def test_an_id_that_is_not_owner_slash_name_is_invalid(
+    root: Path, client: TestClient, plugin: str
+) -> None:
+    put(root)
+    answer = client.get("/api/v1/system/sample", params={"plugin": plugin})
+    assert answer.status_code == 422
+    assert answer.json()["error"]["kind"] == "INVALID"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/system/sample/monitor",
+        "/api/v1/system/sample/vth/monitor",
+        "/api/v1/system/vth/monitor/sample",
+        "/api/v1/system/monitor/sample",
+    ],
+)
+def test_the_identity_is_never_a_path_segment(root: Path, client: TestClient, path: str) -> None:
+    put(root)
+    answer = client.get(path)
+    # Not an API route: the app's page fallback answers (HTML), never a sample.
+    assert answer.status_code in (404, 405) or answer.headers["content-type"].startswith(
+        "text/html"
+    )
+    assert '"cpu"' not in answer.text

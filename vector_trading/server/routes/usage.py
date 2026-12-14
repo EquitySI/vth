@@ -1,9 +1,9 @@
 """``GET /api/v1/usage/summary``: token and cost usage, for the host page of a JS plugin.
 
 Read-only and gateway-guarded (Spec 41 section 8.6), called only by the host page with the plugin's
-name, and refused for a plugin whose manifest lacks ``usage.read``. The answer holds figures and the
-names of harnesses and models: never message text, a session title or an id
-(``services/usage_summary.py``).
+id as the query parameter ``plugin=<owner>/<name>`` (a bare name is ``vth/<name>``), and refused for
+a plugin whose manifest lacks ``usage.read``. The answer holds figures and the names of harnesses
+and models: never message text, a session title or an id (``services/usage_summary.py``).
 """
 
 from __future__ import annotations
