@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // Plugins is a PC feature (COM-10): a phone and a tablet have no Plugins item in the sidebar, the System menu or the
-// Command palette, and a link to `/plugins` or `/plugins/js/<name>` opens Home. At 1280 px both are there (the plugin
-// pages themselves are in system-pages.spec.ts and plugins-js.spec.ts).
+// Command palette, and a link to `/plugins` or `/plugins/js/<name>` opens Home. A touch-only device (a coarse pointer,
+// no fine one, nothing that hovers) is a phone or a tablet at any width, an iPad at 1 024 px too (PLG-46). At 1280 px,
+// and at 1 024 px with a mouse, both are there (the plugin pages themselves are in system-pages.spec.ts and
+// plugins-js.spec.ts).
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
 const systemMenu = (page: Page) => page.getByRole("button", { name: /^System/ });
@@ -12,12 +14,21 @@ async function openSidebar(page: Page) {
   await expect(sidebar(page)).toBeVisible();
 }
 
-for (const [device, width, height] of [
-  ["phone", 390, 844],
-  ["tablet", 820, 1180],
+for (const [device, width, height, touch] of [
+  ["phone", 390, 844, false],
+  ["tablet", 820, 1180, false],
+  ["touch phone", 390, 844, true],
+  ["touch tablet", 820, 1180, true],
+  ["touch tablet", 1024, 1366, true],
+  ["touch tablet in landscape", 1366, 1024, true],
 ] as const) {
   test.describe(`${device} (${width} px)`, () => {
-    test.use({ viewport: { width, height } });
+    test.use({ viewport: { width, height }, hasTouch: touch });
+
+    test("is the device it says", async ({ page }) => {
+      await page.goto("/");
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches)).toBe(touch);
+    });
 
     test("the sidebar, the System menu and the Command palette have no Plugins entry", async ({ page }) => {
       await page.goto("/");
@@ -57,6 +68,18 @@ for (const [device, width, height] of [
     }
   });
 }
+
+test.describe("PC with a mouse (1024 px)", () => {
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: false });
+
+  test("keeps the Plugins entry and the page", async ({ page }) => {
+    await page.goto("/");
+    await expect(sidebar(page).getByRole("link", { name: /^Plugins/ }).or(sidebar(page).getByRole("group", { name: "Plugins" }))).toBeVisible();
+    await page.goto("/plugins");
+    await expect(page).toHaveURL(/\/plugins$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
+  });
+});
 
 test.describe("PC (1280 px)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });

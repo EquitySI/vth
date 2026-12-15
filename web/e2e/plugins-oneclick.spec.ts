@@ -184,12 +184,16 @@ test("remove", async ({ browser }) => {
   await page.close();
 });
 
-for (const [device, width, height] of [
-  ["phone", 390, 844],
-  ["tablet", 820, 1180],
+for (const [device, width, height, touch] of [
+  ["phone", 390, 844, false],
+  ["tablet", 820, 1180, false],
+  ["touch phone", 390, 844, true],
+  ["touch tablet", 820, 1180, true],
+  ["touch tablet", 1024, 1366, true],
+  ["touch tablet in landscape", 1366, 1024, true],
 ] as const) {
   test(`a ${device} (${width} px) has no install control`, async ({ browser }) => {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch });
     const seen = watch(page);
     await page.goto(`${base}/plugins?change=install:equitysi/yahoo-chart@1.0.0`);
     await expect(page).toHaveURL(new RegExp(`^${base}/$`));
@@ -201,3 +205,10 @@ for (const [device, width, height] of [
     await page.close();
   });
 }
+
+test("a PC with a mouse at 1024 px keeps the install control", async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  await page.goto(`${base}/plugins?tab=js`);
+  await expect(row(page, "DNSE data").getByRole("button", { name: "Install DNSE data" })).toBeVisible({ timeout: 30_000 });
+  await page.close();
+});

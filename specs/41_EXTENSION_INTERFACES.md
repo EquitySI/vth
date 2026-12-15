@@ -566,6 +566,14 @@ palette entry and no JS plugin tab. A link to `/plugins`, `/plugins/<owner>/<nam
 `/plugins/js/<name>` there opens Home
 and reads no plugin list. The desktop app keeps Plugins at any window width.
 
+> Changed by PLG-46. The width is not the only test: a **touch-only device** is a phone or a tablet
+> at any width, so an iPad at 1 024 px or a tablet in landscape shows no Plugins item and no
+> install control either. The web UI treats a browser as touch-only when its primary pointer is
+> coarse (`(pointer: coarse)`) and it has no fine pointer (`(any-pointer: fine)`) and nothing that
+> hovers (`(any-hover: hover)`); it reads them again when they change. A PC with a touch screen and
+> a mouse or a trackpad has a fine pointer, so it keeps Plugins from 1 024 px. A browser that cannot
+> tell (no `matchMedia`) is not taken for touch-only. The desktop app keeps Plugins at any width.
+
 > Changed by CCR-41-6. The page is `/plugins/<owner>/<name>?<query>` (the query is still the view)
 > and the sidebar child reads `<owner>/<name>`. The API is `/api/v1/plugins-js/<owner>/<name>/...`.
 > `/plugins/js/<name>` stays as a client redirect to `/plugins/<owner>/<name>`, looked up from the
