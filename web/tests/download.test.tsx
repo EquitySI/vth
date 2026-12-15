@@ -30,6 +30,7 @@ const SOURCES = [
   { id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ ...market("hose", "HOSE stocks", ["1d", "1h"]), domestic: true }] },
   { id: "okx", name: "OKX", description: "", notes: [], markets: [market("spot-usdt", "Spot", ["1d", "1m"])] },
   { id: "binance", name: "Binance", description: "", notes: [], markets: [market("spot", "Spot", ["1d", "1h"])] },
+  { id: "dex", name: "DEX pools", description: "", notes: [], markets: [market("pools", "Pools", ["1d", "1h"])] },
 ];
 const SYMBOLS: Record<string, string[]> = { dnse: ["FPT", "VNM"], okx: ["BTC-USDT", "ETH-USDT"], binance: ["BTCUSDT"] };
 
@@ -185,6 +186,29 @@ describe("the form's address", () => {
     await symbolBox("FPT");
     fireEvent.click(screen.getByRole("button", { name: "Datasets" }));
     await waitFor(() => expect(address()).toBe("/datasets"));
+  });
+});
+
+describe("typed tickers", () => {
+  const typed = async (text: string) => {
+    fireEvent.change(await screen.findByPlaceholderText("Or type tickers: FPT, VCB, HPG"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Keep it live/ }));
+    fireEvent.click(submit());
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    const argv = pc.streamed[0]!;
+    return argv[argv.indexOf("--symbols") + 1];
+  };
+
+  it("keeps the case of a DEX pool id: a base58 address is case-sensitive", async () => {
+    open("/datasets/download?source=dex&market=pools&interval=1d");
+    const pool = "solana:58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2";
+    expect(await typed(` ${pool} `)).toBe(pool);
+  });
+
+  it("upper-cases a ticker typed for any other source", async () => {
+    open("/datasets/download?source=okx&market=spot-usdt&interval=1d");
+    expect(await typed("btc-usdt")).toBe("BTC-USDT");
   });
 });
 
