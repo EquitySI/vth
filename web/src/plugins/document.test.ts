@@ -44,11 +44,15 @@ describe("buildDocument", () => {
     const html = await buildDocument(source(["wss://stream.example.com"], "?view=a"));
     const doc = new DOMParser().parseFromString(html, "text/html");
     const metas = doc.querySelectorAll("meta[http-equiv]");
-    expect(metas).toHaveLength(2);
+    expect(metas).toHaveLength(3);
     expect(metas[0]?.getAttribute("content")).toBe(policy(["wss://stream.example.com"]));
     expect(metas[1]?.getAttribute("content")).toMatch(/^script-src 'sha256-/);
     expect(doc.head.firstElementChild).toBe(metas[0]);
     expect(metas[0]?.nextElementSibling).toBe(metas[1]);
+    // DNS prefetch is off before any element of the plugin, and the plugin's own http-equiv tags are gone.
+    expect(metas[1]?.nextElementSibling).toBe(metas[2]);
+    expect(metas[2]?.getAttribute("http-equiv")).toBe("x-dns-prefetch-control");
+    expect(metas[2]?.getAttribute("content")).toBe("off");
     expect(doc.querySelector("[src]:not(img)")).toBeNull();
     expect(doc.querySelector("link")).toBeNull();
     expect(doc.querySelector("style")?.textContent).toBe("body{color:red}");

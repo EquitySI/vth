@@ -124,10 +124,15 @@ export async function buildDocument(source: DocumentSource): Promise<string> {
   meta.setAttribute("content", policy(source.connect));
   const scripts = doc.createElement("meta");
   scripts.setAttribute("http-equiv", "Content-Security-Policy");
+  // Firefox resolves the host of every `<a href>` and `<link rel=dns-prefetch>` in a document unless the document turns DNS
+  // prefetch off, and a later "on" does not turn it back (Spec 41 section 8.6, PLG-44). Chromium ignores it in this frame.
+  const prefetch = doc.createElement("meta");
+  prefetch.setAttribute("http-equiv", "x-dns-prefetch-control");
+  prefetch.setAttribute("content", "off");
   const query = doc.createElement("script");
   // `<` is escaped, so a query can never close the script.
   query.textContent = `${GUARD}window.vthQuery=${JSON.stringify(source.query).replace(/</g, "\\u003c")};`;
-  head.prepend(meta, scripts, query);
+  head.prepend(meta, scripts, prefetch, query);
   // The hashes are of the scripts as the frame will parse them: the text is read back from the document itself, so what
   // the parser makes of it is what is hashed, and a script whose text does not start with the guard gets no hash.
   const parsed = new DOMParser().parseFromString(`<!doctype html>${doc.documentElement.outerHTML}`, "text/html");
