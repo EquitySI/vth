@@ -118,6 +118,8 @@ def _package_names(subject: Subject) -> list[Finding]:
 
 
 def _copy_manifests(subject: Subject) -> list[Finding]:
+    if subject.built_in is not None:
+        return []  # the core's own profile: the contract step loads it
     if not subject.versions:
         return [Finding(".", 0, "MAN-PARSE", "no version folder <major.minor.patch>/.")]
     name = {"plugin": "vth-plugin.json", "profile": "profile.yaml", "dataset": "dataset.json"}
