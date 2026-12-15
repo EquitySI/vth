@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -221,9 +221,16 @@ Any other key in `[tool.vth]` is refused, naming it. `manifest.parse_package_man
 reads a `pyproject.toml` text and returns a `PackageManifest` (`to_dict()` gives the JSON of
 `vth plugins install`); every refusal is a `ConfigError` that names the field. `to_dict()` writes
 `adjusted` only when it is declared, and `native` and `languages` only for a native package, so
-the JSON of a package that declares none of them is unchanged. How a native package is built and
-shipped (prebuilt wheels from the community repository's workflow, never a build on the person's
-machine by a click) is PLG-36, not built yet; `native` and `languages` are declarations here.
+the JSON of a package that declares none of them is unchanged.
+
+> Changed by CCR-41-10 (PLG-36). A native package is **never built on the person's machine**. The
+> community checker builds and tests its native code (section 17.7); the community repository's
+> workflow builds its wheels from the reviewed commit and lists them in the catalog line
+> (`wheels`, section 15.2); `vth plugins install` installs the one wheel for this machine, checked
+> against the line, with `pip install --no-deps --no-index` and no build
+> ([Spec 37](37_PLUGIN_PACKAGES.md) section 6, CCR-37-16). A version whose line lists wheels but
+> none for this machine is refused; a version whose line lists none keeps the git build of
+> Spec 37, whose build rule (setuptools only, section 7.4 there) admits no native build.
 
 ### 5.2 What `hosts` means
 
@@ -823,6 +830,13 @@ source per 60 seconds.
   [Spec 37](37_PLUGIN_PACKAGES.md) section 5 already says of its terminal check (a guard rail,
   not a wall). (c) A malicious JS plugin is bounded by the sandbox, not by this guard. A
   **free `--url`, `--folder` or `--path` is never reachable by a click.**
+* **A prebuilt wheel is compiled code from the default repository (CCR-41-10).** The community
+  repository's workflow builds it from the commit the catalog line names, after the checker of
+  section 17.5 passed on that commit; vth installs it only when its size and SHA-256 equal the
+  catalog line and its file list passes the stage rule. Nothing but that workflow and the
+  repository's review shows the binary was built from that source: there is no signing yet, as for
+  every other install. The install adds one read and nothing else (section 15.5): no toolchain,
+  build script or build backend runs on the person's machine, and pip reads no index.
 
 ## 11. CCR record
 
@@ -861,6 +875,8 @@ pointer when its owner next edits it.
 | CCR-41-6 | Sections 5.3, 8.1 to 8.5, 10, 15 and 16 and the new 8.7: the owner and the ids of both families (`vector_trading/extensions/ids.py`), the JS plugin id `<owner>/<name>` and its store, routes and folder, the catalog fields `owner`, `slug`, `id`, `revision` and `generated_at`, the root `index.json` (`contracts.CATALOG_PATH`), `plugin_id` in the change API and the audit, host API 3 with `broker.read`. | this spec |
 | CCR-41-8 | Sections 2.1, 2.2, 5.1, 6, 8.2, 16.1 and 17 (the new 17.5): the official owner `equitysi` in the JS plugin id (a bare name and `vth/<name>` are `equitysi/<name>`, and the store moves a `vth/` folder on its first change); the frame rules of `testing.check_frame` (no null, NaN or infinity, strictly increasing `datetime` per symbol, a trimmed `symbol`, at most 2,000,000 rows) and `testing.to_frame`; `adjusted`, `native` and `languages` in `[tool.vth]`; the community checker `python -m vector_trading.extensions.check` as the conformance suite of an entry, its six steps, its 42 rules (`rules.py`), its fixtures and `ENT-TAG`. No new outbound path: the checker opens no connection. | this spec, `manifest.py`, `testing.py`, `check.py`, `rules.py`, `scan.py` |
 | CCR-41-9 | Sections 15.2, 15.4 and 17 (the new 17.6): a JS plugin line's `hosts` may hold the `wss://` origins of its `connect`; section 15.4 describes the raw HTTPS catalog read (PLG-03); the rule `CON-PLUGIN` (a plugin version calls `vth.ui.setStatus` with a valid state), the 43rd rule; the public stage check `vector_trading.services.plugin_stage.check_stage` for the community repository's build. No new outbound path. | this spec, `vth-plugin.schema.json`, `entry.py`, `rules.py`, `check_contract.py`, `plugin_stage.py` |
+| CCR-41-10 | Sections 5.1, 10, 12, 14, 15.2, 15.4, 15.5 and 17 (the new 17.7): a native package is never built on the person's machine; the install of the prebuilt wheel a catalog line lists (chosen by its PEP 425 platform tag, read from `raw.githubusercontent.com`, checked by size, SHA-256, file name and the stage rule on its file list, then `pip install --no-deps --no-index`); only the community repository's workflow writes the wheels of a line, at most 15 MB each, for the two newest versions of an entry; the five native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (48 rules in all). One new read, on the host the catalog read already uses (CCR-37-16). | this spec, `plugin_wheel.py`, `plugin_packages.py`, `raw_source.py`, `check_native.py`, `check.py`, `rules.py`, `scan.py` |
+| CCR-37-16 | Sections 6 and 12: the wheel path of a catalog install or update (select, fetch, verify, stage with `pip install --no-deps --no-index --target`, the stage rule, the check child, install, verify); the one new read, a `GET` of the wheel from `raw.githubusercontent.com`. | [Spec 37](37_PLUGIN_PACKAGES.md) sections 6 and 12 |
 | CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
 
 ## 12. Tests
@@ -906,6 +922,15 @@ pointer when its owner next edits it.
 * `tests/python/test_plugin_stage.py` (CCR-41-9): `check_stage` passes a good namespaced stage
   through the stage rule and the check child, and refuses an extra entry, an entry point the child
   cannot load, a normalized name over a namespaced stage and an unknown kind.
+* `tests/python/test_plugin_wheel.py` (CCR-41-10): the platform-tag table (`manylinux`, legacy
+  `manylinux2014`, `musllinux`, `macosx` with `universal2`, `win_amd64`, `any`), a platform with no
+  wheel refused with its message, a size or SHA-256 that differs from the line, a wheel over 15 MB,
+  a file name of another package, version, platform or Python, the stage rule on the file list (an
+  extra top-level folder, a `.data/` folder, a `vth/__init__.py`, another owner's path, an absolute
+  path, a `..`, a link, too many entries), and a full install through a fake raw host with real pip
+  for the stage and the real check child; `NAT-BUILD` passes and fails a `cargo test` and a CMake
+  `ctest`, and `--static` builds nothing. `tests/python/test_check_rules.py`: the fixtures of each
+  native rule, skipped when `cargo` is not installed, as those that need `node` and `git` are.
 
 ## 13. Checklist
 
@@ -938,6 +963,7 @@ pointer when its owner next edits it.
 | PLG-27 | Catalog kinds `profile` and `dataset`, `tier`, the entry template and image checks (`entry.py`), the `built_in` locator, no `family`, one default source; the specs of CCR-41-7 | PLG-16 | built |
 | PLG-33 | The community checker (`check.py`, `check_syntax.py`, `check_contract.py`, `rules.py`, `scan.py`, `check_fixtures/`), `check_frame` and `to_frame`; the specs of CCR-41-8 | PLG-27 | built |
 | PLG-35 | The official owner `equitysi` in `ids.py` and the `vth/` store alias | PLG-16 | built |
+| PLG-36 | The prebuilt-wheel install (`plugin_wheel.py`, `RawSource.fetch_wheel`) and the native rules of the checker (`check_native.py`); the specs of CCR-41-10 and CCR-37-16 | PLG-33 | built |
 | PLG-12 | The catalog `index.json` of the Python community repository, `0.1.0` for each package, and its CI | PLG-01 | not built |
 | PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | not built |
 | PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | not built |
@@ -1071,7 +1097,7 @@ commit is reachable from the default branch).
 | ids | `id` is unique, and so is the display form `<owner>/<slug>`: a plugin and a package cannot share `kimnt93/ppo`, so `vth plugins install kimnt93/ppo` names one entry of one kind |
 | keys | `schema` and `plugins`. A copy-kind line has `name`, `title`, `latest`, `versions` (`kind` too for `profile` and `dataset`); a package line has `name`, `title`, `kind`, `folder`, `latest`, `versions`; both may add `owner`, `id`, `tier`, the entry fields and (a package) `slug`. A `js`, `dataset` version has `version`, `folder` and optionally `yanked`; a `profile` version has `version` and `folder` or `built_in`, and optionally `yanked`; a package version has `version`, `commit` and optionally `yanked`. Any other key, and any repeated key, is refused |
 | entry fields (CCR-41-7) | `summary`, `tags`, `license`, `support_url`, `cover`, `screenshots` come together or not at all (a catalog written before the template still reads; the generator and the CI of the repository require them); `hosts` and `permissions` are optional advisory copies of the latest version's manifest: `hosts` holds `https://` URLs, and on a JS plugin line also the `wss://` origins of its `connect` (PLG-39). Their rules are those of section 17.1 and `entry.parse_listing` |
-| wheels (CCR-41-7) | optional, a package line only: a list of at most 16 `{file, platform, sha256, bytes}`, the prebuilt wheels the repository's workflow wrote. `file` is `wheels/<id>/<version>/<name>.whl` for a released `version` of the entry (`<id>` is `<owner>.<slug>`); `platform` is 1 to 64 characters of `[A-Za-z0-9_.-]`; `sha256` is 64 lower-case hex characters; `bytes` is at most 15 MB. A file, and a platform of one version, appear once. The parser only reads the list; fetching a wheel and the stage rule on its file list are the installer's (PLG-36) |
+| wheels (CCR-41-7) | optional, a package line only: a list of at most 16 `{file, platform, sha256, bytes}`, the prebuilt wheels the repository's workflow wrote. `file` is `wheels/<id>/<version>/<name>.whl` for a released `version` of the entry (`<id>` is `<owner>.<slug>`); `platform` is 1 to 64 characters of `[A-Za-z0-9_.-]`; `sha256` is 64 lower-case hex characters; `bytes` is at most 15 MB. A file, and a platform of one version, appear once. The parser only reads the list; fetching a wheel and the stage rule on its file list are the installer's (CCR-41-10, [Spec 37](37_PLUGIN_PACKAGES.md) section 6). Only the community repository's workflow commits a file under `wheels/` (a pull request that changes one is refused) and writes this list. `platform` is the file's PEP 425 platform tag (`manylinux_2_28_x86_64`, `manylinux_2_28_aarch64`, `macosx_11_0_arm64`, `win_amd64`; `any` for a pure wheel), and the file name carries that tag, the distribution `<owner>_<slug>` and the version. The repository keeps the wheels of the **two newest versions** of an entry, so an older version lists none |
 | size | the text is at most 1 MB; at most 200 plugins and 200 versions per plugin |
 | `name` | JS, profile and dataset: as in section 8.1. Package: the PEP 503 name, `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 64. Unique in the catalog. `title`: one line, 1 to 80 characters |
 | `kind` (package) | `source`, `execution` or `connector`; `folder` is `data/<name>`, `execution/<name>` or `broker/<name>` to match, by the folder rule of section 7 |
@@ -1141,7 +1167,8 @@ user-added repository. `vth plugins source list` prints the list and is read-onl
 The `github` source reads the **catalog over raw HTTPS** (PLG-03, `plugin_sources/raw_http.py`
 and `raw_source.py`): one HTTPS `GET` of `/<owner>/<repository>/main/index.json` from
 `raw.githubusercontent.com`, and the same `GET` of the repository-relative entry texts, images and
-asset paths that file lists. `raw_path` derives the path from the shipped
+asset paths that file lists and, for an install, of the one wheel of section 15.2 for this
+machine (CCR-41-10: read up to the size the line lists, never cached). `raw_path` derives the path from the shipped
 `https://github.com/<owner>/<repository>` URL of the source entry; a source on any other host is
 refused, and no repository URL is written in the code. A request sends the request line, `Host`,
 `User-Agent`, `Accept-Encoding`, `Connection` and, when a copy is cached, `If-None-Match` with its
@@ -1169,7 +1196,9 @@ repository's `index.json` (the path, the ETag of the copy, vth's fixed User-Agen
 IP address). An install adds anonymous git smart-HTTP requests to `github.com` for the same
 repository to stage its files; for a Python package it adds what
 [Spec 37](37_PLUGIN_PACKAGES.md) section 12 already allows for a build, and for a dataset the
-download job to the hosts of section 17.3. It sends nothing about the machine, the installed
+download job to the hosts of section 17.3. A Python version whose line lists wheels (CCR-41-10)
+sends instead one more `GET` to `raw.githubusercontent.com`, for its wheel; no git, no pip index
+and no build follow. It sends nothing about the machine, the installed
 plugins, the usage or the datasets. It runs only on a command, on the Plugins page's own request
 or on a click; there is no background polling and no call at start-up. Spec 37 section 12 holds
 the same rule.
@@ -1418,10 +1447,10 @@ side of these rules (section 15.2) without reading a file.
 | Step | Rules |
 |---|---|
 | entry | `ENT-FILE` (the template of sections 17.1 to 17.4), `ENT-OWNER` (a reserved or foreign owner), **`ENT-TAG`** (an entry whose owner is not `equitysi` lacks the tag `vth-community` in `entry.json`), `ENT-LICENSE`, `ENT-PLACEHOLDER` (a file that still holds the template's placeholder mark, outside `_template`) |
-| manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT` |
+| manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT`, **`NAT-LOCK`**, **`NAT-DEPS`** (CCR-41-10, section 17.7) |
 | syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace its permissions do not name), `JS-NET` (a network call without a `connect` origin) |
-| contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4) |
-| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
+| contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4), **`NAT-BUILD`** (CCR-41-10, section 17.7) |
+| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-BUILDNET`**, **`HC-NATIVE-NET`** (CCR-41-10, section 17.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
 | secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
 
 A warning never fails a build. The secret allow-list is the checker's, not an entry's: only a
@@ -1432,7 +1461,7 @@ heuristics: they miss an encoded secret and the history scan reads only `git log
 The core reads a plugin's code for `CON-PLUGIN` and runs none of it; the community repository's
 mock host (PLG-34, `jsdom`, offline) loads each version and reports what the run does (an uncaught
 error, no valid status within 2 s, a host method its permissions do not open) under the same rule
-id. Not built yet: the native rules `HC-BUILDNET`, `HC-NATIVE-NET` and `W-BUILTIN-RUST` (PLG-36),
+id. The native rules are in section 17.7 (CCR-41-10). Not built yet: the warning `W-BUILTIN-RUST`
 and replaying a stream through `append_bars`.
 
 ### 17.6 The stage check (CCR-41-9)
@@ -1461,3 +1490,39 @@ skip the namespace rule: a stage that holds `vth/` under a name that is not an i
 kind that is not one of the three is a `ConfigError`. It builds nothing and opens no connection,
 and the check child imports the staged code, so it runs only on code the caller trusts. The
 installer runs the same two checks (`plugin_check`), so each rule exists once.
+
+### 17.7 The native rules (CCR-41-10)
+
+> Added by CCR-41-10 (PLG-36). A package may ship compiled code behind its Python import path
+> (`native = true`, section 5.1): a Rust crate (a `Cargo.toml`) or a C++ project (a
+> `CMakeLists.txt`) anywhere in the entry. `vector_trading/extensions/check_native.py` holds the
+> five rules, `rules.py` lists them (48 rules in all) and `check.py` runs them in the steps of
+> section 17.5. Each has its `bad` and `good` fixture under `check_fixtures/<rule id>/`.
+
+| Rule | Step | Refuses |
+|---|---|---|
+| `NAT-LOCK` | manifest | a `Cargo.toml` with no `Cargo.lock` in its folder or a folder above it |
+| `NAT-DEPS` | manifest | a dependency (in `dependencies`, `dev-dependencies`, `build-dependencies`, their `target.<spec>` tables and `workspace.dependencies`) that is a `git` dependency, comes from another `registry` or `registry-index`, or is a `path` outside the entry; a `[patch]` or `[replace]` section; a `source` in `Cargo.lock` that is not crates.io (its git index or its sparse index); a `.cargo/config` or `.cargo/config.toml`; a `Cargo.toml` that does not parse |
+| `HC-BUILDNET` | hard-code | a `build.rs` that names a socket or an HTTP client (`std::net`, `tokio::net`, `TcpStream`, `UdpSocket`, `TcpListener`, `reqwest`, `ureq`, `hyper`, `curl` and the like) or runs `Command::new` of `curl`, `wget`, `git`, `scp`, `ssh`, `nc` or `powershell`; a network crate (`reqwest`, `ureq`, `hyper`, `curl`, `attohttpc`, `minreq`, `isahc`, `surf`) in a `build-dependencies` table; a CMake file (`CMakeLists.txt`, `*.cmake`) with `FetchContent`, `ExternalProject_Add`, `ExternalData`, `file(DOWNLOAD`, `curl` or `wget` outside a comment |
+| `HC-NATIVE-NET` | hard-code | native source (`.rs`, `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp`, `.hxx`, not `build.rs`) that opens sockets (`std::net`, `TcpStream`, `reqwest` and the like in Rust; `socket(`, `curl_easy`, `<sys/socket.h>`, `<arpa/inet.h>`, `<winsock2.h>`, `getaddrinfo(`, `boost::asio` in C and C++), or a network crate in a `dependencies` table, **unless** the entry is a data source or a broker whose `[tool.vth] hosts` is not empty |
+| `NAT-BUILD` | contract (skipped by `--static`) | Rust: `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, each with `--locked --offline`, once per root crate. C++: `cmake` configure (`-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DPython_EXECUTABLE=<the checker's Python>`), `cmake --build` and `ctest --no-tests=error`, once per root project. A failing step, a step over 900 s, and a missing `cargo` or `cmake` are findings, with the tail of the output |
+
+The static native rules come first: **nothing is built while `NAT-LOCK`, `NAT-DEPS`,
+`HC-BUILDNET` or `HC-NATIVE-NET` fails**, so a build script that reaches the network never runs.
+`NAT-BUILD` runs author code (`build.rs`, procedural macros, CMake) offline: cargo with
+`--offline` and `CARGO_NET_OFFLINE`, so the crates of `Cargo.lock` must be fetched before the
+checker runs (the community repository's `make check` runs `cargo fetch --locked`); CMake with
+its download commands refused by `HC-BUILDNET`. Each build writes into a new temporary folder,
+with an environment that keeps only the toolchain's variables (`PATH`, `HOME`, `CARGO_HOME`,
+`RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `CC`, `CXX`,
+`SYSTEMROOT`, `TEMP`, `TMP`, `TMPDIR`), so no credential reaches it. The checker opens no
+connection itself. The hard-code scans read `Cargo.toml` and `Cargo.lock` as manifests, as they
+read `pyproject.toml`: a crates.io source URL or an author's e-mail there is not `HC-URL` or
+`HC-USER`.
+
+What the rules need of an entry: a committed `Cargo.lock` with crates.io crates only;
+`pyo3/extension-module` kept out of the crate's default features (the wheel build turns it on),
+so `cargo test` links with no Python; for C++, a `CMakeLists.txt` that configures under a plain
+`cmake` (the Python module built only by the wheel build) and at least one `add_test`. The wheel
+itself is built by the community repository's workflow, never by the checker and never on the
+person's machine (section 15.2, [Spec 37](37_PLUGIN_PACKAGES.md) section 6).
