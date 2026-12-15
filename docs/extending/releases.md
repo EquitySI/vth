@@ -83,6 +83,12 @@ vth plugins unpin kimnt93.ppo
 package moves only to a version named with `--version`. Installing an older version with
 `--version` is the rollback.
 
+A package with compiled code installs from the prebuilt wheel the catalog lists for your machine;
+nothing is built there. `list` shows its source as `wheel` (the catalog repository and the wheel
+file), and `update` takes the newer version's wheel with the same size, SHA-256 and stage checks.
+A wheel installed before vth recorded that source shows as `other` and `update` refuses it: run
+`vth plugins install <id> --version <version>` once.
+
 A JS plugin keeps every version it installed, one of them current:
 
 ```text
@@ -109,7 +115,20 @@ A JS plugin opens at `/plugins/<owner>/<name>`, its files are served from
 with the new one and keeps its query, so a bookmark still works. A plugin installed before owners
 existed is read as `equitysi/<name>` and moved under `equitysi/` by its next change.
 
-## 8. Not built yet
+## 8. Changes by click
 
-Installing, updating and pinning from the web page with one click is not built yet: the Plugins
-page builds the command for you to copy into a terminal.
+The server of `vth serve` also takes these changes from the page on its own machine, through a
+two-step API: `prepare` shows the plan (the version, the full commit, the repository, the manifest
+and what an update adds) and `apply` runs exactly that plan, with the same checks and the same lock
+as the terminal. The routes, the guard and every refusal are in
+[Plugin changes by click](../api/plugins-changes.md).
+
+* **A JS plugin** installs, updates, rolls back (`use`), pins and is removed from the local page.
+* **A package, a market profile or a dataset** changes only from a **paired page**: the page asks
+  for a code, `vth serve` writes it to the terminal it runs in, you type it into the page, and the
+  page may change these items for 15 minutes. A server that cannot show a code (started in the
+  background, by the desktop app or on Windows) offers no pairing: use the terminal, as in section 6.
+* A bot, a scheduler worker, a harness turn, a phone, a tablet and another computer are refused.
+
+The buttons of the Plugins page that call this API are not built yet: until they are, the page
+shows the command to copy into a terminal.

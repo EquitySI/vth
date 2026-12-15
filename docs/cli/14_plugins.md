@@ -37,7 +37,10 @@ its connectors, the names of its algorithms, or the ids of its data sources. The
 packages come first, then every other installed distribution that registers an entry point in
 `vector_trading.connectors`, `vector_trading.execution` or `vector_trading.sources`, sorted by name
 (one item per distribution and group). A `git` source also shows its `folder`, or null when the
-package was built from the repository root.
+package was built from the repository root. A package installed from a catalog's prebuilt wheel
+(section 10) has a `wheel` source: its id, version, source id, catalog repository (`repo`), the
+wheel's path there (`file`) and its `sha256`; the text form prints `wheel <repo> <file name>`. A
+wheel installed before vth recorded that source shows as `other`.
 
 `list` sends nothing itself. When a package is installed, it starts one new Python process that
 loads the installed packages, so their code runs. It never imports plugin code in its own process.
@@ -125,8 +128,9 @@ vth plugins remove <name>
 ```
 
 * `update` installs a git source again at its default branch head, or at `--commit`, and rebuilds
-  a folder source from its folder. An editable install, an install by hand or from a package index,
-  and a package that is not installed are refused.
+  a folder source from its folder. A package from a catalog moves to its latest version (section
+  10), a `wheel` source too. An editable install, an install by hand or from a package index, a
+  wheel with no recorded source, and a package that is not installed are refused.
 * The same URL and commit as installed, when the package loads, is `unchanged`: nothing is cloned
   or built. Removing a package that is not installed is `unchanged` too.
 * `remove` runs `pip uninstall` and checks that a new Python process no longer finds the package.
@@ -136,6 +140,13 @@ vth plugins remove <name>
 `install`, `update`, `remove`, `js-install` and `js-remove` run only when a person types them on
 their own terminal (Linux or macOS). The gateway, the desktop app, the web page, bots, the phone and programs that start vth are
 refused. The web and desktop Plugins page builds the command for you to copy into a terminal.
+
+The one exception is the change API of `vth serve` in local mode
+([Plugin changes by click](../api/plugins-changes.md)): the page on the server's own machine may
+change a JS plugin, and a page paired by a code that `vth serve` writes to its own terminal may
+change a package, a market profile or a dataset for 15 minutes. It runs the same commands under
+the same lock. Bots, scheduler workers, harness turns and other machines are refused there too.
+The Plugins page's buttons for it are not built yet.
 
 One change runs at a time per Python environment; a second one is refused until the first ends.
 
@@ -307,4 +318,9 @@ vth plugins js-prune <owner>/<name>
   `js-use` switches back to an installed version, `pin` keeps the current one, and `js-prune` deletes all but the
   current and the previous one.
 * A yanked version installs only when named with `--version` and `--allow-yanked`.
-* One-click install from the web page is not built yet: the Plugins page shows the command.
+* A package with compiled code installs from the prebuilt wheel the catalog lists for this machine
+  (nothing is built here); vth records where the wheel came from (an audit line per install in
+  `~/.vector-trading/plugins/wheel-installs.jsonl`), so `list` shows the `wheel` source and
+  `update` takes the next version's wheel through the same checks.
+* By click: the change API runs these changes for the page on this machine (section 4); the
+  Plugins page's buttons for it are not built yet, so the page shows the command to copy.

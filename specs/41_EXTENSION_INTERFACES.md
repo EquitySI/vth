@@ -550,12 +550,13 @@ to the host with a `pluginEvent` message (`alive`, `violation`, `error`): it has
 
 One sidebar item, **Plugins** (`/plugins`), opens the Python packages page with a second tab,
 **JS plugins** (the install command and the list). Each installed JS plugin is a child item that
-opens `/plugins/js/<name>?<query>` in the tab bar; the URL and its query are the view, so a reload
-or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
+opens `/plugins/<owner>/<name>?<query>` in the tab bar (CCR-41-6, below); the URL and its query are
+the view, so a reload or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
 
 Plugins is a PC feature. A phone and a tablet do not show it: the mobile app has no Plugins item,
 and the web UI below the desktop width (1 024 px) has no sidebar item, no System menu item, no
-palette entry and no JS plugin tab. A link to `/plugins` or `/plugins/js/<name>` there opens Home
+palette entry and no JS plugin tab. A link to `/plugins`, `/plugins/<owner>/<name>` or the old
+`/plugins/js/<name>` there opens Home
 and reads no plugin list. The desktop app keeps Plugins at any window width.
 
 > Changed by CCR-41-6. The page is `/plugins/<owner>/<name>?<query>` (the query is still the view)
