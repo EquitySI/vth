@@ -1,0 +1,137 @@
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Icon } from "../../../design/primitives";
+import css from "./cover.module.css";
+import viewer from "./shotviewer.module.css";
+
+// The pictures of a catalog item (PLG-30, the PLG-29 design). An image is only ever an `<img>` of the core's asset
+// route (`/api/v1/plugins/assets/<source>/<revision>/<path>`): the core serves a file the cached catalog lists, after
+// its SHA-256 and size check, so no request leaves the origin. The three states of a picture: loading (a quiet block),
+// failed (the alt text and "Image unavailable") and shown.
+
+export type CoverSize = "row" | "hero" | "shot";
+
+/** Only an address of the asset route is drawn: anything else is no picture. */
+export const isAssetUrl = (url: string): boolean => /^\/api\/v1\/plugins\/assets\/[^?#]+$/.test(url) && !url.includes("..");
+
+export interface CoverProps {
+  /** The asset route's address, or null when the item has no picture. */
+  url: string | null;
+  alt: string;
+  size?: CoverSize | undefined;
+}
+
+export function Cover({ url, alt, size = "row" }: CoverProps) {
+  const [state, setState] = useState<{ url: string | null; shown: "loading" | "ok" | "failed" }>({ url, shown: "loading" });
+  const shown = state.url === url ? state.shown : "loading";
+  if (state.url !== url) {
+    setState({ url, shown: "loading" });
+  }
+  if (url === null || !isAssetUrl(url)) {
+    return (
+      <span className={css.cover} data-size={size} data-state="none" role="img" aria-label={alt || "No picture"}>
+        <Icon name="puzzle" size={size === "hero" ? 32 : 20} />
+      </span>
+    );
+  }
+  if (shown === "failed") {
+    return (
+      <span className={css.cover} data-size={size} data-state="failed" role="img" aria-label={`${alt}. Image unavailable`}>
+        <Icon name="alert" size={size === "row" ? 14 : 20} />
+        {size === "shot" ? null : (
+          <span className={css.failed} aria-hidden="true">
+            <span className={css.reason}>Image unavailable</span>
+            {size === "hero" && alt ? <span className={css.alt}>{alt}</span> : null}
+          </span>
+        )}
+      </span>
+    );
+  }
+  return (
+    <span className={css.cover} data-size={size} data-state={shown} aria-busy={shown === "loading" || undefined}>
+      <img
+        className={css.image}
+        src={url}
+        alt={alt}
+        loading={size === "hero" ? "eager" : "lazy"}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onLoad={() => setState({ url, shown: "ok" })}
+        onError={() => setState({ url, shown: "failed" })}
+      />
+    </span>
+  );
+}
+
+export interface ShotItem {
+  id: string;
+  /** What the picture shows, in words: the caption and the strip button's title. */
+  alt: string;
+  /** The strip button's short name: `Cover`, `Screenshot 2`. */
+  name: string;
+}
+
+export interface ShotViewerProps {
+  label: string;
+  items: readonly ShotItem[];
+  active: number;
+  onSelect: (index: number) => void;
+  main: ReactNode;
+  thumb: (item: ShotItem, index: number) => ReactNode;
+}
+
+/** One main picture and a strip of small ones: a press or the arrow keys switch it, Home and End go to the ends. */
+export function ShotViewer({ label, items, active, onSelect, main, thumb }: ShotViewerProps) {
+  const prefix = useId();
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const move = (to: number) => {
+    const index = Math.min(items.length - 1, Math.max(0, to));
+    onSelect(index);
+    buttons.current[index]?.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const keys: Record<string, number> = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 };
+    const to = keys[event.key];
+    if (to !== undefined) {
+      event.preventDefault();
+      move(to);
+    }
+  };
+  const shown = items[active] ?? items[0];
+  return (
+    <figure className={viewer.viewer} aria-label={label}>
+      <div id={`${prefix}-main`} role="tabpanel" aria-labelledby={`${prefix}-${shown?.id ?? ""}`} className={viewer.main}>
+        {main}
+      </div>
+      <figcaption className={viewer.caption} aria-live="polite">
+        <span className={viewer.count}>{`${active + 1} / ${items.length}`}</span>
+        <span>{shown?.alt ?? ""}</span>
+      </figcaption>
+      {items.length > 1 ? (
+        <div role="tablist" aria-label={`${label}: choose a picture`} aria-orientation="horizontal" className={viewer.strip}>
+          {items.map((item, index) => (
+            <button
+              key={item.id}
+              ref={(element) => {
+                buttons.current[index] = element;
+              }}
+              id={`${prefix}-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={index === active}
+              aria-controls={`${prefix}-main`}
+              aria-label={item.name}
+              title={item.alt}
+              tabIndex={index === active ? 0 : -1}
+              className={viewer.thumb}
+              onClick={() => onSelect(index)}
+              onKeyDown={(event) => onKeyDown(event, index)}
+            >
+              {thumb(item, index)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </figure>
+  );
+}

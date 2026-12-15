@@ -1,47 +1,62 @@
-import { useState } from "react";
-import { useOutlet } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate, useOutlet } from "react-router-dom";
 import { pluginsApi } from "../api/plugins";
-import { Tabs, UpdatingMark } from "../design/primitives";
+import { UpdatingMark } from "../design/primitives";
 import { JsPluginsPanel } from "../plugins/JsPluginsPanel";
+import { jsPluginKeys } from "../plugins/useJsPlugins";
 import { copyText } from "../screens/connections/copyText";
+import { pluginsAddress, readPluginsAddress } from "../screens/plugins/address";
+import { catalogFilter, rowCover } from "../screens/plugins/Catalog";
+import { Detail } from "../screens/plugins/Detail";
 import { Plugins as PluginsScreen } from "../screens/plugins/Plugins";
 
 const now = () => new Date().toISOString();
 
-const TABS = [
-  { id: "packages", label: "Python packages" },
-  { id: "js", label: "JS plugins" },
-] as const;
-
-/** Plugins (S-27, Spec 16 section 18.26, Spec 37, Spec 41 section 8.5, `/plugins`): the tab Python packages shows what
- * `plugins list` reports and the commands a person copies into a terminal; the tab JS plugins shows the install command
- * and the installed JS plugins. The tab is in the address (`?tab=js`). Neither tab runs a change; every value from the
- * list is shown as text. */
+/** Plugins (S-27, Spec 41 sections 15 to 17, `/plugins`): the community catalog with one-click changes for JS plugins.
+ * The address is the view (`?tab=`, the filters, `?item=` for a detail, `?show=yanked`, `?change=`); a JS plugin's own tab is the child route
+ * `/plugins/<owner>/<name>`. Phones and tablets never reach this page (COM-10): the router sends them Home. */
 export function Plugins() {
-  // `/plugins/js/<name>` is a child route: one JS plugin in its own tab, in place of the two tabs.
   const outlet = useOutlet();
-  const [active, setActive] = useState<"packages" | "js">(() => (new URLSearchParams(window.location.search).get("tab") === "js" ? "js" : "packages"));
-  const select = (id: string) => {
-    const next = id === "js" ? "js" : "packages";
-    setActive(next);
-    // Kept in the address, so a reload or a pasted link opens the same tab.
-    window.history.replaceState(window.history.state, "", next === "js" ? "?tab=js" : window.location.pathname);
-  };
+  const location = useLocation();
+  const navigate = useNavigate();
+  const client = useQueryClient();
   if (outlet) {
     return outlet;
   }
+  const address = readPluginsAddress(new URLSearchParams(location.search));
+  const go = (to: string, options?: { replace?: boolean }) => void navigate(to, options);
+  const item = address.item;
   return (
     <>
-      {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
+      {/* A read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <Tabs
-        label="Plugin kinds"
-        tabs={TABS}
-        active={active}
-        onSelect={select}
-      >
-        {active === "js" ? <JsPluginsPanel /> : <PluginsScreen api={pluginsApi} now={now} copy={copyText} />}
-      </Tabs>
+      <PluginsScreen
+        api={pluginsApi}
+        now={now}
+        copy={copyText}
+        address={address}
+        navigate={go}
+        onChanged={() => void client.invalidateQueries({ queryKey: jsPluginKeys.list })}
+        others={(listed) => <JsPluginsPanel exclude={listed} />}
+        filter={catalogFilter(address.filters, (filters) => go(pluginsAddress({ ...address, filters }), { replace: true }))}
+        list={{ cover: rowCover, onDetail: (one) => go(pluginsAddress({ ...address, change: null, item: one.id, version: null })) }}
+        detail={
+          item === null
+            ? undefined
+            : (context) => (
+                <Detail
+                  key={item}
+                  context={context}
+                  api={pluginsApi}
+                  id={item}
+                  version={address.version}
+                  now={now}
+                  onBack={() => go(pluginsAddress({ ...address, item: null, version: null, change: null }))}
+                  onVersion={(version) => go(pluginsAddress({ ...address, version, change: null }), { replace: true })}
+                />
+              )
+        }
+      />
     </>
   );
 }

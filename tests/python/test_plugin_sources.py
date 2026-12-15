@@ -842,8 +842,16 @@ def test_the_catalog_listing_follows_the_published_schema(store: Path, source: R
     assert (entry["name"], entry["installed"], entry["current"]) == ("demo", True, "1.0.0")
     assert (entry["latest"], entry["update_available"]) == ("1.1.0", True)
     assert document["reason"] is None
+    assert (entry["id"], entry["owner"], entry["tier"]) == (f"{OWNER}/demo", OWNER, "official")
+    assert entry["repo_url"] == REPO and entry["source"] == "github"
+    assert [(v["version"], v["installed"], v["commit"]) for v in entry["versions"]] == [
+        ("1.0.0", True, None),
+        ("1.1.0", False, None),
+    ]
     assert views.catalog_listing("python", sources=[source])["entries"] == []
-    with pytest.raises(ConfigError, match="kind must be js or python"):
+    assert views.catalog_listing("all", sources=[source])["entries"] == [entry]
+    assert views.catalog_listing("profile", sources=[source])["entries"] == []
+    with pytest.raises(ConfigError, match="kind must be js, python, profile, dataset or all"):
         views.catalog_listing("ruby", sources=[source])
 
 

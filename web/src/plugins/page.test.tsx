@@ -82,11 +82,18 @@ describe("a JS plugin tab on the PC", () => {
     view(<JsPluginPage />, "/plugins/someone/demo");
     expect(await screen.findByText("No JS plugin someone/demo is installed")).toBeInTheDocument();
   });
-  it("lists the plugins by id with the install command", async () => {
-    view(<JsPluginsPanel />, "/plugins");
-    await screen.findByText("Demo");
-    expect(screen.getByText("equitysi/demo 1.0.0")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByText("Install a JS plugin").length).toBe(1));
+  it("lists the installed plugins the catalog does not list, by id, with Open", async () => {
+    items = [ITEM, row("kimnt93/local")];
+    view(<JsPluginsPanel exclude={new Set(["equitysi/demo"])} />, "/plugins");
+    await screen.findByText("Installed from elsewhere");
+    expect(screen.getByText("kimnt93/local 1.0.0")).toBeInTheDocument();
+    expect(screen.queryByText("equitysi/demo 1.0.0")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
+  });
+  it("shows nothing when the catalog lists every installed plugin", async () => {
+    view(<JsPluginsPanel exclude={new Set(["equitysi/demo"])} />, "/plugins");
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByText("Installed from elsewhere")).toBeNull();
   });
 });
 

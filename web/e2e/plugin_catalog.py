@@ -1,0 +1,317 @@
+"""The plugin catalog of the Plugins e2e specs: a git repository on disk that stands for the
+community repository, read with no network.
+
+``python web/e2e/plugin_catalog.py <work> serve <port>`` builds the repository once under
+``<work>`` and runs ``vth serve`` on 127.0.0.1 with the source list replaced by that repository:
+the catalog and its files are read from the working tree, and the folders are staged with git
+over ``file://``. ``python web/e2e/plugin_catalog.py <work> cli <args...>`` runs one ``vth``
+command against the same repository, as if a person typed it on this terminal, so a spec can run
+the command line the page shows.
+
+The repository holds an official and a community JS plugin of several versions (one withdrawn,
+one that asks for more), a Python package, a built-in and a community profile and a dataset. The
+description of the official plugin holds ``<script>``: the page must show it as text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+REPO = "https://github.com/test/community"
+STAMP = "2026-12-14T09:30:00Z"
+DESCRIPTION = (
+    "Candles of any Yahoo symbol, read through the host.\n"
+    '<script>alert("not run")</script> <b>not bold</b>\n'
+)
+CHANGELOG = "1.1.0: a stream of live bars.\n1.0.0: the first release.\n"
+SENDS = "The symbols you chart, to the stream."
+PYPROJECT = """[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kimnt93.twap"
+version = "1.0.0"
+"""
+PROFILE = (
+    "market_id: tight_spot\nkind: spot\ncurrency: USDT\ntimezone: UTC\n"
+    'trading_sessions: ["00:00-24:00"]\ntrading_days_per_year: 365\n'
+    "allow_short: false\nlot_size: 0.00001\ntaker_fee_bps: 2.0\n"
+)
+RECIPE = {
+    "schema": "vth.dataset.v1",
+    "requests": [
+        {
+            "source": "dnse",
+            "market": "hose",
+            "interval": "1d",
+            "group": "VN30",
+            "start": "2015-01-01",
+        }
+    ],
+    "hosts": ["https://api.dnse.com.vn"],
+    "sends": "The symbols, the interval and the date range.",
+}
+
+
+def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """A plain PNG of one colour with a lighter band, so a screenshot shows the picture."""
+    rows = []
+    for y in range(height):
+        shade = tuple(min(255, c + 60) for c in rgb) if height // 3 < y < height // 2 else rgb
+        rows.append(b"\x00" + bytes(shade) * width)
+    raw = zlib.compress(b"".join(rows), 9)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+
+
+def _asset(path: str, data: bytes, **over: str) -> dict[str, object]:
+    return {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), **over}
+
+
+def _manifest(
+    name: str, title: str, version: str, permissions: list[str], connect: list[str]
+) -> str:
+    return json.dumps(
+        {
+            "schema": "vth.plugin.v1", "name": name, "title": title, "version": version,
+            "entry": "index.html", "icon": "chart", "host_api": 1, "permissions": permissions,
+            "connect": connect, "sends": SENDS,
+        }
+    )  # fmt: skip
+
+
+def _js(
+    files: dict[str, str | bytes],
+    owner: str,
+    name: str,
+    title: str,
+    versions: dict[str, tuple[bool, list[str], list[str]]],
+    latest: str,
+    summary: str,
+    colour: tuple[int, int, int],
+) -> dict[str, object]:
+    base = f"plugins/{owner}/{name}"
+    for version, (_yanked, permissions, connect) in versions.items():
+        files[f"{base}/{version}/vth-plugin.json"] = _manifest(
+            name, title, version, permissions, connect
+        )
+        files[f"{base}/{version}/index.html"] = f"<!doctype html><p>{title} {version}</p>\n"
+    files[f"{base}/DESCRIPTION.txt"] = DESCRIPTION if owner == "equitysi" else f"{summary}\n"
+    files[f"{base}/CHANGELOG.md"] = CHANGELOG
+    _yanked, permissions, connect = versions[latest]
+    return {
+        "owner": owner, "name": name, "title": title, "kind": "js", "latest": latest,
+        "versions": [
+            {"version": v, "folder": f"{base}/{v}", "yanked": y}
+            for v, (y, _p, _c) in versions.items()
+        ],
+        **_entry(files, base, title, summary, colour),
+        # The advisory copies of the latest manifest, as the community index carries them.
+        "hosts": connect, "permissions": permissions,
+    }  # fmt: skip
+
+
+def _entry(
+    files: dict[str, str | bytes], base: str, title: str, summary: str, colour: tuple[int, int, int]
+) -> dict[str, object]:
+    """The entry fields of a line (they come together): a cover and two screenshots in PNG."""
+    cover = _png(320, 180, colour)
+    shots = [
+        _png(640, 360, colour),
+        _png(640, 360, (colour[0] // 2, colour[1] // 2, colour[2] // 2)),
+    ]
+    files[f"{base}/assets/cover.png"] = cover
+    for n, shot in enumerate(shots, 1):
+        files[f"{base}/assets/shot-{n}.png"] = shot
+    owner = base.split("/")[1].split(".")[0]
+    return {
+        "summary": summary, "tags": ["community"], "license": "MIT",
+        "support_url": f"https://github.com/{owner}/vth-plugins/issues",
+        "cover": _asset(f"{base}/assets/cover.png", cover),
+        "screenshots": [
+            _asset(f"{base}/assets/shot-{n}.png", shot, alt=f"Screen {n} of {title}")
+            for n, shot in enumerate(shots, 1)
+        ],
+    }  # fmt: skip
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=cwd, capture_output=True, text=True, check=False,
+        stdin=subprocess.DEVNULL, timeout=60,
+    )  # fmt: skip
+    if done.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)}: {done.stderr}")
+    return done.stdout.strip()
+
+
+def _home(work: Path) -> None:
+    """A throwaway HOME whose git takes ``file://`` repositories; no system git config."""
+    home = work / "githome"
+    home.mkdir(parents=True, exist_ok=True)
+    for key in list(os.environ):
+        if key.startswith(("GIT_", "VT_")):
+            del os.environ[key]
+    os.environ["HOME"] = str(home)
+    os.environ["XDG_CONFIG_HOME"] = str(home / ".config")
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+    os.environ["VT_PLUGINS_JS_DIR"] = str(work / "plugins-js")
+    for key, value in (
+        ("user.email", "e2e@example.test"), ("user.name", "e2e"),
+        ("init.defaultBranch", "main"), ("protocol.file.allow", "always"),
+    ):  # fmt: skip
+        _git(home, "config", "--global", key, value)
+
+
+def build(work: Path) -> Path:
+    """The repository under ``work/community``, built once."""
+    repo = work / "community"
+    if (repo / ".git").is_dir():
+        return repo
+    files: dict[str, str | bytes] = {}
+    lines = [
+        _js(
+            files, "equitysi", "yahoo-chart", "Yahoo chart",
+            {"1.0.0": (False, ["market.read"], ["wss://stream.example.com"]),
+             "1.1.0": (False, ["market.read"], ["wss://stream.example.com"])},
+            "1.1.0", "Candles of any Yahoo symbol.", (37, 99, 235),
+        ),
+        _js(
+            files, "kimnt93", "dnse-data", "DNSE data",
+            {"1.0.0": (True, ["market.read"], []),
+             "1.1.0": (False, ["market.read"], []),
+             "1.2.0": (False, ["market.read"], ["https://api.dnse.com.vn"])},
+            "1.2.0", "OHLCV explorer for DNSE datasets.", (22, 163, 74),
+        ),
+    ]  # fmt: skip
+    files["execution/kimnt93.twap/pyproject.toml"] = PYPROJECT
+    files["profiles/kimnt93/tight-spot/1.0.0/profile.yaml"] = PROFILE
+    files["datasets/kimnt93/vn30/1.0.0/dataset.json"] = json.dumps(RECIPE, indent=1)
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _write(repo, files)
+    first = _commit(repo, "the entries")
+    lines += [
+        {
+            "owner": "kimnt93", "slug": "twap", "name": "kimnt93.twap", "title": "TWAP orders",
+            "kind": "execution", "folder": "execution/kimnt93.twap", "latest": "1.0.0",
+            "versions": [{"version": "1.0.0", "commit": first}],
+            **_entry(
+                files, "execution/kimnt93.twap", "TWAP orders",
+                "Child orders spread evenly over time.", (217, 119, 6),
+            ),
+        },
+        {
+            "owner": "equitysi", "name": "binance-spot", "title": "Binance spot",
+            "kind": "profile", "latest": "1.0.0",
+            "versions": [{"version": "1.0.0", "built_in": "binance_spot"}],
+        },
+        {
+            "owner": "kimnt93", "name": "tight-spot", "title": "Tight spot", "kind": "profile",
+            "latest": "1.0.0",
+            "versions": [{"version": "1.0.0", "folder": "profiles/kimnt93/tight-spot/1.0.0"}],
+            **_entry(
+                files, "profiles/kimnt93/tight-spot", "Tight spot",
+                "A spot market with a 2 bps taker fee.", (147, 51, 234),
+            ),
+        },
+        {
+            "owner": "kimnt93", "name": "vn30", "title": "VN30 daily", "kind": "dataset",
+            "latest": "1.0.0",
+            "versions": [{"version": "1.0.0", "folder": "datasets/kimnt93/vn30/1.0.0"}],
+            **_entry(
+                files, "datasets/kimnt93/vn30", "VN30 daily",
+                "Daily bars of the VN30 basket.", (220, 38, 38),
+            ),
+            "hosts": ["https://api.dnse.com.vn"],
+        },
+    ]  # fmt: skip
+    index = {
+        "schema": "vth.plugin.catalog.v1", "revision": 1, "generated_at": STAMP, "plugins": lines,
+    }  # fmt: skip
+    _write(repo, {**files, "index.json": json.dumps(index, indent=1)})
+    _commit(repo, "the catalog")
+    _git(repo, "config", "uploadpack.allowFilter", "true")
+    _git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    return repo
+
+
+def _write(repo: Path, files: dict[str, str | bytes]) -> None:
+    for name, data in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, bytes):
+            path.write_bytes(data)
+        else:
+            path.write_text(data, encoding="utf-8")
+
+
+def _commit(repo: Path, message: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _use(work: Path, repo: Path) -> None:
+    """Replace the shipped source list with the repository: its files are read from the working
+    tree, never from the network, and git stages its folders over ``file://``."""
+    from vector_trading.services import plugin_manager
+    from vector_trading.services.plugin_sources import registry
+    from vector_trading.services.plugin_sources.raw_http import Reply
+    from vector_trading.services.plugin_sources.raw_source import RawSource
+
+    class Local:
+        def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
+            parts = path.split("/", 4)
+            file = repo / parts[4] if len(parts) == 5 else repo / "missing"
+            if not file.is_file():
+                return Reply(404, None, b"")
+            body = file.read_bytes()
+            tag = f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+            if etag == tag:
+                return Reply(304, tag, b"")
+            return Reply(200, tag, body[: limit + 1])
+
+    origin = RawSource("github", REPO, cache=work / "cache", http=Local(), stage_url=repo.as_uri())
+    registry.sources = lambda: (origin,)  # type: ignore[assignment]
+    plugin_manager.GIT_PROTOCOL = "file"
+
+
+def main() -> None:
+    work = Path(sys.argv[1]).resolve()
+    mode, rest = sys.argv[2], sys.argv[3:]
+    work.mkdir(parents=True, exist_ok=True)
+    _home(work)
+    repo = build(work)
+    _use(work, repo)
+    from vector_trading.cli import main as cli
+    from vector_trading.cli import runner
+
+    if mode == "serve":
+        args = ["serve", "--host", "127.0.0.1", "--port", rest[0], "--home", str(work / "home")]
+    elif mode == "cli":
+        # The spec stands for the person at the terminal: the typed name is in argv already.
+        runner._leads_terminal = lambda: True  # type: ignore[assignment]
+        args = [*rest, "--home", str(work / "home")]
+    else:
+        raise SystemExit(f"unknown mode {mode!r}: serve or cli")
+    sys.argv = ["vth", *args]
+    cli.main()
+
+
+if __name__ == "__main__":
+    main()
