@@ -716,7 +716,7 @@ Each item has the fields `name`, `kind`, `group`, `package`, `installed`, `versi
 | `package` | the top-level import package of the entry point's value |
 | `installed` | always true |
 | `provides` | `source`: the sorted source ids; `connectors`: the sorted `"<id>:<ENVIRONMENT>"`; `execution`: the sorted algorithm names |
-| `source` | as Spec 37, and a `git` source gains `folder` (string, or null when the package was built from the repository root) |
+| `source` | as Spec 37, and a `git` source gains `folder` (string, or null when the package was built from the repository root); a package installed from a catalog wheel is `{kind: "wheel", id, name, version, source, repo, file, sha256}` (PLG-43, [Spec 37](37_PLUGIN_PACKAGES.md) section 6.1 step 8), and one installed before that record is `other` |
 
 `status` is `ok`, `broken` or `not_installed`. A distribution whose entry point does not load, or
 whose `contract_revision` is outside the range of section 3, is `broken` with its `error`. Nothing

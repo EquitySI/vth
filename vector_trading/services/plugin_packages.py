@@ -13,6 +13,9 @@ moves with it. A rollback is an install of an older version. A yanked version in
 whose catalog line lists prebuilt wheels installs the one for this machine instead
 (``plugin_wheel``): nothing is built here.
 
+A package installed from a wheel has a ``wheel`` source (``plugin_wheel_record``): ``update``
+finds its catalog by that record's source id and repository and takes the same path again.
+
 ``list`` reads only the local copy of a catalog (``cached``): it sends nothing.
 """
 
@@ -281,10 +284,25 @@ def install_package(
 
 
 def _catalog_source(source: dict[str, Any] | None) -> PluginSource | None:
-    """The shipped source whose repository an installed package's record names, if any."""
-    if source is None or source.get("kind") != "git":
+    """The shipped source whose repository an installed package's record names, if any: a
+    ``git`` source by its git URL, a ``wheel`` source by its source id and catalog repository."""
+    if source is None:
+        return None
+    if source.get("kind") == "wheel":
+        return next(
+            (s for s in registry.sources() if (s.id, s.url) == (source["source"], source["repo"])),
+            None,
+        )
+    if source.get("kind") != "git":
         return None
     return next((s for s in registry.sources() if git_url(s) == source.get("url")), None)
+
+
+def _same_entry(source: dict[str, Any] | None, entry: CatalogEntry) -> bool:
+    """The installed record names ``entry``: its folder (a git build) or its id (a wheel)."""
+    if source is not None and source.get("kind") == "wheel":
+        return bool(source.get("id") == entry.name)
+    return bool((source or {}).get("folder") == entry.folder)
 
 
 def update_package(
@@ -307,6 +325,16 @@ def update_package(
     dist = pm._distribution(spec.name)
     recorded = pm._source(dist) if dist is not None else None
     source = _catalog_source(recorded) if commit is None else None
+    if source is None and recorded is not None and recorded["kind"] == "wheel":
+        why, then = (
+            ("a wheel has no commit", f"vth plugins update {spec.name} without --commit")
+            if commit is not None
+            else ("no shipped source reads it now", f"vth plugins install {spec.name} --version V")
+        )
+        raise ConfigError(
+            f"{spec.name} was installed from a prebuilt wheel of {recorded['repo']} and {why}; "
+            f"run: {then}"
+        )
     if source is None:
         if version is not None or allow_yanked:
             raise ConfigError(
@@ -319,7 +347,7 @@ def update_package(
         return result
     progress("resolve", 2.0, "reading the catalog")
     package = find_package(spec.name, sources or [source])
-    if package.entry.folder != (recorded or {}).get("folder"):
+    if not _same_entry(recorded, package.entry):
         raise ConfigError(
             f"{spec.name} was installed from another folder than the catalog names "
             f"({package.entry.folder}); install it again with: vth plugins install {spec.name}"
@@ -386,9 +414,7 @@ def version_fields(name: str, version: str | None, source: dict[str, Any] | None
     if entry is None:
         return {"latest": None, "update_available": False, "pinned": pinned, "yanked": False}
     yanked = any(v.yanked for v in entry.versions if v.version == version)
-    from_catalog = (
-        _catalog_source(source) is not None and (source or {}).get("folder") == entry.folder
-    )
+    from_catalog = _catalog_source(source) is not None and _same_entry(source, entry)
     newer = False
     if version is not None and from_catalog and not pinned:
         with contextlib.suppress(ConfigError):

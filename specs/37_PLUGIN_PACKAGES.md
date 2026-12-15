@@ -156,7 +156,13 @@ Each item is `{name, kind, group, package, installed, version, source, status, e
 * `{"kind": "git", "url": ..., "commit": ..., "folder": ...}`: the record has `vcs_info`; `folder`
   is the record's `subdirectory`, or null (CCR-37-6);
 * `{"kind": "folder", "path": ..., "editable": bool}`: the record has `dir_info`;
-* `{"kind": "other", "url": ...}`: any other record (for example `archive_info`);
+* `{"kind": "wheel", "id", "name", "version", "source", "repo", "file", "sha256"}` (PLG-43,
+  section 6.1): the record has `archive_info` of a local file, and a line of the wheel record
+  matches it: `id` and `name` are the package id, `source` the source id, `repo` the catalog
+  repository, `file` the wheel's path there (`wheels/<id>/<version>/<name>.whl`) and `sha256` its
+  digest;
+* `{"kind": "other", "url": ...}`: any other record (for example `archive_info` with no matching
+  line of the wheel record, such as a wheel installed before PLG-43);
 * `null`: not installed, or no `direct_url.json` (an install from a package index).
 
 > Changed by CCR-37-6 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 9.1 and 11). `items` holds
@@ -456,10 +462,23 @@ line. A pull request that changes a file under `wheels/` is refused.
 7. **Verify** (`verify`) as step 8. `after` is `{"version", "commit": null}`: a wheel is not a
    commit.
 
-**Left over (not built).** pip records a wheel install in `direct_url.json` with the temporary
-`file://` URL of `<tmp>` (`source.kind` `other` in `list`), so `vth plugins update` refuses that
-package and `list` shows `update_available: false`; `vth plugins install <id> --version <V>` moves
-it. A later change keeps the verified wheel or records the catalog source, and states it here.
+8. **Record** (PLG-43). pip records a wheel install in `direct_url.json` with the temporary
+   `file://` URL of `<tmp>`, which names no source. After step 7 vth appends one audit line to
+   `~/.vector-trading/plugins/wheel-installs.jsonl` (mode 0600, rotated to `.1` at 1 MiB; both
+   files are read): `{time, env, kind: "wheel", id, name, version, source, repo, file, sha256}`,
+   where `env` is the first 16 hex characters of the SHA-256 of `sys.prefix` (as the plugin lock).
+   The fields are checked before step 2, so an install that cannot be recorded installs nothing.
+   A line is never rewritten: an update appends a new line and the old one stays as the audit.
+   `list` shows the newest line of this environment whose `name`, `version`, file name and
+   SHA-256 match `direct_url.json` as the `wheel` source (section 3); `update_available` is then
+   read as for a git install. `vth plugins update <id>` finds the shipped source by `source` and
+   `repo`, takes the catalog's latest or `--version` and runs steps 1 to 8 again (the same stage,
+   15 MB cap, SHA-256 and stage rule); the same version and SHA-256 again is `unchanged`. A wheel
+   source refuses `--commit`, and one whose `source` and `repo` no shipped source names is refused
+   with `vth plugins install <id> --version <V>`. A wheel installed before this record has no line
+   and keeps `source.kind` `other`: `update` refuses it as before, and `install <id> --version <V>`
+   records it. No new host and no new request: the update reads the catalog and the wheel as an
+   install does.
 
 ## 7. The environment rule, the git settings and the build rule
 

@@ -17,7 +17,9 @@ has wheels, ``vth plugins install`` takes this path instead of the git build:
    wheel with any other top-level folder is refused before pip sees it;
 4. **stage** it with ``pip install --no-deps --no-index --target <stage> <file>`` (a wheel is
    unpacked: no build backend, build script or toolchain runs), apply the stage rule and the
-   check child of every install, then install the same verified file and verify again.
+   check child of every install, then install the same verified file and verify again;
+5. **record** where it came from (``plugin_wheel_record``): pip only names the temporary file,
+   so ``list`` and ``update`` read this line to find the catalog, the id and the version.
 
 Every pip run goes through ``plugin_manager``'s process seam and lock; nothing else leaves the
 machine.
@@ -43,6 +45,7 @@ from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion
 from vector_trading.extensions.contracts import GROUP_OF_KIND, WHEEL_MAX_BYTES
 from vector_trading.extensions.entry import Wheel
+from vector_trading.services import plugin_wheel_record
 from vector_trading.services.plugin_sources import _clean, namespaced_id
 from vector_trading.services.plugin_sources.base import PluginSource, WheelFetcher
 
@@ -326,6 +329,19 @@ def install_wheel(
     if dry_run:
         after = {"version": chosen.version, "commit": chosen.commit}
         return _done(action, spec, before, after, "dry_run")
+    record = plugin_wheel_record.make_record(
+        package_id=spec.name, version=chosen.version, source=source.id,
+        repo=source.url, file=wheel.file, sha256=wheel.sha256,
+    )  # fmt: skip
+    dist = pm._distribution(spec.name)
+    have = pm._source(dist) if dist is not None else None
+    if (
+        have is not None
+        and have["kind"] == "wheel"
+        and (have["version"], have["sha256"]) == (chosen.version, wheel.sha256)
+        and pm._check(spec.name, None, group)[spec.name]["status"] == "ok"
+    ):
+        return _done(action, spec, before, before, "unchanged")
     if wheel.bytes > WHEEL_MAX_BYTES:
         raise ConfigError(f"{file_name} is larger than {WHEEL_MAX_BYTES} bytes")
     if not isinstance(source, WheelFetcher):
@@ -365,5 +381,13 @@ def install_wheel(
         raise DataError(
             f"{spec.name} {version} is installed from its wheel, but a new Python process does "
             f"not load it: {found['error'] or found['status']}. Run: vth plugins remove {spec.name}"
+        )
+    try:
+        plugin_wheel_record.write_record(record)
+    except OSError as error:
+        notice(
+            f"{spec.name} {version} is installed, but its source could not be recorded "
+            f"({_clean(error.strerror or type(error).__name__, 100)}): vth plugins update "
+            f"refuses it until you run: vth plugins install {spec.name} --version {version}"
         )
     return _done(action, spec, before, {"version": version, "commit": None}, "changed")
