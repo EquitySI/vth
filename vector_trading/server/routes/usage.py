@@ -2,9 +2,9 @@
 
 Read-only and gateway-guarded (Spec 41 section 8.6), called only by the host page with the plugin's
 id as the query parameter ``plugin=<owner>/<name>`` (a bare name is ``equitysi/<name>``), and
-refused for a plugin whose manifest lacks ``usage.read``. The answer holds figures and the names
-of harnesses and models: never message text, a session title or an id
-(``services/usage_summary.py``).
+refused for a plugin whose manifest lacks ``usage.read`` or whose owner is not the official one.
+The answer holds figures and the names of harnesses and models: never message text, a session
+title or an id (``services/usage_summary.py``).
 """
 
 from __future__ import annotations
