@@ -1,8 +1,8 @@
 """``plugins`` commands: list, install, update and remove the plugin packages, and install, update,
 roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 
-``list``, ``js-list`` and ``source list`` run everywhere; ``js-versions`` and ``js-outdated`` read a
-plugin catalog from its repository, so like the changes they run only when a person types them.
+``list``, ``js-list``, ``js-outdated`` and ``source list`` run everywhere and change nothing;
+``js-versions`` reads a plugin catalog from its repository and runs only when a person types it.
 ``install``, ``update``, ``remove``, ``js-install``, ``js-remove``, ``js-update``, ``js-use``,
 ``js-pin``, ``js-unpin`` and ``js-prune`` change the code that live, paper and exec runs load or
 the app shows, so each first checks that a person typed it on their own terminal and refuses
@@ -342,8 +342,7 @@ def add(app: typer.Typer) -> None:
     )
     def plugins_js_outdated(env: Env) -> Result:
         """Compare the installed JS plugins with the catalog: which have a newer version, which
-        are yanked, and whether an update adds a permission or a host (terminal only)."""
-        _typed_on_terminal("js-outdated", "--all")
+        are yanked, and whether an update adds a permission or a host. Read-only."""
         from vector_trading.services.plugin_sources.views import js_outdated
 
         data = js_outdated()

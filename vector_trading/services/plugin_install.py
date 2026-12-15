@@ -245,7 +245,7 @@ def update(
             raise ConfigError("--allow-yanked works with vth plugins install of a JS plugin")
         doc = plugin_js_update.js_update(
             key, to=version, accept_changes=False, notice=notice, progress=progress,
-            emit=lambda _doc: None,
+            emit=lambda _doc: None, sources=sources,
         )  # fmt: skip
         return _change_doc(doc)
     item = find_item(key, sources)

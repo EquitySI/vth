@@ -468,6 +468,13 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
   typed; the page asks for the same with a second checkbox (section 16.2). The old version folder
   stays, so `js-use <name> <version>` rolls back. Nothing polls: a catalog is read only on
   `js-versions`, `js-outdated`, `js-update`, a one-click call and the Plugins page.
+* **A plugin installed from a catalog** (its `install.json` source is `{"kind": "catalog", ...}`)
+  is updated from that catalog (PLG-46): `js-update <name>` and `vth plugins update <id>` read the
+  catalog's latest, or the version `--to` or `--version` names, through the stage of an install by
+  id: the same folder read, extension list, link and Git LFS refusals, 5 MB cap and the rule that a
+  released version never changes. A version already installed from the same files is only made
+  current. `js-update --all` returns one document per plugin, each with its own `error` when that
+  plugin could not be updated (a catalog that cannot be read, a plugin it no longer holds).
 * **A pin protects.** `js-pin` records `"pinned": true`; `js-update --all` and the update check
   skip the plugin, and `js-update <name>` refuses it unless `--to` is typed.
 * **`js-prune`** deletes every installed version except the current one and the previous one (the
@@ -558,6 +565,14 @@ and the web UI below the desktop width (1 024 px) has no sidebar item, no System
 palette entry and no JS plugin tab. A link to `/plugins`, `/plugins/<owner>/<name>` or the old
 `/plugins/js/<name>` there opens Home
 and reads no plugin list. The desktop app keeps Plugins at any window width.
+
+> Changed by PLG-46. The width is not the only test: a **touch-only device** is a phone or a tablet
+> at any width, so an iPad at 1 024 px or a tablet in landscape shows no Plugins item and no
+> install control either. The web UI treats a browser as touch-only when its primary pointer is
+> coarse (`(pointer: coarse)`) and it has no fine pointer (`(any-pointer: fine)`) and nothing that
+> hovers (`(any-hover: hover)`); it reads them again when they change. A PC with a touch screen and
+> a mouse or a trackpad has a fine pointer, so it keeps Plugins from 1 024 px. A browser that cannot
+> tell (no `matchMedia`) is not taken for touch-only. The desktop app keeps Plugins at any width.
 
 > Changed by CCR-41-6. The page is `/plugins/<owner>/<name>?<query>` (the query is still the view)
 > and the sidebar child reads `<owner>/<name>`. The API is `/api/v1/plugins-js/<owner>/<name>/...`.
