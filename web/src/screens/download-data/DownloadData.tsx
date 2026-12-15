@@ -20,6 +20,17 @@ import { batchProblems, batchRequest, panelName, templateName, type BatchRow } f
 const YEAR = 365 * 86400_000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+/** The sources whose symbols are case-sensitive: a DEX pool id holds a base58 or hex address (`solana:58oQ…`), which
+ *  upper-casing breaks. A ticker typed for any other source is upper-cased. */
+const CASE_KEPT = new Set(["dex"]);
+
+/** The symbols typed in the form for `source`: split on spaces, commas and semicolons, trimmed, and upper-cased unless
+ *  the source's symbols are case-sensitive. */
+export function typedSymbols(text: string, source: string): string[] {
+  const items = text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+  return CASE_KEPT.has(source) ? items : items.map((s) => s.toUpperCase());
+}
+
 /** The form's own address keys, at the defaults the form starts with. */
 export const FORM_DEFAULTS = { source: "dnse", market: "hose", interval: "1d" };
 
@@ -102,7 +113,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
 
   const toggle = (s: string) => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : [...p, s]));
   const addManual = () => {
-    const items = manual.split(/[\s,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+    const items = typedSymbols(manual, sourceId);
     setPicked((p) => [...new Set([...p, ...items])]);
     setManual("");
   };
