@@ -86,6 +86,12 @@ source never writes a file.
 `tests/fixtures/check.json`, so nothing opens a connection. Add a case for each vendor answer you
 handle: an empty chunk, an error, a symbol the vendor does not know.
 
+The `request` of `check.json` takes its `start` and `end` as an ISO date or datetime, or relative
+to the day the check runs: `today`, or `-<N>d` for N days before it (N from 1 to 3650), both at
+00:00 UTC. Use them when the vendor refuses a window that is too old. The `responses` stay as you
+recorded them: if your source drops the rows outside the window it asked for, recorded rows fall
+out of a relative window as the days pass, so such a source keeps fixed dates.
+
 Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
 texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
 screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
