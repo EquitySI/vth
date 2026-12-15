@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- A JS plugin's sandboxed frame may not navigate: the browser checks this page's frame-src before the request leaves,
+         so `location=`, a link or a refresh in the frame reaches no address (Spec 41 section 8.6). The plugin frame is
+         `srcdoc`, which frame-src does not govern. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <title>Vector Trading Harness</title>
     <!-- The first thing on the screen, before the stylesheet or the app's script has arrived: the shape of the shell (Spec 16
          section 17.6). Everything it needs is in this one style element, so it makes no request, and every rule is scoped to
