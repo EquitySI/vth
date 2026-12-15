@@ -4,8 +4,10 @@ Read-only, behind the gateway like every other route (Spec 41 section 8.6). Only
 calls it, with the plugin's id as the query parameter ``plugin=<owner>/<name>`` (a bare name is
 ``equitysi/<name>``); the plugin's own frame has an opaque origin and no token, so it can never
 reach it. A plugin whose manifest lacks ``system.read`` is refused here as well, so the check does
-not depend on the page alone. Until the WebRTC fix (vth#811), only plugins of the official owner
-(``ids.MAINTAINER_OWNER``) get machine and usage data, whatever their manifest asks for.
+not depend on the page alone. Only plugins of the official owner (``ids.MAINTAINER_OWNER``) get
+machine and usage data, whatever their manifest asks for: WebRTC is closed in the plugin's frame,
+but Chromium still resolves and connects to a host the frame names in a preconnect or DNS-prefetch
+hint or in a navigation its policy refuses, and no page policy governs that (Spec 41 section 8.6).
 """
 
 from __future__ import annotations

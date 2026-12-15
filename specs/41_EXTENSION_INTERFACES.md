@@ -492,10 +492,17 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
   after the traversal checks, with the two segments validated by `ids.py`. The CSP, the opaque
   origin and the storage are unchanged: the plugin has no `localStorage`, cookie or token, so the
   owner adds no storage origin.
-* The tab renders `<iframe sandbox="allow-scripts" src="/plugins-static/...">`: never
+* The tab renders `<iframe sandbox="allow-scripts" srcdoc="...">`: never
   `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-forms` or `allow-modals`.
   The plugin has an opaque origin, so it cannot read the app's `localStorage`, its cookies or the
-  gateway token, and cannot call `/api/v1`.
+  gateway token, and cannot call `/api/v1`. The host reads the plugin's files from
+  `/plugins-static/` and writes one document with the scripts, styles and images inline
+  (`web/src/plugins/document.ts`) and two policies in `<meta>` tags: the header above with `'self'`
+  replaced by the inline code and `data:` (its `script-src 'unsafe-inline'` allows no script
+  address), and a `script-src` of the SHA-256 of each script the host wrote, each of which starts
+  with the WebRTC guard of section 8.6. The app page has `frame-src 'none'`, so the frame cannot
+  navigate (section 8.6). A plugin's script runs only from its files: an inline `on...` attribute,
+  a `javascript:` address, `eval` and `new Function` run nowhere.
 
 ### 8.4 Host API 1 and the wire protocol
 
@@ -559,8 +566,9 @@ and reads no plugin list. The desktop app keeps Plugins at any window width.
 
 ### 8.6 Host API 2: local data (CCR-41-1)
 
-> Added by CCR-41-1. The schema and the parser are built (PLG-01); the host, the routes and the
-> shim are not built yet (PLG-04).
+> Added by CCR-41-1. Built: the schema and the parser (PLG-01), the host, the routes and the shim
+> (PLG-04), and the closing of WebRTC and navigation in the plugin's frame (PLG-38, below). The open
+> paths below keep local data with the official owner's plugins.
 
 Host API 2 adds two namespaces and two permissions, `system.read` and `usage.read`. Every method
 below is a `hostRequest` of the wire protocol of section 8.4; the six names on the wire are
@@ -593,9 +601,67 @@ message text, a session title or an id.** `revision` changes when a turn is stor
 (`GET /api/v1/system/sample`, `GET /api/v1/usage/summary`), as it does for `market.history`, and
 forwards the answer by `postMessage`; the iframe keeps its opaque origin, no token and no
 `/api/v1`. The routes check the plugin's manifest permission, as `/plugins-js/{name}/datasets`
-does. A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
+does, and its owner: while the open paths below are open, only a plugin of the official owner
+`equitysi` is served (owner decision item 763, 2026-12-14), and the host page refuses the others
+too. A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
 A build that cannot sample (no `psutil`) answers `UNAVAILABLE`, and the plugin shows that. The
 limits of section 8.4 (1 MB, 50 messages per second per plugin) are unchanged.
+
+**What the frame can reach (PLG-38).** `connect-src` governs `fetch`, XHR, WebSocket,
+EventSource, `sendBeacon`, `fetchLater` and WebTransport, but not WebRTC (`RTCPeerConnection`
+sends STUN and TURN over UDP to any host, vth#811) and not a navigation. Three browser rules close
+those:
+
+1. **The guard.** Every script the host writes into the frame's document starts with one statement
+   (`GUARD` in `web/src/plugins/document.ts`) that deletes every WebRTC interface
+   (`RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel` and every other `RTC` name)
+   from the window it runs in, and stops the script when one is left.
+2. **Scripts by hash.** The document's second policy allows a script only by the SHA-256 of its
+   text, and every text the host hashes starts with the guard. A child frame the plugin makes
+   (`srcdoc`, `about:blank`) inherits both policies, so code runs in no window of the frame before
+   the guard: a `srcdoc` child runs only a copy of one of these scripts, guard first, and an
+   `on...` attribute, a `javascript:` address, `eval` and `new Function` run nowhere. The first
+   policy allows no script address, so a hash never lets `<script src integrity>` fetch. A `data:`
+   or `blob:` child, a worker and a module import are refused by `default-src 'none'`; an
+   `about:blank` child has an opaque origin of its own, so the plugin cannot reach into its window;
+   the sandbox refuses `window.open` and top navigation.
+3. **No navigation.** The app page has `frame-src 'none'` (`web/index.html`). The browser checks
+   it before a navigation of the plugin's frame starts, so `location=`, a link, a
+   `<meta http-equiv=refresh>` or a `data:` or `blob:` address sends no request. The frame itself
+   is `srcdoc`, which `frame-src` does not govern.
+
+**The proof.** `web/e2e/plugins-network.spec.ts` installs a probe plugin with `system.read` and an
+empty `connect` in a temporary store, opens it through `/plugins/<owner>/<name>`, and runs each
+path twice against a UDP and a TCP listener on 127.0.0.1: in a page with no policy (the control,
+which shows the browser really sends it) and in the plugin's frame. Chromium 158 runs as a person
+runs it (the full browser, network prediction on), Firefox 159 with loopback ICE on. Before PLG-38
+Chromium's frame sent 3 to 6 UDP packets for every WebRTC path below and requests for the
+navigation paths. Now:
+
+| Path | Control (Chromium) | Plugin's frame (Chromium and Firefox) |
+|---|---|---|
+| `RTCPeerConnection` with a STUN or TURN server, its `webkit` name, a data channel | 3 to 6 UDP packets | none: the interface is gone |
+| WebRTC from a child: `about:blank` (by `contentWindow` and by `window[0]`, also with `allow-same-origin`), `document.write` into it, `srcdoc` (plain, a copy of the plugin's script, nested twice), `data:`, `blob:`, `javascript:`, an `onerror` attribute | UDP packets | none |
+| WebRTC after `document.write` into the frame, or after it navigates itself to `data:` or `blob:` | UDP packets (a top window may not navigate to `data:`) | none |
+| `window.open` (`about:blank` and an address) | packets or a request | none: no `allow-popups` |
+| A worker (`blob:`, `data:`, shared) with `fetch` and `importScripts`; `eval`; `import()` of `blob:` and of an address | requests or packets | none |
+| `<script src integrity>` with an allowed hash; speculation rules | a request | none |
+| `fetch`, XHR, WebSocket, EventSource, `sendBeacon`, `fetchLater`, WebTransport | a request or QUIC packets | none |
+| `<img>`, CSS `url()`, `@import`, `@font-face`, `<video>`, `<object>`, `<embed>`, SVG `<image>`, `<link rel=prefetch, preload, modulepreload>` | a request | none |
+| A form submit, `<a ping>`, top navigation | a request | none |
+| `postMessage` to the host with a method it does not have | nothing (no host) | nothing: the host answers its own methods only and fetches no address a plugin gives |
+| A `<meta>` policy with `report-uri` | nothing: a meta policy has no report address | nothing |
+| `<link rel=preconnect>`; `location=`, a link, a refresh or `<iframe src>` to an address | a request | **open in Chromium:** one TCP connection, no request |
+| `<link rel=dns-prefetch>` | the name is resolved | **open in Chromium:** the name is resolved |
+
+**Open paths.** With network prediction on (its default), Chromium resolves the host of a
+`<link rel=preconnect>` or `rel=dns-prefetch` hint, and of a navigation a policy refuses, and opens
+a TCP connection to it, apart from the policy check. Nothing is sent on the connection, so no path
+or query leaves, but the host name reaches the resolver: a plugin can spell data into host names.
+No page policy governs these hints, and a script cannot stop a navigation (`location` cannot be
+replaced). Firefox 159 made none of these in the frame. Until a browser rule closes them,
+`system.read`, `usage.read` and `broker.read` stay with plugins of the official owner (above, and
+section 8.7).
 
 ### 8.7 Host API 3: the connected account, read only (CCR-41-6)
 
@@ -609,7 +675,7 @@ account secret: the host page asks the gateway, and core holds the credentials. 
 plugin as the query parameter `plugin=<owner>/<name>` and look it up with the plugin id of
 section 8.2: `GET /api/v1/broker-read/accounts`, `/snapshot?account_id=` and
 `/quote?account_id=&symbol=`. They serve only a plugin of the official owner `equitysi` and answer
-any other owner with `PERMISSION`.
+any other owner with `PERMISSION`, as for local data, while the open paths of section 8.6 are open.
 
 | Method | Result |
 |---|---|
@@ -808,9 +874,11 @@ source per 60 seconds.
   catalog read is still git over https to the host of a default repository (section 15.4), a
   plugin's `connect` is still the only list its CSP allows, and `broker.read` forces an empty one.
 * **Local data stays in the browser (section 8.6).** A plugin with `system.read` or `usage.read`
-  has no `connect`, no token and no gateway. The host page reads the numbers of this machine's
-  vth server and hands them to the iframe by `postMessage`; nothing is sent anywhere. A plugin
-  that needs local data and the internet is refused until the owner decides otherwise.
+  has no `connect`, no token and no gateway, and its frame has no WebRTC and cannot navigate
+  (PLG-38). The host page reads the numbers of this machine's vth server and hands them to the
+  iframe by `postMessage`; nothing is sent anywhere. A plugin that needs local data and the
+  internet is refused until the owner decides otherwise. Chromium's network hints are still open
+  (section 8.6), so local and account data go to plugins of the official owner only.
 * **A plugin source is one outbound path (section 15).** A catalog read or an install contacts the
   host of a default repository, and only when a person asks for it (a command, the Plugins page, a
   click). The sentence for [Spec 37](37_PLUGIN_PACKAGES.md) section 12 is **proposed** by CCR-41-4
@@ -920,6 +988,10 @@ pointer when its owner next edits it.
   of `rules.py` has a failing and a passing fixture and the failing one trips only that rule; each
   entry type, `--static`, `--base`, the exit codes, the redaction of a secret, the allow-list, and
   `check_frame` and `to_frame` on good and broken frames.
+* `web/e2e/plugins-network.spec.ts` (PLG-38): every path of section 8.6, tried in Chromium and
+  Firefox through the real host and the real frame, against a UDP and a TCP listener on
+  127.0.0.1, each beside a control page with no policy; `web/src/plugins/document.test.ts` and
+  `sha256.test.ts`: the guard, the hash policy and the hash.
 * `tests/python/test_plugin_stage.py` (CCR-41-9): `check_stage` passes a good namespaced stage
   through the stage rule and the check child, and refuses an extra entry, an entry point the child
   cannot load, a normalized name over a namespaced stage and an unknown kind.
@@ -942,6 +1014,7 @@ pointer when its owner next edits it.
 - [ ] The JSON Schema and the Python parser agree on the JS manifest.
 - [ ] The JS host API has no method that orders, reads an account or reaches the gateway.
 - [ ] A manifest with `system.read` or `usage.read` has no `connect` and declares `host_api` 2; a plugin that declares 1 sees no local-data method.
+- [ ] The plugin's frame reaches no listener by WebRTC, a child frame, a worker, a script address or a navigation request (`plugins-network.spec.ts`).
 - [ ] `parse_catalog` refuses a yanked `latest`, a `latest` that is not the highest release and a missing folder.
 - [ ] The fields of `vth plugins list`, `install`, `js-list` and `js-install` are the ones of section 9.
 
@@ -960,7 +1033,8 @@ pointer when its owner next edits it.
 | PLG-01 | CCRs of sections 8, 9, 10, 15 and 16, `host_api` 2 in the manifest and the schema, `catalog.py` | COM-05 | built |
 | PLG-02 | The version store: `<name>/<version>/`, `current.json`, `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune`, the `--accept-changes` diff, the legacy fallback, `js-list` fields | PLG-01 | not built |
 | PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
-| PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | not built |
+| PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | built |
+| PLG-38 | Close WebRTC and navigation in the plugin's frame: the guard, the hash policy, `frame-src 'none'` on the app page, the browser harness (section 8.6) | PLG-04 | built |
 | PLG-27 | Catalog kinds `profile` and `dataset`, `tier`, the entry template and image checks (`entry.py`), the `built_in` locator, no `family`, one default source; the specs of CCR-41-7 | PLG-16 | built |
 | PLG-33 | The community checker (`check.py`, `check_syntax.py`, `check_contract.py`, `rules.py`, `scan.py`, `check_fixtures/`), `check_frame` and `to_frame`; the specs of CCR-41-8 | PLG-27 | built |
 | PLG-35 | The official owner `equitysi` in `ids.py` and the `vth/` store alias | PLG-16 | built |
