@@ -334,6 +334,17 @@ describe("the permission of host API 2", () => {
     await settle();
     expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, error: { code: "PERMISSION", message: "the manifest does not ask for system.read" } });
   });
+  it("answers PERMISSION to a plugin of another owner, even with the permission", async () => {
+    const system = local(["system.read"], { owner: "kimnt93" });
+    system.host.handle(call(1, "system.sample"));
+    const usage = local(["usage.read"], { owner: "kimnt93" });
+    usage.host.handle(call(1, "usage.subscribe", { group_by: "day" }));
+    await settle();
+    expect(system.sent[0]?.error).toEqual({ code: "PERMISSION", message: "system.read is granted to plugins of equitysi only" });
+    expect(usage.sent[0]?.error).toEqual({ code: "PERMISSION", message: "usage.read is granted to plugins of equitysi only" });
+    expect(system.reads.local.system).not.toHaveBeenCalled();
+    expect(usage.reads.local.usage).not.toHaveBeenCalled();
+  });
   it("keeps the two permissions apart", async () => {
     const system = local(["system.read"]);
     system.host.handle(call(1, "usage.summary", { group_by: "day" }));

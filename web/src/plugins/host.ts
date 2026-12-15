@@ -244,6 +244,7 @@ export function createHost(options: HostOptions): Host {
     // A plugin that declares host API 1 sees nothing of host API 2, as for an unknown method.
     if (hostApi < 2) return fail(id, "NOT_FOUND", "unknown method");
     if (!options.permissions.includes(need)) return fail(id, "PERMISSION", `the manifest does not ask for ${need}`);
+    if (options.owner !== OFFICIAL_OWNER) return fail(id, "PERMISSION", `${need} is granted to plugins of ${OFFICIAL_OWNER} only`);
     switch (request.method) {
       case "system.sample": {
         if (!sampleLimit.take(now())) return fail(id, "RATE_LIMITED", "system.sample: at most 1 call per second");
