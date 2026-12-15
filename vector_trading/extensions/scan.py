@@ -119,6 +119,12 @@ _PROC_MODULES = frozenset({"subprocess", "socket"})
 _PROC_CALLS = frozenset({"os.system", "os.popen", "eval", "exec", "pickle.loads", "pickle.load"})
 _NET_MODULES = frozenset({"requests", "urllib.request", "httpx", "aiohttp", "urllib3"})
 _TYPING_MODULES = frozenset({"typing", "typing_extensions"})
+#: Names that can set a global or an attribute whose name the code computes.
+_NAME_SETTERS = frozenset(
+    {"globals", "vars", "locals", "setattr", "delattr", "exec", "eval", "compile", "__import__",
+     "__builtins__", "builtins"}
+)  # fmt: skip
+_DUNDER_SETTERS = frozenset({"__dict__", "__setattr__", "__delattr__"})
 
 
 @dataclass(frozen=True)
@@ -290,21 +296,42 @@ def _bound_names(tree: ast.AST) -> Iterator[tuple[str, bool]]:
                 yield alias.asname or alias.name.partition(".")[0], plain
 
 
+def _can_set_names(tree: ast.AST) -> bool:
+    """Whether the file can set a global or an attribute by a name it computes: it refers to
+    ``globals``, ``vars``, ``locals``, ``setattr``, ``delattr``, ``exec``, ``eval``, ``compile``,
+    ``__import__`` or the builtins, reads or writes ``__dict__``, ``__setattr__`` or
+    ``__delattr__``, or names ``TYPE_CHECKING`` in a string, a dict key or a keyword argument, or
+    sets an attribute ``TYPE_CHECKING``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _NAME_SETTERS:
+            return True
+        if isinstance(node, ast.Attribute):
+            if node.attr in _NAME_SETTERS or node.attr in _DUNDER_SETTERS:
+                return True
+            if node.attr == "TYPE_CHECKING" and not isinstance(node.ctx, ast.Load):
+                return True
+        if isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING":
+            return True
+        if isinstance(node, ast.keyword) and node.arg == "TYPE_CHECKING":
+            return True
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            modules = (
+                [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module]
+            )
+            if "builtins" in modules:
+                return True
+    return False
+
+
 def _type_checking_imports(tree: ast.AST) -> set[int]:
     """The ids of the import nodes only a type checker runs: in the body (never the ``else``) of
     ``if TYPE_CHECKING:`` (imported by ``from typing import TYPE_CHECKING``) or ``if
     typing.TYPE_CHECKING:`` (``import typing``). Nothing is skipped when the file binds the name
-    or the module any other way, sets an attribute ``TYPE_CHECKING`` or names it in a string
-    (``setattr``): then the condition could be true when the code runs."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING":
-            return set()
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr == "TYPE_CHECKING"
-            and not isinstance(node.ctx, ast.Load)
-        ):
-            return set()
+    or the module any other way, or when it can set a name it computes (``_can_set_names``): then
+    the condition could be true when the code runs. A heuristic, like every ``HC-*`` rule: it
+    catches the honest stub import, not a determined author."""
+    if _can_set_names(tree):
+        return set()
     plain: dict[str, bool] = {}
     for name, allowed in _bound_names(tree):
         plain[name] = plain.get(name, True) and allowed
