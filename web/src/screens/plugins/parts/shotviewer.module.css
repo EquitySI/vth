@@ -1,0 +1,54 @@
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  min-width: 0;
+}
+
+.main {
+  min-width: 0;
+}
+
+.caption {
+  align-items: baseline;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-3);
+  line-height: var(--line-height-normal);
+  min-width: 0;
+}
+
+.count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.thumb {
+  background: transparent;
+  border: var(--border-width-focus) solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  display: block;
+  flex: none;
+  inline-size: calc(128px + 2 * var(--border-width-focus));
+  min-block-size: var(--target-min);
+  overflow: hidden;
+  padding: 0;
+}
+
+.thumb:hover {
+  border-color: var(--color-border-strong);
+}
+
+/* The chosen one is outlined, not only tinted. */
+.thumb[aria-selected="true"] {
+  border-color: var(--color-status-info-fill);
+}

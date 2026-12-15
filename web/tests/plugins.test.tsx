@@ -31,6 +31,17 @@ interface Server {
 
 let server: Server;
 
+// The detail's author text: a description, a changelog and two pictures.
+const ENTRY = {
+  id: YAHOO.id,
+  kind: "js",
+  title: YAHOO.title,
+  description: "Draws candles.",
+  changelog: "1.1.0: faster.",
+  cover: YAHOO.cover,
+  screenshots: [YAHOO.cover, YAHOO.cover],
+};
+
 function serve(over: Partial<Omit<Server, "calls">> = {}) {
   server = { catalog: listing(), offers: offers(), calls: [], ...over };
   vi.stubGlobal(
@@ -42,6 +53,7 @@ function serve(over: Partial<Omit<Server, "calls">> = {}) {
       if (url.startsWith("/api/v1/plugins/catalog")) return json(server.catalog);
       if (url === "/api/v1/plugins/changes") return json(server.offers);
       if (url === "/api/v1/plugins/changes/prepare") return json(prepared(JSON.parse(String(init?.body))));
+      if (url.startsWith("/api/v1/plugins/entry")) return json(ENTRY);
       if (url.startsWith("/api/v1/plugins-js")) return json({ items: [] });
       return json({ code: "NOT_FOUND", message: "no route" }, 404);
     }),
@@ -123,7 +135,7 @@ function textsOf(root: ParentNode): string[] {
 
 // Data of the fixtures, ids, versions, commits and commands: not words.
 const DATA = /^(vth |https?:\/\/|wss?:\/\/)|^[0-9a-f]{7,40}$|^[\d.]+$|^[a-z0-9-]+(\/[a-z0-9.-]+)?$|^[a-z]+\.[a-z]+$/;
-const FIXTURE = new Set([...listing().entries.flatMap((one) => [one.title, one.summary ?? ""]), "The symbols you chart, to the stream.", "x", "A", "B", "C"]);
+const FIXTURE = new Set([...listing().entries.flatMap((one) => [one.title, one.summary ?? "", one.cover?.alt ?? "", ...one.tags]), ENTRY.description, ENTRY.changelog, "MIT", "The symbols you chart, to the stream.", "x", "A", "B", "C"]);
 
 function missing(texts: readonly string[]): string[] {
   const exempt = (text: string) => {
@@ -170,6 +182,18 @@ describe("words", () => {
       [{ offers: BUNDLE }, "python"],
       [{ offers: WINDOWS }, "python"],
       [{ offers: offers(), catalog: listing([]) }, "dataset"],
+      [{ offers: offers() }, "all&kind=js,profile&tier=community&installed=1&q=nothing"],
+      [{ offers: offers() }, "all&tier=official"],
+      [{ offers: offers() }, "all&item=equitysi/yahoo-chart"],
+      [{ offers: offers(), catalog: STATES }, "all&item=equitysi/yahoo-chart"],
+      [{ offers: offers(), catalog: STATES }, "all&item=equitysi/b"],
+      [{ offers: offers() }, "all&item=kimnt93/dnse-data&version=1.0.0"],
+      [{ offers: offers() }, "all&item=kimnt93/dnse-data&version=9.9.9"],
+      [{ offers: offers() }, "all&item=equitysi.exec"],
+      [{ offers: offers() }, "all&item=equitysi/binance-spot"],
+      [{ offers: offers() }, "all&item=equitysi/vn30-1d"],
+      [{ offers: NO_GIT }, "all&item=equitysi/yahoo-chart"],
+      [{ offers: offers() }, "all&item=nobody/nothing"],
     ] as const) {
       serve(data);
       const { unmount } = page(`/plugins?tab=${tab}`);

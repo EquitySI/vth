@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pluginsAddress, readPluginsAddress } from "./address";
+import { NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { actionFor, cliLine, compareVersions, displayId, familyOf, NOT_LOCAL, NOT_YET, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
 import { BUILT_IN, DNSE, EXEC, item, offers, TIGHT, YAHOO } from "./testing";
 
@@ -129,7 +129,7 @@ describe("the address", () => {
     const view = { tab: "js" as const, yanked: true, change: { action: "install" as const, id: "equitysi/yahoo-chart", version: "1.0.0" } };
     const text = pluginsAddress(view);
     expect(text).toBe("/plugins?tab=js&show=yanked&change=install:equitysi/yahoo-chart@1.0.0");
-    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual(view);
+    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual({ ...view, filters: NO_FILTERS, item: null, version: null });
     expect(pluginsAddress()).toBe("/plugins");
   });
   it("opens no change for a remove with a version or an install without one", () => {

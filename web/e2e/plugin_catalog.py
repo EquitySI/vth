@@ -111,6 +111,7 @@ def _js(
         files[f"{base}/{version}/index.html"] = f"<!doctype html><p>{title} {version}</p>\n"
     files[f"{base}/DESCRIPTION.txt"] = DESCRIPTION if owner == "equitysi" else f"{summary}\n"
     files[f"{base}/CHANGELOG.md"] = CHANGELOG
+    _yanked, permissions, connect = versions[latest]
     return {
         "owner": owner, "name": name, "title": title, "kind": "js", "latest": latest,
         "versions": [
@@ -118,6 +119,8 @@ def _js(
             for v, (y, _p, _c) in versions.items()
         ],
         **_entry(files, base, title, summary, colour),
+        # The advisory copies of the latest manifest, as the community index carries them.
+        "hosts": connect, "permissions": permissions,
     }  # fmt: skip
 
 
@@ -234,6 +237,7 @@ def build(work: Path) -> Path:
                 files, "datasets/kimnt93/vn30", "VN30 daily",
                 "Daily bars of the VN30 basket.", (220, 38, 38),
             ),
+            "hosts": ["https://api.dnse.com.vn"],
         },
     ]  # fmt: skip
     index = {

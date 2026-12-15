@@ -1,0 +1,221 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// The Plugins page as the community catalog (PLG-30, the PLG-29 design), on a server of its own whose catalog is a git
+// repository on disk (plugin_catalog.py): no network. The owner's badge, the filters in the address, the detail with
+// its install lines, the author's text shown as text, pictures only from the asset route, the command line the page
+// shows accepted by the typed CLI as it is, and no install control on a phone.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..", "..");
+const python = () => [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+const ASSETS = "/api/v1/plugins/assets/";
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+    });
+  });
+}
+
+let work = "";
+let server: ChildProcess | undefined;
+let base = "";
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  work = mkdtempSync(join(tmpdir(), "vth-plugins-catalog-"));
+  if (!existsSync(join(root, "web", "dist", "index.html"))) {
+    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
+  }
+  const port = await freePort();
+  server = spawn(python(), [join(here, "plugin_catalog.py"), work, "serve", String(port)], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root },
+    stdio: "ignore",
+  });
+  base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    try {
+      if ((await fetch(`${base}/healthz`)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  throw new Error("the server did not answer /healthz");
+});
+
+test.afterAll(async () => {
+  if (server && server.exitCode === null) {
+    const gone = new Promise((done) => server?.once("exit", done));
+    server.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+  if (work) rmSync(work, { recursive: true, force: true });
+});
+
+/** Every request the page sends, and every alert it raises: none leaves the origin, none is raised. */
+function watch(page: Page) {
+  const seen: string[] = [];
+  const alerts: string[] = [];
+  page.on("request", (request) => seen.push(request.url()));
+  page.on("dialog", (dialog) => {
+    alerts.push(dialog.message());
+    void dialog.dismiss();
+  });
+  return {
+    outside: () => seen.filter((url) => !url.startsWith(`${base}/`) && !url.startsWith("data:")),
+    images: () => seen.filter((url) => /\.(png|jpe?g|webp|gif|svg)$/.test(url)),
+    alerts: () => alerts,
+  };
+}
+
+async function open(browser: Browser, at: string, width = 1400) {
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
+  const seen = watch(page);
+  await page.goto(`${base}${at}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+  return { page, seen };
+}
+
+const row = (page: Page, title: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: title, exact: true }) });
+
+/** The images on the page: each drawn from the asset route, and each loaded. */
+async function pictures(page: Page) {
+  return page.locator("img").evaluateAll((images) => images.map((image) => ({ src: image.getAttribute("src") ?? "", loaded: (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0 })));
+}
+
+test("the list shows Official for equitysi and Community for any other owner, with covers from the asset route", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins");
+  await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
+  await expect(row(page, "Yahoo chart").getByText("Official - EquitySI")).toBeVisible();
+  await expect(row(page, "Yahoo chart").getByText("Community", { exact: true })).toHaveCount(0);
+  for (const title of ["DNSE data", "TWAP orders", "Tight spot", "VN30 daily"]) {
+    await expect(row(page, title).getByText("Community", { exact: true })).toBeVisible();
+    await expect(row(page, title).getByText(/Official/)).toHaveCount(0);
+  }
+  await expect(row(page, "Binance spot").getByText("Official - EquitySI")).toBeVisible();
+  await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(5);
+  for (const one of await pictures(page)) expect(one.src.startsWith(ASSETS)).toBe(true);
+  expect(seen.images().length).toBeGreaterThan(0);
+  expect(seen.images().every((url) => url.startsWith(`${base}${ASSETS}`))).toBe(true);
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
+test("the filters are the address, and a title opens the detail with them kept", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins");
+  await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Community" }).click();
+  await expect(page).toHaveURL(`${base}/plugins?tier=community`);
+  await expect(row(page, "Yahoo chart")).toHaveCount(0);
+  await expect(page.getByText("4 of 6")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search the catalog" }).fill("dnse");
+  await expect(page).toHaveURL(`${base}/plugins?tier=community&q=dnse`);
+  await expect(page.getByText("1 of 6")).toBeVisible();
+  await row(page, "DNSE data").getByRole("button", { name: "DNSE data", exact: true }).click();
+  await expect(page).toHaveURL(`${base}/plugins?item=kimnt93/dnse-data&tier=community&q=dnse`);
+  await expect(page.getByRole("heading", { level: 1, name: "DNSE data" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to the list" }).first().click();
+  await expect(page).toHaveURL(`${base}/plugins?tier=community&q=dnse`);
+  await page.reload();
+  await expect(page.getByText("1 of 6")).toBeVisible({ timeout: 30_000 });
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
+test("the description is text: a <script> in it is letters, never run, and no tag of it is drawn", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins?item=equitysi/yahoo-chart");
+  const description = page.getByLabel("Description", { exact: true });
+  await expect(description).toContainText('<script>alert("not run")</script>', { timeout: 30_000 });
+  await expect(description).toContainText("<b>not bold</b>");
+  expect(await description.locator("script, b").count()).toBe(0);
+  expect(await page.evaluate(() => [...document.scripts].some((script) => (script.textContent ?? "").includes("not run")))).toBe(false);
+  expect(seen.alerts()).toEqual([]);
+  await expect(page.getByText("Official - EquitySI").first()).toBeVisible();
+  const needs = page.locator("section, div").filter({ has: page.getByRole("heading", { level: 2, name: "What it needs" }) }).last();
+  await expect(needs.getByText("stream.example.com")).toBeVisible();
+  await expect(needs.getByText("market.read")).toBeVisible();
+  await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(1);
+  for (const one of await pictures(page)) expect(one.src.startsWith(ASSETS)).toBe(true);
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
+/** The command line the detail shows, run as typed by the CLI the person has: a dry run it accepts as it is. */
+function typed(line: string): { status: string | null; name: string | null; stderr: string } {
+  const words = line.split(" ");
+  expect(words.slice(0, 3)).toEqual(["vth", "plugins", "install"]);
+  const ran = spawnSync(python(), [join(here, "plugin_catalog.py"), work, "cli", ...words.slice(1), "--dry-run", "--json"], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  const json = ran.stdout
+    .split("\n")
+    .reverse()
+    .find((text) => text.startsWith("{"));
+  const answer = json ? (JSON.parse(json) as { data?: { status?: string; name?: string } }) : {};
+  return { status: answer.data?.status ?? null, name: answer.data?.name ?? null, stderr: ran.stderr };
+}
+
+for (const [id, version, title] of [
+  ["equitysi/yahoo-chart", "1.0.0", "Yahoo chart"],
+  ["kimnt93/tight-spot", "1.0.0", "Tight spot"],
+  ["kimnt93/vn30", "1.0.0", "VN30 daily"],
+] as const) {
+  test(`the command line of ${id} ${version} is the one the typed CLI accepts`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
+    const page = await context.newPage();
+    const seen = watch(page);
+    await page.goto(`${base}/plugins?item=${id}&version=${version}`);
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible({ timeout: 30_000 });
+    const method = page.getByRole("region", { name: "How to install" });
+    const shown = (await method.getByLabel("Install command", { exact: true }).innerText()).trim();
+    await method.getByRole("button", { name: "Copy Install command" }).click();
+    const line = await page.evaluate(() => navigator.clipboard.readText());
+    expect(line).toBe(shown);
+    expect(line).toBe(`vth plugins install ${id} --version ${version}`);
+    const answer = typed(line);
+    expect(answer, answer.stderr).toMatchObject({ status: "dry_run", name: id });
+    expect(seen.outside()).toEqual([]);
+    await context.close();
+  });
+}
+
+test("a package says why it installs from the terminal, keeps its command, and has no dead button", async ({ browser }) => {
+  const { page } = await open(browser, "/plugins?item=kimnt93.twap");
+  await expect(page.getByRole("heading", { level: 1, name: "TWAP orders" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true })).toHaveText("vth plugins install kimnt93/twap --version 1.0.0");
+  await expect(page.getByText("One-click install for this kind is not available yet; run this command in a terminal on this PC.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Install|Update|Use|Remove)\b/ })).toHaveCount(0);
+  await page.close();
+});
+
+test("a phone (390 px) has no install control, on the list or on a detail", async ({ browser }) => {
+  for (const at of ["/plugins", "/plugins?item=equitysi/yahoo-chart", "/plugins?item=equitysi/yahoo-chart&change=install:equitysi/yahoo-chart@1.0.0"]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const seen = watch(page);
+    await page.goto(`${base}${at}`);
+    await expect(page).toHaveURL(new RegExp(`^${base}/$`));
+    await expect(page.locator("main[data-platform]")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Install|Update|Use|Version|Remove|Pin)/ })).toHaveCount(0);
+    await expect(page.getByLabel("Install command", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(seen.outside()).toEqual([]);
+    await page.close();
+  }
+});
