@@ -1,13 +1,17 @@
 # Plugin changes by click
 
-The Plugins page of the web app installs, updates, rolls back, pins and removes a **JS plugin**
-of the default repository through a two-step API: `prepare` shows and keeps the plan, `apply`
-runs exactly that plan. The routes exist only in local mode (`vth serve` without remote mode)
-and answer only the page on the machine that runs the server.
+The Plugins page of the web app installs, updates, pins and removes the items of the default
+repository through a two-step API: `prepare` shows and keeps the plan, `apply` runs exactly that
+plan. The routes exist only in local mode (`vth serve` without remote mode) and answer only the
+page on the machine that runs the server.
 
-Python packages, market profiles and datasets do **not** change by click: the local server checks
-no credential, so it cannot tell the person's page from a bot, a worker or a chat turn's harness
-calling it. They change from your own terminal:
+- A **JS plugin** (it runs in the page's sandbox) changes from the local page; a rollback (`use`)
+  too.
+- A **Python package**, a **market profile** or a **dataset** changes only from a **paired page**:
+  the server shows a code on the terminal that runs `vth serve`, and you type it into the page
+  (see [Pairing the page](#pairing-the-page)). A page that is not paired is refused with
+  `not_ui_session`. When the server cannot show a code (it runs in the background, in the
+  desktop app or on Windows), these items change from your own terminal, as before:
 
 ```text
 vth plugins install <id> [--version V]      vth plugins update <id>
@@ -25,11 +29,14 @@ All paths are under `/api/v1/plugins`.
 | `POST /changes/apply` | `{confirm_id}` | `{job_id}` |
 | `GET /changes/jobs/{job_id}` | none | `{state, stage, result, error}` |
 | `POST /pin` | `{kind, name, version}` (`version` null unpins) | `{kind, name, pinned, version}` |
+| `POST /session/pair` | `{}` | `{pairing: "terminal", expires_at}`; the code is on the terminal |
+| `POST /session/confirm` | `{code}` | `{paired: true, expires_at, can_pair}` and a new cookie |
 
-- `kind` is `js`. `python`, `source`, `execution`, `connector`, `profile` and `dataset` are
-  refused with `not_ui_session`.
-- `action` is `install`, `update`, `use` (switch to an installed version: a rollback, no
-  download) or `remove`.
+- `kind` is `js`, `python` (any package kind), `source`, `execution`, `connector`, `profile` or
+  `dataset`. Every kind but `js` needs a paired page (`not_ui_session`).
+- `action` is `install`, `update`, `use` (a JS plugin only: switch to an installed version, a
+  rollback, no download) or `remove`. A package, profile or dataset rolls back by an `install`
+  of an older version.
 - `name` is the plugin id: `<owner>/<name>`, `<owner>.<name>` or a bare `<name>` (the official
   owner's).
 - `version` is `latest` (the default) or a version of the catalog; for `use`, an installed
@@ -40,14 +47,22 @@ catalog, reads the version's folder at the head of the repository with git and r
 check, and installs nothing. The `review` names the plugin, `from_version` and `to_version`, the
 full `commit` the folder was read at, the repository (`source_url`), the manifest, what an update
 adds (`widened`: new permissions and `connect` origins), `yanked`, the file count and size.
-`runs_code` is always false: a JS plugin runs in the page's sandbox.
+`runs_code` is false for a JS plugin (it runs in the page's sandbox), a profile and a dataset, and
+true for a Python package. For a package, profile or dataset, `commit` is the catalog commit of
+the version (a package) or the head the file is read at (a profile or dataset), `manifest` is the
+dry run's (`[tool.vth]`, the profile's `market_id`, the dataset's `hosts`), `widened` lists every
+host and credential of the new version, and `files` and `size_bytes` are 0.
 
 `apply` takes the `confirm_id` that `prepare` answered to the same session. Before the job starts it
 reads the catalog again and refuses when the repository moved to another commit (`commit_moved`),
 when the version became yanked and was not chosen with `allow_yanked` (`yanked_not_allowed`), or,
-for `use` and `remove`, when the plugin is no longer at the reviewed version (`state_moved`). The
-job runs `vth plugins install` of exactly the reviewed version (an install or update), or
-`js-use` or `js-remove`, under the same plugin lock as the terminal; its git read is pinned to the
+for `use` and `remove`, when the plugin is no longer at the reviewed version (`state_moved`). For a
+package, profile or dataset it also refuses when the catalog line of the version (its commit, yank
+flag and wheels) is not the reviewed one (`commit_moved`), and when the session's pairing ended
+(`not_ui_session`). The job runs `vth plugins install` of exactly the reviewed version (an install
+or update), or `js-use` or `js-remove` (a package, profile or dataset: the same functions as
+`vth plugins install` and `remove`, on the reviewed catalog line), under the same plugin lock as
+the terminal; its git read is pinned to the
 reviewed commit and folder content. `result` is the `vt.plugins.change.v1` document of an install
 or update and the `vt.plugins.js.change.v1` document of `use` or `remove`.
 
@@ -64,9 +79,56 @@ Content-Type: application/json
 {"kind": "js", "action": "install", "name": "equitysi/yahoo-chart", "version": "latest"}
 ```
 
-The answer of the first `prepare` or `pin` sets the cookie `vth_ui_session` (`HttpOnly`,
-`SameSite=Strict`, path `/api/v1/plugins`). The browser sends it back by itself; the `confirm_id`
-and the jobs belong to that session.
+The answer of the first `prepare`, `pin` or `session/pair` sets the cookie `vth_ui_session`
+(`HttpOnly`, `SameSite=Strict`, path `/api/v1/plugins`). The browser sends it back by itself; the
+`confirm_id` and the jobs belong to that session. A pairing replaces it (below).
+
+## Pairing the page
+
+A Python package runs code with your rights, and a profile or a dataset changes what your
+backtests read, so the server must know that **you** clicked, not a program on this machine. Any
+program here can send the page's headers; what it cannot do is read the terminal you started
+`vth serve` in. So:
+
+1. The page calls `POST /api/v1/plugins/session/pair` with `{}`. The server writes a one-time code
+   to **its own controlling terminal** (`/dev/tty`; never the answer, stdout, stderr, a log or a
+   file):
+
+   ```text
+   vth: the Plugins page at http://127.0.0.1:8000 asks to change Python packages, market profiles and datasets.
+   vth: if you clicked it just now, type this code there: 7KQ2-M9XD (valid 2 minutes).
+   vth: if you did not, type it nowhere.
+   ```
+
+2. You type the code into the page, which calls `POST /api/v1/plugins/session/confirm` with
+   `{"code": "7KQ2-M9XD"}` (case, spaces and the dash do not matter).
+3. The answer sets a **new** `vth_ui_session` cookie (`HttpOnly`, `SameSite=Strict`, path
+   `/api/v1/plugins`, `Max-Age=900`): the old session id and its `confirm_id`s are void. This
+   new session may change packages, profiles and datasets for **15 minutes**, then the page
+   pairs again.
+
+The code and the session live in the server's memory only, the code and the granted session as
+SHA-256 digests: nothing is written to a file or put in an environment, so no child process (a
+bot, a scheduler worker, a harness turn) receives them, and a restart voids every pairing. A code
+is valid for 120 seconds, for the session that asked, once; five wrong codes void it.
+
+The server offers pairing only when it can show the code to a person: it runs with no bot
+environment (`VT_BOT_ID`, `VT_BOT_DIR`, `VT_BOT_ORIGIN`) and **leads the foreground process group
+of its controlling terminal**, the same check as a `vth plugins install` typed on a terminal.
+`vth serve &`, `nohup`, `--reload`, a `vth serve` started by another program (such as
+`uv run`), the desktop app's server and Windows cannot pair: `session/pair` answers
+`UNAVAILABLE` `no_terminal` and those items stay terminal-only.
+
+| Refusal of `session/pair` or `session/confirm` | Reason |
+|---|---|
+| The server cannot show a code | `UNAVAILABLE` `no_terminal` |
+| Another session's code is waiting (one at a time; your own session may ask again) | `BUSY` `pairing_pending` |
+| More than 3 `pair` or 10 `confirm` calls a minute | `RATE_LIMITED` `rate_limited` |
+| This session asked for no code, or it was used | `code_unknown` |
+| The code is older than 120 seconds | `code_expired` |
+| A wrong code (the fifth one voids it: `code_void`) | `code_wrong` |
+
+Both calls take the guard below (`not_local`, `not_ui_session`, `bad_origin`, ...) first.
 
 ## The guard
 
@@ -77,6 +139,7 @@ reason, and nothing changes.
 |---|---|
 | The gateway's `extra["origin"]` is `local` and the caller's address is a loopback address (the page on this machine; never a phone, a tablet or another computer, even when the server answers other host names) | `not_local` |
 | The server does not run with a bot's, a scheduler worker's or a harness turn's environment (`VT_BOT_ID`, `VT_BOT_DIR`, `VT_BOT_ORIGIN`), and the call presents no credential (`Authorization`: an export key or a device token) | `not_ui_session` |
+| A package, profile or dataset (`prepare`, `apply`, `pin`): the session cookie is a paired one and its 15 minutes have not ended | `not_ui_session` |
 | `Origin` is this server's own origin | `bad_origin` |
 | `Sec-Fetch-Site: same-origin` | `bad_fetch_site` |
 | `X-Requested-By: vth-ui` | `missing_requested_by` |
@@ -98,8 +161,28 @@ install check fails) and `UNAVAILABLE` (`no_git`, `catalog_unavailable`, `source
 A refusal is the document `{"code", "reason", "message"}` with the HTTP status 403, 404, 422,
 429, 409 or 503.
 
-The guard is a guard rail, not a wall: a program on this machine that sends the page's headers is
-not told apart from the page. That is why only sandboxed JS plugins change by click.
+The headers are a guard rail, not a wall: a program on this machine that sends the page's headers
+is not told apart from the page. That is enough for a JS plugin, which runs in the page's sandbox;
+a package, a profile or a dataset also needs the pairing, which such a program cannot complete.
+
+### Who can do what
+
+| Caller | What it can do | What stops it |
+|---|---|---|
+| A bot, a scheduler worker or a harness turn calling with its token (`Authorization`) | nothing | `not_ui_session` for any call with a credential |
+| A server started with a bot's environment | nothing | `not_ui_session`, and it never offers a pairing |
+| A program on this machine that forges the page's headers | change a JS plugin (as before); ask for a code | the code goes to your terminal, which it cannot read; five guesses void it; its own session is never paired |
+| A scheduled harness (started in a new session) | nothing more | it has no terminal: it can neither see a code nor pass the pairing check |
+| A JS plugin in the sandbox frame | nothing | its origin is opaque (`Origin: null`, cross-site): the origin guard or `bad_origin` |
+| A page of another origin, even another port of `127.0.0.1` (which receives the strict cookie) | nothing | `Origin` and `Sec-Fetch-Site` |
+| A session id from before the pairing (seen, or planted by another port) | what any unpaired page can | the pairing rotates the id |
+| A paired cookie after 15 minutes, after a restart, or a code used twice | nothing | the grant ends, memory is gone, a code is single use |
+
+Not covered (as for any command you type): a program that runs as you and reads another
+program's memory or files (the browser's cookie store, a terminal multiplexer's screen, a process
+it may trace), or that runs `vth serve` under a terminal it controls; it can equally type
+`vth plugins install` into a terminal it controls. Nothing here gives it more than the terminal
+path does.
 
 ## What this machine offers
 
@@ -109,11 +192,16 @@ not told apart from the page. That is why only sandboxed JS plugins change by cl
 {"schema": "vt.plugins.changes.v1", "local": true, "install_mode": "pip_wheel", "git": "2.43",
  "kinds": {
    "js": {"changes": "click", "reason": null, "message": null},
-   "python": {"changes": "terminal", "reason": "not_ui_session", "message": "..."},
-   "profile": {"changes": "terminal", "reason": "not_ui_session", "message": "..."},
-   "dataset": {"changes": "terminal", "reason": "not_ui_session", "message": "..."}},
+   "python": {"changes": "pair", "reason": "not_ui_session", "message": "..."},
+   "profile": {"changes": "pair", "reason": "not_ui_session", "message": "..."},
+   "dataset": {"changes": "pair", "reason": "not_ui_session", "message": "..."}},
+ "ui_session": {"paired": false, "expires_at": null, "can_pair": true},
  "confirm_seconds": 120, "limits": {"prepare_per_minute": 6, "apply_per_hour": 10}}
 ```
+
+- `python`, `profile` and `dataset` say `click` for a paired page, `pair` when this server can
+  show a code, else `terminal` with `no_terminal`. `ui_session` is the calling page's pairing:
+  `expires_at` is when its 15 minutes end.
 
 - `local` is false for a caller that is not the page on this machine: the page then shows no
   change control.
@@ -123,16 +211,21 @@ not told apart from the page. That is why only sandboxed JS plugins change by cl
 
 ## The audit line
 
-Every `prepare`, `apply` and `pin` call appends one JSON line to
+Every `prepare`, `apply`, `pin`, `session/pair` and `session/confirm` call appends one JSON line
+to
 `~/.vector-trading/plugins/audit.jsonl` (`~` is `HOME`): `time`, `step`, `action`, `kind`,
 `name`, `from`, `to`, `commit`, `source_url`, `origin` (`local`, `lan` or `remote`), `session`
 (the first 16 hex characters of the SHA-256 of the session id), `result` (`prepared`, `changed`,
 `unchanged`, `failed`, `refused`) and `reason`. The line of an `apply` is written when its job
-ends. No secret, no cookie, no `confirm_id` and no file content is written. The file is rotated
+ends. A pairing writes `step` `session` with `action` `pair` (`prepared` when a code was shown)
+or `confirm` (`changed` when the page was paired). No secret, no cookie, no code, no `confirm_id`
+and no file content is written. The file is rotated
 to `audit.jsonl.1` at 5 MiB.
 
 ## What leaves the machine
 
-The same requests as `vth plugins install`: an HTTPS GET of the catalog from
-`raw.githubusercontent.com` (at most one a minute) and git over HTTPS to `github.com` for the
-version's folder and the head commit. Nothing else.
+The same requests as `vth plugins install` of the same item; pairing sends nothing. An HTTPS GET
+of the catalog from `raw.githubusercontent.com` (at most one a minute) and git over HTTPS to
+`github.com` for the version's folder or commit and the head commit; a package's prebuilt wheel
+from `raw.githubusercontent.com`; a dataset's download job to the hosts its recipe lists, which
+the review shows. Nothing else.

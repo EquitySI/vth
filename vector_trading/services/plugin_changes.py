@@ -8,12 +8,12 @@ the folder at the head of the repository, installs nothing, keeps the plan and a
 call without ``dry_run``; the repository must still be at the reviewed commit and the version must
 still be allowed. A rollback (``use``) and a removal read no source.
 
-**Only JS plugins change by click.** The gateway of the local server has no credential that tells
-the person's UI session from a bot's, a worker's or a harness turn's call (local mode checks no
-credential at all), so ``not_ui_session`` cannot be proven and Python packages, profiles and
-datasets are refused with that reason: they change from the terminal (Spec 41 section 16.3, the
-hard stop). What the server can tell is checked: the local flag, a loopback caller, no bot
-environment and no presented credential, and the app's request headers (in the route).
+**A JS plugin changes by click from the local page; a Python package, a profile or a dataset
+only from a paired page** (CCR-41-11): a session that holds the UI-session grant of
+``plugin_ui_session`` (a code the server showed on its own terminal, typed into the page). Any
+other session is refused with ``not_ui_session`` and those kinds change from the terminal. What the
+server can tell about the caller is checked in the route: the local flag, a loopback caller, no
+bot environment and no presented credential, and the app's request headers.
 
 The state lives in this process only, so a restart voids every ``confirm_id``. Every ``prepare``,
 ``apply`` and ``pin`` call writes one line to ``~/.vector-trading/plugins/audit.jsonl``.
@@ -26,12 +26,12 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions.catalog import CatalogVersion
+from vector_trading.services import plugin_change_items as items
 from vector_trading.services import plugin_install
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_change_rules import (
@@ -42,10 +42,14 @@ from vector_trading.services.plugin_change_rules import (
     PIN_WINDOW,
     PREPARE_LIMIT,
     PREPARE_WINDOW,
+    PYTHON_KINDS,
     TERMINAL_ONLY,
     Audit,
+    Job,
+    Plan,
     Refused,
     Window,
+    config_refusal,
     forbid,
     git_version,
     installed,
@@ -62,50 +66,12 @@ from vector_trading.services.plugin_sources.base import (
     PluginSource,
     StagedFolder,
 )
+from vector_trading.services.plugin_ui_session import UiSessions
 from vector_trading.services.settings import Settings
 
 __all__ = ["ChangeService", "Job", "Plan"]
 
 _KEEP_JOBS = 20
-
-
-@dataclass
-class Plan:
-    """What ``prepare`` showed, kept for ``apply``: bound to one session, used once."""
-
-    confirm_id: str
-    session: str
-    action: str
-    plugin_id: str
-    from_version: str | None
-    to_version: str | None
-    commit: str | None
-    content_id: str | None
-    source_url: str | None
-    allow_yanked: bool
-    expires: float
-    review: dict[str, Any]
-    used: bool = False
-
-
-@dataclass
-class Job:
-    job_id: str
-    session: str
-    plan: Plan
-    state: str = "running"
-    stage: str | None = None
-    result: dict[str, Any] | None = None
-    error: str | None = None
-    done: threading.Event = field(default_factory=threading.Event)
-
-    def document(self) -> dict[str, Any]:
-        return {
-            "state": self.state,
-            "stage": self.stage,
-            "result": self.result,
-            "error": self.error,
-        }
 
 
 class _Recorded:
@@ -149,10 +115,12 @@ class ChangeService:
         spawn: Callable[[Callable[[], None]], None] = _spawn,
         audit: Audit | None = None,
         sources: Callable[[], Sequence[PluginSource]] | None = None,
+        ui: UiSessions | None = None,
     ) -> None:
         self._clock, self._wall, self._spawn = clock, wall, spawn
         self.audit = audit or Audit(wall=wall)
         self._sources = sources or registry.sources
+        self.ui = ui or UiSessions(clock=clock, wall=wall)
         self._lock = threading.Lock()
         self._sessions: set[str] = set()
         self._plans: dict[str, Plan] = {}
@@ -173,6 +141,25 @@ class ChangeService:
             self._sessions.add(minted)
             return minted, True
 
+    def rotate(self, old: str) -> str:
+        """A new session id in place of ``old``, whose plans become void (a pairing). The lock
+        order is this service's, then ``self.ui``'s; ``UiSessions`` never calls back under its
+        own lock."""
+        with self._lock:
+            self._sessions.discard(old)
+            for key in [k for k, plan in self._plans.items() if plan.session == old]:
+                del self._plans[key]
+            fresh = secrets.token_urlsafe(32)
+            self._sessions.add(fresh)
+            return fresh
+
+    def require_ui(self, session: str | None, kind: str, action: str, name: str) -> None:
+        """``not_ui_session`` unless ``session`` holds a live UI-session grant."""
+        if self.ui.granted(session) is None:
+            raise forbid(
+                "not_ui_session", TERMINAL_ONLY.format(kind=kind, action=action, name=name)
+            )
+
     def known(self, presented: str | None) -> bool:
         with self._lock:
             return presented is not None and presented in self._sessions
@@ -190,9 +177,10 @@ class ChangeService:
                     f"too many {step} calls; wait a minute and try again",
                 )
 
-    def capabilities(self, *, local: bool) -> dict[str, Any]:
+    def capabilities(self, *, local: bool, session: str | None) -> dict[str, Any]:
         """What this machine offers by click (``vt.plugins.changes.v1``), for the page."""
-        return offered(local=local)
+        state = self.ui.state(session if self.known(session) else None)
+        return offered(local=local, ui=state)
 
     # ------------------------------------------------------------------ prepare
 
@@ -200,11 +188,13 @@ class ChangeService:
         """Show and keep the plan of ``request``; ``changePrepareResponse``."""
         kind, action, name = request["kind"], request["action"], request["name"]
         if kind != "js":
-            raise forbid(
-                "not_ui_session", TERMINAL_ONLY.format(kind=kind, action=action, name=name)
-            )
+            self.require_ui(session, kind, action, name)
         with self._lock:
             self._busy()
+        if kind != "js":
+            fields = items.prepare(request, settings, list(self._sources()))
+            plan = self._plan(session, fields.pop("plugin_id"), request, **fields)
+            return self._keep(plan)
         have = git_version()
         if action in ("install", "update") and (have is None or have < rules.MIN_GIT):
             raise Refused("UNAVAILABLE", "no_git", "JS plugins need git 2.43 or newer")
@@ -216,6 +206,9 @@ class ChangeService:
             plan = self._prepare_install(session, plugin_id, request, settings)
         else:
             plan = self._prepare_local(session, plugin_id, request)
+        return self._keep(plan)
+
+    def _keep(self, plan: Plan) -> dict[str, Any]:
         with self._lock:
             self._purge()
             self._plans[plan.confirm_id] = plan
@@ -226,17 +219,18 @@ class ChangeService:
         }
 
     def _plan(self, session: str, plugin_id: str, request: dict[str, Any], **kw: Any) -> Plan:
+        kind = kw.get("kind", "js")
         review = {
-            "kind": "js",
+            "kind": kind,
             "name": plugin_id,
             "from_version": kw["from_version"],
             "to_version": kw["to_version"],
             "commit": kw["commit"],
             "source_url": kw["source_url"],
             "manifest": kw["manifest"],
-            "widened": widened(kw["old"], kw["manifest"]),
+            "widened": kw.get("widened") or widened(kw["old"], kw["manifest"]),
             "yanked": kw.get("yanked", False),
-            "runs_code": False,
+            "runs_code": kind in PYTHON_KINDS,
             "files": kw.get("files", 0),
             "size_bytes": kw.get("size", 0),
         }
@@ -253,6 +247,8 @@ class ChangeService:
             allow_yanked=request["allow_yanked"],
             expires=self._clock() + CONFIRM_SECONDS,
             review=review,
+            kind=kind,
+            line=kw.get("line"),
         )
 
     def _prepare_local(self, session: str, plugin_id: str, request: dict[str, Any]) -> Plan:
@@ -352,7 +348,7 @@ class ChangeService:
                 "UNAVAILABLE", "catalog_unavailable", rules._clean(str(exc), 300)
             ) from None
         except ConfigError as exc:
-            raise self._config_refusal(exc) from None
+            raise config_refusal(exc) from None
         if recorded.staged is None:
             raise Refused("INVALID", "check_failed", f"{plugin_id} {chosen.version} was not read")
         old = None if found is None else manifest_at(plugin_id, str(found.current))
@@ -371,15 +367,6 @@ class ChangeService:
             files=recorded.files,
             size=recorded.size,
         )
-
-    @staticmethod
-    def _config_refusal(exc: ConfigError) -> Refused:
-        text = rules._clean(str(exc), 300)
-        if "another plugin change is running" in text:
-            return Refused("BUSY", "change_running", text)
-        if text.startswith("vth plugins needs git"):
-            return Refused("UNAVAILABLE", "no_git", text)
-        return Refused("INVALID", "check_failed", text)
 
     def _purge(self) -> None:
         now = self._clock()
@@ -406,6 +393,11 @@ class ChangeService:
                 raise self._about(plan, forbid("confirm_used", "this confirmation was used"))
             if self._clock() > plan.expires:
                 raise self._about(plan, forbid("confirm_expired", "this confirmation expired"))
+            if plan.kind != "js":  # the grant may have ended since the review
+                try:
+                    self.require_ui(session, plan.kind, plan.action, plan.plugin_id)
+                except Refused as exc:
+                    raise self._about(plan, exc) from None
             self._busy()
             plan.used = True
         try:
@@ -427,7 +419,7 @@ class ChangeService:
     def _about(plan: Plan, exc: Refused) -> Refused:
         exc.context = {
             "action": plan.action,
-            "kind": "js",
+            "kind": plan.kind,
             "name": plan.plugin_id,
             "from": plan.from_version,
             "to": plan.to_version,
@@ -439,6 +431,9 @@ class ChangeService:
     def _recheck(self, plan: Plan) -> None:
         """The plan still holds: the repository is at the reviewed commit and the version is still
         allowed (an install or update), or the plugin is still at the reviewed version."""
+        if plan.kind != "js":
+            items.recheck(plan, list(self._sources()))
+            return
         if plan.action not in ("install", "update"):
             found = installed(plan.plugin_id)
             if (None if found is None else found.current) != plan.from_version:
@@ -473,6 +468,8 @@ class ChangeService:
         def quiet(_text: str) -> None:
             return None
 
+        if plan.kind != "js":
+            return items.work(plan, settings, list(self._sources()), progress)
         from vector_trading.services import plugin_js_versions as versions
 
         if plan.action == "use":
@@ -512,7 +509,7 @@ class ChangeService:
             self.audit.write(
                 step="apply",
                 action=plan.action,
-                kind="js",
+                kind=plan.kind,
                 name=plan.plugin_id,
                 **{"from": plan.from_version},
                 to=plan.to_version,
@@ -533,14 +530,19 @@ class ChangeService:
 
     # ------------------------------------------------------------------ pin
 
-    def pin(self, request: dict[str, Any]) -> dict[str, Any]:
-        """``changePinResponse``: pin an installed JS plugin at ``version`` (switching to it), or
-        take the pin off (``version`` null). No confirmation: it runs no code."""
+    def pin(
+        self, request: dict[str, Any], session: str | None, settings: Settings
+    ) -> dict[str, Any]:
+        """``changePinResponse``: pin an installed plugin at ``version`` (a JS plugin switches to
+        it), or take the pin off (``version`` null). No confirmation: it runs no code. Any kind
+        but ``js`` needs a paired session."""
         kind, name, version = request["kind"], request["name"], request["version"]
         if kind != "js":
-            raise forbid("not_ui_session", TERMINAL_ONLY.format(kind=kind, action="pin", name=name))
+            self.require_ui(session, kind, "pin", name)
         with self._lock:
             self._busy()
+        if kind != "js":
+            return items.pin(request, settings)
         try:
             plugin_id = plugin_id_of(name)
         except ConfigError as exc:
@@ -558,7 +560,7 @@ class ChangeService:
             else:
                 versions.js_pin(plugin_id, version, notice=quiet, progress=quiet)
         except ConfigError as exc:
-            raise self._config_refusal(exc) from None
+            raise config_refusal(exc) from None
         found = installed(plugin_id)
         return {
             "kind": "js",
