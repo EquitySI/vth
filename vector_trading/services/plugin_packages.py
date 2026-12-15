@@ -9,7 +9,9 @@ child and the lock are those of any ``--url`` install, and the version ``pyproje
 that commit must be the catalog's. ``update`` moves a package that came from the catalog to the
 latest version, or to ``--version``; a pinned package moves only with ``--version``, and the pin
 moves with it. A rollback is an install of an older version. A yanked version installs only with
-``--allow-yanked``. ``pin`` and ``unpin`` write ``pins.json``. Nothing runs by itself.
+``--allow-yanked``. ``pin`` and ``unpin`` write ``pins.json``. Nothing runs by itself. A version
+whose catalog line lists prebuilt wheels installs the one for this machine instead
+(``plugin_wheel``): nothing is built here.
 
 ``list`` reads only the local copy of a catalog (``cached``): it sends nothing.
 """
@@ -25,7 +27,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion, version_key
-from vector_trading.services import plugin_pins
+from vector_trading.services import plugin_pins, plugin_wheel
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.base import (
@@ -233,12 +235,19 @@ def _change(
     _announce(package, chosen, notice)
     with contextlib.nullcontext() if dry_run else pm._locked():
         dist = pm._distribution(spec.name)
-        result: dict[str, Any] = pm._build(
-            action, spec, pm._state(dist),
-            url=git_url(package.source), commit=chosen.commit, path=None, folder=folder,
-            dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
-            notice=notice, progress=progress, expect_version=chosen.version,
-        )  # fmt: skip
+        result: dict[str, Any]
+        if plugin_wheel.wheels_of(entry, chosen.version):
+            result = plugin_wheel.install_wheel(
+                action, spec, pm._state(dist), source=package.source, entry=entry, chosen=chosen,
+                dry_run=dry_run, notice=notice, progress=progress,
+            )  # fmt: skip
+        else:
+            result = pm._build(
+                action, spec, pm._state(dist),
+                url=git_url(package.source), commit=chosen.commit, path=None, folder=folder,
+                dry_run=dry_run, installed=pm._source(dist) if dist is not None else None,
+                notice=notice, progress=progress, expect_version=chosen.version,
+            )  # fmt: skip
         pinned = plugin_pins.pinned("python", key)
         if result["status"] == "changed" and pinned not in (None, chosen.version):
             plugin_pins.pin("python", key, chosen.version)

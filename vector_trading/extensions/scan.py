@@ -55,7 +55,9 @@ SECRET_FILES: Final = (
 )
 
 _FIXTURE_DIRS = ("tests/fixtures/", "tests/data/")
-_DOCS = re.compile(r"(?:.+\.(?:md|txt|rst)|LICENSE.*|entry\.json|pyproject\.toml)")
+_DOCS = re.compile(
+    r"(?:.+\.(?:md|txt|rst)|LICENSE.*|entry\.json|pyproject\.toml|Cargo\.(?:toml|lock))"
+)
 
 _PATTERNS: Final = (
     ("an AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),

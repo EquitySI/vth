@@ -7,7 +7,8 @@
 ``<path>`` is the entry's folder in the community repository (``data/<owner>.<slug>``,
 ``plugins/<owner>/<name>``, ...). The steps run in this order, each rule of ``rules.py`` in its
 step: (1) layout and ``entry.json``; (2) the manifest; (3) syntax; (4) the input to output contract
-on the entry's fixtures, offline; (5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base``
+on the entry's fixtures, offline, and the build and tests of native code (``check_native.py``);
+(5) the HARD-CODE scan; (6) the SECRET scan, and with ``--base``
 over every line added since ``REF``. ``--static`` skips step 4: **nothing of the author is imported
 or run**, which is the mode for an untrusted contribution. Step 4 imports and runs the author's code
 in this process: run it only on code you trust, or in a sandbox.
@@ -45,6 +46,7 @@ from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
+from vector_trading.extensions.check_native import native_build, native_hardcode, native_manifest
 from vector_trading.extensions.check_syntax import step_manifest, step_syntax
 from vector_trading.extensions.contracts import (
     DATASET_HOSTS,
@@ -436,10 +438,10 @@ def run(
         raise ConfigError("--static runs no author code, so it has no contract step.")
     steps: dict[Step, Callable[[], list[Finding]]] = {
         "entry": lambda: _step_entry(subject),
-        "manifest": lambda: step_manifest(subject),
+        "manifest": lambda: step_manifest(subject) + native_manifest(subject),
         "syntax": lambda: step_syntax(subject),
-        "contract": lambda: [] if static else step_contract(subject),
-        "hardcode": lambda: _step_hardcode(subject),
+        "contract": lambda: [] if static else step_contract(subject) + native_build(subject),
+        "hardcode": lambda: _step_hardcode(subject) + native_hardcode(subject),
         "secret": lambda: _step_secret(subject, base),
     }
     findings: list[Finding] = []
