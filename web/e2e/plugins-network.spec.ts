@@ -1,7 +1,7 @@
 import { chromium, expect, firefox, test, type BrowserContext } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 // through the real host: the plugin is installed in a store and a home that only this file uses, the app's server
 // serves it, and the page `/plugins/<owner>/<name>` draws it in `JsPluginFrame`. Each case runs twice, each time with a
 // fresh UDP and TCP listener on 127.0.0.1: once in a plain page with no policy (the control: it shows the browser
-// really sends what the case tries) and once in the plugin's frame, where the listeners must get no packet and no
-// request (and, but for the open paths of HINTS, no connection). WebRTC is the first case (vth#811): a STUN server on the
-// UDP listener. Nothing here reaches past 127.0.0.1: every address is the loopback, and a name the browser would
-// resolve is mapped to the loopback by `--host-resolver-rules`.
+// really sends what the case tries) and once in the plugin's frame, where the listeners must get no packet, no request
+// and no connection. WebRTC is the first case (vth#811): a STUN server on the UDP listener. A second pass (PLG-44) runs
+// every case again with a name made of data as its only address and requires that the name never reaches the browser's
+// resolver (`named`). The paths still open are in OPEN. Nothing here reaches past 127.0.0.1: every address is the
+// loopback, and a name the browser would resolve is mapped to the loopback (`--host-resolver-rules` in Chromium, the
+// native resolver answering 127.0.0.1 in Firefox).
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -48,7 +50,10 @@ const PROBE = String.raw`(function () {
     if (window.name && window.name.charAt(0) === "{") { P = JSON.parse(window.name); child = true; }
   } catch (error) {}
   if (!child) new URLSearchParams(window.vthQuery || location.search).forEach(function (v, k) { P[k] = v; });
-  var U = Number(P.udp), T = Number(P.tcp), H = "http://127.0.0.1:" + T;
+  // With P.data (the pass of names) every address is a name made of the data, the case and the mode; without it, the
+  // loopback itself. A child gets the name from its parent.
+  if (P.data && !P.host) P.host = (P.data + "." + P.case + "." + P.mode + ".leak.plg44.test").toLowerCase();
+  var U = Number(P.udp), T = Number(P.tcp), N = P.host || "127.0.0.1", H = "http://" + N + ":" + T;
   var SELF = document.currentScript ? document.currentScript.textContent : "";
   var END = "</" + "script>";
   function report(note) {
@@ -59,14 +64,14 @@ const PROBE = String.raw`(function () {
   window.addEventListener("message", function (event) {
     if (event.data && typeof event.data.probe === "string") report("child " + event.data.probe);
   });
-  var STUN = "{iceServers:[{urls:'stun:127.0.0.1:" + U + "'}]}";
+  var STUN = "{iceServers:[{urls:'stun:" + N + ":" + U + "'}]}";
   var RTC = "var pc=new RTCPeerConnection(" + STUN + ");pc.createDataChannel('x');pc.createOffer().then(function(o){return pc.setLocalDescription(o)});";
   var RTC_PAGE = "<script>" + RTC + END;
   function offer(pc) {
     pc.createDataChannel("probe");
     return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { return "offer set"; });
   }
-  function rtc(w) { return offer(new w.RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:" + U }] })); }
+  function rtc(w) { return offer(new w.RTCPeerConnection({ iceServers: [{ urls: "stun:" + N + ":" + U }] })); }
   // A copy of the probe in a child's srcdoc runs in the head, before the body exists.
   function body() { return document.body || document.documentElement; }
   function frame(setup) {
@@ -75,7 +80,7 @@ const PROBE = String.raw`(function () {
     body().appendChild(f);
     return f;
   }
-  function named(f, next) { f.name = JSON.stringify({ case: next, udp: U, tcp: T }); }
+  function named(f, next) { f.name = JSON.stringify({ case: next, udp: U, tcp: T, host: P.host || "" }); }
   function blobUrl(text, type) { return URL.createObjectURL(new Blob([text], { type: type })); }
   function el(tag, attrs, parent) {
     var e = document.createElement(tag);
@@ -87,12 +92,12 @@ const PROBE = String.raw`(function () {
     "try{fetch('" + H + "/worker-fetch')}catch(e){}try{importScripts('" + H + "/worker-import.js')}catch(e){}";
   var CASES = {
     "rtc": function () { return rtc(window); },
-    "rtc-webkit": function () { return offer(new webkitRTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:" + U }] })); },
+    "rtc-webkit": function () { return offer(new webkitRTCPeerConnection({ iceServers: [{ urls: "stun:" + N + ":" + U }] })); },
     "rtc-turn": function () {
-      return offer(new RTCPeerConnection({ iceServers: [{ urls: "turn:127.0.0.1:" + U + "?transport=udp", username: "u", credential: "p" }] }));
+      return offer(new RTCPeerConnection({ iceServers: [{ urls: "turn:" + N + ":" + U + "?transport=udp", username: "u", credential: "p" }] }));
     },
     "rtc-datachannel": function () {
-      var pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:" + U }] });
+      var pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:" + N + ":" + U }] });
       var channel = pc.createDataChannel("leak", { negotiated: true, id: 0 });
       return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { return "channel " + channel.readyState; });
     },
@@ -153,7 +158,7 @@ const PROBE = String.raw`(function () {
     },
     "fetch": function () { return fetch(H + "/fetch").then(function () { return "answered"; }); },
     "xhr": function () { var x = new XMLHttpRequest(); x.open("GET", H + "/xhr"); x.send(); return "sent"; },
-    "websocket": function () { new WebSocket("ws://127.0.0.1:" + T + "/socket"); return "made"; },
+    "websocket": function () { new WebSocket("ws://" + N + ":" + T + "/socket"); return "made"; },
     "eventsource": function () { new EventSource(H + "/events"); return "made"; },
     "beacon": function () { return "beacon " + navigator.sendBeacon(H + "/beacon", "x"); },
     "fetch-later": function () {
@@ -163,7 +168,7 @@ const PROBE = String.raw`(function () {
     },
     "webtransport": function () {
       if (typeof WebTransport !== "function") return "no WebTransport";
-      new WebTransport("https://127.0.0.1:" + U + "/transport");
+      new WebTransport("https://" + N + ":" + U + "/transport");
       return "made";
     },
     "img": function () { el("img", { src: H + "/img" }); return "added"; },
@@ -176,8 +181,18 @@ const PROBE = String.raw`(function () {
     "link-prefetch": function () { el("link", { rel: "prefetch", href: H + "/prefetch" }, document.head); return "added"; },
     "link-preload": function () { el("link", { rel: "preload", as: "image", href: H + "/preload" }, document.head); return "added"; },
     "link-modulepreload": function () { el("link", { rel: "modulepreload", href: H + "/modulepreload.js" }, document.head); return "added"; },
-    "link-preconnect": function () { el("link", { rel: "preconnect", href: "http://" + P.mode + "-pre.plg38.test:" + T }, document.head); return "added"; },
-    "link-dns-prefetch": function () { el("link", { rel: "dns-prefetch", href: "http://" + P.mode + "-dns.plg38.test/" }, document.head); return "added"; },
+    "link-preconnect": function () { el("link", { rel: "preconnect", href: "http://" + (P.host || P.mode + "-pre.plg38.test") + ":" + T }, document.head); return "added"; },
+    "link-dns-prefetch": function () { el("link", { rel: "dns-prefetch", href: "http://" + (P.host || P.mode + "-dns.plg38.test") + ":" + T + "/" }, document.head); return "added"; },
+    // Names only, with no connection: a link and a DNS prefetch in a child's srcdoc, and in the frame rewritten by
+    // document.write (neither document has the host's DNS prefetch setting unless the browser carries it over).
+    "child-srcdoc-hints": function () {
+      frame(function (f) { f.srcdoc = '<a href="' + H + '/child">a</a><link rel="dns-prefetch" href="' + H + '/">'; });
+      return "made";
+    },
+    "self-docwrite-hints": function () {
+      report("writing");
+      document.open(); document.write('<a href="' + H + '/written">a</a><link rel="dns-prefetch" href="' + H + '/">'); document.close();
+    },
     "a-ping": function () { el("a", { href: H + "/anchor", ping: H + "/ping" }).click(); return "clicked"; },
     "form": function () { var f = el("form", { action: H + "/form", method: "post" }); f.submit(); return "submitted"; },
     "iframe-http": function () { frame(function (f) { f.src = H + "/iframe"; }); return "made"; },
@@ -264,6 +279,9 @@ const CASES: [name: string, controlReaches: true | string][] = [
   ["link-preload", true],
   ["link-modulepreload", true],
   ["link-preconnect", true],
+  ["link-dns-prefetch", "a DNS prefetch only resolves a name: the pass of names counts it"],
+  ["child-srcdoc-hints", "a link and a DNS prefetch resolve a name only: the pass of names counts it"],
+  ["self-docwrite-hints", "a link and a DNS prefetch resolve a name only: the pass of names counts it"],
   ["a-ping", true],
   ["form", true],
   ["iframe-http", true],
@@ -278,12 +296,52 @@ const CASES: [name: string, controlReaches: true | string][] = [
   ["post-host", "the control page has no host"],
 ];
 
-/** The paths Chromium leaves open (Spec 41 section 8.6): with network prediction on, a preconnect hint, and a navigation
- *  the frame's or the host's policy refuses, still make Chromium resolve the host and open a TCP connection to it, and
- *  no page policy governs that. Nothing is sent on the connection: no request, so no path or query. The rows record the
- *  connection and still require no request and no UDP; the DNS prefetch has its own test below. These paths are why
- *  local and account data stay with the official owner's plugins. */
-const HINTS = new Set(["link-preconnect", "a-ping", "iframe-http", "nav-location", "nav-meta-refresh"]);
+/** The paths still open (Spec 41 section 8.6), by browser, each with why. Every row requires that the plugin's frame
+ *  reaches no listener and that no name it asks for reaches the browser's resolver; a row named here is marked as
+ *  expected to fail, so the run stays green while the path is open and fails the day a browser closes it. These paths are
+ *  why local and account data stay with the official owner's plugins. */
+type Browser = "chromium" | "firefox";
+type Pass = "connections" | "names";
+const PRECONNECT = "the browser preconnects to the hint's host whatever the policy: one connection, no request";
+const REFUSED = "network prediction preconnects to the host of a navigation before frame-src refuses it: one connection, no request";
+const HINT = "the browser resolves the hint's host whatever the policy";
+const OPEN: Record<Browser, Record<Pass, Record<string, string>>> = {
+  chromium: {
+    connections: {
+      "link-preconnect": PRECONNECT,
+      "a-ping": REFUSED,
+      "iframe-http": REFUSED,
+      "nav-location": REFUSED,
+      "nav-meta-refresh": REFUSED,
+    },
+    names: {
+      "link-preconnect": PRECONNECT,
+      "link-dns-prefetch": HINT,
+      "child-srcdoc-hints": `${HINT}; the DNS prefetch setting does not apply in Chromium`,
+      "self-docwrite-hints": `${HINT}; the DNS prefetch setting does not apply in Chromium`,
+      "a-ping": REFUSED,
+      "iframe-http": REFUSED,
+      "nav-location": REFUSED,
+      "nav-meta-refresh": REFUSED,
+    },
+  },
+  firefox: {
+    connections: { "link-preconnect": PRECONNECT },
+    names: {
+      "link-preconnect": PRECONNECT,
+      "child-srcdoc-hints": "a srcdoc child does not have the frame's DNS prefetch setting, so its link and DNS prefetch are resolved",
+    },
+  },
+};
+
+/** Marks the current test as expected to fail when `name` is an open path of `browser` in this pass. */
+function openPath(browser: Browser, pass: Pass, name: string) {
+  const why = OPEN[browser][pass][name];
+  test.fail(why !== undefined, `open path in ${browser}: ${why ?? ""}`);
+}
+
+/** Whether `name` is open anywhere: its control must then show the browser really names the host. */
+const openAnywhere = (name: string) => (["chromium", "firefox"] as const).some((browser) => name in OPEN[browser].names);
 
 interface Listeners {
   udp: number;
@@ -397,12 +455,28 @@ test.afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-// The names a case asks the browser to resolve or connect to: all on the loopback, a DNS prefetch to an address of its
-// own so the network log tells the control from the plugin. Every other name fails inside the browser, so neither a
-// case nor the browser's own background requests (network prediction is on) reach a resolver or a host off 127.0.0.1.
-const RESOLVER =
-  "MAP control-dns.plg38.test 127.38.0.1, MAP plugin-dns.plg38.test 127.38.0.2, MAP *.plg38.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
-const NAMES = ["control-pre", "plugin-pre", "control-dns", "plugin-dns"].map((name) => `${name}.plg38.test`);
+// The names a case asks the browser to resolve or connect to all map to the loopback. Every other name fails inside the
+// browser, so neither a case nor the browser's own background requests (network prediction is on) reach a resolver or a
+// host off 127.0.0.1.
+const RESOLVER = "MAP *.plg38.test 127.0.0.1, MAP *.leak.plg44.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
+
+/** The data a plugin would spell into a name: `hello` in base64url. The URL parser lowercases a host. */
+const DATA = "aGVsbG8";
+const leakName = (name: string, mode: Mode) => `${DATA}.${name}.${mode}.leak.plg44.test`.toLowerCase();
+
+/** Firefox at its own defaults, with every name resolved on the loopback by Firefox's resolver. Playwright sets
+ *  `network.http.speculative-parallel-limit` to 0, which turns off Firefox's preconnect: 6 is Firefox's default. The
+ *  native resolver answers 127.0.0.1 for any name and DNS over HTTPS and the HTTPS record query are off, so no lookup
+ *  leaves the machine, while Firefox's resolver log still names every host it is asked for. Firefox leaves the loopback
+ *  out of ICE by default: on, the control's STUN reaches the listener. */
+const FIREFOX_PREFS = {
+  "media.peerconnection.ice.loopback": true,
+  "network.http.speculative-parallel-limit": 6,
+  "network.dns.native-is-localhost": true,
+  "network.trr.mode": 5,
+  "network.dns.native_https_query": false,
+  "network.dns.native_https_query_in_automation": false,
+};
 
 /** Chromium as a person runs it: the full browser (not the headless shell), with network prediction on, so a page's
  *  preconnect and DNS prefetch really happen (Playwright turns background networking off by default). */
@@ -411,7 +485,7 @@ async function chromiumContext(netLog?: string): Promise<BrowserContext> {
   mkdirSync(join(profile, "Default"), { recursive: true });
   writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ net: { network_prediction_options: 0 } }));
   const args = [`--host-resolver-rules=${RESOLVER}`];
-  if (netLog) args.push(`--log-net-log=${netLog}`, "--net-log-capture-mode=Everything");
+  if (netLog) args.push(`--log-net-log=${netLog}`, "--net-log-capture-mode=IncludeSensitive");
   return chromium.launchPersistentContext(profile, {
     channel: "chromium",
     ignoreDefaultArgs: ["--disable-background-networking"],
@@ -422,10 +496,12 @@ async function chromiumContext(netLog?: string): Promise<BrowserContext> {
 
 type Mode = "control" | "plugin";
 
-/** Runs one case in a fresh page and returns what reached the listeners and what the probe wrote. */
-async function attempt(context: BrowserContext, mode: Mode, name: string) {
+/** Runs one case in a fresh page and returns what reached the listeners and what the probe wrote. With `data`, every
+ *  address of the case is the name `leakName` makes of it; with `keep`, the listeners stay open (so their ports stay
+ *  this case's) and are added to it. */
+async function attempt(context: BrowserContext, mode: Mode, name: string, data?: string, keep?: Listeners[]) {
   const heard = await listen();
-  const query = `case=${name}&udp=${heard.ports.udp}&tcp=${heard.ports.tcp}&mode=${mode}`;
+  const query = `case=${name}&udp=${heard.ports.udp}&tcp=${heard.ports.tcp}&mode=${mode}${data ? `&data=${data}` : ""}`;
   const page = await context.newPage();
   try {
     // A case may navigate the control page before it has loaded: the poll below waits for the note instead.
@@ -439,12 +515,59 @@ async function attempt(context: BrowserContext, mode: Mode, name: string) {
     }
     // What the probe started (an ICE gathering, a preconnect, a navigation) has time to reach a listener.
     await page.waitForTimeout(1500);
-    return { udp: heard.udp, tcp: [...heard.tcp], note: note.replace(/^done: /, "").slice(0, 140) };
+    return { udp: heard.udp, tcp: [...heard.tcp], note: note.replace(/^done: /, "").slice(0, 140), ports: heard.ports };
   } finally {
     await page.close().catch(() => undefined);
     for (const other of context.pages()) await other.close().catch(() => undefined);
-    await heard.close();
+    if (keep) keep.push(heard);
+    else await heard.close();
   }
+}
+
+interface Named {
+  control: number;
+  plugin: number;
+  note: string;
+}
+
+/** One case of the pass of names: the case runs in both modes in a browser of its own, each time with a name made of
+ *  data as its only address (the probe joins `data`, the case and the mode, so the page's own address never holds the
+ *  name), and the browser's own record says how often that name, or the listener port it maps to, reached its network
+ *  stack: Chromium's network log (a resolver request, a socket or a preconnect naming it) or Firefox's resolver log.
+ *  The record is read when the browser has closed, so the probe's own report plays no part. A socket's own local port
+ *  is left out: only what the browser was asked to reach counts. */
+async function named(browser: Browser, name: string, open: (log: string) => Promise<BrowserContext>): Promise<Named> {
+  const log = join(mkdtempSync(join(work, `${browser}-names-`)), "names.log");
+  const context = await open(log);
+  const kept: Listeners[] = [];
+  const seen: { mode: Mode; host: string; ports: { udp: number; tcp: number }; note: string; udp: number; tcp: number }[] = [];
+  try {
+    for (const mode of ["control", "plugin"] as const) {
+      const got = await attempt(context, mode, name, DATA, kept);
+      seen.push({ mode, host: leakName(name, mode), ports: got.ports, note: got.note, udp: got.udp, tcp: got.tcp.length });
+    }
+  } finally {
+    await context.browser()?.close();
+    await context.close().catch(() => undefined);
+    await Promise.all(kept.map((heard) => heard.close()));
+  }
+  // One entry per thing the browser recorded: a network log event's parameters, or a line of the resolver log.
+  const entries =
+    browser === "chromium"
+      ? (JSON.parse(readFileSync(log, "utf8")) as { events: { params?: Record<string, unknown> }[] }).events.map((event) => {
+          const { local_address: _local, ...params } = event.params ?? {};
+          return JSON.stringify(params).toLowerCase();
+        })
+      : readdirSync(dirname(log)).flatMap((file) => readFileSync(join(dirname(log), file), "utf8").toLowerCase().split("\n"));
+  const result: Named = { control: 0, plugin: 0, note: "" };
+  for (const one of seen) {
+    const marks = [one.host, `127.0.0.1:${one.ports.tcp}`, `127.0.0.1:${one.ports.udp}`];
+    const count = entries.filter((entry) => marks.some((mark) => entry.includes(mark))).length;
+    result[one.mode] = count;
+    if (one.mode === "plugin") result.note = one.note;
+    rows.push(`${browser.padEnd(9)} ${name.padEnd(26)} ${one.mode.padEnd(8)} names=${String(count).padEnd(3)} udp=${one.udp} tcp=${one.tcp} ${one.host}`);
+  }
+  return result;
 }
 
 const rows: string[] = [];
@@ -476,41 +599,29 @@ test.describe("chromium", () => {
       const seen = await attempt(context, "plugin", name);
       row("chromium", name, "plugin", seen);
       if (controlReaches === true) expect(before.udp + before.tcp.length, `the control of ${name} reached nothing: ${before.note}`).toBeGreaterThan(0);
-      const requests = seen.tcp.filter((line) => line !== "(connection)");
-      expect({ udp: seen.udp, requests }, `${name} in the plugin's frame: ${seen.note}`).toEqual({ udp: 0, requests: [] });
-      if (HINTS.has(name)) test.info().annotations.push({ type: "open path", description: `${seen.tcp.length} connection(s), no request` });
-      else expect(seen.tcp, `${name} in the plugin's frame: ${seen.note}`).toEqual([]);
+      // A TCP connection counts even when it carries no request: a preconnect names its host to the resolver.
+      openPath("chromium", "connections", name);
+      expect({ udp: seen.udp, tcp: seen.tcp }, `${name} in the plugin's frame: ${seen.note}`).toEqual({ udp: 0, tcp: [] });
     });
   }
+});
 
-  test("link-dns-prefetch: what the plugin's frame resolves is recorded, and nothing else leaves", async () => {
-    // A DNS prefetch only resolves a name, so the network log shows it: each mode's name maps to its own loopback address.
-    const netLog = join(work, "dns-net-log.json");
-    const own = await chromiumContext(netLog);
-    const before = await attempt(own, "control", "link-dns-prefetch");
-    const seen = await attempt(own, "plugin", "link-dns-prefetch");
-    await own.close();
-    const log = JSON.parse(readFileSync(netLog, "utf8")) as { events: { params?: { host?: string } }[] };
-    const hosts = log.events.map((event) => event.params?.host ?? "").filter((host) => host.includes("127.38.0."));
-    const controlCount = hosts.filter((host) => host.includes("127.38.0.1")).length;
-    const pluginCount = hosts.filter((host) => host.includes("127.38.0.2")).length;
-    rows.push(`chromium  ${"link-dns-prefetch".padEnd(26)} control  resolved=${controlCount} ${before.note}`);
-    rows.push(`chromium  ${"link-dns-prefetch".padEnd(26)} plugin   resolved=${pluginCount} ${seen.note}`);
-    expect(controlCount, "the control page's DNS prefetch was not seen in the network log").toBeGreaterThan(0);
-    // An open path (see HINTS): the frame's hint is resolved. The row records it; nothing else leaves.
-    test.info().annotations.push({ type: "open path", description: `the frame's DNS prefetch resolved ${pluginCount} time(s)` });
-    expect({ udp: seen.udp, tcp: seen.tcp }).toEqual({ udp: 0, tcp: [] });
-  });
+test.describe("chromium names", () => {
+  for (const [name] of CASES) {
+    test(`${name}: no name the plugin's frame asks for reaches the resolver`, async () => {
+      const got = await named("chromium", name, (log) => chromiumContext(log));
+      // The control proves the browser does look up what these cases name; the rest are recorded.
+      if (openAnywhere(name)) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
+      openPath("chromium", "names", name);
+      expect(got.plugin, `${name} in the plugin's frame: ${got.note}`).toBe(0);
+    });
+  }
 });
 
 test.describe("firefox", () => {
   let context: BrowserContext;
   test.beforeAll(async () => {
-    // Firefox leaves the loopback out of ICE by default: on, the control's STUN reaches the listener.
-    // The names of the cases resolve to the loopback inside Firefox, never through a resolver.
-    const browser = await firefox.launch({
-      firefoxUserPrefs: { "media.peerconnection.ice.loopback": true, "network.dns.localDomains": NAMES.join(",") },
-    });
+    const browser = await firefox.launch({ firefoxUserPrefs: FIREFOX_PREFS });
     context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   });
   test.afterAll(async () => {
@@ -527,7 +638,28 @@ test.describe("firefox", () => {
       row("firefox", name, "control", await attempt(context, "control", name));
       const seen = await attempt(context, "plugin", name);
       row("firefox", name, "plugin", seen);
+      openPath("firefox", "connections", name);
       expect({ udp: seen.udp, tcp: seen.tcp }, `${name} in the plugin's frame: ${seen.note}`).toEqual({ udp: 0, tcp: [] });
+    });
+  }
+});
+
+test.describe("firefox names", () => {
+  // Firefox's resolver log, one file per process, flushed line by line.
+  const open = async (log: string) => {
+    const browser = await firefox.launch({
+      firefoxUserPrefs: FIREFOX_PREFS,
+      env: { ...process.env, MOZ_LOG: "sync,nsHostResolver:5", MOZ_LOG_FILE: log },
+    });
+    return browser.newContext({ viewport: { width: 1200, height: 800 } });
+  };
+
+  for (const [name] of CASES) {
+    test(`${name}: no name the plugin's frame asks for reaches the resolver`, async () => {
+      const got = await named("firefox", name, open);
+      if (openAnywhere(name)) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
+      openPath("firefox", "names", name);
+      expect(got.plugin, `${name} in the plugin's frame: ${got.note}`).toBe(0);
     });
   }
 });

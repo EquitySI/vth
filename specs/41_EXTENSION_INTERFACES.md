@@ -568,8 +568,9 @@ and reads no plugin list. The desktop app keeps Plugins at any window width.
 ### 8.6 Host API 2: local data (CCR-41-1)
 
 > Added by CCR-41-1. Built: the schema and the parser (PLG-01), the host, the routes and the shim
-> (PLG-04), and the closing of WebRTC and navigation in the plugin's frame (PLG-38, below). The open
-> paths below keep local data with the official owner's plugins.
+> (PLG-04), and the closing of WebRTC and navigation in the plugin's frame (PLG-38, below). PLG-44
+> measured the names the frame can still make a browser resolve and tried every page-side way to
+> stop them (below): the open paths below keep local data with the official owner's plugins.
 
 Host API 2 adds two namespaces and two permissions, `system.read` and `usage.read`. Every method
 below is a `hostRequest` of the wire protocol of section 8.4; the six names on the wire are
@@ -630,14 +631,27 @@ those:
    it before a navigation of the plugin's frame starts, so `location=`, a link, a
    `<meta http-equiv=refresh>` or a `data:` or `blob:` address sends no request. The frame itself
    is `srcdoc`, which `frame-src` does not govern.
+4. **No DNS prefetch (PLG-44).** The frame's document has
+   `<meta http-equiv="x-dns-prefetch-control" content="off">` after the two policies, before any
+   element of the plugin. Firefox then resolves no name for an `<a href>`, a
+   `<link rel=dns-prefetch>` or a document the frame rewrites with `document.write`, and a later
+   `on` does not undo it. Chromium ignores it in this frame.
 
 **The proof.** `web/e2e/plugins-network.spec.ts` installs a probe plugin with `system.read` and an
 empty `connect` in a temporary store, opens it through `/plugins/<owner>/<name>`, and runs each
 path twice against a UDP and a TCP listener on 127.0.0.1: in a page with no policy (the control,
-which shows the browser really sends it) and in the plugin's frame. Chromium 158 runs as a person
-runs it (the full browser, network prediction on), Firefox 159 with loopback ICE on. Before PLG-38
-Chromium's frame sent 3 to 6 UDP packets for every WebRTC path below and requests for the
-navigation paths. Now:
+which shows the browser really sends it) and in the plugin's frame, where no packet, no request and
+no connection may arrive. A second pass (PLG-44) runs every path again with a name made of data as
+its only address (`aGVsbG8.<path>.<page>.leak.plg44.test`, mapped to 127.0.0.1) and counts, in the
+browser's own record, how often that name reached its network stack: Chromium's network log and
+Firefox's resolver log, read after the browser has closed, so the probe's own report plays no part.
+The frame must name nothing. Chromium 158 runs as a person runs it (the full browser, network
+prediction on). Firefox 159 runs at its own defaults with loopback ICE on: Playwright sets
+`network.http.speculative-parallel-limit` to 0, which turns Firefox's preconnect off, so the
+harness sets it back to Firefox's 6 (PLG-38 ran with 0 and saw no Firefox preconnect). A path still
+open is marked in the harness as expected to fail, so the run is green while it is open and fails the
+day a browser closes it. Before PLG-38 Chromium's frame sent 3 to 6 UDP packets for every WebRTC
+path below and requests for the navigation paths. Now:
 
 | Path | Control (Chromium) | Plugin's frame (Chromium and Firefox) |
 |---|---|---|
@@ -652,17 +666,44 @@ navigation paths. Now:
 | A form submit, `<a ping>`, top navigation | a request | none |
 | `postMessage` to the host with a method it does not have | nothing (no host) | nothing: the host answers its own methods only and fetches no address a plugin gives |
 | A `<meta>` policy with `report-uri` | nothing: a meta policy has no report address | nothing |
-| `<link rel=preconnect>`; `location=`, a link, a refresh or `<iframe src>` to an address | a request | **open in Chromium:** one TCP connection, no request |
-| `<link rel=dns-prefetch>` | the name is resolved | **open in Chromium:** the name is resolved |
+| `<link rel=preconnect>` | a connection, the name resolved | **open in Chromium and Firefox:** one TCP connection, no request; the name is resolved |
+| `location=`, a link (`<a ping>` clicked), a refresh or `<iframe src>` to an address | a request | **open in Chromium:** one TCP connection, no request; the name is resolved. Firefox: nothing |
+| `<link rel=dns-prefetch>`; a link and a DNS prefetch after `document.write` | the name is resolved | **open in Chromium:** the name is resolved. Firefox: nothing (rule 4) |
+| A link and a DNS prefetch in a `srcdoc` child | the name is resolved | **open in Chromium and Firefox:** the name is resolved (the child has no rule 4) |
+
+Every other path of the table names nothing in either browser's record.
 
 **Open paths.** With network prediction on (its default), Chromium resolves the host of a
-`<link rel=preconnect>` or `rel=dns-prefetch` hint, and of a navigation a policy refuses, and opens
-a TCP connection to it, apart from the policy check. Nothing is sent on the connection, so no path
-or query leaves, but the host name reaches the resolver: a plugin can spell data into host names.
-No page policy governs these hints, and a script cannot stop a navigation (`location` cannot be
-replaced). Firefox 159 made none of these in the frame. Until a browser rule closes them,
-`system.read`, `usage.read` and `broker.read` stay with plugins of the official owner (above, and
-section 8.7).
+`<link rel=preconnect>` or `rel=dns-prefetch` hint, and of a navigation a policy refuses, and
+preconnects to it, apart from the policy check. At its defaults Firefox preconnects to the host of a
+`<link rel=preconnect>`, and resolves the hosts of the links and DNS prefetches of a `srcdoc` child.
+Nothing is sent on a connection, so no path or query leaves, but the host name reaches the
+resolver: a plugin can spell data into host names, one name per lookup, as often as it likes (a
+refused navigation leaves the frame where it is). Until a browser rule closes them, `system.read`,
+`usage.read` and `broker.read` stay with plugins of the official owner (above, and section 8.7).
+
+**What PLG-44 tried.** Each was run against the open paths in Chromium 158 and, where it could
+matter, Firefox 159:
+
+| Option | Result |
+|---|---|
+| `X-DNS-Prefetch-Control: off` as a header of the app page | no change in either browser: a header of the app page does not reach the `srcdoc` frame |
+| `<meta http-equiv="x-dns-prefetch-control" content="off">` in the frame | kept (rule 4): closes Firefox's link and DNS-prefetch lookups in the frame; Chromium ignores it |
+| A header policy on the app page with `frame-src`, `prefetch-src` and `navigate-to` `'none'`, `Permissions-Policy: ()`, `Referrer-Policy: no-referrer` | no change: `prefetch-src` and `navigate-to` are not implemented, and `frame-src` is checked after the preconnect |
+| The frame's policy with `prefetch-src`, `navigate-to`, `frame-src`, `child-src`, `worker-src`, `object-src`, `media-src`, `manifest-src` `'none'` | no change |
+| `Cross-Origin-Embedder-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Document-Policy` on the app page | no change |
+| `credentialless`, `csp="…"` (embedded enforcement), `allow=""`, `referrerpolicy` on the frame | no change |
+| A Navigation API guard (`navigate` event, `preventDefault`) as the frame's first script | no change: a document with an opaque origin gets no `navigate` events |
+| A script shim on navigation | cannot be built: `location.href`, `assign`, `replace`, `window.location` and `document.location` are unforgeable (not configurable) in both browsers |
+| A script shim on element creation (`createElement`, the HTML string sinks under Trusted Types, `customElements.define`, cloning), and hints stripped from the plugin's HTML | not built: it could close the link hints, but not the navigation path above, so the limit could not be lifted; it would add a layer a plugin may find a way around, for no gain |
+| A fenced frame with `window.fence.disableUntrustedNetwork()` | not usable: `FencedFrameConfig` has no public constructor in Chromium 158, a fenced frame cannot `postMessage` its host, and it needs a secure context (the app is also served over plain HTTP on a LAN) |
+| Network prediction off in Chromium's settings; `network.http.speculative-parallel-limit` 0 in Firefox | every path closed, but these are settings of the person's browser: **not a fix** |
+
+WebKit (the desktop app's view on Linux and macOS) was not tested: Playwright's WebKit needs
+system libraries the test machine does not have. The step most likely to close the paths is to run a
+plugin's code where there is no document: in a worker, which has no `location`, no elements and no
+hints, with the host drawing the plugin's view from data the worker posts. The desktop app can
+also turn prediction off in its own view, which closes them there but not in a browser.
 
 ### 8.7 Host API 3: the connected account, read only (CCR-41-6)
 
@@ -878,8 +919,9 @@ source per 60 seconds.
   has no `connect`, no token and no gateway, and its frame has no WebRTC and cannot navigate
   (PLG-38). The host page reads the numbers of this machine's vth server and hands them to the
   iframe by `postMessage`; nothing is sent anywhere. A plugin that needs local data and the
-  internet is refused until the owner decides otherwise. Chromium's network hints are still open
-  (section 8.6), so local and account data go to plugins of the official owner only.
+  internet is refused until the owner decides otherwise. The frame can still make Chromium and
+  Firefox resolve a host name it chooses (a preconnect hint, and in Chromium a refused navigation;
+  section 8.6, PLG-44), so local and account data go to plugins of the official owner only.
 * **A plugin source is one outbound path (section 15).** A catalog read or an install contacts the
   host of a default repository, and only when a person asks for it (a command, the Plugins page, a
   click). The sentence for [Spec 37](37_PLUGIN_PACKAGES.md) section 12 is **proposed** by CCR-41-4
@@ -989,10 +1031,12 @@ pointer when its owner next edits it.
   of `rules.py` has a failing and a passing fixture and the failing one trips only that rule; each
   entry type, `--static`, `--base`, the exit codes, the redaction of a secret, the allow-list, and
   `check_frame` and `to_frame` on good and broken frames.
-* `web/e2e/plugins-network.spec.ts` (PLG-38): every path of section 8.6, tried in Chromium and
-  Firefox through the real host and the real frame, against a UDP and a TCP listener on
-  127.0.0.1, each beside a control page with no policy; `web/src/plugins/document.test.ts` and
-  `sha256.test.ts`: the guard, the hash policy and the hash.
+* `web/e2e/plugins-network.spec.ts` (PLG-38, PLG-44): every path of section 8.6, tried in Chromium
+  and Firefox through the real host and the real frame, against a UDP and a TCP listener on
+  127.0.0.1, each beside a control page with no policy, then again with a name made of data that
+  the browser's own record (Chromium's network log, Firefox's resolver log) must never name; the
+  open paths are marked as expected to fail. `web/src/plugins/document.test.ts` and
+  `sha256.test.ts`: the guard, the hash policy, the DNS prefetch setting and the hash.
 * `tests/python/test_plugin_stage.py` (CCR-41-9): `check_stage` passes a good namespaced stage
   through the stage rule and the check child, and refuses an extra entry, an entry point the child
   cannot load, a normalized name over a namespaced stage and an unknown kind.
@@ -1036,6 +1080,7 @@ pointer when its owner next edits it.
 | PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
 | PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | built |
 | PLG-38 | Close WebRTC and navigation in the plugin's frame: the guard, the hash policy, `frame-src 'none'` on the app page, the browser harness (section 8.6) | PLG-04 | built |
+| PLG-44 | The names the plugin's frame can make a browser resolve: the pass of names in the harness, DNS prefetch off in the frame, every page-side option tried (section 8.6); the official-only limit kept | PLG-38 | built |
 | PLG-27 | Catalog kinds `profile` and `dataset`, `tier`, the entry template and image checks (`entry.py`), the `built_in` locator, no `family`, one default source; the specs of CCR-41-7 | PLG-16 | built |
 | PLG-33 | The community checker (`check.py`, `check_syntax.py`, `check_contract.py`, `rules.py`, `scan.py`, `check_fixtures/`), `check_frame` and `to_frame`; the specs of CCR-41-8 | PLG-27 | built |
 | PLG-35 | The official owner `equitysi` in `ids.py` and the `vth/` store alias | PLG-16 | built |

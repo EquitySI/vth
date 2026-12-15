@@ -920,9 +920,11 @@ A JS plugin is a folder of static files, installed beside the Python packages an
 the app. [Spec 41](41_EXTENSION_INTERFACES.md) section 8 fixes its manifest, the sandbox and the
 host API; this section fixes the commands and how they differ from the Python install. The sandbox
 is built: an opaque-origin frame whose scripts run only by hash, each after a guard that removes
-WebRTC, on an app page that lets the frame navigate nowhere (section 8.6 of that spec, PLG-38).
-Chromium's network hints are still open there, so local and account data go to plugins of the
-official owner only.
+WebRTC, on an app page that lets the frame navigate nowhere (section 8.6 of that spec, PLG-38),
+with DNS prefetch off in the frame's document (PLG-44). The frame can still make the browser
+resolve a host name it chooses (a preconnect hint in Chromium and Firefox, a refused navigation in
+Chromium), which no page policy stops, so local and account data go to plugins of the official
+owner only.
 
 ```text
 vth plugins js-install <name> (--url <URL> --folder <name> [--commit <SHA>] [--dry-run] | --path <DIR>)

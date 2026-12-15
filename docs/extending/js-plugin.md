@@ -81,9 +81,10 @@ host injects, and uses the host API 1. It is read-only, with these methods and n
   `vth.ui.onTheme(cb)` and `vth.ui.onRetry(cb)` drive the tab.
 
 Host API 2 (`system.read`, `usage.read`) and host API 3 (`broker.read`, an account read only) need
-an empty `connect` and are served to plugins of `equitysi` only for now: the frame has no WebRTC and
-cannot navigate, but Chromium still resolves and connects to a host named in a preconnect or DNS
-prefetch hint, which no page policy stops (Spec 41 section 8.6). There is no call that
+an empty `connect` and are served to plugins of `equitysi` only for now: the frame has no WebRTC,
+cannot navigate and has DNS prefetch off, but Chromium and Firefox still resolve and connect to a
+host named in a preconnect hint, and Chromium to the host of a navigation it refuses, which no page
+policy stops (Spec 41 section 8.6). There is no call that
 places an order or reads a token, a file or the clipboard. At most 50 messages a second and 1 MB a
 message. Only `.html .js .css .json .svg .png .woff2 .txt` files are installed from a version
 folder, no symbolic link, and at most 5 MB.
