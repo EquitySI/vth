@@ -429,7 +429,8 @@ JS_CASES: list[tuple[dict[str, Any], bool]] = [
     (variant(entry="main.js"), False),
     (variant(entry="https://x.example.com/a.html"), False),
     (variant(host_api=2), True),
-    (variant(host_api=3), False),
+    (variant(host_api=3), True),
+    (variant(host_api=4), False),
     (variant(host_api=0), False),
     (variant(host_api=True), False),
     (variant(host_api="1"), False),
@@ -437,6 +438,11 @@ JS_CASES: list[tuple[dict[str, Any], bool]] = [
     (variant(permissions=["market.write"]), False),
     (variant(permissions=["fs.read"]), False),
     (variant(host_api=2, permissions=["system.read"], connect=[]), True),
+    (variant(host_api=3, permissions=["broker.read"], connect=[]), True),
+    (variant(host_api=3, permissions=["broker.read"], connect=...), True),
+    (variant(host_api=3, permissions=["broker.read", "market.read"], connect=[]), True),
+    (variant(host_api=3, permissions=["broker.read"]), False),
+    (variant(host_api=2, permissions=["broker.read"], connect=[]), False),
     (variant(host_api=2, permissions=["usage.read"], connect=...), True),
     (
         variant(host_api=2, permissions=["market.read", "system.read", "usage.read"], connect=[]),
@@ -502,9 +508,9 @@ def test_the_parser_reads_the_example_of_the_plan() -> None:
             {"host_api": 1, "permissions": ["system.read"], "connect": []},
             r"permissions system\.read need host_api 2",
         ),
-        ({"host_api": 3}, r"host_api must be 1 or 2; found 3"),
-        ({"host_api": "2"}, r"host_api must be 1 or 2"),
-        ({"host_api": True}, r"host_api must be 1 or 2"),
+        ({"host_api": 4}, r"host_api must be 1, 2 or 3; found 4"),
+        ({"host_api": "2"}, r"host_api must be 1, 2 or 3"),
+        ({"host_api": True}, r"host_api must be 1, 2 or 3"),
     ],
 )
 def test_the_parser_names_the_local_data_and_host_api_rules(
@@ -525,10 +531,15 @@ def test_a_plugin_that_reads_local_data_is_read_and_one_that_declares_one_sees_n
         ("system.read", "usage.read"),
         (),
     )
-    assert manifest.HOST_API_VERSIONS == (1, 2)
+    assert manifest.HOST_API_VERSIONS == (1, 2, 3)
     assert set(manifest.JS_LOCAL_PERMISSIONS) == {"system.read", "usage.read"}
     assert set(manifest.JS_MARKET_PERMISSIONS) == {"market.read"}
-    assert set(manifest.JS_PERMISSIONS) == {"market.read", "system.read", "usage.read"}
+    assert set(manifest.JS_PERMISSIONS) == {
+        "market.read",
+        "system.read",
+        "usage.read",
+        "broker.read",
+    }
     # a host API 1 plugin keeps working as before
     old = parse_js_manifest(json.dumps(variant()))
     assert (old.host_api, old.permissions) == (1, ("market.read",))
@@ -581,6 +592,11 @@ def test_the_schema_is_a_valid_json_schema_with_every_method() -> None:
         "call_usage_summary",
         "call_usage_subscribe",
         "call_usage_unsubscribe",
+        "call_broker_accounts",
+        "call_broker_snapshot",
+        "call_broker_quote",
+        "call_broker_subscribe",
+        "call_broker_unsubscribe",
     }
     assert "No orders" not in json.dumps(schema)  # nothing in the schema can place an order
     assert not [m for m in schema["$defs"]["hostRequest"]["oneOf"] if "order" in json.dumps(m)]
@@ -816,9 +832,12 @@ def test_the_results_of_the_new_methods_are_the_ones_of_the_plan() -> None:
     hello = host_validator("result_hello")
     for version in (1, 2):
         assert hello.is_valid(
-            {"host_api": version, "theme": "dark", "name": "a", "version": "1.0.0"}
+            {"host_api": version, "theme": "dark", "owner": "o", "name": "a", "version": "1.0.0"}
         )
-    assert not hello.is_valid({"host_api": 3, "theme": "dark", "name": "a", "version": "1.0.0"})
+    assert not hello.is_valid({"host_api": 1, "theme": "dark", "name": "a", "version": "1.0.0"})
+    assert not hello.is_valid(
+        {"host_api": 9, "theme": "dark", "owner": "o", "name": "a", "version": "1.0.0"}
+    )
 
 
 def test_the_results_have_the_columnar_history_and_the_dataset_rows() -> None:
@@ -1345,11 +1364,12 @@ def test_spec_41_names_every_method_of_the_host_api() -> None:
         schema["$defs"][c["$ref"].rsplit("/", 1)[1]]["properties"]["method"]["const"]
         for c in schema["$defs"]["hostRequest"]["oneOf"]
     ]
-    assert len(wire) == 14
+    assert len(wire) == 19
     api = SPEC.split("### 8.4 Host API 1", 1)[1].split("## 9. ", 1)[0]
     for method in wire:
         assert f"vth.{method}(" in api, method
-    assert not [m for m in wire if "order" in m or "account" in m or "token" in m or "file" in m]
+    assert not [m for m in wire if "order" in m or "token" in m or "file" in m]
+    assert not [m for m in wire if "account" in m and not m.startswith("broker.")]
     for method in ("system.sample", "usage.summary", "system.subscribe", "usage.subscribe"):
         assert method in wire
 

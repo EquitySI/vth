@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { JsPluginError } from "../api/plugins";
 import { createHost, type HostOptions, type Run } from "./host";
 import { MAX_MESSAGE_BYTES, PROTOCOL, RateLimit, checkRequest } from "./protocol";
+import { gatewayBrokerReads, type BrokerReads, type BrokerSnapshot } from "./shim/broker";
 import { clearLocalCache, gatewayReads, type LocalReads, type SystemSample, type UsageSummary } from "./shim/local";
 
 const history = { datetime: ["2024-01-02T00:00:00Z"], symbol: ["AAA"], open: [1], high: [2], low: [0.5], close: [1.5], volume: [10] };
@@ -16,6 +17,7 @@ function make(permissions: string[] = ["market.read"]) {
     history: vi.fn(async () => history),
   };
   const host = createHost({
+    owner: "equitysi",
     name: "demo",
     version: "1.0.0",
     permissions,
@@ -55,7 +57,7 @@ describe("the host", () => {
     host.handle(call(1, "hello"));
     host.handle(call(2, "market.history", { dataset: "d1", symbols: ["AAA"] }));
     await settle();
-    expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, result: { host_api: 1, theme: "dark", name: "demo", version: "1.0.0" } });
+    expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, result: { host_api: 1, theme: "dark", owner: "equitysi", name: "demo", version: "1.0.0" } });
     expect(sent[1]?.result).toEqual(history);
     expect(reads.history).toHaveBeenCalledWith({ dataset: "d1", symbols: ["AAA"] });
   });
@@ -79,7 +81,8 @@ describe("the host", () => {
     let clock = 1000;
     const sent: Record<string, any>[] = [];
     const host = createHost({
-      name: "demo",
+      owner: "equitysi",
+    name: "demo",
       version: "1.0.0",
       permissions: [],
       theme: () => "light",
@@ -253,6 +256,7 @@ function local(permissions: string[], extra: Partial<HostOptions> = {}, hostApi 
     } satisfies LocalReads,
   };
   const host = createHost({
+    owner: "equitysi",
     name: "monitor",
     version: "1.0.0",
     permissions,
@@ -330,6 +334,17 @@ describe("the permission of host API 2", () => {
     await settle();
     expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, error: { code: "PERMISSION", message: "the manifest does not ask for system.read" } });
   });
+  it("answers PERMISSION to a plugin of another owner, even with the permission", async () => {
+    const system = local(["system.read"], { owner: "kimnt93" });
+    system.host.handle(call(1, "system.sample"));
+    const usage = local(["usage.read"], { owner: "kimnt93" });
+    usage.host.handle(call(1, "usage.subscribe", { group_by: "day" }));
+    await settle();
+    expect(system.sent[0]?.error).toEqual({ code: "PERMISSION", message: "system.read is granted to plugins of equitysi only" });
+    expect(usage.sent[0]?.error).toEqual({ code: "PERMISSION", message: "usage.read is granted to plugins of equitysi only" });
+    expect(system.reads.local.system).not.toHaveBeenCalled();
+    expect(usage.reads.local.usage).not.toHaveBeenCalled();
+  });
   it("keeps the two permissions apart", async () => {
     const system = local(["system.read"]);
     system.host.handle(call(1, "usage.summary", { group_by: "day" }));
@@ -360,7 +375,8 @@ describe("the permission of host API 2", () => {
   it("infers host API 2 from a local permission when the tab does not say", async () => {
     const sent: Record<string, any>[] = [];
     const host = createHost({
-      name: "monitor", version: "1.0.0", permissions: ["system.read"], theme: () => "dark",
+      owner: "equitysi",
+    name: "monitor", version: "1.0.0", permissions: ["system.read"], theme: () => "dark",
       reads: { datasets: async () => [], history: async () => history, local: { system: async () => sample(), usage: async () => summary() } },
       reply: (message) => sent.push(message), setTitle: () => undefined, onVisible: () => () => undefined,
     });
@@ -650,5 +666,176 @@ describe("the page's gateway reads and their cache", () => {
     release(answer(sample()));
     expect(await first).toEqual(await second);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- host API 3
+
+const SANDBOX = "acct-00000000000000aa";
+const LIVE = "acct-00000000000000bb";
+const snapshot = (): BrokerSnapshot => ({
+  at: "2026-12-01T00:00:00Z",
+  cash: "100000",
+  positions: [{ symbol: "BTCUSDT", qty: "0.5", avg_price: "40000" }],
+  open_orders: [{ client_order_id: "c1", symbol: "BTCUSDT", side: "BUY", type: "LIMIT", qty: "0.1", filled: "0", price: "39000", status: "NEW", at: "2026-12-01T00:00:00Z" }],
+  fills: [{ client_order_id: "c0", symbol: "BTCUSDT", side: "BUY", qty: "0.5", price: "40000", fee: "20", fee_currency: "USDT", at: "2026-11-30T00:00:00Z" }],
+});
+
+function broker(permissions: string[] = ["broker.read"], extra: Partial<HostOptions> = {}, hostApi = 3) {
+  const sent: Record<string, any>[] = [];
+  let clock = 10_000;
+  let shown = true;
+  const live = vi.fn();
+  const reads = {
+    datasets: vi.fn(async () => []),
+    history: vi.fn(async () => history),
+    broker: {
+      accounts: vi.fn(async () => [
+        { account_id: SANDBOX, connector: "fake", environment: "SANDBOX" as const, name: "paper" },
+        { account_id: LIVE, connector: "fake", environment: "LIVE" as const, name: "real" },
+      ]),
+      snapshot: vi.fn(async () => snapshot()),
+      quote: vi.fn(async () => ({ bid: "1", ask: "2", bid_size: "1", ask_size: "1", at: "2026-12-01T00:00:00Z" })),
+    } satisfies BrokerReads,
+  };
+  const host = createHost({
+    owner: "equitysi",
+    name: "account",
+    version: "1.0.0",
+    permissions,
+    hostApi,
+    theme: () => "dark",
+    reads,
+    reply: (message) => sent.push(message),
+    setTitle: () => undefined,
+    now: () => clock,
+    visible: () => shown,
+    onVisible: () => () => undefined,
+    onLive: live,
+    ...extra,
+  });
+  return { host, sent, reads, live, tick: (ms: number) => (clock += ms), hide: (hidden: boolean) => (shown = !hidden) };
+}
+
+describe("checkRequest of host API 3", () => {
+  it("accepts the five reads with their params", () => {
+    expect(checkRequest(call(1, "broker.accounts")).ok).toBe(true);
+    expect(checkRequest(call(1, "broker.snapshot", { account_id: SANDBOX })).ok).toBe(true);
+    expect(checkRequest(call(1, "broker.quote", { account_id: SANDBOX, symbol: "VN30F1M" })).ok).toBe(true);
+    expect(checkRequest(call(1, "broker.subscribe", { account_id: SANDBOX, interval_ms: 2000 })).ok).toBe(true);
+    expect(checkRequest(call(1, "broker.unsubscribe", { subscription: "sub-1" })).ok).toBe(true);
+  });
+  it("has no method that sends, changes or removes an order, or reads a credential", () => {
+    for (const method of ["broker.submit", "broker.cancel", "broker.amend", "broker.order", "broker.credentials", "broker.token", "broker.placeOrder"]) {
+      expect(checkRequest(call(1, method, { account_id: SANDBOX }))).toMatchObject({ ok: false, message: "unknown method" });
+    }
+  });
+  it("refuses an interval under 2 seconds, an id that is not an alias, a bad symbol or an extra field", () => {
+    const bad: [string, unknown][] = [
+      ["broker.subscribe", { account_id: SANDBOX, interval_ms: 1999 }],
+      ["broker.subscribe", { account_id: SANDBOX }],
+      ["broker.snapshot", { account_id: "fake:paper" }],
+      ["broker.snapshot", { account_id: SANDBOX, fields: ["api_key"] }],
+      ["broker.quote", { account_id: SANDBOX, symbol: "../x" }],
+      ["broker.accounts", { all: true }],
+    ];
+    for (const [method, params] of bad) expect(checkRequest(call(1, method, params)).ok).toBe(false);
+  });
+});
+
+describe("vth.broker", () => {
+  it("answers the accounts, a snapshot and the touch of a plugin that holds broker.read", async () => {
+    const { host, sent, tick } = broker();
+    host.handle(call(1, "broker.accounts"));
+    await settle();
+    tick(1000);
+    host.handle(call(2, "broker.snapshot", { account_id: SANDBOX }));
+    await settle();
+    tick(1000);
+    host.handle(call(3, "broker.quote", { account_id: SANDBOX, symbol: "BTCUSDT" }));
+    await settle();
+    expect(sent[0]?.result).toHaveLength(2);
+    expect(sent[1]?.result).toEqual(snapshot());
+    expect(sent[2]?.result).toMatchObject({ bid: "1", ask: "2" });
+  });
+  it("answers PERMISSION without broker.read, and NOT_FOUND to a plugin of host API 1 or 2", async () => {
+    const none = broker([]);
+    none.host.handle(call(1, "broker.accounts"));
+    await settle();
+    expect(none.sent[0]?.error).toEqual({ code: "PERMISSION", message: "the manifest does not ask for broker.read" });
+    expect(none.reads.broker.accounts).not.toHaveBeenCalled();
+    const older = broker(["broker.read"], {}, 2);
+    older.host.handle(call(1, "broker.snapshot", { account_id: SANDBOX }));
+    await settle();
+    expect(older.sent[0]?.error.code).toBe("NOT_FOUND");
+    expect(older.reads.broker.snapshot).not.toHaveBeenCalled();
+  });
+  it("answers PERMISSION to a plugin of another owner, even with broker.read", async () => {
+    const other = broker(["broker.read"], { owner: "kimnt93" });
+    other.host.handle(call(1, "broker.accounts"));
+    await settle();
+    expect(other.sent[0]?.error).toEqual({ code: "PERMISSION", message: "broker.read is granted to plugins of equitysi only" });
+    expect(other.reads.broker.accounts).not.toHaveBeenCalled();
+  });
+  it("limits the reads to one call per second", async () => {
+    const { host, sent, tick } = broker();
+    host.handle(call(1, "broker.accounts"));
+    host.handle(call(2, "broker.snapshot", { account_id: SANDBOX }));
+    await settle();
+    expect(sent.find((message) => message.id === 2)?.error).toMatchObject({ code: "RATE_LIMITED" });
+    tick(1000);
+    host.handle(call(3, "broker.snapshot", { account_id: SANDBOX }));
+    await settle();
+    expect(sent.find((message) => message.id === 3)?.result).toBeTruthy();
+  });
+  it("tells the tab when a LIVE account is read, and not for a SANDBOX one", async () => {
+    const { host, live, tick } = broker();
+    host.handle(call(1, "broker.snapshot", { account_id: SANDBOX }));
+    await settle();
+    expect(live).not.toHaveBeenCalled();
+    tick(1000);
+    host.handle(call(2, "broker.quote", { account_id: LIVE, symbol: "BTCUSDT" }));
+    await settle();
+    expect(live).toHaveBeenCalled();
+  });
+  it("sends a broker event per interval, pauses while the tab is hidden, and stops on unsubscribe", async () => {
+    vi.useFakeTimers();
+    const { host, sent, reads, hide } = broker();
+    host.handle(call(1, "broker.subscribe", { account_id: SANDBOX, interval_ms: 2000 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, result: "sub-1" });
+    await vi.advanceTimersByTimeAsync(4000);
+    const events = () => sent.filter((message) => message.event === "broker");
+    expect(events()).toHaveLength(2);
+    expect(events()[0]).toEqual({ protocol: PROTOCOL, event: "broker", subscription: "sub-1", data: snapshot() });
+    hide(true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(events()).toHaveLength(2);
+    hide(false);
+    host.handle(call(2, "broker.unsubscribe", { subscription: "sub-1" }));
+    await vi.advanceTimersByTimeAsync(0);
+    const before = reads.broker.snapshot.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(reads.broker.snapshot.mock.calls.length).toBe(before);
+  });
+});
+
+describe("the gateway reads of host API 3", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("ask the broker-read routes with the plugin id, and only those three", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify([]), { status: 200 });
+    }));
+    const reads = gatewayBrokerReads("equitysi/account");
+    await reads.accounts();
+    await reads.snapshot(SANDBOX);
+    await reads.quote(SANDBOX, "BTCUSDT");
+    expect(asked).toEqual([
+      "/api/v1/broker-read/accounts?plugin=equitysi%2Faccount",
+      `/api/v1/broker-read/snapshot?plugin=equitysi%2Faccount&account_id=${SANDBOX}`,
+      `/api/v1/broker-read/quote?plugin=equitysi%2Faccount&account_id=${SANDBOX}&symbol=BTCUSDT`,
+    ]);
   });
 });

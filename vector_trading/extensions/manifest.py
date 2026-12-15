@@ -21,6 +21,7 @@ from vector_trading.extensions.contracts import KINDS, Kind, supported_revisions
 __all__ = [
     "HOST_API_VERSION",
     "HOST_API_VERSIONS",
+    "JS_BROKER_PERMISSIONS",
     "JS_LOCAL_PERMISSIONS",
     "JS_MARKET_PERMISSIONS",
     "JS_PERMISSIONS",
@@ -33,8 +34,8 @@ __all__ = [
 ]
 
 #: The host API versions a JS plugin may name in ``host_api`` (Spec 41 section 8.1).
-HOST_API_VERSIONS: Final = (1, 2)
-#: The newest host API version: the one that adds the local-data namespaces (section 8.6).
+HOST_API_VERSIONS: Final = (1, 2, 3)
+#: The newest host API version: the one that adds the connected account, read only (section 8.7).
 HOST_API_VERSION: Final = HOST_API_VERSIONS[-1]
 #: The wire protocol of the host API (Spec 41 section 8.4).
 JS_PLUGIN_SCHEMA: Final = "vth.plugin.v1"
@@ -43,8 +44,11 @@ JS_MARKET_PERMISSIONS: Final = frozenset({"market.read"})
 #: The permissions that open local data (host API 2). A plugin that holds one has an empty
 #: ``connect``, so what it reads cannot leave the browser (Spec 41 section 8.6).
 JS_LOCAL_PERMISSIONS: Final = frozenset({"system.read", "usage.read"})
+#: The permission of host API 3: the state of a connected broker account, read only. A plugin that
+#: holds it has an empty ``connect`` too, so the account cannot leave the browser (section 8.7).
+JS_BROKER_PERMISSIONS: Final = frozenset({"broker.read"})
 #: Every permission a manifest may name.
-JS_PERMISSIONS: Final = JS_MARKET_PERMISSIONS | JS_LOCAL_PERMISSIONS
+JS_PERMISSIONS: Final = JS_MARKET_PERMISSIONS | JS_LOCAL_PERMISSIONS | JS_BROKER_PERMISSIONS
 
 _HOST = re.compile(
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::[0-9]{1,5})?"
@@ -315,8 +319,8 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
     ):
         raise _reject(
             where,
-            f"host_api must be 1 or 2; found {host_api!r}. "
-            f"This core serves host API {HOST_API_VERSIONS[0]} and {HOST_API_VERSIONS[-1]}.",
+            f"host_api must be 1, 2 or 3; found {host_api!r}. "
+            f"This core serves host API {', '.join(map(str, HOST_API_VERSIONS))}.",
         )
     icon = document.get("icon", "plugin")
     if not isinstance(icon, str) or not _ICON.fullmatch(icon):
@@ -339,6 +343,13 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
             f"permissions {', '.join(held_local)} need host_api 2; a plugin that declares "
             "host_api 1 sees no local-data method.",
         )
+    held_broker = sorted(JS_BROKER_PERMISSIONS.intersection(permissions))
+    if held_broker and host_api < 3:
+        raise _reject(
+            where,
+            "permission broker.read needs host_api 3; a plugin that declares a lower host_api "
+            "sees no broker method.",
+        )
     connect = document.get("connect", [])
     if not isinstance(connect, list) or len(connect) > _MAX_LIST:
         raise _reject(where, f"connect must be a list of at most {_MAX_LIST} origins.")
@@ -350,6 +361,12 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
             where,
             f"permissions {', '.join(held_local)} read local data, so connect must be empty: "
             "a plugin that reads local data cannot reach the network.",
+        )
+    if held_broker and origins:
+        raise _reject(
+            where,
+            "permission broker.read reads a connected account, so connect must be empty: a "
+            "plugin that reads an account cannot reach the network.",
         )
     return JsPluginManifest(
         name=name,

@@ -151,6 +151,8 @@ export type JsItemSource =
 
 /** An item of `vt.plugins.js.list.v1` (Spec 41 section 9.3). */
 export interface JsPluginItem {
+  /** The plugin id `<owner>/<name>` (Spec 41 section 8.5, CCR-41-6): the page builds its addresses from it. */
+  id: string;
   name: string;
   title: string;
   version: string;
@@ -276,15 +278,18 @@ export const listJsPluginsView = (): Promise<JsPluginsList> => readJs<JsPluginsL
 
 export const listJsPlugins = async (): Promise<JsPluginItem[]> => (await listJsPluginsView()).items;
 
-export const jsDatasets = (name: string): Promise<JsDataset[]> => readJs<JsDataset[]>(`/${encodeURIComponent(name)}/datasets`);
+/** `<owner>/<name>` as two path segments. */
+const idPath = (id: string): string => id.split("/").map(encodeURIComponent).join("/");
 
-export function jsHistory(name: string, query: JsHistoryQuery): Promise<JsHistory> {
+export const jsDatasets = (id: string): Promise<JsDataset[]> => readJs<JsDataset[]>(`/${idPath(id)}/datasets`);
+
+export function jsHistory(id: string, query: JsHistoryQuery): Promise<JsHistory> {
   const params = new URLSearchParams({ dataset: query.dataset });
   if (query.symbols && query.symbols.length > 0) params.set("symbols", query.symbols.join(","));
   if (query.start) params.set("start", query.start);
   if (query.end) params.set("end", query.end);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
-  return readJs<JsHistory>(`/${encodeURIComponent(name)}/history?${params.toString()}`);
+  return readJs<JsHistory>(`/${idPath(id)}/history?${params.toString()}`);
 }
 
 /** The folder of the repository a plugin lives in: a name of the same rule as the plugin's. */
@@ -306,9 +311,10 @@ export function jsInstallCommand(name: string, url: string, folder: string, comm
   return words.join(" ");
 }
 
-/** The address a plugin's tab opens: the URL and its query are the view. */
-export const jsPluginAddress = (name: string): string => `/plugins/js/${encodeURIComponent(name)}`;
+/** The address a plugin's tab opens, `/plugins/<owner>/<name>`: the URL and its query are the view. */
+export const jsPluginAddress = (id: string): string => `/plugins/${idPath(id)}`;
 
-/** Where a plugin's files are served from (the folder is the commit, or `folder` for a plugin installed from a path). */
-export const jsPluginBase = (item: Pick<JsPluginItem, "name" | "commit">): string =>
-  `/plugins-static/${encodeURIComponent(item.name)}/${encodeURIComponent(item.commit ?? "folder")}/`;
+/** Where a plugin's files are served from, `/plugins-static/<owner>/<name>/<folder>/` (the folder is the commit, or
+ *  `folder` for a plugin installed from a path). */
+export const jsPluginBase = (item: Pick<JsPluginItem, "id" | "commit">): string =>
+  `/plugins-static/${idPath(item.id)}/${encodeURIComponent(item.commit ?? "folder")}/`;

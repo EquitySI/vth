@@ -32,12 +32,14 @@ export interface JsPluginFrameProps {
   onQuery: (params: Record<string, string>) => void;
   /** Counts the presses of Retry now: each one tells the plugin to try again at once. */
   retryToken: number;
+  /** The plugin read a LIVE broker account (host API 3): the tab shows the banner. */
+  onLive?: () => void;
 }
 
 /** The sandboxed iframe of one JS plugin (Spec 41 section 8.3). `sandbox="allow-scripts"` and nothing more: no
  *  `allow-same-origin`, so the plugin has an opaque origin and cannot reach this app's `localStorage`, cookies, token
  *  or `/api/v1`. Its one door is `postMessage`, and the host drops a message whose `source` is not this frame. */
-export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken }: JsPluginFrameProps) {
+export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken, onLive }: JsPluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const host = useRef<Host | null>(null);
   const theme = useResolvedTheme();
@@ -49,22 +51,27 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
   run.current = onRun;
   const setQuery = useRef(onQuery);
   setQuery.current = onQuery;
-  const { name, version, host_api: hostApi } = item;
+  const live = useRef(onLive);
+  live.current = onLive;
+  const { id, version, host_api: hostApi } = item;
   const granted = item.permissions.join(",");
 
   useEffect(() => {
+    const [owner = "", name = ""] = id.split("/");
     const made = createHost({
+      owner,
       name,
       version,
       permissions: granted === "" ? [] : granted.split(","),
       hostApi,
       theme: () => themeNow.current,
-      reads: { datasets: () => jsDatasets(name), history: (q) => jsHistory(name, q) },
+      reads: { datasets: () => jsDatasets(id), history: (q) => jsHistory(id, q) },
       // The plugin's window has an opaque origin: only "*" can reach it, and the message holds only what it may read.
       reply: (message) => frame.current?.contentWindow?.postMessage(message, "*"),
       setTitle: (text) => title.current(text),
       onRun: (state) => run.current(state),
       setQuery: (params) => setQuery.current(params),
+      onLive: () => live.current?.(),
     });
     host.current = made;
     const onMessage = (event: MessageEvent) => {
@@ -77,7 +84,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       made.dispose();
       host.current = null;
     };
-  }, [name, version, hostApi, granted]);
+  }, [id, version, hostApi, granted]);
 
   useEffect(() => {
     host.current?.setTheme(theme);
@@ -95,7 +102,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
     let current = true;
     setPage(null);
     buildDocument({
-      base: jsPluginBase({ name, commit }),
+      base: jsPluginBase({ id, commit }),
       entry,
       connect: wanted === "" ? [] : wanted.split(" "),
       query,
@@ -108,7 +115,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
     return () => {
       current = false;
     };
-  }, [name, commit, entry, wanted, query]);
+  }, [id, commit, entry, wanted, query]);
 
   if (page === null) return <p role="status">Loading the plugin</p>;
   if ("error" in page) return <p role="alert">{`The plugin did not load: ${page.error}`}</p>;

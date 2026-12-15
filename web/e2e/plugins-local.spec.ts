@@ -211,7 +211,7 @@ test.afterAll(async () => {
 
 test("a plugin with system.read cannot reach the gateway, another host or localStorage, and reads the machine through the host", async () => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  await page.goto(`${base}/plugins/js/monitor`);
+  await page.goto(`${base}/plugins/equitysi/monitor`);
   const frame = page.frameLocator("iframe");
   await expect(frame.locator("#result")).toContainText('"subscription"', { timeout: 45_000 });
   const raw = (await frame.locator("#result").textContent()) ?? "null";
@@ -224,7 +224,7 @@ test("a plugin with system.read cannot reach the gateway, another host or localS
   expect(result.otherHost).toBe("blocked");
   expect(result.localStorage).toBe("blocked");
 
-  expect(result.hello).toEqual({ host_api: 2, theme: expect.stringMatching(/^(light|dark)$/), name: "monitor", version: "1.0.0" });
+  expect(result.hello).toEqual({ host_api: 2, theme: expect.stringMatching(/^(light|dark)$/), owner: "equitysi", name: "monitor", version: "1.0.0" });
   const sample = result.sample;
   expect(Object.keys(sample)).toEqual(["at", "cpu", "memory", "disk", "network", "process"]);
   expect(sample.at).toMatch(/Z$/);
@@ -259,7 +259,7 @@ test("a plugin with system.read cannot reach the gateway, another host or localS
 
 test("without the permission vth.system.sample() answers PERMISSION, and so does every other call of host API 2", async () => {
   const page = await browser.newPage();
-  await page.goto(`${base}/plugins/js/bare`);
+  await page.goto(`${base}/plugins/equitysi/bare`);
   const frame = page.frameLocator("iframe");
   await expect(frame.locator("#result")).toContainText('"hello"', { timeout: 30_000 });
   const result = JSON.parse((await frame.locator("#result").textContent()) ?? "null");
@@ -270,7 +270,7 @@ test("without the permission vth.system.sample() answers PERMISSION, and so does
 
 test("a plugin that declares host API 1 has no vth.system or vth.usage, and a raw request is not found", async () => {
   const page = await browser.newPage();
-  await page.goto(`${base}/plugins/js/legacy`);
+  await page.goto(`${base}/plugins/equitysi/legacy`);
   const frame = page.frameLocator("iframe");
   await expect(frame.locator("#result")).toContainText('"hello"', { timeout: 30_000 });
   const result = JSON.parse((await frame.locator("#result").textContent()) ?? "null");

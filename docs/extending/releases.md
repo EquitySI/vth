@@ -1,0 +1,115 @@
+# Publish, release and update
+
+How an entry of the community catalog gets its id, how you publish one under your login, how a
+version is released or yanked, and how a person installs a version, updates, pins and rolls back.
+This guide uses `https://github.com/EquitySI/vth-community` as an example of a community
+repository; the catalog vth reads is the one of the repository it ships with. The contract is
+[Spec 41](../../specs/41_EXTENSION_INTERFACES.md) sections 5, 8.2 and 15 to 17, the commands are
+[`vth plugins`](../cli/14_plugins.md).
+
+## 1. Ids
+
+Your owner name is your GitHub login in lower case. `equitysi` is the official owner: only the
+maintainers publish under it, and its entries show **Official**; every other owner's entries show
+**Community**. `vth`, `js`, `api` and the other reserved names belong to nobody.
+
+| Entry | Id | Folder | Python import path |
+|---|---|---|---|
+| A package (data source, execution algorithm, broker) | `kimnt93.ppo` | `execution/kimnt93.ppo` | `vth.community_kimnt93.ppo` |
+| A JS plugin | `kimnt93/yahoo-chart` | `plugins/kimnt93/yahoo-chart/<version>/` | none |
+| A market profile, a dataset recipe | `kimnt93/<name>` | `profiles/` or `datasets/kimnt93/<name>/<version>/` | none |
+
+A package's distribution name is its id (`kimnt93.ppo`); a `-` in the slug is `_` in the import
+path. A plugin name alone, such as `yahoo-chart`, means `equitysi/yahoo-chart`. The seven
+packages that predate owners keep their names (`vector-trading-exec` is `equitysi.exec`).
+
+## 2. Publish under your login
+
+Fork the repository, start the entry from its template and check it, as each first-entry guide
+shows: [data source](data-source.md), [execution algorithm](execution-algo.md),
+[broker](broker.md), [JS plugin](js-plugin.md).
+
+```bash
+make new TYPE=plugin OWNER=<you> SLUG=acme-view
+make check TYPE=plugin ENTRY=plugins/<you>/acme-view
+make build TYPE=plugin ENTRY=plugins/<you>/acme-view
+```
+
+`make check` runs the core's checker, the entry's own tests and, for a plugin, every version in an
+offline mock host; `make build` builds the entry as `vth plugins install` will. A pull request
+touches only folders of its author's login and never `index.json`.
+
+## 3. Release a version
+
+* **A package:** raise `[project].version` in its `pyproject.toml`, add a `## <version>` section
+  to `CHANGELOG.md`, merge. The release is the commit on `main` that first carries that version.
+* **A plugin, profile or dataset:** add a new `<version>/` folder beside the last one, with the
+  same `version` in its manifest, and its `CHANGELOG.md` section, then merge. A released folder
+  never changes: a fix is a new version.
+
+## 4. The catalog: `index.json`
+
+`index.json`, at the root of the repository, lists every entry and every released version (a
+package's commit, a copy kind's folder), `latest`, `yanked`, a `revision` and `generated_at`.
+**Only the catalog workflow writes it**: on every push to `main` it runs
+`scripts/build_catalog.py`, which adds a line for each new version, recomputes `latest`, raises
+`revision` by one and checks the result with the core's catalog parser. vth reads that one file
+over https and keeps it for ten minutes, so a new version shows within ten minutes of the merge.
+
+## 5. Yank a bad version
+
+Never delete or edit its line. Open a pull request that sets `"yanked": true` on it and, if it was
+`latest`, sets `latest` to the highest version that is not yanked. A yanked version installs only
+when a person names it with `--version` and `--allow-yanked`.
+
+## 6. Install, update, pin and roll back
+
+Changes are typed in a terminal (Linux or macOS). A package needs a restart of `vth serve`, the
+desktop app and running jobs; a JS plugin does not.
+
+A package:
+
+```text
+vth plugins install kimnt93.ppo --version 1.0.0
+vth plugins list
+vth plugins update kimnt93.ppo
+vth plugins pin kimnt93.ppo
+vth plugins install kimnt93.ppo --version 1.0.0
+vth plugins unpin kimnt93.ppo
+```
+
+`install` takes the latest version unless `--version` names one; `list` shows each package's
+`latest`, `update_available`, `pinned` and `yanked`. `update` moves to the latest version; a pinned
+package moves only to a version named with `--version`. Installing an older version with
+`--version` is the rollback.
+
+A JS plugin keeps every version it installed, one of them current:
+
+```text
+vth plugins install kimnt93/acme-view --version 1.0.0
+vth plugins js-versions kimnt93/acme-view
+vth plugins install kimnt93/acme-view
+vth plugins pin kimnt93/acme-view
+vth plugins js-use kimnt93/acme-view 1.0.0
+vth plugins js-prune kimnt93/acme-view
+```
+
+`js-versions` lists the catalog's versions of the plugin and which are installed. `install`
+without `--version` takes the latest and makes it current; like every install it prints the
+manifest (`permissions`, `connect`, `sends`) before it copies anything. `pin` keeps the current
+version through `js-update --all` and the update check. `js-use` switches back to a version that
+is installed: the rollback. `js-prune` deletes the installed versions but the current one and the
+one before it.
+
+## 7. Addresses
+
+A JS plugin opens at `/plugins/<owner>/<name>`, its files are served from
+`/plugins-static/<owner>/<name>/<version>/` and its reads from
+`/api/v1/plugins-js/<owner>/<name>/`. The old page address `/plugins/js/<name>` replaces itself
+with the new one and keeps its query, so a bookmark still works. A plugin installed before owners
+existed is read as `equitysi/<name>` and moved under `equitysi/` by its next change.
+
+## 8. Not built yet
+
+Installing, updating and pinning from the web page with one click is not built yet: the Plugins
+page builds the command for you to copy into a terminal.

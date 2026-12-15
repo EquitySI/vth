@@ -14,6 +14,18 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
 const NAME = "test-probe";
+// The plugin's id: a folder of the store before the owner folders is the official owner's (Spec 41 section 8.2).
+const ID = `equitysi/${NAME}`;
+// An official plugin in the layout of section 8.2, `equitysi/<name>/<version>/`, for the address before the owner.
+const YAHOO = "yahoo-chart";
+const YAHOO_MANIFEST = { ...MANIFEST_BASE(), name: YAHOO, title: "Yahoo chart", host_api: 1, permissions: [], connect: [] };
+const YAHOO_INDEX = `<!doctype html><html><head><meta charset="utf-8"><title>yahoo</title></head>
+<body><pre id="result">running</pre><script src="hello.js"></script></body></html>`;
+const YAHOO_HELLO = `vth.hello().then(function (h) { document.getElementById("result").textContent = JSON.stringify(h); });`;
+
+function MANIFEST_BASE() {
+  return { schema: "vth.plugin.v1", version: "1.0.0", entry: "index.html", icon: "chart", sends: "Nothing leaves." };
+}
 
 const MANIFEST = {
   schema: "vth.plugin.v1",
@@ -95,6 +107,12 @@ test.beforeAll(async () => {
   writeFileSync(join(files, "vth-plugin.json"), JSON.stringify(MANIFEST));
   writeFileSync(join(files, "index.html"), INDEX);
   writeFileSync(join(files, "probe.js"), PROBE);
+  const yahoo = join(plugins, "equitysi", YAHOO, "1.0.0");
+  mkdirSync(yahoo, { recursive: true });
+  writeFileSync(join(yahoo, "vth-plugin.json"), JSON.stringify(YAHOO_MANIFEST));
+  writeFileSync(join(yahoo, "index.html"), YAHOO_INDEX);
+  writeFileSync(join(yahoo, "hello.js"), YAHOO_HELLO);
+  writeFileSync(join(plugins, "equitysi", YAHOO, "current.json"), JSON.stringify({ version: "1.0.0", pinned: false, installed_at: "2026-12-01T00:00:00Z" }));
   if (!existsSync(join(root, "web", "dist", "index.html"))) {
     const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
     if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
@@ -143,7 +161,7 @@ for (const [label, kind] of kinds) {
 
     test("the plugin cannot reach the gateway, localStorage or a host outside connect, and reads bars through the host API", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins/js/${NAME}?view=probe`);
+      await page.goto(`${base}/plugins/${ID}?view=probe`);
       const frame = page.frameLocator("iframe");
       await expect(frame.locator("#result")).toContainText('"history"', { timeout: 30_000 });
       const result = JSON.parse((await frame.locator("#result").textContent()) ?? "null");
@@ -151,7 +169,7 @@ for (const [label, kind] of kinds) {
       expect(result.otherHost).toBe("blocked");
       expect(result.localStorage).toBe("blocked");
       expect(result.cookie).toBe("blocked");
-      expect(result.hello).toEqual({ host_api: 1, theme: expect.stringMatching(/^(light|dark)$/), name: NAME, version: "1.0.0" });
+      expect(result.hello).toEqual({ host_api: 1, theme: expect.stringMatching(/^(light|dark)$/), owner: "equitysi", name: NAME, version: "1.0.0" });
       expect(result.dataset.id).toBe("sample_panel");
       const columns = ["datetime", "symbol", "open", "high", "low", "close", "volume"];
       expect(Object.keys(result.history)).toEqual(columns);
@@ -170,7 +188,7 @@ for (const [label, kind] of kinds) {
 
     test("vth.ui.setStatus shows the state, Retry now reaches the plugin through onRetry", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&status=1`);
+      await page.goto(`${base}/plugins/${ID}?quiet=1&status=1`);
       const frame = page.frameLocator("iframe");
       await expect(page.getByText("Disconnected").first()).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText(/stream down/)).toBeVisible();
@@ -184,10 +202,10 @@ for (const [label, kind] of kinds) {
 
     test("vth.ui.setQuery writes the view into the address by replacing it, and does not start the frame again", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&setquery=1`);
+      await page.goto(`${base}/plugins/${ID}?quiet=1&setquery=1`);
       const frame = page.frameLocator("iframe");
       await expect(frame.locator("#result")).toContainText('"history"', { timeout: 30_000 });
-      await expect(page).toHaveURL(new RegExp(`/plugins/js/${NAME}\\?symbol=AAA&range=1M$`));
+      await expect(page).toHaveURL(new RegExp(`/plugins/${ID}\\?symbol=AAA&range=1M$`));
       // Two calls replaced the address: no history entry was added for either.
       expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(2);
       // The address is the view: a reload gives the frame the query the plugin wrote.
@@ -198,7 +216,7 @@ for (const [label, kind] of kinds) {
 
     test("an error in the plugin shows Stopped, and Retry now starts it again", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins/js/${NAME}?quiet=1&crash=1`);
+      await page.goto(`${base}/plugins/${ID}?quiet=1&crash=1`);
       await expect(page.getByText("Stopped").first()).toBeVisible({ timeout: 30_000 });
       await page.getByRole("button", { name: "Retry now" }).click();
       await expect(page.getByText("Loading").first().or(page.getByText("Stopped").first())).toBeVisible();
@@ -207,7 +225,7 @@ for (const [label, kind] of kinds) {
 
     test("the iframe is sandboxed without allow-same-origin and the files carry the manifest's policy", async () => {
       const page = await browser.newPage();
-      await page.goto(`${base}/plugins/js/${NAME}`);
+      await page.goto(`${base}/plugins/${ID}`);
       const iframe = page.locator("iframe");
       await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
       // The frame loads no file of its own: a frame with an opaque origin sends `Origin: null`, which the server's origin
@@ -216,7 +234,7 @@ for (const [label, kind] of kinds) {
       const document = (await iframe.getAttribute("srcdoc")) ?? "";
       expect(document).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src wss://stream.example.com; base-uri 'none'; form-action 'none'">`);
       expect(document).not.toContain("src=");
-      const response = await page.request.get(`${base}/plugins-static/${NAME}/folder/index.html`);
+      const response = await page.request.get(`${base}/plugins-static/${ID}/folder/index.html`);
       expect(response.headers()["content-security-policy"]).toBe(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src wss://stream.example.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
       );
@@ -226,7 +244,7 @@ for (const [label, kind] of kinds) {
 
     test("the address and its query are the view, and a message that is not from the frame is dropped", async () => {
       const page = await browser.newPage();
-      await page.goto(`${base}/plugins/js/${NAME}?view=probe&symbol=AAA`);
+      await page.goto(`${base}/plugins/${ID}?view=probe&symbol=AAA`);
       await expect(page.getByRole("heading", { level: 1, name: "Probe finished" })).toBeVisible({ timeout: 30_000 });
       const probe = JSON.parse((await page.frameLocator("iframe").locator("#result").textContent()) ?? "null");
       expect(probe.query).toBe("?view=probe&symbol=AAA");
@@ -247,9 +265,28 @@ for (const [label, kind] of kinds) {
       await expect(page.getByText("Nothing: the test plugin only reads bars from the host.")).toBeVisible();
       await expect(page.getByText("connect wss://stream.example.com")).toBeVisible();
       const group = page.getByRole("group", { name: "Plugins" });
-      await expect(group.getByRole("link", { name: "Test probe" })).toBeVisible();
-      await group.getByRole("link", { name: "Test probe" }).click();
-      await expect(page).toHaveURL(new RegExp(`/plugins/js/${NAME}$`));
+      // The child reads the plugin id, `<owner>/<name>`, and opens `/plugins/<owner>/<name>`.
+      await expect(group.getByRole("link", { name: ID })).toBeVisible();
+      await group.getByRole("link", { name: ID }).click();
+      await expect(page).toHaveURL(new RegExp(`/plugins/${ID}$`));
+      await page.close();
+    });
+
+    test("the address before the owner replaces itself with /plugins/<owner>/<name> and keeps the query", async () => {
+      const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      await page.goto(`${base}/plugins?tab=js`);
+      const before = await page.evaluate(() => history.length);
+      await page.goto(`${base}/plugins/js/${YAHOO}?view=a`);
+      await expect(page).toHaveURL(new RegExp(`/plugins/equitysi/${YAHOO}\\?view=a$`));
+      const frame = page.frameLocator("iframe");
+      await expect(frame.locator("#result")).toContainText('"owner"', { timeout: 30_000 });
+      const hello = JSON.parse((await frame.locator("#result").textContent()) ?? "null");
+      expect(hello).toEqual({ host_api: 1, theme: expect.stringMatching(/^(light|dark)$/), owner: "equitysi", name: YAHOO, version: "1.0.0" });
+      // A replace, never a push: the goto adds one entry and the redirect none, and going back
+      // skips the old address.
+      expect(await page.evaluate(() => history.length)).toBe(before + 1);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/plugins\?tab=js$/);
       await page.close();
     });
 
@@ -269,6 +306,12 @@ for (const [label, kind] of kinds) {
 test("the host reads nothing outside the plugin folder", async () => {
   const response = await fetch(`${base}/plugins-static/${NAME}/folder/..%2f..%2fvth-plugin.json`);
   expect(response.status).toBe(404);
+  const page = await fetch(`${base}/plugins-static/equitysi/${YAHOO}/1.0.0/index.html`);
+  expect(page.status).toBe(200);
+  expect(page.headers.get("content-security-policy")).toContain("connect-src 'none';");
+  for (const path of [`equitysi/${YAHOO}/1.0.0/..%2f..%2fx`, `someone/${YAHOO}/1.0.0/index.html`, `js/${YAHOO}/1.0.0/index.html`]) {
+    expect((await fetch(`${base}/plugins-static/${path}`)).status).toBe(404);
+  }
   const manifest = JSON.parse(readFileSync(join(work, "plugins-js", NAME, "folder", "vth-plugin.json"), "utf8"));
   expect(manifest.name).toBe(NAME);
 });

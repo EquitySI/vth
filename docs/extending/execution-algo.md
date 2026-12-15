@@ -4,51 +4,54 @@
 
 An execution algorithm decides how one parent order becomes child orders: how many, how large and
 when. It is a pure Python class: it reads a snapshot and returns one decision, and the runtime
-sends the child. In ten steps you copy the template of the community repository, write your own
-slicing, test it offline and share it. Installing, updating and removing a package is typed in a
-terminal (Linux or macOS); the desktop app's bundled build cannot load Python packages at all.
+sends the child. In ten steps you start it from the template of the community repository under
+your own login, write your own slicing, check it offline and share it. Installing, updating and
+removing a package is typed in a terminal (Linux or macOS); the desktop app's bundled build cannot
+load Python packages at all.
 
-vth names no repository. This guide uses `https://github.com/EquitySI/vth-community` as an example
-of a URL you type; use the repository your team uses, or your own fork. The contract is
+This guide uses `https://github.com/EquitySI/vth-community` as an example of the community
+repository and `https://github.com/<you>/vth-community` as your fork of it. The contract is
 [Spec 35](../../specs/35_EXECUTION_MODEL.md) section 12 and
 [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 2.3, the run command is
-[`vth exec run`](../cli/13_exec.md), the package commands are [`vth plugins`](../cli/14_plugins.md).
+[`vth exec run`](../cli/13_exec.md), the package commands are [`vth plugins`](../cli/14_plugins.md),
+and ids, releases and updates are in [Publish, release and update](releases.md).
 
 ## 1. Get the repository
 
-```text
-git clone https://github.com/EquitySI/vth-community
+Fork the repository on GitHub, then:
+
+```bash
+git clone https://github.com/<you>/vth-community
 cd vth-community
-git switch -c execution/acme
+git switch -c <you>/acme
+python3 -m venv .venv && . .venv/bin/activate
+make install
 ```
 
-## 2. Copy the template
+`<you>` is your GitHub login in lower case. `make install` installs, in that environment, the core
+the checks import, at the commit in `CORE_REVISION` (`VT_CORE_PATH=<a vth checkout> make
+install-core` installs a checkout of yours instead). Type the `vth` commands of steps 7 and 8 where
+`vth` runs.
 
-The template is copied, never installed from `_template/`.
+## 2. Start from the template
+
+The template is copied, never installed from `_template/`. `acme` is the slug: lower-case
+letters, digits and hyphens.
 
 ```text
-cp -r _template/execution execution/acme
-mv execution/acme/src/vth_exec_example execution/acme/src/vth_exec_acme
-cd execution/acme
+make new TYPE=execution OWNER=<you> SLUG=acme
 ```
 
-## 3. Rename it
+It makes the folder `execution/<you>.acme` with the id and distribution name `<you>.acme`, the
+import path `vth.community_<you>.acme` and the algorithm name `<you>-acme`, the name you pass to
+`--algo`. A name of a built-in algorithm (`market`, `limit`, `best-bid-ask`, `twap`, `vwap`) is
+refused.
 
-`acme` is your name: lower-case letters, digits and hyphens. It becomes the folder
-`execution/acme`, the package `vth_exec_acme`, the distribution `vth-exec-acme` and the algorithm
-name you pass to `--algo`. A name of a built-in algorithm (`market`, `limit`, `best-bid-ask`,
-`twap`, `vwap`) is refused.
+## 3. Check the manifest
 
-```text
-sed -i 's/example/acme/g' pyproject.toml src/vth_exec_acme/__init__.py src/vth_exec_acme/algo.py tests/test_package.py
-```
-
-On macOS write `sed -i ''` for `sed -i`.
-
-## 4. Check the manifest
-
-An algorithm contacts no host, sends nothing and takes no credential, and the manifest says so;
-`vth plugins install` refuses an execution manifest that lists a host or a credential:
+An algorithm contacts no host, sends nothing and takes no credential, and the manifest in
+`execution/<you>.acme/pyproject.toml` says so; `vth plugins install` refuses an execution manifest
+that lists a host or a credential:
 
 ```toml
 [tool.vth]
@@ -61,10 +64,10 @@ credentials = []
 
 The build is setuptools alone (`requires = ["setuptools>=77"]`); any other build is refused.
 
-## 5. Write validate, plan and decide
+## 4. Write validate, plan and decide
 
-In `src/vth_exec_acme/algo.py` the algorithm has three methods and four attributes (`name`,
-`version`, `options_schema`, `contract_revision`):
+In `src/vth/community_<you>/acme/__init__.py` the algorithm has three methods and four attributes
+(`name`, `version`, `options_schema`, `contract_revision`):
 
 * `validate(parent, constraints)` refuses a parent you cannot plan, with `ExecutionParam` naming
   the field.
@@ -75,37 +78,46 @@ In `src/vth_exec_acme/algo.py` the algorithm has three methods and four attribut
 An algorithm is pure: no clock (read `snapshot.at`), no connection, no file. The core's lint refuses
 an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random` and any `.now()`.
 
-## 6. Run the conformance test
+## 5. Write the tests and the entry files
 
-Run it with the environment that runs `vth` active, so that `vector_trading` imports:
-
-```text
-python -m pytest
-```
-
-`tests/test_package.py` calls `check_algo` (the checks of Spec 35 section 12 and the lint) and runs
+`tests/test_contract.py` calls `check_algo` (the checks of Spec 35 section 12 and the lint) and runs
 the algorithm over scripted snapshots with `run_algo`: no market, no connector, no clock. Add a
 case for each refusal and each decision you return.
 
+Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
+texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
+screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+
+## 6. Run the checks
+
+```text
+make check TYPE=execution ENTRY=execution/<you>.acme
+make build TYPE=execution ENTRY=execution/<you>.acme
+```
+
+`make check` runs the core's checker (entry, manifest, syntax, contract, hard-coded hosts and
+orders, secrets) and the entry's tests; it fails on the placeholder rule (`ENT-PLACEHOLDER`) until
+`DESCRIPTION.txt`, the summary and the images are your own. `make build` builds the package as
+`vth plugins install` does and loads its entry point in a new process.
+
 ## 7. Push it and see what vth would show
 
-The install reads a git repository by its https URL, so commit, push your branch to a fork, and
+The install reads a git repository by its https URL, so commit, push your branch to your fork, and
 give vth the commit you pushed (without `--commit` it takes the default branch):
 
 ```text
-git add . && git commit -m "feat: acme execution algorithm" && git push -u origin execution/acme
+git add execution/<you>.acme && git commit -m "feat: acme execution algorithm" && git push -u origin <you>/acme
 git rev-parse HEAD
-vth plugins install vth-exec-acme --url https://github.com/<you>/vth-community --folder execution/acme --commit <commit> --dry-run
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>.acme --commit <commit> --dry-run
 ```
 
 `--dry-run` prints the source, the exact commit, the folder and the manifest, installs nothing and
-exits 0. `--path <folder>` is not an option here: it works for the two catalog packages only
-(`vector-trading-connectors`, `vector-trading-exec`).
+exits 0.
 
 ## 8. Install it and list it
 
 ```text
-vth plugins install vth-exec-acme --url https://github.com/<you>/vth-community --folder execution/acme --commit <commit>
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder execution/<you>.acme --commit <commit>
 vth plugins list
 vth exec run --help
 ```
@@ -113,26 +125,30 @@ vth exec run --help
 The install builds the package in a stage, checks it in a new process (it loads the entry point and
 runs `check_algo` offline), and only then installs it. `list` shows the package as `ok` with the
 algorithm names it provides. Restart `vth serve`, the desktop app and running jobs to load a new
-package, then pass `--algo acme` to `vth exec run`: it is a dry run unless you add `--live`, and
-[`vth exec run`](../cli/13_exec.md) shows how to run one against a fake account.
+package, then pass `--algo <you>-acme` to `vth exec run`: it is a dry run unless you add `--live`,
+and [`vth exec run`](../cli/13_exec.md) shows how to run one against a fake account.
+`vth plugins remove <you>.acme` takes it out again.
 
 ## 9. Open the pull request
 
-Open a pull request on the community repository with your folder `execution/acme` and nothing
-else. The reviewer reads the algorithm: the plan sums to the parent, `decide` is deterministic,
-the tests pass offline, `check_algo` passes.
+Open a pull request on the community repository with your folder `execution/<you>.acme` and
+nothing else: a pull request touches only folders of its author's login, and never `index.json`.
+The reviewer reads the algorithm: the plan sums to the parent, `decide` is deterministic, the
+checks pass offline.
 
 ## 10. How others install it
 
-Once merged, a person types the repository URL, reads the manifest, and pins the commit they
-reviewed:
+On merge the catalog workflow adds version `0.1.0` to the root `index.json`, and a person installs
+it by its id, at the latest version or the one they name:
 
 ```text
-vth plugins install vth-exec-acme --url https://github.com/EquitySI/vth-community --folder execution/acme --dry-run
-vth plugins install vth-exec-acme --url https://github.com/EquitySI/vth-community --folder execution/acme --commit <commit>
-vth plugins update vth-exec-acme
-vth plugins remove vth-exec-acme
+vth plugins install <you>.acme --dry-run
+vth plugins install <you>.acme --version 0.1.0
+vth plugins update <you>.acme
+vth plugins remove <you>.acme
 ```
 
-Nothing updates by itself: `update` is a command someone types. Next: [your first data
-source](data-source.md), [your first broker](broker.md), [your first JS plugin](js-plugin.md).
+Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, raise
+`[project].version`, add its `CHANGELOG.md` section and open a pull request
+([Publish, release and update](releases.md)). Next: [your first data source](data-source.md),
+[your first broker](broker.md), [your first JS plugin](js-plugin.md).

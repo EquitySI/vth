@@ -2,50 +2,52 @@
 
 **Install only from a repository you trust: a package is code that runs with your rights, and its hosts are a declaration to review, not a wall.**
 
-A data source is a Python class that reads bars from a vendor. In ten steps you copy the template of
-the community repository, point it at your vendor, test it offline and share it. Everything that
-installs or removes a package is typed in a terminal (Linux or macOS): the web page and the
-desktop app only show the command to copy, and the desktop app's bundled build cannot load Python
-packages at all.
+A data source is a Python class that reads bars from a vendor. In ten steps you start it from the
+template of the community repository under your own login, point it at your vendor, check it
+offline and share it. Everything that installs or removes a package is typed in a terminal (Linux
+or macOS): the web page and the desktop app only show the command to copy, and the desktop app's
+bundled build cannot load Python packages at all.
 
-vth names no repository. This guide uses `https://github.com/EquitySI/vth-community` as an example
-of a URL you type; use the repository your team uses, or your own fork. The contract is
+This guide uses `https://github.com/EquitySI/vth-community` as an example of the community
+repository and `https://github.com/<you>/vth-community` as your fork of it. The contract is
 [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 2.1, the commands are in
-[`vth plugins`](../cli/14_plugins.md).
+[`vth plugins`](../cli/14_plugins.md), and ids, releases and updates are in
+[Publish, release and update](releases.md).
 
 ## 1. Get the repository
 
-```text
-git clone https://github.com/EquitySI/vth-community
+Fork the repository on GitHub, then:
+
+```bash
+git clone https://github.com/<you>/vth-community
 cd vth-community
-git switch -c data/acme
+git switch -c <you>/acme
+python3 -m venv .venv && . .venv/bin/activate
+make install
 ```
 
-## 2. Copy the template
+`<you>` is your GitHub login in lower case. `make install` installs, in that environment, the core
+the checks import, at the commit in `CORE_REVISION` (`VT_CORE_PATH=<a vth checkout> make
+install-core` installs a checkout of yours instead). Type the `vth` commands of steps 7 and 8 where
+`vth` runs.
 
-The template is copied, never installed from `_template/`.
+## 2. Start from the template
+
+The template is copied, never installed from `_template/`. `acme` is the slug: lower-case
+letters, digits and hyphens.
 
 ```text
-cp -r _template/data data/acme
-mv data/acme/src/vth_data_example data/acme/src/vth_data_acme
-cd data/acme
+make new TYPE=data OWNER=<you> SLUG=acme
 ```
 
-## 3. Rename it
+It makes the folder `data/<you>.acme` with the id and distribution name `<you>.acme`, the import
+path `vth.community_<you>.acme` and the source id `<you>-acme`, and writes them everywhere the
+template's example stood.
 
-`acme` is your name: lower-case letters, digits and hyphens. It becomes the folder `data/acme`, the
-package `vth_data_acme`, the distribution `vth-data-acme` and the source id `acme`.
+## 3. Fill the manifest
 
-```text
-sed -i 's/example/acme/g' pyproject.toml src/vth_data_acme/__init__.py tests/test_package.py
-```
-
-On macOS write `sed -i ''` for `sed -i`.
-
-## 4. Fill the manifest
-
-`pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows before it installs
-anything. Say what is true:
+`data/<you>.acme/pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows before
+it installs anything. Say what is true:
 
 ```toml
 [tool.vth]
@@ -65,10 +67,10 @@ community checker refuses one (`MAN-ADJUSTED`), so every source you publish decl
 does, and a package is arbitrary code that can open a socket itself. The build is setuptools alone
 (`requires = ["setuptools>=77"]`); any other build is refused.
 
-## 5. Write the source
+## 4. Write the source
 
-In `src/vth_data_acme/__init__.py` fill `markets` (an id, a currency, an IANA time zone, the
-intervals) and write two methods:
+In `src/vth/community_<you>/acme/__init__.py` point `BASE` at your vendor, fill `markets` (an id, a
+currency, an IANA time zone, the intervals) and write two methods:
 
 * `plan(request)` splits a request into `Chunk`s, the progress unit.
 * `fetch(chunk, request)` reads one chunk and returns `Bar`s. `Bar.end` is the **end** of the bar,
@@ -78,64 +80,75 @@ Read the network only through `self.http`: it retries, spaces requests and check
 what the vendor sent; vth sorts the bars, drops the ones still forming and writes the dataset. A
 source never writes a file.
 
-## 6. Run the conformance test
+## 5. Write the tests and the entry files
 
-Run it with the environment that runs `vth` active, so that `vector_trading` imports:
+`tests/test_contract.py` calls `check_source`, then loads the source over the vendor answers in
+`tests/fixtures/check.json`, so nothing opens a connection. Add a case for each vendor answer you
+handle: an empty chunk, an error, a symbol the vendor does not know.
+
+Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
+texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
+screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+
+## 6. Run the checks
 
 ```text
-python -m pytest
+make check TYPE=data ENTRY=data/<you>.acme
+make build TYPE=data ENTRY=data/<you>.acme
 ```
 
-`tests/test_package.py` calls `check_source` twice: once on the class, and once with a mock
-transport it builds, so that `load` runs and the frame it returns is checked. Nothing opens a
-connection. Add a test for each vendor answer you handle: an empty chunk, an error, a symbol the
-vendor does not know.
+`make check` runs the core's checker (entry, manifest, syntax, contract, hard-coded hosts and
+orders, secrets) and the entry's tests; it fails on the placeholder rule (`ENT-PLACEHOLDER`) until
+`DESCRIPTION.txt`, the summary and the images are your own. `make build` builds the package as
+`vth plugins install` does and loads its entry point in a new process.
 
 ## 7. Push it and see what vth would show
 
-The install reads a git repository by its https URL, so commit, push your branch to a fork, and
+The install reads a git repository by its https URL, so commit, push your branch to your fork, and
 give vth the commit you pushed (without `--commit` it takes the default branch):
 
 ```text
-git add . && git commit -m "feat: acme data source" && git push -u origin data/acme
+git add data/<you>.acme && git commit -m "feat: acme data source" && git push -u origin <you>/acme
 git rev-parse HEAD
-vth plugins install vth-data-acme --url https://github.com/<you>/vth-community --folder data/acme --commit <commit> --dry-run
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder data/<you>.acme --commit <commit> --dry-run
 ```
 
 `--dry-run` prints the source, the exact commit, the folder and the manifest (`kind`, `hosts`,
-`sends`, `credentials`), installs nothing and exits 0. `--path <folder>` is not an option here: it
-works for the two catalog packages only (`vector-trading-connectors`, `vector-trading-exec`).
+`sends`, `credentials`), installs nothing and exits 0.
 
 ## 8. Install it and list it
 
 ```text
-vth plugins install vth-data-acme --url https://github.com/<you>/vth-community --folder data/acme --commit <commit>
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder data/<you>.acme --commit <commit>
 vth plugins list
 vth sources list
 ```
 
 The install builds the package in a stage, checks it in a new process (it loads the entry point and
 runs `check_source` offline), and only then installs it. `list` shows the package as `ok` with the
-source ids it provides, and `sources list` shows its markets. Restart `vth serve`, the desktop
-app and running jobs to load it.
+source ids it provides, and `sources list` shows its markets. Restart `vth serve`, the desktop app
+and running jobs to load it. `vth plugins remove <you>.acme` takes it out again.
 
 ## 9. Open the pull request
 
-Open a pull request on the community repository with your folder `data/acme` and nothing else. The
+Open a pull request on the community repository with your folder `data/<you>.acme` and nothing
+else: a pull request touches only folders of its author's login, and never `index.json`. The
 reviewer reads the manifest first: `hosts` and `sends` must say what the code does, `credentials`
-must list every field it asks for, no key is in a file, and the tests pass offline.
+must list every field it asks for, no key is in a file, and the checks pass offline.
 
 ## 10. How others install it
 
-Once merged, a person types the repository URL, reads the manifest, and pins the commit they
-reviewed:
+On merge the catalog workflow adds version `0.1.0` to the root `index.json`, and a person installs
+it by its id, at the latest version or the one they name:
 
 ```text
-vth plugins install vth-data-acme --url https://github.com/EquitySI/vth-community --folder data/acme --dry-run
-vth plugins install vth-data-acme --url https://github.com/EquitySI/vth-community --folder data/acme --commit <commit>
-vth plugins update vth-data-acme
-vth plugins remove vth-data-acme
+vth plugins install <you>.acme --dry-run
+vth plugins install <you>.acme --version 0.1.0
+vth plugins update <you>.acme
+vth plugins remove <you>.acme
 ```
 
-Nothing updates by itself: `update` is a command someone types. Next: [your first execution
+Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, raise
+`[project].version`, add its `CHANGELOG.md` section and open a pull request
+([Publish, release and update](releases.md)). Next: [your first execution
 algorithm](execution-algo.md), [your first broker](broker.md), [your first JS plugin](js-plugin.md).

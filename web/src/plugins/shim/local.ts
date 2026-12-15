@@ -58,7 +58,8 @@ const entries = new Map<string, Entry>();
 /** Forget every cached answer (a test starts clean). */
 export const clearLocalCache = (): void => entries.clear();
 
-async function readJson<T>(path: string): Promise<T> {
+/** One read of the gateway by the page, with the page's own header; an error answer becomes a `JsPluginError`. */
+export async function readJson<T>(path: string): Promise<T> {
   const response = await fetch(path, { headers: { "X-Requested-By": "vth-web" } });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {

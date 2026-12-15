@@ -289,7 +289,7 @@ def test_the_manifest_name_must_be_the_folder_and_the_typed_name(
 @pytest.mark.parametrize(
     ("changes", "match"),
     [
-        ({"host_api": 3}, "host_api must be 1 or 2"),
+        ({"host_api": 4}, "host_api must be 1, 2 or 3"),
         ({"connect": ["https://*.fixture.test"]}, "connect holds"),
         ({"connect": ["http://fixture.test"]}, "connect holds"),
         ({"connect": ["wss://fixture.test/path"]}, "connect holds"),
@@ -770,9 +770,9 @@ def test_list_marks_a_plugin_whose_files_are_gone_or_changed_as_broken(
     assert item["name"] == NAME
     assert list(item) == list(contracts.JS_LIST_ITEM_FIELDS)
     (base / "index.html").write_text("x")
-    (base / "vth-plugin.json").write_text(json.dumps({**MANIFEST, "host_api": 3}))
+    (base / "vth-plugin.json").write_text(json.dumps({**MANIFEST, "host_api": 4}))
     (item,) = plugin_js.js_list()["items"]
-    assert (item["status"], "host_api must be 1 or 2" in item["error"]) == ("broken", True)
+    assert (item["status"], "host_api must be 1, 2 or 3" in item["error"]) == ("broken", True)
     (base / "vth-plugin.json").write_text("not json")
     assert plugin_js.js_list()["items"][0]["status"] == "broken"
 

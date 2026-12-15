@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vth-plugin.schema.json",
   "title": "vth.plugin.v1",
-  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1 and 2 (Spec 41 section 8), the community catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host; $defs.catalog is the catalog index.json, one document for every kind (js, profile, dataset, source, execution, connector); $defs.changePrepareRequest and its neighbours are the one-click change API.",
+  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1, 2 and 3 (Spec 41 section 8), the community catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host; $defs.catalog is the catalog index.json, one document for every kind (js, profile, dataset, source, execution, connector); $defs.changePrepareRequest and its neighbours are the one-click change API.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -50,7 +50,8 @@
     "host_api": {
       "enum": [
         1,
-        2
+        2,
+        3
       ]
     },
     "permissions": {
@@ -61,12 +62,13 @@
         "enum": [
           "market.read",
           "system.read",
-          "usage.read"
+          "usage.read",
+          "broker.read"
         ]
       }
     },
     "connect": {
-      "description": "Exact origins the plugin may open (the connect-src of its Content-Security-Policy). No wildcard, no path, no http: or ws:. Empty when the plugin holds system.read or usage.read.",
+      "description": "Exact origins the plugin may open (the connect-src of its Content-Security-Policy). No wildcard, no path, no http: or ws:. Empty when the plugin holds system.read, usage.read or broker.read.",
       "type": "array",
       "maxItems": 32,
       "uniqueItems": true,
@@ -86,7 +88,7 @@
   },
   "allOf": [
     {
-      "description": "A plugin that reads local data (system.read or usage.read) declares host_api 2 and has an empty connect, so what it reads cannot leave the browser.",
+      "description": "A plugin that reads local data (system.read or usage.read) declares host_api 2 or 3 and has an empty connect, so what it reads cannot leave the browser.",
       "if": {
         "required": [
           "permissions"
@@ -105,7 +107,35 @@
       "then": {
         "properties": {
           "host_api": {
-            "const": 2
+            "enum": [
+              2,
+              3
+            ]
+          },
+          "connect": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "description": "A plugin that reads a connected account (broker.read) declares host_api 3 and has an empty connect, so the account cannot leave the browser.",
+      "if": {
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "broker.read"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "host_api": {
+            "const": 3
           },
           "connect": {
             "maxItems": 0
@@ -314,7 +344,7 @@
       }
     },
     "hostEvent": {
-      "description": "Host to plugin, with no request: a bar of a subscription, a system sample, a usage update, a theme change, or a retry (the person pressed Retry now; the plugin tries its connection again at once).",
+      "description": "Host to plugin, with no request: a bar of a subscription, a system sample, a usage update, an account snapshot, a theme change, or a retry (the person pressed Retry now; the plugin tries its connection again at once).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -331,7 +361,8 @@
             "theme",
             "retry",
             "system",
-            "usage"
+            "usage",
+            "broker"
           ]
         },
         "subscription": {
@@ -421,6 +452,26 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "broker"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "subscription",
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/brokerSnapshot"
+              }
+            }
+          }
         }
       ]
     },
@@ -457,6 +508,7 @@
       "required": [
         "host_api",
         "theme",
+        "owner",
         "name",
         "version"
       ],
@@ -464,7 +516,8 @@
         "host_api": {
           "enum": [
             1,
-            2
+            2,
+            3
           ],
           "description": "The host API version the plugin declared in its manifest."
         },
@@ -473,6 +526,10 @@
             "light",
             "dark"
           ]
+        },
+        "owner": {
+          "type": "string",
+          "description": "The owner of the plugin id <owner>/<name> (Spec 41 section 8.5)."
         },
         "name": {
           "type": "string"
@@ -697,7 +754,7 @@
       "type": "null"
     },
     "hostRequest": {
-      "description": "Plugin to host. At most 1 MB, at most 50 messages per second per plugin; the host drops a message whose event.source is not the plugin's iframe. The first eight methods are host API 1; the last six are host API 2 and exist only for a plugin that declares host_api 2 and holds the permission.",
+      "description": "Plugin to host. At most 1 MB, at most 50 messages per second per plugin; the host drops a message whose event.source is not the plugin's iframe. The first eight methods are host API 1; the next six are host API 2 and exist only for a plugin that declares host_api 2 or 3 and holds the permission; the last five are host API 3 (broker.read, read only: no method sends, changes or removes an order).",
       "oneOf": [
         {
           "$ref": "#/$defs/call_hello"
@@ -740,6 +797,21 @@
         },
         {
           "$ref": "#/$defs/call_usage_unsubscribe"
+        },
+        {
+          "$ref": "#/$defs/call_broker_accounts"
+        },
+        {
+          "$ref": "#/$defs/call_broker_snapshot"
+        },
+        {
+          "$ref": "#/$defs/call_broker_quote"
+        },
+        {
+          "$ref": "#/$defs/call_broker_subscribe"
+        },
+        {
+          "$ref": "#/$defs/call_broker_unsubscribe"
         }
       ]
     },
@@ -2615,6 +2687,419 @@
         }
       },
       "description": "A market profile or dataset recipe line: an owner is required. The entry fields (summary, tags, license, support_url, cover, screenshots; hosts and permissions optional) come together or not at all: the parser checks it."
+    },
+    "brokerDecimal": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?([Ee][+-]?[0-9]+)?$",
+      "description": "A decimal written as a string."
+    },
+    "brokerAccountId": {
+      "type": "string",
+      "pattern": "^acct-[0-9a-f]{16}$",
+      "description": "The opaque alias of a connected account: never the venue's account number or a credential."
+    },
+    "brokerAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "connector",
+        "environment",
+        "name"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "#/$defs/brokerAccountId"
+        },
+        "connector": {
+          "type": "string"
+        },
+        "environment": {
+          "enum": [
+            "SANDBOX",
+            "LIVE"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "brokerSnapshot": {
+      "description": "The state of one connected account: cash, positions, the open orders and the newest fills (at most 200, newest first). Decimals are strings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "cash",
+        "positions",
+        "open_orders",
+        "fills"
+      ],
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/isoUtc"
+        },
+        "cash": {
+          "$ref": "#/$defs/brokerDecimal"
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "symbol",
+              "qty",
+              "avg_price"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "qty": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "avg_price": {
+                "$ref": "#/$defs/brokerDecimal"
+              }
+            }
+          }
+        },
+        "open_orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "client_order_id",
+              "symbol",
+              "side",
+              "type",
+              "qty",
+              "filled",
+              "price",
+              "status",
+              "at"
+            ],
+            "properties": {
+              "client_order_id": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "qty": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "filled": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/brokerDecimal"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string"
+              },
+              "at": {
+                "$ref": "#/$defs/isoUtc"
+              }
+            }
+          }
+        },
+        "fills": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "client_order_id",
+              "symbol",
+              "side",
+              "qty",
+              "price",
+              "fee",
+              "fee_currency",
+              "at"
+            ],
+            "properties": {
+              "client_order_id": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string"
+              },
+              "qty": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "price": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "fee": {
+                "$ref": "#/$defs/brokerDecimal"
+              },
+              "fee_currency": {
+                "type": "string"
+              },
+              "at": {
+                "$ref": "#/$defs/isoUtc"
+              }
+            }
+          }
+        }
+      }
+    },
+    "brokerQuote": {
+      "description": "The touch of one symbol on the account's venue.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bid",
+        "ask",
+        "bid_size",
+        "ask_size",
+        "at"
+      ],
+      "properties": {
+        "bid": {
+          "$ref": "#/$defs/brokerDecimal"
+        },
+        "ask": {
+          "$ref": "#/$defs/brokerDecimal"
+        },
+        "bid_size": {
+          "$ref": "#/$defs/brokerDecimal"
+        },
+        "ask_size": {
+          "$ref": "#/$defs/brokerDecimal"
+        },
+        "at": {
+          "$ref": "#/$defs/isoUtc"
+        }
+      }
+    },
+    "call_broker_accounts": {
+      "description": "Request: broker.accounts. Needs broker.read and host API 3. At most 1 call per second.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "broker.accounts"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    "result_broker_accounts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/brokerAccount"
+      }
+    },
+    "call_broker_snapshot": {
+      "description": "Request: broker.snapshot. Needs broker.read and host API 3. At most 1 call per second.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "broker.snapshot"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "account_id"
+          ],
+          "properties": {
+            "account_id": {
+              "$ref": "#/$defs/brokerAccountId"
+            }
+          }
+        }
+      }
+    },
+    "result_broker_snapshot": {
+      "$ref": "#/$defs/brokerSnapshot"
+    },
+    "call_broker_quote": {
+      "description": "Request: broker.quote. Needs broker.read and host API 3. At most 1 call per second.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "broker.quote"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "account_id",
+            "symbol"
+          ],
+          "properties": {
+            "account_id": {
+              "$ref": "#/$defs/brokerAccountId"
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,39}$"
+            }
+          }
+        }
+      }
+    },
+    "result_broker_quote": {
+      "description": "The touch, or null when the connector cannot prove one.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/brokerQuote"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "call_broker_subscribe": {
+      "description": "Request: broker.subscribe. Needs broker.read and host API 3. The host reads the snapshot every interval_ms (at least 2000) and sends one `broker` event each time; it pauses while the tab is hidden.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "broker.subscribe"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "account_id",
+            "interval_ms"
+          ],
+          "properties": {
+            "account_id": {
+              "$ref": "#/$defs/brokerAccountId"
+            },
+            "interval_ms": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 60000
+            }
+          }
+        }
+      }
+    },
+    "result_broker_subscribe": {
+      "type": "string",
+      "description": "The subscription id."
+    },
+    "call_broker_unsubscribe": {
+      "description": "Request: broker.unsubscribe.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "broker.unsubscribe"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subscription"
+          ],
+          "properties": {
+            "subscription": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "result_broker_unsubscribe": {
+      "type": "null"
     }
   }
 }

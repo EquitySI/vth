@@ -1,4 +1,4 @@
-/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1 and 2 (Spec 41 sections 8.4 and 8.6): what a plugin
+/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1, 2 and 3 (Spec 41 sections 8.4, 8.6 and 8.7): what a plugin
  *  may send and the checks the host makes before it acts. Pure: no DOM, no network. The JSON Schema of the same
  *  messages is `vector_trading/extensions/vth-plugin.schema.json`. */
 
@@ -31,6 +31,20 @@ export type UsageQuery = { group_by: UsageGroup; since?: string; until?: string 
 export const LOCAL_METHODS = ["system.sample", "system.subscribe", "system.unsubscribe", "usage.summary", "usage.subscribe", "usage.unsubscribe"] as const;
 export type LocalMethod = (typeof LOCAL_METHODS)[number];
 
+/** The five methods of host API 3, the connected account read only: only a plugin that declares `host_api` 3 and holds
+ *  `broker.read` is served them. There is no method that sends, changes or removes an order. */
+/** The official owner: until a frame cannot reach the network outside its `connect`, only its plugins get the
+ *  local data of host API 2 and the account of host API 3 (the server refuses the others too). */
+export const OFFICIAL_OWNER = "equitysi";
+export const BROKER_METHODS = ["broker.accounts", "broker.snapshot", "broker.quote", "broker.subscribe", "broker.unsubscribe"] as const;
+export type BrokerMethod = (typeof BROKER_METHODS)[number];
+/** `vth.broker.*`: one call per second per plugin; a subscription reads every 2 seconds to 1 minute. */
+export const BROKER_EVERY_MS = 1000;
+export const BROKER_INTERVAL_MIN_MS = 2000;
+export const BROKER_INTERVAL_MAX_MS = 60_000;
+const ACCOUNT_ID = /^acct-[0-9a-f]{16}$/;
+const BROKER_SYMBOL = /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,39}$/;
+
 export type Request =
   | { id: number; method: "hello" }
   | { id: number; method: "market.datasets" }
@@ -45,7 +59,12 @@ export type Request =
   | { id: number; method: "system.unsubscribe"; params: { subscription: string } }
   | { id: number; method: "usage.summary"; params: UsageQuery }
   | { id: number; method: "usage.subscribe"; params: { group_by: UsageGroup; since?: string } }
-  | { id: number; method: "usage.unsubscribe"; params: { subscription: string } };
+  | { id: number; method: "usage.unsubscribe"; params: { subscription: string } }
+  | { id: number; method: "broker.accounts" }
+  | { id: number; method: "broker.snapshot"; params: { account_id: string } }
+  | { id: number; method: "broker.quote"; params: { account_id: string; symbol: string } }
+  | { id: number; method: "broker.subscribe"; params: { account_id: string; interval_ms: number } }
+  | { id: number; method: "broker.unsubscribe"; params: { subscription: string } };
 
 /** What the shim reports without a request: it has no id and no answer. */
 export type PluginEvent = { event: "alive" } | { event: "violation" | "error"; data: string };
@@ -122,8 +141,38 @@ function checkLocal(id: number, method: LocalMethod, params: unknown): Checked {
   }
 }
 
-/** A message of the plugin as a request, or why it is not one. Only the eight methods of host API 1 and the six of
- *  host API 2 exist; which of them a plugin is served is the host's decision. */
+/** A method of host API 3 as a request, or why it is not one. */
+function checkBroker(id: number, method: BrokerMethod, params: unknown): Checked {
+  const refuse = (message: string): Checked => ({ ok: false, id, message });
+  const account = (value: Record<string, unknown>) => typeof value.account_id === "string" && ACCOUNT_ID.test(value.account_id);
+  switch (method) {
+    case "broker.accounts":
+      return params === undefined || (isObject(params) && Object.keys(params).length === 0)
+        ? { ok: true, request: { id, method } }
+        : refuse("broker.accounts takes no params");
+    case "broker.snapshot":
+      if (!isObject(params) || !onlyKeys(params, ["account_id"]) || !account(params)) return refuse("broker.snapshot: account_id is an id of broker.accounts");
+      return { ok: true, request: { id, method, params: { account_id: params.account_id as string } } };
+    case "broker.quote":
+      if (!isObject(params) || !onlyKeys(params, ["account_id", "symbol"]) || !account(params)) return refuse("broker.quote: account_id is an id of broker.accounts");
+      if (typeof params.symbol !== "string" || !BROKER_SYMBOL.test(params.symbol)) return refuse("broker.quote: symbol is 1 to 40 letters, digits and . _ / : -");
+      return { ok: true, request: { id, method, params: { account_id: params.account_id as string, symbol: params.symbol } } };
+    case "broker.subscribe": {
+      if (!isObject(params) || !onlyKeys(params, ["account_id", "interval_ms"]) || !account(params)) return refuse("broker.subscribe: account_id is an id of broker.accounts");
+      const interval = params.interval_ms;
+      if (!(typeof interval === "number" && Number.isInteger(interval) && interval >= BROKER_INTERVAL_MIN_MS && interval <= BROKER_INTERVAL_MAX_MS)) {
+        return refuse(`broker.subscribe: interval_ms is an integer from ${BROKER_INTERVAL_MIN_MS} to ${BROKER_INTERVAL_MAX_MS}`);
+      }
+      return { ok: true, request: { id, method, params: { account_id: params.account_id as string, interval_ms: interval } } };
+    }
+    case "broker.unsubscribe":
+      if (!isObject(params) || !onlyKeys(params, ["subscription"]) || typeof params.subscription !== "string") return refuse(`${method}: subscription is a string`);
+      return { ok: true, request: { id, method, params: { subscription: params.subscription } } };
+  }
+}
+
+/** A message of the plugin as a request, or why it is not one. Only the eight methods of host API 1, the six of host
+ *  API 2 and the five of host API 3 exist; which of them a plugin is served is the host's decision. */
 export function checkRequest(data: unknown): Checked {
   const id = idOf(data);
   if (!isObject(data) || data.protocol !== PROTOCOL) return { ok: false, id: null, message: "not a vth.plugin.v1 message" };
@@ -184,6 +233,7 @@ export function checkRequest(data: unknown): Checked {
     }
     default:
       if ((LOCAL_METHODS as readonly unknown[]).includes(data.method)) return checkLocal(id, data.method as LocalMethod, params);
+      if ((BROKER_METHODS as readonly unknown[]).includes(data.method)) return checkBroker(id, data.method as BrokerMethod, params);
       return refuse("unknown method");
   }
 }
