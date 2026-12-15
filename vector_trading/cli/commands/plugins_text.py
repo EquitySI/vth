@@ -24,6 +24,8 @@ def _source_text(source: dict[str, Any] | None) -> str | None:
         commit = source.get("commit") or "?"
         where = f" ({source['folder']})" if source.get("folder") else ""
         return f"git {source['url']} at {commit[:12]}{where}"
+    if source["kind"] == "wheel":
+        return f"wheel {source['repo']} {source['file'].rsplit('/', 1)[-1]}"
     if source["kind"] == "catalog":
         return f"catalog {source['id']} {source['url']}"
     if source["kind"] == "folder":

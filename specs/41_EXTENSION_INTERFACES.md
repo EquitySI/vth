@@ -550,12 +550,13 @@ to the host with a `pluginEvent` message (`alive`, `violation`, `error`): it has
 
 One sidebar item, **Plugins** (`/plugins`), opens the Python packages page with a second tab,
 **JS plugins** (the install command and the list). Each installed JS plugin is a child item that
-opens `/plugins/js/<name>?<query>` in the tab bar; the URL and its query are the view, so a reload
-or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
+opens `/plugins/<owner>/<name>?<query>` in the tab bar (CCR-41-6, below); the URL and its query are
+the view, so a reload or a pasted address restores it. Dense style ([Spec 16](16_WEB_UI.md)).
 
 Plugins is a PC feature. A phone and a tablet do not show it: the mobile app has no Plugins item,
 and the web UI below the desktop width (1 024 px) has no sidebar item, no System menu item, no
-palette entry and no JS plugin tab. A link to `/plugins` or `/plugins/js/<name>` there opens Home
+palette entry and no JS plugin tab. A link to `/plugins`, `/plugins/<owner>/<name>` or the old
+`/plugins/js/<name>` there opens Home
 and reads no plugin list. The desktop app keeps Plugins at any window width.
 
 > Changed by CCR-41-6. The page is `/plugins/<owner>/<name>?<query>` (the query is still the view)
@@ -716,7 +717,7 @@ Each item has the fields `name`, `kind`, `group`, `package`, `installed`, `versi
 | `package` | the top-level import package of the entry point's value |
 | `installed` | always true |
 | `provides` | `source`: the sorted source ids; `connectors`: the sorted `"<id>:<ENVIRONMENT>"`; `execution`: the sorted algorithm names |
-| `source` | as Spec 37, and a `git` source gains `folder` (string, or null when the package was built from the repository root) |
+| `source` | as Spec 37, and a `git` source gains `folder` (string, or null when the package was built from the repository root); a package installed from a catalog wheel is `{kind: "wheel", id, name, version, source, repo, file, sha256}` (PLG-43, [Spec 37](37_PLUGIN_PACKAGES.md) section 6.1 step 8), and one installed before that record is `other` |
 
 `status` is `ok`, `broken` or `not_installed`. A distribution whose entry point does not load, or
 whose `contract_revision` is outside the range of section 3, is `broken` with its `error`. Nothing

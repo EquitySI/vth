@@ -511,6 +511,11 @@ def update(name: str, *, commit: str | None, notice: Notice, progress: Progress)
                 f"{spec.name} is installed in editable mode from {source['path']}; its changes "
                 "apply after a restart, so there is nothing to update"
             )
+        if source is not None and source["kind"] == "wheel":
+            raise ConfigError(
+                f"{spec.name} was installed from a prebuilt wheel of {source['repo']}; run: vth "
+                f"plugins install {spec.name} --version <version>"
+            )
         if source is None or source["kind"] == "other":
             raise ConfigError(
                 f"{spec.name} was installed by hand or from a package index; install it again "

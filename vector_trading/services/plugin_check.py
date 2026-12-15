@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from vector_trading.errors import DataError
 from vector_trading.services.plugin_sources import _clean, _normalize, namespaced_id
+from vector_trading.services.plugin_wheel_record import wheel_source
 
 if TYPE_CHECKING:
     from vector_trading.services.plugin_manager import PluginSpec
@@ -119,7 +120,8 @@ def _strip_url(url: str) -> str:
 
 
 def _source(dist: metadata.Distribution) -> dict[str, Any] | None:
-    """The ``source`` of a ``vt.plugins.list.v1`` item, from ``direct_url.json``."""
+    """The ``source`` of a ``vt.plugins.list.v1`` item, from ``direct_url.json``; a wheel install
+    with a matching record line (``plugin_wheel_record``) is a ``wheel`` source."""
     try:
         text = dist.read_text("direct_url.json")
         document = json.loads(text) if text else None
@@ -141,6 +143,14 @@ def _source(dist: metadata.Distribution) -> dict[str, Any] | None:
         parts = urlsplit(url)
         path = unquote(parts.path) if parts.scheme == "file" else _strip_url(url)
         return {"kind": "folder", "path": path, "editable": folder.get("editable") is True}
+    if isinstance(document.get("archive_info"), dict):
+        try:
+            name = str(dist.metadata["Name"] or "")
+        except (KeyError, OSError, ValueError):
+            name = ""
+        recorded = wheel_source(name, dist.version, document)
+        if recorded is not None:
+            return recorded
     return {"kind": "other", "url": _strip_url(url)}
 
 
