@@ -514,9 +514,10 @@ or `{protocol, id, error: {code, message}}` with `code` one of `PERMISSION`, `NO
 `INVALID`, `RATE_LIMITED`, `TOO_LARGE`, `INTERNAL`, `UNAVAILABLE` (a host that cannot serve the call, such
 as a build without the system sampler, section 8.6), and an event is `{protocol, event, subscription?,
 data}`. `market.*` needs `market.read` in the manifest. **There is no method to place or cancel an
-order, read an account, a token or a file, use the clipboard, or reach the gateway.** The
-`hostRequest` schema has exactly these eight methods of host API 1 and the six of host API 2
-(section 8.6), fourteen in all, so a message with another name is invalid. The host serves the six
+order, read a token or a file, use the clipboard, or reach the gateway**, and an account is read
+only through host API 3 (section 8.7). The `hostRequest` schema has exactly these eight methods of
+host API 1, the six of host API 2 (section 8.6) and the five of host API 3 (section 8.7), nineteen
+in all, so a message with another name is invalid. The host serves the six
 of host API 2 only to a plugin whose manifest declares `host_api` 2; to a plugin that declares 1 the
 shim defines no `vth.system` or `vth.usage`, and the host answers a raw `system.*` or `usage.*`
 request with `NOT_FOUND`, so that plugin sees nothing new.
@@ -591,7 +592,7 @@ limits of section 8.4 (1 MB, 50 messages per second per plugin) are unchanged.
 
 ### 8.7 Host API 3: the connected account, read only (CCR-41-6)
 
-> Added by CCR-41-6. Not built yet (PLG-21). Only the contract is fixed here.
+> Added by CCR-41-6. Built by PLG-21.
 
 A plugin that declares `host_api` 3 and holds the permission **`broker.read`** can read the state of
 a broker account the person has already connected. A manifest with `broker.read` **has an empty
@@ -599,14 +600,17 @@ a broker account the person has already connected. A manifest with `broker.read`
 parser and the JSON Schema refuse it otherwise. The plugin never holds a credential, a token or an
 account secret: the host page asks the gateway, and core holds the credentials. The routes take the
 plugin as the query parameter `plugin=<owner>/<name>` and look it up with the plugin id of
-section 8.2.
+section 8.2: `GET /api/v1/broker-read/accounts`, `/snapshot?account_id=` and
+`/quote?account_id=&symbol=`. They serve only a plugin of the official owner `equitysi` and answer
+any other owner with `PERMISSION`.
 
 | Method | Result |
 |---|---|
 | `vth.broker.accounts()` | `[{account_id, connector, environment: "SANDBOX"\|"LIVE", name}]`; `account_id` is an opaque alias |
 | `vth.broker.snapshot({account_id})` | `{at, cash, positions[{symbol, qty, avg_price}], open_orders[{client_order_id, symbol, side, type, qty, filled, price, status, at}], fills[<=200 newest]}`; decimals are strings |
 | `vth.broker.quote({account_id, symbol})` | `{bid, ask, bid_size, ask_size, at}`, or `null` when the connector cannot prove a touch |
-| `vth.broker.subscribe({account_id, interval_ms})` / `unsubscribe` | `broker` events with the full snapshot; `interval_ms` is at least 2000 |
+| `vth.broker.subscribe({account_id, interval_ms})` | `{subscription}`, then `broker` events with the full snapshot; `interval_ms` is 2000 to 60000 |
+| `vth.broker.unsubscribe(id)` | null |
 
 Limits: one call per second per plugin; a hidden tab pauses; the tab shows the banner "LIVE account,
 read only" for `LIVE`. There is **no** method that submits, cancels or amends an order or reads a
@@ -872,8 +876,8 @@ pointer when its owner next edits it.
 * `parse_package_manifest`: the good manifest and one case per rule of section 5.1.
 * `parse_js_manifest` and the JSON Schema agree on a table of valid and invalid manifests, including
   `host_api` 1 and 2, the two local-data permissions and the empty-`connect` rule; every host API
-  message of sections 8.4 and 8.6 is valid or invalid as stated; no method places an order; the
-  fourteen methods of the schema are the fourteen of this spec.
+  message of sections 8.4, 8.6 and 8.7 is valid or invalid as stated; no method places an order; the
+  nineteen methods of the schema are the nineteen of this spec.
 * The documents of the change API (section 16): every field and refusal of `changePrepareRequest`,
   `changePrepareResponse`, `changeApplyRequest`, `changeJob`, `changePinRequest`, `changeRefusal`,
   `catalogListing` and `auditLine` is valid or invalid as stated, and no request can carry a URL or

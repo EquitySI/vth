@@ -32,12 +32,14 @@ export interface JsPluginFrameProps {
   onQuery: (params: Record<string, string>) => void;
   /** Counts the presses of Retry now: each one tells the plugin to try again at once. */
   retryToken: number;
+  /** The plugin read a LIVE broker account (host API 3): the tab shows the banner. */
+  onLive?: () => void;
 }
 
 /** The sandboxed iframe of one JS plugin (Spec 41 section 8.3). `sandbox="allow-scripts"` and nothing more: no
  *  `allow-same-origin`, so the plugin has an opaque origin and cannot reach this app's `localStorage`, cookies, token
  *  or `/api/v1`. Its one door is `postMessage`, and the host drops a message whose `source` is not this frame. */
-export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken }: JsPluginFrameProps) {
+export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken, onLive }: JsPluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const host = useRef<Host | null>(null);
   const theme = useResolvedTheme();
@@ -49,6 +51,8 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
   run.current = onRun;
   const setQuery = useRef(onQuery);
   setQuery.current = onQuery;
+  const live = useRef(onLive);
+  live.current = onLive;
   const { id, version, host_api: hostApi } = item;
   const granted = item.permissions.join(",");
 
@@ -67,6 +71,7 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       setTitle: (text) => title.current(text),
       onRun: (state) => run.current(state),
       setQuery: (params) => setQuery.current(params),
+      onLive: () => live.current?.(),
     });
     host.current = made;
     const onMessage = (event: MessageEvent) => {

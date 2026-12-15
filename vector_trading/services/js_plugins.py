@@ -50,6 +50,7 @@ from vector_trading.services.js_plugin_layout import (
 from vector_trading.services.settings import Settings
 
 __all__ = [
+    "BROKER_SHIM_SOURCE",
     "CURRENT_FILE",
     "HISTORY_MAX",
     "LOCAL_SHIM_SOURCE",
@@ -117,7 +118,7 @@ SHIM_SOURCE: Final = """(function () {
         err.code = m.error.code;
         p.reject(err);
       } else p.resolve(m.result);
-    } else if (/^(bar|system|usage)$/.test(m.event) && subs[m.subscription]) {
+    } else if (/^(bar|system|usage|broker)$/.test(m.event) && subs[m.subscription]) {
       subs[m.subscription](m.data);
     } else if (m.event === "theme") themeCbs.forEach(function (cb) { cb(m.data); });
     else if (m.event === "retry") retryCbs.forEach(function (cb) { cb(); });
@@ -155,7 +156,7 @@ SHIM_SOURCE: Final = """(function () {
       onRetry: function (cb) { retryCbs.push(cb); }
     }
   };
-/*LOCAL*/})();
+/*LOCAL*//*BROKER*/})();
 """
 
 #: ``vth.system`` and ``vth.usage`` (host API 2, Spec 41 section 8.6): added only for a plugin whose
@@ -180,6 +181,25 @@ LOCAL_SHIM_SOURCE: Final = """  function watch(method, q, cb) {
     unsubscribe: function (id) {
       delete subs[id];
       return send("usage.unsubscribe", { subscription: id });
+    }
+  };
+"""
+
+#: ``vth.broker`` (host API 3, Spec 41 section 8.7): added only for a plugin whose manifest declares
+#: ``host_api`` 3. It reads; it has no method that sends, changes or removes an order.
+BROKER_SHIM_SOURCE: Final = """  window.vth.broker = {
+    accounts: function () { return send("broker.accounts"); },
+    snapshot: function (q) { return send("broker.snapshot", q); },
+    quote: function (q) { return send("broker.quote", q); },
+    subscribe: function (q, cb) {
+      return send("broker.subscribe", q).then(function (id) {
+        if (typeof cb === "function") subs[id] = cb;
+        return id;
+      });
+    },
+    unsubscribe: function (id) {
+      delete subs[id];
+      return send("broker.unsubscribe", { subscription: id });
     }
   };
 """
@@ -316,9 +336,12 @@ def read_file(plugin: Installed, path: str) -> tuple[bytes, str]:
 
 
 def shim(plugin: Installed | None = None) -> bytes:
-    """The shim of ``plugin``; ``vth.system`` and ``vth.usage`` only if it declares host API 2."""
-    local = LOCAL_SHIM_SOURCE if plugin is not None and plugin.manifest.host_api >= 2 else ""
-    return SHIM_SOURCE.replace("/*LOCAL*/", local).encode()
+    """The shim of ``plugin``: ``vth.system`` and ``vth.usage`` only if it declares host API 2 or
+    more, ``vth.broker`` only if it declares host API 3."""
+    host_api = 1 if plugin is None else plugin.manifest.host_api
+    local = LOCAL_SHIM_SOURCE if host_api >= 2 else ""
+    broker = BROKER_SHIM_SOURCE if host_api >= 3 else ""
+    return SHIM_SOURCE.replace("/*LOCAL*/", local).replace("/*BROKER*/", broker).encode()
 
 
 def with_shim(html: bytes, base: str) -> bytes:

@@ -1,7 +1,9 @@
 import type { JsDataset, JsHistory, JsHistoryQuery } from "../api/plugins";
 import { JsPluginError } from "../api/plugins";
 import {
+  BROKER_EVERY_MS,
   MAX_MESSAGE_BYTES,
+  OFFICIAL_OWNER,
   PROTOCOL,
   RateLimit,
   SYSTEM_METRICS,
@@ -14,12 +16,14 @@ import {
   type ErrorCode,
   type Request,
 } from "./protocol";
+import { gatewayBrokerReads, type BrokerReads } from "./shim/broker";
 import { gatewayReads, project, type LocalReads } from "./shim/local";
 
-/** The host of one plugin tab (Spec 41 sections 8.4 and 8.6): it answers the eight calls of host API 1 and, for a
- *  plugin that declares host API 2 and holds the permission, the six calls of local data. The tab gives it the reply
- *  channel, the clock and the reads. Read-only: there is no call that orders, reads an account, a token or a file, or
- *  reaches the gateway; the local reads go through the page's own gateway call and the answer reaches the plugin only by
+/** The host of one plugin tab (Spec 41 sections 8.4, 8.6 and 8.7): it answers the eight calls of host API 1, for a
+ *  plugin that declares host API 2 and holds the permission the six calls of local data, and for one that declares host
+ *  API 3 and holds `broker.read` the five reads of a connected account. The tab gives it the reply channel, the clock
+ *  and the reads. Read-only: there is no call that sends, changes or removes an order, or reads a credential, a token or
+ *  a file; the local and account reads go through the page's own gateway call and the answer reaches the plugin only by
  *  the reply channel. */
 
 export interface HostReads {
@@ -27,6 +31,8 @@ export interface HostReads {
   history: (query: JsHistoryQuery) => Promise<JsHistory>;
   /** The reads of host API 2; the page's gateway reads when a tab gives none. */
   local?: LocalReads;
+  /** The reads of host API 3; the page's gateway reads when a tab gives none. */
+  broker?: BrokerReads;
 }
 
 /** What a tab shows of its plugin: `running` and `disconnected` are what the plugin says (`vth.ui.setStatus`); the host
@@ -58,6 +64,8 @@ export interface HostOptions {
   onRun?: (run: Run) => void;
   /** The plugin asked for this query (`vth.ui.setQuery`): the page replaces the address with it. */
   setQuery?: (params: Record<string, string>) => void;
+  /** The plugin read a LIVE account: the tab shows the banner "LIVE account, read only". */
+  onLive?: () => void;
   now?: () => number;
   /** How often a subscription reads the dataset again, in milliseconds. */
   pollMs?: number;
@@ -100,7 +108,7 @@ const asError = (error: unknown): { code: ErrorCode; message: string } => {
 };
 
 interface Subscription {
-  kind: "market" | "system" | "usage";
+  kind: "market" | "system" | "usage" | "broker";
   timer: ReturnType<typeof setInterval>;
   /** A tick that found the tab hidden: it runs when the tab is shown again. */
   missed?: boolean;
@@ -133,13 +141,28 @@ export function createHost(options: HostOptions): Host {
   const fail = (id: number, code: ErrorCode, message: string) => send({ id, error: { code, message } });
   const needsMarket = options.permissions.includes("market.read");
   const holdsLocal = options.permissions.some((permission) => permission === "system.read" || permission === "usage.read");
-  const hostApi = options.hostApi ?? (holdsLocal ? 2 : 1);
+  const holdsBroker = options.permissions.includes("broker.read");
+  const hostApi = options.hostApi ?? (holdsBroker ? 3 : holdsLocal ? 2 : 1);
   const sampleLimit = new RateLimit(1, SYSTEM_SAMPLE_EVERY_MS);
   const summaryLimit = new RateLimit(1, USAGE_SUMMARY_EVERY_MS);
   const visible = options.visible ?? pageVisible;
   let reads: LocalReads | null = options.reads.local ?? null;
   const pluginId = `${options.owner}/${options.name}`;
   const localReads = (): LocalReads => (reads ??= gatewayReads(pluginId, now));
+  const brokerLimit = new RateLimit(1, BROKER_EVERY_MS);
+  let accountReads: BrokerReads | null = options.reads.broker ?? null;
+  const brokerReads = (): BrokerReads => (accountReads ??= gatewayBrokerReads(pluginId));
+  // The environment of each account the host has seen, so that a read of a LIVE one shows the banner.
+  const environments = new Map<string, "SANDBOX" | "LIVE">();
+  const listAccounts = async () => {
+    const rows = await brokerReads().accounts();
+    for (const row of rows) environments.set(row.account_id, row.environment);
+    return rows;
+  };
+  const reading = async (accountId: string) => {
+    if (!environments.has(accountId)) await listAccounts();
+    if (environments.get(accountId) === "LIVE") options.onLive?.();
+  };
   // Local-data subscriptions wait while the tab is hidden and send one event at once when it is shown again.
   const stopListening = (options.onVisible ?? pageListener)(() => {
     for (const found of subscriptions.values()) {
@@ -192,8 +215,8 @@ export function createHost(options: HostOptions): Host {
     send({ id, result: subscription });
   };
 
-  /** One subscription of local data: `read` is called each interval, and a tab that is hidden skips the tick. */
-  const watch = (kind: "system" | "usage", every: number, read: () => Promise<void>): string => {
+  /** One subscription of local or account data: `read` is called each interval, and a tab that is hidden skips the tick. */
+  const watch = (kind: "system" | "usage" | "broker", every: number, read: () => Promise<void>): string => {
     const subscription = `sub-${++counter}`;
     let reading = false;
     const found: Subscription = { kind, timer: setInterval(() => found.tick?.(), every) };
@@ -265,8 +288,53 @@ export function createHost(options: HostOptions): Host {
     }
   };
 
+  const runBroker = async (request: Extract<Request, { method: `broker.${string}` }>): Promise<void> => {
+    const { id } = request;
+    // A plugin that declares host API 1 or 2 sees nothing of host API 3, as for an unknown method.
+    if (hostApi < 3) return fail(id, "NOT_FOUND", "unknown method");
+    if (!holdsBroker) return fail(id, "PERMISSION", "the manifest does not ask for broker.read");
+    if (options.owner !== OFFICIAL_OWNER) return fail(id, "PERMISSION", `broker.read is granted to plugins of ${OFFICIAL_OWNER} only`);
+    if (request.method === "broker.unsubscribe") {
+      const found = subscriptions.get(request.params.subscription);
+      if (found?.kind === "broker") {
+        clearInterval(found.timer);
+        subscriptions.delete(request.params.subscription);
+      }
+      return send({ id, result: null });
+    }
+    if (!brokerLimit.take(now())) return fail(id, "RATE_LIMITED", `${request.method}: at most 1 call per second`);
+    switch (request.method) {
+      case "broker.accounts":
+        return send({ id, result: await listAccounts() });
+      case "broker.snapshot": {
+        const result = await brokerReads().snapshot(request.params.account_id);
+        await reading(request.params.account_id);
+        return send({ id, result });
+      }
+      case "broker.quote": {
+        const result = await brokerReads().quote(request.params.account_id, request.params.symbol);
+        await reading(request.params.account_id);
+        return send({ id, result });
+      }
+      case "broker.subscribe": {
+        if (subscriptions.size >= MAX_SUBSCRIPTIONS) return fail(id, "INVALID", `at most ${MAX_SUBSCRIPTIONS} subscriptions`);
+        const { account_id: accountId, interval_ms: interval } = request.params;
+        await brokerReads().snapshot(accountId); // refuses at once an account that is not there
+        await reading(accountId);
+        if (subscriptions.size >= MAX_SUBSCRIPTIONS) return fail(id, "INVALID", `at most ${MAX_SUBSCRIPTIONS} subscriptions`);
+        const subscription = watch("broker", interval, async () => {
+          send({ event: "broker", subscription, data: await brokerReads().snapshot(accountId) });
+        });
+        return send({ id, result: subscription });
+      }
+    }
+  };
+
   const run = async (request: Request): Promise<void> => {
     const { id } = request;
+    if (request.method.startsWith("broker.")) {
+      return runBroker(request as Extract<Request, { method: `broker.${string}` }>);
+    }
     if (request.method.startsWith("system.") || request.method.startsWith("usage.")) {
       return runLocal(request as Extract<Request, { method: `system.${string}` | `usage.${string}` }>);
     }

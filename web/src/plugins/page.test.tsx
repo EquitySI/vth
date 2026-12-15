@@ -27,8 +27,12 @@ const ITEM = {
 vi.mock("./JsPluginFrame", async () => {
   const { useEffect } = await import("react");
   return {
-    JsPluginFrame: ({ onRun }: { onRun: (run: { state: string; detail: string | null }) => void }) => {
-      useEffect(() => onRun({ state: "crashed", detail: "boom" }), []);
+    JsPluginFrame: ({ item, onRun, onLive }: { item: { permissions: string[] }; onRun: (run: { state: string; detail: string | null }) => void; onLive?: () => void }) => {
+      useEffect(() => {
+        onRun({ state: "crashed", detail: "boom" });
+        // A plugin of host API 3 that read a LIVE account: the host calls onLive.
+        if (item.permissions.includes("broker.read")) onLive?.();
+      }, []);
       return <div>frame</div>;
     },
   };
@@ -83,6 +87,19 @@ describe("a JS plugin tab on the PC", () => {
     await screen.findByText("Demo");
     expect(screen.getByText("equitysi/demo 1.0.0")).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("Install a JS plugin").length).toBe(1));
+  });
+});
+
+describe("a plugin that reads a broker account", () => {
+  it("shows the banner LIVE account, read only once it read a LIVE account", async () => {
+    items = [{ ...ITEM, host_api: 3, permissions: ["broker.read"] }];
+    view(<JsPluginPage />);
+    expect(await screen.findByText("LIVE account, read only")).toBeInTheDocument();
+  });
+  it("shows no banner for a plugin that reads no account", async () => {
+    view(<JsPluginPage />);
+    await screen.findByText(/boom/);
+    expect(screen.queryByText("LIVE account, read only")).toBeNull();
   });
 });
 

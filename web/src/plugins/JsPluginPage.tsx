@@ -69,6 +69,8 @@ export function JsPluginPage() {
   const [run, setRun] = useState<Run>({ state: "loading", detail: null });
   const [retryToken, setRetryToken] = useState(0);
   const [frameKey, setFrameKey] = useState(0);
+  // Set once the plugin has read a LIVE broker account (host API 3); it stays for the life of the tab.
+  const [live, setLive] = useState(false);
   // The frame reads the address once per start: a query the plugin wrote itself must not start it again.
   const [frameQuery, setFrameQuery] = useState(search);
   const item = plugins.data?.find((row) => row.id === id);
@@ -133,6 +135,11 @@ export function JsPluginPage() {
         <Text size="sm" tone="muted">
           {item.sends}
         </Text>
+        {live ? (
+          <Notice tone="warning" icon="lock" title="LIVE account, read only">
+            This plugin shows a LIVE broker account. It can read the account and cannot place, change or cancel an order.
+          </Notice>
+        ) : null}
         {help ? (
           <Notice
             tone={TONE[run.state] === "danger" ? "danger" : "warning"}
@@ -151,6 +158,7 @@ export function JsPluginPage() {
             onRun={setRun}
             onQuery={(params) => setSearchParams(params, { replace: true })}
             retryToken={retryToken}
+            onLive={() => setLive(true)}
           />
         </div>
       </Stack>
