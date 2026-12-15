@@ -118,6 +118,56 @@ def test_hc_net_still_counts_an_import_that_can_run(text: str) -> None:
     assert _hc("data", "src/vth/community_kimnt93/demo/__init__.py", text) == {"HC-NET"}, text
 
 
+_REQUESTS = "if TYPE_CHECKING:\n    import requests\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # a keyword argument, not a string
+        _TYPING + "globals().update(TYPE_CHECKING=True)\n" + _REQUESTS,
+        _TYPING + "vars().update(TYPE_CHECKING=True)\n" + _REQUESTS,
+        _TYPING + "dict(TYPE_CHECKING=True)\n" + _REQUESTS,
+        # a computed name
+        _TYPING + "globals().update({'TYPE' + '_CHECKING': True})\n" + _REQUESTS,
+        _TYPING + "globals()['TYPE_' + 'CHECKING'] = True\n" + _REQUESTS,
+        _TYPING + "locals()['TYPE_' + 'CHECKING'] = True\n" + _REQUESTS,
+        "import sys\n"
+        + _TYPING
+        + "sys.modules[__name__].__dict__.update(TYPE_CHECKING=True)\n"
+        + _REQUESTS,
+        "import sys\n"
+        + _TYPING
+        + "sys.modules[__name__].__dict__['TYPE_' + 'CHECKING'] = 1\n"
+        + _REQUESTS,
+        "import typing\nsetattr(typing, 'TYPE_' + 'CHECKING', True)\nif typing.TYPE_CHECKING:\n"
+        "    import requests\n",
+        "import typing\ntyping.__setattr__('TYPE_' + 'CHECKING', True)\nif typing.TYPE_CHECKING:\n"
+        "    import requests\n",
+        "import typing\nset_it = setattr\nset_it(typing, 'TYPE_' + 'CHECKING', True)\n"
+        "if typing.TYPE_CHECKING:\n    import requests\n",
+        _TYPING + "import builtins\nbuiltins.globals()['TYPE_' + 'CHECKING'] = 1\n" + _REQUESTS,
+        "import typing\ndelattr(typing, 'TYPE_' + 'CHECKING')\nif typing.TYPE_CHECKING:\n"
+        "    import requests\n",
+        _TYPING + "__builtins__\n" + _REQUESTS,
+    ],
+)
+def test_hc_net_skips_nothing_in_a_file_that_can_set_a_name_at_run_time(text: str) -> None:
+    assert _hc("data", "src/vth/community_kimnt93/demo/__init__.py", text) == {"HC-NET"}, text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "exec('TYPE_' + 'CHECKING = True')\n",
+        "eval(compile('1', 'x', 'eval'))\n",
+    ],
+)
+def test_hc_net_skips_nothing_beside_exec_or_eval(line: str) -> None:
+    found = _hc("data", "src/vth/community_kimnt93/demo/__init__.py", _TYPING + line + _REQUESTS)
+    assert found == {"HC-NET", "HC-PROC"}, line
+
+
 def test_type_checking_skips_only_hc_net() -> None:
     text = _TYPING + "if TYPE_CHECKING:\n    import pandas\n    import subprocess\n"
     found = _hc("data", "src/vth/community_kimnt93/demo/__init__.py", text)
