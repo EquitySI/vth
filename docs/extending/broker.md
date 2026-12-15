@@ -5,51 +5,55 @@
 A broker is a Python connector: one class that signs in to a venue, reads the account and the
 instruments, and submits and cancels orders. **A connector receives the credentials of the account
 it trades**, so this is the kind of package to read before you install and to review before you
-merge. In ten steps you copy the template of the community repository, replace its fake venue with
-yours, test it offline and share it. Installing, updating and removing a package is typed in a
-terminal (Linux or macOS); the desktop app's bundled build cannot load Python packages at all.
+merge. In ten steps you start it from the template of the community repository under your own
+login, replace its fake venue with yours, check it offline and share it. Installing, updating and
+removing a package is typed in a terminal (Linux or macOS); the desktop app's bundled build cannot
+load Python packages at all.
 
 The template trades with no venue: it extends the core's in-memory fake and contacts no host, so
-every contract test passes before you write a line. vth names no repository. This guide uses
-`https://github.com/EquitySI/vth-community` as an example of a URL you type; use the repository your
-team uses, or your own fork. The contract is [Spec 33](../../specs/33_LIVE_CONNECTORS.md) and
+every contract test passes before you write a line. This guide uses
+`https://github.com/EquitySI/vth-community` as an example of the community repository and
+`https://github.com/<you>/vth-community` as your fork of it. The contract is
+[Spec 33](../../specs/33_LIVE_CONNECTORS.md) and
 [Spec 41](../../specs/41_EXTENSION_INTERFACES.md) section 2.4, the commands are
 [`vth connectors`](../cli/11_connectors.md) and [`vth plugins`](../cli/14_plugins.md);
-[Add a connector](../ADD_A_CONNECTOR.md) goes deeper into the venue side.
+[Add a connector](../ADD_A_CONNECTOR.md) goes deeper into the venue side, and ids, releases and
+updates are in [Publish, release and update](releases.md).
 
 ## 1. Get the repository
 
-```text
-git clone https://github.com/EquitySI/vth-community
+Fork the repository on GitHub, then:
+
+```bash
+git clone https://github.com/<you>/vth-community
 cd vth-community
-git switch -c broker/acme
+git switch -c <you>/acme
+python3 -m venv .venv && . .venv/bin/activate
+make install
 ```
 
-## 2. Copy the template
+`<you>` is your GitHub login in lower case. `make install` installs, in that environment, the core
+the checks import, at the commit in `CORE_REVISION` (`VT_CORE_PATH=<a vth checkout> make
+install-core` installs a checkout of yours instead). Type the `vth` commands of steps 7 and 8 where
+`vth` runs.
 
-The template is copied, never installed from `_template/`.
+## 2. Start from the template
+
+The template is copied, never installed from `_template/`. `acme` is the slug: lower-case
+letters, digits and hyphens.
 
 ```text
-cp -r _template/broker broker/acme
-mv broker/acme/src/vth_broker_example broker/acme/src/vth_broker_acme
-cd broker/acme
+make new TYPE=broker OWNER=<you> SLUG=acme
 ```
 
-## 3. Rename it
+It makes the folder `broker/<you>.acme` with the id and distribution name `<you>.acme`, the import
+path `vth.community_<you>.acme` and the connector id `<you>-acme`, and writes them everywhere the
+template's example stood.
 
-`acme` is your venue: lower-case letters, digits and hyphens. It becomes the folder `broker/acme`,
-the package `vth_broker_acme`, the distribution `vth-broker-acme` and the connector id `acme`.
+## 3. Fill the manifest
 
-```text
-sed -i 's/example/acme/g' pyproject.toml src/vth_broker_acme/__init__.py tests/test_package.py
-```
-
-On macOS write `sed -i ''` for `sed -i`.
-
-## 4. Fill the manifest
-
-`pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows before it installs
-anything. Name every host and every credential field:
+`broker/<you>.acme/pyproject.toml` has the `[tool.vth]` table that `vth plugins install` shows
+before it installs anything. Name every host and every credential field:
 
 ```toml
 [tool.vth]
@@ -60,55 +64,64 @@ sends = "Signed order, cancel, balance and fill requests (symbols, sizes, prices
 credentials = ["API_KEY", "API_SECRET"]
 ```
 
-A community connector is the LIVE half of a venue, registered under the venue's own id; the core
-ships the `<venue>-sandbox` halves ([Spec 34](../../specs/34_SANDBOX_LIVE_SPLIT.md) section 12).
-`hosts` is a declaration the reader reviews, not a wall: the connector class declares the same
-host (`hosts`, `base_urls`) and the constructor refuses a base URL outside it, which stops honest
-mistakes, but a package is arbitrary code that can open a socket itself. The
-build is setuptools alone (`requires = ["setuptools>=77"]`); any other build is refused.
+A community connector is the LIVE half of a venue, registered under its own id; the core ships the
+`<venue>-sandbox` halves ([Spec 34](../../specs/34_SANDBOX_LIVE_SPLIT.md) section 12). `hosts` is
+a declaration the reader reviews, not a wall: the connector class declares the same host (`hosts`,
+`base_urls`) and the constructor refuses a base URL outside it, which stops honest mistakes, but a
+package is arbitrary code that can open a socket itself. The build is setuptools alone
+(`requires = ["setuptools>=77"]`); any other build is refused.
 
-## 5. Write the connector
+## 4. Write the connector
 
-Change the base class of `TemplateConnector` in `src/vth_broker_acme/__init__.py` from `FakeConnector` to
-`Connector` (imported from `vector_trading.extensions.contracts`) and write each `async` method against
-the venue: `connect`, `close`, `auth`, `instruments`, `constraints`, `account`, `submit`, `cancel`,
-`open_orders`, `fills_since`, `quote`, `doctor`. Declare `fields` (the credential fields),
-`auth_steps`, `capabilities`, `hosts` and `base_urls`. Use `httpx` (add it to `dependencies`), send
-every request through `self.request_headers()`, make `submit` idempotent on `client_order_id`, and
-never put a credential in a log line, an error or a file.
+Change the base class of `VenueConnector` in `src/vth/community_<you>/acme/__init__.py` from
+`FakeConnector` to `Connector` (imported from `vector_trading.extensions.contracts`) and write each
+`async` method against the venue: `connect`, `close`, `auth`, `instruments`, `constraints`,
+`account`, `submit`, `cancel`, `open_orders`, `fills_since`, `quote`, `doctor`. Declare `fields`
+(the credential fields), `auth_steps`, `capabilities`, `hosts` and `base_urls`. Send every request
+through the core's `Http` and `self.request_headers()`, make `submit` idempotent on
+`client_order_id`, and never put a credential in a log line, an error or a file.
 
-## 6. Run the conformance tests
+## 5. Write the tests and the entry files
 
-Run them with the environment that runs `vth` active, so that `vector_trading` imports:
+`tests/test_contract.py` calls `check_connector` and subclasses `ConnectorContract`, the behaviours
+every connector must show: idempotent submit, normalized statuses, errors, a masked secret in every
+output. Point the contract's fixtures at a mock transport of your venue (`httpx.MockTransport`): no
+test opens a connection.
+
+Every entry also has `entry.json` (title, a summary of 140 characters at most, tags, license, alt
+texts), `DESCRIPTION.txt`, `CHANGELOG.md` and three images in `assets/` (a cover and two
+screenshots, 1280x720, WebP, PNG or JPEG). The template's text and images are placeholders.
+
+## 6. Run the checks
 
 ```text
-python -m pytest
+make check TYPE=broker ENTRY=broker/<you>.acme
+make build TYPE=broker ENTRY=broker/<you>.acme
 ```
 
-`tests/test_package.py` calls `check_connector` and subclasses `ConnectorContract`, the behaviours
-every connector must show: idempotent submit, normalized statuses, errors, a masked secret in every
-output. Point the contract's fixtures at a mock transport of your venue (`httpx.MockTransport`):
-no test opens a connection.
+`make check` runs the core's checker (entry, manifest, syntax, contract, hard-coded hosts and
+orders, secrets) and the entry's tests; it fails on the placeholder rule (`ENT-PLACEHOLDER`) until
+`DESCRIPTION.txt`, the summary and the images are your own. `make build` builds the package as
+`vth plugins install` does and loads its entry point in a new process.
 
 ## 7. Push it and see what vth would show
 
-The install reads a git repository by its https URL, so commit, push your branch to a fork, and
+The install reads a git repository by its https URL, so commit, push your branch to your fork, and
 give vth the commit you pushed (without `--commit` it takes the default branch):
 
 ```text
-git add . && git commit -m "feat: acme broker" && git push -u origin broker/acme
+git add broker/<you>.acme && git commit -m "feat: acme broker" && git push -u origin <you>/acme
 git rev-parse HEAD
-vth plugins install vth-broker-acme --url https://github.com/<you>/vth-community --folder broker/acme --commit <commit> --dry-run
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder broker/<you>.acme --commit <commit> --dry-run
 ```
 
 `--dry-run` prints the source, the exact commit, the folder and the manifest, installs nothing and
-exits 0. `--path <folder>` is not an option here: it works for the two catalog packages only
-(`vector-trading-connectors`, `vector-trading-exec`).
+exits 0.
 
 ## 8. Install it and list it
 
 ```text
-vth plugins install vth-broker-acme --url https://github.com/<you>/vth-community --folder broker/acme --commit <commit>
+vth plugins install <you>.acme --url https://github.com/<you>/vth-community --folder broker/<you>.acme --commit <commit>
 vth plugins list
 vth connectors list
 ```
@@ -116,29 +129,32 @@ vth connectors list
 The install builds the package in a stage, checks it in a new process (it loads the entry point and
 runs `check_connector` offline), and only then installs it. `list` shows the package as `ok` with
 the `<id>:<ENVIRONMENT>` keys it provides, and `connectors list` shows the connector, its fields and
-its auth steps. Restart `vth serve`, the desktop app and running jobs to load it. The live guard of the
-connector service applies to your connector as to every other (`vth connectors add --help`).
+its auth steps. Restart `vth serve`, the desktop app and running jobs to load it. The live guard of
+the connector service applies to your connector as to every other (`vth connectors add --help`).
+`vth plugins remove <you>.acme` takes it out again.
 
 ## 9. Open the pull request
 
-Open a pull request on the community repository with your folder `broker/acme` and nothing else.
-This is a money path: the reviewer reads the connector line by line. `hosts` and `sends` must say
-what the code does, `credentials` must list every field it asks for, no key is in a file, every
-contract behaviour passes offline, and the connector has been tried against the venue's own test
+Open a pull request on the community repository with your folder `broker/<you>.acme` and nothing
+else: a pull request touches only folders of its author's login, and never `index.json`. This is a
+money path: the reviewer reads the connector line by line. `hosts` and `sends` must say what the
+code does, `credentials` must list every field it asks for, no key is in a file, every contract
+behaviour passes offline, and the connector has been tried against the venue's own test
 environment, with the core's sandbox half beside it.
 
 ## 10. How others install it
 
-Once merged, a person types the repository URL, reads the manifest, and pins the commit they
-reviewed:
+On merge the catalog workflow adds version `0.1.0` to the root `index.json`, and a person installs
+it by its id, at the latest version or the one they name:
 
 ```text
-vth plugins install vth-broker-acme --url https://github.com/EquitySI/vth-community --folder broker/acme --dry-run
-vth plugins install vth-broker-acme --url https://github.com/EquitySI/vth-community --folder broker/acme --commit <commit>
-vth plugins update vth-broker-acme
-vth plugins remove vth-broker-acme
+vth plugins install <you>.acme --dry-run
+vth plugins install <you>.acme --version 0.1.0
+vth plugins update <you>.acme
+vth plugins remove <you>.acme
 ```
 
-Nothing updates by itself: `update` is a command someone types. Next: [your first data
-source](data-source.md), [your first execution algorithm](execution-algo.md), [your first JS
-plugin](js-plugin.md).
+Nothing updates by itself: `update` is a command someone types. To release `0.2.0`, raise
+`[project].version`, add its `CHANGELOG.md` section and open a pull request
+([Publish, release and update](releases.md)). Next: [your first data source](data-source.md),
+[your first execution algorithm](execution-algo.md), [your first JS plugin](js-plugin.md).

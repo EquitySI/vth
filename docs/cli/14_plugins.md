@@ -223,15 +223,19 @@ is installed with files only: **no pip, no build, no stage, and no plugin code r
 machine**.
 
 ```text
-vth plugins js-install <name> --url https://<host>/<owner>/<repo> --folder <name> [--commit <40-hex commit>] [--dry-run]
-vth plugins js-install <name> --path <folder> [--dry-run]
-vth plugins js-remove <name>
+vth plugins install <owner>/<name> [--version <version>] [--dry-run]
+vth plugins js-install <owner>/<name> --path <folder> [--dry-run]
+vth plugins js-install <owner>/<name> --url https://<host>/<owner>/<repo> --folder <name> [--commit <40-hex commit>] [--dry-run]
+vth plugins js-remove <owner>/<name>
 vth plugins js-list [--json]
 ```
 
-* `<name>` is the `name` of the folder's `vth-plugin.json` (lower-case letters, digits and hyphens,
-  at most 48 characters). With `--url`, `--folder` is the plugin's folder at the root of the
-  repository, and it must also be the manifest's `name`. `--path` is the plugin folder itself.
+* A plugin's id is `<owner>/<name>`: the owner's login and the `name` of its `vth-plugin.json`
+  (lower-case letters, digits and hyphens, at most 48 characters). A name alone is the official
+  owner's, `equitysi/<name>`. `install` takes the plugin from the catalog (section 10); `--path` is
+  the folder that holds `vth-plugin.json`, such as a version folder
+  `plugins/<owner>/<name>/<version>`; with `--url`, `--folder` is a plugin's folder at the root of
+  the repository, and it must also be the manifest's `name`.
 * The manifest `vth-plugin.json` (`schema`, `name`, `title`, `version`, `entry`, `icon`,
   `host_api`, `permissions`, `connect`, `sends`) is checked with the same code the host uses. `entry`
   is a relative path to an `.html` file in the folder; `connect` lists exact `wss://host` or
@@ -250,12 +254,15 @@ vth plugins js-list [--json]
   fails, the dry run exits 1 and names each failed check (`symlinks`, `types`, `size`, `files` or
   `entry`), and the review keeps those problems. A missing or invalid manifest, a submodule or
   `.gitmodules` in the commit, and a `filter=lfs` attribute fail the dry run without a review.
-* The files are copied to `~/.vector-trading/plugins-js/<name>/<commit>/` (`folder` in place of the
-  commit for `--path`) in a temporary sibling folder that is renamed into place, under the same lock
-  as the Python changes; `install.json` beside it records the source. The previous version's folder
-  is removed after the rename, so one version is installed. A JS change needs no restart.
+* The files are copied to `~/.vector-trading/plugins-js/<owner>/<name>/<version>/` in a temporary
+  sibling folder that is renamed into place, under the same lock as the Python changes;
+  `install.json` in it records the source, and `current.json` beside the versions names the one
+  the app shows. Earlier versions stay for `js-use` (section 10). A JS change needs no restart. The
+  tab opens at `/plugins/<owner>/<name>`; the old address `/plugins/js/<name>` replaces itself with
+  it.
 * The same URL and commit as installed is `unchanged`: nothing is cloned or copied. A `--path` is
-  always copied again.
+  always copied again. A version number that came from one commit is not installed again from
+  another.
 * `js-list` runs everywhere and reads only the files on disk: each plugin is `ok`, or `broken`
   with the error when its manifest no longer validates, its entry file is gone or this host does
   not serve its `host_api`. With `--json` it returns `installed` (each plugin with its manifest,
@@ -272,4 +279,32 @@ vth plugins js-list [--json]
 Four short guides, ten steps each, start from a template folder of a community repository:
 [your first data source](../extending/data-source.md),
 [execution algorithm](../extending/execution-algo.md), [broker](../extending/broker.md) and
-[JS plugin](../extending/js-plugin.md).
+[JS plugin](../extending/js-plugin.md). [Publish, release and update](../extending/releases.md)
+gives the ids, how a version is released or yanked, and the commands below.
+
+## 10. Versions from the catalog
+
+vth reads the catalog, the root `index.json` of the community repository it ships with, and
+installs an entry by its id at its latest version or at `--version`:
+
+```text
+vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
+vth plugins update <id> [--version <version>]
+vth plugins pin <id> [<version>]
+vth plugins unpin <id>
+vth plugins js-versions <owner>/<name>
+vth plugins js-use <owner>/<name> <version>
+vth plugins js-prune <owner>/<name>
+```
+
+* `<id>` is `<owner>.<slug>` for a package and `<owner>/<name>` for a JS plugin, a profile or a
+  dataset; a package's distribution name works too.
+* A package: `update` moves to the latest version, `pin` holds it there until `update --version`
+  names another, and `install --version` with an older version rolls back. `list` shows `latest`,
+  `update_available`, `pinned` and `yanked`.
+* A JS plugin keeps the versions it installed: `install` without `--version` takes the latest and
+  makes it current, `js-versions` lists the catalog's versions against the installed ones,
+  `js-use` switches back to an installed version, `pin` keeps the current one, and `js-prune` deletes all but the
+  current and the previous one.
+* A yanked version installs only when named with `--version` and `--allow-yanked`.
+* One-click install from the web page is not built yet: the Plugins page shows the command.

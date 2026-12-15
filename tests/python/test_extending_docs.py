@@ -1,36 +1,43 @@
-"""The guides of ``docs/extending`` and the templates they copy (COM-08).
+"""The guides of ``docs/extending``, the templates they start from, and the release page (COM-08,
+PLG-11).
 
-Two kinds of test, one file:
+Three kinds of test, one file:
 
-* **The guides.** Each guide has ten numbered steps; the three Python guides start with the sentence
-  ``vth plugins install`` prints; every ``vth`` command in a fenced block names a real command and
-  real options of the current CLI; the links resolve; no repository is named but the two examples.
-* **The templates.** A template is not in this repository: it is the ``_template`` folder of a
-  community repository. ``VTH_COMMUNITY_DIR`` is a clone of ``vth-community`` (``_template/data``,
-  ``_template/execution``, ``_template/broker``) and ``VTH_PLUGINS_DIR`` a clone of ``vth-plugins``
-  (``_template``); a test that needs one is skipped, with the reason, when its variable is unset.
-  With them set, each test runs **the guide's own commands** on a copy of the template: the copy and
-  rename commands of steps 2 and 3, then ``vth plugins install --dry-run``, ``install``, ``list`` and
-  the rest of the guide's commands through the CLI, against a throwaway ``https`` git repository, a
-  local package index and a throwaway ``HOME`` (the fixtures of ``test_plugin_manager.py``). Nothing
-  reaches the network or the real home.
-
-A Python package cannot be installed by ``--path`` (that works for the two catalog names only), so
-the guides install it from a repository by ``--url`` and ``--folder``, as a person does; a JS plugin
-installs by ``--path`` and by ``--url`` and ``--folder``.
+* **The pages.** Each first-entry guide has ten numbered steps; the three Python guides start with
+  the sentence ``vth plugins install`` prints; every ``vth`` command in a fenced block of a guide or
+  of ``releases.md`` names a real command and real options of the current CLI; the links resolve;
+  no repository is named but the examples.
+* **The templates.** A template is not in this repository: it is ``_template/<type>`` of the
+  community repository. ``VTH_COMMUNITY_DIR`` is a clone of it (``_template/data``,
+  ``_template/execution``, ``_template/broker``, ``_template/plugin``, its ``Makefile``, ``mk/`` and
+  ``scripts/``; ``make install-js`` there for the plugin checks); a test that needs it is skipped,
+  with the reason, when the variable is unset. With it set, each test runs **the guide's own
+  commands** on a copy: ``make new`` of step 2, ``make check`` and ``make build`` of step 6 once the
+  placeholders are replaced, then ``vth plugins install --dry-run``, ``install``, ``list`` and
+  ``remove`` through the CLI, against a throwaway ``https`` git repository, a local package index
+  and a throwaway ``HOME`` (the fixtures of ``test_plugin_manager.py``).
+* **Releases.** The commands of ``releases.md`` section 6 run in order against a fixture
+  community repository: a JS plugin published as 1.0.0, then 1.1.0, is installed, updated, pinned
+  and rolled back, with the root ``index.json`` written by hand and, when ``VTH_COMMUNITY_DIR`` is
+  set, by the repository's own catalog generator; a package's commands run over the catalog
+  fixture of ``test_plugin_versions_python.py``. Nothing reaches the network or the real home.
 """
 
 # ruff: noqa: F811
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
+import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -44,55 +51,64 @@ from test_plugin_manager import (  # noqa: F401  (the fixtures are used by name)
     real,
 )
 from test_plugin_manager_folder import _cli
+from test_plugin_versions_python import EXEC, World, world  # noqa: F401
+from typer.testing import CliRunner
 
+from vector_trading.extensions import ids
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
-from vector_trading.services.plugin_sources import TRUST
+from vector_trading.services import js_plugins
+from vector_trading.services.plugin_sources import TRUST, registry
+from vector_trading.services.plugin_sources.raw_http import Reply
+from vector_trading.services.plugin_sources.raw_source import FRESH_SECONDS, RawSource
 
 REPO = Path(__file__).resolve().parents[2]
 GUIDES = REPO / "docs" / "extending"
-SED = shutil.which("sed") or "/usr/bin/sed"
 BASH = shutil.which("bash") or "/bin/bash"
+MAKE = shutil.which("make")
 COMMUNITY_VAR = "VTH_COMMUNITY_DIR"
-PLUGINS_VAR = "VTH_PLUGINS_DIR"
+#: The login the tests publish under, for the guides' ``<you>``.
+LOGIN = "alice"
 
-#: The three Python guides: the template folder, the folder the guide makes, the distribution name
-#: it installs by, and what `vth plugins list` says of it.
+#: The three Python guides: the template type, the folder the guide makes, the id it installs by,
+#: and what `vth plugins list` says of it.
 PYTHON: dict[str, dict[str, str]] = {
     "data": {
         "guide": "data-source.md",
-        "folder": "data/acme",
-        "dist": "vth-data-acme",
+        "folder": f"data/{LOGIN}.acme",
         "manifest_kind": "source",
         "list_kind": "source",
         "group": "vector_trading.sources",
+        "example": "demo-feed",
     },
     "execution": {
         "guide": "execution-algo.md",
-        "folder": "execution/acme",
-        "dist": "vth-exec-acme",
+        "folder": f"execution/{LOGIN}.acme",
         "manifest_kind": "execution",
         "list_kind": "execution",
         "group": "vector_trading.execution",
+        "example": "demo-slicer",
     },
     "broker": {
         "guide": "broker.md",
-        "folder": "broker/acme",
-        "dist": "vth-broker-acme",
+        "folder": f"broker/{LOGIN}.acme",
         "manifest_kind": "connector",
         "list_kind": "connectors",
         "group": "vector_trading.connectors",
+        "example": "demo-broker",
     },
 }
+PACKAGE_ID = f"{LOGIN}.acme"
+PLUGIN_FOLDER = f"plugins/{LOGIN}/acme-view"
 ALL_GUIDES = [spec["guide"] for spec in PYTHON.values()] + ["js-plugin.md"]
-#: The repositories the guides may print, as examples of a URL the person types.
+PAGES = [*ALL_GUIDES, "releases.md"]
+#: The repositories the pages may print, as examples of a URL.
 EXAMPLE_URLS = {
     "https://github.com/EquitySI/vth-community",
-    "https://github.com/EquitySI/vth-plugins",
     "https://github.com/<you>/vth-community",
 }
 
 
-# ---------------------------------------------------------------------- reading a guide
+# ---------------------------------------------------------------------- reading a page
 
 
 def guide_text(name: str) -> str:
@@ -123,7 +139,12 @@ def all_vth_lines(name: str) -> list[tuple[int, str]]:
     return [(n, line) for n, body in steps(guide_text(name)).items() for line in vth_lines(body)]
 
 
-# ---------------------------------------------------------------------- the guides themselves
+def as_typed(line: str) -> str:
+    """``line`` with the guide's ``<you>`` replaced by the test's login."""
+    return line.replace("<you>", LOGIN)
+
+
+# ---------------------------------------------------------------------- the pages themselves
 
 
 @pytest.mark.parametrize("name", ALL_GUIDES)
@@ -153,22 +174,51 @@ def test_the_js_guide_says_where_a_plugin_runs() -> None:
 
 
 @pytest.mark.parametrize("name", ALL_GUIDES)
-def test_a_guide_names_no_repository_but_the_two_examples(name: str) -> None:
+def test_a_guide_starts_from_make_new_under_your_login(name: str) -> None:
+    body = steps(guide_text(name))
+    (line,) = [line for block in fenced(body[2], "text") for line in block.splitlines()]
+    assert re.fullmatch(r"make new TYPE=[a-z]+ OWNER=<you> SLUG=[a-z-]+", line)
+    assert [c for c in fenced(body[6], "text")[0].splitlines() if c][0].startswith("make check ")
+
+
+def test_the_release_page_names_the_ids_the_catalog_and_the_moved_addresses() -> None:
+    text = guide_text("releases.md")
+    for needle in (
+        "`kimnt93.ppo`",
+        "`vth.community_kimnt93.ppo`",
+        "`kimnt93/yahoo-chart`",
+        "`equitysi`",
+        "`index.json`",
+        "**Only the catalog workflow writes it**",
+        "`scripts/build_catalog.py`",
+        "`/plugins/js/<name>`",
+        "`/plugins/<owner>/<name>`",
+        "make check",
+        "make build",
+        '"yanked": true',
+        "--allow-yanked",
+    ):
+        assert needle in text, needle
+    assert list(steps(text)) == list(range(1, 9))
+
+
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_names_no_repository_but_the_examples(name: str) -> None:
     urls = {url.rstrip(".,") for url in re.findall(r"https?://[^\s)`\"']+", guide_text(name))}
     urls -= {"https://host"}  # the shape of an origin, in a sentence about `connect`
     assert urls <= EXAMPLE_URLS
 
 
-@pytest.mark.parametrize("name", ALL_GUIDES)
-def test_a_guide_links_to_files_that_exist(name: str) -> None:
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_links_to_files_that_exist(name: str) -> None:
     for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", guide_text(name)):
         if "://" in target:
             continue
         assert (GUIDES / target).resolve().exists(), f"{name} links to {target}"
 
 
-@pytest.mark.parametrize("name", ALL_GUIDES)
-def test_a_guide_prints_no_credential(name: str) -> None:
+@pytest.mark.parametrize("name", PAGES)
+def test_a_page_prints_no_credential(name: str) -> None:
     text = guide_text(name)
     assert not re.search(r"(?i)(secret|token|password)\s*[=:]\s*['\"][^'\"<]{6,}", text)
     assert "BEGIN PRIVATE KEY" not in text
@@ -183,6 +233,8 @@ def test_the_docs_index_and_the_plugins_page_link_the_four_guides(path: str) -> 
     }
     for name in ALL_GUIDES:
         assert (GUIDES / name).resolve() in targets, f"{path} does not link {name}"
+    if path.endswith("14_plugins.md"):
+        assert (GUIDES / "releases.md").resolve() in targets
 
 
 # ---------------------------------------------------------------------- every command is real
@@ -246,129 +298,220 @@ def test_the_command_checker_refuses_what_is_not_a_command() -> None:
             check_command(bad)
 
 
-@pytest.mark.parametrize("name", ALL_GUIDES)
-def test_every_vth_command_of_a_guide_is_a_real_command_with_real_options(name: str) -> None:
+@pytest.mark.parametrize("name", PAGES)
+def test_every_vth_command_of_a_page_is_a_real_command_with_real_options(name: str) -> None:
     commands = all_vth_lines(name)
     assert len(commands) >= 4
     for _step, line in commands:
         check_command(line)
 
 
-# ---------------------------------------------------------------------- the templates
+# ---------------------------------------------------------------------- a community checkout
 
 
-def template_root(variable: str) -> Path:
-    value = os.environ.get(variable)
+def community_root() -> Path:
+    value = os.environ.get(COMMUNITY_VAR)
     if not value:
         pytest.skip(
-            f"{variable} is not set: point it at a clone whose _template folder holds the "
-            "template (vth-community for the Python kinds, vth-plugins for the JS plugin)"
+            f"{COMMUNITY_VAR} is not set: point it at a clone of the community repository, whose "
+            "_template/<type> folders hold the templates"
         )
     root = Path(value)
-    assert (root / "_template").is_dir(), f"{variable}={value} has no _template folder"
+    for need in ("Makefile", "mk", "scripts/new_entry.py", "scripts/build_catalog.py"):
+        assert (root / need).exists(), f"{COMMUNITY_VAR}={value} has no {need}"
+    for kind in (*PYTHON, "plugin"):
+        assert (root / "_template" / kind).is_dir(), f"{COMMUNITY_VAR}={value}: no _template/{kind}"
     return root
 
 
-def copy_tree(source: Path, target: Path) -> None:
-    shutil.copytree(
-        source, target, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache")
-    )
-
-
-def have_gnu_sed() -> bool:
-    done = subprocess.run([SED, "--version"], capture_output=True, text=True, check=False)
-    return done.returncode == 0 and "GNU" in done.stdout
-
-
-def run_guide_commands(blocks: list[str], cwd: Path) -> None:
-    """Run the shell lines of ``blocks`` exactly as the guide prints them, stopping at the first failure."""
-    if not have_gnu_sed():
-        pytest.skip("the guide's `sed -i` is GNU sed (macOS writes `sed -i ''`)")
-    script = "\n".join(blocks)
-    done = subprocess.run(
-        [BASH, "-ec", script], cwd=cwd, capture_output=True, text=True, timeout=60, check=False
-    )
-    assert done.returncode == 0, f"{script}\n{done.stdout}\n{done.stderr}"
-
-
-def copied_and_renamed(kind: str, tmp_path: Path) -> Path:
-    """A community checkout holding the template, then the guide's steps 2 and 3 run on it; returns
-    the checkout, whose ``<folder>`` is the renamed package."""
-    spec = PYTHON[kind]
+def community_copy(tmp_path: Path) -> Path:
+    """A git-free copy of the community checkout's tools and templates, with no entry."""
+    root = community_root()
     work = tmp_path / "community"
     work.mkdir()
-    copy_tree(template_root(COMMUNITY_VAR) / "_template", work / "_template")
-    for top in PYTHON.values():
-        (work / top["folder"].split("/")[0]).mkdir(exist_ok=True)  # the repository has them
-    body = steps(guide_text(spec["guide"]))
-    run_guide_commands(fenced(body[2], "text") + fenced(body[3], "text"), work)
-    assert (work / spec["folder"] / "pyproject.toml").is_file()
+    skip = shutil.ignore_patterns(
+        "__pycache__", "*.egg-info", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules"
+    )
+    for name in ("Makefile", "CORE_REVISION"):
+        if (root / name).is_file():
+            shutil.copy(root / name, work / name)
+    for name in ("mk", "scripts", "_template"):
+        shutil.copytree(root / name, work / name, ignore=skip)
+    node = root / "scripts" / "js-host" / "node_modules"
+    if node.is_dir():
+        (work / "scripts" / "js-host" / "node_modules").symlink_to(node)
     return work
+
+
+def run_shell(blocks: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Run the shell lines of ``blocks`` as the page prints them, ``<you>`` as the test's login and
+    ``make`` running this Python; stops at the first failure."""
+    if MAKE is None:
+        pytest.skip("the guide's commands need make")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VT_"))}
+    env.update(PYTHON=sys.executable, PYTHONDONTWRITEBYTECODE="1")
+    script = "\n".join(as_typed(block) for block in blocks)
+    return subprocess.run(
+        [BASH, "-ec", script], cwd=cwd, env=env, capture_output=True, text=True, timeout=600,
+        check=False,
+    )  # fmt: skip
+
+
+def png(shade: int) -> bytes:
+    """A plain 1280x720 PNG of one grey ``shade``: an image of the entry's own."""
+    row = b"\x00" + bytes([shade]) * (1280 * 3)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", 1280, 720, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * 720, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def make_own(folder: Path) -> None:
+    """Step 5's entry files: the description, the summary and the three images, the entry's own."""
+    (folder / "DESCRIPTION.txt").write_text("Acme, written for this test.\n", encoding="utf-8")
+    entry = json.loads((folder / "entry.json").read_text(encoding="utf-8"))
+    entry["summary"] = "Acme, written for this test."
+    for shade, image in enumerate([entry["cover"], *entry["screenshots"]]):
+        old = folder / image["file"]
+        old.unlink()
+        new = old.with_suffix(".png")
+        new.write_bytes(png(40 * (shade + 1)))
+        image["file"] = new.relative_to(folder).as_posix()
+    (folder / "entry.json").write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
+
+
+def made_by_the_guide(kind: str, tmp_path: Path) -> tuple[Path, Path]:
+    """A community copy, then the guide's step 2 (and, for a plugin, step 3's manifest); returns
+    the checkout and the entry folder."""
+    guide = PYTHON[kind]["guide"] if kind in PYTHON else "js-plugin.md"
+    work = community_copy(tmp_path)
+    body = steps(guide_text(guide))
+    done = run_shell(fenced(body[2], "text"), work)
+    assert done.returncode == 0, done.stdout + done.stderr
+    folder = work / (PYTHON[kind]["folder"] if kind in PYTHON else PLUGIN_FOLDER)
+    if kind == "plugin":
+        (manifest,) = fenced(body[3], "json")
+        (folder / "1.0.0" / "vth-plugin.json").write_text(manifest, encoding="utf-8")
+    return work, folder
+
+
+def text_files(folder: Path) -> list[Path]:
+    return [
+        p
+        for p in folder.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix not in {".webp", ".png"}
+    ]
+
+
+# ---------------------------------------------------------------------- the templates
 
 
 @pytest.mark.parametrize("kind", sorted(PYTHON))
 def test_a_template_has_a_valid_manifest_and_contacts_nothing(kind: str) -> None:
     spec = PYTHON[kind]
-    folder = template_root(COMMUNITY_VAR) / "_template" / kind
+    folder = community_root() / "_template" / kind
     pyproject = (folder / "pyproject.toml").read_text(encoding="utf-8")
     manifest = parse_package_manifest(pyproject)
     assert manifest.kind == spec["manifest_kind"]
-    assert all(host.endswith(".invalid") for host in manifest.hosts)  # never resolves
+    assert all(host.endswith((".example", ".invalid")) for host in manifest.hosts)  # never resolve
     assert 'requires = ["setuptools>=77"]' in pyproject
     assert 'build-backend = "setuptools.build_meta"' in pyproject
-    files = [p for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
-    assert {p.relative_to(folder).parts[0] for p in files} == {
+    tops = {p.relative_to(folder).parts[0] for p in text_files(folder)}
+    assert {
         "pyproject.toml",
-        "README.md",
         "src",
         "tests",
-    }
-    for path in files:
+        "entry.json",
+        "DESCRIPTION.txt",
+        "CHANGELOG.md",
+    } <= tops
+    for path in text_files(folder):
         text = path.read_text(encoding="utf-8")
         for host in re.findall(r"(?:https?|wss?)://([A-Za-z0-9.-]+)", text):
-            assert host.endswith(".invalid"), f"{path}: {host}"
+            support = path.name == "entry.json" and host == "github.com"
+            assert support or host.endswith((".example", ".invalid")), f"{path}: {host}"
         assert not re.search(
             r"(?i)(api[_-]?key|secret|token|password)\s*=\s*['\"][A-Za-z0-9]{8,}", text
         )
 
 
-@pytest.mark.parametrize("kind", sorted(PYTHON))
-def test_a_template_passes_its_own_tests_once_renamed_by_the_guide(
+def test_the_js_template_has_a_valid_manifest_and_opens_no_connection() -> None:
+    folder = community_root() / "_template" / "plugin"
+    (version,) = [p for p in folder.iterdir() if p.is_dir() and p.name[0].isdigit()]
+    manifest = parse_js_manifest((version / "vth-plugin.json").read_text(encoding="utf-8"))
+    assert (manifest.connect, manifest.host_api, manifest.version) == ((), 1, version.name)
+    allowed = {".html", ".js", ".css", ".json", ".svg", ".png", ".woff2", ".txt"}
+    for path in version.rglob("*"):
+        if path.is_file():
+            assert path.suffix in allowed, f"{path} would be refused by js-install"
+            assert not re.search(
+                r"(?:https?|wss?)://[A-Za-z0-9]", path.read_text(encoding="utf-8")
+            ), path
+
+
+def test_the_js_guide_manifest_is_valid_and_names_the_plugin() -> None:
+    (text,) = fenced(steps(guide_text("js-plugin.md"))[3], "json")
+    manifest = parse_js_manifest(text)
+    assert (manifest.name, manifest.version, manifest.connect) == ("acme-view", "1.0.0", ())
+
+
+def _needs_node(kind: str) -> None:
+    if kind != "plugin":
+        return
+    if shutil.which("node") is None:
+        pytest.skip("the plugin checks need node")
+    if not (community_root() / "scripts" / "js-host" / "node_modules").is_dir():
+        pytest.skip(f"the plugin checks need jsdom: run `make install-js` in {COMMUNITY_VAR}")
+
+
+@pytest.mark.parametrize("kind", [*sorted(PYTHON), "plugin"])
+def test_the_entry_the_guide_makes_passes_make_check_once_it_is_your_own(
     kind: str, tmp_path: Path
 ) -> None:
-    """Steps 2, 3 and 6: copy, rename, then the conformance test of the guide."""
-    work = copied_and_renamed(kind, tmp_path)
-    folder = work / PYTHON[kind]["folder"]
-    for path in folder.rglob("*"):
-        if (
-            path.is_file()
-            and path.name != "README.md"
-            and "example" in path.read_text(encoding="utf-8")
-        ):
-            raise AssertionError(f"{path} still says 'example' after the guide's rename")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VT_"))}
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-        cwd=folder, env=env, capture_output=True, text=True, timeout=300, check=False,
-    )  # fmt: skip
+    """Steps 2, 5 and 6: `make new`, then `make check` fails on the placeholders alone, then passes
+    once they are the entry's own; then `make build`."""
+    _needs_node(kind)
+    work, folder = made_by_the_guide(kind, tmp_path)
+    example = PYTHON[kind]["example"] if kind in PYTHON else "demo-chart"
+    for path in text_files(folder):
+        text = path.read_text(encoding="utf-8")
+        assert example not in text and example.replace("-", "_") not in text, path
+    guide = PYTHON[kind]["guide"] if kind in PYTHON else "js-plugin.md"
+    check, build = [c for c in fenced(steps(guide_text(guide))[6], "text")[0].splitlines() if c]
+    first = run_shell([check], work)
+    found = {line.split()[0] for line in first.stdout.splitlines() if line.startswith("     ")}
+    assert (first.returncode, found) != (0, set())
+    assert found == {"ENT-PLACEHOLDER"}, first.stdout + first.stderr
+    make_own(folder)
+    done = run_shell([check], work)
     assert done.returncode == 0, done.stdout + done.stderr
+    if kind in PYTHON and importlib.util.find_spec("pip") is None:
+        return  # `make build` installs a package with pip, which this Python lacks
+    built = run_shell([build], work)
+    assert built.returncode == 0, built.stdout + built.stderr
 
 
 def commit_all(work: Path) -> None:
     assert _git(work, "init", "-q").returncode == 0
     _git(work, "add", "-A")
-    done = _git(work, "commit", "-q", "-m", "the template, renamed")
+    done = _git(work, "commit", "-q", "-m", "the entry, made by the guide")
     assert done.returncode == 0, done.stderr
 
 
 def run_cli_line(
     line: str, replace: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> dict[str, Any]:
-    """Run one ``vth ...`` line of a guide through the CLI as a person at a terminal; its JSON data."""
+    """Run one ``vth ...`` line of a page through the CLI as a person at a terminal; its JSON data."""
     for old, new in replace.items():
         line = line.replace(old, new)
-    tokens = shlex.split(line)
+    tokens = shlex.split(as_typed(line))
     assert tokens[0] == "vth", line
     done = _cli(tokens[1:], monkeypatch, tmp_path, typed=True)
     assert done.exit_code == 0, f"{line}\n{done.stdout}"
@@ -379,135 +522,266 @@ def run_cli_line(
 
 
 @pytest.mark.parametrize("kind", sorted(PYTHON))
-def test_the_commands_of_a_guide_install_its_template_from_a_repository(
+def test_the_commands_of_a_guide_install_its_entry_from_a_repository(
     kind: str, real: _Real, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Steps 7, 8 and 10: the dry run, the install, `list`, `update` and `remove`, as printed."""
+    """Steps 7 and 8: the dry run, the install and `list`, as printed, then `remove`."""
     spec = PYTHON[kind]
-    work = copied_and_renamed(kind, tmp_path)
-    shutil.rmtree(work / "_template")  # a template is copied, never installed from its folder
+    work, folder = made_by_the_guide(kind, tmp_path)
+    make_own(folder)
+    for name in ("_template", "scripts", "mk", "Makefile", "CORE_REVISION"):
+        target = work / name
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
     commit_all(work)
     url = real.publish(work)
     head = _head(work)
-    swap = {
-        "https://github.com/<you>/vth-community": url,
-        "https://github.com/EquitySI/vth-community": url,
-        "<commit>": head,
-    }
+    swap = {"https://github.com/<you>/vth-community": url, "<commit>": head}
     body = steps(guide_text(spec["guide"]))
-    plugins = [
-        line for n in (7, 8, 10) for line in vth_lines(body[n]) if line.startswith("vth plugins ")
-    ]
-    assert len(plugins) == 7
-    done: dict[str, dict[str, Any]] = {}
-    for line in plugins:
-        data = run_cli_line(line, swap, monkeypatch, tmp_path)
-        verb = line.split()[2]
-        done.setdefault(verb, data)
-        if verb == "install" and "--dry-run" in line:
-            assert data["status"] == "dry_run"
-            assert data["manifest"]["kind"] == spec["manifest_kind"]
-            assert data["after"]["commit"] == head
-        elif verb == "list":
-            (item,) = [i for i in data["items"] if i["name"] == spec["dist"]]
-            assert (item["status"], item["installed"], item["kind"]) == (
-                "ok",
-                True,
-                spec["list_kind"],
-            )
-            assert item["group"] == spec["group"]
-            assert item["source"]["folder"] == spec["folder"]
-            assert item["source"]["commit"] == head
-            assert item["provides"], "the package provides nothing"
-        elif verb == "remove":
-            assert data["status"] == "changed"
-    assert done["install"]["manifest"]["kind"] == spec["manifest_kind"]
+    lines = [line for n in (7, 8) for line in vth_lines(body[n]) if line.startswith("vth plugins ")]
+    assert [line.split()[2] for line in lines] == ["install", "install", "list"]
+    dry, installed, listed = (run_cli_line(line, swap, monkeypatch, tmp_path) for line in lines)
+    assert dry["status"] == "dry_run"
+    assert dry["manifest"]["kind"] == spec["manifest_kind"]
+    assert dry["after"]["commit"] == head
+    assert installed["status"] == "changed"
+    (item,) = [i for i in listed["items"] if ids.pip_key(i["name"]) == ids.pip_key(PACKAGE_ID)]
+    assert (item["status"], item["installed"], item["kind"]) == ("ok", True, spec["list_kind"])
+    assert item["group"] == spec["group"]
+    assert (item["source"]["folder"], item["source"]["commit"]) == (spec["folder"], head)
+    assert item["provides"], "the package provides nothing"
+    removed = run_cli_line("vth plugins remove <you>.acme", {}, monkeypatch, tmp_path)
+    assert removed["status"] == "changed"
     after = run_cli_line("vth plugins list", {}, monkeypatch, tmp_path)
-    assert spec["dist"] not in [i["name"] for i in after["items"]]
+    assert ids.pip_key(PACKAGE_ID) not in [ids.pip_key(i["name"]) for i in after["items"]]
 
 
-# ---------------------------------------------------------------------- the JS template
-
-
-def js_work(tmp_path: Path) -> Path:
-    """A plugins checkout holding the template, then the guide's steps 2 and 3 run on it."""
-    root = template_root(PLUGINS_VAR)
-    work = tmp_path / "plugins"
-    work.mkdir()
-    copy_tree(root / "_template", work / "_template")
-    body = steps(guide_text("js-plugin.md"))
-    run_guide_commands(fenced(body[2], "text"), work)
-    (manifest_text,) = fenced(body[3], "json")
-    (work / "acme-view" / "vth-plugin.json").write_text(manifest_text, encoding="utf-8")
-    return work
-
-
-def test_the_js_template_has_a_valid_manifest_and_opens_no_connection() -> None:
-    folder = template_root(PLUGINS_VAR) / "_template"
-    manifest = parse_js_manifest((folder / "vth-plugin.json").read_text(encoding="utf-8"))
-    assert manifest.connect == ()
-    assert manifest.host_api == 1
-    allowed = {".html", ".js", ".css", ".json", ".svg", ".png", ".woff2", ".txt"}
-    for path in folder.rglob("*"):
-        if path.is_file():
-            assert path.suffix in allowed, f"{path} would be refused by js-install"
-            assert not re.search(
-                r"(?:https?|wss?)://[A-Za-z0-9]", path.read_text(encoding="utf-8")
-            ), path
-
-
-def test_the_js_guide_manifest_is_valid_and_names_the_folder() -> None:
-    (text,) = fenced(steps(guide_text("js-plugin.md"))[3], "json")
-    manifest = parse_js_manifest(text)
-    assert manifest.name == "acme-view"
-    assert manifest.connect == ()
-
-
-@pytest.mark.skipif(
-    shutil.which("node") is None or shutil.which("make") is None, reason="needs node and make"
-)
-def test_the_js_guide_checks_pass_on_the_copied_template(tmp_path: Path) -> None:
-    """Step 6: `make check` of the plugins repository, on the copy."""
-    root = template_root(PLUGINS_VAR)
-    work = js_work(tmp_path)
-    for name in ("Makefile", "validate-manifest.js"):
-        shutil.copy(root / name, work / name)
-    (command,) = [
-        c for c in fenced(steps(guide_text("js-plugin.md"))[6], "text") if c.strip() == "make check"
-    ]
-    done = subprocess.run(
-        command.split(), cwd=work, capture_output=True, text=True, timeout=120, check=False
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "acme-view: ok" in done.stdout
-
-
-def test_the_commands_of_the_js_guide_install_its_template(
-    real: _Real, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_commands_of_the_js_guide_install_its_entry_from_the_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Steps 7, 8 and 10: `js-install --path` and `--url --folder`, `js-list` and `js-remove`, as printed."""
-    work = js_work(tmp_path)
+    """Steps 7 and 8: `js-install --path` of the version folder, dry run then real, and `js-list`."""
+    work, _folder = made_by_the_guide("plugin", tmp_path)
     monkeypatch.chdir(work)
     body = steps(guide_text("js-plugin.md"))
-    path_lines = [line for n in (7, 8) for line in vth_lines(body[n])]
-    assert [line.split()[2] for line in path_lines] == ["js-install", "js-install", "js-list"]
-    dry, installed, listed = (run_cli_line(line, {}, monkeypatch, tmp_path) for line in path_lines)
+    lines = [line for n in (7, 8) for line in vth_lines(body[n])]
+    assert [line.split()[2] for line in lines] == ["js-install", "js-install", "js-list"]
+    dry, installed, listed = (run_cli_line(line, {}, monkeypatch, tmp_path) for line in lines)
     assert dry["status"] == "dry_run"
     assert installed["status"] == "changed"
     assert installed["manifest"]["name"] == "acme-view"
-    assert [p["manifest"]["name"] for p in listed["installed"]] == ["acme-view"]
-    assert listed["installed"][0]["status"] == "ok"
-    assert listed["installed"][0]["source"]["kind"] == "path"
+    (row,) = listed["installed"]
+    assert (row["plugin_id"], row["current"], row["status"]) == (
+        f"{LOGIN}/acme-view",
+        "1.0.0",
+        "ok",
+    )
+    assert row["source"]["kind"] == "path"
 
-    commit_all(work)
-    url = real.publish(work)
-    head = _head(work)
-    swap = {"https://github.com/EquitySI/vth-plugins": url, "<commit>": head}
-    results = [run_cli_line(line, swap, monkeypatch, tmp_path) for line in vth_lines(body[10])]
-    assert [r.get("status") for r in results][:2] == ["dry_run", "changed"]
-    assert results[0]["after"]["commit"] == head
-    assert [p["manifest"]["name"] for p in results[2]["installed"]] == ["acme-view"]
-    assert results[2]["installed"][0]["source"]["url"] == url
-    assert results[2]["installed"][0]["commit"] == head
-    assert results[3]["status"] == "changed"
-    assert run_cli_line("vth plugins js-list", {}, monkeypatch, tmp_path)["installed"] == []
+
+# ---------------------------------------------------------------------- releases
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Raw:
+    """The raw host, served from the working tree of the fixture repository."""
+
+    prefix = "/test/community/main/"
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+
+    def get(self, path: str, *, etag: str | None, limit: int, timeout: float = 10.0) -> Reply:
+        assert path.startswith(self.prefix), path
+        file = self.repo / path[len(self.prefix) :]
+        if not file.is_file():
+            return Reply(404, None, b"")
+        body = file.read_bytes()
+        return Reply(200, None, body)
+
+
+RELEASED_PLUGIN = "kimnt93/acme-view"
+
+
+def _plugin_version(repo: Path, version: str) -> None:
+    folder = repo / "plugins" / "kimnt93" / "acme-view" / version
+    folder.mkdir(parents=True)
+    manifest = {
+        "schema": "vth.plugin.v1", "name": "acme-view", "title": "Acme view", "version": version,
+        "entry": "index.html", "icon": "plugin", "host_api": 1, "permissions": [], "connect": [],
+        "sends": "Nothing leaves the browser.",
+    }  # fmt: skip
+    (folder / "vth-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (folder / "index.html").write_text(f"<p>{version}</p>\n", encoding="utf-8")
+
+
+def _by_hand(repo: Path, versions: list[str], revision: int) -> None:
+    line = {
+        "owner": "kimnt93", "name": "acme-view", "title": "Acme view", "kind": "js",
+        "latest": versions[-1],
+        "versions": [
+            {"version": v, "folder": f"plugins/kimnt93/acme-view/{v}", "yanked": False}
+            for v in versions
+        ],
+    }  # fmt: skip
+    document = {
+        "schema": "vth.plugin.catalog.v1", "revision": revision,
+        "generated_at": "2026-12-15T00:00:00Z", "plugins": [line],
+    }  # fmt: skip
+    (repo / "index.json").write_text(json.dumps(document, indent=1), encoding="utf-8")
+
+
+def _commit(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    done = _git(repo, "commit", "-q", "-m", message)
+    assert done.returncode == 0, done.stderr
+
+
+def vth_typed(line: str, monkeypatch: pytest.MonkeyPatch, data: Path) -> dict[str, Any]:
+    """``line`` through the CLI as a person at a terminal, in the current ``HOME``."""
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import app
+
+    tokens = shlex.split(line)
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+    monkeypatch.setattr(sys, "argv", tokens)
+    done = CliRunner().invoke(app, [*tokens[1:], "--json", "--home", str(data)])
+    assert done.exit_code == 0, f"{line}\n{done.stdout}"
+    envelope = json.loads(done.stdout.strip().splitlines()[-1])
+    assert envelope["ok"] is True, line
+    result: dict[str, Any] = envelope["data"]
+    return result
+
+
+def release_block(kind: str) -> list[str]:
+    """The lines of the block of ``releases.md`` section 6 for a package or a JS plugin."""
+    blocks = fenced(steps(guide_text("releases.md"))[6], "text")
+    (block,) = [b for b in blocks if ("kimnt93/" in b) == (kind == "js")]
+    return [line for line in block.splitlines() if line]
+
+
+def run_release(
+    repo: Path, publish: Callable[[str], None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Publish 1.0.0, install it, publish 1.1.0, then the rest of section 6 as printed: find the
+    update, take it, pin it and roll back to 1.0.0."""
+    clock = Clock()
+    source = RawSource(
+        "github", "https://github.com/test/community", cache=tmp_path / "cache", clock=clock,
+        http=Raw(repo), stage_url=repo.as_uri(),
+    )  # fmt: skip
+    monkeypatch.setattr(registry, "sources", lambda: (source,))
+    store = tmp_path / "plugins-js"
+    monkeypatch.setenv(js_plugins.PLUGINS_DIR_ENV, str(store))
+    data = tmp_path / "vth-data"
+    install_old, versions, update, pin, back, prune = release_block("js")
+    folder = js_plugins.plugin_folder(store, RELEASED_PLUGIN)
+
+    def current() -> dict[str, Any]:
+        found: dict[str, Any] = json.loads((folder / "current.json").read_text())
+        return found
+
+    publish("1.0.0")
+    assert vth_typed(install_old, monkeypatch, data)["after"]["version"] == "1.0.0"
+    publish("1.1.0")
+    clock.now += FRESH_SECONDS + 1  # the copy of the catalog is ten minutes old
+    listed = vth_typed(versions, monkeypatch, data)
+    assert [(v["version"], v["installed"]) for v in listed["versions"]] == [
+        ("1.1.0", False),
+        ("1.0.0", True),
+    ]
+    taken = vth_typed(update, monkeypatch, data)
+    assert (taken["before"]["version"], taken["after"]["version"]) == ("1.0.0", "1.1.0")
+    assert vth_typed(pin, monkeypatch, data)["status"] == "changed"
+    assert (current()["version"], current()["pinned"]) == ("1.1.0", True)
+    rolled = vth_typed(back, monkeypatch, data)
+    assert (rolled["before"]["version"], rolled["after"]["version"]) == ("1.1.0", "1.0.0")
+    assert (current()["version"], current()["pinned"]) == ("1.0.0", True)
+    assert vth_typed(prune, monkeypatch, data)["status"] == "unchanged"  # 1.0.0 and the one before
+    assert sorted(p.name for p in folder.iterdir() if p.is_dir()) == ["1.0.0", "1.1.0"]
+
+
+def test_the_release_commands_update_pin_and_roll_back_a_plugin(
+    git_home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Section 6 for a JS plugin, its ``index.json`` written by hand as the catalog workflow
+    would: one line per released version folder."""
+    repo = tmp_path / "community"
+    repo.mkdir()
+    assert _git(repo, "init", "-q").returncode == 0
+    released: list[str] = []
+
+    def publish(version: str) -> None:
+        _plugin_version(repo, version)
+        released.append(version)
+        _by_hand(repo, released, revision=len(released))
+        _commit(repo, f"release {version}")
+
+    run_release(repo, publish, monkeypatch, tmp_path)
+
+
+def test_the_release_commands_work_on_what_the_catalog_generator_writes(
+    git_home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Section 6 on the community repository's own tools: `make new`, a new version folder for
+    1.1.0 as the JS guide's step 10 says, and `index.json` written by `scripts/build_catalog.py`."""
+    repo = community_copy(tmp_path)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VT_"))}
+    made = subprocess.run(
+        [sys.executable, "scripts/new_entry.py", "--type", "plugin", "--owner", "kimnt93",
+         "--slug", "acme-view"],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+    assert made.returncode == 0, made.stderr
+    entry = repo / "plugins" / "kimnt93" / "acme-view"
+    make_own(entry)
+    assert _git(repo, "init", "-q").returncode == 0
+    _commit(repo, "the tools and the plugin's entry")
+
+    def publish(version: str) -> None:
+        if version != "1.0.0":
+            shutil.copytree(entry / "1.0.0", entry / version)
+            manifest = json.loads((entry / version / "vth-plugin.json").read_text())
+            (entry / version / "vth-plugin.json").write_text(
+                json.dumps({**manifest, "version": version}, indent=2) + "\n"
+            )
+            log = (entry / "CHANGELOG.md").read_text()
+            head, rest = log.split("\n## ", 1)
+            (entry / "CHANGELOG.md").write_text(f"{head}\n## {version}\n\nA fix.\n\n## {rest}")
+            _commit(repo, f"release {version}")
+        built = subprocess.run(
+            [sys.executable, "scripts/build_catalog.py", "--repo", str(repo)],
+            cwd=repo, env=env, capture_output=True, text=True, timeout=120, check=False,
+        )  # fmt: skip
+        assert built.returncode == 0, built.stdout + built.stderr
+        _commit(repo, f"chore(catalog): write index.json for {version}")
+        catalog = json.loads((repo / "index.json").read_text())
+        (line,) = [p for p in catalog["plugins"] if p["name"] == "acme-view"]
+        assert line["latest"] == version
+
+    run_release(repo, publish, monkeypatch, tmp_path)
+
+
+def test_the_release_commands_update_pin_and_roll_back_a_package(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Section 6 for a package: the catalog of ``test_plugin_versions_python.py`` releases 1.0.0
+    and 1.1.0 of its package, which stands in for the page's ``kimnt93.ppo``."""
+    data = tmp_path / "vth-data"
+    lines = [line.replace("kimnt93.ppo", EXEC) for line in release_block("package")]
+    install_old, listing, update, pin, back, unpin = lines
+    assert vth_typed(install_old, monkeypatch, data)["after"]["version"] == "1.0.0"
+    (item,) = [i for i in vth_typed(listing, monkeypatch, data)["items"] if i["name"] == EXEC]
+    assert (item["version"], item["latest"], item["update_available"]) == ("1.0.0", "1.1.0", True)
+    assert vth_typed(update, monkeypatch, data)["after"]["version"] == "1.1.0"
+    assert vth_typed(pin, monkeypatch, data)["status"] == "changed"
+    assert vth_typed(back, monkeypatch, data)["after"]["version"] == "1.0.0"
+    assert vth_typed(unpin, monkeypatch, data)["status"] == "changed"
