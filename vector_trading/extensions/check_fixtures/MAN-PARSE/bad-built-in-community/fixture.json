@@ -1,0 +1,7 @@
+{
+  "type": "profile",
+  "entry": "profiles/kimnt93/binance-spot",
+  "remove": [
+    "1.0.0"
+  ]
+}

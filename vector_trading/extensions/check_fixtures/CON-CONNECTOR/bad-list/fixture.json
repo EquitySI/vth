@@ -1,0 +1,7 @@
+{
+  "type": "broker",
+  "files": {
+    "pyproject.toml": "[project]\nname = \"kimnt93.demo\"\nversion = \"1.0.0\"\ndescription = \"A demo broker connector.\"\nrequires-python = \">=3.11\"\n\n[project.entry-points.\"vector_trading.connectors\"]\ndemo = \"vth.community_kimnt93.demo:connectors\"\n\n[tool.vth]\nkind = \"connector\"\ncontract_revision = 2\nhosts = [\"api.demo-broker.com\"]\nsends = \"Orders and account reads, to api.demo-broker.com.\"\ncredentials = [\"API_KEY\", \"API_SECRET\"]\n",
+    "src/vth/community_kimnt93/demo/__init__.py": "\"\"\"A demo broker connector: the core's in-memory fake venue under the host of the demo broker.\"\"\"\n\nfrom collections.abc import Mapping\nfrom dataclasses import replace\nfrom typing import ClassVar\n\nfrom vector_trading.connectors.fake import FakeConnector\nfrom vector_trading.connectors.models import Capabilities, Environment\n\n\nclass DemoConnector(FakeConnector):\n    id = \"kimnt93-demo\"\n    name = \"Demo broker\"\n    description = \"The in-memory fake venue under the host of the demo broker.\"\n    capabilities: ClassVar[Capabilities] = replace(\n        FakeConnector.capabilities, environments=(Environment.LIVE,)\n    )\n    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {\n        Environment.LIVE: (\"api.demo-broker.com\",),\n    }\n    base_urls: ClassVar[Mapping[Environment, str]] = {\n        Environment.LIVE: \"https://api.demo-broker.com\",\n    }\n    contract_revision = 99\n\n\ndef connectors() -> list[type[DemoConnector]]:\n    return [DemoConnector]\n"
+  }
+}
