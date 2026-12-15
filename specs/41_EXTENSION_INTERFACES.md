@@ -1582,8 +1582,12 @@ How four rules read their input (PLG-41):
 * **`HC-NET`** does not count an import in the body (never the `else`) of `if TYPE_CHECKING:`
   (`from typing import TYPE_CHECKING`) or `if typing.TYPE_CHECKING:` (`import typing`), which only
   a type checker runs. It still counts it when the file binds that name or module any other way,
-  sets an attribute `TYPE_CHECKING` or names it in a string. The other import rules (`HC-PROC`,
-  `HC-PANDAS`) count it as before.
+  or can set a name it computes: it refers to `globals`, `vars`, `locals`, `setattr`, `delattr`,
+  `exec`, `eval`, `compile`, `__import__` or the builtins, touches `__dict__`, `__setattr__` or
+  `__delattr__`, sets an attribute `TYPE_CHECKING`, or names it in a string, a dict key or a
+  keyword argument. The other import rules (`HC-PROC`, `HC-PANDAS`) count it as before. `HC-NET`
+  stays a heuristic, as every `HC-*` rule: `__import__`, `importlib` and `http.client` evade it,
+  with or without this skip.
 * **`CON-FRAME`**: the `start` and `end` of `tests/fixtures/check.json` are an ISO date or datetime
   (UTC when it names no zone), `today`, or `-<N>d` (N days before today, N from 1 to 3650), both
   relative forms at 00:00 UTC of the day the check runs. The recorded `responses` are served as
