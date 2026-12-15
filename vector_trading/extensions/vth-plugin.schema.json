@@ -1495,9 +1495,9 @@
           "items": {
             "type": "string",
             "maxLength": 200,
-            "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
+            "pattern": "^(https|wss)://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$"
           },
-          "description": "An advisory copy of the hosts of the latest version's manifest."
+          "description": "An advisory copy of the connect origins of the latest version's manifest: https:// and wss://."
         },
         "permissions": {
           "type": "array",

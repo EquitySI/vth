@@ -476,7 +476,9 @@ def _entry(raw: Any, index: int, manifest_of: Callable[[str], str | None] | None
             raise TypeError("a catalog with a JS plugin needs manifest_of to check its folders.")
         _check_folders(name, versions, manifest_of)
     _check_latest(name, latest, versions)
-    listing = parse_listing(header.item, lambda m: _reject(f"plugin {name}: {m}"), header.prefix)
+    listing = parse_listing(
+        header.item, lambda m: _reject(f"plugin {name}: {m}"), header.prefix, js=header.kind == "js"
+    )
     ordered = tuple(sorted(versions, key=lambda v: version_key(v.version)))
     wheels: tuple[Wheel, ...] = ()
     if "wheels" in header.item:

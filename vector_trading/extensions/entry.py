@@ -67,6 +67,7 @@ BUILT_IN_ID: Final = re.compile(r"[a-z0-9_]{1,48}")
 _TAG = re.compile(r"[a-z0-9-]{2,24}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _URL = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?")
+_ORIGIN = re.compile(r"(?:https|wss)://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]*)?")
 _PERMISSION = re.compile(r"[a-z]{2,12}\.[a-z]{2,12}")
 _HTML = re.compile(r"</?[A-Za-z!?]")
 _PLATFORM = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -75,17 +76,10 @@ _ENTRY_KEYS = frozenset(
     {"schema", "kind", "title", "summary", "tags", "license", "support_url", "cover", "screenshots"}
 )
 _LISTING_KEYS = ("summary", "tags", "license", "support_url", "cover", "screenshots")
-_STOCK_FUTURE = frozenset(
-    [
-        "settlement_days",
-        "sell_tax_bps",
-        "contract_multiplier",
-        "initial_margin_pct",
-        "maintenance_margin_pct",
-        "fee_per_contract",
-        "at_expiry",
-    ]
-)
+_STOCK_FUTURE = frozenset((
+    "settlement_days", "sell_tax_bps", "contract_multiplier", "initial_margin_pct",
+    "maintenance_margin_pct", "fee_per_contract", "at_expiry",
+))  # fmt: skip
 
 Fail = Callable[[str], ConfigError]
 
@@ -365,14 +359,17 @@ def _strings(fail: Fail, label: str, value: Any, pattern: re.Pattern[str]) -> tu
     return tuple(value)
 
 
-def parse_listing(item: Mapping[str, Any], fail: Fail, base: str) -> Listing | None:
+def parse_listing(
+    item: Mapping[str, Any], fail: Fail, base: str, *, js: bool = False
+) -> Listing | None:
     """The ``Listing`` of a catalog line, or ``None`` when the line has none of the entry fields.
 
     ``summary``, ``tags``, ``license``, ``support_url``, ``cover`` and ``screenshots`` come
     together or not at all (a catalog written before the template still reads). ``cover`` is
     ``{path, sha256, bytes}`` and a screenshot adds ``alt``; each path is a file of
     ``<base>/assets/`` (``base`` is the entry's folder), never a URL. ``hosts`` and
-    ``permissions`` are optional lists copied from the manifest."""
+    ``permissions`` are optional lists copied from the manifest: ``https://`` URLs, and for a JS
+    plugin (``js``) also the ``wss://`` origins of its ``connect``."""
     present = [key for key in _LISTING_KEYS if key in item]
     if not present:
         if "hosts" in item or "permissions" in item:
@@ -395,7 +392,7 @@ def parse_listing(item: Mapping[str, Any], fail: Fail, base: str) -> Listing | N
         raise fail("cover and screenshots repeat a file.")
     if sum(image.bytes for image in images) > ENTRY_IMAGES_MAX_BYTES:
         raise fail(f"the images are over {ENTRY_IMAGES_MAX_BYTES} bytes in total.")
-    hosts = _strings(fail, "hosts", item.get("hosts", []), _URL)
+    hosts = _strings(fail, "hosts", item.get("hosts", []), _ORIGIN if js else _URL)
     permissions = _strings(fail, "permissions", item.get("permissions", []), _PERMISSION)
     return Listing(summary, tags, license_id, url, cover, shots, hosts, permissions)
 

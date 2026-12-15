@@ -60,7 +60,7 @@ PinVersion = Annotated[
 ]
 JsName = Annotated[
     str,
-    typer.Argument(help="The JS plugin: owner/name, or a name alone for vth/name."),
+    typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name."),
 ]
 Url = Annotated[
     str | None, typer.Option("--url", help="An https git URL: https://host/owner/repo.")
@@ -81,7 +81,7 @@ JsFolder = Annotated[
 ]
 JsPath = Annotated[str | None, typer.Option("--path", help="A local folder with vth-plugin.json.")]
 JsNameOpt = Annotated[
-    str | None, typer.Argument(help="The JS plugin: owner/name, or a name alone for vth/name.")
+    str | None, typer.Argument(help="The JS plugin: owner/name, or a name alone for equitysi/name.")
 ]
 JsVersion = Annotated[str, typer.Argument(help="An installed version, such as 1.0.0.")]
 JsVersionOpt = Annotated[

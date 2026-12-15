@@ -1496,6 +1496,23 @@ def test_hosts_and_permissions_are_copied_for_the_listing() -> None:
     )  # fmt: skip
 
 
+def test_a_js_listing_may_name_wss_origins_and_the_schema_agrees() -> None:
+    base = "plugins/kimnt93/thing"
+    origins = ["https://api.dnse.com.vn", "wss://stream.binance.com:9443"]
+    row = with_listing(copy_row("js"), base, hosts=origins, permissions=["market.read"])
+    (entry,) = kinds_parse(row).plugins
+    assert entry.listing is not None and entry.listing.hosts == tuple(origins)
+    assert schema_validator().is_valid(index(row))
+    kinds_refused(with_listing(copy_row("js"), base, hosts=["ws://a.example"]), "hosts must be")
+    dataset = with_listing(
+        copy_row("dataset"), "datasets/kimnt93/thing", hosts=["wss://stream.binance.com:9443"]
+    )
+    kinds_refused(dataset, "hosts must be")
+    package = with_listing(py_owned_row(), "execution/kimnt93.ppo", hosts=["wss://a.example"])
+    package["versions"] = [py_version("0.1.0", C1)]
+    py_refused(py_index(package), "hosts must be")
+
+
 def test_a_catalog_with_many_full_entries_stays_under_the_one_megabyte_cap() -> None:
     row = with_listing(copy_row("profile"), "profiles/kimnt93/thing")
     one = len(json.dumps(row))

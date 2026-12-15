@@ -1,15 +1,17 @@
 """The contract step of the community checker (``check.py``, step 4): the entry's code runs on
 its own fixtures, offline. A package's entry points are imported and checked (a source loads its
 fixture request through a transport that serves only ``tests/fixtures/check.json``), a profile
-builds a trading calendar in the core, and a dataset's requests are planned by the core's sources
-over a transport that refuses every request. This imports and runs the author's code in this
-process: ``--static`` skips it."""
+builds a trading calendar in the core, a dataset's requests are planned by the core's sources
+over a transport that refuses every request, and a plugin's code is read for its
+``vth.ui.setStatus`` calls (nothing of it runs here; the community repository's mock host runs
+it). This imports and runs the author's code in this process: ``--static`` skips it."""
 
 from __future__ import annotations
 
 import contextlib
 import importlib
 import json
+import re
 import sys
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 import httpx
 
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
+from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.rules import KIND_OF, PACKAGE_TYPES, Finding
 
 if TYPE_CHECKING:
@@ -28,6 +31,10 @@ __all__ = ["step_contract"]
 
 _CALENDAR_WEEK: Final = ("2026-01-05", "2026-01-11")
 _CHECK_FIXTURE: Final = "tests/fixtures/check.json"
+#: The states a plugin may report with ``vth.ui.setStatus`` (Spec 41 section 8.4).
+STATUS_STATES: Final = ("running", "disconnected")
+_SET_STATUS = re.compile(r"\bvth\.ui\.setStatus\s*\(\s*")
+_LITERAL_STATE = re.compile(r"""\{[^{}]*?\bstate\s*:\s*(["'`])([^"'`\n]{0,40})\1""")
 
 
 @contextlib.contextmanager
@@ -228,6 +235,54 @@ def _run_dataset(subject: Subject) -> list[Finding]:
     return out
 
 
+def _status_calls(path: str, text: str) -> tuple[int, list[Finding]]:
+    """The ``vth.ui.setStatus`` calls of one file, and a finding for each whose argument is a
+    string or names a literal state that is not one of ``STATUS_STATES``."""
+    out: list[Finding] = []
+    calls = list(_SET_STATUS.finditer(text))
+    for call in calls:
+        line = text.count("\n", 0, call.start()) + 1
+        rest = text[call.end() : call.end() + 400]
+        if rest[:1] in ("'", '"', "`"):
+            out.append(
+                Finding(path, line, "CON-PLUGIN",
+                        "calls vth.ui.setStatus with a string; it takes {state, detail}, state "
+                        "\"running\" or \"disconnected\".")
+            )  # fmt: skip
+            continue
+        literal = _LITERAL_STATE.match(rest)
+        if literal is not None and literal.group(2) not in STATUS_STATES:
+            out.append(
+                Finding(path, line, "CON-PLUGIN",
+                        f"calls vth.ui.setStatus with state {literal.group(2)!r}; state is "
+                        "\"running\" or \"disconnected\".")
+            )  # fmt: skip
+    return len(calls), out
+
+
+def _run_plugin(subject: Subject) -> list[Finding]:
+    """What the core can see of a plugin's run without running it: each version calls
+    ``vth.ui.setStatus`` in its code (not its tests) and never with a wrong state. The community
+    repository's mock host runs the version and reports what it does under the same rule id."""
+    out: list[Finding] = []
+    for version in subject.versions:
+        manifest = parse_js_manifest(subject.files.text(f"{version}/vth-plugin.json") or "")
+        calls = 0
+        for path, text in subject.files.texts():
+            parts = path.split("/")
+            if parts[0] != version or "tests" in parts[1:-1] or not path.endswith((".js", ".mjs")):
+                continue
+            found, problems = _status_calls(path, text)
+            calls += found
+            out.extend(problems)
+        if not calls:
+            out.append(
+                Finding(f"{version}/{manifest.entry}", 0, "CON-PLUGIN",
+                        "never calls vth.ui.setStatus; call it once it has rendered.")
+            )  # fmt: skip
+    return out
+
+
 def step_contract(subject: Subject) -> list[Finding]:
     if not subject.manifest_ok or not subject.syntax_ok:
         return []
@@ -237,4 +292,6 @@ def step_contract(subject: Subject) -> list[Finding]:
         return _run_profile(subject)
     if subject.type == "dataset":
         return _run_dataset(subject)
+    if subject.type == "plugin":
+        return _run_plugin(subject)
     return []

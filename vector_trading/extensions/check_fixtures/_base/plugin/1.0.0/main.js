@@ -6,5 +6,5 @@ vth.market.datasets().then(function (rows) {
     item.textContent = row.id;
     list.appendChild(item);
   });
-  vth.ui.setStatus({ state: "ok" });
+  vth.ui.setStatus({ state: "running" });
 });
