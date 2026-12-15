@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from vector_trading.errors import ConfigError
+from vector_trading.extensions import ids
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.server.app import create_app
 from vector_trading.services import js_plugins, plugin_js, system_metrics
@@ -552,4 +553,50 @@ def test_the_identity_is_never_a_path_segment(root: Path, client: TestClient, pa
     assert answer.status_code in (404, 405) or answer.headers["content-type"].startswith(
         "text/html"
     )
+    assert '"cpu"' not in answer.text
+
+
+# ---------------------------------------------------------------------- the official owner only
+
+
+def put_owned(root: Path, owner: str, name: str = "monitor", **extra: Any) -> None:
+    folder = root / owner / name / "folder"
+    folder.mkdir(parents=True)
+    (folder / "vth-plugin.json").write_text(json.dumps(manifest(name, **extra)), encoding="utf-8")
+    (folder / "index.html").write_text(
+        "<!doctype html><html><head></head></html>", encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("plugin", ["monitor", "equitysi/monitor", "vth/monitor"])
+def test_a_plugin_of_the_official_owner_with_system_read_is_allowed(
+    root: Path, client: TestClient, plugin: str
+) -> None:
+    put_owned(root, ids.MAINTAINER_OWNER)
+    answer = client.get("/api/v1/system/sample", params={"plugin": plugin, "metrics": "cpu"})
+    assert answer.status_code == 200
+    assert list(answer.json()) == ["at", "cpu"]
+
+
+@pytest.mark.parametrize("owner", ["someone", "equitysi-labs", "vth-community"])
+def test_a_plugin_of_another_owner_with_system_read_is_refused(
+    root: Path, client: TestClient, owner: str
+) -> None:
+    put_owned(root, owner)
+    answer = client.get("/api/v1/system/sample", params={"plugin": f"{owner}/monitor"})
+    assert answer.status_code == 403
+    assert answer.json()["error"]["kind"] == "PERMISSION"
+    assert '"cpu"' not in answer.text
+
+
+@pytest.mark.parametrize(
+    "plugin",
+    ["someone/equitysi/monitor", "equitysi/../someone/monitor", "someone/../monitor", "./monitor"],
+)
+def test_a_path_style_identity_is_refused(root: Path, client: TestClient, plugin: str) -> None:
+    put_owned(root, ids.MAINTAINER_OWNER)
+    put_owned(root, "someone")
+    answer = client.get("/api/v1/system/sample", params={"plugin": plugin})
+    assert answer.status_code == 422
+    assert answer.json()["error"]["kind"] == "INVALID"
     assert '"cpu"' not in answer.text

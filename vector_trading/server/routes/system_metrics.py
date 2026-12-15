@@ -4,7 +4,8 @@ Read-only, behind the gateway like every other route (Spec 41 section 8.6). Only
 calls it, with the plugin's id as the query parameter ``plugin=<owner>/<name>`` (a bare name is
 ``equitysi/<name>``); the plugin's own frame has an opaque origin and no token, so it can never
 reach it. A plugin whose manifest lacks ``system.read`` is refused here as well, so the check does
-not depend on the page alone.
+not depend on the page alone. Until the WebRTC fix (vth#811), only plugins of the official owner
+(``ids.MAINTAINER_OWNER``) get machine and usage data, whatever their manifest asks for.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from vector_trading.errors import ConfigError
+from vector_trading.extensions import ids
 from vector_trading.server.remote import make_error_body
 from vector_trading.services import js_plugins, system_metrics
 from vector_trading.services.js_plugin_layout import split_id
 
-__all__ = ["api", "find_plugin", "refuse", "require_permission"]
+__all__ = ["api", "find_plugin", "refuse", "require_official_owner", "require_permission"]
 
 api = APIRouter(prefix="/system", tags=["system"])
 
@@ -36,14 +38,29 @@ def find_plugin(plugin: str) -> js_plugins.Installed:
     return js_plugins.find(js_plugins.plugins_root(), plugin)
 
 
+def require_official_owner(plugin: str, permission: str) -> JSONResponse | None:
+    """The refusal for a plugin whose owner is not the official owner, else None. ``plugin`` is an
+    id ``split_id`` accepts; a bare name is the official owner's."""
+    owner, _ = split_id(plugin)
+    if owner != ids.MAINTAINER_OWNER:
+        return refuse(
+            "PERMISSION", f"{permission} is granted to plugins of {ids.MAINTAINER_OWNER} only", 403
+        )
+    return None
+
+
 def require_permission(plugin: str, permission: str) -> JSONResponse | None:
-    """The refusal for a plugin not installed or lacking ``permission``, else None."""
+    """The refusal for a plugin not installed, not of the official owner or lacking
+    ``permission``, else None."""
     try:
         found = find_plugin(plugin)
     except ConfigError:
         return refuse("INVALID", "plugin is <owner>/<name>, or a name of the official owner", 422)
     except js_plugins.NotFound:
         return refuse("NOT_FOUND", f"plugin '{plugin}' is not installed", 404)
+    refused = require_official_owner(plugin, permission)
+    if refused is not None:
+        return refused
     if permission not in found.manifest.permissions:
         return refuse("PERMISSION", f"the manifest does not ask for {permission}", 403)
     return None

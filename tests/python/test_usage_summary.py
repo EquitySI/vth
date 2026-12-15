@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from vector_trading.extensions import ids
 from vector_trading.server.app import create_app
 from vector_trading.services import js_plugins, usage_summary
 from vector_trading.services.chat.harnesses import get_db_path
@@ -508,4 +509,54 @@ def test_the_identity_is_never_a_path_segment(root: Path, client: TestClient, pa
     assert answer.status_code in (404, 405) or answer.headers["content-type"].startswith(
         "text/html"
     )
+    assert '"rows"' not in answer.text
+
+
+# ---------------------------------------------------------------------- the official owner only
+
+
+def put_owned(root: Path, owner: str, name: str = "cost", **extra: Any) -> None:
+    folder = root / owner / name / "folder"
+    folder.mkdir(parents=True)
+    (folder / "vth-plugin.json").write_text(json.dumps(manifest(name, **extra)), encoding="utf-8")
+    (folder / "index.html").write_text(
+        "<!doctype html><html><head></head></html>", encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("plugin", ["cost", "equitysi/cost", "vth/cost"])
+def test_a_plugin_of_the_official_owner_with_usage_read_is_allowed(
+    root: Path, client: TestClient, store: ChatStore, plugin: str
+) -> None:
+    put_owned(root, ids.MAINTAINER_OWNER)
+    turn(store, "2026-03-01", {"input_tokens": 9})
+    answer = client.get("/api/v1/usage/summary", params={"plugin": plugin, "group_by": "day"})
+    assert answer.status_code == 200
+    assert [row["key"] for row in answer.json()["rows"]] == ["2026-03-01"]
+
+
+@pytest.mark.parametrize("owner", ["someone", "equitysi-labs", "vth-community"])
+def test_a_plugin_of_another_owner_with_usage_read_is_refused(
+    root: Path, client: TestClient, store: ChatStore, owner: str
+) -> None:
+    put_owned(root, owner)
+    turn(store, "2026-03-01", {"input_tokens": 9})
+    answer = client.get(
+        "/api/v1/usage/summary", params={"plugin": f"{owner}/cost", "group_by": "day"}
+    )
+    assert answer.status_code == 403
+    assert answer.json()["error"]["kind"] == "PERMISSION"
+    assert '"rows"' not in answer.text
+
+
+@pytest.mark.parametrize(
+    "plugin",
+    ["someone/equitysi/cost", "equitysi/../someone/cost", "someone/../cost", "./cost"],
+)
+def test_a_path_style_identity_is_refused(root: Path, client: TestClient, plugin: str) -> None:
+    put_owned(root, ids.MAINTAINER_OWNER)
+    put_owned(root, "someone")
+    answer = client.get("/api/v1/usage/summary", params={"plugin": plugin, "group_by": "day"})
+    assert answer.status_code == 422
+    assert answer.json()["error"]["kind"] == "INVALID"
     assert '"rows"' not in answer.text
