@@ -222,7 +222,7 @@ describe("pluginCommand", () => {
 // ---------------------------------------------------------------------- the same rules as Spec 37's code
 
 describe("the TypeScript rules agree with plugin_sources.py", () => {
-  const sources = readFileSync(join(ROOT, "vector_trading/services/plugin_sources.py"), "utf8");
+  const sources = readFileSync(join(ROOT, "vector_trading/services/plugin_sources/__init__.py"), "utf8");
   const pyRegex = (name: string) => {
     const found = sources.match(new RegExp(`^${name} = re\\.compile\\(r"(.*)"\\)$`, "m"));
     if (!found) throw new Error(`${name} not found in plugin_sources.py`);
@@ -344,7 +344,7 @@ print(json.dumps(answers))
 
   it("agrees on a shared table of accepted and refused inputs", () => {
     const rows = TABLE.map(([kind, value, ts, py]) => [kind, value.replace("{tmp}", tmp), ts, py] as Row);
-    const done = spawnSync("python3", ["-I", "-c", PY, join(ROOT, "vector_trading/services/plugin_sources.py")], {
+    const done = spawnSync("python3", ["-I", "-c", PY, join(ROOT, "vector_trading/services/plugin_sources/__init__.py")], {
       cwd: tmp,
       input: JSON.stringify(rows.map(([kind, value]) => [kind, value])),
       encoding: "utf8",

@@ -498,7 +498,7 @@ plugin's iframe. A small shim (about 3 KB) the host serves with the plugin expos
 
 | Method | Params | Result |
 |---|---|---|
-| `vth.hello()` | none | `{host_api, theme: "light" or "dark", name, version}`; `host_api` is the value the manifest declares, `1` or `2` |
+| `vth.hello()` | none | `{host_api, theme: "light" or "dark", owner, name, version}`; `host_api` is the value the manifest declares, `1` or `2`; `owner` and `name` make the plugin id (CCR-41-6) |
 | `vth.market.datasets()` | none | list of `{id, source, market, interval, symbols}` |
 | `vth.market.history(...)` | `{dataset, symbols?, start?, end?, limit?}`, `limit` at most 5000, times ISO-8601 UTC | columnar `{datetime[], symbol[], open[], high[], low[], close[], volume[]}` |
 | `vth.market.subscribe(...)` | `{dataset, symbols}` | a subscription id; `bar` events with the fields of a `StreamBar` |

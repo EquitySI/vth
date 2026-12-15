@@ -224,9 +224,24 @@ def plugins_root(env: dict[str, str] | None = None) -> Path:
     return Path.home() / ".vector-trading" / "plugins-js"
 
 
+def _no_link_below(root: Path, directory: Path) -> bool:
+    """Whether ``directory`` is under ``root`` with no symbolic link on the way: the owner, the
+    plugin and the version folders are real folders of the store."""
+    try:
+        relative = directory.relative_to(root)
+    except ValueError:
+        return False
+    here = root
+    for part in relative.parts:
+        here = here / part
+        if here.is_symlink():
+            return False
+    return True
+
+
 def find(root: Path, name: str, version: str | None = None) -> Installed:
     """An installed plugin that is ``ok``; ``name`` is its id (a bare name is ``equitysi/name``) and
-    ``version`` the folder name its URL carries."""
+    ``version`` the folder name its URL carries. No folder on the way from ``root`` is a link."""
     try:
         folder = plugin_folder(root, name)
     except ConfigError:
@@ -242,7 +257,7 @@ def find(root: Path, name: str, version: str | None = None) -> Installed:
         directory = alias(folder, found, version)
     else:
         directory = None
-    if directory is None:
+    if directory is None or not _no_link_below(root, directory):
         raise NotFound(name)
     try:
         manifest = read_manifest(directory, split_id(name)[1])

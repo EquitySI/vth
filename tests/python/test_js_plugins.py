@@ -1,5 +1,6 @@
 """The JS plugin host on the server side (Spec 41 section 8): the list, the files and their headers, the
-sandbox rules of the manifest, and the two market reads of the host API."""
+sandbox rules of the manifest, the two market reads of the host API, and the owner in every address
+(CCR-41-6)."""
 
 from __future__ import annotations
 
@@ -71,8 +72,10 @@ def settings(tmp_path: Path) -> Settings:
 
 
 @pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, web_dist=None), headers=HEADERS) as started:
+def client(settings: Settings, tmp_path: Path) -> Iterator[TestClient]:
+    # No built web UI: its fallback would answer an unmatched path with index.html.
+    app = create_app(settings, web_dist=tmp_path / "no-web-ui")
+    with TestClient(app, headers=HEADERS) as started:
         yield started
 
 
@@ -199,14 +202,14 @@ def test_datasets_and_history_are_columnar(
 ) -> None:
     install(root)
     _sample(settings)
-    listed = client.get("/api/v1/plugins-js/demo/datasets").json()
+    listed = client.get("/api/v1/plugins-js/equitysi/demo/datasets").json()
     row = next(item for item in listed if item["id"] == "sample_panel")
     assert set(row) == {"id", "source", "market", "interval", "symbols"}
     assert row["interval"] == "1d"
     assert len(row["symbols"]) == 2
     one = row["symbols"][0]
     got = client.get(
-        "/api/v1/plugins-js/demo/history",
+        "/api/v1/plugins-js/equitysi/demo/history",
         params={"dataset": "sample_panel", "symbols": one, "limit": 5},
     ).json()
     assert list(got) == ["datetime", "symbol", "open", "high", "low", "close", "volume"]
@@ -221,7 +224,7 @@ def test_history_cuts_by_time_and_limit(root: Path, client: TestClient, settings
     install(root)
     _sample(settings)
     got = client.get(
-        "/api/v1/plugins-js/demo/history",
+        "/api/v1/plugins-js/equitysi/demo/history",
         params={
             "dataset": "sample_panel",
             "start": "2024-01-10T00:00:00Z",
@@ -234,7 +237,8 @@ def test_history_cuts_by_time_and_limit(root: Path, client: TestClient, settings
         "2024-01-12T00:00:00Z",
     }
     too_many = client.get(
-        "/api/v1/plugins-js/demo/history", params={"dataset": "sample_panel", "limit": 5001}
+        "/api/v1/plugins-js/equitysi/demo/history",
+        params={"dataset": "sample_panel", "limit": 5001},
     )
     assert too_many.status_code == 422
     assert too_many.json()["error"]["kind"] == "INVALID"
@@ -242,10 +246,10 @@ def test_history_cuts_by_time_and_limit(root: Path, client: TestClient, settings
 
 def test_a_missing_dataset_or_plugin_is_404(root: Path, client: TestClient) -> None:
     install(root)
-    got = client.get("/api/v1/plugins-js/demo/history", params={"dataset": "nope"})
+    got = client.get("/api/v1/plugins-js/equitysi/demo/history", params={"dataset": "nope"})
     assert got.status_code == 404
     assert got.json()["error"]["kind"] == "NOT_FOUND"
-    assert client.get("/api/v1/plugins-js/ghost/datasets").status_code == 404
+    assert client.get("/api/v1/plugins-js/equitysi/ghost/datasets").status_code == 404
 
 
 def test_market_reads_need_market_read_in_the_manifest(
@@ -254,7 +258,7 @@ def test_market_reads_need_market_read_in_the_manifest(
     install(root, permissions=[])
     _sample(settings)
     for path, params in (("datasets", {}), ("history", {"dataset": "sample_panel"})):
-        got = client.get(f"/api/v1/plugins-js/demo/{path}", params=params)
+        got = client.get(f"/api/v1/plugins-js/equitysi/demo/{path}", params=params)
         assert got.status_code == 403
         assert got.json()["error"]["kind"] == "PERMISSION"
 
@@ -371,3 +375,153 @@ def test_a_legacy_commit_folder_is_still_found_beside_no_current_json(
     (item,) = client.get("/api/v1/plugins-js").json()["installed"]
     assert (item["current"], item["pinned"], item["commit"]) == (sha, False, sha)
     assert [v["version"] for v in item["versions"]] == [sha]
+
+
+# ---------------------------------------------------------------------- the owner (CCR-41-6)
+
+YAHOO = "yahoo-chart"
+
+
+def install_owned(
+    root: Path, owner: str, name: str = YAHOO, version: str = "1.0.0", **extra: Any
+) -> Path:
+    """``<owner>/<name>/<version>/`` with ``current.json`` naming it: the layout of section 8.2."""
+    folder = root / owner / name / version
+    folder.mkdir(parents=True)
+    body = manifest(name, version=version, **extra)
+    (folder / "vth-plugin.json").write_text(json.dumps(body), encoding="utf-8")
+    (folder / "index.html").write_text(
+        f"<!doctype html><html><head><title>{owner}</title></head><body>hi</body></html>",
+        encoding="utf-8",
+    )
+    (folder / "app.js").write_text(f"window.owner = '{owner}';", encoding="utf-8")
+    (root / owner / name / "current.json").write_text(
+        json.dumps({"version": version, "pinned": False, "installed_at": "2026-12-01T00:00:00Z"}),
+        encoding="utf-8",
+    )
+    return folder
+
+
+def test_the_page_of_an_owned_plugin_is_served_with_the_csp_and_its_own_shim(
+    root: Path, client: TestClient
+) -> None:
+    install_owned(root, "equitysi")
+    base = f"/plugins-static/equitysi/{YAHOO}/1.0.0"
+    page = client.get(f"{base}/index.html")
+    assert page.status_code == 200
+    assert page.headers["content-security-policy"] == CSP_RULES.format(
+        connect="wss://stream.example.com"
+    )
+    assert f'<script src="{base}/__vth__/shim.js"></script>' in page.text
+    assert client.get(f"{base}/__vth__/shim.js").status_code == 200
+    assert client.get(f"{base}/app.js").text == "window.owner = 'equitysi';"
+
+
+def test_two_owners_of_one_name_are_two_plugins(root: Path, client: TestClient) -> None:
+    install_owned(root, "equitysi")
+    install_owned(root, "kimnt93", connect=[])
+    mine = client.get(f"/plugins-static/kimnt93/{YAHOO}/1.0.0/app.js")
+    assert mine.text == "window.owner = 'kimnt93';"
+    assert "connect-src 'none';" in mine.headers["content-security-policy"]
+    official = client.get(f"/plugins-static/equitysi/{YAHOO}/1.0.0/app.js")
+    assert official.text == "window.owner = 'equitysi';"
+    # The address before the owner is the official owner's plugin.
+    assert client.get(f"/plugins-static/{YAHOO}/1.0.0/app.js").text == official.text
+
+
+def test_the_list_gives_each_item_its_id(root: Path, client: TestClient) -> None:
+    install(root)
+    install_owned(root, "kimnt93")
+    body = client.get("/api/v1/plugins-js").json()
+    assert [(item["id"], item["name"]) for item in body["items"]] == [
+        ("equitysi/demo", "demo"),
+        (f"kimnt93/{YAHOO}", YAHOO),
+    ]
+    assert [item["id"] for item in body["items"]] == [p["plugin_id"] for p in body["installed"]]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"equitysi/{YAHOO}/1.0.0/../../x",
+        f"equitysi/{YAHOO}/1.0.0/..%2F..%2Fvth-plugin.json",
+        f"equitysi/{YAHOO}/1.0.0/%2e%2e/1.0.0/app.js",
+        f"equitysi/{YAHOO}/%2e%2e/{YAHOO}/1.0.0/app.js",
+        f"equitysi/%2E%2E/equitysi/{YAHOO}/1.0.0/app.js",
+        f"%2e%2e/equitysi/{YAHOO}/1.0.0/app.js",
+        f"equitysi//{YAHOO}/1.0.0/app.js",
+        f"equitysi/{YAHOO}//1.0.0/app.js",
+        f"equitysi/{YAHOO}/1.0.0//app.js",
+        f"equitysi%5C{YAHOO}/1.0.0/app.js",
+        f"equitysi/{YAHOO}%5C1.0.0/app.js",
+        f"equitysi/{YAHOO}/1.0.0/a%5Capp.js",
+        f"equitysi/{YAHOO}/1.0.0/a\\app.js",
+        f"equitysi/{YAHOO}/2.0.0/app.js",
+        "equitysi/missing/1.0.0/app.js",
+        f"someone/{YAHOO}/1.0.0/app.js",
+        f"Equitysi/{YAHOO}/1.0.0/app.js",
+        f"js/{YAHOO}/1.0.0/app.js",
+        f"vth/{YAHOO}/1.0.0/app.js",
+        f"-x/{YAHOO}/1.0.0/app.js",
+        f"equitysi/{YAHOO}/1.0.0/install.json",
+        f"equitysi/{YAHOO}/current.json/x.js",
+    ],
+)
+def test_no_path_leaves_the_folder_of_an_installed_plugin_of_that_owner(
+    root: Path, client: TestClient, path: str
+) -> None:
+    install_owned(root, "equitysi")
+    (root / "equitysi" / YAHOO / "1.0.0" / "install.json").write_text("{}", encoding="utf-8")
+    answer = client.get(f"/plugins-static/{path}")
+    assert answer.status_code == 404, path
+    assert "window.owner" not in answer.text and "vth.plugin.v1" not in answer.text
+
+
+def test_a_dot_dot_segment_that_reaches_the_route_is_refused(root: Path) -> None:
+    from vector_trading.server.routes import plugins_js
+
+    install_owned(root, "equitysi")
+    for owner, name, version, path in (
+        ("equitysi", YAHOO, "1.0.0", "../../x"),
+        ("equitysi", YAHOO, "1.0.0", "../1.0.0/app.js"),
+        ("equitysi", YAHOO, "..", f"{YAHOO}/1.0.0/app.js"),
+        ("equitysi", "..", "equitysi", f"{YAHOO}/1.0.0/app.js"),
+        ("..", "equitysi", YAHOO, "1.0.0/app.js"),
+    ):
+        assert plugins_js.serve_namespaced(owner, name, version, path).status_code == 404
+
+
+def test_a_link_on_the_way_to_a_plugin_is_never_followed(
+    root: Path, client: TestClient, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    install_owned(outside, "kimnt93")
+    (root / "kimnt93").symlink_to(outside / "kimnt93")
+    assert client.get(f"/plugins-static/kimnt93/{YAHOO}/1.0.0/app.js").status_code == 404
+    (root / "other").mkdir()
+    (root / "other" / YAHOO).symlink_to(outside / "kimnt93" / YAHOO)
+    assert client.get(f"/plugins-static/other/{YAHOO}/1.0.0/app.js").status_code == 404
+    install_owned(root, "third", version="1.0.1")
+    (root / "third" / YAHOO / "1.0.0").symlink_to(outside / "kimnt93" / YAHOO / "1.0.0")
+    assert client.get(f"/plugins-static/third/{YAHOO}/1.0.0/app.js").status_code == 404
+    assert client.get(f"/plugins-static/third/{YAHOO}/1.0.1/app.js").status_code == 200
+
+
+def test_the_market_reads_take_the_owner_in_the_path(
+    root: Path, client: TestClient, settings: Settings
+) -> None:
+    install_owned(root, "kimnt93")
+    install_owned(root, "equitysi", permissions=[])
+    _sample(settings)
+    mine = client.get(f"/api/v1/plugins-js/kimnt93/{YAHOO}/datasets")
+    assert mine.status_code == 200
+    assert "sample_panel" in [row["id"] for row in mine.json()]
+    official = client.get(f"/api/v1/plugins-js/equitysi/{YAHOO}/datasets")
+    assert (official.status_code, official.json()["error"]["kind"]) == (403, "PERMISSION")
+    for path in (
+        f"/api/v1/plugins-js/someone/{YAHOO}/datasets",
+        f"/api/v1/plugins-js/js/{YAHOO}/datasets",
+        f"/api/v1/plugins-js/{YAHOO}/datasets",
+        "/api/v1/plugins-js/kimnt93/%2e%2e/datasets",
+    ):
+        assert client.get(path).status_code == 404, path

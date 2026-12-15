@@ -35,7 +35,7 @@ export function JsPluginsPanel() {
         ) : (
           <Stack gap={2}>
             {plugins.data.map((item) => (
-              <Row key={item.name} item={item} open={open} />
+              <Row key={item.id} item={item} open={open} />
             ))}
           </Stack>
         )}
@@ -51,12 +51,12 @@ function Row({ item, open }: { item: JsPluginItem; open: (address: string) => vo
       actions={
         <Stack direction="row" gap={2} align="center" wrap>
           {item.status === "ok" ? <Badge label="Ready" tone="success" dot /> : <Badge label="Does not load" tone="danger" icon="alert" />}
-          {item.status === "ok" ? <Button variant="secondary" label="Open" onPress={() => open(jsPluginAddress(item.name))} /> : null}
+          {item.status === "ok" ? <Button variant="secondary" label="Open" onPress={() => open(jsPluginAddress(item.id))} /> : null}
         </Stack>
       }
     >
       <Stack gap={2}>
-        <Text variant="mono" size="sm">{`${item.name} ${item.version}${item.commit ? ` (${item.commit.slice(0, 12)})` : ""}`}</Text>
+        <Text variant="mono" size="sm">{`${item.id} ${item.version}${item.commit ? ` (${item.commit.slice(0, 12)})` : ""}`}</Text>
         {item.status === "ok" ? (
           <>
             <Text size="sm">{item.sends}</Text>

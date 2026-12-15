@@ -10,7 +10,7 @@ import { SidebarPlugins } from "./sidebarPlugins";
 import { systemMenu } from "../../screens/workspace/systemMenu";
 
 const link = (to: string) => ({ href: to, onPress: () => undefined });
-const ITEM = { name: "yahoo-chart", title: "Yahoo chart", status: "ok", error: null };
+const ITEM = { id: "equitysi/yahoo-chart", name: "yahoo-chart", title: "Yahoo chart", status: "ok", error: null };
 
 function sidebar(width: number) {
   vi.stubGlobal("innerWidth", width);
@@ -32,6 +32,7 @@ describe("the sidebar's Plugins item", () => {
   it("is drawn at 1280 px", async () => {
     sidebar(1280);
     expect(await screen.findByRole("group", { name: "Plugins" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "equitysi/yahoo-chart" })).toHaveAttribute("href", "/plugins/equitysi/yahoo-chart");
   });
 
   for (const [label, width] of [["phone", 390], ["tablet", 820]] as const) {

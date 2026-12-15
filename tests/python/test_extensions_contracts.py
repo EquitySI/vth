@@ -816,9 +816,12 @@ def test_the_results_of_the_new_methods_are_the_ones_of_the_plan() -> None:
     hello = host_validator("result_hello")
     for version in (1, 2):
         assert hello.is_valid(
-            {"host_api": version, "theme": "dark", "name": "a", "version": "1.0.0"}
+            {"host_api": version, "theme": "dark", "owner": "o", "name": "a", "version": "1.0.0"}
         )
-    assert not hello.is_valid({"host_api": 3, "theme": "dark", "name": "a", "version": "1.0.0"})
+    assert not hello.is_valid({"host_api": 1, "theme": "dark", "name": "a", "version": "1.0.0"})
+    assert not hello.is_valid(
+        {"host_api": 9, "theme": "dark", "owner": "o", "name": "a", "version": "1.0.0"}
+    )
 
 
 def test_the_results_have_the_columnar_history_and_the_dataset_rows() -> None:

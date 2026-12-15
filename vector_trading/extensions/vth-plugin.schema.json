@@ -457,6 +457,7 @@
       "required": [
         "host_api",
         "theme",
+        "owner",
         "name",
         "version"
       ],
@@ -473,6 +474,10 @@
             "light",
             "dark"
           ]
+        },
+        "owner": {
+          "type": "string",
+          "description": "The owner of the plugin id <owner>/<name> (Spec 41 section 8.5)."
         },
         "name": {
           "type": "string"

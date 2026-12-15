@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../api/cli";
+import { jsPluginAddress, type JsPluginItem } from "../api/plugins";
 import { Badge, Notice, Screen, Skeleton, Stack, Text } from "../design/primitives";
 import type { Run, RunState } from "./host";
 import { JsPluginFrame } from "./JsPluginFrame";
@@ -26,10 +27,41 @@ const HELP: Partial<Record<RunState, string>> = {
   crashed: "The plugin threw an error, sent a message the host dropped, or sent nothing for 30 seconds.",
 };
 
-/** `/plugins/js/<name>?<query>`: one installed JS plugin in its own tab. The URL and its query are the view: the
+/** The official owner: the old address `/plugins/js/<name>` named its plugins by a bare name. */
+const OFFICIAL_OWNER = "equitysi";
+
+/** The plugin the old address `/plugins/js/<name>` means: the official owner's when it is installed, else the one
+ *  plugin of that name, else the official owner's id (whose page says it is not installed). */
+export function legacyTarget(items: readonly JsPluginItem[], name: string): string {
+  const named = items.filter((row) => row.name === name);
+  const official = named.find((row) => row.id === `${OFFICIAL_OWNER}/${name}`);
+  if (official) return official.id;
+  const [only] = named;
+  return named.length === 1 && only ? only.id : `${OFFICIAL_OWNER}/${name}`;
+}
+
+/** `/plugins/js/<name>?<query>`, the address before the owner: it replaces itself with `/plugins/<owner>/<name>?<query>`
+ *  looked up from the installed list (Spec 41 section 8.5, CCR-41-6). A replace, never a push: Back does not land on
+ *  the old address again. */
+export function JsPluginRedirect() {
+  const { name = "" } = useParams();
+  const { search } = useLocation();
+  const plugins = useJsPlugins();
+  if (plugins.isPending) {
+    return (
+      <Screen title="Plugin">
+        <Skeleton label="Loading the plugin" shape="rows" rows={3} />
+      </Screen>
+    );
+  }
+  return <Navigate to={`${jsPluginAddress(legacyTarget(plugins.data ?? [], name))}${search}`} replace />;
+}
+
+/** `/plugins/<owner>/<name>?<query>`: one installed JS plugin in its own tab. The URL and its query are the view: the
  *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). */
 export function JsPluginPage() {
-  const { name = "" } = useParams();
+  const { owner = "", name = "" } = useParams();
+  const id = `${owner}/${name}`;
   const { search } = useLocation();
   const [, setSearchParams] = useSearchParams();
   const plugins = useJsPlugins();
@@ -39,7 +71,7 @@ export function JsPluginPage() {
   const [frameKey, setFrameKey] = useState(0);
   // The frame reads the address once per start: a query the plugin wrote itself must not start it again.
   const [frameQuery, setFrameQuery] = useState(search);
-  const item = plugins.data?.find((row) => row.name === name);
+  const item = plugins.data?.find((row) => row.id === id);
 
   if (plugins.isPending) {
     return (
@@ -60,7 +92,7 @@ export function JsPluginPage() {
   if (!item) {
     return (
       <Screen title="Plugin">
-        <Notice tone="warning" title={`No JS plugin named ${name} is installed`}>
+        <Notice tone="warning" title={`No JS plugin ${id} is installed`}>
           Install one with a command in a terminal; the Plugins page, tab JS plugins, shows the command.
         </Notice>
       </Screen>
@@ -89,7 +121,7 @@ export function JsPluginPage() {
   return (
     <Screen
       title={title ?? item.title}
-      subtitle={`${item.name} ${item.version}`}
+      subtitle={`${item.id} ${item.version}`}
       aside={
         <Stack direction="row" gap={2} align="center" wrap>
           <Badge label={LABEL[run.state]} tone={TONE[run.state]} dot announce />
@@ -112,7 +144,7 @@ export function JsPluginPage() {
         ) : null}
         <div style={{ height: "calc(100vh - 260px)", minHeight: 480 }}>
           <JsPluginFrame
-            key={`${item.name}@${item.version}@${item.commit ?? ""}@${frameKey}`}
+            key={`${item.id}@${item.version}@${item.commit ?? ""}@${frameKey}`}
             item={item}
             query={frameQuery}
             onTitle={setTitle}

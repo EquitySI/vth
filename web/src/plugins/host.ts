@@ -42,6 +42,8 @@ export interface Run {
 export const SILENCE_MS = 30_000;
 
 export interface HostOptions {
+  /** The owner and the name of the plugin id `<owner>/<name>` (Spec 41 section 8.5). */
+  owner: string;
   name: string;
   version: string;
   permissions: readonly string[];
@@ -136,7 +138,8 @@ export function createHost(options: HostOptions): Host {
   const summaryLimit = new RateLimit(1, USAGE_SUMMARY_EVERY_MS);
   const visible = options.visible ?? pageVisible;
   let reads: LocalReads | null = options.reads.local ?? null;
-  const localReads = (): LocalReads => (reads ??= gatewayReads(options.name, now));
+  const pluginId = `${options.owner}/${options.name}`;
+  const localReads = (): LocalReads => (reads ??= gatewayReads(pluginId, now));
   // Local-data subscriptions wait while the tab is hidden and send one event at once when it is shown again.
   const stopListening = (options.onVisible ?? pageListener)(() => {
     for (const found of subscriptions.values()) {
@@ -276,7 +279,7 @@ export function createHost(options: HostOptions): Host {
           reported = { state: "running", detail: null };
           publish();
         }
-        return send({ id, result: { host_api: hostApi, theme: options.theme(), name: options.name, version: options.version } });
+        return send({ id, result: { host_api: hostApi, theme: options.theme(), owner: options.owner, name: options.name, version: options.version } });
       case "market.datasets":
         return send({ id, result: await options.reads.datasets() });
       case "market.history":

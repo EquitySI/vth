@@ -51,7 +51,9 @@ def client(home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     for name in ("data", "alphas", "profiles"):
         (data / name).mkdir(parents=True)
     settings: Settings = load_settings({"VT_HOME": str(data)}).ensure()
-    with TestClient(create_app(settings, web_dist=None), headers=HEADERS) as started:
+    # No built web UI: its fallback would answer an unmatched path with index.html.
+    app = create_app(settings, web_dist=home / "no-web-ui")
+    with TestClient(app, headers=HEADERS) as started:
         yield started
 
 
@@ -144,6 +146,8 @@ def test_the_list_of_the_command_is_the_list_of_the_route(
     _install(path=str(_local(tmp_path)))
     body = _listing(client)
     expected = plugin_js.js_list()
+    # The route adds the plugin id <owner>/<name> to each item (PLG-20); the rest is the command's.
+    assert [item.pop("id") for item in body["items"]] == [f"equitysi/{NAME}"]
     assert {key: body[key] for key in expected} == expected
 
 

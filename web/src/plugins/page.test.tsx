@@ -1,11 +1,15 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { JsPluginPage } from "./JsPluginPage";
+import type { JsPluginItem } from "../api/plugins";
+import { hasScreen, routeTableOf, withoutPlugins } from "../components/workspace/routeTable";
+import { systemRoutes } from "../routes/system";
+import { JsPluginPage, JsPluginRedirect, legacyTarget } from "./JsPluginPage";
 import { JsPluginsPanel } from "./JsPluginsPanel";
 
 const ITEM = {
+  id: "equitysi/demo",
   name: "demo",
   title: "Demo",
   version: "1.0.0",
@@ -30,18 +34,27 @@ vi.mock("./JsPluginFrame", async () => {
   };
 });
 
+let items: unknown[] = [ITEM];
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [ITEM] }), { status: 200 })));
+  items = [ITEM];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items }), { status: 200 })));
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function view(ui: React.ReactElement, at = "/plugins/js/demo") {
+function Where() {
+  const location = useLocation();
+  const how = useNavigationType();
+  return <p data-testid="where">{`${how} ${location.pathname}${location.search}`}</p>;
+}
+
+function view(ui: React.ReactElement, at = "/plugins/equitysi/demo") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[at]}>
         <Routes>
-          <Route path="/plugins/js/:name" element={ui} />
+          <Route path="/plugins/js/:name" element={<JsPluginRedirect />} />
+          <Route path="/plugins/:owner/:name" element={<>{ui}<Where /></>} />
           <Route path="*" element={ui} />
         </Routes>
       </MemoryRouter>
@@ -49,15 +62,53 @@ function view(ui: React.ReactElement, at = "/plugins/js/demo") {
   );
 }
 
+const row = (id: string): JsPluginItem => {
+  const [, name = ""] = id.split("/");
+  return { ...(ITEM as JsPluginItem), id, name };
+};
+
 describe("a JS plugin tab on the PC", () => {
   it("shows the state of the plugin with Retry now", async () => {
     view(<JsPluginPage />);
     expect(await screen.findByText(/boom/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Retry now" })).toBeInTheDocument();
+    expect(screen.getByText("equitysi/demo 1.0.0")).toBeInTheDocument();
   });
-  it("lists the plugins with the install command", async () => {
+  it("opens only the plugin of the owner in the address", async () => {
+    view(<JsPluginPage />, "/plugins/someone/demo");
+    expect(await screen.findByText("No JS plugin someone/demo is installed")).toBeInTheDocument();
+  });
+  it("lists the plugins by id with the install command", async () => {
     view(<JsPluginsPanel />, "/plugins");
     await screen.findByText("Demo");
+    expect(screen.getByText("equitysi/demo 1.0.0")).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("Install a JS plugin").length).toBe(1));
+  });
+});
+
+describe("the address before the owner", () => {
+  it("replaces /plugins/js/<name> with /plugins/<owner>/<name> and keeps the query", async () => {
+    view(<JsPluginPage />, "/plugins/js/demo?symbol=AAA");
+    expect(await screen.findByTestId("where")).toHaveTextContent("REPLACE /plugins/equitysi/demo?symbol=AAA");
+  });
+  it("finds a plugin of another owner when it is the only one of that name", async () => {
+    items = [{ ...ITEM, id: "kimnt93/demo" }];
+    view(<JsPluginPage />, "/plugins/js/demo");
+    expect(await screen.findByTestId("where")).toHaveTextContent("REPLACE /plugins/kimnt93/demo");
+  });
+  it("prefers the official owner, and names it when no plugin or several match", () => {
+    expect(legacyTarget([row("kimnt93/demo"), row("equitysi/demo")], "demo")).toBe("equitysi/demo");
+    expect(legacyTarget([row("kimnt93/demo"), row("other/demo")], "demo")).toBe("equitysi/demo");
+    expect(legacyTarget([row("kimnt93/chart")], "demo")).toBe("equitysi/demo");
+  });
+});
+
+describe("the routes of a plugin", () => {
+  const table = routeTableOf(systemRoutes);
+  it("has the owner route and the old one on the PC, and neither on a phone or a tablet", () => {
+    for (const address of ["/plugins/equitysi/yahoo-chart", "/plugins/js/yahoo-chart", "/plugins/kimnt93/dnse-data?x=1"]) {
+      expect(hasScreen(table, address)).toBe(true);
+      expect(hasScreen(withoutPlugins(table), address)).toBe(false);
+    }
   });
 });

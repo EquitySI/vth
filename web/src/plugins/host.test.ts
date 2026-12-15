@@ -16,6 +16,7 @@ function make(permissions: string[] = ["market.read"]) {
     history: vi.fn(async () => history),
   };
   const host = createHost({
+    owner: "equitysi",
     name: "demo",
     version: "1.0.0",
     permissions,
@@ -55,7 +56,7 @@ describe("the host", () => {
     host.handle(call(1, "hello"));
     host.handle(call(2, "market.history", { dataset: "d1", symbols: ["AAA"] }));
     await settle();
-    expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, result: { host_api: 1, theme: "dark", name: "demo", version: "1.0.0" } });
+    expect(sent[0]).toEqual({ protocol: PROTOCOL, id: 1, result: { host_api: 1, theme: "dark", owner: "equitysi", name: "demo", version: "1.0.0" } });
     expect(sent[1]?.result).toEqual(history);
     expect(reads.history).toHaveBeenCalledWith({ dataset: "d1", symbols: ["AAA"] });
   });
@@ -79,7 +80,8 @@ describe("the host", () => {
     let clock = 1000;
     const sent: Record<string, any>[] = [];
     const host = createHost({
-      name: "demo",
+      owner: "equitysi",
+    name: "demo",
       version: "1.0.0",
       permissions: [],
       theme: () => "light",
@@ -253,6 +255,7 @@ function local(permissions: string[], extra: Partial<HostOptions> = {}, hostApi 
     } satisfies LocalReads,
   };
   const host = createHost({
+    owner: "equitysi",
     name: "monitor",
     version: "1.0.0",
     permissions,
@@ -360,7 +363,8 @@ describe("the permission of host API 2", () => {
   it("infers host API 2 from a local permission when the tab does not say", async () => {
     const sent: Record<string, any>[] = [];
     const host = createHost({
-      name: "monitor", version: "1.0.0", permissions: ["system.read"], theme: () => "dark",
+      owner: "equitysi",
+    name: "monitor", version: "1.0.0", permissions: ["system.read"], theme: () => "dark",
       reads: { datasets: async () => [], history: async () => history, local: { system: async () => sample(), usage: async () => summary() } },
       reply: (message) => sent.push(message), setTitle: () => undefined, onVisible: () => () => undefined,
     });

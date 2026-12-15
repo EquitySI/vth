@@ -38,6 +38,7 @@ OUTSIDE_API = {
     "/docs/oauth2-redirect",
     "/redoc",
     "/assets",
+    "/plugins-static/{owner}/{name}/{version}/{path:path}",
     "/plugins-static/{name}/{version}/{path:path}",
     "/{path:path}",
     "/.well-known/oauth-protected-resource",
