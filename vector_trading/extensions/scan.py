@@ -20,7 +20,7 @@ import ipaddress
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Final
 
@@ -118,6 +118,7 @@ _JS_SAFE_CALLS = frozenset({"cancelAnimationFrame", "cancelIdleCallback"})
 _PROC_MODULES = frozenset({"subprocess", "socket"})
 _PROC_CALLS = frozenset({"os.system", "os.popen", "eval", "exec", "pickle.loads", "pickle.load"})
 _NET_MODULES = frozenset({"requests", "urllib.request", "httpx", "aiohttp", "urllib3"})
+_TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 
 
 @dataclass(frozen=True)
@@ -262,11 +263,72 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
+def _bound_names(tree: ast.AST) -> Iterator[tuple[str, bool]]:
+    """Every name the file binds, with whether the binding is ``from typing import
+    TYPE_CHECKING`` or ``import typing`` (``typing_extensions`` too), with no ``as``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            yield node.id, False
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node.name, False
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            yield from ((name, False) for name in node.names)
+        elif isinstance(node, ast.arg):
+            yield node.arg, False
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            yield node.name, False
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            yield node.rest, False
+        elif isinstance(node, ast.ImportFrom):
+            typing = node.module in _TYPING_MODULES and not node.level
+            for alias in node.names:
+                plain = typing and alias.name == "TYPE_CHECKING" and alias.asname is None
+                yield alias.asname or alias.name, plain
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                plain = alias.name in _TYPING_MODULES and alias.asname is None
+                yield alias.asname or alias.name.partition(".")[0], plain
+
+
+def _type_checking_imports(tree: ast.AST) -> set[int]:
+    """The ids of the import nodes only a type checker runs: in the body (never the ``else``) of
+    ``if TYPE_CHECKING:`` (imported by ``from typing import TYPE_CHECKING``) or ``if
+    typing.TYPE_CHECKING:`` (``import typing``). Nothing is skipped when the file binds the name
+    or the module any other way, sets an attribute ``TYPE_CHECKING`` or names it in a string
+    (``setattr``): then the condition could be true when the code runs."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and node.value == "TYPE_CHECKING":
+            return set()
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "TYPE_CHECKING"
+            and not isinstance(node.ctx, ast.Load)
+        ):
+            return set()
+    plain: dict[str, bool] = {}
+    for name, allowed in _bound_names(tree):
+        plain[name] = plain.get(name, True) and allowed
+    tests = {"TYPE_CHECKING"} if plain.get("TYPE_CHECKING") else set()
+    tests.update(f"{m}.TYPE_CHECKING" for m in _TYPING_MODULES if plain.get(m))
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and _dotted(node.test) in tests:
+            for branch in node.body:
+                found.update(
+                    id(inner)
+                    for inner in ast.walk(branch)
+                    if isinstance(inner, ast.Import | ast.ImportFrom)
+                )
+    return found
+
+
 def _python_rules(path: str, tree: ast.AST, ctx: Context) -> list[Finding]:
     """``HC-PROC``, ``HC-NET``, ``HC-PANDAS`` and the built-in nudges, from the syntax tree of a
-    file of the package (``src/``); tests may use what they like."""
+    file of the package (``src/``); tests may use what they like. ``HC-NET`` skips an import that
+    only a type checker runs (``_type_checking_imports``)."""
     out: list[Finding] = []
     in_src = path.startswith("src/")
+    typing_only = _type_checking_imports(tree) if in_src and ctx.type == "data" else set()
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         modules: list[str] = []
@@ -280,7 +342,8 @@ def _python_rules(path: str, tree: ast.AST, ctx: Context) -> list[Finding]:
                 continue
             if ctx.type in ("execution", "data") and top in _PROC_MODULES:
                 out.append(Finding(path, line, "HC-PROC", f"imports {module}."))
-            if ctx.type == "data" and (module in _NET_MODULES or top in _NET_MODULES - {"urllib"}):
+            net = module in _NET_MODULES or top in _NET_MODULES - {"urllib"}
+            if ctx.type == "data" and net and id(node) not in typing_only:
                 out.append(
                     Finding(path, line, "HC-NET",
                             f"imports {module}; read the network through self.http.")
