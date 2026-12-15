@@ -100,7 +100,8 @@ export function listing(entries: CatalogItem[] = [YAHOO, DNSE, EXEC, BUILT_IN, T
   return { schema: "vt.plugins.catalog.v1", kind: "all", revision: SHA, checked_at: "2026-12-15T09:00:00Z", changes: "terminal", reason: null, entries };
 }
 
-const TERMINAL = { changes: "terminal" as const, reason: "not_ui_session", message: "type vth plugins install <id> on your own terminal" };
+const TERMINAL = { changes: "terminal" as const, reason: "no_terminal", message: "type vth plugins install <id> on your own terminal" };
+const PAIR = { changes: "pair" as const, reason: "not_ui_session", message: "pair this page: the code shows on the terminal that runs vth serve" };
 
 export function offers(over: Partial<ChangeOffers> = {}): ChangeOffers {
   return {
@@ -109,9 +110,15 @@ export function offers(over: Partial<ChangeOffers> = {}): ChangeOffers {
     install_mode: "pip_wheel",
     git: "2.47",
     kinds: { js: { changes: "click", reason: null, message: null }, python: TERMINAL, profile: TERMINAL, dataset: TERMINAL },
+    ui_session: { paired: false, expires_at: null, can_pair: false },
     confirm_seconds: 120,
     ...over,
   };
+}
+
+/** A server in the foreground of its terminal: a package, a profile and a dataset change after a pairing. */
+export function pairable(over: Partial<ChangeOffers> = {}): ChangeOffers {
+  return offers({ kinds: { js: { changes: "click", reason: null, message: null }, python: PAIR, profile: PAIR, dataset: PAIR }, ui_session: { paired: false, expires_at: null, can_pair: true }, ...over });
 }
 
 export function prepared(request: ChangeRequest, over: Partial<ChangePrepared["review"]> = {}, expires = "2099-01-01T00:00:00Z"): ChangePrepared {
@@ -150,7 +157,9 @@ export function fakeApi(data: { catalog?: CatalogListing; offers?: ChangeOffers;
     prepare: vi.fn(async (request: ChangeRequest) => (data.review ? data.review(request) : prepared(request))),
     apply: vi.fn(async (_confirm: string) => ({ job_id: "job-1" })),
     job: vi.fn(async (_id: string) => ({ state: "succeeded" as const, stage: "verify" as const, result: null, error: null })),
-    pin: vi.fn(async (_name: string, version: string | null) => ({ pinned: version !== null, version })),
+    pin: vi.fn(async (_name: string, version: string | null, _kind?: string) => ({ pinned: version !== null, version })),
+    pair: vi.fn(async () => ({ pairing: "terminal" as const, expires_at: "2099-01-01T00:02:00Z" })),
+    confirm: vi.fn(async (_code: string) => ({ paired: true as const, expires_at: "2099-01-01T00:15:00Z", can_pair: true })),
     installedJs: vi.fn(async () => []),
   } satisfies PluginsApi;
   return api;

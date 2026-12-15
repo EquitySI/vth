@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
-import { actionFor, cliLine, compareVersions, displayId, familyOf, NOT_LOCAL, NOT_YET, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
-import { BUILT_IN, DNSE, EXEC, item, offers, TIGHT, YAHOO } from "./testing";
+import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
+import { BUILT_IN, DNSE, EXEC, item, offers, pairable, TIGHT, YAHOO } from "./testing";
 
 describe("an id as a person reads it", () => {
   it("turns the package dot into a slash and keeps a plugin id", () => {
@@ -17,23 +17,20 @@ describe("an id as a person reads it", () => {
 });
 
 describe("what this PC offers per kind", () => {
-  it("offers the click for a JS plugin and the command with its reason for the other kinds", () => {
+  it("offers the click for a JS plugin and the command with its reason when the server cannot show a code", () => {
     expect(offerOf(offers(), "js")).toEqual({ state: "click" });
     for (const family of ["python", "profile", "dataset"] as const) {
-      expect(offerOf(offers(), family)).toEqual({ state: "command", reason: NOT_YET });
+      expect(offerOf(offers(), family)).toEqual({ state: "command", reason: NO_TERMINAL });
     }
   });
-  it("keeps a package, a profile and a dataset on the command whatever the server offers (this page does not pair)", () => {
-    const kinds = offers().kinds;
-    for (const changes of ["click", "pair"] as const) {
-      const reason = changes === "click" ? null : "not_ui_session";
-      const paired = offers({ kinds: { ...kinds, python: { changes, reason, message: "x" }, profile: { changes, reason, message: "x" }, dataset: { changes, reason, message: "x" } } });
-      for (const family of ["python", "profile", "dataset"] as const) {
-        expect(offerOf(paired, family)).toEqual({ state: "command", reason: NOT_YET });
-      }
+  it("offers a package, a profile and a dataset by pairing, and by click once paired", () => {
+    for (const family of ["python", "profile", "dataset"] as const) {
+      expect(offerOf(pairable(), family)).toEqual({ state: "pair" });
+      const kinds = { ...pairable().kinds, [family]: { changes: "click", reason: null, message: null } };
+      expect(offerOf(pairable({ kinds }), family)).toEqual({ state: "click" });
     }
-    const away = offers({ kinds: { ...kinds, python: { changes: "terminal", reason: "no_terminal", message: "x" } } });
-    expect(offerOf(away, "python")).toEqual({ state: "command", reason: NOT_YET });
+    // A JS plugin never pairs.
+    expect(offerOf(pairable({ kinds: { ...pairable().kinds, js: { changes: "pair", reason: "not_ui_session", message: "x" } } }), "js").state).toBe("command");
   });
   it("offers nothing on a page that is not the PC's own, or before the offers are read", () => {
     expect(offerOf(offers({ local: false }), "js")).toEqual({ state: "none", reason: NOT_LOCAL });
@@ -117,6 +114,10 @@ describe("the command line", () => {
     expect(cliLine(EXEC, "0.1.0")).toBe("vth plugins install equitysi/exec --version 0.1.0");
     expect(cliLine(TIGHT, "1.0.0")).toBe("vth plugins install kimnt93/vn-tight --version 1.0.0");
     expect(cliLine(BUILT_IN, "1.0.0")).toBe("vth profiles show binance_spot");
+  });
+  it("names the remove, or the version, of one change", () => {
+    expect(changeLine(EXEC, { action: "remove", version: null })).toBe("vth plugins remove equitysi/exec");
+    expect(changeLine(TIGHT, { action: "update", version: "1.0.0" })).toBe("vth plugins install kimnt93/vn-tight --version 1.0.0");
   });
   it("never carries author text", () => {
     const loud = item({ title: "x'; rm -rf ~; '", summary: "$(curl evil)" });

@@ -17,6 +17,7 @@ import {
   doneTitle,
   isDismissible,
   isExpired,
+  kindText,
   mainLabel,
   needsOf,
   permissionText,
@@ -25,6 +26,7 @@ import {
   sizeText,
   stagesOf,
   stepText,
+  stopsOf,
   titleOf,
   versionText,
   type ChangeAddress,
@@ -36,12 +38,15 @@ import {
   type Ticks,
 } from "./change";
 import { displayId, ownerOf, slugOf } from "./model";
+import { PairingBox } from "./PairingBox";
+import { pairingAt } from "./pairing";
 import { OwnerBadge } from "./parts/Badges";
 import { HostChips, IconLine, Quote } from "./parts/Hosts";
 
 // The change modal (PLG-15, the PLG-05 design): what the person reads before one click changes a plugin. The address
 // names the change; `prepare` showed this review; only the main button calls `apply`. Cancel changes nothing. Then the
-// stages of the job, and the result, the failure or the refusal.
+// stages of the job, and the result, the failure or the refusal. A package, a profile or a dataset on a page that is
+// not paired starts with the pairing box (PLG-45) and goes on to the review once the code was right.
 
 export interface ChangeDialogProps {
   flow: ChangeFlow;
@@ -55,6 +60,16 @@ export interface ChangeDialogProps {
   onReviewAgain: () => void;
   /** Open the plugin's own tab. */
   onOpen: (id: string) => void;
+  /** The command line of the change: the way when the server cannot show a pairing code. */
+  cli: string;
+  copied: string | null;
+  onCopy: (text: string) => void;
+  /** Send the typed pairing code, once. */
+  onConfirmCode: (code: string) => void;
+  /** Ask the server for a new pairing code. */
+  onAskCode: () => void;
+  /** When this page's pairing ends, for a package, a profile or a dataset; null for a JS plugin. */
+  pairedUntil: string | null;
 }
 
 export function ChangeDialog(props: ChangeDialogProps) {
@@ -72,10 +87,12 @@ export function ChangeDialog(props: ChangeDialogProps) {
       size="wide"
       onClose={props.onClose}
       dismissible={isDismissible(flow)}
-      note={phase.step === "review" ? <ReviewNote review={phase.review} ticks={phase.ticks} expired={expired} /> : undefined}
+      note={phase.step === "review" ? <ReviewNote review={phase.review} ticks={phase.ticks} expired={expired} pairedUntil={props.pairedUntil} /> : undefined}
       actions={<Actions {...props} expired={expired} />}
     >
-      {phase.step === "preparing" ? (
+      {phase.step === "pairing" ? (
+        <PairingBox pairing={phase.pairing} cli={props.cli} copied={props.copied} onCopy={props.onCopy} onConfirm={props.onConfirmCode} />
+      ) : phase.step === "preparing" ? (
         <Skeleton label="Reading the plugin from the repository" shape="detail" rows={5} slow={flow.slow} />
       ) : phase.step === "error" ? (
         <ErrorNotice title="The review could not be read" error={phase.error} onRetry={props.onReviewAgain} retryLabel="Review again" />
@@ -90,9 +107,23 @@ export function ChangeDialog(props: ChangeDialogProps) {
   );
 }
 
-function Actions({ flow, onClose, onApply, onReviewAgain, expired }: ChangeDialogProps & { expired: boolean }) {
+function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, expired }: ChangeDialogProps & { expired: boolean }) {
   const { phase } = flow;
+  const now = useNow();
   switch (phase.step) {
+    case "pairing": {
+      const pairing = pairingAt(phase.pairing, now);
+      if (pairing.state === "no_terminal") {
+        return <Button label="Close" onPress={onClose} />;
+      }
+      const again = pairing.state === "expired" || pairing.state === "locked" ? "Ask for a new code" : pairing.state === "failed" ? "Try again" : null;
+      return (
+        <>
+          <Button variant="secondary" label="Cancel" onPress={onClose} />
+          {again ? <Button label={again} onPress={onAskCode} /> : null}
+        </>
+      );
+    }
     case "preparing":
     case "error":
       return <Button variant="secondary" label="Cancel" onPress={onClose} />;
@@ -100,7 +131,7 @@ function Actions({ flow, onClose, onApply, onReviewAgain, expired }: ChangeDialo
       return (
         <>
           <Button variant="secondary" label="Cancel" onPress={onClose} />
-          {phase.refusal.kind === "forbidden" ? null : <Button label="Review again" onPress={onReviewAgain} />}
+          {phase.refusal.kind === "forbidden" ? null : <Button label={phase.refusal.kind === "unpaired" ? "Pair again" : "Review again"} onPress={onReviewAgain} />}
         </>
       );
     case "job":
@@ -137,10 +168,15 @@ function Actions({ flow, onClose, onApply, onReviewAgain, expired }: ChangeDialo
   }
 }
 
-function ReviewNote({ review, ticks, expired }: { review: Review; ticks: Ticks; expired: boolean }) {
+function ReviewNote({ review, ticks, expired, pairedUntil }: { review: Review; ticks: Ticks; expired: boolean; pairedUntil: string | null }) {
   const now = useNow();
   return (
     <Stack gap={1}>
+      {pairedUntil !== null && review.kind !== "js" ? (
+        <Text size="sm" tone="muted">
+          {`Paired with the terminal: the pairing ends in ${clockText(secondsLeft({ expires_at: pairedUntil }, now))}`}
+        </Text>
+      ) : null}
       {expired ? (
         <Text tone="warning" announce>
           This review expired. Review again.
@@ -189,7 +225,7 @@ function ReviewBody({ review, ticks, tier, busy, onTick }: { review: Review; tic
           {OWNER_NOTE}
         </Text>
       </Stack>
-      {review.action === "remove" ? <Stops /> : <Access review={review} />}
+      {review.action === "remove" ? <Stops kind={review.kind} /> : <Access review={review} />}
     </Stack>
   );
 }
@@ -199,7 +235,7 @@ function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
     <KeyValue
       columns={1}
       items={[
-        { label: "Kind", value: review.kind === "js" ? "JS plugin" : "Python package" },
+        { label: "Kind", value: kindText(review.kind) },
         { label: "Name", value: slugOf(review.id), mono: true },
         {
           label: "Owner",
@@ -213,7 +249,8 @@ function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
         { label: "Version", value: versionText(review) },
         ...(review.commit === null ? [] : [{ label: "Commit", value: review.commit, mono: true }]),
         ...(review.repo === null ? [] : [{ label: "Repository", value: review.repo, mono: true }]),
-        ...(review.action === "remove" || review.action === "use" ? [] : [{ label: "Size", value: `${plural(review.files, "file")}, ${sizeText(review.bytes)}` }]),
+        ...(review.market === null ? [] : [{ label: "Market", value: review.market, mono: true }]),
+        ...(review.action === "remove" || review.action === "use" || review.files === 0 ? [] : [{ label: "Size", value: `${plural(review.files, "file")}, ${sizeText(review.bytes)}` }]),
         ...(review.host_api === null ? [] : [{ label: "Host API", value: String(review.host_api) }]),
       ]}
     />
@@ -224,6 +261,13 @@ function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
 function Access({ review }: { review: Review }) {
   return (
     <Stack gap={4}>
+      {review.kind === "profile" ? (
+        <Stack gap={2}>
+          <Heading level={3}>What it changes</Heading>
+          <Text>{`The market rules your backtests read for ${review.market ?? "its market"}: sessions, lot size, fees and shorting.`}</Text>
+        </Stack>
+      ) : null}
+      {review.kind === "js" ? (
       <Stack gap={2}>
         <Heading level={3}>What it can do</Heading>
         {review.permissions.length === 0 ? <Text tone="muted">It asks for no permission.</Text> : null}
@@ -248,14 +292,17 @@ function Access({ review }: { review: Review }) {
           </>
         ) : null}
       </Stack>
+      ) : null}
       <Stack gap={2}>
         <Heading level={3}>Connects to</Heading>
         {review.connect.length === 0 ? <Text>Nothing: it cannot reach the internet.</Text> : <HostChips label={`${displayId(review.id)} connects to`} origins={review.connect} stacked />}
       </Stack>
-      <Stack gap={2}>
-        <Heading level={3}>Sends</Heading>
-        {review.sends.trim() === "" ? <Text tone="danger">The plugin did not say what it sends, or to whom.</Text> : <Quote by="The plugin's own words, from its manifest">{review.sends}</Quote>}
-      </Stack>
+      {review.kind === "js" || review.kind === "dataset" ? (
+        <Stack gap={2}>
+          <Heading level={3}>Sends</Heading>
+          {review.sends.trim() === "" ? <Text tone="danger">The plugin did not say what it sends, or to whom.</Text> : <Quote by="The plugin's own words, from its manifest">{review.sends}</Quote>}
+        </Stack>
+      ) : null}
       {review.credentials.length > 0 ? (
         <Stack gap={2}>
           <Heading level={3}>Credentials it can read</Heading>
@@ -294,16 +341,15 @@ function Widened({ review, tick }: { review: Review; tick: ReactNode }) {
   );
 }
 
-function Stops() {
+function Stops({ kind }: { kind: string }) {
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      <IconLine icon="close" tone="danger">
-        Its own tab, and every place that opens it
-      </IconLine>
-      <IconLine icon="close" tone="danger">
-        Its files in the plugin folder of this PC, every version
-      </IconLine>
+      {stopsOf(kind).map((line) => (
+        <IconLine key={line} icon="close" tone="danger">
+          {line}
+        </IconLine>
+      ))}
     </Stack>
   );
 }
@@ -330,7 +376,7 @@ function Progress({ review, job, onOpen }: { review: Review; job: Job; onOpen: (
         <Notice
           tone="success"
           title={doneTitle({ action: request.action, id: request.id, version: review.to })}
-          action={request.action === "remove" ? undefined : { label: "Open", onPress: () => onOpen(request.id), variant: "secondary" }}
+          action={request.action === "remove" || job.kind !== "js" ? undefined : { label: "Open", onPress: () => onOpen(request.id), variant: "secondary" }}
         />
       ) : null}
       {job.state === "failed" ? (
@@ -353,6 +399,7 @@ function Progress({ review, job, onOpen }: { review: Review; job: Job; onOpen: (
 
 const REFUSED_TITLE: Record<Refusal["kind"], string> = {
   forbidden: "FORBIDDEN: this page cannot change plugins",
+  unpaired: "The pairing of this page ended",
   expired: "This review expired",
   stale: "The plugin changed since you reviewed it",
 };

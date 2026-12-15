@@ -1,7 +1,7 @@
 import type { CatalogItem } from "../../api/plugins";
 import { CopyCode, Icon } from "../../design/primitives";
 import css from "./installmethod.module.css";
-import { cliLine, familyOf, NOT_YET, ownerOf, shortCommit, slugOf, type Offer } from "./model";
+import { cliLine, familyOf, NO_TERMINAL, ownerOf, shortCommit, slugOf, type Offer } from "./model";
 
 // How an item is installed (PLG-30, the PLG-29 design), always under what it is. Two parts, both built by the page
 // from the catalog's id, kind, version, folder and commit and never from what the author wrote: the command line (the
@@ -31,9 +31,9 @@ const COMMAND = /^(python|vth) /;
 const lineOf = (text: string): ManualLine => ({ text, command: COMMAND.test(text) });
 
 /** Why the command cannot work here: no git, the desktop bundle, Windows, or a page that is not this PC's own. A kind
- * the page cannot change yet by click (`not_ui_session`) still installs from the terminal, so that is no refusal. */
+ * the page cannot pair for (`no_terminal`) still installs from the terminal, so that is no refusal. */
 export function refusalOf(offer: Offer): string | null {
-  return offer.state === "click" || offer.reason === NOT_YET ? null : offer.reason;
+  return offer.state === "click" || offer.state === "pair" || offer.reason === NO_TERMINAL ? null : offer.reason;
 }
 
 function manualOf(item: CatalogItem, version: string): string[] {

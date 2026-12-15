@@ -1,11 +1,13 @@
-import { reasonOf as refusalReason, type ChangeAction, type ChangeJobState, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import { reasonOf as refusalReason, type ChangeAction, type ChangeJobState, type ChangeKind, type ChangePrepared, type ChangeStage } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { formatCount, plural } from "../shared/format";
 import { displayId, shortCommit } from "./model";
+import { pairingStep, type Pairing, type PairingAction } from "./pairing";
 
 // The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
 // button works, how long a review is good for, the stages of the job, and the modal's reducer. Two steps like the API:
-// `prepare` shows the review, and only the main button calls `apply`.
+// `prepare` shows the review, and only the main button calls `apply`. A package, a profile or a dataset on a page that
+// is not paired yet starts with the pairing box (PLG-45), then goes on to the same review.
 
 /** What the address asks the modal to review: `install:equitysi/system-monitor@1.0.0`, `remove:kimnt93/demo`. */
 export interface ChangeAddress {
@@ -51,6 +53,34 @@ export const cannotDoOf = (permissions: readonly string[]): readonly string[] =>
 
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 
+/** What a remove takes away, per kind. */
+export function stopsOf(kind: string): readonly string[] {
+  switch (kind) {
+    case "js":
+      return ["Its own tab, and every place that opens it", "Its files in the plugin folder of this PC, every version"];
+    case "profile":
+      return ["Its market profile in your profiles folder: a backtest that names its market no longer runs"];
+    case "dataset":
+      return ["The dataset it made, and its bars: a backtest that reads it no longer runs"];
+    default:
+      return ["What it adds to vth: its data source, execution algorithms or broker connector", "The package in the Python environment of vth"];
+  }
+}
+
+/** The kind of a review, in words: every package kind is a Python package. */
+export function kindText(kind: string): string {
+  switch (kind) {
+    case "js":
+      return "JS plugin";
+    case "profile":
+      return "Market profile";
+    case "dataset":
+      return "Dataset";
+    default:
+      return "Python package";
+  }
+}
+
 export const RUNS_CODE_BANNER = "This runs code on this computer with your rights";
 
 /** The review of one change, flattened for the modal. */
@@ -74,11 +104,13 @@ export interface Review {
   sends: string;
   credentials: string[];
   widened: { permissions: string[]; hosts: string[] } | null;
+  /** A profile: the market it holds the rules of. */
+  market: string | null;
 }
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
-  const manifest = review.manifest ?? {};
+  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown } = review.manifest ?? {};
   const widened = review.widened;
   const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts] } : null;
   return {
@@ -102,6 +134,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     credentials: manifest.credentials ?? [],
     // What an update adds over the installed version; a first install has nothing to widen.
     widened: review.from_version !== null && added && (added.permissions.length > 0 || added.hosts.length > 0) ? added : null,
+    market: typeof manifest.market_id === "string" ? manifest.market_id : null,
   };
 }
 
@@ -227,20 +260,29 @@ export const STAGE_TEXT: Record<ChangeStage, string> = {
 /** The stages of a JS change: a plugin has no check child. */
 export const JS_STAGES: readonly ChangeStage[] = ["resolve", "inspect", "stage", "install", "verify"];
 
+/** The stages of a package install or update: the check child loads the staged package. */
+export const PACKAGE_STAGES: readonly ChangeStage[] = ["resolve", "inspect", "stage", "check", "install", "verify"];
+
+const stagesOfKind = (kind: ChangeKind | undefined, action: ChangeAction | undefined): readonly ChangeStage[] =>
+  kind === "python" && action !== "remove" ? PACKAGE_STAGES : JS_STAGES;
+
 export type StageState = "waiting" | "running" | "done" | "failed";
 
 /** A change that was applied, as the page follows it. */
 export interface Job {
   id: string;
+  /** What changes: the stages differ for a package. */
+  kind: ChangeKind;
   request: ChangeAddress;
   state: ChangeJobState["state"];
   stage: ChangeStage | null;
   error: string | null;
 }
 
-export function stagesOf(job: Pick<Job, "state" | "stage">): { id: ChangeStage; state: StageState }[] {
-  const at = job.stage === null ? -1 : JS_STAGES.indexOf(job.stage);
-  return JS_STAGES.map((id, index) => {
+export function stagesOf(job: Pick<Job, "state" | "stage"> & Partial<Pick<Job, "kind" | "request">>): { id: ChangeStage; state: StageState }[] {
+  const all = stagesOfKind(job.kind, job.request?.action);
+  const at = job.stage === null ? -1 : all.indexOf(job.stage);
+  return all.map((id, index) => {
     if (job.state === "succeeded") {
       return { id, state: "done" as const };
     }
@@ -254,7 +296,7 @@ export function stagesOf(job: Pick<Job, "state" | "stage">): { id: ChangeStage; 
   });
 }
 
-export function stepText(job: Pick<Job, "state" | "stage">): string {
+export function stepText(job: Parameters<typeof stagesOf>[0]): string {
   const stages = stagesOf(job);
   const at = stages.findIndex((stage) => stage.state === "running" || stage.state === "failed");
   return `Step ${at >= 0 ? at + 1 : stages.length} of ${stages.length}`;
@@ -277,8 +319,9 @@ export function stripText(job: Job): string {
 
 // ---- a call that did nothing ----
 
-/** Why `apply` did nothing. `expired` and `stale` are fixed by reading the review again; `forbidden` is not. */
-export type RefusalKind = "expired" | "stale" | "forbidden";
+/** Why `apply` did nothing. `expired` and `stale` are fixed by reading the review again, `unpaired` (the 15 minutes
+ * of the pairing ended) by pairing again; `forbidden` is not. */
+export type RefusalKind = "expired" | "stale" | "unpaired" | "forbidden";
 
 export interface Refusal {
   kind: RefusalKind;
@@ -292,13 +335,15 @@ export function refusalOf(error: ErrorView): Refusal | null {
     return null;
   }
   const reason = refusalReason(error);
-  const kind: RefusalKind = reason === "confirm_expired" ? "expired" : reason !== null && STALE.includes(reason) ? "stale" : "forbidden";
+  const kind: RefusalKind =
+    reason === "confirm_expired" ? "expired" : reason === "not_ui_session" ? "unpaired" : reason !== null && STALE.includes(reason) ? "stale" : "forbidden";
   return { kind, message: error.message };
 }
 
 // ---- the modal's state ----
 
 export type ChangePhase =
+  | { step: "pairing"; pairing: Pairing }
   | { step: "preparing" }
   | { step: "review"; review: Review; ticks: Ticks }
   | { step: "applying"; review: Review; ticks: Ticks }
@@ -315,6 +360,10 @@ export interface ChangeFlow {
 
 export type FlowAction =
   | { type: "start"; key: string }
+  /** Start with the pairing box: the page is not paired for this kind. */
+  | { type: "pair"; key: string }
+  /** A step of the pairing box of the flow `key` (an answer that comes after the flow moved on is dropped). */
+  | { type: "pairing"; key: string; action: PairingAction }
   | { type: "slow" }
   | { type: "prepared"; review: Review }
   | { type: "tick"; need: Need; on: boolean }
@@ -331,11 +380,16 @@ export function changeFlow(flow: ChangeFlow | null, action: FlowAction): ChangeF
   if (action.type === "start") {
     return { key: action.key, slow: false, phase: { step: "preparing" } };
   }
+  if (action.type === "pair") {
+    return { key: action.key, slow: false, phase: { step: "pairing", pairing: { state: "asking" } } };
+  }
   if (flow === null) {
     return null;
   }
   const { phase } = flow;
   switch (action.type) {
+    case "pairing":
+      return phase.step === "pairing" && flow.key === action.key ? { ...flow, phase: { step: "pairing", pairing: pairingStep(phase.pairing, action.action) } } : flow;
     case "slow":
       return phase.step === "preparing" ? { ...flow, slow: true } : flow;
     case "prepared":

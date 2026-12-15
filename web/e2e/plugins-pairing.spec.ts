@@ -1,0 +1,223 @@
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Pairing the Plugins page (PLG-45, docs/api/plugins-changes.md "Pairing the page"), on a server of its own that can
+// pair (plugin_catalog.py serve-paired): its terminal is a file, where the spec reads the code as a person reads it.
+// A Python package, a profile and a dataset are installed by click, each through the same review modal, after the page
+// was paired with the code; then each is removed. The package is a real prebuilt wheel, installed by pip into the
+// fixture's own Python environment. No network.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..", "..");
+const python = () => [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+    });
+  });
+}
+
+let work = "";
+let server: ChildProcess | undefined;
+let base = "";
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  work = mkdtempSync(join(tmpdir(), "vth-plugins-pairing-"));
+  if (!existsSync(join(root, "web", "dist", "index.html"))) {
+    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
+  }
+  const port = await freePort();
+  server = spawn(python(), [join(here, "plugin_catalog.py"), work, "serve-paired", String(port)], {
+    cwd: root,
+    env: { ...process.env, PYTHONPATH: root },
+    stdio: "ignore",
+  });
+  base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    try {
+      if ((await fetch(`${base}/healthz`)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  throw new Error("the server did not answer /healthz");
+});
+
+test.afterAll(async () => {
+  if (server && server.exitCode === null) {
+    const gone = new Promise((done) => server?.once("exit", done));
+    server.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+  if (work) rmSync(work, { recursive: true, force: true });
+});
+
+/** Every request the page sends: none leaves the origin. */
+function watch(page: Page) {
+  const seen: string[] = [];
+  page.on("request", (request) => seen.push(`${request.method()} ${request.url()}`));
+  return {
+    pairs: () => seen.filter((line) => line === `POST ${base}/api/v1/plugins/session/pair`).length,
+    outside: () => seen.filter((line) => !line.split(" ")[1]!.startsWith(base) && !line.split(" ")[1]!.startsWith("data:")),
+  };
+}
+
+async function plugins(browser: Browser, tab: string) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const seen = watch(page);
+  await page.goto(`${base}/plugins?tab=${tab}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
+  return { page, seen };
+}
+
+const row = (page: Page, title: string) => page.getByRole("row").filter({ has: page.getByText(title, { exact: true }) });
+
+/** The codes the server wrote on its terminal, oldest first, as `7KQ2-M9XD`. */
+function codes(): string[] {
+  const screen = join(work, "terminal.txt");
+  const text = existsSync(screen) ? readFileSync(screen, "utf8") : "";
+  return [...text.matchAll(/type this code there: ([0-9A-Z]{4}-[0-9A-Z]{4})/g)].map((found) => found[1]!);
+}
+
+/** Read the new code off the terminal, as a person does, and type it into the box. */
+async function pair(dialog: Locator, before: number): Promise<string> {
+  await expect(dialog.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => codes().length, { timeout: 10_000 }).toBeGreaterThan(before);
+  const code = codes().at(-1)!;
+  const field = dialog.getByRole("textbox", { name: "Code from the terminal" });
+  await field.fill(code.toLowerCase());
+  await dialog.getByRole("button", { name: "Pair this page" }).click();
+  return code;
+}
+
+async function confirm(dialog: Locator, main: RegExp, done: string) {
+  const button = dialog.getByRole("button", { name: main });
+  await expect(button).toBeEnabled({ timeout: 60_000 });
+  await button.click();
+  await expect(dialog.getByText(done, { exact: true })).toBeVisible({ timeout: 180_000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/** The import tree of the package in the fixture's own Python environment. */
+function installedTwap(): boolean {
+  const lib = join(work, "venv", "lib");
+  return existsSync(lib) && readdirSync(lib).some((python) => existsSync(join(lib, python, "site-packages", "vth", "community_kimnt93", "twap", "__init__.py")));
+}
+
+/** What a page keeps in the browser's storage. */
+const kept = (page: Page) => page.evaluate(() => `${JSON.stringify({ ...localStorage })} ${JSON.stringify({ ...sessionStorage })}`.toUpperCase());
+
+test("a package: pair with the terminal's code, install by click through the review, then remove", async ({ browser }) => {
+  test.setTimeout(420_000);
+  const { page, seen } = await plugins(browser, "python");
+  await expect(page.getByText("Packages, profiles and datasets ask for a code first")).toBeVisible({ timeout: 30_000 });
+  await row(page, "TWAP orders").getByRole("button", { name: "Install TWAP orders" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Install kimnt93/twap 1.0.0" })).toBeVisible();
+
+  // A wrong code first: refused, the field emptied, the tries counted.
+  await expect(dialog.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => codes().length, { timeout: 10_000 }).toBe(1);
+  const wrong = codes()[0] === "0000-0000" ? "1111-1111" : "0000-0000";
+  await dialog.getByRole("textbox", { name: "Code from the terminal" }).fill(wrong);
+  await dialog.getByRole("button", { name: "Pair this page" }).click();
+  await expect(dialog.getByText("That is not the code the terminal shows. 4 tries left.")).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Code from the terminal" })).toHaveValue("");
+
+  // The right one: the same modal goes on to the review.
+  await dialog.getByRole("textbox", { name: "Code from the terminal" }).fill(codes()[0]!.toLowerCase());
+  await dialog.getByRole("button", { name: "Pair this page" }).click();
+  const code = codes()[0]!;
+  await expect(dialog.getByText("This runs code on this computer with your rights")).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText(/^Paired with the terminal: the pairing ends in 1[45]:\d\d$/)).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  expect(await kept(page)).not.toContain(code.replace("-", ""));
+  expect(await kept(page)).not.toContain(code);
+  expect(page.url().toUpperCase()).not.toContain(code.replace("-", ""));
+  await dialog.getByRole("checkbox", { name: "I understand this package runs code on this computer with my rights" }).check();
+  await confirm(dialog, /^Install kimnt93\/twap 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/twap 1.0.0");
+  expect(installedTwap()).toBe(true);
+  await expect(page.getByText("This page is paired with the terminal")).toBeVisible();
+  await expect(row(page, "TWAP orders").getByText("Up to date")).toBeVisible({ timeout: 30_000 });
+
+  // Paired for 15 minutes: the remove asks for no code.
+  await row(page, "TWAP orders").getByRole("button", { name: "More for TWAP orders" }).click();
+  await page.getByRole("menuitem", { name: /^Remove/ }).click();
+  await expect(dialog.getByText("What stops working")).toBeVisible({ timeout: 60_000 });
+  await confirm(dialog, /^Remove kimnt93\/twap$/, "Removed kimnt93/twap");
+  await expect(row(page, "TWAP orders").getByRole("button", { name: "Install TWAP orders" })).toBeVisible({ timeout: 30_000 });
+  expect(installedTwap()).toBe(false);
+  expect(seen.pairs()).toBe(1);
+  expect(codes()).toHaveLength(1);
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
+test("a profile and a dataset: one pairing, install each by click through the review, then remove", async ({ browser }) => {
+  test.setTimeout(300_000);
+  // A new browser has no paired cookie: it pairs again.
+  const { page, seen } = await plugins(browser, "profile");
+  const dialog = page.getByRole("dialog");
+  await row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" }).click();
+  const code = await pair(dialog, codes().length);
+  await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("Market profile", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
+  await confirm(dialog, /^Install kimnt93\/tight-spot 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/tight-spot 1.0.0");
+  await expect(row(page, "Tight spot").getByText("Up to date")).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("tab", { name: /^Datasets/ }).click();
+  await row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" }).click();
+  await expect(dialog.getByText("api.dnse.com.vn").first()).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByText("The symbols, the interval and the date range.")).toBeVisible();
+  await confirm(dialog, /^Install kimnt93\/vn30 1\.0\.0 \([0-9a-f]{7}\)$/, "Installed kimnt93/vn30 1.0.0");
+  await expect(row(page, "VN30 daily").getByText("Up to date")).toBeVisible({ timeout: 30_000 });
+
+  await row(page, "VN30 daily").getByRole("button", { name: "More for VN30 daily" }).click();
+  await page.getByRole("menuitem", { name: /^Remove/ }).click();
+  await confirm(dialog, /^Remove kimnt93\/vn30$/, "Removed kimnt93/vn30");
+  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" })).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("tab", { name: /^Profiles/ }).click();
+  await row(page, "Tight spot").getByRole("button", { name: "More for Tight spot" }).click();
+  await page.getByRole("menuitem", { name: /^Remove/ }).click();
+  await confirm(dialog, /^Remove kimnt93\/tight-spot$/, "Removed kimnt93/tight-spot");
+  await expect(row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" })).toBeVisible({ timeout: 30_000 });
+
+  expect(seen.pairs()).toBe(1);
+  expect(await kept(page)).not.toContain(code.replace("-", ""));
+  expect(seen.outside()).toEqual([]);
+  await page.close();
+});
+
+test("Cancel in the pairing box changes nothing, and the code it asked for is not kept", async ({ browser }) => {
+  const { page } = await plugins(browser, "dataset");
+  const dialog = page.getByRole("dialog");
+  const before = codes().length;
+  await row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" }).click();
+  await expect(dialog.getByText("A code appears in the terminal where vth serve runs. Type it here.")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => codes().length, { timeout: 10_000 }).toBe(before + 1);
+  await dialog.getByRole("textbox", { name: "Code from the terminal" }).fill(codes().at(-1)!.slice(0, 4));
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/plugins\?tab=dataset$/);
+  await expect(row(page, "VN30 daily").getByRole("button", { name: "Install VN30 daily" })).toBeVisible();
+  expect(await kept(page)).not.toContain(codes().at(-1)!.slice(0, 4));
+  await page.close();
+});
