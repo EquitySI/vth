@@ -300,14 +300,48 @@ const CASES: [name: string, controlReaches: true | string][] = [
  *  reaches no listener and that no name it asks for reaches the browser's resolver; a row named here is marked as
  *  expected to fail, so the run stays green while the path is open and fails the day a browser closes it. These paths are
  *  why local and account data stay with the official owner's plugins. */
-const OPEN: Record<Browser, Record<string, string>> = { chromium: {}, firefox: {} };
 type Browser = "chromium" | "firefox";
+type Pass = "connections" | "names";
+const PRECONNECT = "the browser preconnects to the hint's host whatever the policy: one connection, no request";
+const REFUSED = "network prediction preconnects to the host of a navigation before frame-src refuses it: one connection, no request";
+const HINT = "the browser resolves the hint's host whatever the policy";
+const OPEN: Record<Browser, Record<Pass, Record<string, string>>> = {
+  chromium: {
+    connections: {
+      "link-preconnect": PRECONNECT,
+      "a-ping": REFUSED,
+      "iframe-http": REFUSED,
+      "nav-location": REFUSED,
+      "nav-meta-refresh": REFUSED,
+    },
+    names: {
+      "link-preconnect": PRECONNECT,
+      "link-dns-prefetch": HINT,
+      "child-srcdoc-hints": `${HINT}; the DNS prefetch setting does not apply in Chromium`,
+      "self-docwrite-hints": `${HINT}; the DNS prefetch setting does not apply in Chromium`,
+      "a-ping": REFUSED,
+      "iframe-http": REFUSED,
+      "nav-location": REFUSED,
+      "nav-meta-refresh": REFUSED,
+    },
+  },
+  firefox: {
+    connections: { "link-preconnect": PRECONNECT },
+    names: {
+      "link-preconnect": PRECONNECT,
+      "child-srcdoc-hints": "a srcdoc child does not have the frame's DNS prefetch setting, so its link and DNS prefetch are resolved",
+    },
+  },
+};
 
-/** Marks the current test as expected to fail when `name` is an open path of `browser`. */
-function openPath(browser: Browser, name: string) {
-  const why = OPEN[browser][name];
+/** Marks the current test as expected to fail when `name` is an open path of `browser` in this pass. */
+function openPath(browser: Browser, pass: Pass, name: string) {
+  const why = OPEN[browser][pass][name];
   test.fail(why !== undefined, `open path in ${browser}: ${why ?? ""}`);
 }
+
+/** Whether `name` is open anywhere: its control must then show the browser really names the host. */
+const openAnywhere = (name: string) => (["chromium", "firefox"] as const).some((browser) => name in OPEN[browser].names);
 
 interface Listeners {
   udp: number;
@@ -566,7 +600,7 @@ test.describe("chromium", () => {
       row("chromium", name, "plugin", seen);
       if (controlReaches === true) expect(before.udp + before.tcp.length, `the control of ${name} reached nothing: ${before.note}`).toBeGreaterThan(0);
       // A TCP connection counts even when it carries no request: a preconnect names its host to the resolver.
-      openPath("chromium", name);
+      openPath("chromium", "connections", name);
       expect({ udp: seen.udp, tcp: seen.tcp }, `${name} in the plugin's frame: ${seen.note}`).toEqual({ udp: 0, tcp: [] });
     });
   }
@@ -577,8 +611,8 @@ test.describe("chromium names", () => {
     test(`${name}: no name the plugin's frame asks for reaches the resolver`, async () => {
       const got = await named("chromium", name, (log) => chromiumContext(log));
       // The control proves the browser does look up what these cases name; the rest are recorded.
-      if (name in OPEN.chromium || name in OPEN.firefox) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
-      openPath("chromium", name);
+      if (openAnywhere(name)) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
+      openPath("chromium", "names", name);
       expect(got.plugin, `${name} in the plugin's frame: ${got.note}`).toBe(0);
     });
   }
@@ -604,7 +638,7 @@ test.describe("firefox", () => {
       row("firefox", name, "control", await attempt(context, "control", name));
       const seen = await attempt(context, "plugin", name);
       row("firefox", name, "plugin", seen);
-      openPath("firefox", name);
+      openPath("firefox", "connections", name);
       expect({ udp: seen.udp, tcp: seen.tcp }, `${name} in the plugin's frame: ${seen.note}`).toEqual({ udp: 0, tcp: [] });
     });
   }
@@ -623,8 +657,8 @@ test.describe("firefox names", () => {
   for (const [name] of CASES) {
     test(`${name}: no name the plugin's frame asks for reaches the resolver`, async () => {
       const got = await named("firefox", name, open);
-      if (name in OPEN.chromium || name in OPEN.firefox) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
-      openPath("firefox", name);
+      if (openAnywhere(name)) expect(got.control, `the control of ${name} named nothing`).toBeGreaterThan(0);
+      openPath("firefox", "names", name);
       expect(got.plugin, `${name} in the plugin's frame: ${got.note}`).toBe(0);
     });
   }
