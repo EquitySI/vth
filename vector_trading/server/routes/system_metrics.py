@@ -2,9 +2,9 @@
 
 Read-only, behind the gateway like every other route (Spec 41 section 8.6). Only the host page
 calls it, with the plugin's id as the query parameter ``plugin=<owner>/<name>`` (a bare name is
-``vth/<name>``); the plugin's own frame has an opaque origin and no token, so it can never reach
-it. A plugin whose manifest lacks ``system.read`` is refused here as well, so the check does not
-depend on the page alone.
+``equitysi/<name>``); the plugin's own frame has an opaque origin and no token, so it can never
+reach it. A plugin whose manifest lacks ``system.read`` is refused here as well, so the check does
+not depend on the page alone.
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ def refuse(code: str, message: str, status: int) -> JSONResponse:
 
 def find_plugin(plugin: str) -> js_plugins.Installed:
     """The installed plugin of the id ``plugin``: the store's own lookup, which reads a bare name
-    as ``vth/<name>``. ``ConfigError`` when ``plugin`` is not an id, ``NotFound`` when it is not
-    installed."""
+    as ``equitysi/<name>``. ``ConfigError`` when ``plugin`` is not an id, ``NotFound`` when it is
+    not installed."""
     split_id(plugin)
     return js_plugins.find(js_plugins.plugins_root(), plugin)
 

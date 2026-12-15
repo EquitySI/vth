@@ -62,7 +62,7 @@ def js_install_from_catalog(
     progress: Progress,
     sources: Sequence[PluginSource] | None = None,
 ) -> dict[str, Any]:
-    """Install ``plugin`` (an id, or a bare name for ``vth/name``) at ``version`` (``None`` or
+    """Install ``plugin`` (an id, or a bare name for ``equitysi/name``) at ``version`` (``None`` or
     ``"latest"`` for the catalog's latest) and make it current; ``vt.plugins.js.change.v1``. A dry
     run reads and checks everything and changes nothing."""
     plugin_id = ids.normalize_js_id(plugin)

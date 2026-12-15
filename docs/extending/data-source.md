@@ -54,7 +54,12 @@ contract_revision = 1
 hosts = ["api.acme.com"]             # the hosts it contacts, lower case, no scheme
 sends = "The symbols you download and the time range, to api.acme.com."
 credentials = []                     # the fields it asks for, upper case
+adjusted = false                     # true: prices adjusted for splits and dividends
 ```
+
+`adjusted` says whether the prices are adjusted for splits and dividends (`true`) or as traded
+(`false`). Only a source declares it; `vth plugins install` accepts a source without it, but the
+community checker refuses one (`MAN-ADJUSTED`), so every source you publish declares it.
 
 `hosts` is a declaration the reader reviews, not a wall: vth does not compare it with what the code
 does, and a package is arbitrary code that can open a socket itself. The build is setuptools alone
