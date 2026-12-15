@@ -70,6 +70,7 @@ from vector_trading.extensions.rules import (
 )
 
 __all__ = [
+    "BUILT_IN_VERSION",
     "FIXTURES",
     "Report",
     "main",
@@ -79,6 +80,8 @@ __all__ = [
 
 #: The fixtures of the checker's own rules.
 FIXTURES: Final = Path(__file__).with_name("check_fixtures")
+#: The one version of a built-in profile entry (Spec 41 section 17.3): it has no version folder.
+BUILT_IN_VERSION: Final = "1.0.0"
 
 _TOP_FOLDER: Final = {"execution": "execution", "data": "data", "broker": "broker"}
 _SEMVER = re.compile(r"\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,32})?")
@@ -160,6 +163,8 @@ class Subject:
     package: PackageManifest | None = None
     project: dict[str, Any] = field(default_factory=dict)
     plugin: JsPluginManifest | None = None
+    #: The ``market_id`` of a built-in profile: the core's own profile the entry stands for.
+    built_in: str | None = None
     manifest_ok: bool = False
     syntax_ok: bool = True
 
@@ -207,8 +212,26 @@ def _versions(subject: Subject) -> None:
         version = subject.project.get("version")
         subject.versions = (version,) if isinstance(version, str) else ()
     else:
+        subject.built_in = _built_in(subject)
+        if subject.built_in is not None:
+            subject.versions = (BUILT_IN_VERSION,)
+            return
         tops = {path.split("/", 1)[0] for path in subject.files.data if "/" in path}
         subject.versions = tuple(sorted(v for v in tops if _SEMVER.fullmatch(v)))
+
+
+def _built_in(subject: Subject) -> str | None:
+    """The ``market_id`` a profile entry stands for when it is a built-in: an official entry
+    (``profiles/equitysi/<name>``) whose name, ``-`` read as ``_``, is a profile the core ships.
+    Its catalog line has the locator ``built_in`` and it holds no ``profile.yaml``."""
+    from vector_trading.services.profiles import BUILTIN_DIR
+
+    if subject.type != "profile" or not subject.official or subject.slug is None:
+        return None
+    market = subject.slug.replace("-", "_")
+    if not entries.BUILT_IN_ID.fullmatch(market) or not (BUILTIN_DIR / f"{market}.yaml").is_file():
+        return None
+    return market
 
 
 def _step_entry(subject: Subject) -> list[Finding]:
@@ -217,8 +240,11 @@ def _step_entry(subject: Subject) -> list[Finding]:
     for link in subject.files.links:
         out.append(Finding(link, 0, "ENT-FILE", "is a symbolic link; an entry holds plain files."))
     kind = CATALOG_KIND_OF[subject.type]
+    built_in = subject.built_in is not None
     try:
-        checked = entries.check_entry(kind, subject.files.data, subject.versions, files_only=True)
+        checked = entries.check_entry(
+            kind, subject.files.data, subject.versions, built_in=built_in, files_only=not built_in
+        )
         tags: tuple[str, ...] | None = checked.entry.tags
         license_id: str | None = checked.entry.license
     except ConfigError as exc:

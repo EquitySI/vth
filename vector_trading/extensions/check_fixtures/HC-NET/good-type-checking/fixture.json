@@ -1,0 +1,6 @@
+{
+  "type": "data",
+  "files": {
+    "src/vth/community_kimnt93/demo/__init__.py": "\"\"\"A demo data source: daily bars from the demo feed.\"\"\"\n\nfrom datetime import datetime\nfrom typing import TYPE_CHECKING, Any\n\nfrom vector_trading.extensions.contracts import Bar, Chunk, DownloadRequest, Market, Source\n\nif TYPE_CHECKING:\n    import httpx\n\nURL = \"https://api.demo-feed.com/v1/bars\"\n\n\nclass DemoSource(Source):\n    id = \"kimnt93-demo\"\n    name = \"Demo feed\"\n    description = \"Daily bars of the demo feed.\"\n    markets = (Market(\"spot\", \"Spot\", \"crypto\", \"USD\", \"UTC\", (\"1d\",)),)\n\n    def plan(self, request: DownloadRequest) -> list[Chunk]:\n        self.check(request)\n        return [Chunk(symbol, request.start, request.end) for symbol in request.symbols]\n\n    def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:\n        rows: list[dict[str, Any]] = self.http.get_json(URL, {\"symbol\": chunk.symbol})\n        return [\n            Bar(\n                datetime.fromisoformat(r[\"end\"]),\n                r[\"open\"],\n                r[\"high\"],\n                r[\"low\"],\n                r[\"close\"],\n                r[\"volume\"],\n            )\n            for r in rows\n        ]\n\n\ndef status(response: \"httpx.Response\") -> int:\n    return response.status_code\n"
+  }
+}

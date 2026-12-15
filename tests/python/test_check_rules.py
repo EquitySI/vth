@@ -2,7 +2,8 @@
 ``check_fixtures/<rule id>/{bad,good}/``, Spec 41 section 17).
 
 Every rule id has a fixture that breaks it and nothing else, and one that passes every rule; a rule
-without both, or a fixture that trips another rule, fails here.
+without both, or a fixture that trips another rule, fails here. A rule may have more of each, named
+``bad-<case>`` and ``good-<case>``, and every one of them is run the same way.
 """
 
 from __future__ import annotations
@@ -20,6 +21,20 @@ FIXTURES = check.FIXTURES
 IDS = [item.id for item in rules.RULES]
 #: The rules whose fixtures hold a Rust crate, which NAT-BUILD builds.
 NATIVE = frozenset({"NAT-LOCK", "NAT-DEPS", "NAT-BUILD", "HC-BUILDNET", "HC-NATIVE-NET"})
+_SIDE = re.compile(r"(bad|good)(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?")
+
+
+def _sides(prefix: str) -> list[tuple[str, str]]:
+    return [
+        (rule_id, side.name)
+        for rule_id in IDS
+        for side in sorted((FIXTURES / rule_id).iterdir())
+        if side.is_dir() and _SIDE.fullmatch(side.name) and side.name.startswith(prefix)
+    ]
+
+
+BAD = _sides("bad")
+GOOD = _sides("good")
 
 
 def _report(rule_id: str, side: str, tmp_path: Path) -> check.Report:
@@ -47,7 +62,10 @@ def test_every_rule_has_a_failing_and_a_passing_fixture_and_no_fixture_lacks_a_r
     folders = {p.name for p in FIXTURES.iterdir() if p.is_dir() and p.name != "_base"}
     assert folders == set(IDS), sorted(folders ^ set(IDS))
     for rule_id in IDS:
-        for side in ("bad", "good"):
+        sides = {p.name for p in (FIXTURES / rule_id).iterdir()}
+        assert {"bad", "good"} <= sides, rule_id
+        for side in sides:
+            assert _SIDE.fullmatch(side), (rule_id, side)
             document = json.loads((FIXTURES / rule_id / side / "fixture.json").read_text())
             assert document["type"] in rules.rule(rule_id).types, (rule_id, side)
     assert {p.name for p in (FIXTURES / "_base").iterdir()} == set(rules.TYPES)
@@ -62,19 +80,19 @@ def _needs(rule_id: str) -> None:
         pytest.skip("cargo is not installed")
 
 
-@pytest.mark.parametrize("rule_id", IDS)
-def test_the_bad_fixture_trips_only_its_rule(rule_id: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("rule_id", "side"), BAD)
+def test_the_bad_fixture_trips_only_its_rule(rule_id: str, side: str, tmp_path: Path) -> None:
     _needs(rule_id)
-    report = _report(rule_id, "bad", tmp_path)
+    report = _report(rule_id, side, tmp_path)
     assert report.rules() == {rule_id}, report.text()
     expected = 1 if rules.rule(rule_id).level == "fail" else 0
     assert report.exit_code == expected
 
 
-@pytest.mark.parametrize("rule_id", IDS)
-def test_the_good_fixture_passes_every_rule(rule_id: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("rule_id", "side"), GOOD)
+def test_the_good_fixture_passes_every_rule(rule_id: str, side: str, tmp_path: Path) -> None:
     _needs(rule_id)
-    report = _report(rule_id, "good", tmp_path)
+    report = _report(rule_id, side, tmp_path)
     assert report.findings == (), report.text()
     assert report.exit_code == 0
 

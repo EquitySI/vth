@@ -27,7 +27,7 @@ from vector_trading.extensions.rules import KIND_OF, PACKAGE_TYPES, Finding
 if TYPE_CHECKING:
     from vector_trading.extensions.check import Subject
 
-__all__ = ["step_contract"]
+__all__ = ["fixture_time", "step_contract"]
 
 _CALENDAR_WEEK: Final = ("2026-01-05", "2026-01-11")
 _CHECK_FIXTURE: Final = "tests/fixtures/check.json"
@@ -35,6 +35,8 @@ _CHECK_FIXTURE: Final = "tests/fixtures/check.json"
 STATUS_STATES: Final = ("running", "disconnected")
 _SET_STATUS = re.compile(r"\bvth\.ui\.setStatus\s*\(\s*")
 _LITERAL_STATE = re.compile(r"""\{[^{}]*?\bstate\s*:\s*(["'`])([^"'`\n]{0,40})\1""")
+_RELATIVE_DAYS = re.compile(r"-([0-9]{1,5})d")
+_RELATIVE_MAX_DAYS: Final = 3650
 
 
 @contextlib.contextmanager
@@ -104,8 +106,26 @@ def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any]] | str:
     return Http(transport=httpx.MockTransport(serve), retries=0), wanted
 
 
-def _stamp(text: Any) -> datetime:
-    when = datetime.fromisoformat(str(text))
+def fixture_time(text: Any, today: date) -> datetime:
+    """A ``start`` or ``end`` of ``check.json``: an ISO date or datetime (UTC when it names no
+    zone), or a date relative to ``today`` (the UTC day the check runs), at 00:00 UTC: ``today``,
+    or ``-<N>d`` for N days before it (N from 1 to 3650). The recorded responses are served as
+    they are: a relative date moves the request, never the vendor's rows."""
+    value = str(text).strip()
+    if value == "today":
+        return datetime.combine(today, datetime.min.time(), UTC)
+    relative = _RELATIVE_DAYS.fullmatch(value)
+    if relative is not None:
+        days = int(relative.group(1))
+        if not 1 <= days <= _RELATIVE_MAX_DAYS:
+            raise ValueError(f"{value!r}: N in -<N>d is from 1 to {_RELATIVE_MAX_DAYS}.")
+        return datetime.combine(today - timedelta(days=days), datetime.min.time(), UTC)
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"{value!r} is not a date: use an ISO date or datetime, today or -<N>d."
+        ) from exc
     return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
@@ -121,14 +141,15 @@ def _run_source(subject: Subject, cls: Any) -> list[Finding]:
     if isinstance(built, str):
         return [Finding(_CHECK_FIXTURE, 0, "CON-FRAME", built)]
     http, wanted = built
+    today = datetime.now(UTC).date()
     try:
         request = DownloadRequest(
             source=cls.id,
             market=str(wanted["market"]),
             symbols=[str(s) for s in wanted["symbols"]],
             interval=str(wanted["interval"]),
-            start=_stamp(wanted["start"]),
-            end=_stamp(wanted["end"]),
+            start=fixture_time(wanted["start"], today),
+            end=fixture_time(wanted["end"], today),
         )
         frame = cls(http).load(request, None)
     except Exception as exc:  # the author's code: any failure is a finding
@@ -155,27 +176,66 @@ def _run_package(subject: Subject) -> list[Finding]:
                             f"importing {value} failed: {type(exc).__name__}: {exc}")
                 )  # fmt: skip
                 continue
+            if subject.type == "data":
+                out.extend(_run_source(subject, target))
+                continue
             try:
-                if subject.type == "data":
-                    out.extend(_run_source(subject, target))
-                elif subject.type == "execution":
-                    testing.check_algo(target, lint=False)
-                else:
-                    testing.check_connector(target)
-            except testing.ExtensionCheckError as exc:
-                out.extend(Finding("src", 0, rule_id[subject.type], p) for p in exc.problems)
+                items = _targets(subject.type, target, value)
+            except Exception as exc:  # the author's factory, or the loader's shape rule
+                out.append(
+                    Finding("src", 0, rule_id[subject.type],
+                            f"entry point {value}: {type(exc).__name__}: {exc}")
+                )  # fmt: skip
+                continue
+            if not items:
+                what = "algorithm" if subject.type == "execution" else "connector"
+                out.append(
+                    Finding("src", 0, rule_id[subject.type],
+                            f"entry point {value} names no {what}.")
+                )  # fmt: skip
+            for item in items:
+                try:
+                    if subject.type == "execution":
+                        testing.check_algo(item, lint=False)
+                    else:
+                        testing.check_connector(item)
+                except testing.ExtensionCheckError as exc:
+                    out.extend(Finding("src", 0, rule_id[subject.type], p) for p in exc.problems)
     return out
+
+
+def _targets(type_: str, target: Any, value: str) -> list[Any]:
+    """What one entry point stands for, read as the core's loader reads it: a class (or an
+    algorithm instance), a zero-argument callable that returns one or a list, tuple or set of
+    them, or (a connector) such a collection itself. A set is taken in the order of its names."""
+    if type_ == "execution":
+        from vector_trading.services.execution import plugins as execution_plugins
+
+        package = value.partition(":")[0].strip()
+        return execution_plugins._expand(target, package)
+    found = target
+    if not isinstance(found, type) and callable(found):
+        found = found()
+    if isinstance(found, list | tuple):
+        return list(found)
+    if isinstance(found, set | frozenset):
+        return sorted(found, key=lambda item: str(getattr(item, "__qualname__", item)))
+    return [found]
 
 
 def _run_profile(subject: Subject) -> list[Finding]:
     from vector_trading import _core
-    from vector_trading.services.profiles import parse_profile
+    from vector_trading.services.profiles import BUILTIN_DIR, parse_profile
 
     out: list[Finding] = []
     for version in subject.versions:
         path = f"{version}/profile.yaml"
+        text = subject.files.text(path) or ""
+        if subject.built_in is not None:
+            path = f"built_in {subject.built_in}"
+            text = (BUILTIN_DIR / f"{subject.built_in}.yaml").read_text(encoding="utf-8")
         try:
-            profile = parse_profile(subject.files.text(path) or "")
+            profile = parse_profile(text)
             days = _core.TradingCalendar(profile).trading_days(*_CALENDAR_WEEK)
         except Exception as exc:  # the core's loader reports every problem in its message
             out.append(Finding(path, 0, "CON-PROFILE", f"{type(exc).__name__}: {exc}"[:500]))

@@ -1568,6 +1568,36 @@ side of these rules (section 15.2) without reading a file.
 | hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-BUILDNET`**, **`HC-NATIVE-NET`** (CCR-41-10, section 17.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
 | secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
 
+How four rules read their input (PLG-41):
+
+* **A built-in profile entry** (`profiles/equitysi/<name>` whose name, `-` read as `_`, is a
+  profile the core ships) is checked with its one version `1.0.0` and no version folder: the entry
+  step refuses a `profile.yaml` in it (`ENT-FILE`), the manifest step has nothing to parse, and
+  `CON-PROFILE` loads the core's own profile of that `market_id`. Only the official owner has
+  built-ins: any other profile entry with no version folder fails `MAN-PARSE`.
+* **`CON-CONNECTOR` and `CON-ALGO`** read an entry point as the core's loaders do: a class (an
+  algorithm instance too), a zero-argument callable that returns one or a list, tuple or set of
+  them, or, for a connector, such a collection itself. Each item is checked; an entry point that
+  names none, or whose callable raises, fails.
+* **`HC-NET`** does not count an import in the body (never the `else`) of `if TYPE_CHECKING:`
+  (`from typing import TYPE_CHECKING`) or `if typing.TYPE_CHECKING:` (`import typing`), which only
+  a type checker runs. It still counts it when the file binds that name or module any other way,
+  or can set a name it computes: it refers to `globals`, `vars`, `locals`, `setattr`, `delattr`,
+  `exec`, `eval`, `compile`, `__import__` or the builtins, touches `__dict__`, `__setattr__` or
+  `__delattr__`, sets an attribute `TYPE_CHECKING`, or names it in a string, a dict key or a
+  keyword argument. The other import rules (`HC-PROC`, `HC-PANDAS`) count it as before. `HC-NET`
+  stays a heuristic, as every `HC-*` rule: `__import__`, `importlib` and `http.client` evade it,
+  with or without this skip.
+* **`CON-FRAME`**: the `start` and `end` of `tests/fixtures/check.json` are an ISO date or datetime
+  (UTC when it names no zone), `today`, or `-<N>d` (N days before today, N from 1 to 3650), both
+  relative forms at 00:00 UTC of the day the check runs. The recorded `responses` are served as
+  they are: a relative date moves the request, never the vendor's rows, so a source that drops rows
+  outside the window still needs fixed dates.
+
+`HC-ORDER` applies to plugins only and stays strict: a call whose name starts with `submit`,
+`cancel` or `order`, or holds `Order` after a letter or digit, fails on any object, a plain function
+of the plugin's own included; only `cancelAnimationFrame` and `cancelIdleCallback` pass.
+
 A warning never fails a build. The secret allow-list is the checker's, not an entry's: only a
 file under `tests/fixtures/` or `tests/data/`, and only a value marked `vth-fixture-secret` on its
 line or listed in `scan.KNOWN_FAKES`. There is no allow-list for hosts and no `noqa` for these
