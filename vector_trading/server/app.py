@@ -46,6 +46,7 @@ from vector_trading.server.routes import (
     ohlcv,
     optimizations,
     plugins_catalog,
+    plugins_changes,
     plugins_js,
     runs,
     service,
@@ -279,6 +280,7 @@ def create_app(
         v1.include_router(plugins_js.api)  # JS plugins: the list and two market reads
         v1.include_router(plugins_js.catalog)  # GET /api/v1/plugins/catalog
         v1.include_router(plugins_catalog.router)  # the catalog's images and entry text
+        v1.include_router(plugins_changes.router)  # one-click JS plugin changes, local only
         v1.include_router(system_metrics.api)  # GET /api/v1/system/sample, read only
         v1.include_router(usage.api)  # GET /api/v1/usage/summary, read only
         v1.include_router(broker_read.api)  # GET /api/v1/broker-read/..., an account read only

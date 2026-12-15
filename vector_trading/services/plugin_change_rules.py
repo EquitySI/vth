@@ -1,0 +1,335 @@
+"""The rules of the one-click change API (Spec 41 section 16): the refusals, the guard checks the
+server can make about its caller, the limits, the audit line and the request documents.
+
+The gateway of the local server checks no credential, so nothing here can prove that a call is the
+person's own page: ``ui_session_refusal`` refuses only what the server can see (the environment of
+a bot, a scheduler worker or a harness turn, and a presented credential). That is why only JS
+plugins change by click (``plugin_changes``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.extensions import ids
+from vector_trading.services import plugin_sources as rules
+
+__all__ = [
+    "TERMINAL_ONLY",
+    "Audit",
+    "Refused",
+    "Window",
+    "audit_path",
+    "forbid",
+    "git_version",
+    "installed",
+    "manifest_at",
+    "offered",
+    "parse_apply",
+    "parse_pin",
+    "parse_prepare",
+    "plugin_id_of",
+    "request_name",
+    "stamp",
+    "ui_session_refusal",
+    "widened",
+]
+
+CONFIRM_SECONDS = 120.0
+PREPARE_LIMIT, PREPARE_WINDOW = 6, 60.0
+APPLY_LIMIT, APPLY_WINDOW = 10, 3600.0
+PIN_LIMIT, PIN_WINDOW = 6, 60.0
+REQUESTED_BY = "vth-ui"
+#: The environment of a bot, a worker of the scheduler or a chat turn's harness (Spec 32).
+BOT_ENV = ("VT_BOT_ID", "VT_BOT_DIR", "VT_BOT_ORIGIN")
+PYTHON_KINDS = frozenset({"python", "source", "execution", "connector"})
+KINDS = frozenset({"js", "profile", "dataset"}) | PYTHON_KINDS
+ACTIONS = ("install", "update", "remove", "use")
+MAX_AUDIT_BYTES = 5 * 1024 * 1024
+_STATUS = {
+    "FORBIDDEN": 403,
+    "NOT_FOUND": 404,
+    "INVALID": 422,
+    "RATE_LIMITED": 429,
+    "BUSY": 409,
+    "UNAVAILABLE": 503,
+}
+_SAFE_NAME = re.compile(r"[a-z0-9][a-z0-9./-]{0,119}")
+_CONFIRM = re.compile(r"[A-Za-z0-9_-]{16,128}")
+TERMINAL_ONLY = (
+    "only JS plugins change by click here: this server cannot tell its UI session from a bot's, a "
+    "worker's or a harness turn's call, so a {kind} item changes from your own terminal: "
+    "vth plugins {action} {name}"
+)
+
+
+class Refused(Exception):
+    """A refusal of the change API (``changeRefusal``); nothing changed."""
+
+    def __init__(self, code: str, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.reason, self.message = code, reason, message
+        #: What the audit line names about the refused change, when it is known.
+        self.context: dict[str, Any] = {}
+
+    @property
+    def status(self) -> int:
+        return _STATUS[self.code]
+
+    def document(self) -> dict[str, str]:
+        return {"code": self.code, "reason": self.reason, "message": self.message[:500]}
+
+
+def forbid(reason: str, message: str) -> Refused:
+    return Refused("FORBIDDEN", reason, message)
+
+
+def ui_session_refusal(environ: Mapping[str, str], authorization: Sequence[str]) -> Refused | None:
+    """``not_ui_session`` for what the server can tell is not the person's page: it runs with the
+    environment of a bot, a scheduler worker or a harness turn, or the call presents a credential
+    (an export key or a device token; the page never sends one)."""
+    marked = [key for key in BOT_ENV if environ.get(key, "").strip()]
+    if marked:
+        return forbid("not_ui_session", f"this server runs as a bot or a harness ({marked[0]})")
+    if authorization:
+        return forbid("not_ui_session", "a call with a credential is a program's, not the page's")
+    return None
+
+
+def audit_path() -> Path:
+    return Path.home() / ".vector-trading" / "plugins" / "audit.jsonl"
+
+
+def stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _url(value: Any) -> str | None:
+    """A repository URL without any user or password in it."""
+    return None if value is None else rules._clean(str(value), 300)
+
+
+def _session_hash(session: str | None) -> str:
+    return hashlib.sha256((session or "none").encode("utf-8")).hexdigest()[:16]
+
+
+class Audit:
+    """``audit.jsonl``, one JSON line per call (Spec 41 section 16.5), rotated at 5 MiB. The
+    remote ``AuditLog`` writes a fixed set of request fields, not these, so it is not used."""
+
+    def __init__(self, path: Path | None = None, wall: Callable[[], float] = time.time) -> None:
+        self.path = path or audit_path()
+        self._wall = wall
+        self._lock = threading.Lock()
+
+    def write(self, **fields: Any) -> None:
+        name = fields.get("name")
+        line = {
+            "time": stamp(self._wall()),
+            "step": fields["step"],
+            "action": fields.get("action"),
+            "kind": fields.get("kind"),
+            "name": name if isinstance(name, str) and _SAFE_NAME.fullmatch(name) else None,
+            "from": fields.get("from"),
+            "to": fields.get("to"),
+            "commit": fields.get("commit"),
+            "source_url": _url(fields.get("source_url")),
+            "origin": fields.get("origin", "local"),
+            "session": _session_hash(fields.get("session")),
+            "result": fields["result"],
+            "reason": fields.get("reason"),
+        }
+        text = json.dumps(line, separators=(",", ":"), ensure_ascii=True) + "\n"
+        with self._lock:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.path.is_file() and self.path.stat().st_size >= MAX_AUDIT_BYTES:
+                os.replace(self.path, self.path.with_name(self.path.name + ".1"))
+            with open(self.path, "a", encoding="utf-8") as out:
+                out.write(text)
+            if os.name == "posix":
+                with contextlib.suppress(OSError):
+                    self.path.chmod(0o600)
+
+
+class Window:
+    """At most ``limit`` calls in any ``seconds``."""
+
+    def __init__(self, limit: int, seconds: float, clock: Callable[[], float]) -> None:
+        self.limit, self.seconds, self._clock = limit, seconds, clock
+        self._calls: deque[float] = deque()
+
+    def take(self) -> bool:
+        now = self._clock()
+        while self._calls and self._calls[0] <= now - self.seconds:
+            self._calls.popleft()
+        if len(self._calls) >= self.limit:
+            return False
+        self._calls.append(now)
+        return True
+
+
+def widened(old: dict[str, Any] | None, new: dict[str, Any] | None) -> dict[str, list[str]]:
+    """What ``new`` adds over ``old``: permissions and ``connect`` origins (as hosts)."""
+    if new is None:
+        return {"permissions": [], "hosts": [], "credentials": []}
+    before = old or {}
+    return {
+        "permissions": [
+            p for p in new.get("permissions", []) if p not in before.get("permissions", [])
+        ],
+        "hosts": [h for h in new.get("connect", []) if h not in before.get("connect", [])],
+        "credentials": [],
+    }
+
+
+def plugin_id_of(name: str) -> str:
+    """``owner/name``, a bare name (``equitysi``'s) or ``owner.slug``, as the plugin id."""
+    text = name
+    if "/" not in text and "." in text:
+        owner, slug = ids.parse_python_id(text, maintainer=True)
+        text = f"{owner}/{slug}"
+    return ids.normalize_js_id(text)
+
+
+def parse_prepare(body: Any) -> dict[str, Any]:
+    """``changePrepareRequest``: ``kind``, ``action``, ``name`` and optional ``version`` and
+    ``allow_yanked``; any other field, or a value of the wrong type, is ``bad_request``."""
+    allowed = {"kind", "action", "name", "version", "allow_yanked"}
+    bad = Refused(
+        "INVALID", "bad_request", "the request is {kind, action, name, version?, allow_yanked?}"
+    )
+    if (
+        not isinstance(body, dict)
+        or set(body) - allowed
+        or not {"kind", "action", "name"} <= set(body)
+    ):
+        raise bad
+    kind, action, name = body["kind"], body["action"], body["name"]
+    version, allow = body.get("version", "latest"), body.get("allow_yanked", False)
+    if kind not in KINDS or action not in ACTIONS or not isinstance(allow, bool):
+        raise bad
+    if not isinstance(name, str) or not _SAFE_NAME.fullmatch(name):
+        raise bad
+    if not isinstance(version, str) or not (version == "latest" or len(version) <= 64):
+        raise bad
+    return {"kind": kind, "action": action, "name": name, "version": version, "allow_yanked": allow}
+
+
+def parse_apply(body: Any) -> str:
+    if not isinstance(body, dict) or set(body) != {"confirm_id"}:
+        raise Refused("INVALID", "bad_request", "the request is {confirm_id} and nothing else")
+    confirm = body["confirm_id"]
+    if not isinstance(confirm, str) or not _CONFIRM.fullmatch(confirm):
+        raise forbid("confirm_unknown", "this confirmation is not one this server gave")
+    return confirm
+
+
+def git_version() -> tuple[int, int] | None:
+    """The version of ``git`` on this machine, ``None`` when there is none."""
+    try:
+        done = rules._run(["git", "--version"], timeout=rules.GIT_TIMEOUT)
+    except (OSError, ConfigError, DataError):
+        return None
+    match = rules._GIT_VERSION.match((done.stdout or "").strip()) if done.returncode == 0 else None
+    return (int(match[1]), int(match[2])) if match else None
+
+
+def parse_pin(body: Any) -> dict[str, Any]:
+    """``changePinRequest``: ``{kind, name, version}``; ``version`` null takes the pin off."""
+    if not isinstance(body, dict) or set(body) != {"kind", "name", "version"}:
+        raise Refused("INVALID", "bad_request", "the request is {kind, name, version}")
+    kind, name, version = body["kind"], body["name"], body["version"]
+    if kind not in KINDS or not isinstance(name, str) or not _SAFE_NAME.fullmatch(name):
+        raise Refused("INVALID", "bad_request", "the request is {kind, name, version}")
+    if version is not None and not (isinstance(version, str) and 0 < len(version) <= 64):
+        raise Refused("INVALID", "bad_request", "version is a version or null")
+    return {"kind": kind, "name": name, "version": version}
+
+
+def request_name(body: Any) -> str | None:
+    """The ``name`` a body asks for, for the audit line of a refusal (only a safe id)."""
+    name = body.get("name") if isinstance(body, dict) else None
+    return name if isinstance(name, str) and _SAFE_NAME.fullmatch(name) else None
+
+
+def _store() -> tuple[Any, Path]:
+    from vector_trading.services import js_plugins
+
+    return js_plugins, js_plugins.plugins_root()
+
+
+def installed(plugin_id: str) -> Any:
+    """The layout of an installed plugin; ``None`` when nothing is served for it."""
+    host, root = _store()
+    found = host.layout(host.plugin_folder(root, plugin_id))
+    return found if found.directory is not None else None
+
+
+def manifest_at(plugin_id: str, version: str) -> dict[str, Any] | None:
+    host, root = _store()
+    folder = host.plugin_folder(root, plugin_id) / version
+    try:
+        return dict(
+            host.read_manifest(folder, ids.parse_js_id(plugin_id, maintainer=True)[1]).to_dict()
+        )
+    except (ConfigError, OSError, ValueError):
+        return None
+
+
+def offered(*, local: bool) -> dict[str, Any]:
+    """What this machine offers by click (``vt.plugins.changes.v1``), for the page."""
+    from vector_trading.services import plugin_manager as pm
+
+    mode, have = pm._install_mode(), git_version()
+    js = {"changes": "click", "reason": None, "message": None}
+    if have is None or have < rules.MIN_GIT:
+        needed = ".".join(map(str, rules.MIN_GIT))
+        js = {
+            "changes": "none",
+            "reason": "no_git",
+            "message": f"install git {needed} or newer, then reload this page",
+        }
+    if mode == "frozen_sidecar":
+        python = {
+            "changes": "none",
+            "reason": "frozen_bundle",
+            "message": "the desktop bundle cannot run pip",
+        }
+    elif os.name == "nt":
+        python = {
+            "changes": "by_hand",
+            "reason": "windows_python",
+            "message": "install packages with pip as docs/cli/14_plugins.md shows",
+        }
+    else:
+        python = {
+            "changes": "terminal",
+            "reason": "not_ui_session",
+            "message": "type vth plugins install <id> on your own terminal",
+        }
+    copy = {
+        "changes": "terminal",
+        "reason": "not_ui_session",
+        "message": "type vth plugins install <id> on your own terminal",
+    }
+    return {
+        "schema": "vt.plugins.changes.v1",
+        "local": local,
+        "install_mode": mode,
+        "git": None if have is None else f"{have[0]}.{have[1]}",
+        "kinds": {"js": js, "python": python, "profile": copy, "dataset": copy},
+        "confirm_seconds": int(CONFIRM_SECONDS),
+        "limits": {"prepare_per_minute": PREPARE_LIMIT, "apply_per_hour": APPLY_LIMIT},
+    }
