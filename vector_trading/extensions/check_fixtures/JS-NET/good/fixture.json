@@ -1,7 +1,7 @@
 {
   "type": "plugin",
   "files": {
-    "1.0.0/main.js": "\"use strict\";\nvth.market.datasets().then(function (rows) {\n  var list = document.getElementById(\"list\");\n  rows.forEach(function (row) {\n    var item = document.createElement(\"li\");\n    item.textContent = row.id;\n    list.appendChild(item);\n  });\n  vth.ui.setStatus({ state: \"ok\" });\n});\nfetch(\"https://api.demo-feed.com/v1/rows\");\n",
+    "1.0.0/main.js": "\"use strict\";\nvth.market.datasets().then(function (rows) {\n  var list = document.getElementById(\"list\");\n  rows.forEach(function (row) {\n    var item = document.createElement(\"li\");\n    item.textContent = row.id;\n    list.appendChild(item);\n  });\n  vth.ui.setStatus({ state: \"running\" });\n});\nfetch(\"https://api.demo-feed.com/v1/rows\");\n",
     "1.0.0/vth-plugin.json": "{\n  \"schema\": \"vth.plugin.v1\",\n  \"name\": \"demo\",\n  \"title\": \"Demo chart\",\n  \"version\": \"1.0.0\",\n  \"entry\": \"index.html\",\n  \"icon\": \"chart\",\n  \"host_api\": 1,\n  \"permissions\": [\n    \"market.read\"\n  ],\n  \"connect\": [\n    \"https://api.demo-feed.com\"\n  ],\n  \"sends\": \"The symbol shown, to api.demo-feed.com.\"\n}\n"
   }
 }

@@ -150,6 +150,36 @@ def test_a_plugin_version_folder_must_match_its_manifest(tmp_path: Path) -> None
     assert "the folder is demo/1.0.1" in report.text()
 
 
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        ("vth.ui.setStatus('ok');", "1.0.0/main.js:9 calls vth.ui.setStatus with a string"),
+        ('vth.ui.setStatus({ state: "ok" });', "1.0.0/main.js:9 calls vth.ui.setStatus with state"),
+        ("vth.ui.setStatus({detail: 'x', state: `ready`});", "with state 'ready'"),
+        ("render();", "1.0.0/index.html never calls vth.ui.setStatus"),
+    ],
+)
+def test_a_plugin_must_report_a_valid_status(call: str, message: str, tmp_path: Path) -> None:
+    folder = _base("plugin", tmp_path)
+    main = folder / "1.0.0" / "main.js"
+    main.write_text(main.read_text().replace('vth.ui.setStatus({ state: "running" });', call))
+    report = check.run("plugin", folder)
+    assert report.rules() == {"CON-PLUGIN"}, report.text()
+    assert message in report.text()
+    assert check.run("plugin", folder, static=True).findings == ()
+
+
+def test_a_plugin_status_from_a_variable_or_in_its_tests_is_not_judged(tmp_path: Path) -> None:
+    folder = _base("plugin", tmp_path)
+    main = folder / "1.0.0" / "main.js"
+    text = main.read_text().replace('{ state: "running" }', "{ state: kind, detail: text }")
+    main.write_text('var kind = "running";\nvar text = "";\n' + text)
+    tests = folder / "1.0.0" / "tests"
+    tests.mkdir()
+    (tests / "status.test.js").write_text('vth.ui.setStatus({ state: "ok" });\n')
+    assert check.run("plugin", folder).findings == ()
+
+
 def test_a_symbolic_link_in_an_entry_is_refused_and_not_followed(tmp_path: Path) -> None:
     folder = _base("profile", tmp_path)
     outside = tmp_path / "outside.txt"

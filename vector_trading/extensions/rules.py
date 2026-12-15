@@ -223,6 +223,13 @@ RULES: Final[tuple[Rule, ...]] = (
         ("dataset",),
         "a request of dataset.json is refused by its source or plans no chunk, offline.",
     ),
+    _r(
+        "CON-PLUGIN",
+        "contract",
+        ("plugin",),
+        "a plugin version never calls vth.ui.setStatus, or calls it with a string or a state "
+        "other than running or disconnected (the community mock host reports its run here too).",
+    ),
     # (5) hard-coded environment values
     _r(
         "HC-PATH",
