@@ -8,21 +8,34 @@ over ``file://``. ``python web/e2e/plugin_catalog.py <work> cli <args...>`` runs
 command against the same repository, as if a person typed it on this terminal, so a spec can run
 the command line the page shows.
 
+``python web/e2e/plugin_catalog.py <work> serve-paired <port>`` runs the same server as one that
+can pair the page (PLG-45): it stands in the foreground of its terminal, and that terminal is the
+file ``<work>/terminal.txt``, where the spec reads the code as a person reads their screen. It runs
+in a throwaway environment ``<work>/venv`` that sees this repository's packages, so the package a
+spec installs by click goes there and never into the repository's own. The dataset's download job
+is the one thing that does not run: it would reach the vendor.
+
 The repository holds an official and a community JS plugin of several versions (one withdrawn,
-one that asks for more), a Python package, a built-in and a community profile and a dataset. The
-description of the official plugin holds ``<script>``: the page must show it as text.
+one that asks for more), a Python package with its prebuilt wheel, a built-in and a community
+profile and a dataset. The description of the official plugin holds ``<script>``: the page must
+show it as text.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import os
 import struct
 import subprocess
 import sys
+import sysconfig
+import zipfile
 import zlib
 from pathlib import Path
+from typing import Any
 
 REPO = "https://github.com/test/community"
 STAMP = "2026-12-14T09:30:00Z"
@@ -45,6 +58,32 @@ PROFILE = (
     'trading_sessions: ["00:00-24:00"]\ntrading_days_per_year: 365\n'
     "allow_short: false\nlot_size: 0.00001\ntaker_fee_bps: 2.0\n"
 )
+TWAP = """\
+from collections.abc import Mapping
+from typing import Any
+
+from vector_trading.services.execution import EXEC_CONTRACT_REVISION, Finish
+
+
+class Twap:
+    name = "kimnt93-twap"
+    version = "1.0.0"
+    options_schema: Mapping[str, str] = {}
+    contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history = None
+
+    def validate(self, parent: Any, constraints: Any) -> None:
+        del parent, constraints
+
+    def plan(self, parent: Any, constraints: Any) -> tuple[Any, ...]:
+        return ()
+
+    def decide(self, snapshot: Any, state: Any) -> Any:
+        return Finish("done")
+
+
+VERSION = "1.0.0"
+"""
 RECIPE = {
     "schema": "vth.dataset.v1",
     "requests": [
@@ -75,6 +114,30 @@ def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", raw) + chunk(b"IEND", b"")
+
+
+def _wheel() -> bytes:
+    """The prebuilt wheel of ``kimnt93.twap`` 1.0.0, as the repository's workflow builds it: the
+    package's import tree, a real execution algorithm, and its dist-info."""
+    tree, info = "vth/community_kimnt93/twap/", "kimnt93_twap-1.0.0.dist-info/"
+    files = {
+        f"{tree}__init__.py": TWAP.encode(),
+        f"{info}METADATA": b"Metadata-Version: 2.1\nName: kimnt93.twap\nVersion: 1.0.0\n",
+        f"{info}WHEEL": b"Wheel-Version: 1.0\nGenerator: e2e\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}entry_points.txt": (
+            b"[vector_trading.execution]\nkimnt93-twap = vth.community_kimnt93.twap:Twap\n"
+        ),
+    }  # fmt: skip
+    record = []
+    for name, data in sorted(files.items()):
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        record.append(f"{name},sha256={digest},{len(data)}")
+    files[f"{info}RECORD"] = ("\n".join([*record, f"{info}RECORD,,"]) + "\n").encode()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return out.getvalue()
 
 
 def _asset(path: str, data: bytes, **over: str) -> dict[str, object]:
@@ -199,6 +262,9 @@ def build(work: Path) -> Path:
         ),
     ]  # fmt: skip
     files["execution/kimnt93.twap/pyproject.toml"] = PYPROJECT
+    wheel = _wheel()
+    wheel_file = "wheels/kimnt93.twap/1.0.0/kimnt93_twap-1.0.0-py3-none-any.whl"
+    files[wheel_file] = wheel
     files["profiles/kimnt93/tight-spot/1.0.0/profile.yaml"] = PROFILE
     files["datasets/kimnt93/vn30/1.0.0/dataset.json"] = json.dumps(RECIPE, indent=1)
     repo.mkdir(parents=True)
@@ -210,6 +276,10 @@ def build(work: Path) -> Path:
             "owner": "kimnt93", "slug": "twap", "name": "kimnt93.twap", "title": "TWAP orders",
             "kind": "execution", "folder": "execution/kimnt93.twap", "latest": "1.0.0",
             "versions": [{"version": "1.0.0", "commit": first}],
+            "wheels": [
+                {"file": wheel_file, "platform": "any",
+                 "sha256": hashlib.sha256(wheel).hexdigest(), "bytes": len(wheel)},
+            ],
             **_entry(
                 files, "execution/kimnt93.twap", "TWAP orders",
                 "Child orders spread evenly over time.", (217, 119, 6),
@@ -291,17 +361,68 @@ def _use(work: Path, repo: Path) -> None:
     plugin_manager.GIT_PROTOCOL = "file"
 
 
+def _venv(work: Path) -> Path:
+    """``<work>/venv``: a Python environment of its own that sees this one's packages (a ``.pth``
+    file adds them), so pip installs and removes there."""
+    python = work / "venv" / "bin" / "python3"
+    if not python.exists():
+        subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "venv", "--without-pip", str(work / "venv")],
+            check=True, stdin=subprocess.DEVNULL, timeout=120,
+        )  # fmt: skip
+        ask = "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+        done = subprocess.run(  # noqa: S603
+            [str(python), "-c", ask], capture_output=True, text=True, check=True, timeout=60
+        )
+        parent = sysconfig.get_paths()["purelib"]
+        line = f"import site; site.addsitedir({parent!r})\n"
+        (Path(done.stdout.strip()) / "_vth_e2e_parent.pth").write_text(line, encoding="utf-8")
+    return python
+
+
+def _pairable(work: Path) -> None:
+    """The server leads its terminal, and its terminal is ``<work>/terminal.txt``."""
+    from functools import partial
+
+    from vector_trading.services import plugin_changes, plugin_datasets
+    from vector_trading.services.plugin_ui_session import UiSessions
+
+    screen = work / "terminal.txt"
+
+    def tell(text: str) -> bool:
+        with screen.open("a", encoding="utf-8") as out:
+            out.write(text)
+        return True
+
+    plugin_changes.UiSessions = partial(UiSessions, present=lambda: True, tell=tell)  # type: ignore[misc]
+
+    class Offline:
+        """The download job of a dataset, which would reach the vendor: it fetches no bar."""
+
+        @staticmethod
+        def run_download(_settings: Any, _body: Any, **_kw: Any) -> dict[str, Any]:
+            return {"rows": 0}
+
+    plugin_datasets.downloads = Offline  # type: ignore[assignment]
+    plugin_datasets._symbols = lambda request, _http: list(request.symbols) or [request.group]
+
+
 def main() -> None:
     work = Path(sys.argv[1]).resolve()
     mode, rest = sys.argv[2], sys.argv[3:]
     work.mkdir(parents=True, exist_ok=True)
+    if mode == "serve-paired":
+        python = _venv(work)
+        os.execv(python, [str(python), __file__, str(work), "paired", *rest])  # noqa: S606
     _home(work)
     repo = build(work)
     _use(work, repo)
     from vector_trading.cli import main as cli
     from vector_trading.cli import runner
 
-    if mode == "serve":
+    if mode in ("serve", "paired"):
+        if mode == "paired":
+            _pairable(work)
         args = ["serve", "--host", "127.0.0.1", "--port", rest[0], "--home", str(work / "home")]
     elif mode == "cli":
         # The spec stands for the person at the terminal: the typed name is in argv already.

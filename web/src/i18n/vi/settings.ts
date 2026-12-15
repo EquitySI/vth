@@ -199,6 +199,11 @@ export const settings: Readonly<Record<string, string>> = {
     "Gói, hồ sơ và dataset thay đổi bằng một cú bấm. Phiên ghép nối kết thúc sau {}, rồi trang sẽ xin mã mới.",
   "Market profile": "Hồ sơ thị trường",
   "What it changes": "Nó thay đổi gì",
+  "Its market profile in your profiles folder: a backtest that names its market no longer runs":
+    "Hồ sơ thị trường của nó trong thư mục hồ sơ: backtest nào dùng thị trường đó sẽ không chạy được nữa",
+  "The dataset it made, and its bars: a backtest that reads it no longer runs": "Dataset nó tạo ra và các bar của nó: backtest nào đọc dataset đó sẽ không chạy được nữa",
+  "What it adds to vth: its data source, execution algorithms or broker connector": "Những gì nó thêm vào vth: nguồn dữ liệu, thuật toán khớp lệnh hoặc kết nối broker",
+  "The package in the Python environment of vth": "Gói trong môi trường Python của vth",
   "The market rules your backtests read for {}: sessions, lot size, fees and shorting.": "Các quy tắc thị trường mà backtest của bạn đọc cho {}: phiên giao dịch, lô, phí và bán khống.",
   // Plugins (PLG-30): the catalog's filters and the detail of one item, in the words of the PLG-29 design.
   "{n} entries": "{n} mục",

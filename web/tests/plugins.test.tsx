@@ -259,7 +259,8 @@ describe("words", () => {
         const manifest = one.kind === "profile" ? { market_id: "tight_spot" } : one.kind === "dataset" ? { hosts: ["https://api.dnse.com.vn"], sends: "The symbols." } : null;
         const review = reviewOf(prepared(asked, { kind: one.kind, runs_code: kind === "python", files: 0, size_bytes: 0, manifest: manifest as never, widened: { permissions: [], hosts: [] } }, "2026-12-15T09:02:00Z"), "install", one.id);
         const ready = changeFlow(changeFlow(null, { type: "start", key: "k" }), { type: "prepared", review }) as ChangeFlow;
-        return [ready, ...(["running", "succeeded"] as const).map((state) => ({ ...ready, phase: { step: "job" as const, review, job: job(state, "check", kind) } }))];
+        const removing = { ...ready, phase: { ...ready.phase, review: { ...review, action: "remove" as const } } } as ChangeFlow;
+        return [ready, removing, ...(["running", "succeeded"] as const).map((state) => ({ ...ready, phase: { step: "job" as const, review, job: job(state, "check", kind) } }))];
       }),
     ];
     expect(flows.flatMap(dialogTexts).filter((text, at, all) => all.indexOf(text) === at && missing([text]).length > 0)).toEqual([]);

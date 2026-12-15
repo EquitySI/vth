@@ -26,6 +26,7 @@ import {
   sizeText,
   stagesOf,
   stepText,
+  stopsOf,
   titleOf,
   versionText,
   type ChangeAddress,
@@ -224,7 +225,7 @@ function ReviewBody({ review, ticks, tier, busy, onTick }: { review: Review; tic
           {OWNER_NOTE}
         </Text>
       </Stack>
-      {review.action === "remove" ? <Stops /> : <Access review={review} />}
+      {review.action === "remove" ? <Stops kind={review.kind} /> : <Access review={review} />}
     </Stack>
   );
 }
@@ -340,16 +341,15 @@ function Widened({ review, tick }: { review: Review; tick: ReactNode }) {
   );
 }
 
-function Stops() {
+function Stops({ kind }: { kind: string }) {
   return (
     <Stack gap={2}>
       <Heading level={3}>What stops working</Heading>
-      <IconLine icon="close" tone="danger">
-        Its own tab, and every place that opens it
-      </IconLine>
-      <IconLine icon="close" tone="danger">
-        Its files in the plugin folder of this PC, every version
-      </IconLine>
+      {stopsOf(kind).map((line) => (
+        <IconLine key={line} icon="close" tone="danger">
+          {line}
+        </IconLine>
+      ))}
     </Stack>
   );
 }

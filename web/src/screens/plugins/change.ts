@@ -53,6 +53,20 @@ export const cannotDoOf = (permissions: readonly string[]): readonly string[] =>
 
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 
+/** What a remove takes away, per kind. */
+export function stopsOf(kind: string): readonly string[] {
+  switch (kind) {
+    case "js":
+      return ["Its own tab, and every place that opens it", "Its files in the plugin folder of this PC, every version"];
+    case "profile":
+      return ["Its market profile in your profiles folder: a backtest that names its market no longer runs"];
+    case "dataset":
+      return ["The dataset it made, and its bars: a backtest that reads it no longer runs"];
+    default:
+      return ["What it adds to vth: its data source, execution algorithms or broker connector", "The package in the Python environment of vth"];
+  }
+}
+
 /** The kind of a review, in words: every package kind is a Python package. */
 export function kindText(kind: string): string {
   switch (kind) {

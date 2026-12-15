@@ -200,7 +200,8 @@ test("a package says why it installs from the terminal, keeps its command, and h
   const { page } = await open(browser, "/plugins?item=kimnt93.twap");
   await expect(page.getByRole("heading", { level: 1, name: "TWAP orders" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true })).toHaveText("vth plugins install kimnt93/twap --version 1.0.0");
-  await expect(page.getByText("One-click install for this kind is not available yet; run this command in a terminal on this PC.")).toBeVisible();
+  // This server runs under the spec, not in the foreground of a terminal: it cannot show a pairing code (no_terminal).
+  await expect(page.getByText("vth serve does not run in the foreground of a terminal, so it cannot show a pairing code: run this command in a terminal on this PC.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Install|Update|Use|Remove)\b/ })).toHaveCount(0);
   await page.close();
 });

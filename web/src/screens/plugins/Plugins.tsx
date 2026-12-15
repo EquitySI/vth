@@ -175,14 +175,7 @@ export function Plugins(props: PluginsProps) {
     pairing(flowKey, { type: "ask" });
     api.pair().then(
       (answer) => pairing(flowKey, { type: "offered", expires_at: answer.expires_at }),
-      (error: unknown) => {
-        const view = toErrorView(error);
-        pairing(flowKey, { type: "refused", error: view });
-        if (reasonOf(view) === "no_terminal") {
-          // The rows fall back to the command line, with the reason.
-          offers.refresh();
-        }
-      },
+      (error: unknown) => pairing(flowKey, { type: "refused", error: toErrorView(error) }),
     );
   };
   const confirmCode = (code: string) => {
@@ -359,6 +352,10 @@ export function Plugins(props: PluginsProps) {
           const phase = ui.flow?.phase;
           if (phase?.step === "job" && phase.job.state !== "running") {
             dispatch({ type: "dismiss-job", id: phase.job.request.id });
+          }
+          // A server that could not show a code: the rows fall back to the command line, with the reason.
+          if (phase?.step === "pairing" && phase.pairing.state === "no_terminal") {
+            offers.refresh();
           }
           dispatch({ type: "close" });
           navigate(here({ change: null }), { replace: true });

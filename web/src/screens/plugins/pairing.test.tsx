@@ -6,7 +6,7 @@ import { readPluginsAddress } from "./address";
 import { NO_TERMINAL } from "./model";
 import { isCode, normalCode, pairingStep, type Pairing } from "./pairing";
 import { Plugins } from "./Plugins";
-import { EXEC, fakeApi, pairable, prepared, refused, TIGHT, VN30 } from "./testing";
+import { EXEC, fakeApi, offers, pairable, prepared, refused, TIGHT, VN30 } from "./testing";
 
 // The pairing box (PLG-45): a package, a profile or a dataset on a page that is not paired asks the server for a code
 // on its terminal, takes the 8 characters, sends them once and goes on to the same review. Every state of the box, and
@@ -173,15 +173,24 @@ describe("the pairing box", () => {
 
   it("falls back to the command line with its reason when the server cannot show a code", async () => {
     const api = pairingApi();
-    api.pair.mockRejectedValueOnce(refused("UNAVAILABLE", "no_terminal", "this server does not run in the foreground of a terminal"));
+    api.pair.mockImplementationOnce(async () => {
+      // As the server: it reads as terminal-only from now on.
+      api.offers.mockResolvedValue(offers());
+      throw refused("UNAVAILABLE", "no_terminal", "this server does not run in the foreground of a terminal");
+    });
     view(api);
     const modal = await screen.findByRole("dialog");
     expect(await within(modal).findByText("This server cannot show a code")).toBeInTheDocument();
     expect(within(modal).getByText(NO_TERMINAL)).toBeInTheDocument();
     expect(within(modal).getByText("vth plugins install equitysi/exec --version 0.1.0")).toBeInTheDocument();
     expect(within(modal).queryByRole("textbox")).toBeNull();
-    // The rows read the offers again, so they show the command too.
+    expect(api.offers).toHaveBeenCalledTimes(1);
+    // Closed, the rows read the offers again and show the command with the reason.
+    fireEvent.click(within(modal).getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(api.offers).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Install from a terminal")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install Execution algorithms" })).toBeNull();
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
