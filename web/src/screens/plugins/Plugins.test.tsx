@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginsApi } from "../../api/plugins";
 import { readPluginsAddress } from "./address";
-import { NOT_LOCAL, NOT_YET } from "./model";
+import { NOT_LOCAL, NO_TERMINAL } from "./model";
 import { Plugins } from "./Plugins";
 import { DNSE, fakeApi, item, listing, offers, prepared, refused, SHA } from "./testing";
 
@@ -63,7 +63,7 @@ describe("the list", () => {
     const api = fakeApi();
     const { copy } = view(api);
     await screen.findByText("Execution algorithms");
-    expect(screen.getAllByText(NOT_YET).length).toBe(1);
+    expect(screen.getAllByText(NO_TERMINAL).length).toBe(1);
     const exec = screen.getByText("Execution algorithms").closest("tr") as HTMLElement;
     expect(within(exec).getByText("vth plugins install equitysi/exec --version 0.1.0")).toBeInTheDocument();
     expect(within(exec).queryByRole("button", { name: /^Install/ })).toBeNull();
@@ -253,7 +253,7 @@ describe("the review", () => {
     view(api);
     fireEvent.click(await screen.findByRole("button", { name: "More for Yahoo chart" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Pin/ }));
-    await waitFor(() => expect(api.pin).toHaveBeenCalledWith("equitysi/yahoo-chart", "1.1.0"));
+    await waitFor(() => expect(api.pin).toHaveBeenCalledWith("equitysi/yahoo-chart", "1.1.0", "js"));
     expect(api.prepare).not.toHaveBeenCalled();
   });
 });

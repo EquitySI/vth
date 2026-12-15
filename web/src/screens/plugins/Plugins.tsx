@@ -1,23 +1,26 @@
-import { useEffect, useEffectEvent, useReducer, useState, type ReactNode } from "react";
-import { jsPluginAddress, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type PluginsApi } from "../../api/plugins";
+import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
+import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type PluginsApi } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
 import { Button, EmptyState, Notice, Screen, Skeleton, Stack, Tabs, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useTicker } from "../devices/useTicker";
-import { NowProvider } from "../shared/clock";
+import { NowProvider, useNow } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
 import { pluginsAddress, type PluginsAddress } from "./address";
 import { ChangeDialog } from "./ChangeDialog";
-import { changeFlow, changeText, refusalOf, reviewOf, type ChangeAddress, type ChangeFlow, type FlowAction, type Job } from "./change";
-import { familyOf, itemsOfTab, offerOf, type Family, type Offer, type PluginsTab } from "./model";
+import { changeFlow, changeText, clockText, refusalOf, reviewOf, secondsLeft, type ChangeAddress, type ChangeFlow, type FlowAction, type Job } from "./change";
+import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Family, type Offer, type PluginsTab } from "./model";
+import { PAIR_NOTE, type PairingAction } from "./pairing";
 import { PluginList, type PluginListProps } from "./PluginList";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05 and PLG-29 designs). The community catalog in five
 // tabs. It reads the catalog and what this machine offers on load and on Refresh. A click on Install, Update, a version,
 // or Remove only changes the address; the address opens the review, which `prepare` reads and only its main button
-// applies. A change that runs is looked at once a second until it ends. A kind that does not change by click here shows
-// its command and says why; a page that is not this PC's own shows no change control. The PC only: a phone or a tablet
-// never reaches this page.
+// applies. A change that runs is looked at once a second until it ends. A package, a profile or a dataset needs a page
+// the person paired (PLG-45): the first click opens the pairing box, which asks the server for a code on its terminal,
+// and the same modal goes on to the review once the code was right; the pairing lasts 15 minutes. A kind that does not
+// change by click here shows its command and says why; a page that is not this PC's own shows no change control. The
+// PC only: a phone or a tablet never reaches this page.
 
 export interface PluginsProps {
   api: PluginsApi;
@@ -55,6 +58,22 @@ export interface PluginsContext {
 
 /** How often a running change is looked at. */
 export const JOB_POLL_MS = 1_000;
+
+const PAIRED_KINDS = ["python", "profile", "dataset"] as const;
+
+/** The offers once the page is paired (`paired`) or no longer is: what the server will say on its next read. */
+export function withPairing(offers: ChangeOffers, paired: boolean, expiresAt: string | null): ChangeOffers {
+  const kinds = { ...offers.kinds };
+  for (const family of PAIRED_KINDS) {
+    const offer = kinds[family];
+    if (paired && offer.changes === "pair") {
+      kinds[family] = { changes: "click", reason: null, message: null };
+    } else if (!paired && offer.changes === "click") {
+      kinds[family] = { changes: "pair", reason: "not_ui_session", message: null };
+    }
+  }
+  return { ...offers, kinds, ui_session: { ...offers.ui_session, paired, expires_at: paired ? expiresAt : null } };
+}
 
 interface Ui {
   flow: ChangeFlow | null;
@@ -137,17 +156,74 @@ export function Plugins(props: PluginsProps) {
   const [again, setAgain] = useState(0);
   const change = address.change;
   const target = change ? itemOf(change.id) : null;
-  // Only a kind that changes by click here opens a review: any other address opens nothing.
-  const clickable = target !== null && familyOf(target.kind) === "js" && offerFor(target).state === "click";
+  // Only a kind that changes by click here (after a pairing, for `pair`) opens the modal: any other address opens nothing.
+  const clickable = target !== null && isClickable(offerFor(target));
   const ready = catalog.state.data !== null && offers.state.data !== null;
   const key = change && clickable ? `${changeText(change)}#${again}` : null;
-  const reviewing = useEffectEvent((signal: AbortSignal, wanted: ChangeAddress) => {
-    const yanked = target?.versions.some((row) => row.version === wanted.version && row.yanked) ?? false;
+  // ---- pairing: the code is on the server's terminal, never in an answer; the page keeps none of what was typed ----
+  const pairing = (flowKey: string, action: PairingAction) => dispatch({ type: "flow", action: { type: "pairing", key: flowKey, action } });
+  const unpaired = (error: unknown): boolean => {
+    const view = toErrorView(error);
+    return view.code === "FORBIDDEN" && reasonOf(view) === "not_ui_session";
+  };
+  /** A pairing that ended (15 minutes, a restart): the page asks for a code again. */
+  const forgetPairing = () => {
+    offers.patch((data) => withPairing(data, false, null));
+    offers.refresh();
+  };
+  const askCode = (flowKey: string) => {
+    pairing(flowKey, { type: "ask" });
+    api.pair().then(
+      (answer) => pairing(flowKey, { type: "offered", expires_at: answer.expires_at }),
+      (error: unknown) => {
+        const view = toErrorView(error);
+        pairing(flowKey, { type: "refused", error: view });
+        if (reasonOf(view) === "no_terminal") {
+          // The rows fall back to the command line, with the reason.
+          offers.refresh();
+        }
+      },
+    );
+  };
+  const confirmCode = (code: string) => {
+    const flowKey = ui.flow?.key;
+    if (flowKey === undefined || ui.flow?.phase.step !== "pairing") {
+      return;
+    }
+    pairing(flowKey, { type: "check" });
+    api.confirm(code).then(
+      (answer) => {
+        // Paired: the same modal goes on to the review of the change.
+        offers.patch((data) => withPairing(data, true, answer.expires_at));
+        offers.refresh();
+        setAgain((count) => count + 1);
+      },
+      (error: unknown) => pairing(flowKey, { type: "refused", error: toErrorView(error) }),
+    );
+  };
+  // `session/pair` is sent once per flow, even when an effect runs twice: each one writes a code on the terminal.
+  const asked = useRef<string | null>(null);
+
+  const reviewing = useEffectEvent((signal: AbortSignal, wanted: ChangeAddress, flowKey: string) => {
+    if (target === null) {
+      return;
+    }
+    const family = familyOf(target.kind);
+    if (offerFor(target).state === "pair") {
+      dispatch({ type: "flow", action: { type: "pair", key: flowKey } });
+      if (asked.current !== flowKey) {
+        asked.current = flowKey;
+        askCode(flowKey);
+      }
+      return;
+    }
+    dispatch({ type: "flow", action: { type: "start", key: flowKey } });
+    const yanked = target.versions.some((row) => row.version === wanted.version && row.yanked);
     const slow = setTimeout(() => dispatch({ type: "flow", action: { type: "slow" } }), 10_000);
     api
       .prepare(
         {
-          kind: "js",
+          kind: family,
           action: wanted.action,
           name: wanted.id,
           ...(wanted.version === null ? {} : { version: wanted.version }),
@@ -158,15 +234,24 @@ export function Plugins(props: PluginsProps) {
       .then(
         (prepared) => dispatch({ type: "flow", action: { type: "prepared", review: reviewOf(prepared, wanted.action, wanted.id) } }),
         (error: unknown) => {
-          if (!signal.aborted) {
-            dispatch({ type: "flow", action: { type: "failed", error: toErrorView(error) } });
+          if (signal.aborted) {
+            return;
           }
+          if (family !== "js" && unpaired(error)) {
+            // The pairing ended since the offers were read: pair again in the same modal.
+            forgetPairing();
+            dispatch({ type: "flow", action: { type: "pair", key: flowKey } });
+            askCode(flowKey);
+            return;
+          }
+          dispatch({ type: "flow", action: { type: "failed", error: toErrorView(error) } });
         },
       )
       .finally(() => clearTimeout(slow));
   });
   useEffect(() => {
     if (key === null || change === null) {
+      asked.current = null;
       dispatch({ type: "close" });
       return undefined;
     }
@@ -174,10 +259,20 @@ export function Plugins(props: PluginsProps) {
       return undefined;
     }
     const controller = new AbortController();
-    dispatch({ type: "flow", action: { type: "start", key } });
-    reviewing(controller.signal, change);
+    reviewing(controller.signal, change, key);
     return () => controller.abort();
   }, [key, ready]);
+
+  // ---- the end of the 15 minutes: the server forgets the pairing, and so does the page ----
+  const pairedUntil = offersData?.ui_session?.paired ? offersData.ui_session.expires_at : null;
+  const ended = useEffectEvent(() => forgetPairing());
+  useEffect(() => {
+    if (pairedUntil === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => ended(), Math.max(0, new Date(pairedUntil).getTime() - Date.parse(props.now())));
+    return () => clearTimeout(timer);
+  }, [pairedUntil]);
 
   const apply = () => {
     const phase = ui.flow?.phase;
@@ -187,13 +282,16 @@ export function Plugins(props: PluginsProps) {
     dispatch({ type: "flow", action: { type: "apply" } });
     api.apply(phase.review.confirm_id).then(
       ({ job_id }) => {
-        const job: Job = { id: job_id, request: change, state: "running", stage: null, error: null };
+        const job: Job = { id: job_id, kind: target ? familyOf(target.kind) : "js", request: change, state: "running", stage: null, error: null };
         dispatch({ type: "flow", action: { type: "applied", job } });
         dispatch({ type: "job", job });
       },
       (error: unknown) => {
         const view = toErrorView(error);
         const refusal = refusalOf(view);
+        if (refusal?.kind === "unpaired") {
+          forgetPairing();
+        }
         dispatch({ type: "flow", action: refusal ? { type: "refused", refusal } : { type: "failed", error: view } });
       },
     );
@@ -231,7 +329,7 @@ export function Plugins(props: PluginsProps) {
   const onPin = (item: CatalogItem, pinned: boolean) => {
     dispatch({ type: "pinning", id: item.id });
     dispatch({ type: "problem", error: null });
-    api.pin(item.id, pinned ? item.current : null).then(
+    api.pin(item.id, pinned ? item.current : null, familyOf(item.kind)).then(
       (answer) => {
         catalog.patch((data) => ({ ...data, entries: data.entries.map((row) => (row.id === item.id ? { ...row, pinned: answer.pinned } : row)) }));
         catalog.refresh();
@@ -269,6 +367,16 @@ export function Plugins(props: PluginsProps) {
         onApply={apply}
         onReviewAgain={() => setAgain((count) => count + 1)}
         onOpen={onOpen}
+        cli={changeLine(target, change)}
+        copied={ui.copied}
+        onCopy={onCopy}
+        onConfirmCode={confirmCode}
+        onAskCode={() => {
+          if (ui.flow) {
+            askCode(ui.flow.key);
+          }
+        }}
+        pairedUntil={familyOf(target.kind) === "js" ? null : pairedUntil}
       />
     ) : null;
   const context: PluginsContext = {
@@ -355,16 +463,23 @@ function Loaded(props: LoadedProps) {
   const all = itemsOfTab(listing.entries, tab);
   const filtered = props.filter && tab === "all" ? props.filter(all) : null;
   const shown = filtered ? filtered.items : all;
-  // Why a kind of this tab does not change by click here, said once each above the list.
+  // Why a kind of this tab does not change by click here, or that it asks for a pairing first, said once each above
+  // the list.
   const notes = new Map<string, Offer>();
+  let paired = false;
   for (const family of FAMILIES[tab]) {
     if (all.some((item) => familyOf(item.kind) === family)) {
       const offer = offerOf(context.offers, family);
-      if (offer.state !== "click") {
+      if (offer.state === "pair") {
+        notes.set("pair", offer);
+      } else if (offer.state !== "click") {
         notes.set(offer.reason, offer);
+      } else if (family !== "js") {
+        paired = true;
       }
     }
   }
+  const pairedUntil = paired && context.offers?.ui_session?.paired ? context.offers.ui_session.expires_at : null;
   const listed = new Set(listing.entries.map((item) => item.id));
   return (
     <Stack gap={4}>
@@ -391,8 +506,13 @@ function Loaded(props: LoadedProps) {
           and a click changes one only after you review it.
         </Text>
       </Stack>
+      {pairedUntil !== null ? <PairedNote until={pairedUntil} /> : null}
       {[...notes.values()].map((offer) =>
-        offer.state === "none" ? (
+        offer.state === "pair" ? (
+          <Notice key="pair" tone="info" icon="terminal" title="Packages, profiles and datasets ask for a code first">
+            {PAIR_NOTE}
+          </Notice>
+        ) : offer.state === "none" ? (
           <Notice key={offer.reason} tone="warning" icon="lock" title="This page cannot change plugins">
             {offer.reason}
           </Notice>
@@ -428,5 +548,15 @@ function Loaded(props: LoadedProps) {
       )}
       {(tab === "js" || tab === "all") && props.others ? props.others(listed) : null}
     </Stack>
+  );
+}
+
+/** How long the pairing of this page lasts: the 15 minutes the server granted, counted down. */
+function PairedNote({ until }: { until: string }) {
+  const now = useNow();
+  return (
+    <Notice tone="success" icon="link" title="This page is paired with the terminal">
+      {`Packages, profiles and datasets change by click. The pairing ends in ${clockText(secondsLeft({ expires_at: until }, now))}, then the page asks for a new code.`}
+    </Notice>
   );
 }

@@ -4,7 +4,9 @@
  *  (`GET /api/v1/plugins/changes`) and the entry text of one item (`GET /api/v1/plugins/entry?id=`). A change is two
  *  calls: `prepare` shows and keeps the plan, `apply` runs exactly that plan, and the page calls `apply` only from the
  *  confirm button of its review. Every change call sends `X-Requested-By: vth-ui` and JSON; the session cookie the
- *  first `prepare` sets is sent back by the browser, and the `confirm_id` lives only in the page's memory. Nothing here
+ *  first `prepare` sets is sent back by the browser, and the `confirm_id` lives only in the page's memory. A Python
+ *  package, a profile or a dataset changes only from a page paired by the code the server shows on its terminal
+ *  (`session/pair`, `session/confirm`); the page sends the typed code once and keeps none of it. Nothing here
  *  reaches another origin: every path is this server's. */
 import { ApiError, type ErrorView } from "../design/contract/common";
 
@@ -79,6 +81,14 @@ export interface KindOffer {
   message: string | null;
 }
 
+/** The calling page's pairing (`ui_session`): `expires_at` is when its 15 minutes end. */
+export interface UiSession {
+  paired: boolean;
+  expires_at: string | null;
+  /** This server can show a code on its terminal. */
+  can_pair: boolean;
+}
+
 /** `vt.plugins.changes.v1` */
 export interface ChangeOffers {
   schema: "vt.plugins.changes.v1";
@@ -87,6 +97,7 @@ export interface ChangeOffers {
   install_mode: string;
   git: string | null;
   kinds: { js: KindOffer; python: KindOffer; profile: KindOffer; dataset: KindOffer };
+  ui_session: UiSession;
   confirm_seconds: number;
 }
 
@@ -103,9 +114,12 @@ export interface CatalogEntryText {
 
 export type ChangeAction = "install" | "update" | "use" | "remove";
 
+/** The kind a change names: `python` stands for every package kind. */
+export type ChangeKind = "js" | "python" | "profile" | "dataset";
+
 /** `changePrepareRequest`: there is no url, path or commit; `name` is the item's id. */
 export interface ChangeRequest {
-  kind: "js";
+  kind: ChangeKind;
   action: ChangeAction;
   name: string;
   version?: string;
@@ -202,8 +216,16 @@ export const readJob = (jobId: string, signal?: AbortSignal): Promise<ChangeJobS
   call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, { headers: { "X-Requested-By": "vth-ui" } }, signal);
 
 /** Keeps a plugin at a version (`version` null unpins). One click, no review. */
-export const pinPlugin = (name: string, version: string | null): Promise<{ pinned: boolean; version: string | null }> =>
-  post("/api/v1/plugins/pin", { kind: "js", name, version });
+export const pinPlugin = (name: string, version: string | null, kind: ChangeKind = "js"): Promise<{ pinned: boolean; version: string | null }> =>
+  post("/api/v1/plugins/pin", { kind, name, version });
+
+/** `session/pair`: the server writes a one-time code on the terminal that runs `vth serve`; the answer never holds
+ * it. `UNAVAILABLE` `no_terminal` when the server cannot show one. */
+export const pairSession = (): Promise<{ pairing: "terminal"; expires_at: string }> => post("/api/v1/plugins/session/pair", {});
+
+/** `session/confirm`: the code the person typed. The answer sets a new, granted session cookie; the page keeps
+ * nothing of the code. */
+export const confirmSession = (code: string): Promise<UiSession & { paired: true }> => post("/api/v1/plugins/session/confirm", { code });
 
 /** The calls of the Plugins page, one object so a test gives the screen fakes. */
 export interface PluginsApi {
@@ -214,6 +236,8 @@ export interface PluginsApi {
   apply: typeof applyChange;
   job: typeof readJob;
   pin: typeof pinPlugin;
+  pair: typeof pairSession;
+  confirm: typeof confirmSession;
   installedJs: () => Promise<JsPluginItem[]>;
 }
 
@@ -225,6 +249,8 @@ export const pluginsApi: PluginsApi = {
   apply: applyChange,
   job: readJob,
   pin: pinPlugin,
+  pair: pairSession,
+  confirm: confirmSession,
   installedJs: () => listJsPlugins(),
 };
 

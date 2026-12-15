@@ -65,15 +65,21 @@ export const itemsOfTab = (items: readonly CatalogItem[], tab: PluginsTab): Cata
 
 // ---- what this machine offers ----
 
-/** How a kind changes here. `click`: the buttons and the review. `command`: the command line only, with the reason.
- * `none`: this page is not the PC's own, so it shows no change control at all. */
-export type Offer = { state: "click" } | { state: "command"; reason: string } | { state: "none"; reason: string };
+/** How a kind changes here. `click`: the buttons and the review. `pair`: the same buttons, and the first click pairs
+ * the page by a code the terminal shows (a package, a profile or a dataset). `command`: the command line only, with
+ * the reason. `none`: this page is not the PC's own, so it shows no change control at all. */
+export type Offer = { state: "click" } | { state: "pair" } | { state: "command"; reason: string } | { state: "none"; reason: string };
+
+/** The buttons and the review work for this offer (after a pairing, for `pair`). */
+export const isClickable = (offer: Offer): boolean => offer.state === "click" || offer.state === "pair";
 
 /** Not this PC's own page: a phone, a tablet, another computer or a remote session. */
 export const NOT_LOCAL = "This page is not the one on the PC that runs vth, so it cannot change plugins. Open Plugins on that PC.";
 
-/** A kind the change API refuses until it can tell the page apart from a program (`not_ui_session`). */
-export const NOT_YET = "One-click install for this kind is not available yet; run this command in a terminal on this PC.";
+/** A package, a profile or a dataset when the server cannot show a pairing code (`no_terminal`): it runs in the
+ * background, under another program, in the desktop app or on Windows. */
+export const NO_TERMINAL =
+  "vth serve does not run in the foreground of a terminal, so it cannot show a pairing code: run this command in a terminal on this PC.";
 
 function gitReason(offers: ChangeOffers): string {
   return offers.git === null
@@ -90,7 +96,7 @@ function reasonOf(offer: KindOffer, offers: ChangeOffers): string {
     case "windows_python":
       return "On Windows, Python packages are installed with pip by hand, as docs/cli/14_plugins.md shows.";
     default:
-      return NOT_YET;
+      return NO_TERMINAL;
   }
 }
 
@@ -99,12 +105,11 @@ export function offerOf(offers: ChangeOffers | null, family: Family): Offer {
     return { state: "none", reason: NOT_LOCAL };
   }
   const offer = offers.kinds[family];
-  // Only a JS plugin changes by click here: a package, a profile or a dataset needs a paired page, and this page does
-  // not pair, so even a server that offers them by click (or by pairing) gets the command.
-  if (family !== "js") {
-    return { state: "command", reason: offer.changes === "click" || offer.changes === "pair" ? NOT_YET : reasonOf(offer, offers) };
+  if (offer.changes === "click") {
+    return { state: "click" };
   }
-  return offer.changes === "click" ? { state: "click" } : { state: "command", reason: reasonOf(offer, offers) };
+  // A package, a profile or a dataset needs a paired page: `pair` when this server can show the code.
+  return family !== "js" && offer.changes === "pair" ? { state: "pair" } : { state: "command", reason: reasonOf(offer, offers) };
 }
 
 // ---- how an item stands ----
@@ -231,6 +236,11 @@ export function cliLine(item: CatalogItem, version: string): string {
     return `vth profiles show ${row.built_in}`;
   }
   return `vth plugins install ${displayId(item.id)} --version ${version}`;
+}
+
+/** The command of one change, for a page that cannot make it by click: a remove, or the install of a version. */
+export function changeLine(item: CatalogItem, change: { action: ChangeAction; version: string | null }): string {
+  return change.action === "remove" ? `vth plugins remove ${displayId(item.id)}` : cliLine(item, change.version ?? item.latest);
 }
 
 /** The first seven characters of a commit, as git shows them. */

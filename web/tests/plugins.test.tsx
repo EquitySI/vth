@@ -14,7 +14,7 @@ import { systemRoutes } from "../src/routes/system";
 import { changeFlow, reviewOf, type ChangeFlow, type Job } from "../src/screens/plugins/change";
 import { ChangeDialog } from "../src/screens/plugins/ChangeDialog";
 import { NowProvider } from "../src/screens/shared/clock";
-import { item, listing, offers, prepared, YAHOO } from "../src/screens/plugins/testing";
+import { EXEC, item, listing, offers, pairable, prepared, TIGHT, VN30, YAHOO } from "../src/screens/plugins/testing";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -135,7 +135,7 @@ function textsOf(root: ParentNode): string[] {
 
 // Data of the fixtures, ids, versions, commits and commands: not words.
 const DATA = /^(vth |https?:\/\/|wss?:\/\/)|^[0-9a-f]{7,40}$|^[\d.]+$|^[a-z0-9-]+(\/[a-z0-9.-]+)?$|^[a-z]+\.[a-z]+$/;
-const FIXTURE = new Set([...listing().entries.flatMap((one) => [one.title, one.summary ?? "", one.cover?.alt ?? "", ...one.tags]), ENTRY.description, ENTRY.changelog, "MIT", "The symbols you chart, to the stream.", "x", "A", "B", "C"]);
+const FIXTURE = new Set([...listing().entries.flatMap((one) => [one.title, one.summary ?? "", one.cover?.alt ?? "", ...one.tags]), ENTRY.description, ENTRY.changelog, "MIT", "The symbols you chart, to the stream.", "x", "A", "B", "C", "tight_spot"]);
 
 function missing(texts: readonly string[]): string[] {
   const exempt = (text: string) => {
@@ -156,13 +156,34 @@ const STATES: CatalogListing = listing([
   ...listing().entries.slice(1),
 ]);
 
-const job = (state: Job["state"], stage: Job["stage"]): Job => ({ id: "j", request: { action: "install", id: YAHOO.id, version: "1.1.0" }, state, stage, error: state === "failed" ? "x" : null });
+const job = (state: Job["state"], stage: Job["stage"], kind: Job["kind"] = "js"): Job => ({ id: "j", kind, request: { action: "install", id: YAHOO.id, version: "1.1.0" }, state, stage, error: state === "failed" ? "x" : null });
+const PAIRED: ChangeOffers = {
+  ...pairable(),
+  kinds: { ...offers().kinds, python: { changes: "click", reason: null, message: null }, profile: { changes: "click", reason: null, message: null }, dataset: { changes: "click", reason: null, message: null } },
+  ui_session: { paired: true, expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), can_pair: true },
+};
 
 function dialogTexts(flow: ChangeFlow): string[] {
   const { unmount } = render(
     <I18nProvider>
       <NowProvider now={new Date("2026-12-15T09:00:00Z")}>
-        <ChangeDialog flow={flow} address={{ action: "install", id: YAHOO.id, version: "1.1.0" }} current={null} tier="official" onClose={() => undefined} onTick={() => undefined} onApply={() => undefined} onReviewAgain={() => undefined} onOpen={() => undefined} />
+        <ChangeDialog
+          flow={flow}
+          address={{ action: "install", id: YAHOO.id, version: "1.1.0" }}
+          current={null}
+          tier="official"
+          onClose={() => undefined}
+          onTick={() => undefined}
+          onApply={() => undefined}
+          onReviewAgain={() => undefined}
+          onOpen={() => undefined}
+          cli="vth plugins install equitysi/yahoo-chart --version 1.1.0"
+          copied={null}
+          onCopy={() => undefined}
+          onConfirmCode={() => undefined}
+          onAskCode={() => undefined}
+          pairedUntil="2026-12-15T09:15:00Z"
+        />
       </NowProvider>
     </I18nProvider>,
   );
@@ -194,6 +215,10 @@ describe("words", () => {
       [{ offers: offers() }, "all&item=equitysi/vn30-1d"],
       [{ offers: NO_GIT }, "all&item=equitysi/yahoo-chart"],
       [{ offers: offers() }, "all&item=nobody/nothing"],
+      [{ offers: pairable() }, "all"],
+      [{ offers: pairable() }, "all&item=equitysi.exec"],
+      [{ offers: PAIRED }, "all"],
+      [{ offers: PAIRED, catalog: listing([{ ...EXEC, installed: true, current: "0.1.0" }]) }, "all&item=equitysi.exec"],
     ] as const) {
       serve(data);
       const { unmount } = page(`/plugins?tab=${tab}`);
@@ -216,8 +241,26 @@ describe("words", () => {
       remove,
       { ...reviewing, phase: { step: "review", review: { ...loud, expires_at: "2026-12-15T08:00:00Z" }, ticks: { runs_code: false, yanked: false, widened: false } } },
       ...(["running", "succeeded", "failed"] as const).map((state) => ({ ...applying, phase: { step: "job" as const, review: loud, job: job(state, "stage") } })),
-      ...(["expired", "stale", "forbidden"] as const).map((kind) => ({ ...applying, phase: { step: "refused" as const, review: loud, refusal: { kind, message: "x" } } })),
+      ...(["expired", "stale", "unpaired", "forbidden"] as const).map((kind) => ({ ...applying, phase: { step: "refused" as const, review: loud, refusal: { kind, message: "x" } } })),
       { key: "k", slow: false, phase: { step: "error", error: { code: "NETWORK", message: "x", problems: [], retryable: true, command: null } } },
+      // The pairing box, in every state.
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "asking" } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "offered", expires_at: "2026-12-15T09:02:00Z", wrong: 0, checking: false } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "offered", expires_at: "2026-12-15T09:02:00Z", wrong: 3, checking: false } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "offered", expires_at: "2026-12-15T09:02:00Z", wrong: 4, checking: false } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "expired" } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "locked" } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "no_terminal", message: "x" } } },
+      { key: "k", slow: false, phase: { step: "pairing", pairing: { state: "failed", error: { code: "BUSY", message: "x", problems: [], retryable: true, command: null } } } },
+      // A package, a profile and a dataset: their review and their job.
+      ...[EXEC, TIGHT, VN30].flatMap((one) => {
+        const kind: Job["kind"] = one.kind === "execution" ? "python" : (one.kind as "profile" | "dataset");
+        const asked = { kind, action: "install" as const, name: one.id, version: "1.0.0" };
+        const manifest = one.kind === "profile" ? { market_id: "tight_spot" } : one.kind === "dataset" ? { hosts: ["https://api.dnse.com.vn"], sends: "The symbols." } : null;
+        const review = reviewOf(prepared(asked, { kind: one.kind, runs_code: kind === "python", files: 0, size_bytes: 0, manifest: manifest as never, widened: { permissions: [], hosts: [] } }, "2026-12-15T09:02:00Z"), "install", one.id);
+        const ready = changeFlow(changeFlow(null, { type: "start", key: "k" }), { type: "prepared", review }) as ChangeFlow;
+        return [ready, ...(["running", "succeeded"] as const).map((state) => ({ ...ready, phase: { step: "job" as const, review, job: job(state, "check", kind) } }))];
+      }),
     ];
     expect(flows.flatMap(dialogTexts).filter((text, at, all) => all.indexOf(text) === at && missing([text]).length > 0)).toEqual([]);
   });

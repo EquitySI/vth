@@ -5,7 +5,8 @@ import { ErrorNotice } from "../overview/ErrorNotice";
 import { useResource } from "../shared/resource";
 import { permissionText } from "./change";
 import { entryLines, InstallMethod } from "./InstallMethod";
-import { actionFor, compareVersions, displayId, familyOf, newestFirst, ownerOf, shortCommit, slugOf, statusOf, type ItemStatus } from "./model";
+import { actionFor, compareVersions, displayId, familyOf, isClickable, newestFirst, ownerOf, shortCommit, slugOf, statusOf, type ItemStatus } from "./model";
+import { PAIR_FIRST } from "./pairing";
 import type { PluginsContext } from "./Plugins";
 import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
 import { HostChips, IconLine } from "./parts/Hosts";
@@ -95,7 +96,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   }
   const { row, missing } = picked;
   const lines = entryLines(item, row.version, offer);
-  const clickable = offer.state === "click" && familyOf(item.kind) === "js";
+  const clickable = isClickable(offer);
   const pictures: (ShotItem & { url: string | null })[] = [
     ...(item.cover ? [{ id: "cover", name: "Cover", alt: item.cover.alt || `The cover of ${item.title}`, url: item.cover.url }] : []),
     ...(text.state.data?.screenshots ?? []).map((image, at) => ({ id: `shot-${at + 1}`, name: `Screenshot ${at + 1}`, alt: image.alt, url: image.url })),
@@ -156,7 +157,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
             {`${displayId(item.id)} has no such version, so the latest, ${item.latest}, is shown.`}
           </Notice>
         ) : null}
-        <Columns ratio="2:1" main={main} side={<Side {...props} row={row} clickable={clickable} reason={offer.state === "click" ? null : offer.reason} />} />
+        <Columns ratio="2:1" main={main} side={<Side {...props} row={row} clickable={clickable} pair={offer.state === "pair"} pin={offer.state === "click"} reason={"reason" in offer ? offer.reason : null} />} />
       </Stack>
       {context.dialog}
     </Screen>
@@ -210,7 +211,7 @@ function Needs({ item }: { item: CatalogItem }) {
   );
 }
 
-function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; clickable: boolean; reason: string | null }) {
+function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; clickable: boolean; pair: boolean; pin: boolean; reason: string | null }) {
   const { item, row, context, clickable } = props;
   const job = context.jobs[item.id];
   const action = actionFor(item, row.version);
@@ -257,9 +258,12 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
                     <Text size="sm" tone="muted">{`Version ${item.current ?? ""} is installed.`}</Text>
                   )}
                   {pinnedUpdate ? <Text size="sm" tone="muted">{`Pinned at ${item.current ?? ""}: unpin it to update.`}</Text> : null}
+                  {props.pair ? <Text size="sm" tone="muted">{PAIR_FIRST}</Text> : null}
                   {item.installed ? (
                     <Stack direction="row" gap={2} wrap>
-                      <Button variant="secondary" size="sm" icon="pin" label={item.pinned ? "Unpin" : "Pin"} context={name} busy={context.pinning === item.id} onPress={() => context.onPin(item, !item.pinned)} />
+                      {props.pin ? (
+                        <Button variant="secondary" size="sm" icon="pin" label={item.pinned ? "Unpin" : "Pin"} context={name} busy={context.pinning === item.id} onPress={() => context.onPin(item, !item.pinned)} />
+                      ) : null}
                       <Button variant="secondary" size="sm" icon="trash" label="Remove" context={name} onPress={() => context.onChange("remove", item, null)} />
                     </Stack>
                   ) : null}

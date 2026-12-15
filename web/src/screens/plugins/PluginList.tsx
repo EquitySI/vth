@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { CatalogItem, ChangeAction } from "../../api/plugins";
 import { Badge, Button, CopyCode, Menu, ProgressBar, Stack, Table, Text, type Column, type MenuGroup } from "../../design/primitives";
 import { doneTitle, STAGE_TEXT, stagesOf, stripText, type Job } from "./change";
-import { cliLine, familyOf, hasYanked, isBuiltIn, ownerOf, primaryOf, slugOf, statusOf, versionChoices, type Offer } from "./model";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, ownerOf, primaryOf, slugOf, statusOf, versionChoices, type Offer } from "./model";
 import { KindChip, OwnerBadge, PluginId } from "./parts/Badges";
 
 // The catalog list (PLG-15, the PLG-05 and PLG-29 designs): one dense table, one row per item of the community
@@ -122,7 +122,7 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
     return <Strip {...props} job={job} />;
   }
   const offer = props.offerOf(item);
-  if (offer.state !== "click" || familyOf(item.kind) !== "js") {
+  if (!isClickable(offer)) {
     // No change control: the command a person types, with Copy. The page says why once, above the list.
     const line = cliLine(item, item.latest);
     return <CopyCode label={`Install command for ${item.title}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} />;
@@ -189,24 +189,30 @@ function VersionMenu({ item, showYanked, onChange, onToggleYanked }: PluginListP
   );
 }
 
-/** Open (its own tab), Pin or Unpin (one click, no review) and Remove. */
-function RowMenu({ item, pinning, onChange, onPin, onOpen }: PluginListProps & { item: CatalogItem }) {
+/** Open (a JS plugin's own tab), Pin or Unpin (one click, no review; a package, a profile or a dataset only on a
+ * paired page) and Remove. */
+function RowMenu({ item, pinning, offerOf, onChange, onPin, onOpen }: PluginListProps & { item: CatalogItem }) {
+  const js = familyOf(item.kind) === "js";
+  const pin = offerOf(item).state === "click";
+  const groups: MenuGroup[] = [
+    ...(js ? [{ id: "open", items: [{ id: "open", label: "Open", icon: "external" as const, detail: "Its own tab" }] }] : []),
+    {
+      id: "row",
+      items: [
+        ...(pin
+          ? [{ id: "pin", label: item.pinned ? "Unpin" : "Pin", icon: "pin" as const, detail: item.pinned ? "Let it update again" : `Keep it at ${item.current ?? ""}`, disabled: pinning === item.id }]
+          : []),
+        { id: "remove", label: "Remove", icon: "trash" as const, danger: true },
+      ],
+    },
+  ];
   return (
     <Menu
       label={`More for ${item.title}`}
       iconOnly
       icon="more"
       look="ghost"
-      groups={[
-        { id: "open", items: [{ id: "open", label: "Open", icon: "external", detail: "Its own tab" }] },
-        {
-          id: "row",
-          items: [
-            { id: "pin", label: item.pinned ? "Unpin" : "Pin", icon: "pin", detail: item.pinned ? "Let it update again" : `Keep it at ${item.current ?? ""}`, disabled: pinning === item.id },
-            { id: "remove", label: "Remove", icon: "trash", danger: true },
-          ],
-        },
-      ]}
+      groups={groups}
       onPick={(id) => {
         if (id === "open") {
           onOpen(item);

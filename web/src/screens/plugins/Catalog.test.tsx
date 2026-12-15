@@ -6,7 +6,7 @@ import { NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { catalogFilter, chipsOf, filterCatalog, rowCover, without } from "./Catalog";
 import { chosenOf, Detail } from "./Detail";
 import { entryLines } from "./InstallMethod";
-import { NOT_YET, offerOf } from "./model";
+import { NO_TERMINAL, offerOf } from "./model";
 import { Plugins } from "./Plugins";
 import { isAssetUrl } from "./parts/Pictures";
 import { BUILT_IN, DNSE, EXEC, fakeApi, item, listing, offers, SHA, SHA2, TIGHT, VN30, YAHOO } from "./testing";
@@ -84,7 +84,7 @@ describe("the install lines", () => {
     const noGit = offers({ git: null, kinds: { ...offers().kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } });
     const lines = entryLines(YAHOO, "1.1.0", offerOf(noGit, "js"));
     expect(lines.refusal).not.toBeNull();
-    expect(lines.refusal).not.toBe(NOT_YET);
+    expect(lines.refusal).not.toBe(NO_TERMINAL);
     expect(lines.cli).toBe("vth plugins install equitysi/yahoo-chart --version 1.1.0");
   });
 });
@@ -209,7 +209,7 @@ describe("the detail", () => {
     detail(`/plugins?item=${EXEC.id}`, text({ id: EXEC.id, kind: "execution", description: "Algorithms.", changelog: null, cover: null, screenshots: [] }));
     const method = await screen.findByRole("region", { name: "How to install" });
     expect(within(method).getByText("vth plugins install equitysi/exec --version 0.1.0")).toBeInTheDocument();
-    expect(screen.getByText(NOT_YET)).toBeInTheDocument();
+    expect(screen.getByText(NO_TERMINAL)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^(Install|Update|Use|Remove)\b/ })).toBeNull();
   });
 

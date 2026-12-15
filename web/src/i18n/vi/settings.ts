@@ -164,6 +164,42 @@ export const settings: Readonly<Record<string, string>> = {
   "This review expired": "Bản xem xét này đã hết hạn",
   "The plugin changed since you reviewed it": "Plugin đã thay đổi kể từ khi bạn xem xét",
   "FORBIDDEN: this page cannot change plugins": "FORBIDDEN: trang này không thể thay đổi plugin",
+  // Plugins (PLG-45): pairing the page by the code the terminal of vth serve shows, for packages, profiles and datasets.
+  "The pairing of this page ended": "Phiên ghép nối của trang này đã kết thúc",
+  "Pair again": "Ghép nối lại",
+  "Asking vth for a code": "Đang xin vth một mã",
+  "Pair this page with the terminal": "Ghép nối trang này với terminal",
+  "A code appears in the terminal where vth serve runs. Type it here.": "Một mã hiện ra trong terminal đang chạy vth serve. Hãy nhập mã đó vào đây.",
+  "A Python package runs code with your rights, and a profile or a dataset changes what your backtests read, so vth asks for a code that only the person at its terminal can see.":
+    "Gói Python chạy mã với quyền của bạn, còn hồ sơ hay dataset thay đổi dữ liệu backtest của bạn đọc, nên vth xin một mã mà chỉ người ngồi ở terminal của nó mới thấy.",
+  "Code from the terminal": "Mã từ terminal",
+  "The code is good for {}": "Mã còn hiệu lực trong {}",
+  "Pair this page": "Ghép nối trang này",
+  "Once paired, this page changes packages, profiles and datasets by click for 15 minutes.":
+    "Sau khi ghép nối, trang này thay đổi gói, hồ sơ và dataset bằng một cú bấm trong 15 phút.",
+  "That is not the code the terminal shows. {n} tries left.": "Đó không phải mã terminal hiện. Còn {} lần thử.",
+  "That is not the code the terminal shows. 1 try left.": "Đó không phải mã terminal hiện. Còn 1 lần thử.",
+  "The code expired": "Mã đã hết hạn",
+  "A code is good for 2 minutes. Ask for a new one: it appears in the terminal where vth serve runs.":
+    "Mỗi mã có hiệu lực 2 phút. Hãy xin mã mới: nó hiện ra trong terminal đang chạy vth serve.",
+  "Five wrong codes: this code is void": "Năm lần nhập sai: mã này đã bị hủy",
+  "Ask for a new code, and type the one the terminal shows.": "Hãy xin mã mới, rồi nhập đúng mã terminal hiện.",
+  "Ask for a new code": "Xin mã mới",
+  "This server cannot show a code": "Máy chủ này không hiện được mã",
+  "vth serve does not run in the foreground of a terminal, so it cannot show a pairing code: run this command in a terminal on this PC.":
+    "vth serve không chạy ở tiền cảnh của một terminal nên không hiện được mã ghép nối: hãy chạy lệnh này trong terminal trên PC này.",
+  "No code was shown": "Không có mã nào được hiện",
+  "Paired with the terminal: the pairing ends in {}": "Đã ghép nối với terminal: phiên ghép nối kết thúc sau {}",
+  "Packages, profiles and datasets ask for a code first": "Gói, hồ sơ và dataset cần một mã trước",
+  "The first click pairs this page: a code appears in the terminal where vth serve runs, and you type it into the page. The pairing lasts 15 minutes.":
+    "Cú bấm đầu tiên ghép nối trang này: một mã hiện ra trong terminal đang chạy vth serve, và bạn nhập nó vào trang. Phiên ghép nối kéo dài 15 phút.",
+  "The first click pairs this page: a code appears in the terminal where vth serve runs.": "Cú bấm đầu tiên ghép nối trang này: một mã hiện ra trong terminal đang chạy vth serve.",
+  "This page is paired with the terminal": "Trang này đã ghép nối với terminal",
+  "Packages, profiles and datasets change by click. The pairing ends in {}, then the page asks for a new code.":
+    "Gói, hồ sơ và dataset thay đổi bằng một cú bấm. Phiên ghép nối kết thúc sau {}, rồi trang sẽ xin mã mới.",
+  "Market profile": "Hồ sơ thị trường",
+  "What it changes": "Nó thay đổi gì",
+  "The market rules your backtests read for {}: sessions, lot size, fees and shorting.": "Các quy tắc thị trường mà backtest của bạn đọc cho {}: phiên giao dịch, lô, phí và bán khống.",
   // Plugins (PLG-30): the catalog's filters and the detail of one item, in the words of the PLG-29 design.
   "{n} entries": "{n} mục",
   "All owners": "Mọi chủ sở hữu",

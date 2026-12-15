@@ -80,22 +80,29 @@ describe("the modal's steps", () => {
   });
   it("goes from applying to the job, and ignores the job of another change", () => {
     const applying = changeFlow(changeFlow(reviewing, { type: "tick", need: "yanked", on: true }), { type: "apply" });
-    const job = { id: "j1", request: { action: "install" as const, id: INSTALL.name, version: "1.1.0" }, state: "running" as const, stage: null, error: null };
+    const job = { id: "j1", kind: "js" as const, request: { action: "install" as const, id: INSTALL.name, version: "1.1.0" }, state: "running" as const, stage: null, error: null };
     const running = changeFlow(applying, { type: "applied", job });
     expect(running?.phase.step).toBe("job");
     const other = changeFlow(running, { type: "job", job: { ...job, id: "j2", state: "failed" } });
     expect(other?.phase.step === "job" && other.phase.job.state).toBe("running");
   });
-  it("maps a refusal of apply to expired, stale or forbidden", () => {
+  it("maps a refusal of apply to expired, stale, unpaired or forbidden", () => {
     expect(refusalOf(toErrorView(refused("FORBIDDEN", "confirm_expired", "expired")))?.kind).toBe("expired");
     expect(refusalOf(toErrorView(refused("FORBIDDEN", "commit_moved", "moved")))?.kind).toBe("stale");
-    expect(refusalOf(toErrorView(refused("FORBIDDEN", "not_ui_session", "no")))?.kind).toBe("forbidden");
+    expect(refusalOf(toErrorView(refused("FORBIDDEN", "not_ui_session", "no")))?.kind).toBe("unpaired");
+    expect(refusalOf(toErrorView(refused("FORBIDDEN", "bad_origin", "no")))?.kind).toBe("forbidden");
     expect(refusalOf(toErrorView(refused("DATA_ERROR", "x", "no")))).toBeNull();
   });
   it("draws the stages of a JS change and the row's strip", () => {
     expect(stagesOf({ state: "running", stage: "stage" }).map((stage) => stage.state)).toEqual(["done", "done", "running", "waiting", "waiting"]);
     expect(stagesOf({ state: "failed", stage: "install" }).map((stage) => stage.state)).toEqual(["done", "done", "done", "failed", "waiting"]);
-    const job = { id: "j", request: { action: "update" as const, id: "x/y", version: "2.0.0" }, state: "running" as const, stage: "inspect" as const, error: null };
+    const job = { id: "j", kind: "js" as const, request: { action: "update" as const, id: "x/y", version: "2.0.0" }, state: "running" as const, stage: "inspect" as const, error: null };
     expect(stripText(job)).toBe("Updating to 2.0.0, step 2 of 5");
+  });
+  it("draws the check step of a package install, and none for its removal", () => {
+    const install = { id: "j", kind: "python" as const, request: { action: "install" as const, id: "x.y", version: "1.0.0" }, state: "running" as const, stage: "check" as const, error: null };
+    expect(stagesOf(install).map((stage) => stage.state)).toEqual(["done", "done", "done", "running", "waiting", "waiting"]);
+    expect(stripText(install)).toBe("Installing 1.0.0, step 4 of 6");
+    expect(stagesOf({ ...install, request: { action: "remove", id: "x.y", version: null }, stage: "install" })).toHaveLength(5);
   });
 });
