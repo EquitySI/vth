@@ -400,10 +400,10 @@ def test_a_host_other_than_raw_githubusercontent_is_refused(tmp_path: Path) -> N
         raw_path(REPO, "../etc/passwd")
 
 
-def test_the_wheel_hook_is_an_interface_only(source: RawSource) -> None:
+def test_the_raw_source_serves_prebuilt_wheels_under_the_cap(source: RawSource) -> None:
     assert WHEEL_BYTES == 15_000_000
     assert (CATALOG_BYTES, IMAGE_BYTES, TEXT_BYTES) == (1_000_000, 400_000, 20_000)
-    assert not isinstance(source, WheelFetcher)  # no source downloads a wheel yet
+    assert isinstance(source, WheelFetcher)  # PLG-36: plugin_wheel fetches the one wheel
 
 
 def test_the_pinned_host_is_a_constant_and_no_repository_url_is_in_the_code() -> None:

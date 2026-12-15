@@ -168,6 +168,19 @@ RULES: Final[tuple[Rule, ...]] = (
         PACKAGE_TYPES,
         "no entry point in the group of the kind, or one outside the package's import path.",
     ),
+    _r(
+        "NAT-LOCK",
+        "manifest",
+        PACKAGE_TYPES,
+        "a native crate (Cargo.toml) has no Cargo.lock in its folder or above it.",
+    ),
+    _r(
+        "NAT-DEPS",
+        "manifest",
+        PACKAGE_TYPES,
+        "a crate dependency is not from crates.io: a git, registry or outside path dependency, a "
+        "[patch] or [replace], a non crates.io source in Cargo.lock, or a .cargo/config.",
+    ),
     # (3) syntax
     _r("SYN-PYTHON", "syntax", _CODE, "a .py file does not parse."),
     _r("SYN-JSON", "syntax", _ALL, "a .json file does not parse."),
@@ -230,6 +243,13 @@ RULES: Final[tuple[Rule, ...]] = (
         "a plugin version never calls vth.ui.setStatus, or calls it with a string or a state "
         "other than running or disconnected (the community mock host reports its run here too).",
     ),
+    _r(
+        "NAT-BUILD",
+        "contract",
+        PACKAGE_TYPES,
+        "native code fails cargo check, cargo clippy -- -D warnings or cargo test (Rust), or the "
+        "CMake build or ctest (C++), offline.",
+    ),
     # (5) hard-coded environment values
     _r(
         "HC-PATH",
@@ -288,6 +308,20 @@ RULES: Final[tuple[Rule, ...]] = (
         "hardcode",
         ("plugin",),
         "a plugin calls submit, cancel or an order function: plugins are read only.",
+    ),
+    _r(
+        "HC-BUILDNET",
+        "hardcode",
+        PACKAGE_TYPES,
+        "a build script or CMake file reaches the network (build.rs with a socket, HTTP crate or "
+        "download tool; FetchContent, ExternalProject_Add, file(DOWNLOAD), curl, wget).",
+    ),
+    _r(
+        "HC-NATIVE-NET",
+        "hardcode",
+        PACKAGE_TYPES,
+        "native code opens sockets (std::net, reqwest, socket(), curl_easy) in an entry that is "
+        "not a data source or broker with non-empty hosts.",
     ),
     _r(
         "W-BUILTIN-SOURCE",

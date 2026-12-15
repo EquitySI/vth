@@ -14,10 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from vector_trading.extensions import check, rules
+from vector_trading.extensions import check, check_native, rules
 
 FIXTURES = check.FIXTURES
 IDS = [item.id for item in rules.RULES]
+#: The rules whose fixtures hold a Rust crate, which NAT-BUILD builds.
+NATIVE = frozenset({"NAT-LOCK", "NAT-DEPS", "NAT-BUILD", "HC-BUILDNET", "HC-NATIVE-NET"})
 
 
 def _report(rule_id: str, side: str, tmp_path: Path) -> check.Report:
@@ -56,6 +58,8 @@ def _needs(rule_id: str) -> None:
         pytest.skip("node is not installed")
     if rule_id == "SEC-HISTORY" and shutil.which("git") is None:
         pytest.skip("git is not installed")
+    if rule_id in NATIVE and check_native._tool("cargo") is None:
+        pytest.skip("cargo is not installed")
 
 
 @pytest.mark.parametrize("rule_id", IDS)

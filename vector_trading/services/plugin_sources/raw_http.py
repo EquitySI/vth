@@ -40,7 +40,7 @@ RAW_BRANCH = "main"
 CATALOG_BYTES = 1_000_000
 IMAGE_BYTES = 400_000
 TEXT_BYTES = 20_000
-#: The cap of a prebuilt wheel (the fetch hook of a later card; nothing downloads one yet).
+#: The cap of a prebuilt wheel (``RawSource.fetch_wheel``).
 WHEEL_BYTES = 15_000_000
 TIMEOUT_SECONDS = 10.0
 

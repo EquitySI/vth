@@ -147,10 +147,10 @@ class PluginSource(Protocol):
 
 @runtime_checkable
 class WheelFetcher(Protocol):
-    """The hook of a source that serves prebuilt wheels (a later card). ``fetch_wheel`` gives the
-    bytes of the wheel at the repository-relative ``path``, at most the 15 MB cap, whose SHA-256
-    is ``sha256``; the caller checks the file list of the wheel before pip sees it. No source
-    implements it yet and nothing calls it."""
+    """A source that serves prebuilt wheels (``RawSource``). ``fetch_wheel`` gives the bytes of
+    the wheel at the repository-relative ``path``, read up to ``size`` and the 15 MB cap; the
+    caller (``plugin_wheel``) checks its size, its SHA-256 ``sha256`` and its file list before
+    pip sees it."""
 
     def fetch_wheel(self, path: str, *, sha256: str, size: int) -> bytes: ...
 
