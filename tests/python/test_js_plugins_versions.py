@@ -731,7 +731,7 @@ def test_an_update_to_a_version_that_is_installed_but_not_current_switches(
     assert _current(root)["version"] == "1.1.0"
 
 
-def test_update_of_a_plugin_that_is_not_installed_or_a_catalog_install_is_refused(
+def test_update_of_a_plugin_that_is_not_installed_or_of_an_unknown_source_is_refused(
     root: Path, tmp_path: Path
 ) -> None:
     with pytest.raises(ConfigError, match="not installed"):
@@ -739,9 +739,9 @@ def test_update_of_a_plugin_that_is_not_installed_or_a_catalog_install_is_refuse
     _install(_write(tmp_path / "a", "1.0.0"))
     record = _ver(root, "1.0.0") / "install.json"
     stored = json.loads(record.read_text())
-    stored["source"] = {"kind": "catalog", "id": "github", "url": "https://x.test/o/r"}
+    stored["source"] = {"kind": "mystery", "id": "github", "url": "https://x.test/o/r"}
     record.write_text(json.dumps(stored))
-    with pytest.raises(ConfigError, match="catalog"):
+    with pytest.raises(ConfigError, match="mystery source"):
         _update()
 
 

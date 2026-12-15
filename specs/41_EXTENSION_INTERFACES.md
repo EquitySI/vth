@@ -468,6 +468,13 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
   typed; the page asks for the same with a second checkbox (section 16.2). The old version folder
   stays, so `js-use <name> <version>` rolls back. Nothing polls: a catalog is read only on
   `js-versions`, `js-outdated`, `js-update`, a one-click call and the Plugins page.
+* **A plugin installed from a catalog** (its `install.json` source is `{"kind": "catalog", ...}`)
+  is updated from that catalog (PLG-46): `js-update <name>` and `vth plugins update <id>` read the
+  catalog's latest, or the version `--to` or `--version` names, through the stage of an install by
+  id: the same folder read, extension list, link and Git LFS refusals, 5 MB cap and the rule that a
+  released version never changes. A version already installed from the same files is only made
+  current. `js-update --all` returns one document per plugin, each with its own `error` when that
+  plugin could not be updated (a catalog that cannot be read, a plugin it no longer holds).
 * **A pin protects.** `js-pin` records `"pinned": true`; `js-update --all` and the update check
   skip the plugin, and `js-update <name>` refuses it unless `--to` is typed.
 * **`js-prune`** deletes every installed version except the current one and the previous one (the

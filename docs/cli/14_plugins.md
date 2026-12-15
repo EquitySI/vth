@@ -318,6 +318,10 @@ vth plugins js-prune <owner>/<name>
   makes it current, `js-versions` lists the catalog's versions against the installed ones,
   `js-use` switches back to an installed version, `pin` keeps the current one, and `js-prune` deletes all but the
   current and the previous one.
+* A JS plugin installed from the catalog updates from it: `update <id>` and `js-update <id>` take
+  the latest (or `--version` / `--to`) through the same checks and 5 MB cap as `install`, and keep
+  the old version for `js-use`; `js-update --all` updates every plugin that is not pinned and
+  reports each one, with its own error when one could not be updated.
 * `js-outdated` compares every installed JS plugin with the catalog (latest, yanked, whether an
   update adds a permission or a host). It changes nothing and runs from any terminal or program.
 * A yanked version installs only when named with `--version` and `--allow-yanked`.
