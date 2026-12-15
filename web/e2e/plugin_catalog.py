@@ -123,7 +123,9 @@ def _wheel() -> bytes:
     files = {
         f"{tree}__init__.py": TWAP.encode(),
         f"{info}METADATA": b"Metadata-Version: 2.1\nName: kimnt93.twap\nVersion: 1.0.0\n",
-        f"{info}WHEEL": b"Wheel-Version: 1.0\nGenerator: e2e\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}WHEEL": (
+            b"Wheel-Version: 1.0\nGenerator: e2e\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
         f"{info}entry_points.txt": (
             b"[vector_trading.execution]\nkimnt93-twap = vth.community_kimnt93.twap:Twap\n"
         ),
