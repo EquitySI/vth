@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. The amended text is marked and is not built yet. |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12). The amended text is marked and is not built yet. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
@@ -403,6 +403,64 @@ commit vth inspected and records it as `commit_id` in `direct_url.json`.
 source, or a commit that is gone from the remote, and the environment is broken in between.
 Staging changes nothing until the build has passed.
 
+### 6.1 A prebuilt wheel (CCR-37-16)
+
+> Added by CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 5.1, 15.2 and 17.7; built by
+> PLG-36 in `services/plugin_wheel.py`). A package that ships compiled code is **never built on
+> the person's machine**: no toolchain, build script or build backend runs there, and the person
+> needs no compiler.
+
+When the catalog line of the chosen version lists `wheels` (Spec 41 section 15.2), an install or
+an update of that `<owner>.<slug>` package from the default repository takes this path in place
+of steps 3 to 8; the gate, the lock, the refusal of `frozen_sidecar`, the process seam and the
+`--dry-run` of step 1 and section 4 are unchanged. A version whose line lists no wheels keeps the
+git build above, whose build rule (7.4) admits setuptools only, so native code cannot reach the
+machine as source.
+
+The wheels are committed **only by the community repository's workflow**, at
+`wheels/<id>/<version>/<file>.whl`: it builds them from the reviewed commit of the line after the
+checker passed, keeps each file at most 15 MB (15,000,000 bytes) and the wheels of the **two
+newest versions** of an entry, and writes `wheels: [{file, platform, sha256, bytes}]` into the
+line. A pull request that changes a file under `wheels/` is refused.
+
+1. **Select** (`resolve`). The wheel of that version whose `platform`, a PEP 425 platform tag,
+   runs on this machine: the architecture, the glibc version (`manylinux_<major>_<minor>`, and the
+   legacy `manylinux1`, `manylinux2010` and `manylinux2014` names) or musl (`musllinux`), the
+   macOS version (`macosx_<major>_<minor>_<arch>`, `universal2` too), `win_amd64` or `win_arm64`;
+   `any` runs everywhere. A version with wheels but none for this machine is refused, and nothing
+   is installed: `no prebuilt wheel for <machine>: <display> <version> has wheels for <platforms>.
+   vth never builds native code on this machine; nothing was installed`. The file name must name
+   the distribution `<owner>_<slug>`, the version, the listed platform and a Python tag this
+   interpreter loads (`cp3X-abi3` up to this version, `cp3X-cp3X` of this version, or
+   `py3-none`). The notice prints the file, the platform, the size and the start of the SHA-256,
+   and that nothing is built here. A dry run stops here.
+2. **Fetch** (`inspect`). `pip --version` must succeed. One HTTPS `GET` of
+   `/<owner>/<repository>/main/<file>` from `raw.githubusercontent.com`, the default source's own
+   repository (section 12), read up to the listed `bytes` and the 15 MB cap, never cached.
+3. **Verify.** The size equals `bytes` and the SHA-256 equals `sha256`, else the install is
+   refused (the host may still serve an older file for a few minutes: try again; never trust).
+   Then **the stage rule on the file list, before pip sees the file**: the wheel holds only
+   `vth/community_<owner_>/<slug_>/**` (its native libraries included), the directory entries
+   `vth/` and `vth/community_<owner_>/`, and the one `<dist>-<version>.dist-info/` with `METADATA`,
+   `WHEEL` and `RECORD`. A second top-level folder or file (a `.data/` folder too), a
+   `vth/__init__.py` or `vth/community_<owner_>/__init__.py`, another owner's or slug's path, an
+   absolute path, a `..`, a backslash, a link, a repeated path, more than 10,000 entries or more
+   than 256 MB unpacked are `check_failed`, and nothing has changed.
+4. **Stage** (`stage`). The verified file is written to `<tmp>` and
+   `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-index", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <file>]`
+   unpacks it (900 s): `--no-index` reads no package index, and a wheel runs no build.
+5. **Stage rule and check** (`check`). The namespaced stage rule of step 5 and the check child of
+   step 6, on that stage; the staged version must be the chosen one.
+6. **Install** (`install`). The step 4 argv with `--force-reinstall` in place of
+   `--target <tmp>/stage`, of the same verified file.
+7. **Verify** (`verify`) as step 8. `after` is `{"version", "commit": null}`: a wheel is not a
+   commit.
+
+**Left over (not built).** pip records a wheel install in `direct_url.json` with the temporary
+`file://` URL of `<tmp>` (`source.kind` `other` in `list`), so `vth plugins update` refuses that
+package and `list` shows `update_available: false`; `vth plugins install <id> --version <V>` moves
+it. A later change keeps the verified wheel or records the catalog source, and states it here.
+
 ## 7. The environment rule, the git settings and the build rule
 
 ### 7.1 One process seam
@@ -633,6 +691,17 @@ following redirects, submodules, Git LFS) needs a new outbound sentence from the
 > a JS plugin, the `profile.yaml` of a profile or the `dataset.json` of a dataset, read at the head
 > of the default repository. An install of a Python package from a default repository then sends
 > what (1) to (3) above allow for a `--url` source.
+
+> **CCR-37-16: the prebuilt wheel, one new read.** An install or update of a version whose
+> catalog line lists wheels (section 6.1) adds **one HTTPS `GET` to `raw.githubusercontent.com`**,
+> the read-only host the catalog read above already uses: the path
+> `/<owner>/<repository>/main/wheels/<id>/<version>/<file>.whl` of the default repository, under
+> the same rules (pinned host, verified TLS, no redirect, no cookie or credential, vth's fixed
+> User-Agent, 10 s), read up to the listed size and at most 15 MB, never cached. It carries the
+> path and the machine's IP address; the choice of the file reveals the machine's platform tag to
+> the host, as any download of a platform build does. Nothing else leaves the machine for it: no
+> git, and pip runs with `--no-deps --no-index` on the local file, so it contacts no index; no
+> build runs. Loading the installed package then runs its code, as (3) covers.
 
 > **CCR-37-15: no new outbound path.** One default source, its catalog read as above. A **dataset
 > install** is a download job the person already starts from the Datasets page, to the source hosts
