@@ -1,0 +1,356 @@
+import { reasonOf as refusalReason, type ChangeAction, type ChangeJobState, type ChangePrepared, type ChangeStage } from "../../api/plugins";
+import type { ErrorView } from "../../design/contract/common";
+import { formatCount, plural } from "../shared/format";
+import { displayId, shortCommit } from "./model";
+
+// The change modal's data (PLG-15, the PLG-05 design): the title and the main button, what must be ticked before the
+// button works, how long a review is good for, the stages of the job, and the modal's reducer. Two steps like the API:
+// `prepare` shows the review, and only the main button calls `apply`.
+
+/** What the address asks the modal to review: `install:equitysi/system-monitor@1.0.0`, `remove:kimnt93/demo`. */
+export interface ChangeAddress {
+  action: ChangeAction;
+  id: string;
+  /** Null for a remove. */
+  version: string | null;
+}
+
+export function parseChange(text: string | null): ChangeAddress | null {
+  const found = /^(install|update|use|remove):([^@]+)(?:@(.+))?$/.exec(text ?? "");
+  const action = found?.[1] as ChangeAction | undefined;
+  const id = found?.[2];
+  const version = found?.[3] ?? null;
+  if (!action || !id || (action === "remove") !== (version === null)) {
+    return null;
+  }
+  return { action, id, version };
+}
+
+const idPart = (id: string): string => encodeURIComponent(id).replaceAll("%2F", "/");
+
+export const changeText = (change: ChangeAddress): string =>
+  `${change.action}:${idPart(change.id)}${change.version === null ? "" : `@${encodeURIComponent(change.version)}`}`;
+
+// ---- the review as the modal reads it ----
+
+/** What may be asked for, in words. */
+export const PERMISSION_TEXT: Readonly<Record<string, string>> = {
+  "market.read": "Read market data: the datasets you have and their bars",
+  "system.read": "Read the numbers of this server: CPU, memory, disks, network and the vth process",
+  "usage.read": "Read the token counts and costs of your agent sessions, never the messages",
+  "broker.read": "Read your connected broker account, read only: positions, open orders, fills and quotes",
+};
+
+export const permissionText = (permission: string): string => PERMISSION_TEXT[permission] ?? permission;
+
+export const CANNOT_DO: readonly string[] = ["Place or cancel orders", "See your accounts or balances", "Read tokens or keys", "Read or write files", "Use the clipboard"];
+
+export const CANNOT_DO_BROKER: readonly string[] = ["Place, cancel or change orders; read passwords, keys or tokens", "Read or write files", "Use the clipboard"];
+
+export const cannotDoOf = (permissions: readonly string[]): readonly string[] => (permissions.includes("broker.read") ? CANNOT_DO_BROKER : CANNOT_DO);
+
+export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
+
+export const RUNS_CODE_BANNER = "This runs code on this computer with your rights";
+
+/** The review of one change, flattened for the modal. */
+export interface Review {
+  confirm_id: string;
+  expires_at: string;
+  action: ChangeAction;
+  id: string;
+  kind: string;
+  from: string | null;
+  to: string | null;
+  commit: string | null;
+  repo: string | null;
+  yanked: boolean;
+  runs_code: boolean;
+  files: number;
+  bytes: number;
+  host_api: number | null;
+  permissions: string[];
+  connect: string[];
+  sends: string;
+  credentials: string[];
+  widened: { permissions: string[]; hosts: string[] } | null;
+}
+
+export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
+  const { review } = prepared;
+  const manifest = review.manifest ?? {};
+  const widened = review.widened;
+  const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts] } : null;
+  return {
+    confirm_id: prepared.confirm_id,
+    expires_at: prepared.expires_at,
+    action,
+    id: review.name || id,
+    kind: review.kind,
+    from: review.from_version,
+    to: review.to_version,
+    commit: review.commit,
+    repo: review.source_url,
+    yanked: review.yanked,
+    runs_code: review.runs_code,
+    files: review.files,
+    bytes: review.size_bytes,
+    host_api: typeof manifest.host_api === "number" ? manifest.host_api : null,
+    permissions: manifest.permissions ?? [],
+    connect: manifest.connect ?? manifest.hosts ?? [],
+    sends: manifest.sends ?? "",
+    credentials: manifest.credentials ?? [],
+    // What an update adds over the installed version; a first install has nothing to widen.
+    widened: review.from_version !== null && added && (added.permissions.length > 0 || added.hosts.length > 0) ? added : null,
+  };
+}
+
+/** Bytes as a person reads them. */
+export function sizeText(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    const mb = bytes / (1024 * 1024);
+    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+  }
+  return `${formatCount(Math.max(1, Math.round(bytes / 1024)))} KB`;
+}
+
+export function versionText(review: Review): string {
+  if (review.action === "remove") {
+    return review.from ?? "";
+  }
+  return review.from !== null && review.from !== review.to ? `${review.from} to ${review.to ?? ""}` : (review.to ?? "");
+}
+
+type Subject = { action: ChangeAction; id: string; from?: string | null | undefined; version?: string | null | undefined };
+
+export function titleOf({ action, id, from, version }: Subject): string {
+  const name = displayId(id);
+  switch (action) {
+    case "install":
+      return `Install ${name} ${version ?? ""}`.trim();
+    case "update":
+      return from ? `Update ${name} ${from} to ${version ?? ""}`.trim() : `Update ${name} to ${version ?? ""}`.trim();
+    case "use":
+      return `Use ${name} ${version ?? ""}`.trim();
+    case "remove":
+      return `Remove ${name}`;
+  }
+}
+
+export const reviewTitle = (review: Review): string => titleOf({ action: review.action, id: review.id, from: review.from, version: review.to });
+
+/** The main button: `Install equitysi/system-monitor 1.0.0 (3f9a7c1)`. A remove names no commit. */
+export function mainLabel(review: Review): string {
+  const name = displayId(review.id);
+  const commit = review.commit === null ? "" : ` (${shortCommit(review.commit)})`;
+  switch (review.action) {
+    case "install":
+      return `Install ${name} ${review.to ?? ""}${commit}`;
+    case "update":
+      return `Update ${name} to ${review.to ?? ""}${commit}`;
+    case "use":
+      return `Use ${name} ${review.to ?? ""}${commit}`;
+    case "remove":
+      return `Remove ${name}`;
+  }
+}
+
+export function doneTitle({ action, id, version }: Subject): string {
+  const name = displayId(id);
+  switch (action) {
+    case "install":
+      return `Installed ${name} ${version ?? ""}`.trim();
+    case "update":
+      return `Updated ${name} to ${version ?? ""}`.trim();
+    case "use":
+      return `Now using ${name} ${version ?? ""}`.trim();
+    case "remove":
+      return `Removed ${name}`;
+  }
+}
+
+// ---- what must be ticked ----
+
+/** `runs_code`: a package runs code with the person's rights. `yanked`: a withdrawn version chosen on purpose.
+ * `widened`: an update adds a permission or a host (its own second box, the terminal's `--accept-changes`). */
+export type Need = "runs_code" | "yanked" | "widened";
+
+export type Ticks = Readonly<Record<Need, boolean>>;
+
+export const NO_TICKS: Ticks = { runs_code: false, yanked: false, widened: false };
+
+export function needsOf(review: Review): Need[] {
+  return [
+    ...(review.runs_code && review.action !== "remove" ? (["runs_code"] as const) : []),
+    ...(review.yanked && review.action !== "remove" ? (["yanked"] as const) : []),
+    ...(review.widened ? (["widened"] as const) : []),
+  ];
+}
+
+export const canApply = (review: Review, ticks: Ticks): boolean => needsOf(review).every((need) => ticks[need]);
+
+export const NEED_TEXT: Record<Need, string> = {
+  runs_code: "I understand this package runs code on this computer with my rights",
+  yanked: "I chose this withdrawn version on purpose",
+  widened: "I accept the added permissions and hosts",
+};
+
+export const WAITING_NOTE = "Tick every box above to turn the button on.";
+
+export function addedText(permissions: number, hosts: number): string {
+  return [permissions > 0 ? plural(permissions, "permission") : null, hosts > 0 ? plural(hosts, "host") : null]
+    .filter((part): part is string => part !== null)
+    .join(" and ");
+}
+
+// ---- how long a review is good for ----
+
+export function secondsLeft(review: Pick<Review, "expires_at">, now: Date): number {
+  return Math.max(0, Math.ceil((new Date(review.expires_at).getTime() - now.getTime()) / 1000));
+}
+
+export const isExpired = (review: Pick<Review, "expires_at">, now: Date): boolean => secondsLeft(review, now) === 0;
+
+export const clockText = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+// ---- the job ----
+
+export const STAGE_TEXT: Record<ChangeStage, string> = {
+  resolve: "Resolve the version and its commit",
+  inspect: "Inspect the files and the manifest",
+  stage: "Stage the files",
+  check: "Check that the package loads",
+  install: "Install",
+  verify: "Verify what was installed",
+};
+
+/** The stages of a JS change: a plugin has no check child. */
+export const JS_STAGES: readonly ChangeStage[] = ["resolve", "inspect", "stage", "install", "verify"];
+
+export type StageState = "waiting" | "running" | "done" | "failed";
+
+/** A change that was applied, as the page follows it. */
+export interface Job {
+  id: string;
+  request: ChangeAddress;
+  state: ChangeJobState["state"];
+  stage: ChangeStage | null;
+  error: string | null;
+}
+
+export function stagesOf(job: Pick<Job, "state" | "stage">): { id: ChangeStage; state: StageState }[] {
+  const at = job.stage === null ? -1 : JS_STAGES.indexOf(job.stage);
+  return JS_STAGES.map((id, index) => {
+    if (job.state === "succeeded") {
+      return { id, state: "done" as const };
+    }
+    if (index < at) {
+      return { id, state: "done" as const };
+    }
+    if (index === at) {
+      return { id, state: job.state === "failed" ? ("failed" as const) : ("running" as const) };
+    }
+    return { id, state: job.state === "running" && at < 0 && index === 0 ? ("running" as const) : ("waiting" as const) };
+  });
+}
+
+export function stepText(job: Pick<Job, "state" | "stage">): string {
+  const stages = stagesOf(job);
+  const at = stages.findIndex((stage) => stage.state === "running" || stage.state === "failed");
+  return `Step ${at >= 0 ? at + 1 : stages.length} of ${stages.length}`;
+}
+
+export function stripText(job: Job): string {
+  const step = stepText(job).replace("Step", "step");
+  const to = job.request.version ?? "";
+  switch (job.request.action) {
+    case "install":
+      return `Installing ${to}, ${step}`;
+    case "update":
+      return `Updating to ${to}, ${step}`;
+    case "use":
+      return `Switching to ${to}, ${step}`;
+    case "remove":
+      return `Removing, ${step}`;
+  }
+}
+
+// ---- a call that did nothing ----
+
+/** Why `apply` did nothing. `expired` and `stale` are fixed by reading the review again; `forbidden` is not. */
+export type RefusalKind = "expired" | "stale" | "forbidden";
+
+export interface Refusal {
+  kind: RefusalKind;
+  message: string;
+}
+
+const STALE = ["commit_moved", "state_moved", "yanked_not_allowed"];
+
+export function refusalOf(error: ErrorView): Refusal | null {
+  if (error.code !== "FORBIDDEN") {
+    return null;
+  }
+  const reason = refusalReason(error);
+  const kind: RefusalKind = reason === "confirm_expired" ? "expired" : reason !== null && STALE.includes(reason) ? "stale" : "forbidden";
+  return { kind, message: error.message };
+}
+
+// ---- the modal's state ----
+
+export type ChangePhase =
+  | { step: "preparing" }
+  | { step: "review"; review: Review; ticks: Ticks }
+  | { step: "applying"; review: Review; ticks: Ticks }
+  | { step: "job"; review: Review; job: Job }
+  | { step: "refused"; review: Review; refusal: Refusal }
+  | { step: "error"; error: ErrorView };
+
+export interface ChangeFlow {
+  /** The address's change this flow is for (and the attempt): a new one starts a new flow. */
+  key: string;
+  slow: boolean;
+  phase: ChangePhase;
+}
+
+export type FlowAction =
+  | { type: "start"; key: string }
+  | { type: "slow" }
+  | { type: "prepared"; review: Review }
+  | { type: "tick"; need: Need; on: boolean }
+  | { type: "apply" }
+  | { type: "applied"; job: Job }
+  | { type: "job"; job: Job }
+  | { type: "refused"; refusal: Refusal }
+  | { type: "failed"; error: ErrorView };
+
+/** The modal can close unless `apply` is on its way; a running job keeps running in its row. */
+export const isDismissible = (flow: ChangeFlow): boolean => flow.phase.step !== "applying";
+
+export function changeFlow(flow: ChangeFlow | null, action: FlowAction): ChangeFlow | null {
+  if (action.type === "start") {
+    return { key: action.key, slow: false, phase: { step: "preparing" } };
+  }
+  if (flow === null) {
+    return null;
+  }
+  const { phase } = flow;
+  switch (action.type) {
+    case "slow":
+      return phase.step === "preparing" ? { ...flow, slow: true } : flow;
+    case "prepared":
+      return phase.step === "preparing" ? { ...flow, slow: false, phase: { step: "review", review: action.review, ticks: NO_TICKS } } : flow;
+    case "tick":
+      return phase.step === "review" ? { ...flow, phase: { ...phase, ticks: { ...phase.ticks, [action.need]: action.on } } } : flow;
+    case "apply":
+      return phase.step === "review" && canApply(phase.review, phase.ticks) ? { ...flow, phase: { ...phase, step: "applying" } } : flow;
+    case "applied":
+      return phase.step === "applying" ? { ...flow, phase: { step: "job", review: phase.review, job: action.job } } : flow;
+    case "job":
+      return phase.step === "job" && phase.job.id === action.job.id ? { ...flow, phase: { ...phase, job: action.job } } : flow;
+    case "refused":
+      return phase.step === "applying" ? { ...flow, phase: { step: "refused", review: phase.review, refusal: action.refusal } } : flow;
+    case "failed":
+      return { ...flow, slow: false, phase: { step: "error", error: action.error } };
+  }
+}

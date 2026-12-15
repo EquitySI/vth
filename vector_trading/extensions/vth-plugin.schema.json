@@ -2215,7 +2215,10 @@
         "kind": {
           "enum": [
             "js",
-            "python"
+            "python",
+            "profile",
+            "dataset",
+            "all"
           ]
         },
         "revision": {
@@ -2246,9 +2249,23 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
+              "id",
+              "owner",
+              "tier",
               "name",
               "title",
               "kind",
+              "summary",
+              "tags",
+              "license",
+              "support_url",
+              "hosts",
+              "permissions",
+              "cover",
+              "source",
+              "repo_url",
+              "folder",
+              "wheels",
               "latest",
               "versions",
               "installed",
@@ -2257,10 +2274,26 @@
               "update_available"
             ],
             "properties": {
-              "name": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "owner": {
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9-]*$",
-                "maxLength": 64
+                "maxLength": 39
+              },
+              "tier": {
+                "enum": [
+                  "official",
+                  "community"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "maxLength": 100
               },
               "title": {
                 "type": "string",
@@ -2273,8 +2306,112 @@
                   "js",
                   "source",
                   "execution",
-                  "connector"
+                  "connector",
+                  "profile",
+                  "dataset"
                 ]
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 140
+              },
+              "tags": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "maxLength": 24
+                }
+              },
+              "license": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 40
+              },
+              "support_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "url",
+                      "alt"
+                    ],
+                    "properties": {
+                      "url": {
+                        "type": "string",
+                        "pattern": "^/api/v1/plugins/assets/",
+                        "maxLength": 600
+                      },
+                      "alt": {
+                        "type": "string",
+                        "maxLength": 140
+                      }
+                    }
+                  }
+                ]
+              },
+              "source": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "repo_url": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "folder": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              },
+              "wheels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "platform",
+                    "file"
+                  ],
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "file": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  }
+                }
               },
               "latest": {
                 "$ref": "#/$defs/semver"
@@ -2286,13 +2423,45 @@
                   "additionalProperties": false,
                   "required": [
                     "version",
-                    "yanked"
+                    "yanked",
+                    "folder",
+                    "commit",
+                    "built_in",
+                    "installed"
                   ],
                   "properties": {
                     "version": {
                       "$ref": "#/$defs/semver"
                     },
                     "yanked": {
+                      "type": "boolean"
+                    },
+                    "folder": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 300
+                    },
+                    "commit": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40}$"
+                        }
+                      ]
+                    },
+                    "built_in": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 64
+                    },
+                    "installed": {
                       "type": "boolean"
                     }
                   }
@@ -2321,7 +2490,7 @@
           }
         }
       },
-      "description": "GET /api/v1/plugins/catalog?kind=js|python. entries come from the default repository's catalog; changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click."
+      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click."
     },
     "auditLine": {
       "type": "object",

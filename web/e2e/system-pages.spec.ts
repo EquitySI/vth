@@ -42,11 +42,12 @@ test("/profiles?profile= opens the profile of the address, and a profile can be 
   await expect(check.getByText(/The profile is invalid/)).toBeVisible();
 });
 
-test("/plugins lists the plugin packages", async ({ page }) => {
+test("/plugins shows the catalog, or why it did not load, with Refresh", async ({ page }) => {
   await page.goto("/plugins");
   await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
-  await expect(page.getByText("vector-trading-connectors").first()).toBeVisible();
-  await expect(page.getByText("vector-trading-exec").first()).toBeVisible();
+  // The harness has no network, so the catalog is read from the last copy or does not load (plugins-oneclick.spec.ts
+  // and plugins-catalog.spec.ts read a catalog on disk).
+  await expect(page.getByText("The plugins did not load").or(page.getByRole("region", { name: "Plugins" }))).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
 });
 

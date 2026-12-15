@@ -369,7 +369,14 @@ def test_the_catalog_route_follows_the_published_schema(world: World) -> None:
     ).validate(reply.json())
     document = reply.json()
     assert document["revision"] == world.revision and document["kind"] == "js"
-    assert [e["name"] for e in document["entries"]] == ["demo"]
+    [entry] = document["entries"]
+    assert entry["name"] == "demo" and entry["tier"] == "official"
+    assert entry["cover"] == {"url": world.url(COVER), "alt": entry["cover"]["alt"]}
+    assert (entry["summary"], entry["tags"], entry["license"]) == (
+        "Candles for the symbols you chart.",
+        ["chart", "demo"],
+        "MIT",
+    )
     assert (
         world.client.get("/api/v1/plugins/catalog", params={"kind": "python"}).json()["entries"]
         == []

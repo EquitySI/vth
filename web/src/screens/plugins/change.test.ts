@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { toErrorView } from "../shared/resource";
+import {
+  canApply,
+  changeFlow,
+  clockText,
+  mainLabel,
+  needsOf,
+  NO_TICKS,
+  refusalOf,
+  reviewOf,
+  secondsLeft,
+  stagesOf,
+  stripText,
+  versionText,
+  type ChangeFlow,
+  type Review,
+} from "./change";
+import { prepared, refused, SHA } from "./testing";
+
+const INSTALL = { kind: "js" as const, action: "install" as const, name: "equitysi/yahoo-chart", version: "1.1.0" };
+const review = (over: Parameters<typeof prepared>[1] = {}, action: Review["action"] = "install"): Review =>
+  reviewOf(prepared({ ...INSTALL, action }, over), action, INSTALL.name);
+
+describe("the review", () => {
+  it("reads the hosts, what it sends and the full commit from prepare", () => {
+    const one = review();
+    expect(one.connect).toEqual(["wss://stream.example.com"]);
+    expect(one.sends).toBe("The symbols you chart, to the stream.");
+    expect(one.commit).toBe(SHA);
+    expect(one.widened).toBeNull();
+    expect(mainLabel(one)).toBe("Install equitysi/yahoo-chart 1.1.0 (3f9a7c1)");
+  });
+  it("names the update and the roll back by their versions", () => {
+    expect(versionText(review({ from_version: "1.0.0" }, "update"))).toBe("1.0.0 to 1.1.0");
+    expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"))).toBe("Use equitysi/yahoo-chart 1.0.0 (3f9a7c1)");
+    expect(mainLabel(review({}, "remove"))).toBe("Remove equitysi/yahoo-chart");
+  });
+});
+
+describe("what must be ticked", () => {
+  it("needs nothing for a plain install", () => {
+    expect(needsOf(review())).toEqual([]);
+    expect(canApply(review(), NO_TICKS)).toBe(true);
+  });
+  it("needs its own box for a widened update, a yanked version and code that runs", () => {
+    const widened = review({ from_version: "1.0.0", widened: { permissions: ["system.read"], hosts: ["https://x.example.com"] } }, "update");
+    expect(needsOf(widened)).toEqual(["widened"]);
+    expect(canApply(widened, NO_TICKS)).toBe(false);
+    expect(canApply(widened, { ...NO_TICKS, widened: true })).toBe(true);
+
+    const all = review({ from_version: "1.0.0", yanked: true, runs_code: true, widened: { permissions: [], hosts: ["https://x.example.com"] } }, "update");
+    expect(needsOf(all)).toEqual(["runs_code", "yanked", "widened"]);
+    expect(canApply(all, { runs_code: true, yanked: true, widened: false })).toBe(false);
+    expect(canApply(all, { runs_code: true, yanked: true, widened: true })).toBe(true);
+  });
+  it("treats an empty widening as none, and a first install as widening nothing", () => {
+    expect(review({ from_version: "1.0.0", widened: { permissions: [], hosts: [] } }, "update").widened).toBeNull();
+    expect(review({ widened: { permissions: ["market.read"], hosts: ["wss://stream.example.com"] } }).widened).toBeNull();
+  });
+});
+
+describe("the clock of a review", () => {
+  it("counts down to the second and stops at zero", () => {
+    const one = { expires_at: "2026-12-15T09:02:00Z" };
+    expect(secondsLeft(one, new Date("2026-12-15T09:00:00Z"))).toBe(120);
+    expect(clockText(secondsLeft(one, new Date("2026-12-15T09:00:59.500Z")))).toBe("1:01");
+    expect(secondsLeft(one, new Date("2026-12-15T09:05:00Z"))).toBe(0);
+  });
+});
+
+describe("the modal's steps", () => {
+  const start = changeFlow(null, { type: "start", key: "k" });
+  const reviewing = changeFlow(start, { type: "prepared", review: review({ yanked: true }) }) as ChangeFlow;
+
+  it("does not apply before every box is ticked", () => {
+    expect(changeFlow(reviewing, { type: "apply" })?.phase.step).toBe("review");
+    const ticked = changeFlow(reviewing, { type: "tick", need: "yanked", on: true });
+    expect(changeFlow(ticked, { type: "apply" })?.phase.step).toBe("applying");
+  });
+  it("goes from applying to the job, and ignores the job of another change", () => {
+    const applying = changeFlow(changeFlow(reviewing, { type: "tick", need: "yanked", on: true }), { type: "apply" });
+    const job = { id: "j1", request: { action: "install" as const, id: INSTALL.name, version: "1.1.0" }, state: "running" as const, stage: null, error: null };
+    const running = changeFlow(applying, { type: "applied", job });
+    expect(running?.phase.step).toBe("job");
+    const other = changeFlow(running, { type: "job", job: { ...job, id: "j2", state: "failed" } });
+    expect(other?.phase.step === "job" && other.phase.job.state).toBe("running");
+  });
+  it("maps a refusal of apply to expired, stale or forbidden", () => {
+    expect(refusalOf(toErrorView(refused("FORBIDDEN", "confirm_expired", "expired")))?.kind).toBe("expired");
+    expect(refusalOf(toErrorView(refused("FORBIDDEN", "commit_moved", "moved")))?.kind).toBe("stale");
+    expect(refusalOf(toErrorView(refused("FORBIDDEN", "not_ui_session", "no")))?.kind).toBe("forbidden");
+    expect(refusalOf(toErrorView(refused("DATA_ERROR", "x", "no")))).toBeNull();
+  });
+  it("draws the stages of a JS change and the row's strip", () => {
+    expect(stagesOf({ state: "running", stage: "stage" }).map((stage) => stage.state)).toEqual(["done", "done", "running", "waiting", "waiting"]);
+    expect(stagesOf({ state: "failed", stage: "install" }).map((stage) => stage.state)).toEqual(["done", "done", "done", "failed", "waiting"]);
+    const job = { id: "j", request: { action: "update" as const, id: "x/y", version: "2.0.0" }, state: "running" as const, stage: "inspect" as const, error: null };
+    expect(stripText(job)).toBe("Updating to 2.0.0, step 2 of 5");
+  });
+});

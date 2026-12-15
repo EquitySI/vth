@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+import { pluginsAddress, readPluginsAddress } from "./address";
+import { actionFor, cliLine, compareVersions, displayId, familyOf, NOT_LOCAL, NOT_YET, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
+import { BUILT_IN, DNSE, EXEC, item, offers, TIGHT, YAHOO } from "./testing";
+
+describe("an id as a person reads it", () => {
+  it("turns the package dot into a slash and keeps a plugin id", () => {
+    expect(displayId("equitysi.exec")).toBe("equitysi/exec");
+    expect(displayId("kimnt93/dnse-data")).toBe("kimnt93/dnse-data");
+    expect(ownerOf("kimnt93/dnse-data")).toBe("kimnt93");
+    expect(slugOf("equitysi.exec")).toBe("exec");
+  });
+  it("puts every Python kind under Packages", () => {
+    expect(["source", "execution", "connector"].map((kind) => familyOf(kind as never))).toEqual(["python", "python", "python"]);
+    expect(familyOf("js")).toBe("js");
+  });
+});
+
+describe("what this PC offers per kind", () => {
+  it("offers the click for a JS plugin and the command with its reason for the other kinds", () => {
+    expect(offerOf(offers(), "js")).toEqual({ state: "click" });
+    for (const family of ["python", "profile", "dataset"] as const) {
+      expect(offerOf(offers(), family)).toEqual({ state: "command", reason: NOT_YET });
+    }
+  });
+  it("keeps a package, a profile and a dataset on the command whatever the server offers (this page does not pair)", () => {
+    const kinds = offers().kinds;
+    for (const changes of ["click", "pair"] as const) {
+      const reason = changes === "click" ? null : "not_ui_session";
+      const paired = offers({ kinds: { ...kinds, python: { changes, reason, message: "x" }, profile: { changes, reason, message: "x" }, dataset: { changes, reason, message: "x" } } });
+      for (const family of ["python", "profile", "dataset"] as const) {
+        expect(offerOf(paired, family)).toEqual({ state: "command", reason: NOT_YET });
+      }
+    }
+    const away = offers({ kinds: { ...kinds, python: { changes: "terminal", reason: "no_terminal", message: "x" } } });
+    expect(offerOf(away, "python")).toEqual({ state: "command", reason: NOT_YET });
+  });
+  it("offers nothing on a page that is not the PC's own, or before the offers are read", () => {
+    expect(offerOf(offers({ local: false }), "js")).toEqual({ state: "none", reason: NOT_LOCAL });
+    expect(offerOf(null, "js").state).toBe("none");
+  });
+  it("says why for no git, the desktop bundle and Windows", () => {
+    const kinds = offers().kinds;
+    const noGit = offers({ git: null, kinds: { ...kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } });
+    expect(offerOf(noGit, "js")).toEqual({ state: "command", reason: expect.stringContaining("no git was found") });
+    const oldGit = offers({ git: "2.30", kinds: { ...kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } });
+    expect(offerOf(oldGit, "js")).toEqual({ state: "command", reason: expect.stringContaining("this PC has git 2.30") });
+    const bundle = offers({ kinds: { ...kinds, python: { changes: "none", reason: "frozen_bundle", message: "x" } } });
+    expect(offerOf(bundle, "python")).toEqual({ state: "command", reason: expect.stringContaining("desktop app cannot install") });
+    const windows = offers({ kinds: { ...kinds, python: { changes: "by_hand", reason: "windows_python", message: "x" } } });
+    expect(offerOf(windows, "python")).toEqual({ state: "command", reason: expect.stringContaining("On Windows") });
+  });
+});
+
+describe("how a row stands", () => {
+  it("reads not installed, current, update, pinned, yanked and built in", () => {
+    expect(statusOf(YAHOO)).toBe("not_installed");
+    expect(statusOf(item({ installed: true, current: "1.1.0" }))).toBe("current");
+    expect(statusOf(item({ installed: true, current: "1.0.0", update_available: true }))).toBe("update");
+    expect(statusOf(item({ installed: true, current: "1.0.0", pinned: true }))).toBe("pinned");
+    expect(statusOf({ ...DNSE, installed: true, current: "1.0.0" })).toBe("yanked");
+    expect(statusOf(BUILT_IN)).toBe("built_in");
+  });
+  it("orders versions number by number, a pre-release before its release", () => {
+    expect(compareVersions("1.10.0", "1.9.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.0.0-rc1", "1.0.0")).toBeLessThan(0);
+    expect(compareVersions("2.0", "2.0.0")).toBe(0);
+  });
+});
+
+describe("what a version does", () => {
+  const installed = item({
+    installed: true,
+    current: "1.1.0",
+    latest: "1.2.0",
+    update_available: true,
+    versions: [
+      { version: "1.0.0", yanked: false, folder: "a", commit: null, built_in: null, installed: true },
+      { version: "0.9.0", yanked: false, folder: "b", commit: null, built_in: null, installed: false },
+      { version: "1.1.0", yanked: false, folder: "c", commit: null, built_in: null, installed: true },
+      { version: "1.2.0", yanked: false, folder: "d", commit: null, built_in: null, installed: false },
+    ],
+  });
+  it("installs when nothing is installed, updates to a newer one and rolls back to an older one", () => {
+    expect(actionFor(YAHOO, "1.0.0")).toBe("install");
+    expect(actionFor(installed, "1.2.0")).toBe("update");
+    expect(actionFor(installed, "1.1.0")).toBeNull();
+    // In the plugin folder already: no download. Not there: an install of that catalog version.
+    expect(actionFor(installed, "1.0.0")).toBe("use");
+    expect(actionFor(installed, "0.9.0")).toBe("install");
+  });
+  it("lists newest first, marks Latest and Installed, and hides a withdrawn version until Show yanked", () => {
+    expect(versionChoices(installed, false).map((choice) => [choice.version, choice.hint, choice.action])).toEqual([
+      ["1.2.0", "Latest", "update"],
+      ["1.1.0", "Installed", null],
+      ["1.0.0", null, "use"],
+      ["0.9.0", null, "install"],
+    ]);
+    expect(versionChoices(DNSE, false).map((choice) => choice.version)).toEqual(["1.2.0"]);
+    expect(versionChoices(DNSE, true).map((choice) => [choice.version, choice.hint])).toEqual([
+      ["1.2.0", "Latest"],
+      ["1.0.0", "Withdrawn"],
+    ]);
+  });
+  it("offers Install, Update to the latest, a pinned update turned off with its reason, and nothing when current", () => {
+    expect(primaryOf(YAHOO)).toEqual({ action: "install", version: "1.1.0", label: "Install", off: null });
+    expect(primaryOf(installed)).toEqual({ action: "update", version: "1.2.0", label: "Update to 1.2.0", off: null });
+    expect(primaryOf({ ...installed, pinned: true, update_available: false })?.off).toBe("Pinned at 1.1.0: unpin it to update.");
+    expect(primaryOf(item({ installed: true, current: "1.1.0" }))).toBeNull();
+    expect(primaryOf(BUILT_IN)).toBeNull();
+  });
+});
+
+describe("the command line", () => {
+  it("is built from the catalog id and version only", () => {
+    expect(cliLine(YAHOO, "1.0.0")).toBe("vth plugins install equitysi/yahoo-chart --version 1.0.0");
+    expect(cliLine(EXEC, "0.1.0")).toBe("vth plugins install equitysi/exec --version 0.1.0");
+    expect(cliLine(TIGHT, "1.0.0")).toBe("vth plugins install kimnt93/vn-tight --version 1.0.0");
+    expect(cliLine(BUILT_IN, "1.0.0")).toBe("vth profiles show binance_spot");
+  });
+  it("never carries author text", () => {
+    const loud = item({ title: "x'; rm -rf ~; '", summary: "$(curl evil)" });
+    expect(cliLine(loud, "1.1.0")).toBe("vth plugins install equitysi/yahoo-chart --version 1.1.0");
+  });
+});
+
+describe("the address", () => {
+  it("reads back what it writes", () => {
+    const view = { tab: "js" as const, yanked: true, change: { action: "install" as const, id: "equitysi/yahoo-chart", version: "1.0.0" } };
+    const text = pluginsAddress(view);
+    expect(text).toBe("/plugins?tab=js&show=yanked&change=install:equitysi/yahoo-chart@1.0.0");
+    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual(view);
+    expect(pluginsAddress()).toBe("/plugins");
+  });
+  it("opens no change for a remove with a version or an install without one", () => {
+    expect(readPluginsAddress(new URLSearchParams("change=remove:kimnt93/demo@1.0.0")).change).toBeNull();
+    expect(readPluginsAddress(new URLSearchParams("change=install:kimnt93/demo")).change).toBeNull();
+    expect(readPluginsAddress(new URLSearchParams("change=remove:kimnt93/demo")).change).toEqual({ action: "remove", id: "kimnt93/demo", version: null });
+    expect(readPluginsAddress(new URLSearchParams("tab=nope")).tab).toBe("all");
+  });
+});

@@ -21,7 +21,7 @@ from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, version_key
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_js_store import _host, _pm, _root
-from vector_trading.services.plugin_sources import registry
+from vector_trading.services.plugin_sources import files, registry
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
     FileMissing,
@@ -165,14 +165,79 @@ def _python_state(name: str) -> tuple[bool, str | None]:
     return (dist is not None), (dist.version if dist is not None else None)
 
 
+#: The kinds of ``GET /api/v1/plugins/catalog?kind=``: ``python`` is every package kind and ``all``
+#: every kind of the catalog (Spec 41 section 16.1).
+LISTING_KINDS = ("js", "python", "profile", "dataset", "all")
+_PACKAGE_KINDS = ("source", "execution", "connector")
+
+
+def _wanted(entry_kind: str, kind: str) -> bool:
+    if kind == "all":
+        return True
+    if kind == "python":
+        return entry_kind in _PACKAGE_KINDS
+    return entry_kind == kind
+
+
+def _copy_state(kind: str, item_id: str) -> tuple[bool, str | None, bool]:
+    """``(installed, current, pinned)`` of a profile or a dataset, from its install record."""
+    from vector_trading.services import plugin_datasets, plugin_profiles
+
+    record = (plugin_profiles if kind == "profile" else plugin_datasets).record_of(item_id)
+    if record is None:
+        return False, None, False
+    return True, str(record["version"]), bool(record.get("pinned"))
+
+
+def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[str, Any]:
+    """One entry of the listing: the catalog line, its entry fields and what is installed."""
+    entry = listing.entry
+    have: tuple[str, ...] = ()
+    if entry.kind == "js":
+        installed, current, pinned, have = _state(listing.id)
+    elif entry.kind in ("profile", "dataset"):
+        installed, current, pinned = _copy_state(entry.kind, listing.id)
+    else:
+        installed, current = _python_state(entry.name)
+        pinned = False
+    shown = entry.listing
+    cover = listing.cover
+    return {
+        "id": listing.id, "owner": entry.owner, "tier": entry.tier,
+        "name": entry.name, "title": entry.title, "kind": entry.kind,
+        "summary": "" if shown is None else shown.summary,
+        "tags": [] if shown is None else list(shown.tags),
+        "license": None if shown is None else shown.license,
+        "support_url": None if shown is None else shown.support_url,
+        "hosts": [] if shown is None else list(shown.hosts),
+        "permissions": [] if shown is None else list(shown.permissions),
+        "cover": None if cover is None else {
+            "url": files.asset_url(source.id, catalog.revision, cover.path), "alt": cover.alt,
+        },
+        "source": source.id, "repo_url": source.url, "folder": entry.folder,
+        "wheels": [{"platform": w.platform, "file": w.file} for w in entry.wheels],
+        "latest": entry.latest,
+        "versions": [
+            {
+                "version": v.version, "yanked": v.yanked, "folder": v.folder,
+                "commit": v.commit, "built_in": v.built_in, "installed": v.version in have,
+            }
+            for v in entry.versions
+        ],
+        "installed": installed, "current": current, "pinned": pinned,
+        "update_available": installed and not pinned and _newer(entry.latest, current),
+    }  # fmt: skip
+
+
 def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
-    """``vt.plugins.catalog.v1`` for ``kind`` ``js`` or ``python`` (every kind but ``js``): the
-    catalog's items next to what is installed, as the Plugins page lists them.
+    """``vt.plugins.catalog.v1`` for ``kind`` ``js``, ``python`` (every package kind),
+    ``profile``, ``dataset`` or ``all``: the catalog's items next to what is installed, with the
+    id, the owner, the tier and the entry fields, as the Plugins page lists them.
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
-    if kind not in ("js", "python"):
-        raise ConfigError("kind must be js or python")
+    if kind not in LISTING_KINDS:
+        raise ConfigError("kind must be js, python, profile, dataset or all")
     chosen = registry.sources() if sources is None else sources
     first: SourceCatalog | None = None
     failure: CatalogUnavailable | None = None
@@ -185,25 +250,8 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
             continue
         first = first or catalog
         for listing in catalog.entries:
-            entry = listing.entry
-            if entry.kind in ("profile", "dataset") or (entry.kind == "js") != (kind == "js"):
-                continue
-            if kind == "js":
-                installed, current, pinned, _have = _state(listing.id)
-            else:
-                installed, current = _python_state(entry.name)
-                pinned = False
-            entries.append(
-                {
-                    "name": entry.name, "title": entry.title, "kind": entry.kind,
-                    "latest": entry.latest,
-                    "versions": [
-                        {"version": v.version, "yanked": v.yanked} for v in entry.versions
-                    ],
-                    "installed": installed, "current": current, "pinned": pinned,
-                    "update_available": installed and not pinned and _newer(entry.latest, current),
-                }
-            )  # fmt: skip
+            if _wanted(listing.entry.kind, kind):
+                entries.append(_listed(source, catalog, listing))
     if first is None:
         raise failure or CatalogUnavailable("catalog unavailable")
     pm = _pm()

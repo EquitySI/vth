@@ -1027,12 +1027,30 @@ def test_a_pin_and_a_refusal_and_an_audit_line_have_the_fields_of_the_spec() -> 
 
 
 def test_the_catalog_listing_is_the_one_of_the_page() -> None:
+    version = {"folder": None, "commit": None, "built_in": None, "installed": False}
     entry = {
+        "id": "equitysi/yahoo-chart",
+        "owner": "equitysi",
+        "tier": "official",
         "name": "yahoo-chart",
         "title": "Yahoo chart",
         "kind": "js",
+        "summary": "Candles from Yahoo.",
+        "tags": ["chart"],
+        "license": "MIT",
+        "support_url": "https://github.com/EquitySI/vth-community/issues",
+        "hosts": [],
+        "permissions": ["market.read"],
+        "cover": {"url": "/api/v1/plugins/assets/github/" + COMMIT + "/a.png", "alt": "A chart"},
+        "source": "github",
+        "repo_url": "https://github.com/EquitySI/vth-community",
+        "folder": None,
+        "wheels": [],
         "latest": "1.1.0",
-        "versions": [{"version": "1.0.0", "yanked": False}, {"version": "1.1.0", "yanked": False}],
+        "versions": [
+            {"version": "1.0.0", "yanked": False, **version, "installed": True},
+            {"version": "1.1.0", "yanked": False, **version},
+        ],
         "installed": True,
         "current": "1.0.0",
         "pinned": False,
@@ -1057,6 +1075,14 @@ def test_the_catalog_listing_is_the_one_of_the_page() -> None:
     )
     assert not listing.is_valid({**document, "changes": "click"})
     assert not listing.is_valid({**document, "kind": "ruby"})
+    assert listing.is_valid({**document, "kind": "all"})
+    assert not listing.is_valid({**document, "entries": [{**entry, "tier": "gold"}]})
+    assert not listing.is_valid(
+        {
+            **document,
+            "entries": [{**entry, "cover": {"url": "https://example.com/a.png", "alt": ""}}],
+        }
+    )
     assert not listing.is_valid({**document, "entries": [{**entry, "update_available": "yes"}]})
     assert not listing.is_valid(
         {**document, "entries": [{k: v for k, v in entry.items() if k != "pinned"}]}

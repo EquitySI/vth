@@ -1,145 +1,231 @@
-/** The plugin packages (`vth plugins`, Spec 37, docs/cli/14_plugins.md).
+/** The plugin catalog and the one-click change API (Spec 41 sections 15 to 17, docs/api/plugins-changes.md).
  *
- *  The page only reads `plugins list`. A change runs only when a person types it on their own
- *  terminal, so this module builds that command as text and never runs it. Every value in the
- *  command passes a rule first: Spec 37's URL and commit rules (the same regexes as
- *  `services/plugin_sources.py`), and for a folder or the path of vth, printable ASCII without a
- *  character that any common shell reads inside single quotes. */
-import type { PluginsApi, PluginsView } from "../design/contract/plugins";
-import { run } from "./cli";
-import { viewed } from "./settings";
+ *  The page reads the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
+ *  (`GET /api/v1/plugins/changes`) and the entry text of one item (`GET /api/v1/plugins/entry?id=`). A change is two
+ *  calls: `prepare` shows and keeps the plan, `apply` runs exactly that plan, and the page calls `apply` only from the
+ *  confirm button of its review. Every change call sends `X-Requested-By: vth-ui` and JSON; the session cookie the
+ *  first `prepare` sets is sent back by the browser, and the `confirm_id` lives only in the page's memory. Nothing here
+ *  reaches another origin: every path is this server's. */
+import { ApiError, type ErrorView } from "../design/contract/common";
 
-export type PluginStatus = "ok" | "broken" | "not_installed";
-export type PluginChanges = "terminal" | "by_hand" | "none";
+/** The six kinds of the catalog. */
+export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset";
 
-export type PluginSource =
-  | { kind: "git"; url: string; commit: string; folder?: string | null }
-  | { kind: "folder"; path: string; editable: boolean }
-  | { kind: "other"; url: string };
+export const CATALOG_KINDS: readonly CatalogKind[] = ["js", "source", "execution", "connector", "profile", "dataset"];
 
-/** An item of `vt.plugins.list.v1`. The two catalog rows are `connectors` and `execution`; a community package
- *  installed with `--folder` has `kind: "source"` and `group: "vector_trading.sources"` (Spec 41 section 9.1). The
- *  type keeps the two kinds of the design's contract (`design/contract/plugins.ts`), so the page does not yet show a
- *  `source` row's kind. */
-export interface PluginItem {
-  name: string;
-  kind: "connectors" | "execution";
-  group: string;
-  package: string;
+/** Official exactly when the owner is `equitysi` (the server derives it from the owner, never from the author). */
+export type CatalogTier = "official" | "community";
+
+/** One released version: a copy kind has a `folder`, a package a `commit`, a built-in profile its `built_in` market id. */
+export interface CatalogVersion {
+  version: string;
+  yanked: boolean;
+  folder: string | null;
+  commit: string | null;
+  built_in: string | null;
+  /** A JS plugin: this version is in the plugin folder (a roll back to it downloads nothing). */
   installed: boolean;
-  version: string | null;
-  source: PluginSource | null;
-  status: PluginStatus;
-  error: string | null;
-  provides: string[];
 }
 
-/** `vt.plugins.list.v1` */
-export interface PluginList {
+/** One item of `vt.plugins.catalog.v1`: the catalog line, its entry fields and what this machine has of it. */
+export interface CatalogItem {
+  /** `<owner>/<name>` (plugin, profile, dataset) or `<owner>.<slug>` (package). */
+  id: string;
+  owner: string;
+  tier: CatalogTier;
+  name: string;
+  title: string;
+  kind: CatalogKind;
+  summary: string;
+  tags: string[];
+  license: string | null;
+  support_url: string | null;
+  hosts: string[];
+  permissions: string[];
+  /** The cover, served by the core's asset route only. */
+  cover: { url: string; alt: string } | null;
+  source: string;
+  /** The repository the item lives in (the by-hand line of a package names it). */
+  repo_url: string;
+  /** A package: its folder in the repository. */
+  folder: string | null;
+  wheels: { platform: string; file: string }[];
+  latest: string;
+  /** Oldest first, as the catalog lists them. */
+  versions: CatalogVersion[];
+  installed: boolean;
+  current: string | null;
+  pinned: boolean;
+  update_available: boolean;
+}
+
+/** `vt.plugins.catalog.v1` */
+export interface CatalogListing {
+  schema: "vt.plugins.catalog.v1";
+  kind: string;
+  revision: string;
+  checked_at: string;
+  changes: string;
+  /** `as of <time>, offline` when the catalog is the last good copy of a failed read. */
+  reason: string | null;
+  entries: CatalogItem[];
+}
+
+/** What a kind offers by click on this machine. `pair`: a package, profile or dataset changes by click once the page
+ * is paired by a terminal code (CCR-41-11). */
+export interface KindOffer {
+  changes: "click" | "pair" | "terminal" | "by_hand" | "none";
+  reason: string | null;
+  message: string | null;
+}
+
+/** `vt.plugins.changes.v1` */
+export interface ChangeOffers {
+  schema: "vt.plugins.changes.v1";
+  /** False for a page that is not the one on this machine: it shows no change control. */
+  local: boolean;
   install_mode: string;
-  changes: PluginChanges;
-  cli: string;
-  items: PluginItem[];
+  git: string | null;
+  kinds: { js: KindOffer; python: KindOffer; profile: KindOffer; dataset: KindOffer };
+  confirm_seconds: number;
 }
 
-export const listPlugins = (): Promise<PluginList> => run<PluginList>(["plugins", "list"]);
-
-// Spec 37 section 4, as `plugin_sources.py` has them (`_URL`, `_HOST_LABEL`, `_COMMIT`,
-// `_PATH_SPECIAL`, the 2048 limit and the segment rule).
-export const URL_RULE = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~-]+)+\/?$/;
-export const HOST_LABEL_RULE = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/;
-export const COMMIT_RULE = /^[0-9a-f]{40}$/;
-export const PATH_SPECIAL = /[;\[\]#@\x00-\x1f\x7f]/;
-const URL_LIMIT = 2048;
-
-/** Printable ASCII but `'` (ends the quote), `\` (an escape inside fish's single quotes) and `!`
- *  (csh history, even inside single quotes). No control, bidi, zero-width or look-alike
- *  character can pass, so the command reads exactly as it runs. */
-const SHELL_SAFE = /^[\x20\x22-\x26\x28-\x5b\x5d-\x7e]+$/;
-const PATH_LIMIT = 4096;
-const NAME_RULE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
-/** A catalog name, the word `vth plugins` commands take. */
-export const checkName = (name: string): boolean => NAME_RULE.test(name);
-
-/** The URL as `vth plugins install` takes it (a trailing `/` dropped), or null when Spec 37
- *  refuses it. */
-export function checkUrl(url: string): string | null {
-  if (url.length > URL_LIMIT || !URL_RULE.test(url)) return null;
-  const cleaned = url.endsWith("/") ? url.slice(0, -1) : url;
-  const rest = cleaned.slice("https://".length);
-  const slash = rest.indexOf("/");
-  const host = rest.slice(0, slash).split(":")[0]!;
-  const path = rest.slice(slash + 1);
-  if (!host.split(".").every((label) => HOST_LABEL_RULE.test(label))) return null;
-  if (path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return null;
-  return cleaned;
+/** `vt.plugins.entry.v1`: the description and the changelog as plain text, and the images by the asset route. */
+export interface CatalogEntryText {
+  id: string;
+  kind: CatalogKind;
+  title: string;
+  description: string | null;
+  changelog: string | null;
+  cover: { url: string; alt: string } | null;
+  screenshots: { url: string; alt: string }[];
 }
 
-export const checkCommit = (commit: string): string | null => (COMMIT_RULE.test(commit) ? commit : null);
+export type ChangeAction = "install" | "update" | "use" | "remove";
 
-/** An absolute folder without `.`, `..` or empty segments (a trailing `/` dropped), which
- *  `plugin_sources._check_folder` takes unchanged; null for anything else. */
-export function checkFolder(path: string): string | null {
-  if (path.length > PATH_LIMIT || !path.startsWith("/") || !SHELL_SAFE.test(path) || PATH_SPECIAL.test(path)) return null;
-  const cleaned = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
-  if (cleaned === "/") return cleaned;
-  if (cleaned.slice(1).split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return null;
-  return cleaned;
+/** `changePrepareRequest`: there is no url, path or commit; `name` is the item's id. */
+export interface ChangeRequest {
+  kind: "js";
+  action: ChangeAction;
+  name: string;
+  version?: string;
+  allow_yanked?: boolean;
 }
 
-/** `vth`, or an absolute path ending in `/vth` (Spec 37 section 3, `cli` on POSIX). */
-export function checkCli(cli: string): string | null {
-  if (cli === "vth") return cli;
-  return cli.length <= PATH_LIMIT && cli.startsWith("/") && cli.endsWith("/vth") && SHELL_SAFE.test(cli) ? cli : null;
+/** `changeReview`: everything the person reads before the one button that applies it. */
+export interface ChangeReview {
+  kind: string;
+  name: string;
+  from_version: string | null;
+  to_version: string | null;
+  commit: string | null;
+  source_url: string | null;
+  manifest: { permissions?: string[]; connect?: string[]; hosts?: string[]; sends?: string; host_api?: number; credentials?: string[] } | null;
+  widened: { permissions: string[]; hosts: string[]; credentials?: string[] } | null;
+  yanked: boolean;
+  runs_code: boolean;
+  files: number;
+  size_bytes: number;
 }
 
-export type PluginAction = "install" | "update" | "remove";
+export interface ChangePrepared {
+  confirm_id: string;
+  expires_at: string;
+  review: ChangeReview;
+}
 
-/** What a command takes besides the name: install needs a URL (with an optional commit) or a
- *  folder; update takes an optional commit; remove takes nothing. */
-export type CommandSource =
-  | { url: string; commit?: string }
-  | { path: string }
-  | { commit?: string }
-  | null;
+export type ChangeStage = "resolve" | "inspect" | "stage" | "check" | "install" | "verify";
 
-const quote = (value: string) => `'${value}'`;
+/** `changeJob` */
+export interface ChangeJobState {
+  state: "running" | "succeeded" | "failed";
+  stage: ChangeStage | null;
+  result: unknown;
+  error: string | null;
+}
 
-/** The command a person copies into a terminal, every value single-quoted, or null when any value
- *  fails its rule or the source does not fit the action. */
-export function pluginCommand(cli: string, action: PluginAction, name: string, source: CommandSource): string | null {
-  const program = checkCli(cli);
-  if (program === null || !NAME_RULE.test(name)) return null;
-  const words = [quote(program), "plugins", action, quote(name)];
-  const commit = source !== null && "commit" in source && source.commit !== undefined && source.commit !== "" ? source.commit : null;
-  if (commit !== null && checkCommit(commit) === null) return null;
-  if (action === "install") {
-    if (source !== null && "url" in source) {
-      const url = checkUrl(source.url);
-      if (url === null) return null;
-      words.push("--url", quote(url));
-    } else if (source !== null && "path" in source) {
-      const path = checkFolder(source.path);
-      if (path === null || commit !== null) return null;
-      words.push("--path", quote(path));
-    } else {
-      return null;
-    }
-  } else if (action === "update") {
-    if (source !== null && ("url" in source || "path" in source)) return null;
-  } else if (source !== null) {
-    return null;
+/** A refusal of the change API (`{code, reason, message}`) or another failed call, as the screens show errors. */
+function refusalOf(status: number, body: unknown): ApiError {
+  const doc = (body ?? {}) as { code?: unknown; reason?: unknown; message?: unknown; error?: { kind?: unknown; code?: unknown; message?: unknown } };
+  const code = typeof doc.code === "string" ? doc.code : typeof doc.error?.kind === "string" ? doc.error.kind : typeof doc.error?.code === "string" ? doc.error.code : status >= 500 ? "UNAVAILABLE" : "INTERNAL";
+  const message = typeof doc.message === "string" ? doc.message : typeof doc.error?.message === "string" ? doc.error.message : `the server answered ${status}`;
+  const view: ErrorView = {
+    code,
+    message,
+    problems: typeof doc.reason === "string" ? [{ field: "reason", message: doc.reason }] : [],
+    retryable: status >= 500 || status === 429,
+    command: null,
+  };
+  return new ApiError(view);
+}
+
+/** The reason word of a refusal (`confirm_expired`, `commit_moved`, ...), or null. */
+export const reasonOf = (error: ErrorView): string | null => error.problems.find((problem) => problem.field === "reason")?.message ?? null;
+
+async function call<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, credentials: "same-origin", ...(signal ? { signal } : {}) });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError({ code: "NETWORK", message: "Cannot reach the PC.", problems: [], retryable: true, command: null });
   }
-  if (commit !== null) words.push("--commit", quote(commit));
-  return words.join(" ");
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw refusalOf(response.status, body);
+  return body as T;
 }
 
-/** The call of the Plugins screen: `plugins list` only (Spec 37 section 13: on load and on Refresh, never polled). The
- * page runs no change; a command is copied as text. A command cannot be cancelled, so the screen's abort signal only
- * stops it using the answer. */
+/** The headers of every change call: the CSRF word and JSON (docs/api/plugins-changes.md, the guard). */
+const CHANGE_HEADERS = { "X-Requested-By": "vth-ui", "Content-Type": "application/json" } as const;
+
+const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> =>
+  call<T>(path, { method: "POST", headers: CHANGE_HEADERS, body: JSON.stringify(body) }, signal);
+
+/** Every item of the catalog, of every kind, next to what is installed. */
+export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> => call<CatalogListing>("/api/v1/plugins/catalog?kind=all", {}, signal);
+
+/** What this machine offers by click, per kind. */
+export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> => call<ChangeOffers>("/api/v1/plugins/changes", {}, signal);
+
+/** The description, the changelog and the pictures of one item. */
+export const readEntryText = (id: string, signal?: AbortSignal): Promise<CatalogEntryText> =>
+  call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, {}, signal);
+
+/** Reads the change and keeps its plan on the server; changes nothing. */
+export const prepareChange = (request: ChangeRequest, signal?: AbortSignal): Promise<ChangePrepared> =>
+  post<ChangePrepared>("/api/v1/plugins/changes/prepare", request, signal);
+
+/** Runs the plan of `confirm_id`. Only the confirm button of the review calls it. */
+export const applyChange = (confirmId: string): Promise<{ job_id: string }> => post<{ job_id: string }>("/api/v1/plugins/changes/apply", { confirm_id: confirmId });
+
+export const readJob = (jobId: string, signal?: AbortSignal): Promise<ChangeJobState> =>
+  call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, { headers: { "X-Requested-By": "vth-ui" } }, signal);
+
+/** Keeps a plugin at a version (`version` null unpins). One click, no review. */
+export const pinPlugin = (name: string, version: string | null): Promise<{ pinned: boolean; version: string | null }> =>
+  post("/api/v1/plugins/pin", { kind: "js", name, version });
+
+/** The calls of the Plugins page, one object so a test gives the screen fakes. */
+export interface PluginsApi {
+  catalog: typeof readCatalog;
+  offers: typeof readOffers;
+  entry: typeof readEntryText;
+  prepare: typeof prepareChange;
+  apply: typeof applyChange;
+  job: typeof readJob;
+  pin: typeof pinPlugin;
+  installedJs: () => Promise<JsPluginItem[]>;
+}
+
 export const pluginsApi: PluginsApi = {
-  list: () => viewed(async () => (await listPlugins()) as PluginsView, "plugins list"),
+  catalog: readCatalog,
+  offers: readOffers,
+  entry: readEntryText,
+  prepare: prepareChange,
+  apply: applyChange,
+  job: readJob,
+  pin: pinPlugin,
+  installedJs: () => listJsPlugins(),
 };
 
 // ---- JS plugins (Spec 41 section 8): the list, the install command and the two market reads of the host API ----
@@ -220,7 +306,7 @@ export interface JsPluginReview {
 /** The document of `vth plugins js-list` and `GET /api/v1/plugins-js` (`vt.plugins.js.list.v1`). */
 export interface JsPluginsList {
   schema?: "vt.plugins.js.list.v1";
-  changes: PluginChanges;
+  changes: "terminal" | "by_hand" | "none";
   cli: string;
   items: JsPluginItem[];
   installed: JsPlugin[];
@@ -290,25 +376,6 @@ export function jsHistory(id: string, query: JsHistoryQuery): Promise<JsHistory>
   if (query.end) params.set("end", query.end);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   return readJs<JsHistory>(`/${idPath(id)}/history?${params.toString()}`);
-}
-
-/** The folder of the repository a plugin lives in: a name of the same rule as the plugin's. */
-const FOLDER_RULE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-
-/** The command to copy for `vth plugins js-install` (Spec 41 section 8.2), every value single-quoted; null when a
- *  value fails its rule. The page never runs it: a JS plugin is installed on a terminal. */
-export function jsInstallCommand(name: string, url: string, folder: string, commit: string): string | null {
-  const cleanUrl = checkUrl(url);
-  if (!checkName(name) || cleanUrl === null) return null;
-  const words = [quote("vth"), "plugins", "js-install", quote(name), "--url", quote(cleanUrl)];
-  const where = folder === "" ? name : folder;
-  if (!FOLDER_RULE.test(where) || where.split("/").some((part) => part === "." || part === "..")) return null;
-  words.push("--folder", quote(where));
-  if (commit !== "") {
-    if (checkCommit(commit) === null) return null;
-    words.push("--commit", quote(commit));
-  }
-  return words.join(" ");
 }
 
 /** The address a plugin's tab opens, `/plugins/<owner>/<name>`: the URL and its query are the view. */

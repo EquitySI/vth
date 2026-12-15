@@ -256,14 +256,12 @@ for (const [label, kind] of kinds) {
       await page.close();
     });
 
-    test("the plugin is a child of Plugins in the sidebar and is listed in the tab JS plugins", async () => {
+    test("the plugin is a child of Plugins in the sidebar, beside the tab Plugins of the page", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
       await page.goto(`${base}/plugins?tab=js`);
-      await expect(page.getByRole("tab", { name: "JS plugins" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("tab", { name: /^Plugins/ })).toHaveAttribute("aria-selected", "true");
       // Under Schedules in the sidebar, beside the System menu's own entry.
       await expect(page.getByRole("link", { name: "Schedules" })).toBeVisible();
-      await expect(page.getByText("Nothing: the test plugin only reads bars from the host.")).toBeVisible();
-      await expect(page.getByText("connect wss://stream.example.com")).toBeVisible();
       const group = page.getByRole("group", { name: "Plugins" });
       // The child reads the plugin id, `<owner>/<name>`, and opens `/plugins/<owner>/<name>`.
       await expect(group.getByRole("link", { name: ID })).toBeVisible();
@@ -287,17 +285,6 @@ for (const [label, kind] of kinds) {
       expect(await page.evaluate(() => history.length)).toBe(before + 1);
       await page.goBack();
       await expect(page).toHaveURL(/\/plugins\?tab=js$/);
-      await page.close();
-    });
-
-    test("the install command is built from checked values and a bad value gives none", async () => {
-      const page = await browser.newPage();
-      await page.goto(`${base}/plugins?tab=js`);
-      await page.getByLabel("Name", { exact: true }).fill("example-chart");
-      await page.getByLabel("Repository URL").fill("https://github.com/owner/repository");
-      await expect(page.getByText("'vth' plugins js-install 'example-chart' --url 'https://github.com/owner/repository' --folder 'example-chart'")).toBeVisible();
-      await page.getByLabel("Repository URL").fill("http://github.com/owner/repository");
-      await expect(page.getByText(/A value is not valid/)).toBeVisible();
       await page.close();
     });
   });

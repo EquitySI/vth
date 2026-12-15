@@ -1,0 +1,53 @@
+.badge {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  line-height: var(--line-height-tight);
+  padding: 1px var(--space-2);
+  white-space: nowrap;
+}
+
+/* Official: a filled pill. */
+.badge[data-tier="official"] {
+  background: var(--color-status-info-bg);
+  border-color: transparent;
+  border-radius: var(--radius-pill);
+  color: var(--color-status-info);
+}
+
+/* Community: an outlined pill. */
+.badge[data-tier="community"] {
+  background: transparent;
+  border-color: currentcolor;
+  border-radius: var(--radius-pill);
+}
+
+/* Built in: a square-cornered tag, muted. */
+.badge[data-tier="built_in"] {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+}
+
+.id {
+  font-family: var(--font-family-mono);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.id[data-single] {
+  display: block;
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.owner {
+  color: var(--color-text-muted);
+}
