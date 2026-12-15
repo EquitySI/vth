@@ -2,8 +2,11 @@
 
 ``GET /api/v1/plugins/changes`` says what this machine offers by click. ``POST .../prepare`` shows
 and keeps a plan, ``POST .../apply`` runs exactly it as a job, ``GET .../jobs/{job_id}`` reads the
-job and ``POST /api/v1/plugins/pin`` pins or unpins. Only JS plugins change here; the rest of the
-rules and why are in ``services.plugin_changes``.
+job and ``POST /api/v1/plugins/pin`` pins or unpins. ``POST /api/v1/plugins/session/pair`` and
+``.../confirm`` pair the page (CCR-41-11): the server shows a code on its own terminal, the person
+types it into the page, and the session cookie is replaced by a granted one. A JS plugin changes
+from any session of the local page; a Python package, a profile or a dataset only from a granted
+one (``services.plugin_ui_session``).
 
 The guard of every change call, in order, each refusal ``FORBIDDEN`` with one reason: the gateway's
 ``extra["origin"]`` is ``local`` and the caller is on this machine (``not_local``); the server does
@@ -11,7 +14,7 @@ not run as a bot or a harness and the call presents no credential (``not_ui_sess
 is this server's own (``bad_origin``); ``Sec-Fetch-Site: same-origin`` (``bad_fetch_site``);
 ``X-Requested-By: vth-ui`` (``missing_requested_by``); ``Content-Type: application/json``
 (``bad_content_type``). Then the rate limits, the request, and for ``apply`` the confirmation,
-which is bound to the session cookie ``prepare`` set.
+which is bound to the session cookie ``prepare`` (or ``pair``) set.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from vector_trading.services.plugin_change_rules import (
     ui_session_refusal,
 )
 from vector_trading.services.plugin_changes import ChangeService
+from vector_trading.services.plugin_ui_session import GRANT_SECONDS
 
 router = APIRouter(prefix="/plugins", tags=["plugin changes"])
 
@@ -139,11 +143,18 @@ def _audit_refusal(
     )
 
 
-def _with_session(response: JSONResponse, request: Request, session: str, minted: bool) -> None:
+def _with_session(
+    response: JSONResponse,
+    request: Request,
+    session: str,
+    minted: bool,
+    max_age: int | None = None,
+) -> None:
     if minted:
         response.set_cookie(
             SESSION_COOKIE,
             session,
+            max_age=max_age,
             httponly=True,
             samesite="strict",
             path=COOKIE_PATH,
@@ -155,7 +166,8 @@ def _with_session(response: JSONResponse, request: Request, session: str, minted
 def capabilities(request: Request) -> Any:
     """``vt.plugins.changes.v1``: what this machine offers by click, and whether this caller is
     the local app (``local``); the page hides every change control otherwise."""
-    return service_of(request).capabilities(local=_where(request) == "local")
+    session = request.cookies.get(SESSION_COOKIE)
+    return service_of(request).capabilities(local=_where(request) == "local", session=session)
 
 
 @router.post("/changes/prepare", response_model=None)
@@ -180,7 +192,7 @@ async def prepare(request: Request) -> Any:
     service.audit.write(
         step="prepare",
         action=asked["action"],
-        kind="js",
+        kind=review["kind"],
         name=review["name"],
         **{"from": review["from_version"]},
         to=review["to_version"],
@@ -241,14 +253,15 @@ async def pin(request: Request) -> Any:
         service.take(service.pin_window, "pin")
         asked = parse_pin(body)
         session, minted = service.session(session)
-        doc = await run_in_threadpool(service.pin, asked)
+        settings = request.app.state.ctx.settings
+        doc = await run_in_threadpool(service.pin, asked, session, settings)
     except Refused as exc:
         _audit_refusal(service, "pin", exc, body, session, where)
         return _refusal(exc)
     service.audit.write(
         step="pin",
         action="pin" if doc["pinned"] else "unpin",
-        kind="js",
+        kind=doc["kind"],
         name=doc["name"],
         to=doc["version"],
         origin=where,
@@ -260,4 +273,63 @@ async def pin(request: Request) -> Any:
     return response
 
 
-__all__ = ["router", "service_of"]
+@router.post("/session/pair", response_model=None)
+async def pair(request: Request) -> Any:
+    """Ask for a pairing code; the server shows it on its own terminal, never in the answer."""
+    service = service_of(request)
+    where = _where(request)
+    session = request.cookies.get(SESSION_COOKIE)
+    try:
+        _check(request, where, change=True)
+        body = await _json(request)
+        if body != {}:
+            raise Refused("INVALID", "bad_request", "the request is {}")
+        session, minted = service.session(session)
+        page = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        doc = await run_in_threadpool(service.ui.pair, session, page)
+    except Refused as exc:
+        service.audit.write(
+            step="session", action="pair", origin=where, session=session, result="refused",
+            reason=exc.reason,
+        )  # fmt: skip
+        return _refusal(exc)
+    service.audit.write(
+        step="session", action="pair", origin=where, session=session, result="prepared"
+    )
+    response = JSONResponse(doc)
+    _with_session(response, request, session, minted)
+    return response
+
+
+@router.post("/session/confirm", response_model=None)
+async def confirm(request: Request) -> Any:
+    """Take the code the person typed; the answer replaces the session cookie with a granted
+    one, for ``GRANT_SECONDS``."""
+    service = service_of(request)
+    where = _where(request)
+    session = request.cookies.get(SESSION_COOKIE)
+    session = session if service.known(session) else None
+    try:
+        _check(request, where, change=True)
+        body = await _json(request)
+        if not isinstance(body, dict) or set(body) != {"code"} or not isinstance(body["code"], str):
+            raise Refused("INVALID", "bad_request", "the request is {code}")
+        if session is None:
+            raise forbid("code_unknown", "this page asked for no code; ask for one first")
+        old = session
+        fresh, seconds = service.ui.confirm(old, body["code"], lambda: service.rotate(old))
+    except Refused as exc:
+        service.audit.write(
+            step="session", action="confirm", origin=where, session=session, result="refused",
+            reason=exc.reason,
+        )  # fmt: skip
+        return _refusal(exc)
+    service.audit.write(
+        step="session", action="confirm", origin=where, session=old, result="changed"
+    )
+    response = JSONResponse({"paired": True, **service.ui.state(fresh)})
+    _with_session(response, request, fresh, True, max_age=int(seconds))
+    return response
+
+
+__all__ = ["GRANT_SECONDS", "router", "service_of"]

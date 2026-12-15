@@ -1,0 +1,147 @@
+"""Click changes of a Python package and a dataset from a paired page (Spec 41 section 16 as
+changed by CCR-41-11): ``prepare`` is the install front's dry run, ``apply`` installs the reviewed
+catalog line and nothing else, and a removal or a pin works the same way as on the terminal.
+
+The package is ``test_plugin_versions_python``'s (real git and check child, pip faked at its one
+process seam); the dataset is ``test_plugin_datasets``'s recipe with a recorded vendor. No network.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from test_plugin_datasets import DATASET, HOST, Vendor, _recipe, vendor  # noqa: F401
+from test_plugin_manager import git_home  # noqa: F401
+from test_plugin_profiles import Shelf, shelf  # noqa: F401
+from test_plugin_sources import Clock
+from test_plugin_ui_session import (
+    APPLY,
+    BASE,
+    UI,
+    Page,
+    make_page,
+    pair,
+    post,
+    refused,
+)
+from test_plugin_versions_python import EXEC, World, _exec_line, world  # noqa: F401
+
+from vector_trading.services.settings import load_settings
+
+PIN = "/api/v1/plugins/pin"
+PREPARE = "/api/v1/plugins/changes/prepare"
+
+
+@pytest.fixture
+def python_page(world: World, tmp_path: Path) -> Iterator[Page]:  # noqa: F811
+    settings = load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure()
+    made = make_page(settings, None, Clock())
+    with TestClient(made.app, base_url=BASE, client=("127.0.0.1", 50000)):
+        yield made
+
+
+def _job(client: TestClient, answer: Any) -> dict[str, Any]:
+    assert answer.status_code == 200, answer.text
+    job = client.get(f"/api/v1/plugins/changes/jobs/{answer.json()['job_id']}", headers=UI)
+    assert job.status_code == 200, job.text
+    document: dict[str, Any] = job.json()
+    return document
+
+
+def _version(world: World) -> str | None:  # noqa: F811
+    dist = world.pip.installed(EXEC)
+    return None if dist is None else str(dist.version)
+
+
+def test_the_paired_page_installs_a_python_package(python_page: Page, world: World) -> None:  # noqa: F811
+    with python_page.client() as ui:
+        refused(post(ui, PREPARE, {"kind": "python", "action": "install", "name": EXEC}),
+                "not_ui_session")  # fmt: skip
+        pair(ui, python_page.terminal)
+        answer = post(ui, PREPARE, {"kind": "python", "action": "install", "name": EXEC})
+        assert answer.status_code == 200, answer.text
+        review = answer.json()["review"]
+        assert (review["kind"], review["to_version"], review["runs_code"]) == (
+            "execution", "1.1.0", True,
+        )  # fmt: skip
+        assert review["commit"] == world.commits["1.1.0"] and review["from_version"] is None
+        assert _version(world) is None, "prepare installs nothing"
+        job = _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
+    assert (job["state"], job["error"]) == ("succeeded", None), job
+    assert job["result"]["after"] == {"version": "1.1.0", "commit": world.commits["1.1.0"]}
+    assert _version(world) == "1.1.0"
+
+
+def test_a_package_line_that_moved_after_the_review_is_refused(
+    python_page: Page,
+    world: World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(world.source, "_clock", python_page.clock)
+    with python_page.client() as ui:
+        pair(ui, python_page.terminal)
+        answer = post(ui, PREPARE, {"kind": "python", "action": "install", "name": EXEC})
+        assert answer.status_code == 200, answer.text
+        line = _exec_line(world, {"1.0.0": False, "1.1.0": False}, "1.1.0")
+        line["versions"][1]["commit"] = world.commits["1.2.0"]
+        world.publish([line], revision=2)
+        python_page.clock.now += 61  # the catalog is read again at most once a minute
+        refused(post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}), "commit_moved")
+    assert _version(world) is None
+
+
+def test_the_paired_page_pins_and_removes_a_python_package(
+    python_page: Page,
+    world: World,  # noqa: F811
+) -> None:
+    with python_page.client() as ui:
+        pair(ui, python_page.terminal)
+        answer = post(ui, PREPARE, {"kind": "python", "action": "install", "name": EXEC})
+        assert _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))["state"] == (
+            "succeeded"
+        )
+        pinned = post(ui, PIN, {"kind": "python", "name": EXEC, "version": "1.1.0"})
+        assert pinned.status_code == 200, pinned.text
+        assert (pinned.json()["pinned"], pinned.json()["version"]) == (True, "1.1.0")
+        refused(
+            post(ui, PREPARE, {"kind": "python", "action": "update", "name": EXEC}),
+            "pinned",
+            "INVALID",
+        )
+        removal = post(ui, PREPARE, {"kind": "python", "action": "remove", "name": EXEC})
+        assert removal.status_code == 200, removal.text
+        assert removal.json()["review"]["from_version"] == "1.1.0"
+        job = _job(ui, post(ui, APPLY, {"confirm_id": removal.json()["confirm_id"]}))
+    assert job["state"] == "succeeded", job
+    assert _version(world) is None
+
+
+@pytest.fixture
+def dataset_page(shelf: Shelf, vendor: Vendor) -> Iterator[Page]:  # noqa: F811
+    shelf.release("dataset", DATASET, "1.0.0", {"dataset.json": _recipe()})
+    made = make_page(shelf.settings, shelf, Clock())
+    with TestClient(made.app, base_url=BASE, client=("127.0.0.1", 50000)):
+        yield made
+
+
+def test_the_paired_page_installs_a_dataset(dataset_page: Page, vendor: Vendor) -> None:  # noqa: F811
+    item = f"equitysi/{DATASET}"
+    parquet = dataset_page.shelf.settings.data_dir / f"{DATASET}.parquet"
+    with dataset_page.client() as ui:
+        refused(post(ui, PREPARE, {"kind": "dataset", "action": "install", "name": item}),
+                "not_ui_session")  # fmt: skip
+        pair(ui, dataset_page.terminal)
+        answer = post(ui, PREPARE, {"kind": "dataset", "action": "install", "name": item})
+        assert answer.status_code == 200, answer.text
+        review = answer.json()["review"]
+        assert (review["kind"], review["runs_code"]) == ("dataset", False)
+        assert review["widened"]["hosts"] == [HOST]
+        assert vendor.requests == [] and not parquet.exists(), "prepare sends nothing"
+        job = _job(ui, post(ui, APPLY, {"confirm_id": answer.json()["confirm_id"]}))
+    assert (job["state"], job["error"]) == ("succeeded", None), job
+    assert parquet.is_file()
+    assert {f"{r.url.scheme}://{r.url.host}" for r in vendor.requests} == {HOST}

@@ -2,8 +2,9 @@
 the person's page on this machine, ``apply`` runs exactly the reviewed plan, and each ``prepare``,
 ``apply`` and ``pin`` call writes one audit line.
 
-The gateway checks no credential in local mode, so only JS plugins change by click; a Python
-package, a profile and a dataset are refused with ``not_ui_session`` (the hard stop of 16.3).
+A JS plugin changes from any session of the local page. A Python package, a profile and a dataset
+need a paired page (``test_plugin_ui_session``); here no page is paired, so they are refused with
+``not_ui_session``.
 
 Every test reads a real ``file://`` git repository in a throwaway ``HOME`` (``GIT_PROTOCOL`` is
 ``file``) and a fake raw host served from its working tree. No network. A clock the test moves
@@ -48,6 +49,7 @@ from vector_trading.services.plugin_change_rules import (
 from vector_trading.services.plugin_changes import ChangeService
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.raw_source import RawSource
+from vector_trading.services.plugin_ui_session import UiSessions
 from vector_trading.services.settings import load_settings
 
 BASE = "http://127.0.0.1:8000"
@@ -93,7 +95,10 @@ class World:
 
 def _service(timer: Clock, origin: RawSource, spawn: Callable[..., None] | None = None) -> Any:
     run_now: Callable[[Callable[[], None]], None] = lambda work: work()  # noqa: E731
-    return ChangeService(clock=timer, wall=timer, spawn=spawn or run_now, sources=lambda: [origin])
+    ui = UiSessions(clock=timer, wall=timer, present=lambda: False, tell=lambda _t: False)
+    return ChangeService(
+        clock=timer, wall=timer, spawn=spawn or run_now, sources=lambda: [origin], ui=ui
+    )
 
 
 @pytest.fixture
@@ -242,7 +247,7 @@ def test_what_this_machine_offers(ui: TestClient, monkeypatch: pytest.MonkeyPatc
     assert document["kinds"]["python"] == {
         **document["kinds"]["python"],
         "changes": "terminal",
-        "reason": "not_ui_session",
+        "reason": "no_terminal",
     }
     assert document["kinds"]["profile"]["changes"] == "terminal"
     monkeypatch.setattr(plugin_manager, "_install_mode", lambda: "frozen_sidecar")

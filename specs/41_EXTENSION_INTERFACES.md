@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -876,6 +876,7 @@ pointer when its owner next edits it.
 | CCR-41-8 | Sections 2.1, 2.2, 5.1, 6, 8.2, 16.1 and 17 (the new 17.5): the official owner `equitysi` in the JS plugin id (a bare name and `vth/<name>` are `equitysi/<name>`, and the store moves a `vth/` folder on its first change); the frame rules of `testing.check_frame` (no null, NaN or infinity, strictly increasing `datetime` per symbol, a trimmed `symbol`, at most 2,000,000 rows) and `testing.to_frame`; `adjusted`, `native` and `languages` in `[tool.vth]`; the community checker `python -m vector_trading.extensions.check` as the conformance suite of an entry, its six steps, its 42 rules (`rules.py`), its fixtures and `ENT-TAG`. No new outbound path: the checker opens no connection. | this spec, `manifest.py`, `testing.py`, `check.py`, `rules.py`, `scan.py` |
 | CCR-41-9 | Sections 15.2, 15.4 and 17 (the new 17.6): a JS plugin line's `hosts` may hold the `wss://` origins of its `connect`; section 15.4 describes the raw HTTPS catalog read (PLG-03); the rule `CON-PLUGIN` (a plugin version calls `vth.ui.setStatus` with a valid state), the 43rd rule; the public stage check `vector_trading.services.plugin_stage.check_stage` for the community repository's build. No new outbound path. | this spec, `vth-plugin.schema.json`, `entry.py`, `rules.py`, `check_contract.py`, `plugin_stage.py` |
 | CCR-41-10 | Sections 5.1, 10, 12, 14, 15.2, 15.4, 15.5 and 17 (the new 17.7): a native package is never built on the person's machine; the install of the prebuilt wheel a catalog line lists (chosen by its PEP 425 platform tag, read from `raw.githubusercontent.com`, checked by size, SHA-256, file name and the stage rule on its file list, then `pip install --no-deps --no-index`); only the community repository's workflow writes the wheels of a line, at most 15 MB each, for the two newest versions of an entry; the five native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (48 rules in all). One new read, on the host the catalog read already uses (CCR-37-16). | this spec, `plugin_wheel.py`, `plugin_packages.py`, `raw_source.py`, `check_native.py`, `check.py`, `rules.py`, `scan.py` |
+| CCR-41-11 | Sections 16.3, 16.5 and 16.6: the UI-session credential (a page paired by a one-time code the server writes to its own controlling terminal, a rotated `HttpOnly` `SameSite=Strict` session granted 900 seconds, memory only), the routes `session/pair` and `session/confirm`, their reasons, `ui_session` in `vt.plugins.changes.v1`, the `session` audit step, and click changes of a Python package, a profile and a dataset for a paired session. No new outbound path. | this spec, `plugin_ui_session.py`, `plugin_change_items.py`, `plugin_changes.py`, `plugin_change_rules.py`, `plugins_changes.py` |
 | CCR-37-16 | Sections 6 and 12: the wheel path of a catalog install or update (select, fetch, verify, stage with `pip install --no-deps --no-index --target`, the stage rule, the check child, install, verify); the one new read, a `GET` of the wheel from `raw.githubusercontent.com`. | [Spec 37](37_PLUGIN_PACKAGES.md) sections 6 and 12 |
 | CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
 
@@ -1306,6 +1307,39 @@ worker or a harness credential, `not_ui_session` cannot be checked, and then Pyt
 **not offered**: only JS changes ship, and Python stays terminal-only. The guard is never weakened
 to ship Python.
 
+> Changed by CCR-41-11 (PLG-42). **The UI-session credential.** A JS plugin changes from any
+> session of the local page (check 2 is the bot environment and a presented credential). A Python
+> package, a profile and a dataset (`prepare`, `apply` and `pin`) also need a **paired session**,
+> else `not_ui_session`:
+>
+> * `POST /api/v1/plugins/session/pair` (`{}`, the guard of checks 1 to 3) writes a one-time code
+>   of 8 Crockford base-32 characters to the **controlling terminal of the server process**
+>   (`/dev/tty`; never the answer, stdout, stderr, a log or a file). It is offered only when that
+>   process has no `VT_BOT_ID`, `VT_BOT_DIR` or `VT_BOT_ORIGIN` and leads the foreground process
+>   group of its terminal (`runner._leads_terminal`, the check of a command typed on a terminal);
+>   otherwise `UNAVAILABLE` `no_terminal` and those kinds stay terminal-only (the desktop sidecar,
+>   a server in the background, `--reload`, Windows). One code waits at a time (`BUSY`
+>   `pairing_pending` for another session); 3 `pair` and 10 `confirm` calls a minute.
+> * `POST /api/v1/plugins/session/confirm` (`{code}`) from the session that asked, within 120
+>   seconds, once (`code_unknown`, `code_expired`, `code_wrong`; the fifth wrong code voids it,
+>   `code_void`). It **replaces the session id** by a new one (`vth_ui_session`, `HttpOnly`,
+>   `SameSite=Strict`, path `/api/v1/plugins`, `Max-Age=900`) granted for 900 seconds, absolute;
+>   the old id and its `confirm_id`s are void. `apply` checks the grant again.
+> * The codes and the grants live only in the server's memory, as SHA-256 digests: no file, no
+>   environment, so no child process receives them; a restart voids them.
+> * `vt.plugins.changes.v1` gains `ui_session: {paired, expires_at, can_pair}`; a package,
+>   profile or dataset kind says `click` (paired), `pair` (a code can be shown, reason
+>   `not_ui_session`) or `terminal` (reason `no_terminal`).
+> * `prepare` of a package, profile or dataset is the install front's dry run; `apply` installs
+>   the reviewed **catalog line** only (its digest: commit, yank flag, wheels; else
+>   `commit_moved`) and, for a profile or dataset, at the reviewed head commit. `use` is JS only.
+>   The review's `runs_code` is true for a package.
+>
+> What it does not cover is what the terminal path does not cover either: a program running as
+> the person that reads another program's memory or files (the browser's cookie store, a
+> terminal multiplexer's screen, a process it may trace) or that starts `vth serve` under a
+> terminal it controls. The pairing gives no caller more than typing `vth plugins install` does.
+
 ### 16.4 The terminal
 
 `vth plugins install <name> [--version V]` and `js-install <name> [--version V]` with no `--url`
@@ -1315,7 +1349,8 @@ and no `--path` resolve from the default repository and run the same service fun
 ### 16.5 The audit line
 
 Every refused `prepare`, every `apply` and every `pin` appends one JSON line (`auditLine`) to
-`~/.vector-trading/plugins/audit.jsonl`: `time`, `step` (`prepare`, `apply`, `pin`), `action`,
+`~/.vector-trading/plugins/audit.jsonl`: `time`, `step` (`prepare`, `apply`, `pin`, and
+`session` for a pairing, CCR-41-11, with `action` `pair` or `confirm`), `action`,
 `kind`, `name`, `from`, `to`, `commit`, `source_url`, `origin`, `session` (the first 16 hex
 characters of the SHA-256 of the session id), `result` (`prepared`, `changed`, `unchanged`,
 `failed`, `refused`) and `reason`. No secret and no file content.
@@ -1327,7 +1362,12 @@ and guard words against the schema. The tests of the routes (PLG-14) must show a
 credential, a worker credential, a harness turn, an origin that is not local, a wrong `Origin`, a
 missing `X-Requested-By`, a reused, expired or foreign `confirm_id`, a commit that moved and a
 yanked version without `allow_yanked`, and an allowed `prepare` then `apply` of a fixture JS
-plugin and a fixture Python package.
+plugin and a fixture Python package. CCR-41-11: `test_plugin_ui_session.py` refuses a bot token,
+a worker credential, a harness turn (guessing codes too), a plugin in the sandbox frame, a page of
+another origin (another port of `127.0.0.1` included), a session id from before the pairing, an
+expired grant, a used code and a restart, and shows the code and the session in no file and no
+environment; `test_plugin_changes_paired.py` installs a fixture Python package, profile and
+dataset from a paired page.
 
 ## 17. The entry template and the validator rules (CCR-41-7)
 

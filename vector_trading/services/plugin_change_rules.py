@@ -1,10 +1,10 @@
 """The rules of the one-click change API (Spec 41 section 16): the refusals, the guard checks the
 server can make about its caller, the limits, the audit line and the request documents.
 
-The gateway of the local server checks no credential, so nothing here can prove that a call is the
-person's own page: ``ui_session_refusal`` refuses only what the server can see (the environment of
-a bot, a scheduler worker or a harness turn, and a presented credential). That is why only JS
-plugins change by click (``plugin_changes``).
+The gateway of the local server checks no credential: ``ui_session_refusal`` refuses what the
+server can see about any caller (the environment of a bot, a scheduler worker or a harness turn,
+and a presented credential). The proof that a person paired the page, which a Python package, a
+profile and a dataset need, is ``plugin_ui_session``.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,9 +30,12 @@ from vector_trading.services import plugin_sources as rules
 __all__ = [
     "TERMINAL_ONLY",
     "Audit",
+    "Job",
+    "Plan",
     "Refused",
     "Window",
     "audit_path",
+    "config_refusal",
     "forbid",
     "git_version",
     "installed",
@@ -69,9 +73,8 @@ _STATUS = {
 _SAFE_NAME = re.compile(r"[a-z0-9][a-z0-9./-]{0,119}")
 _CONFIRM = re.compile(r"[A-Za-z0-9_-]{16,128}")
 TERMINAL_ONLY = (
-    "only JS plugins change by click here: this server cannot tell its UI session from a bot's, a "
-    "worker's or a harness turn's call, so a {kind} item changes from your own terminal: "
-    "vth plugins {action} {name}"
+    "a {kind} item changes by click only from a paired page (Pair this page: the code shows on "
+    "the terminal that runs vth serve), or from your own terminal: vth plugins {action} {name}"
 )
 
 
@@ -94,6 +97,58 @@ class Refused(Exception):
 
 def forbid(reason: str, message: str) -> Refused:
     return Refused("FORBIDDEN", reason, message)
+
+
+def config_refusal(exc: ConfigError) -> Refused:
+    """The refusal of a service's ``ConfigError``: a running change, no git or a failed check."""
+    text = rules._clean(str(exc), 300)
+    if "another plugin change is running" in text:
+        return Refused("BUSY", "change_running", text)
+    if text.startswith("vth plugins needs git"):
+        return Refused("UNAVAILABLE", "no_git", text)
+    return Refused("INVALID", "check_failed", text)
+
+
+@dataclass
+class Plan:
+    """What ``prepare`` showed, kept for ``apply``: bound to one session, used once."""
+
+    confirm_id: str
+    session: str
+    action: str
+    plugin_id: str
+    from_version: str | None
+    to_version: str | None
+    commit: str | None
+    content_id: str | None
+    source_url: str | None
+    allow_yanked: bool
+    expires: float
+    review: dict[str, Any]
+    used: bool = False
+    kind: str = "js"
+    #: The digest of the reviewed catalog line of a package, profile or dataset version.
+    line: str | None = None
+
+
+@dataclass
+class Job:
+    job_id: str
+    session: str
+    plan: Plan
+    state: str = "running"
+    stage: str | None = None
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    done: threading.Event = field(default_factory=threading.Event)
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "state": self.state,
+            "stage": self.stage,
+            "result": self.result,
+            "error": self.error,
+        }
 
 
 def ui_session_refusal(environ: Mapping[str, str], authorization: Sequence[str]) -> Refused | None:
@@ -288,8 +343,30 @@ def manifest_at(plugin_id: str, version: str) -> dict[str, Any] | None:
         return None
 
 
-def offered(*, local: bool) -> dict[str, Any]:
-    """What this machine offers by click (``vt.plugins.changes.v1``), for the page."""
+def _by_session(ui: Mapping[str, Any]) -> dict[str, Any]:
+    """A package, profile or dataset: ``click`` for a paired page, ``pair`` when this server can
+    show a code, else ``terminal``."""
+    if ui.get("paired"):
+        return {"changes": "click", "reason": None, "message": None}
+    if ui.get("can_pair"):
+        return {
+            "changes": "pair",
+            "reason": "not_ui_session",
+            "message": "pair this page: the code shows on the terminal that runs vth serve",
+        }
+    return {
+        "changes": "terminal",
+        "reason": "no_terminal",
+        "message": "type vth plugins install <id> on your own terminal",
+    }
+
+
+def offered(*, local: bool, ui: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """What this machine offers by click (``vt.plugins.changes.v1``), for the page; ``ui`` is
+    the caller's ``ui_session`` (``UiSessions.state``)."""
+    session = dict(ui or {"paired": False, "expires_at": None, "can_pair": False})
+    if not local:
+        session = {"paired": False, "expires_at": None, "can_pair": False}
     from vector_trading.services import plugin_manager as pm
 
     mode, have = pm._install_mode(), git_version()
@@ -314,22 +391,15 @@ def offered(*, local: bool) -> dict[str, Any]:
             "message": "install packages with pip as docs/cli/14_plugins.md shows",
         }
     else:
-        python = {
-            "changes": "terminal",
-            "reason": "not_ui_session",
-            "message": "type vth plugins install <id> on your own terminal",
-        }
-    copy = {
-        "changes": "terminal",
-        "reason": "not_ui_session",
-        "message": "type vth plugins install <id> on your own terminal",
-    }
+        python = _by_session(session)
+    copy = _by_session(session)
     return {
         "schema": "vt.plugins.changes.v1",
         "local": local,
         "install_mode": mode,
         "git": None if have is None else f"{have[0]}.{have[1]}",
         "kinds": {"js": js, "python": python, "profile": copy, "dataset": copy},
+        "ui_session": session,
         "confirm_seconds": int(CONFIRM_SECONDS),
         "limits": {"prepare_per_minute": PREPARE_LIMIT, "apply_per_hour": APPLY_LIMIT},
     }
