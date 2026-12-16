@@ -432,7 +432,7 @@ def test_two_versions_the_gate_reads_the_served_one(root: Path, client: TestClie
         "equitysі",  # noqa: RUF001 - a Cyrillic i
         "equіtysi",  # noqa: RUF001 - a Cyrillic i
         "ｅｑｕｉｔｙｓｉ",  # noqa: RUF001 - full-width letters
-        "equitysi​",
+        "equitysi\u200b",  # a zero-width space
         "equitysi ",
         "equitysi.",
         "equitysi-",
