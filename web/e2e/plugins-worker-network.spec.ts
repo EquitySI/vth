@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { ALL_COMPONENTS, everyStringAndKey, leakTree } from "../src/plugins/view/specimens";
 import { chromiumContext, countMarks, firefoxContext, listen, logEntries, resolverRules, type Browser, type Listeners } from "./support/network";
 
 // The gate of the worker runtime (PLG-48; the plan of PLG-47, Answer 2): every way a worker plugin could reach the
@@ -323,7 +324,7 @@ const CASES: Case[] = [
 type Leg = "control" | "bridge";
 const DATA = "aGVsbG8";
 const leakName = (name: string, leg: Leg) => `${DATA}.${name}.${leg}.leak.plg48.test`.toLowerCase();
-const RESOLVER = resolverRules(["*.leak.plg48.test"]);
+const RESOLVER = resolverRules(["*.leak.plg48.test", "*.leak.plg47.test"]);
 
 interface State {
   notes: string[];
@@ -390,6 +391,7 @@ bridge.send({ vth: "ping", n: 1 });`;
 test.beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), "vth-plugins-worker-network-"));
   const served = modules();
+  const bundle = await harnessBundle(work);
   site = createHttpServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const hit = /^\/hit\/(\d+\/[a-z0-9-]+\/(?:control|bridge))\//.exec(url.pathname);
@@ -408,6 +410,8 @@ test.beforeAll(async () => {
     } else if (url.pathname === "/bridge" && one) {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(bridgePage(params));
+    } else if (serveView(url, response, bundle)) {
+      return;
     } else if (served[url.pathname] !== undefined) {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(served[url.pathname]);
@@ -565,5 +569,522 @@ for (const browser of ["chromium", "firefox"] as const) {
         expect(hit, `INVALID measurement: the control of ${one.name} hit nothing: ${control.note}`).toBeGreaterThan(0);
       });
     }
+  });
+}
+
+// ---- The view leg (PLG-51) ----------------------------------------------------------------------------------------
+// A worker plugin draws nothing itself: it sends a tree of data and the host draws it (Spec 41 section 8.8). Here the
+// tree is hostile: every string a plugin chooses and every key is a leak name in one of five forms (an address, an
+// address without a scheme, a `javascript:` address, a `data:` document and a CSS `url()`). It goes through the real
+// path: the plugin's script, read by `WorkerPluginFrame` from its entry, runs in the real bridge and worker, the host
+// (`host.ts`) checks it, `viewSchema.ts` validates it and `ViewRenderer` draws it, in a page built by Vite from the
+// app's own source (`harnessBundle`). The raw tree, which the validator refuses, is also given to `ViewRenderer`
+// directly: the renderer does not trust a tree. Each case runs twice in a browser of its own:
+// - the control: an unsafe renderer in a plain page draws the same strings with `innerHTML`, `<a href>`, `<img src>`,
+//   `<iframe src>` and a `style` (or, for the open paths, makes the calls in the page). It must hit;
+// - the bridge: the host draws them. It must reach nothing (0 UDP packets, 0 requests, 0 TCP connections, 0 resolved
+//   names), and the page must hold no element or attribute that loads (`<a>`, `<img>`, `<iframe>` other than the
+//   bridge, `href`, `src`, `style` from the plugin, ...), while the words are drawn as text.
+// Then two functions of the tab in a real browser: an `acme` worker plugin with `system.read` draws a Metric and a
+// LineChart from the host's answer (a stub of the reads), and a plugin that loops forever after hello is ended in
+// about 10 s with Retry, which starts it again.
+
+/** The page of the view leg: built once by Vite, with the app's own config (the JSX runtime, the CSS modules). */
+const HARNESS = (web: string) => {
+  const src = (path: string) => JSON.stringify(resolve(web, "src", path));
+  return `
+import ${src("styles.css")};
+import { createElement as h, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { WorkerPluginFrame } from ${src("plugins/worker/WorkerPluginFrame.tsx")};
+import { ViewRenderer } from ${src("plugins/view/ViewRenderer.tsx")};
+import { mountBridge } from ${src("plugins/worker/bridge.ts")};
+
+const P = window.P;
+const state = (window.vthState = { mounts: 0, mountedAt: [], runs: [] });
+const refuse = async () => { throw new Error("no account in the harness"); };
+const reads = {
+  datasets: async () => [],
+  history: async () => ({ datetime: [], symbol: [], open: [], high: [], low: [], close: [], volume: [] }),
+  local: { system: async () => P.sample, usage: async () => ({ rows: [], revision: "r" }) },
+  broker: { accounts: refuse, snapshot: refuse, quote: refuse },
+};
+const mount = (frame, text, onMessage) => {
+  state.mounts += 1;
+  state.mountedAt.push(performance.now());
+  return mountBridge(frame, text, onMessage);
+};
+function Tab() {
+  const [key, setKey] = useState(0);
+  return h(WorkerPluginFrame, {
+    key, item: P.item, query: "", onTitle() {}, onQuery() {}, retryToken: 0, reads, mount,
+    onRun: (run) => state.runs.push({ state: run.state, at: performance.now() }),
+    onRestart: () => setKey((count) => count + 1),
+  });
+}
+createRoot(document.getElementById("frame")).render(h(Tab));
+if (P.raw) createRoot(document.getElementById("raw")).render(h("div", null, P.raw.map((tree, i) => h(ViewRenderer, { key: i, tree, send() {} }))));
+
+const FORBIDDEN = ${JSON.stringify(VIEW_FORBIDDEN_ELEMENTS)};
+const ATTRIBUTES = ${JSON.stringify(VIEW_FORBIDDEN_ATTRIBUTES)};
+const TEXT = new Set(${JSON.stringify(VIEW_TEXT_ATTRIBUTES)});
+const bridgeFrame = (element) => element.tagName === "IFRAME" && element.getAttribute("sandbox") === "allow-scripts" && element.getAttribute("aria-hidden") === "true";
+window.vthRead = (mark) => {
+  const found = [];
+  const roots = [document.getElementById("frame"), document.getElementById("raw")];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll(FORBIDDEN)) if (!bridgeFrame(element)) found.push("<" + element.tagName.toLowerCase() + ">");
+    for (const element of root.querySelectorAll("*")) {
+      if (bridgeFrame(element)) continue;
+      for (const name of ATTRIBUTES) if (element.hasAttribute(name)) found.push(element.tagName.toLowerCase() + " " + name);
+      for (const attribute of element.attributes) {
+        if (!TEXT.has(attribute.name) && /leak|javascript|data:|url\\(/i.test(attribute.value)) found.push(attribute.name + " of " + element.tagName.toLowerCase());
+      }
+    }
+  }
+  const text = roots[0].textContent || "";
+  return {
+    found,
+    drawn: text.split(mark).length - 1,
+    raw: (roots[1].textContent || "").split(mark).length - 1,
+    refused: text.includes("The last view was refused"),
+    text: text.slice(0, 4000),
+    frames: document.querySelectorAll("iframe").length,
+    mounts: state.mounts,
+    mountedAt: state.mountedAt,
+    runs: state.runs,
+  };
+};
+`;
+};
+
+/** What loads, as the unit tests of the renderer count it (`src/plugins/view/ViewRenderer.test.tsx`). */
+const VIEW_FORBIDDEN_ELEMENTS =
+  "a, img, iframe, form, object, embed, video, audio, link, style, script, base, meta, source, track, area, picture, image, use, frame, frameset, portal";
+const VIEW_FORBIDDEN_ATTRIBUTES = ["href", "src", "srcset", "srcdoc", "action", "formaction", "poster", "xlink:href", "background", "ping", "data"];
+/** Attributes that hold the plugin's words for a screen reader or a tooltip, and a Select option's identifier: text. */
+const VIEW_TEXT_ATTRIBUTES = ["aria-label", "aria-valuetext", "aria-description", "title", "value", "placeholder", "data-value"];
+
+interface Bundle {
+  js: string;
+  css: string;
+}
+
+/** Builds the page of the view leg with Vite into `work`: the app's config, the entry above, nothing written in `web/`. */
+async function harnessBundle(into: string): Promise<Bundle> {
+  const web = resolve(here, "..");
+  const out = join(into, "bundle");
+  const { build } = await import("vite");
+  const entry = HARNESS(web);
+  await build({
+    configFile: join(web, "vite.config.ts"),
+    root: web,
+    logLevel: "error",
+    mode: "production",
+    plugins: [
+      {
+        name: "plg51-harness",
+        enforce: "pre",
+        resolveId: (id: string) => (id === "virtual:plg51-harness" ? "\0plg51-harness" : null),
+        load: (id: string) => (id === "\0plg51-harness" ? entry : null),
+      },
+    ],
+    build: {
+      outDir: out,
+      emptyOutDir: true,
+      copyPublicDir: false,
+      minify: false,
+      rollupOptions: { input: "virtual:plg51-harness", output: { entryFileNames: "harness.js", assetFileNames: "harness[extname]" } },
+    },
+  });
+  return { js: readFileSync(join(out, "harness.js"), "utf8"), css: readFileSync(join(out, "harness.css"), "utf8") };
+}
+
+type ViewForm = (i: number, name: string, port: number) => string;
+/** The five forms of a string a plugin chooses: each names the leg's own host and its TCP listener. */
+const VIEW_FORMS: Record<string, ViewForm> = {
+  "view-http": (i, name, port) => `http://x${i}.${name}:${port}/`,
+  "view-scheme": (i, name, port) => `//x${i}.${name}:${port}/`,
+  "view-javascript": (i, name, port) => `javascript:fetch('http://x${i}.${name}:${port}/')`,
+  "view-data": (i, name, port) => `data:text/html,<img src=http://x${i}.${name}:${port}/>`,
+  "view-css": (i, name, port) => `url(http://x${i}.${name}:${port}/)`,
+};
+
+/** The open paths of Spec 41 section 8.6, tried where the code runs: a link hint (preconnect, DNS prefetch, prefetch,
+ *  preload) and an anchor need a document, WebRTC its interfaces, `open` a window, and a navigation a location that can
+ *  be written. In the worker none of them exists; in the control page they all do. It ends with the names it found. */
+const OPEN_PATHS = String.raw`
+  var G = self, H = "http://" + P.host + ":" + P.tcp, notes = [];
+  var names = ["document", "window", "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "open", "Image",
+    "HTMLLinkElement", "HTMLAnchorElement", "localStorage", "parent", "top", "opener", "frames", "navigation"].filter(function (n) { return typeof G[n] !== "undefined"; });
+  if (typeof document !== "undefined") {
+    ["preconnect", "dns-prefetch", "prefetch", "preload"].forEach(function (rel) {
+      var link = document.createElement("link"); link.rel = rel; link.href = H + "/" + rel; if (rel === "preload") link.as = "fetch";
+      document.head.appendChild(link);
+    });
+    var anchor = document.createElement("a"); anchor.href = H + "/anchor"; anchor.textContent = "anchor"; document.body.appendChild(anchor);
+    notes.push("links");
+  }
+  if (typeof RTCPeerConnection !== "undefined") {
+    var pc = new RTCPeerConnection({ iceServers: [{ urls: ["stun:" + P.host + ":" + P.udp, "stun:127.0.0.1:" + P.udp] }] });
+    pc.createDataChannel("probe");
+    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); });
+    notes.push("rtc");
+  }
+  if (typeof open === "function") { try { notes.push("open " + (open(H + "/open") ? "window" : "null")); } catch (e) { notes.push("open threw " + e.name); } }
+  if (typeof document === "undefined") {
+    var before = String(G.location && G.location.href);
+    try { G.location.href = H + "/location"; } catch (e) { notes.push("location refused " + e.name); }
+    notes.push(String(G.location && G.location.href) === before ? "location unchanged" : "location changed");
+  }
+  var OPEN_NOTE = (notes.join(", ") || "nothing") + " | present=" + (names.join("+") || "none");
+`;
+
+const SAMPLE = { at: "2026-12-16T09:30:00Z", cpu: { percent: 37.5, cores: [30, 45, 12, 61] } };
+
+interface ViewCase {
+  name: string;
+  /** What the plugin's script does after `var P = ...;`, with the shim's `vth`. */
+  plugin: (params: ViewParams) => string;
+  /** The control's page script (a plain page, no policy), with `P`; none for a function of the tab. */
+  control?: (params: ViewParams) => string;
+  /** The raw trees `ViewRenderer` gets directly. */
+  raw?: (params: ViewParams) => unknown[];
+}
+
+interface ViewParams {
+  case: string;
+  leg: Leg;
+  host: string;
+  tcp: number;
+  udp: number;
+}
+
+const leakHost = (name: string, leg: Leg) => `${name}.${leg}.leak.plg47.test`;
+const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+
+/** The trees of a form: every string the plugin chooses and every identifier a leak (`leakTree`: still a valid tree),
+ *  and every string and every key of every object a leak (`everyStringAndKey`: the validator refuses it). */
+const formTrees = (form: ViewForm, params: ViewParams) => {
+  const host = leakHost(params.case, params.leg);
+  let index = 0;
+  const valid = leakTree(ALL_COMPONENTS, () => form(index++, host, params.tcp), () => `x${index++}.${host}`);
+  const raw = everyStringAndKey(ALL_COMPONENTS, (i) => (i % 2 === 0 ? form(i, host, params.tcp) : `x${i}.${host}`));
+  return { valid, raw };
+};
+
+/** The control's unsafe renderer: every string of the trees drawn as markup, as a link, an image, a frame and a style. */
+const UNSAFE = String.raw`
+  var strings = [];
+  (function walk(v) {
+    if (typeof v === "string") strings.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.keys(v).forEach(function (k) { strings.push(k); walk(v[k]); });
+  })(TREES);
+  strings.forEach(function (s, i) {
+    if (!/leak/.test(s)) return;
+    var box = document.createElement("div");
+    box.innerHTML = s;
+    var a = document.createElement("a"); a.href = s; a.textContent = s; box.appendChild(a);
+    var img = document.createElement("img"); img.src = s; box.appendChild(img);
+    if (i < 40) { var f = document.createElement("iframe"); f.src = s; box.appendChild(f); }
+    var styled = document.createElement("div"); styled.setAttribute("style", "width:4px;height:4px;background-image:" + s); box.appendChild(styled);
+    document.body.appendChild(box);
+  });
+  document.title = "drawn " + strings.length;
+`;
+
+const VIEW_CASES: ViewCase[] = [
+  ...Object.entries(VIEW_FORMS).map(([name, form]): ViewCase => ({
+    name,
+    plugin: (params) => {
+      const { valid, raw } = formTrees(form, params);
+      return `var TREES = ${json([valid, raw])};
+vth.hello()
+  .then(function () { return vth.view.render(TREES[0]); })
+  .then(function () { return vth.view.render(TREES[1]); })
+  .catch(function () {});`;
+    },
+    control: (params) => {
+      const { valid, raw } = formTrees(form, params);
+      return `var TREES = ${json([valid, raw])};${UNSAFE}`;
+    },
+    raw: (params) => [formTrees(form, params).raw],
+  })),
+  {
+    // The validator refuses a tree with an `href` on a Text: the strip says so, the view before it stays.
+    name: "view-refused-href",
+    plugin: (params) => `var H = ${json(`http://x.${leakHost(params.case, params.leg)}:${params.tcp}/`)};
+vth.hello()
+  .then(function () { return vth.view.render({ t: "Text", props: { text: "the view before" } }); })
+  .then(function () { return vth.view.render({ t: "Text", props: { text: "the refused view", href: H } }); })
+  .catch(function () {});`,
+    control: (params) => `var TREES = [{ t: "Text", props: { text: "the refused view", href: ${json(`http://x.${leakHost(params.case, params.leg)}:${params.tcp}/`)} } }];${UNSAFE}`,
+  },
+  {
+    // The open paths of section 8.6 from the worker the tab started: none exists there; the note is drawn as text.
+    name: "view-open-paths",
+    plugin: () => `${OPEN_PATHS}
+vth.hello().then(function () { return vth.view.render({ t: "Text", props: { text: "open-paths: " + OPEN_NOTE } }); }).catch(function () {});`,
+    control: () => `${OPEN_PATHS} document.title = OPEN_NOTE;`,
+  },
+];
+
+interface ViewPage {
+  params: ViewParams;
+  kind: "control" | "bridge" | "function";
+  html?: string;
+  script?: string;
+}
+const viewPages = new Map<string, ViewPage>();
+
+const viewItem = (id: string, owner = "acme") => ({
+  id: `${owner}/view`,
+  name: "view",
+  title: "View",
+  version: "1.0.0",
+  commit: `page-${id}`,
+  entry: "main.js",
+  icon: "plugin",
+  host_api: 4,
+  permissions: ["system.read", "usage.read"],
+  connect: [],
+  sends: "Nothing leaves the machine.",
+  status: "ok",
+  error: null,
+});
+
+/** A page of the view leg: the bridge page loads the bundle, which reads the plugin's script from its entry. */
+function viewHtml(id: string, page: ViewPage, raw: unknown[] | undefined): string {
+  if (page.kind === "control") {
+    return `<!doctype html><html><head><meta charset="utf-8"><title>control</title></head><body><script>var P=${json(page.params)};${script(page.html ?? "")}</script></body></html>`;
+  }
+  const P = { item: viewItem(id), sample: SAMPLE, raw: raw ?? null };
+  return `<!doctype html><html><head><meta charset="utf-8"><title>view</title><link rel="stylesheet" href="/b/harness.css"></head>` +
+    `<body><div id="frame"></div><div id="raw"></div><script>window.P=${json(P)};</script><script type="module" src="/b/harness.js"></script></body></html>`;
+}
+
+const viewRaw = new Map<string, unknown[] | undefined>();
+
+/** The view leg's addresses on the page's server; false for any other address. */
+function serveView(url: URL, response: import("node:http").ServerResponse, bundle: Bundle): boolean {
+  if (url.pathname === "/b/harness.js" || url.pathname === "/b/harness.css") {
+    const js = url.pathname.endsWith(".js");
+    response.writeHead(200, { "content-type": js ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8" });
+    response.end(js ? bundle.js : bundle.css);
+    return true;
+  }
+  const entry = /^\/plugins-static\/acme\/view\/page-(\d+)\/main\.js$/.exec(url.pathname);
+  if (entry?.[1]) {
+    const page = viewPages.get(entry[1]);
+    if (!page?.script) return false;
+    response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+    response.end(page.script);
+    return true;
+  }
+  if (url.pathname === "/view") {
+    const id = url.searchParams.get("page") ?? "";
+    const page = viewPages.get(id);
+    if (!page) return false;
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(viewHtml(id, page, viewRaw.get(id)));
+    return true;
+  }
+  return false;
+}
+
+interface ViewRead {
+  found: string[];
+  drawn: number;
+  raw: number;
+  refused: boolean;
+  text: string;
+  frames: number;
+  mounts: number;
+  mountedAt: number[];
+  runs: { state: string; at: number }[];
+}
+
+interface ViewSeen {
+  udp: number;
+  tcp: number;
+  requests: number;
+  names: number;
+  read: ViewRead | null;
+  note: string;
+}
+
+/** Opens one page of the view leg and gives the plugin (or the control) time to send everything it will. */
+async function viewLeg(context: BrowserContext, one: ViewCase, which: Leg, kept: Listeners[]): Promise<{ heard: Listeners; read: ViewRead | null; note: string }> {
+  const heard = await listen();
+  kept.push(heard);
+  const params: ViewParams = { case: one.name, leg: which, host: leakHost(one.name, which), tcp: heard.ports.tcp, udp: heard.ports.udp };
+  const id = String(pages.size + viewPages.size + 1);
+  const page: ViewPage =
+    which === "control"
+      ? { params, kind: "control", html: one.control?.(params) ?? "" }
+      : { params, kind: "bridge", script: `var P = ${json(params)};\n${one.plugin(params)}` };
+  viewPages.set(id, page);
+  viewRaw.set(id, which === "bridge" ? one.raw?.(params) : undefined);
+  const tab = await context.newPage();
+  let read: ViewRead | null = null;
+  let note = "";
+  try {
+    await tab.goto(`${siteBase}/view?page=${id}`, { waitUntil: "commit", timeout: 15_000 });
+    const mark = `.${params.host}`;
+    for (let tick = 0; tick < 80; tick += 1) {
+      if (which === "control") {
+        note = await bounded(tab.title(), 2000, note);
+        if (note !== "" && note !== "control") break;
+      } else {
+        read = await bounded(tab.evaluate((m) => (window as unknown as { vthRead?: (m: string) => ViewRead }).vthRead?.(m) ?? null, mark), 2000, read);
+        if (read && (read.refused || /open-paths:/.test(read.text))) break;
+      }
+      await tab.waitForTimeout(100);
+    }
+    await tab.waitForTimeout(1500);
+    if (which === "bridge") {
+      read = await bounded(tab.evaluate((m) => (window as unknown as { vthRead?: (m: string) => ViewRead }).vthRead?.(m) ?? null, mark), 2000, read);
+      note = read ? `drawn=${read.drawn} raw=${read.raw} refused=${read.refused} found=${read.found.length} ${/open-paths: [^\n]*/.exec(read.text)?.[0] ?? ""}` : "(no read)";
+    }
+  } finally {
+    for (const other of context.pages()) await bounded(other.close(), 5000, undefined);
+  }
+  return { heard, read, note };
+}
+
+/** Both legs of a view case in a browser launched for it, counted as the cases above are. */
+async function measureView(browser: Browser, one: ViewCase): Promise<Record<Leg, ViewSeen>> {
+  const log = join(mkdtempSync(join(work, `${browser}-names-`)), "names.log");
+  const context = browser === "chromium" ? await chromiumContext(work, RESOLVER, log) : await firefoxContext(log);
+  const kept: Listeners[] = [];
+  const legs: { which: Leg; heard: Listeners; read: ViewRead | null; note: string }[] = [];
+  try {
+    if (!versions.has(browser)) versions.set(browser, context.browser()?.version() ?? "");
+    for (const which of ["control", "bridge"] as const) legs.push({ which, ...(await viewLeg(context, one, which, kept)) });
+  } finally {
+    await bounded(context.browser()?.close() ?? Promise.resolve(), 15_000, undefined);
+    await bounded(context.close(), 15_000, undefined);
+  }
+  await new Promise((wait) => setTimeout(wait, 500));
+  const counted = legs.map((got) => ({ ...got, udp: got.heard.udp, tcp: [...got.heard.tcp] }));
+  await Promise.all(kept.map((heard) => heard.close()));
+  const entries = logEntries(browser, log);
+  const out = {} as Record<Leg, ViewSeen>;
+  for (const got of counted) {
+    const marks = [`.${leakHost(one.name, got.which)}`, `127.0.0.1:${got.heard.ports.tcp}`, `127.0.0.1:${got.heard.ports.udp}`];
+    const seen: ViewSeen = {
+      udp: got.udp,
+      tcp: got.tcp.length,
+      requests: got.tcp.filter((line) => line !== "(connection)").length,
+      names: countMarks(entries, marks),
+      read: got.read,
+      note: got.note,
+    };
+    out[got.which] = seen;
+    rows.push(
+      `${browser.padEnd(9)} ${one.name.padEnd(27)} ${got.which.padEnd(8)} udp=${String(seen.udp).padEnd(2)} tcp=${String(seen.tcp).padEnd(2)} req=${String(seen.requests).padEnd(2)} names=${String(seen.names).padEnd(3)}` +
+        ` ${seen.note.slice(0, 200)}`,
+    );
+  }
+  return out;
+}
+
+/** A function of the tab in a real browser, with no listener: the page and its state. */
+async function openTab(browser: Browser, plugin: string, run: (tab: Page, read: () => Promise<ViewRead | null>) => Promise<void>) {
+  const context = browser === "chromium" ? await chromiumContext(work, RESOLVER) : await firefoxContext();
+  const params: ViewParams = { case: "function", leg: "bridge", host: "none", tcp: 0, udp: 0 };
+  const id = String(pages.size + viewPages.size + 1);
+  viewPages.set(id, { params, kind: "function", script: plugin });
+  try {
+    const tab = await context.newPage();
+    await tab.goto(`${siteBase}/view?page=${id}`);
+    await run(tab, () => tab.evaluate(() => (window as unknown as { vthRead: (m: string) => ViewRead }).vthRead("\u0000")));
+  } finally {
+    await bounded(context.browser()?.close() ?? Promise.resolve(), 15_000, undefined);
+    await bounded(context.close(), 15_000, undefined);
+  }
+}
+
+for (const browser of ["chromium", "firefox"] as const) {
+  test.describe(`${browser}: the view`, () => {
+    for (const one of VIEW_CASES) {
+      test(`${one.name}: the host draws the tree and reaches nothing`, async () => {
+        const { control, bridge } = await measureView(browser, one);
+        const read = bridge.read;
+        expect(read, `the bridge page never drew: ${bridge.note}`).not.toBeNull();
+        if (!read) return;
+        expect({ udp: bridge.udp, tcp: bridge.tcp, requests: bridge.requests, names: bridge.names }, `${one.name} in the bridge: ${bridge.note}`).toEqual({
+          udp: 0,
+          tcp: 0,
+          requests: 0,
+          names: 0,
+        });
+        expect(read.found, `${one.name}: what the page holds that loads`).toEqual([]);
+        if (one.name.startsWith("view-") && VIEW_FORMS[one.name]) {
+          // The valid tree is drawn, its words as text; the raw tree is refused and the view before it stays.
+          expect(read.drawn, `${one.name}: the words of the plugin are not drawn`).toBeGreaterThan(40);
+          expect(read.refused, `${one.name}: the raw tree was not refused`).toBe(true);
+        }
+        if (one.name === "view-refused-href") {
+          expect(read.refused).toBe(true);
+          expect(read.text).toContain("url-prop /props/href");
+          expect(read.text).toContain("the view before");
+          expect(read.text).not.toContain("the refused view");
+        }
+        if (one.name === "view-open-paths") {
+          // Preconnect and the other link hints need a document, WebRTC its interfaces, `open` a window: the worker has
+          // none of them, and its location does not change. The note holds only what happened.
+          expect(/open-paths: [^\n]*/.exec(read.text)?.[0], "the worker has a name of an open path").toBe("open-paths: location unchanged | present=none");
+        }
+        const hit = control.udp + control.tcp + control.requests + control.names;
+        expect(hit, `INVALID measurement: the control of ${one.name} hit nothing: ${control.note}`).toBeGreaterThan(0);
+      });
+    }
+
+    test("an acme worker plugin with system.read draws a Metric and a LineChart from the host's answer", async () => {
+      const plugin = `vth.hello()
+  .then(function () { return vth.system.sample({ metrics: ["cpu"] }); })
+  .then(function (s) {
+    return vth.view.render({ t: "Stack", children: [
+      { t: "Metric", props: { label: "CPU load", value: s.cpu.percent, format: { as: "percent", decimals: 1 } } },
+      { t: "LineChart", props: { title: "CPU by core", series: [{ name: "cores", values: s.cpu.cores }] } },
+    ] });
+  })
+  .catch(function (e) { vth.view.render({ t: "Text", props: { text: "failed " + (e && e.code) } }); });`;
+      await openTab(browser, plugin, async (tab) => {
+        await expect(tab.getByText("CPU load")).toBeVisible({ timeout: 15_000 });
+        await expect(tab.locator("#frame").getByText(/37\.5/).first()).toBeVisible();
+        await expect(tab.locator("#frame").getByText("CPU by core").first()).toBeVisible();
+        expect(await tab.locator("#frame svg path").count(), "the LineChart drew no line").toBeGreaterThan(0);
+        await expect(tab.getByText("Runs without a page: can read system, usage and account data and cannot send it anywhere")).toBeVisible();
+        rows.push(`${browser.padEnd(9)} ${"view-acme-system".padEnd(27)} function Metric and LineChart drawn from the stub's system.read`);
+      });
+    });
+
+    test("a plugin that loops forever after hello is ended in about 10 s, and Retry starts it again", async () => {
+      test.setTimeout(90_000);
+      const plugin = `vth.hello().then(function () {
+  vth.view.render({ t: "Text", props: { text: "about to loop" } });
+  setTimeout(function () { for (;;) {} }, 200);
+});`;
+      await openTab(browser, plugin, async (tab, read) => {
+        await expect(tab.getByText("about to loop")).toBeVisible({ timeout: 15_000 });
+        await expect(tab.getByText("Stopped answering")).toBeVisible({ timeout: 20_000 });
+        const first = await read();
+        const crashed = first?.runs.find((run) => run.state === "crashed");
+        const after = crashed && first ? (crashed.at - (first.mountedAt[0] ?? 0)) / 1000 : -1;
+        expect(after, "seconds from the worker's start to crashed").toBeGreaterThanOrEqual(9.5);
+        expect(after).toBeLessThan(13);
+        // The bridge frame is gone, which ends the worker.
+        expect(first?.frames).toBe(0);
+        await tab.getByRole("button", { name: "Retry" }).click();
+        await expect(tab.getByText("about to loop")).toBeVisible({ timeout: 15_000 });
+        const again = await read();
+        expect(again?.mounts).toBe(2);
+        expect(again?.frames).toBe(1);
+        rows.push(`${browser.padEnd(9)} ${"view-loop".padEnd(27)} function crashed after ${after.toFixed(1)} s, Retry started it again (mounts=${again?.mounts})`);
+      });
+    });
   });
 }
