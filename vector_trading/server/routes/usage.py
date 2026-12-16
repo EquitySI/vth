@@ -2,7 +2,8 @@
 
 Read-only and gateway-guarded (Spec 41 section 8.6), called only by the host page with the plugin's
 id as the query parameter ``plugin=<owner>/<name>`` (a bare name is ``equitysi/<name>``), and
-refused for a plugin whose manifest lacks ``usage.read`` or whose owner is not the official one.
+refused for a plugin whose manifest lacks ``usage.read``, and for an iframe plugin of another owner
+than the official one (``system_metrics.require_runtime``: a worker plugin of any owner is served).
 The answer holds figures and the names of harnesses and models: never message text, a session
 title or an id (``services/usage_summary.py``).
 """
