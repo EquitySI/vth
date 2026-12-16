@@ -1,12 +1,21 @@
-import { chromium, expect, firefox, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createSocket, type Socket as UdpSocket } from "node:dgram";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
-import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  chromiumContext as launchChromium,
+  countMarks,
+  firefoxContext,
+  freePort,
+  listen,
+  logEntries,
+  resolverRules,
+  type Browser,
+  type Listeners,
+} from "./support/network";
 
 // Every network path a JS plugin could take outside `connect-src` (Spec 41 section 8.6), tried in a real browser
 // through the real host: the plugin is installed in a store and a home that only this file uses, the app's server
@@ -300,7 +309,6 @@ const CASES: [name: string, controlReaches: true | string][] = [
  *  reaches no listener and that no name it asks for reaches the browser's resolver; a row named here is marked as
  *  expected to fail, so the run stays green while the path is open and fails the day a browser closes it. These paths are
  *  why local and account data stay with the official owner's plugins. */
-type Browser = "chromium" | "firefox";
 type Pass = "connections" | "names";
 const PRECONNECT = "the browser preconnects to the hint's host whatever the policy: one connection, no request";
 const REFUSED = "network prediction preconnects to the host of a navigation before frame-src refuses it: one connection, no request";
@@ -342,59 +350,6 @@ function openPath(browser: Browser, pass: Pass, name: string) {
 
 /** Whether `name` is open anywhere: its control must then show the browser really names the host. */
 const openAnywhere = (name: string) => (["chromium", "firefox"] as const).some((browser) => name in OPEN[browser].names);
-
-interface Listeners {
-  udp: number;
-  tcp: string[];
-  close: () => Promise<void>;
-  ports: { udp: number; tcp: number };
-}
-
-/** A UDP socket and a TCP server on 127.0.0.1 that count what reaches them: a TCP connection counts even when it sends
- *  nothing (a preconnect), and its first line is kept. */
-async function listen(): Promise<Listeners> {
-  const udp: UdpSocket = createSocket("udp4");
-  const seen = { udp: 0, tcp: [] as string[] };
-  udp.on("message", () => {
-    seen.udp += 1;
-  });
-  await new Promise<void>((done) => udp.bind(0, "127.0.0.1", () => done()));
-  const tcp: Server = createServer((socket) => {
-    const index = seen.tcp.push("(connection)") - 1;
-    socket.once("data", (chunk) => {
-      seen.tcp[index] = chunk.toString("latin1").split("\r\n")[0] ?? "";
-      // An empty answer: a navigation stays where it is, and no browser tries again.
-      socket.end("HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-    });
-    socket.on("error", () => undefined);
-    setTimeout(() => socket.destroy(), 1000);
-  });
-  await new Promise<void>((done) => tcp.listen(0, "127.0.0.1", () => done()));
-  const tcpAddress = tcp.address();
-  return {
-    get udp() {
-      return seen.udp;
-    },
-    get tcp() {
-      return seen.tcp;
-    },
-    ports: { udp: udp.address().port, tcp: typeof tcpAddress === "object" && tcpAddress ? tcpAddress.port : 0 },
-    close: async () => {
-      udp.close();
-      await new Promise<void>((done) => tcp.close(() => done()));
-    },
-  };
-}
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
-    });
-  });
-}
 
 const python = () => [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
 
@@ -455,44 +410,15 @@ test.afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-// The names a case asks the browser to resolve or connect to all map to the loopback. Every other name fails inside the
-// browser, so neither a case nor the browser's own background requests (network prediction is on) reach a resolver or a
-// host off 127.0.0.1.
-const RESOLVER = "MAP *.plg38.test 127.0.0.1, MAP *.leak.plg44.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
+// The names a case asks the browser to resolve or connect to all map to the loopback (`resolverRules`).
+const RESOLVER = resolverRules(["*.plg38.test", "*.leak.plg44.test"]);
 
 /** The data a plugin would spell into a name: `hello` in base64url. The URL parser lowercases a host. */
 const DATA = "aGVsbG8";
 const leakName = (name: string, mode: Mode) => `${DATA}.${name}.${mode}.leak.plg44.test`.toLowerCase();
 
-/** Firefox at its own defaults, with every name resolved on the loopback by Firefox's resolver. Playwright sets
- *  `network.http.speculative-parallel-limit` to 0, which turns off Firefox's preconnect: 6 is Firefox's default. The
- *  native resolver answers 127.0.0.1 for any name and DNS over HTTPS and the HTTPS record query are off, so no lookup
- *  leaves the machine, while Firefox's resolver log still names every host it is asked for. Firefox leaves the loopback
- *  out of ICE by default: on, the control's STUN reaches the listener. */
-const FIREFOX_PREFS = {
-  "media.peerconnection.ice.loopback": true,
-  "network.http.speculative-parallel-limit": 6,
-  "network.dns.native-is-localhost": true,
-  "network.trr.mode": 5,
-  "network.dns.native_https_query": false,
-  "network.dns.native_https_query_in_automation": false,
-};
-
-/** Chromium as a person runs it: the full browser (not the headless shell), with network prediction on, so a page's
- *  preconnect and DNS prefetch really happen (Playwright turns background networking off by default). */
-async function chromiumContext(netLog?: string): Promise<BrowserContext> {
-  const profile = mkdtempSync(join(work, "chromium-"));
-  mkdirSync(join(profile, "Default"), { recursive: true });
-  writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ net: { network_prediction_options: 0 } }));
-  const args = [`--host-resolver-rules=${RESOLVER}`];
-  if (netLog) args.push(`--log-net-log=${netLog}`, "--net-log-capture-mode=IncludeSensitive");
-  return chromium.launchPersistentContext(profile, {
-    channel: "chromium",
-    ignoreDefaultArgs: ["--disable-background-networking"],
-    args,
-    viewport: { width: 1200, height: 800 },
-  });
-}
+/** Chromium as a person runs it, prediction on (`support/network.ts`). */
+const chromiumContext = (netLog?: string): Promise<BrowserContext> => launchChromium(work, RESOLVER, netLog);
 
 type Mode = "control" | "plugin";
 
@@ -552,17 +478,11 @@ async function named(browser: Browser, name: string, open: (log: string) => Prom
     await Promise.all(kept.map((heard) => heard.close()));
   }
   // One entry per thing the browser recorded: a network log event's parameters, or a line of the resolver log.
-  const entries =
-    browser === "chromium"
-      ? (JSON.parse(readFileSync(log, "utf8")) as { events: { params?: Record<string, unknown> }[] }).events.map((event) => {
-          const { local_address: _local, ...params } = event.params ?? {};
-          return JSON.stringify(params).toLowerCase();
-        })
-      : readdirSync(dirname(log)).flatMap((file) => readFileSync(join(dirname(log), file), "utf8").toLowerCase().split("\n"));
+  const entries = logEntries(browser, log);
   const result: Named = { control: 0, plugin: 0, note: "" };
   for (const one of seen) {
     const marks = [one.host, `127.0.0.1:${one.ports.tcp}`, `127.0.0.1:${one.ports.udp}`];
-    const count = entries.filter((entry) => marks.some((mark) => entry.includes(mark))).length;
+    const count = countMarks(entries, marks);
     result[one.mode] = count;
     if (one.mode === "plugin") result.note = one.note;
     rows.push(`${browser.padEnd(9)} ${name.padEnd(26)} ${one.mode.padEnd(8)} names=${String(count).padEnd(3)} udp=${one.udp} tcp=${one.tcp} ${one.host}`);
@@ -621,8 +541,7 @@ test.describe("chromium names", () => {
 test.describe("firefox", () => {
   let context: BrowserContext;
   test.beforeAll(async () => {
-    const browser = await firefox.launch({ firefoxUserPrefs: FIREFOX_PREFS });
-    context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    context = await firefoxContext();
   });
   test.afterAll(async () => {
     await context.browser()?.close();
@@ -646,13 +565,7 @@ test.describe("firefox", () => {
 
 test.describe("firefox names", () => {
   // Firefox's resolver log, one file per process, flushed line by line.
-  const open = async (log: string) => {
-    const browser = await firefox.launch({
-      firefoxUserPrefs: FIREFOX_PREFS,
-      env: { ...process.env, MOZ_LOG: "sync,nsHostResolver:5", MOZ_LOG_FILE: log },
-    });
-    return browser.newContext({ viewport: { width: 1200, height: 800 } });
-  };
+  const open = (log: string) => firefoxContext(log);
 
   for (const [name] of CASES) {
     test(`${name}: no name the plugin's frame asks for reaches the resolver`, async () => {
