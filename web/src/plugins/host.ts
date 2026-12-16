@@ -5,26 +5,39 @@ import {
   MAX_MESSAGE_BYTES,
   OFFICIAL_OWNER,
   PROTOCOL,
+  QUERY_KEYS_MAX,
+  QUERY_VALUE_MAX,
   RateLimit,
   SYSTEM_METRICS,
   SYSTEM_SAMPLE_EVERY_MS,
   USAGE_SUMMARY_EVERY_MS,
+  VIEW_RENDER_PER_SECOND,
+  WORKER_HOST_API,
+  checkMarketWords,
   checkPluginEvent,
   checkRequest,
+  checkViewEvent,
+  grantsLocalData,
   idOf,
   sizeOf,
+  viewControls,
+  viewEventMessage,
   type ErrorCode,
+  type LocalDataPermission,
   type Request,
+  type Runtime,
 } from "./protocol";
+import { validateView, type ViewControl, type ViewIssue } from "./viewSchema";
 import { gatewayBrokerReads, type BrokerReads } from "./shim/broker";
 import { gatewayReads, project, type LocalReads } from "./shim/local";
 
-/** The host of one plugin tab (Spec 41 sections 8.4, 8.6 and 8.7): it answers the eight calls of host API 1, for a
- *  plugin that declares host API 2 and holds the permission the six calls of local data, and for one that declares host
- *  API 3 and holds `broker.read` the five reads of a connected account. The tab gives it the reply channel, the clock
- *  and the reads. Read-only: there is no call that sends, changes or removes an order, or reads a credential, a token or
- *  a file; the local and account reads go through the page's own gateway call and the answer reaches the plugin only by
- *  the reply channel. */
+/** The host of one plugin tab (Spec 41 sections 8.4, 8.6, 8.7 and 8.8): it answers the eight calls of host API 1, for a
+ *  plugin that declares host API 2 and holds the permission the six calls of local data, for one that declares host
+ *  API 3 and holds `broker.read` the five reads of a connected account, and for a worker plugin (host API 4) the view
+ *  and the query. The tab gives it the reply channel, the clock and the reads; the runtime is the one the tab started,
+ *  never a claim of the plugin. Read-only: there is no call that sends, changes or removes an order, or reads a
+ *  credential, a token or a file; the local and account reads go through the page's own gateway call and the answer
+ *  reaches the plugin only by the reply channel. */
 
 export interface HostReads {
   datasets: () => Promise<JsDataset[]>;
@@ -44,7 +57,8 @@ export interface Run {
   detail: string | null;
 }
 
-/** The silence after which a plugin is `crashed`: the shim says `alive` every 10 s. */
+/** The silence after which an iframe plugin is `crashed`: the shim says `alive` every 10 s. A worker plugin has no shim
+ *  of its own that says it: its tab pings it (`worker/watchdog.ts`). */
 export const SILENCE_MS = 30_000;
 
 export interface HostOptions {
@@ -53,8 +67,12 @@ export interface HostOptions {
   name: string;
   version: string;
   permissions: readonly string[];
-  /** The `host_api` the manifest declares (1 or 2); without it, 2 when a local-data permission is held, else 1. */
+  /** The `host_api` the manifest declares (1 to 3); without it, 3 when `broker.read` is held, 2 when a local-data
+   *  permission is held, else 1. A worker plugin has host API 4 whatever this says. */
   hostApi?: number;
+  /** The runtime the tab started for the plugin: `worker` only from the tab that runs the plugin's code in a Worker
+   *  (`worker/WorkerPluginFrame.tsx`). It decides who is served local data (`grantsLocalData`). Default `iframe`. */
+  runtime?: Runtime;
   theme: () => "light" | "dark";
   reads: HostReads;
   /** Send one message to the plugin. */
@@ -73,6 +91,19 @@ export interface HostOptions {
   visible?: () => boolean;
   /** Calls back when the browser tab is shown again; returns the function that stops the listening. */
   onVisible?: (callback: () => void) => () => void;
+  /** A worker plugin: the query of the address, for `vth.ui.getQuery()`. */
+  query?: () => Record<string, string>;
+  /** A worker plugin sent a tree the host accepted: draw it. */
+  onView?: (tree: unknown) => void;
+  /** A worker plugin sent a tree the host refused (the rule and the place); the last good one stays. */
+  onViewRefused?: (refusal: ViewRefusal) => void;
+}
+
+/** Why the host did not draw a tree: a rule of `vth.view.v1` (`ViewIssue`), or `rate` for an 11th tree in a second. */
+export interface ViewRefusal {
+  rule: ViewIssue["rule"] | "rate";
+  path: string;
+  message: string;
 }
 
 export interface Host {
@@ -80,6 +111,9 @@ export interface Host {
   handle: (data: unknown) => void;
   /** The person pressed Retry now: the plugin hears `retry`, and `blocked` and `crashed` are cleared. */
   retry: () => void;
+  /** A control of the drawn view was used: the plugin hears `view.event` when `data` is `{key, value}` of a control of
+   *  the last accepted tree, and nothing otherwise. Says whether it was sent. */
+  viewEvent: (data: unknown) => boolean;
   setTheme: (theme: "light" | "dark") => void;
   dispose: () => void;
 }
@@ -115,9 +149,28 @@ interface Subscription {
   tick?: () => void;
 }
 
+/** The query of an address as `vth.ui.getQuery()` gives it: the keys and values `vth.ui.setQuery` may write, at most 20. */
+export function queryParams(search: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of new URLSearchParams(search)) {
+    if (Object.keys(out).length >= QUERY_KEYS_MAX) break;
+    if (/^[A-Za-z0-9_-]{1,40}$/.test(key) && value.length <= QUERY_VALUE_MAX && !Object.hasOwn(out, key)) out[key] = value;
+  }
+  return out;
+}
+
+const refusalOf = (params: unknown): ViewRefusal => {
+  const tree = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as { tree?: unknown }).tree : undefined;
+  const first = validateView(tree)[0];
+  return first ? { rule: first.rule, path: first.path, message: first.message } : { rule: "type", path: "/", message: "params is {tree}" };
+};
+
 export function createHost(options: HostOptions): Host {
   const now = options.now ?? Date.now;
   const limit = new RateLimit();
+  const runtime: Runtime = options.runtime ?? "iframe";
+  const viewLimit = new RateLimit(VIEW_RENDER_PER_SECOND);
+  let controls: ReadonlyMap<string, ViewControl> = new Map();
   const subscriptions = new Map<string, Subscription>();
   let counter = 0;
   let closed = false;
@@ -130,9 +183,12 @@ export function createHost(options: HostOptions): Host {
     stuck = { state, detail: detail.slice(0, 300) };
     publish();
   };
-  const watchdog = setInterval(() => {
-    if (now() - lastSeen > SILENCE_MS) stick("crashed", "The plugin sent nothing for 30 seconds.");
-  }, 5000);
+  const watchdog =
+    runtime === "iframe"
+      ? setInterval(() => {
+          if (now() - lastSeen > SILENCE_MS) stick("crashed", "The plugin sent nothing for 30 seconds.");
+        }, 5000)
+      : undefined;
   publish();
 
   const send = (message: Record<string, unknown>) => {
@@ -142,7 +198,9 @@ export function createHost(options: HostOptions): Host {
   const needsMarket = options.permissions.includes("market.read");
   const holdsLocal = options.permissions.some((permission) => permission === "system.read" || permission === "usage.read");
   const holdsBroker = options.permissions.includes("broker.read");
-  const hostApi = options.hostApi ?? (holdsBroker ? 3 : holdsLocal ? 2 : 1);
+  // An iframe plugin never has host API 4, whatever its item says: the view and the query are a worker's only.
+  const hostApi = runtime === "worker" ? WORKER_HOST_API : Math.min(options.hostApi ?? (holdsBroker ? 3 : holdsLocal ? 2 : 1), 3);
+  const grants = (permission: LocalDataPermission) => grantsLocalData(options.owner, runtime, permission);
   const sampleLimit = new RateLimit(1, SYSTEM_SAMPLE_EVERY_MS);
   const summaryLimit = new RateLimit(1, USAGE_SUMMARY_EVERY_MS);
   const visible = options.visible ?? pageVisible;
@@ -244,7 +302,7 @@ export function createHost(options: HostOptions): Host {
     // A plugin that declares host API 1 sees nothing of host API 2, as for an unknown method.
     if (hostApi < 2) return fail(id, "NOT_FOUND", "unknown method");
     if (!options.permissions.includes(need)) return fail(id, "PERMISSION", `the manifest does not ask for ${need}`);
-    if (options.owner !== OFFICIAL_OWNER) return fail(id, "PERMISSION", `${need} is granted to plugins of ${OFFICIAL_OWNER} only`);
+    if (!grants(need)) return fail(id, "PERMISSION", `${need} is granted to plugins of ${OFFICIAL_OWNER} only`);
     switch (request.method) {
       case "system.sample": {
         if (!sampleLimit.take(now())) return fail(id, "RATE_LIMITED", "system.sample: at most 1 call per second");
@@ -294,7 +352,7 @@ export function createHost(options: HostOptions): Host {
     // A plugin that declares host API 1 or 2 sees nothing of host API 3, as for an unknown method.
     if (hostApi < 3) return fail(id, "NOT_FOUND", "unknown method");
     if (!holdsBroker) return fail(id, "PERMISSION", "the manifest does not ask for broker.read");
-    if (options.owner !== OFFICIAL_OWNER) return fail(id, "PERMISSION", `broker.read is granted to plugins of ${OFFICIAL_OWNER} only`);
+    if (!grants("broker.read")) return fail(id, "PERMISSION", `broker.read is granted to plugins of ${OFFICIAL_OWNER} only`);
     if (request.method === "broker.unsubscribe") {
       const found = subscriptions.get(request.params.subscription);
       if (found?.kind === "broker") {
@@ -342,13 +400,28 @@ export function createHost(options: HostOptions): Host {
     if (request.method.startsWith("market.") && request.method !== "market.unsubscribe" && !needsMarket) {
       return fail(id, "PERMISSION", "the manifest does not ask for market.read");
     }
+    if (request.method === "market.history" || request.method === "market.subscribe") {
+      // The closed vocabulary: a dataset and symbols the host itself listed, or INVALID before any read.
+      const refused = checkMarketWords(request, await options.reads.datasets());
+      if (refused !== null) return fail(id, "INVALID", refused);
+    }
     switch (request.method) {
       case "hello":
         if (reported.state === "loading") {
           reported = { state: "running", detail: null };
           publish();
         }
-        return send({ id, result: { host_api: hostApi, theme: options.theme(), owner: options.owner, name: options.name, version: options.version } });
+        return send({
+          id,
+          result: {
+            host_api: hostApi,
+            theme: options.theme(),
+            owner: options.owner,
+            name: options.name,
+            version: options.version,
+            ...(runtime === "worker" ? { runtime } : {}),
+          },
+        });
       case "market.datasets":
         return send({ id, result: await options.reads.datasets() });
       case "market.history":
@@ -372,6 +445,12 @@ export function createHost(options: HostOptions): Host {
         return send({ id, result: null });
       case "ui.setQuery":
         options.setQuery?.(request.params.params);
+        return send({ id, result: null });
+      case "ui.getQuery":
+        return send({ id, result: options.query?.() ?? {} });
+      case "view.render":
+        controls = viewControls(request.params.tree);
+        options.onView?.(request.params.tree);
         return send({ id, result: null });
     }
   };
@@ -397,8 +476,15 @@ export function createHost(options: HostOptions): Host {
         else if (seen.event === "error") stick("crashed", seen.data || "The plugin threw an error.");
         return;
       }
-      const checked = checkRequest(data);
+      const view = hostApi === WORKER_HOST_API && typeof data === "object" && data !== null && (data as { method?: unknown }).method === "view.render";
+      if (view && !viewLimit.take(now())) {
+        options.onViewRefused?.({ rule: "rate", path: "/", message: `at most ${VIEW_RENDER_PER_SECOND} views per second` });
+        if (id !== null) fail(id, "RATE_LIMITED", `view.render: at most ${VIEW_RENDER_PER_SECOND} views per second`);
+        return;
+      }
+      const checked = checkRequest(data, { hostApi });
       if (!checked.ok) {
+        if (view && checked.id !== null) options.onViewRefused?.(refusalOf((data as { params?: unknown }).params));
         // A request with an id is answered with INVALID and the plugin can handle it; one without is dropped.
         if (checked.id !== null) fail(checked.id, "INVALID", checked.message);
         else stick("crashed", `The host dropped a message: ${checked.message}.`);
@@ -417,13 +503,20 @@ export function createHost(options: HostOptions): Host {
       publish();
       send({ event: "retry" });
     },
+    viewEvent(data) {
+      if (closed) return false;
+      const event = checkViewEvent(data, controls);
+      if (event === null) return false;
+      options.reply(viewEventMessage(event));
+      return true;
+    },
     setTheme(theme) {
       send({ event: "theme", data: theme });
     },
     dispose() {
       closed = true;
       stopListening();
-      clearInterval(watchdog);
+      if (watchdog !== undefined) clearInterval(watchdog);
       for (const { timer } of subscriptions.values()) clearInterval(timer);
       subscriptions.clear();
     },

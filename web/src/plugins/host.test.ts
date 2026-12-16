@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JsPluginError } from "../api/plugins";
-import { createHost, type HostOptions, type Run } from "./host";
+import { createHost, queryParams, type HostOptions, type Run } from "./host";
 import { MAX_MESSAGE_BYTES, PROTOCOL, RateLimit, checkRequest } from "./protocol";
 import { gatewayBrokerReads, type BrokerReads, type BrokerSnapshot } from "./shim/broker";
 import { clearLocalCache, gatewayReads, type LocalReads, type SystemSample, type UsageSummary } from "./shim/local";
@@ -837,5 +837,274 @@ describe("the gateway reads of host API 3", () => {
       `/api/v1/broker-read/snapshot?plugin=equitysi%2Faccount&account_id=${SANDBOX}`,
       `/api/v1/broker-read/quote?plugin=equitysi%2Faccount&account_id=${SANDBOX}&symbol=BTCUSDT`,
     ]);
+  });
+});
+
+/** A host of one plugin with every read: `runtime` is the runtime the tab started. */
+function worker(owner: string, runtime: "iframe" | "worker", permissions: string[], extra: Partial<HostOptions> = {}) {
+  const sent: Record<string, any>[] = [];
+  const views: unknown[] = [];
+  const refused: { rule: string; path: string }[] = [];
+  let clock = 10_000;
+  const reads = {
+    datasets: vi.fn(async () => [{ id: "d1", source: "synthetic", market: "random-walk", interval: "1d", symbols: ["AAA", "BBB"] }]),
+    history: vi.fn(async () => history),
+    local: { system: vi.fn(async () => sample()), usage: vi.fn(async () => summary()) } satisfies LocalReads,
+    broker: {
+      accounts: vi.fn(async () => [{ account_id: SANDBOX, connector: "fake", environment: "SANDBOX" as const, name: "paper" }]),
+      snapshot: vi.fn(async () => snapshot()),
+      quote: vi.fn(async () => ({ bid: "1", ask: "2", bid_size: "1", ask_size: "1", at: "2026-12-01T00:00:00Z" })),
+    } satisfies BrokerReads,
+  };
+  const host = createHost({
+    owner,
+    name: "glance",
+    version: "1.0.0",
+    permissions,
+    hostApi: 3,
+    runtime,
+    theme: () => "dark",
+    reads,
+    reply: (message) => sent.push(message),
+    setTitle: () => undefined,
+    now: () => clock,
+    onVisible: () => () => undefined,
+    onView: (tree) => views.push(tree),
+    onViewRefused: (why) => refused.push({ rule: why.rule, path: why.path }),
+    query: () => ({ symbol: "AAA" }),
+    ...extra,
+  });
+  return { host, sent, reads, views, refused, tick: (ms: number) => (clock += ms) };
+}
+
+const ALL = ["market.read", "system.read", "usage.read", "broker.read"];
+const READS: [string, string, unknown][] = [
+  ["system.read", "system.sample", undefined],
+  ["usage.read", "usage.summary", { group_by: "day" }],
+  ["broker.read", "broker.accounts", undefined],
+];
+const TEXT = { t: "Text", props: { text: "hello" } };
+const render = (id: number, tree: unknown = TEXT) => call(id, "view.render", { tree });
+
+describe("the grant by runtime", () => {
+  async function served(owner: string, runtime: "iframe" | "worker") {
+    const out: Record<string, string> = {};
+    for (const [permission, method, params] of READS) {
+      const { host, sent } = worker(owner, runtime, ALL);
+      host.handle(call(1, method, params));
+      await settle();
+      out[permission] = sent[0]?.error?.code ?? "OK";
+    }
+    return out;
+  }
+
+  it("an acme worker plugin is served system.read and usage.read, not broker.read", async () => {
+    expect(await served("acme", "worker")).toEqual({ "system.read": "OK", "usage.read": "OK", "broker.read": "PERMISSION" });
+  });
+  it("an acme iframe plugin is served none of the three", async () => {
+    expect(await served("acme", "iframe")).toEqual({ "system.read": "PERMISSION", "usage.read": "PERMISSION", "broker.read": "PERMISSION" });
+  });
+  it("the official owner is served all three, in either runtime", async () => {
+    expect(await served("equitysi", "iframe")).toEqual({ "system.read": "OK", "usage.read": "OK", "broker.read": "OK" });
+    expect(await served("equitysi", "worker")).toEqual({ "system.read": "OK", "usage.read": "OK", "broker.read": "OK" });
+  });
+  it("the runtime is the tab's, never a word of the plugin: an iframe plugin that says it is a worker gains nothing", async () => {
+    const { host, sent, reads } = worker("acme", "iframe", ALL);
+    host.handle({ ...call(1, "system.sample"), runtime: "worker" });
+    host.handle(call(2, "system.sample", { runtime: "worker" }));
+    host.handle(call(3, "system.sample"));
+    await settle();
+    expect(sent.map((message) => message.error?.code)).toEqual(["INVALID", "INVALID", "PERMISSION"]);
+    expect(reads.local.system).not.toHaveBeenCalled();
+  });
+  it("a worker plugin still needs the permission in its manifest", async () => {
+    const { host, sent, reads } = worker("acme", "worker", ["market.read"]);
+    host.handle(call(1, "system.sample"));
+    host.handle(call(2, "usage.summary", { group_by: "day" }));
+    await settle();
+    expect(sent.map((message) => message.error?.code)).toEqual(["PERMISSION", "PERMISSION"]);
+    expect(reads.local.system).not.toHaveBeenCalled();
+  });
+});
+
+describe("host API 4", () => {
+  it("hello says host API 4 and the runtime to a worker, and nothing new to an iframe plugin", async () => {
+    const one = worker("acme", "worker", []);
+    one.host.handle(call(1, "hello"));
+    const two = worker("acme", "iframe", [], { hostApi: 4 });
+    two.host.handle(call(1, "hello"));
+    await settle();
+    expect(one.sent[0]?.result).toEqual({ host_api: 4, theme: "dark", owner: "acme", name: "glance", version: "1.0.0", runtime: "worker" });
+    expect(two.sent[0]?.result).toEqual({ host_api: 3, theme: "dark", owner: "acme", name: "glance", version: "1.0.0" });
+  });
+  it("view.render and ui.getQuery are unknown methods to an iframe plugin", async () => {
+    const { host, sent, views } = worker("equitysi", "iframe", ALL, { hostApi: 4 });
+    host.handle(render(1));
+    host.handle(call(2, "ui.getQuery"));
+    await settle();
+    expect(sent.map((message) => message.error)).toEqual([
+      { code: "INVALID", message: "unknown method" },
+      { code: "INVALID", message: "unknown method" },
+    ]);
+    expect(views).toEqual([]);
+  });
+  it("draws an accepted tree and answers null; ui.getQuery answers the query of the address", async () => {
+    const { host, sent, views } = worker("acme", "worker", []);
+    host.handle(render(1));
+    host.handle(call(2, "ui.getQuery"));
+    await settle();
+    expect(sent).toEqual([
+      { protocol: PROTOCOL, id: 1, result: null },
+      { protocol: PROTOCOL, id: 2, result: { symbol: "AAA" } },
+    ]);
+    expect(views).toEqual([TEXT]);
+  });
+  it("refuses a tree that breaks a rule with INVALID, the rule and the place, and keeps the last good one", async () => {
+    const { host, sent, views, refused, runs } = { ...worker("acme", "worker", []), runs: [] as Run[] };
+    host.handle(render(1));
+    host.handle(render(2, { t: "Text", props: { text: "x", href: "http://x.leak.plg47.test/" } }));
+    await settle();
+    expect(sent[1]?.error.code).toBe("INVALID");
+    expect(sent[1]?.error.message).toBe("view.render: url-prop at /props/href: `href`: no key carries a URL, a style or a class");
+    expect(refused).toEqual([{ rule: "url-prop", path: "/props/href" }]);
+    expect(views).toEqual([TEXT]);
+    expect(runs).toEqual([]);
+  });
+  it("refuses a view of 512 KB and 1 byte with the rule bytes, and draws one of 512 KB", async () => {
+    const tree = (bytes: number) => {
+      const node = { t: "Stack", children: [] as unknown[] };
+      let left = bytes - JSON.stringify(node).length;
+      while (left > 0) {
+        const room = left - JSON.stringify({ t: "Text", props: { text: "" } }).length - (node.children.length > 0 ? 1 : 0);
+        const take = Math.min(2000, room);
+        node.children.push({ t: "Text", props: { text: "a".repeat(take) } });
+        left = bytes - JSON.stringify(node).length;
+      }
+      return node;
+    };
+    const exact = tree(512 * 1024);
+    const over = tree(512 * 1024 + 1);
+    expect(new TextEncoder().encode(JSON.stringify(exact)).length).toBe(512 * 1024);
+    expect(new TextEncoder().encode(JSON.stringify(over)).length).toBe(512 * 1024 + 1);
+    const { host, sent, views, refused } = worker("acme", "worker", []);
+    host.handle(render(1, exact));
+    host.handle(render(2, over));
+    await settle();
+    expect(sent[0]?.result).toBeNull();
+    expect(sent[1]?.error.code).toBe("INVALID");
+    expect(refused).toEqual([{ rule: "bytes", path: "/" }]);
+    expect(views).toHaveLength(1);
+  });
+  it("draws at most 10 trees in a second: the 11th is RATE_LIMITED, refused as `rate`, and the next second draws again", async () => {
+    const { host, sent, views, refused, tick } = worker("acme", "worker", []);
+    for (let id = 1; id <= 11; id += 1) host.handle(render(id));
+    await settle();
+    expect(views).toHaveLength(10);
+    expect(sent[10]).toEqual({ protocol: PROTOCOL, id: 11, error: { code: "RATE_LIMITED", message: "view.render: at most 10 views per second" } });
+    expect(refused).toEqual([{ rule: "rate", path: "/" }]);
+    tick(1000);
+    host.handle(render(12));
+    await settle();
+    expect(views).toHaveLength(11);
+  });
+  it("a flood of 51 messages in a second crashes the worker as it does an iframe plugin", () => {
+    const runs: Run[] = [];
+    const { host } = worker("acme", "worker", [], { onRun: (run) => runs.push(run) });
+    for (let id = 1; id <= 51; id += 1) host.handle(call(id, "ui.getQuery"));
+    expect(runs.at(-1)).toEqual({ state: "crashed", detail: "The plugin sent more than 50 messages in a second; the host dropped one." });
+  });
+  it("a message of another shape is dropped and the worker is crashed", () => {
+    const runs: Run[] = [];
+    const { host } = worker("acme", "worker", [], { onRun: (run) => runs.push(run) });
+    host.handle({ vth: "start", text: "x" });
+    expect(runs.at(-1)?.state).toBe("crashed");
+  });
+  it("has no 30 s silence rule for a worker: the tab's ping decides", () => {
+    vi.useFakeTimers();
+    const runs: Run[] = [];
+    const { tick } = worker("acme", "worker", [], { onRun: (run) => runs.push(run) });
+    tick(60_000);
+    vi.advanceTimersByTime(60_000);
+    expect(runs.some((run) => run.state === "crashed")).toBe(false);
+  });
+});
+
+describe("view.event", () => {
+  const CONTROLS = {
+    t: "Stack",
+    children: [
+      { t: "Button", key: "go", props: { label: "Go" } },
+      { t: "Toggle", key: "on", props: { label: "On", value: false } },
+      { t: "Select", key: "pick", props: { label: "Pick", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] } },
+      { t: "Button", key: "off", props: { label: "Off", disabled: true } },
+    ],
+  };
+  it("sends the plugin an event of a control of the last tree, and drops every other", async () => {
+    const { host, sent } = worker("acme", "worker", []);
+    host.handle(render(1, CONTROLS));
+    await settle();
+    sent.length = 0;
+    expect(host.viewEvent({ key: "go", value: true })).toBe(true);
+    expect(host.viewEvent({ key: "on", value: true })).toBe(true);
+    expect(host.viewEvent({ key: "pick", value: "b" })).toBe(true);
+    // A key not in the tree, a disabled control, a value of the wrong kind, an option that is not one, an extra field.
+    expect(host.viewEvent({ key: "nope", value: true })).toBe(false);
+    expect(host.viewEvent({ key: "off", value: true })).toBe(false);
+    expect(host.viewEvent({ key: "go", value: "true" })).toBe(false);
+    expect(host.viewEvent({ key: "on", value: "yes" })).toBe(false);
+    expect(host.viewEvent({ key: "pick", value: "http://x.leak.plg47.test/" })).toBe(false);
+    expect(host.viewEvent({ key: "go", value: true, href: "x" })).toBe(false);
+    expect(host.viewEvent("go")).toBe(false);
+    expect(sent).toEqual([
+      { protocol: PROTOCOL, event: "view.event", data: { key: "go", value: true } },
+      { protocol: PROTOCOL, event: "view.event", data: { key: "on", value: true } },
+      { protocol: PROTOCOL, event: "view.event", data: { key: "pick", value: "b" } },
+    ]);
+  });
+  it("knows only the controls of the last accepted tree: a refused tree changes nothing", async () => {
+    const { host, sent } = worker("acme", "worker", []);
+    host.handle(render(1, CONTROLS));
+    host.handle(render(2, { t: "Button", key: "new", props: { label: "New", style: "x" } }));
+    host.handle(render(3, TEXT));
+    await settle();
+    sent.length = 0;
+    expect(host.viewEvent({ key: "go", value: true })).toBe(false);
+    expect(host.viewEvent({ key: "new", value: true })).toBe(false);
+    expect(sent).toEqual([]);
+  });
+  it("sends nothing before a tree, and nothing after the host is disposed", async () => {
+    const { host, sent } = worker("acme", "worker", []);
+    expect(host.viewEvent({ key: "go", value: true })).toBe(false);
+    host.handle(render(1, CONTROLS));
+    await settle();
+    host.dispose();
+    sent.length = 0;
+    expect(host.viewEvent({ key: "go", value: true })).toBe(false);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("the closed vocabulary", () => {
+  for (const runtime of ["iframe", "worker"] as const) {
+    it(`${runtime}: a dataset or a symbol the host did not list is INVALID before any read`, async () => {
+      const { host, sent, reads } = worker("equitysi", runtime, ["market.read"]);
+      host.handle(call(1, "market.history", { dataset: "x-leak-plg47-test", symbols: ["AAA"] }));
+      host.handle(call(2, "market.history", { dataset: "d1", symbols: ["x.leak.plg47.test"] }));
+      host.handle(call(3, "market.subscribe", { dataset: "d1", symbols: ["AAA", "http://x.leak.plg47.test/"] }));
+      host.handle(call(4, "market.history", { dataset: "d1", symbols: ["AAA", "BBB"] }));
+      await settle();
+      expect(sent.map((message) => message.error?.code ?? "OK")).toEqual(["INVALID", "INVALID", "INVALID", "OK"]);
+      expect(reads.history).toHaveBeenCalledTimes(1);
+      expect(reads.history).toHaveBeenCalledWith({ dataset: "d1", symbols: ["AAA", "BBB"] });
+    });
+  }
+});
+
+describe("queryParams", () => {
+  it("keeps the keys and values ui.setQuery may write, at most 20", () => {
+    expect(queryParams("?symbol=AAA&range=1d&bad%20key=x&long=" + "y".repeat(201))).toEqual({ symbol: "AAA", range: "1d" });
+    const many = Array.from({ length: 25 }, (_, index) => `k${index}=v`).join("&");
+    expect(Object.keys(queryParams(many))).toHaveLength(20);
+    expect(queryParams("")).toEqual({});
   });
 });
