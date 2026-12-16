@@ -1,0 +1,1652 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vth-view.schema.json",
+  "title": "vth.view.v1",
+  "description": "The view of a worker plugin (Spec 41 section 8.8): the tree a plugin sends with vth.view.render, which the host draws with its own components. The one source of truth: vector_trading/extensions/view.py (Python) and web/src/plugins/viewSchema.ts (TypeScript, reading a byte-equal copy, web/src/plugins/vth-view.schema.json) both interpret this file. Standard keywords (draft 2020-12) mean what the standard says, with three stricter readings: a number is finite, a string is well-formed Unicode and its length counts UTF-16 code units, and a format date-time is a calendar date. The x-vth-* keywords are the rules a JSON Schema cannot say: x-vth-caps (the caps; bytes is the UTF-8 length of the tree as compact JSON; nesting is the deepest list or object, checked first, and over it the rule is depth), x-vth-node (a node: counted and nested), x-vth-rule (the rule an issue names), x-vth-key (an identifier: no URL word), x-vth-url-words (a key that contains one of contains, or has one of words as a word, is refused anywhere in the tree), x-vth-unique (a field unique among the items; a control's key is also unique in the whole tree), x-vth-lengths (lists as long as the first), x-vth-within (values one of a list, when the list is not empty). Every free string is text and is drawn only as a text node.",
+  "$ref": "#/$defs/node",
+  "x-vth-caps": {
+    "depth": 12,
+    "nodes": 2000,
+    "string": 2000,
+    "points": 5000,
+    "series": 16,
+    "options": 40,
+    "rows": 1000,
+    "columns": 12,
+    "tabs": 16,
+    "zones": 8,
+    "bytes": 524288,
+    "nesting": 64
+  },
+  "x-vth-rate": {
+    "updatesPerSecond": 10
+  },
+  "x-vth-timing-ms": {
+    "ping": 5000,
+    "watchdog": 10000,
+    "slowStart": 6000,
+    "stale": 40000,
+    "noAnswer": 3000
+  },
+  "x-vth-groups": {
+    "layout": [
+      "Stack",
+      "Row",
+      "Grid",
+      "Tabs"
+    ],
+    "text": [
+      "Text",
+      "Heading",
+      "Badge",
+      "Alert"
+    ],
+    "data": [
+      "Metric",
+      "Table",
+      "Progress",
+      "Gauge"
+    ],
+    "charts": [
+      "LineChart",
+      "BarChart",
+      "AreaChart",
+      "CandleChart",
+      "Sparkline"
+    ],
+    "controls": [
+      "Button",
+      "Select",
+      "Toggle"
+    ]
+  },
+  "x-vth-controls": [
+    "Button",
+    "Select",
+    "Toggle"
+  ],
+  "x-vth-containers": [
+    "Stack",
+    "Row",
+    "Grid",
+    "Tabs"
+  ],
+  "x-vth-url-words": {
+    "contains": [
+      "src",
+      "href",
+      "url",
+      "style",
+      "class"
+    ],
+    "words": [
+      "uri",
+      "action",
+      "poster",
+      "link",
+      "image",
+      "img",
+      "icon"
+    ]
+  },
+  "$defs": {
+    "id": {
+      "description": "An identifier the plugin chooses (a node key, a tab, a column, an option): never drawn, never a URL. x-vth-key: a key with a URL word is refused.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "x-vth-key": true
+    },
+    "text": {
+      "description": "Text the host draws as a text node and nothing else: never HTML, never a link, even when it looks like an address.",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "utcTime": {
+      "description": "A UTC time, ISO 8601 with seconds and Z (2026-12-16T09:30:00Z, fractions allowed); a calendar date.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    },
+    "number": {
+      "description": "A finite number.",
+      "type": "number"
+    },
+    "tone": {
+      "enum": [
+        "default",
+        "muted",
+        "accent",
+        "up",
+        "down",
+        "warn",
+        "info"
+      ]
+    },
+    "gap": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "height": {
+      "enum": [
+        "sm",
+        "md",
+        "lg"
+      ]
+    },
+    "status": {
+      "enum": [
+        "loading",
+        "error",
+        "stale"
+      ]
+    },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "as"
+      ],
+      "properties": {
+        "as": {
+          "enum": [
+            "number",
+            "percent",
+            "bytes",
+            "duration",
+            "money"
+          ]
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      },
+      "description": "How the host writes a figure. percent takes percent points (24 is 24 %); money without currency has no symbol; unit is written by number only."
+    },
+    "values": {
+      "type": "array",
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "maxItems": 5000,
+      "x-vth-rule": "points",
+      "description": "A series: numbers, null is a gap."
+    },
+    "numbers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/number"
+      },
+      "maxItems": 5000,
+      "x-vth-rule": "points"
+    },
+    "times": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/utcTime"
+      },
+      "maxItems": 5000,
+      "x-vth-rule": "points"
+    },
+    "lineSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "values"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        }
+      }
+    },
+    "barSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "values"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "values": {
+          "$ref": "#/$defs/numbers"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        }
+      }
+    },
+    "propsStack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gap": {
+          "$ref": "#/$defs/gap"
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ]
+        }
+      }
+    },
+    "propsRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gap": {
+          "$ref": "#/$defs/gap"
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "baseline"
+          ]
+        },
+        "justify": {
+          "enum": [
+            "start",
+            "between",
+            "end"
+          ]
+        },
+        "wrap": {
+          "type": "boolean"
+        }
+      }
+    },
+    "propsGrid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns"
+      ],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "gap": {
+          "$ref": "#/$defs/gap"
+        }
+      }
+    },
+    "propsTabs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tabs"
+      ],
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "title"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/id"
+              },
+              "title": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "x-vth-rule": "tabs",
+          "x-vth-unique": "key"
+        },
+        "initial": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "propsText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        },
+        "size": {
+          "enum": [
+            "sm",
+            "md"
+          ]
+        },
+        "weight": {
+          "enum": [
+            "normal",
+            "bold"
+          ]
+        },
+        "mono": {
+          "type": "boolean"
+        }
+      }
+    },
+    "propsHeading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "level": {
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    "propsBadge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        }
+      }
+    },
+    "propsAlert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "tone": {
+          "enum": [
+            "info",
+            "warn",
+            "error",
+            "success"
+          ]
+        }
+      }
+    },
+    "propsMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "delta": {
+          "$ref": "#/$defs/number"
+        },
+        "deltaFormat": {
+          "$ref": "#/$defs/format"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        },
+        "note": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      }
+    },
+    "propsTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows"
+      ],
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "title"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/id"
+              },
+              "title": {
+                "$ref": "#/$defs/text"
+              },
+              "align": {
+                "enum": [
+                  "start",
+                  "end"
+                ]
+              },
+              "format": {
+                "$ref": "#/$defs/format"
+              },
+              "tone": {
+                "enum": [
+                  "default",
+                  "muted",
+                  "accent",
+                  "up",
+                  "down",
+                  "warn",
+                  "info",
+                  "sign"
+                ]
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 12,
+          "x-vth-rule": "columns",
+          "x-vth-unique": "key"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+            },
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string",
+                "boolean",
+                "null"
+              ],
+              "maxLength": 2000
+            }
+          },
+          "maxItems": 1000,
+          "x-vth-rule": "rows"
+        },
+        "caption": {
+          "$ref": "#/$defs/text"
+        },
+        "sort": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "dir"
+          ],
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/id"
+            },
+            "dir": {
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      },
+      "x-vth-within": [
+        {
+          "of": [
+            "rows",
+            "*",
+            "#keys"
+          ],
+          "in": [
+            "columns",
+            "*",
+            "key"
+          ]
+        },
+        {
+          "of": [
+            "sort",
+            "key"
+          ],
+          "in": [
+            "columns",
+            "*",
+            "key"
+          ]
+        }
+      ]
+    },
+    "propsProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "value": {
+          "$ref": "#/$defs/number"
+        },
+        "max": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        },
+        "note": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      }
+    },
+    "propsGauge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value",
+        "max"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "$ref": "#/$defs/number"
+        },
+        "max": {
+          "$ref": "#/$defs/number"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "to",
+              "tone"
+            ],
+            "properties": {
+              "to": {
+                "$ref": "#/$defs/number"
+              },
+              "tone": {
+                "$ref": "#/$defs/tone"
+              }
+            }
+          },
+          "maxItems": 8,
+          "x-vth-rule": "zones"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      }
+    },
+    "propsLineChart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "series"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "times": {
+          "$ref": "#/$defs/times"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lineSeries"
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "x-vth-rule": "series"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "yMin": {
+          "$ref": "#/$defs/number"
+        },
+        "yMax": {
+          "$ref": "#/$defs/number"
+        },
+        "height": {
+          "$ref": "#/$defs/height"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      },
+      "x-vth-lengths": [
+        {
+          "rule": "length",
+          "paths": [
+            [
+              "times"
+            ],
+            [
+              "series",
+              "*",
+              "values"
+            ]
+          ]
+        }
+      ]
+    },
+    "propsAreaChart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "series"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "times": {
+          "$ref": "#/$defs/times"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lineSeries"
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "x-vth-rule": "series"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "yMin": {
+          "$ref": "#/$defs/number"
+        },
+        "yMax": {
+          "$ref": "#/$defs/number"
+        },
+        "height": {
+          "$ref": "#/$defs/height"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        },
+        "stacked": {
+          "type": "boolean"
+        }
+      },
+      "x-vth-lengths": [
+        {
+          "rule": "length",
+          "paths": [
+            [
+              "times"
+            ],
+            [
+              "series",
+              "*",
+              "values"
+            ]
+          ]
+        }
+      ]
+    },
+    "propsBarChart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "categories",
+        "series"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "maxItems": 5000,
+          "x-vth-rule": "points"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/barSeries"
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "x-vth-rule": "series"
+        },
+        "stacked": {
+          "type": "boolean"
+        },
+        "horizontal": {
+          "type": "boolean"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "height": {
+          "$ref": "#/$defs/height"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      },
+      "x-vth-lengths": [
+        {
+          "rule": "length",
+          "paths": [
+            [
+              "categories"
+            ],
+            [
+              "series",
+              "*",
+              "values"
+            ]
+          ]
+        }
+      ]
+    },
+    "propsCandleChart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "times",
+        "open",
+        "high",
+        "low",
+        "close"
+      ],
+      "properties": {
+        "times": {
+          "$ref": "#/$defs/times"
+        },
+        "open": {
+          "$ref": "#/$defs/numbers"
+        },
+        "high": {
+          "$ref": "#/$defs/numbers"
+        },
+        "low": {
+          "$ref": "#/$defs/numbers"
+        },
+        "close": {
+          "$ref": "#/$defs/numbers"
+        },
+        "volume": {
+          "$ref": "#/$defs/numbers"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "height": {
+          "$ref": "#/$defs/height"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      },
+      "x-vth-lengths": [
+        {
+          "rule": "length",
+          "paths": [
+            [
+              "times"
+            ],
+            [
+              "open"
+            ],
+            [
+              "high"
+            ],
+            [
+              "low"
+            ],
+            [
+              "close"
+            ],
+            [
+              "volume"
+            ]
+          ]
+        }
+      ]
+    },
+    "propsSparkline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "values"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
+        "message": {
+          "$ref": "#/$defs/text"
+        },
+        "asOf": {
+          "$ref": "#/$defs/utcTime"
+        }
+      }
+    },
+    "propsButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "tone": {
+          "enum": [
+            "default",
+            "accent",
+            "danger"
+          ]
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "busy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "propsSelect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "options",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/id"
+              },
+              "label": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "maxItems": 40,
+          "x-vth-rule": "options",
+          "x-vth-unique": "value"
+        },
+        "value": {
+          "$ref": "#/$defs/id"
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      },
+      "x-vth-within": [
+        {
+          "of": [
+            "value"
+          ],
+          "in": [
+            "options",
+            "*",
+            "value"
+          ]
+        }
+      ]
+    },
+    "propsToggle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/text"
+        },
+        "value": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "node": {
+      "description": "One node of the tree. x-vth-node: the validator counts it against the nodes cap and its nesting against the depth cap (the root is depth 1).",
+      "type": "object",
+      "x-vth-node": true,
+      "additionalProperties": false,
+      "required": [
+        "t"
+      ],
+      "properties": {
+        "t": {
+          "enum": [
+            "Stack",
+            "Row",
+            "Grid",
+            "Tabs",
+            "Text",
+            "Heading",
+            "Badge",
+            "Alert",
+            "Metric",
+            "Table",
+            "Progress",
+            "Gauge",
+            "LineChart",
+            "BarChart",
+            "AreaChart",
+            "CandleChart",
+            "Sparkline",
+            "Button",
+            "Select",
+            "Toggle"
+          ],
+          "x-vth-rule": "component"
+        },
+        "key": {
+          "$ref": "#/$defs/id"
+        },
+        "props": {
+          "type": "object"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "x-vth-unique": "key"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Stack"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsStack"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Row"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsRow"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Grid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsGrid"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Tabs"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsTabs"
+              }
+            },
+            "x-vth-lengths": [
+              {
+                "rule": "tabs",
+                "paths": [
+                  [
+                    "props",
+                    "tabs"
+                  ],
+                  [
+                    "children"
+                  ]
+                ]
+              }
+            ],
+            "required": [
+              "props",
+              "children"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsText"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Heading"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsHeading"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Badge"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsBadge"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Alert"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsAlert"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Metric"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsMetric"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Table"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsTable"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Progress"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsProgress"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Gauge"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsGauge"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "LineChart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsLineChart"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "BarChart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsBarChart"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "AreaChart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsAreaChart"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "CandleChart"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsCandleChart"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Sparkline"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsSparkline"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Button"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsButton"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "key",
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Select"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsSelect"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "key",
+              "props"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "t"
+            ],
+            "properties": {
+              "t": {
+                "const": "Toggle"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "props": {
+                "$ref": "#/$defs/propsToggle"
+              },
+              "children": {
+                "maxItems": 0,
+                "x-vth-rule": "children"
+              }
+            },
+            "required": [
+              "key",
+              "props"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

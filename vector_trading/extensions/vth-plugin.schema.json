@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vth-plugin.schema.json",
   "title": "vth.plugin.v1",
-  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1, 2 and 3 (Spec 41 section 8), the community catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host; $defs.catalog is the catalog index.json, one document for every kind (js, profile, dataset, source, execution, connector); $defs.changePrepareRequest and its neighbours are the one-click change API.",
+  "description": "The manifest of a JS plugin (the file vth-plugin.json), the messages of host API 1, 2, 3 and 4 (Spec 41 section 8), the community catalog (section 15) and the documents of the change API (section 16). The top level is the manifest; $defs.hostRequest, hostResponse and hostEvent are the wire messages between a plugin's iframe and the host, $defs.workerRequest those a worker plugin may send (host API 4, with vth-view.schema.json for a view); $defs.catalog is the catalog index.json, one document for every kind (js, profile, dataset, source, execution, connector); $defs.changePrepareRequest and its neighbours are the one-click change API.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -34,10 +34,10 @@
       "pattern": "^[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}([-+][0-9A-Za-z.-]{1,32})?$"
     },
     "entry": {
-      "description": "A relative path to an .html file inside the plugin folder.",
+      "description": "A relative path inside the plugin folder: an .html file for runtime iframe, a .js file (one classic script, at most 1 MB) for runtime worker.",
       "type": "string",
       "maxLength": 128,
-      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.html$",
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.(html|js)$",
       "not": {
         "pattern": "(^|/)\\.\\.?(/|$)"
       }
@@ -48,11 +48,21 @@
       "default": "plugin"
     },
     "host_api": {
+      "description": "1, 2 or 3 for runtime iframe; 4 (= 1, 2 and 3 plus the view) for runtime worker, and only for it.",
       "enum": [
         1,
         2,
-        3
+        3,
+        4
       ]
+    },
+    "runtime": {
+      "description": "iframe (the default): a page in a sandboxed frame. worker: one script in a worker with no document; the host draws its view from vth.view.v1 (vth-view.schema.json).",
+      "enum": [
+        "iframe",
+        "worker"
+      ],
+      "default": "iframe"
     },
     "permissions": {
       "type": "array",
@@ -88,7 +98,44 @@
   },
   "allOf": [
     {
-      "description": "A plugin that reads local data (system.read or usage.read) declares host_api 2 or 3 and has an empty connect, so what it reads cannot leave the browser.",
+      "description": "runtime worker: host_api 4 and an entry that ends in .js. Any other runtime (iframe, the default): host_api 1, 2 or 3 and an entry that ends in .html.",
+      "if": {
+        "required": [
+          "runtime"
+        ],
+        "properties": {
+          "runtime": {
+            "const": "worker"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "host_api": {
+            "const": 4
+          },
+          "entry": {
+            "pattern": "\\.js$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "host_api": {
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "entry": {
+            "pattern": "\\.html$"
+          }
+        }
+      }
+    },
+    {
+      "description": "A plugin that reads local data (system.read or usage.read) declares host_api 2, 3 or 4 and has an empty connect, so what it reads cannot leave the browser.",
       "if": {
         "required": [
           "permissions"
@@ -109,7 +156,8 @@
           "host_api": {
             "enum": [
               2,
-              3
+              3,
+              4
             ]
           },
           "connect": {
@@ -119,7 +167,7 @@
       }
     },
     {
-      "description": "A plugin that reads a connected account (broker.read) declares host_api 3 and has an empty connect, so the account cannot leave the browser.",
+      "description": "A plugin that reads a connected account (broker.read) declares host_api 3 or 4 and has an empty connect, so the account cannot leave the browser.",
       "if": {
         "required": [
           "permissions"
@@ -135,7 +183,10 @@
       "then": {
         "properties": {
           "host_api": {
-            "const": 3
+            "enum": [
+              3,
+              4
+            ]
           },
           "connect": {
             "maxItems": 0
@@ -344,7 +395,7 @@
       }
     },
     "hostEvent": {
-      "description": "Host to plugin, with no request: a bar of a subscription, a system sample, a usage update, an account snapshot, a theme change, or a retry (the person pressed Retry now; the plugin tries its connection again at once).",
+      "description": "Host to plugin, with no request: a bar of a subscription, a system sample, a usage update, an account snapshot, a theme change, a retry (the person pressed Retry now; the plugin tries its connection again at once), or, to a worker plugin only, a view.event (a control of its view was used).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -362,7 +413,8 @@
             "retry",
             "system",
             "usage",
-            "broker"
+            "broker",
+            "view.event"
           ]
         },
         "subscription": {
@@ -472,6 +524,25 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "view.event"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/viewEvent"
+              }
+            }
+          }
         }
       ]
     },
@@ -517,9 +588,17 @@
           "enum": [
             1,
             2,
-            3
+            3,
+            4
           ],
           "description": "The host API version the plugin declared in its manifest."
+        },
+        "runtime": {
+          "enum": [
+            "iframe",
+            "worker"
+          ],
+          "description": "Sent to a worker plugin (worker) only; an iframe plugin's answer has no runtime, as before."
         },
         "theme": {
           "enum": [
@@ -1517,6 +1596,14 @@
           "items": {
             "$ref": "#/$defs/catalogJsVersion"
           }
+        },
+        "runtime": {
+          "enum": [
+            "iframe",
+            "worker"
+          ],
+          "default": "iframe",
+          "description": "The runtime of the latest version's manifest, written by the generator, never by hand; absent is iframe. The parser refuses a line that disagrees with that manifest."
         },
         "summary": {
           "type": "string",
@@ -3269,6 +3356,117 @@
     },
     "result_broker_unsubscribe": {
       "type": "null"
+    },
+    "call_view_render": {
+      "description": "Request of host API 4 (a worker plugin only): view.render, the plugin's whole view. The host checks the tree against vth.view.v1 (at most 512 KB, at most 10 views per second), draws it and keeps it until the next accepted tree; a tree that breaks a rule is answered INVALID with the rule and its place, and the last good view stays.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "view.render"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tree"
+          ],
+          "properties": {
+            "tree": {
+              "description": "A tree of vth.view.v1: the JSON Schema vth-view.schema.json in this folder, with its x-vth rules (vector_trading/extensions/view.py)."
+            }
+          }
+        }
+      }
+    },
+    "result_view_render": {
+      "type": "null"
+    },
+    "call_ui_getQuery": {
+      "description": "Request of host API 4 (a worker plugin only): ui.getQuery, the query of the address (a worker has no location); ui.setQuery writes it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "id",
+        "method"
+      ],
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/protocol"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "const": "ui.getQuery"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    "result_ui_getQuery": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]{1,40}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "viewEvent": {
+      "description": "The data of a view.event: the key of a control of the last tree the host accepted and what it sends: true for a Button, the new boolean for a Toggle, one of the option values the plugin sent for a Select. The host drops an event whose key is not in that tree.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "value"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+        },
+        "value": {
+          "type": [
+            "string",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "workerRequest": {
+      "description": "Plugin to host, from a worker plugin (runtime worker, host_api 4): every method of hostRequest plus the two of host API 4, view.render and ui.getQuery. An iframe plugin sends hostRequest only.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hostRequest"
+        },
+        {
+          "$ref": "#/$defs/call_view_render"
+        },
+        {
+          "$ref": "#/$defs/call_ui_getQuery"
+        }
+      ]
     }
   }
 }

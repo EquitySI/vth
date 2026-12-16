@@ -923,8 +923,14 @@ is built: an opaque-origin frame whose scripts run only by hash, each after a gu
 WebRTC, on an app page that lets the frame navigate nowhere (section 8.6 of that spec, PLG-38),
 with DNS prefetch off in the frame's document (PLG-44). The frame can still make the browser
 resolve a host name it chooses (a preconnect hint in Chromium and Firefox, a refused navigation in
-Chromium), which no page policy stops, so local and account data go to plugins of the official
-owner only.
+Chromium), which no page policy stops, so local and account data go to iframe plugins of the
+official owner only. CCR-41-12 adds the **worker runtime**: a plugin whose manifest says
+`runtime` `worker` (host API 4, one `.js` entry of at most 1 MB) runs in a Web Worker of the host
+page with no document, so it has none of those paths, and sends the host a view to draw
+([Spec 41](41_EXTENSION_INTERFACES.md) section 8.8). A worker plugin of any owner may hold
+`system.read` and `usage.read`; `broker.read` stays with the official owner, for workers too,
+until one release after the worker runtime ships (owner decision of 2026-12-16). The gate reads the
+manifest of the installed version that `current.json` names, never the request.
 
 ```text
 vth plugins js-install <name> (--url <URL> --folder <name> [--commit <SHA>] [--dry-run] | --path <DIR>)
@@ -953,7 +959,10 @@ vth plugins source list                                                         
 * **No pip, no build, no stage.** The inspect step reads the file list under the folder: it refuses a
   symbolic link, a submodule, a file whose extension is not one of `.html .js .css .json .svg .png
   .woff2 .txt`, more than 5 MB in total, and a missing or invalid `vth-plugin.json`
-  (Spec 41 section 8.1) whose `name` is not the folder name. Then the notice
+  (Spec 41 section 8.1) whose `name` is not the folder name. The manifest's `runtime`, `host_api`
+  and entry must agree (CCR-41-12: `iframe` with an `.html` entry and host API 1 to 3, `worker`
+  with a `.js` entry and host API 4), at install and whenever the folder is read; a catalog line's
+  `runtime` must equal the manifest's (Spec 41 section 15.2). Then the notice
   `<name>: <url> at <commit>` and the manifest (`title`, `version`, `permissions`, `connect`,
   `sends`) is printed, still before anything is copied.
 * **Install.** The files are written to `~/.vector-trading/plugins-js/<name>/<commit>/`

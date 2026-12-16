@@ -26,6 +26,9 @@ __all__ = [
     "JS_MARKET_PERMISSIONS",
     "JS_PERMISSIONS",
     "JS_PLUGIN_SCHEMA",
+    "JS_RUNTIMES",
+    "WORKER_ENTRY_MAX_BYTES",
+    "WORKER_HOST_API",
     "JsPluginManifest",
     "PackageManifest",
     "load_plugin_schema",
@@ -33,10 +36,17 @@ __all__ = [
     "parse_package_manifest",
 ]
 
-#: The host API versions a JS plugin may name in ``host_api`` (Spec 41 section 8.1).
+#: The host API versions an ``iframe`` plugin may name in ``host_api`` (Spec 41 section 8.1).
 HOST_API_VERSIONS: Final = (1, 2, 3)
-#: The newest host API version: the one that adds the connected account, read only (section 8.7).
+#: The newest host API version of an ``iframe`` plugin: the connected account, read only (8.7).
 HOST_API_VERSION: Final = HOST_API_VERSIONS[-1]
+#: The host API of a ``worker`` plugin, and only of one: 1, 2 and 3 plus the view (section 8.8).
+WORKER_HOST_API: Final = 4
+#: ``runtime``: ``iframe`` (the default, a page in a sandboxed frame) or ``worker`` (one script in a
+#: worker with no document, drawn by the host from ``vth.view.v1``; Spec 41 section 8.8).
+JS_RUNTIMES: Final = ("iframe", "worker")
+#: The entry of a ``worker`` plugin is one classic script of at most this many bytes.
+WORKER_ENTRY_MAX_BYTES: Final = 1_000_000
 #: The wire protocol of the host API (Spec 41 section 8.4).
 JS_PLUGIN_SCHEMA: Final = "vth.plugin.v1"
 #: The permission of host API 1.
@@ -85,6 +95,7 @@ _JS_KEYS = frozenset(
         "entry",
         "icon",
         "host_api",
+        "runtime",
         "permissions",
         "connect",
         "sends",
@@ -228,7 +239,10 @@ def parse_package_manifest(pyproject: str) -> PackageManifest:
 
 @dataclass(frozen=True)
 class JsPluginManifest:
-    """``vth-plugin.json`` of a JS plugin (schema ``vth.plugin.v1``)."""
+    """``vth-plugin.json`` of a JS plugin (schema ``vth.plugin.v1``).
+
+    ``runtime`` is ``iframe`` unless the manifest says ``worker``; ``to_dict`` writes it only for a
+    worker plugin, so the document of an iframe plugin is the one it was before the field."""
 
     name: str
     title: str
@@ -239,9 +253,10 @@ class JsPluginManifest:
     permissions: tuple[str, ...]
     connect: tuple[str, ...]
     sends: str
+    runtime: str = "iframe"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "schema": JS_PLUGIN_SCHEMA,
             "name": self.name,
             "title": self.title,
@@ -249,10 +264,17 @@ class JsPluginManifest:
             "entry": self.entry,
             "icon": self.icon,
             "host_api": self.host_api,
-            "permissions": list(self.permissions),
-            "connect": list(self.connect),
-            "sends": self.sends,
         }
+        if self.runtime != "iframe":
+            out["runtime"] = self.runtime
+        out.update(
+            {
+                "permissions": list(self.permissions),
+                "connect": list(self.connect),
+                "sends": self.sends,
+            }
+        )
+        return out
 
 
 def _origin(where: str, value: Any) -> str:
@@ -302,25 +324,32 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
     version = document["version"]
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise _reject(where, "version must look like 1.0.0.")
+    runtime = document.get("runtime", "iframe")
+    if runtime not in JS_RUNTIMES:
+        raise _reject(where, f'runtime must be "iframe" or "worker"; found {runtime!r}.')
     entry = document["entry"]
+    suffix = ".js" if runtime == "worker" else ".html"
     if (
         not isinstance(entry, str)
         or not _PATH.fullmatch(entry)
         or any(part in ("", ".", "..") for part in entry.split("/"))
-        or not entry.endswith(".html")
+        or not entry.endswith(suffix)
         or len(entry) > 128
     ):
-        raise _reject(where, "entry must be a relative path to an .html file inside the folder.")
+        shown = "a .js file" if runtime == "worker" else "an .html file"
+        raise _reject(where, f"entry must be a relative path to {shown} inside the folder.")
     host_api = document["host_api"]
-    if (
-        not isinstance(host_api, int)
-        or isinstance(host_api, bool)
-        or host_api not in HOST_API_VERSIONS
-    ):
+    whole = isinstance(host_api, int) and not isinstance(host_api, bool)
+    if runtime == "worker" and not (whole and host_api == WORKER_HOST_API):
+        raise _reject(
+            where, f"a worker plugin declares host_api {WORKER_HOST_API}; found {host_api!r}."
+        )
+    if runtime == "iframe" and not (whole and host_api in HOST_API_VERSIONS):
         raise _reject(
             where,
             f"host_api must be 1, 2 or 3; found {host_api!r}. "
-            f"This core serves host API {', '.join(map(str, HOST_API_VERSIONS))}.",
+            f"This core serves host API {', '.join(map(str, HOST_API_VERSIONS))} to an iframe "
+            f'plugin; host_api {WORKER_HOST_API} needs runtime "worker".',
         )
     icon = document.get("icon", "plugin")
     if not isinstance(icon, str) or not _ICON.fullmatch(icon):
@@ -378,6 +407,7 @@ def parse_js_manifest(text: str) -> JsPluginManifest:
         permissions=tuple(permissions),
         connect=origins,
         sends=_text(where, document["sends"], "sends", limit=_MAX_SENDS),
+        runtime=runtime,
     )
 
 

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). CCR-41-12 (PLG-50): the manifest field `runtime` (`iframe` or `worker`), host API 4 and the view contract `vth.view.v1` of a worker plugin (section 8.8), the runtime gate of `system.read` and `usage.read` (sections 8.6 and 8.7), the closed vocabulary of `market.history` and `market.subscribe` (section 8.4) and the catalog `runtime` (section 15.2). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `vth-plugin.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
+| **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `view.py`, `vth-plugin.schema.json`, `vth-view.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
 | **Related** | [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 1.3 (time), [Spec 16](16_WEB_UI.md) (the dense style, the sidebar), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (the live halves) |
 
@@ -359,16 +359,25 @@ and connects nowhere:
  "connect": [], "sends": "Nothing leaves the machine."}
 ```
 
+A worker plugin (CCR-41-12, section 8.8) declares `runtime` `worker`, host API 4 and a `.js` entry:
+
+```json
+{"schema": "vth.plugin.v1", "name": "system-monitor", "title": "System monitor", "version": "2.0.0",
+ "entry": "main.js", "runtime": "worker", "icon": "chart", "host_api": 4,
+ "permissions": ["system.read"], "connect": [], "sends": "Nothing leaves the machine."}
+```
+
 | Field | Rule |
 |---|---|
 | `schema` | exactly `vth.plugin.v1` |
 | `name` | `^[a-z0-9][a-z0-9-]*$`, at most 48; also the folder name and the id in the URL (CCR-41-6: the last segment of the **plugin id** `<owner>/<name>`; the manifest has **no `owner` field**, the owner comes from the path and the catalog, so a released folder is never edited) |
 | `title` | one line, 1 to 80 characters |
 | `version` | `major.minor.patch`, with an optional `-` or `+` suffix |
-| `entry` | a relative path to an `.html` file in the folder: no leading `/`, no `.` or `..` segment, only `[A-Za-z0-9._-]` and `/` |
+| `entry` | a relative path to one file in the folder: an `.html` file for runtime `iframe`, a `.js` file for runtime `worker`; no leading `/`, no `.` or `..` segment, only `[A-Za-z0-9._-]` and `/`. A worker's entry is the plugin's whole code, a single file of at most 1 MB (`manifest.WORKER_ENTRY_MAX_BYTES`): the host serves no larger one |
+| `runtime` | optional (CCR-41-12): `iframe`, the default, or `worker`. `iframe` needs an `.html` entry and `host_api` 1, 2 or 3; `worker` needs a `.js` entry and `host_api` 4 (section 8.8). `to_dict` writes it only when it is `worker` |
 | `icon` | optional, one word, default `plugin` |
-| `host_api` | `1` or `2`. Host API 2 adds the local-data methods of section 8.6; a plugin that declares `1` sees none of them |
-| `permissions` | optional, no repeat, a subset of `["market.read", "system.read", "usage.read"]`. `system.read` and `usage.read` need `host_api` 2 |
+| `host_api` | `1`, `2` or `3` for runtime `iframe`; `4` for runtime `worker`, and only there. Host API 2 adds the local-data methods of section 8.6, 3 the account of section 8.7, and 4 is 1, 2 and 3 plus the view of section 8.8; a plugin that declares `1` sees none of the later methods |
+| `permissions` | optional, no repeat, a subset of `["market.read", "system.read", "usage.read", "broker.read"]`. `system.read` and `usage.read` need `host_api` 2 or later, `broker.read` 3 or later |
 | `connect` | optional list of exact origins `wss://host[:port]` or `https://host[:port]`: lower case, no wildcard, no path, no `http:` or `ws:`, port 1 to 65535, no repeat, at most 32. **Empty when `permissions` holds `system.read` or `usage.read`** |
 | `sends` | one line, at most 300 characters: what data leaves the browser and where. Required |
 
@@ -382,7 +391,15 @@ valid and invalid manifests. The port range is the one rule only the parser chec
 what the plugin reads cannot leave the browser. The parser refuses the manifest otherwise, at
 install and when the folder is read, and the JSON Schema refuses it too. A plugin that needs both
 local data and the internet is refused until the owner decides otherwise. A plugin that declares
-`host_api` 1 holds only `market.read`: the parser refuses the two new permissions for it.
+`host_api` 1 holds only `market.read`: the parser refuses the two new permissions for it. The rule
+holds for both runtimes: a worker plugin that holds only `market.read` may list `connect`.
+
+**The runtime rule (CCR-41-12).** `runtime`, `host_api` and the suffix of `entry` agree: `iframe`
+with `.html` and 1, 2 or 3; `worker` with `.js` and 4. Any other mix (a worker with an `.html`
+entry or host API 1 to 3, an iframe with a `.js` entry or host API 4, an unknown `runtime`) is
+refused by the parser, at install and when the folder is read, and by the JSON Schema (an
+`if`/`then`/`else` at the top of `allOf`). `manifest.HOST_API_VERSIONS` stays `(1, 2, 3)`, the
+versions of an iframe plugin; `manifest.WORKER_HOST_API` is `4`.
 
 ### 8.2 Install, update and versions
 
@@ -513,13 +530,13 @@ plugins-js/<name>/current.json             {"version", "pinned": bool, "installe
 
 ### 8.4 Host API 1 and the wire protocol
 
-Wire protocol `vth.plugin.v1`, shared by host API 1 and 2: JSON messages through `postMessage`, at most 1 MB each, at most 50
+Wire protocol `vth.plugin.v1`, shared by host API 1 to 4: JSON messages through `postMessage`, at most 1 MB each, at most 50
 messages per second per plugin. The host drops a message whose `event.source` is not that
 plugin's iframe. A small shim (about 3 KB) the host serves with the plugin exposes `window.vth`.
 
 | Method | Params | Result |
 |---|---|---|
-| `vth.hello()` | none | `{host_api, theme: "light" or "dark", owner, name, version}`; `host_api` is the value the manifest declares, `1` or `2`; `owner` and `name` make the plugin id (CCR-41-6) |
+| `vth.hello()` | none | `{host_api, theme: "light" or "dark", owner, name, version, runtime?}`; `host_api` is the value the manifest declares, `1` to `4`; `runtime` is `worker` for a worker plugin (CCR-41-12) and absent otherwise; `owner` and `name` make the plugin id (CCR-41-6) |
 | `vth.market.datasets()` | none | list of `{id, source, market, interval, symbols}` |
 | `vth.market.history(...)` | `{dataset, symbols?, start?, end?, limit?}`, `limit` at most 5000, times ISO-8601 UTC | columnar `{datetime[], symbol[], open[], high[], low[], close[], volume[]}` |
 | `vth.market.subscribe(...)` | `{dataset, symbols}` | a subscription id; `bar` events with the fields of a `StreamBar` |
@@ -542,6 +559,20 @@ in all, so a message with another name is invalid. The host serves the six
 of host API 2 only to a plugin whose manifest declares `host_api` 2; to a plugin that declares 1 the
 shim defines no `vth.system` or `vth.usage`, and the host answers a raw `system.*` or `usage.*`
 request with `NOT_FOUND`, so that plugin sees nothing new.
+
+**The closed vocabulary (CCR-41-12).** The `dataset` of `market.history` and `market.subscribe`
+is an id that `market.datasets()` lists, and every one of its `symbols` is one that dataset lists.
+Any other word is refused with `INVALID` before a read starts: the host checks it
+(`checkMarketWords` in `web/src/plugins/protocol.ts`), and the route
+`/plugins-js/<owner>/<name>/history` checks it again (`js_plugins.check_words`): a dataset id that
+is not of the form `^[A-Za-z0-9][A-Za-z0-9_.-]*$` answers `INVALID`, a well-formed id that is not
+listed answers `NOT_FOUND`, and a symbol that is not listed answers `INVALID` (it used to read as
+empty columns). So a plugin cannot put a word of its own (a host name, a path, a URL) into a read.
+The read itself (`services.data.read_frame`) opens only a file under the data folder of this
+machine (`<data_dir>/<id>.parquet` or `.csv`) and uses a symbol only as a filter value: no path
+leads from a plugin's string to a remote read, and
+`tests/python/test_js_plugins_runtime.py` proves, with an audit hook and a blocked socket, that a
+leak name gives `INVALID` with no outbound request and no name resolved.
 
 **The state of a tab.** The tab shows one of `loading`, `running`, `disconnected`, `blocked` and `crashed`.
 `running` and `disconnected` come from `vth.ui.setStatus`; the host derives the other two itself.
@@ -618,9 +649,15 @@ message text, a session title or an id.** `revision` changes when a turn is stor
 (`GET /api/v1/system/sample`, `GET /api/v1/usage/summary`), as it does for `market.history`, and
 forwards the answer by `postMessage`; the iframe keeps its opaque origin, no token and no
 `/api/v1`. The routes check the plugin's manifest permission, as `/plugins-js/{name}/datasets`
-does, and its owner: while the open paths below are open, only a plugin of the official owner
-`equitysi` is served (owner decision item 763, 2026-12-14), and the host page refuses the others
-too. A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
+does, and the runtime gate (CCR-41-12): `system.read` and `usage.read` are served to a plugin of
+the official owner `equitysi` (owner decision item 763, 2026-12-14) and to a **worker plugin** of
+any owner (owner decision of 2026-12-16), because a worker has no document and so none of the open
+paths below (section 8.8). An iframe plugin of another owner keeps the limit, and the host page
+refuses it too (`grantsLocalData` in `protocol.ts`). The gate is
+`routes/system_metrics.require_runtime(plugin, permission)`: it reads the manifest of the version
+that `current.json` names in the store, never the request, so a header, a query word or a body
+that claims `runtime: worker` changes nothing. Owner equality is exact (`equitysi`, no case or
+Unicode folding). A host-side cache (1 second for the system, 5 seconds for usage) means ten tabs sample once.
 A build that cannot sample (no `psutil`) answers `UNAVAILABLE`, and the plugin shows that. The
 limits of section 8.4 (1 MB, 50 messages per second per plugin) are unchanged.
 
@@ -694,8 +731,10 @@ preconnects to it, apart from the policy check. At its defaults Firefox preconne
 `<link rel=preconnect>`, and resolves the hosts of the links and DNS prefetches of a `srcdoc` child.
 Nothing is sent on a connection, so no path or query leaves, but the host name reaches the
 resolver: a plugin can spell data into host names, one name per lookup, as often as it likes (a
-refused navigation leaves the frame where it is). Until a browser rule closes them, `system.read`,
-`usage.read` and `broker.read` stay with plugins of the official owner (above, and section 8.7).
+refused navigation leaves the frame where it is). Until a browser rule closes them, an iframe
+plugin holds `system.read`, `usage.read` and `broker.read` only when its owner is the official
+one (above, and section 8.7); a worker plugin, which runs in no document, may hold `system.read`
+and `usage.read` whatever its owner (CCR-41-12).
 
 **What PLG-44 tried.** Each was run against the open paths in Chromium 158 and, where it could
 matter, Firefox 159:
@@ -732,7 +771,10 @@ account secret: the host page asks the gateway, and core holds the credentials. 
 plugin as the query parameter `plugin=<owner>/<name>` and look it up with the plugin id of
 section 8.2: `GET /api/v1/broker-read/accounts`, `/snapshot?account_id=` and
 `/quote?account_id=&symbol=`. They serve only a plugin of the official owner `equitysi` and answer
-any other owner with `PERMISSION`, as for local data, while the open paths of section 8.6 are open.
+any other owner with `PERMISSION`, while the open paths of section 8.6 are open. **This holds for a
+worker plugin too** (owner decision of 2026-12-16, CCR-41-12): `broker.read` stays with the
+official owner until one release after the worker runtime ships, when the owner decides whether a
+worker of another owner may hold it. A worker plugin of `equitysi` may hold all three.
 
 | Method | Result |
 |---|---|
@@ -747,6 +789,93 @@ read only" for `LIVE`. There is **no** method that submits, cancels or amends an
 credential: the `hostRequest` schema has none, and the route module may not import a connector's
 `submit` or `cancel` (an AST test proves it). Reading a LIVE account is local and read only: no
 order is sent and no money moves. Order placing from a plugin is not part of this contract.
+
+### 8.8 Host API 4: the worker runtime and the view (CCR-41-12)
+
+> Added by CCR-41-12 (PLG-50: the contract). The worker host, the view renderer and the Plugins
+> page label are built by later cards; this section is what they build against.
+
+A plugin whose manifest says `runtime` `worker` runs its one `.js` entry in a dedicated Web Worker
+of the host page, not in a frame. A worker has no document: no `location`, no elements, no
+`<link>` hints and no navigation, so none of the open paths of section 8.6 exists for it. It draws
+nothing itself: it sends the host a **view**, a tree of data, and the host draws it with its own
+components. That is why the runtime gate of sections 8.6 and 8.7 serves `system.read` and
+`usage.read` to a worker plugin of any owner.
+
+**Host API 4** is host API 1, 2 and 3 plus the view: every method of sections 8.4, 8.6 and 8.7,
+with the same permissions, and two methods only a worker plugin may call:
+
+| Method | Params | Result |
+|---|---|---|
+| `vth.view.render(tree)` | `{tree}`: a `vth.view.v1` tree (below), at most 512 KB as compact UTF-8 JSON | null; the host draws the tree and keeps it until the next accepted one. A tree that breaks a rule answers `INVALID` with the rule and its place (`view.render: <rule> at <path>: <message>`) and the last good view stays. At most 10 trees per second; one more answers `RATE_LIMITED` |
+| `vth.ui.getQuery()` | none | the query of the address, an object of at most 20 keys with string values, as `vth.ui.setQuery` writes it (a worker has no `location`) |
+
+and one event: **`view.event`** `{key, value}`, sent when the person uses a control of the last
+accepted tree. `key` is that control's node key; `value` is `true` for a `Button`, the new boolean
+for a `Toggle`, and one of the option values the plugin sent for a `Select`. The host drops any
+other event (a key that is not a control of that tree, a value of the wrong type, a `Select` value
+that is not an option). Controls are controlled: the host shows the value of the tree, not the
+click, until the plugin sends a new tree; when no tree comes within 3 seconds the control shows it
+had no answer.
+
+On the wire a worker sends `workerRequest` (`vth-plugin.schema.json`): `hostRequest` with its
+nineteen methods, plus `view.render` and `ui.getQuery`. An iframe plugin sends `hostRequest` only:
+to it the host answers `view.render` and `ui.getQuery` with "unknown method", as before, so host
+API 1 to 3 do not change. `hello` answers `host_api` 4 and `runtime` `worker`. The helpers of the
+host are in `web/src/plugins/protocol.ts`: `checkRequest(data, {hostApi})`, `checkView`,
+`checkViewEvent`, `viewControls`, `grantsLocalData` and `checkMarketWords`.
+
+**The view contract `vth.view.v1`.** One JSON Schema is the source of truth:
+`vector_trading/extensions/vth-view.schema.json`. `web/src/plugins/vth-view.schema.json` is a
+byte-for-byte copy (the web build reads only `web/`), and a test in each language fails on any
+difference. Two validators interpret that one file: `vector_trading.extensions.view.validate_view`
+(Python) and `validateView` in `web/src/plugins/viewSchema.ts`. A shared corpus
+(`web/src/plugins/viewSchema.corpus.json`, every cap just under and just over, every rule) proves
+both give the same rules on every case, and the standard JSON Schema validator accepts every tree
+both accept. An issue is `{rule, path, message}`, at most 50 of them.
+
+A node is `{t, key?, props?, children?}` and nothing else. `t` is one of **20 components**:
+
+| Group | Components |
+|---|---|
+| layout | `Stack`, `Row`, `Grid`, `Tabs` (only these four take `children`) |
+| text | `Text`, `Heading`, `Badge`, `Alert` |
+| data | `Metric`, `Table`, `Progress`, `Gauge` |
+| charts | `LineChart`, `BarChart`, `AreaChart`, `CandleChart`, `Sparkline` |
+| controls | `Button`, `Select`, `Toggle` (each needs a `key`, unique in the whole tree) |
+
+An unknown component, an unknown prop and an unknown node key are `INVALID`. **No key anywhere may
+carry a URL**: a prop, a node key, a column key or a row key that contains `src`, `href`, `url`,
+`style` or `class`, or is the word `uri`, `action`, `poster`, `link`, `image`, `img` or `icon`, is
+refused, and no prop takes an address. Free text (labels, titles, notes, messages, captions, table
+cells) is drawn as a text node only, never HTML and never a link; every other string is an
+identifier (`^[A-Za-z0-9_.-]{1,64}$`), a closed value or a time. A time is UTC ISO 8601 with
+seconds and `Z` (`2026-12-16T09:30:00Z`, fractions allowed); a number is finite.
+
+| Cap | Value | Rule |
+|---|---|---|
+| depth | 12 levels (the root is 1) | `depth` |
+| nodes | 2000 | `nodes` |
+| a string | 2000 UTF-16 units | `string` |
+| points of a series, times of a chart | 5000 | `points` |
+| series of a chart | 16 | `series` |
+| options of a `Select` | 40 | `options` |
+| rows of a `Table` | 1000 | `rows` |
+| columns of a `Table` | 12 | `columns` |
+| tabs | 16 | `tabs` |
+| zones of a `Gauge` | 8 | `zones` |
+| one `view.render` | 512 KB | `bytes` |
+| nesting of any JSON value | 64, checked before anything else | `depth` |
+| view updates | 10 per second | `RATE_LIMITED` |
+
+**Tones** are `default`, `muted`, `accent`, `up`, `down`, `warn` and `info` (a table column also
+takes `sign`). A data or chart component may carry **`status`** (`loading`, `error`, `stale`),
+**`message`** (text) and **`asOf`** (a UTC time). **`format`** is `{as, decimals?, unit?,
+currency?}` with `as` one of `number`, `percent` (percent points: 24 is 24 %), `bytes`,
+`duration`, `money`; `decimals` 0 to 8, `unit` at most 12 characters, `currency` three capital
+letters. The props of each component, the times of the frame (`x-vth-timing-ms`: ping 5 s,
+watchdog 10 s, slow start 6 s, stale 40 s, no answer 3 s) and the caps (`x-vth-caps`) are in the
+schema file; this section does not repeat them.
 
 ## 9. The JSON of `vth plugins`
 
@@ -1003,6 +1132,7 @@ pointer when its owner next edits it.
 | CCR-41-9 | Sections 15.2, 15.4 and 17 (the new 17.6): a JS plugin line's `hosts` may hold the `wss://` origins of its `connect`; section 15.4 describes the raw HTTPS catalog read (PLG-03); the rule `CON-PLUGIN` (a plugin version calls `vth.ui.setStatus` with a valid state), the 43rd rule; the public stage check `vector_trading.services.plugin_stage.check_stage` for the community repository's build. No new outbound path. | this spec, `vth-plugin.schema.json`, `entry.py`, `rules.py`, `check_contract.py`, `plugin_stage.py` |
 | CCR-41-10 | Sections 5.1, 10, 12, 14, 15.2, 15.4, 15.5 and 17 (the new 17.7): a native package is never built on the person's machine; the install of the prebuilt wheel a catalog line lists (chosen by its PEP 425 platform tag, read from `raw.githubusercontent.com`, checked by size, SHA-256, file name and the stage rule on its file list, then `pip install --no-deps --no-index`); only the community repository's workflow writes the wheels of a line, at most 15 MB each, for the two newest versions of an entry; the five native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (48 rules in all). One new read, on the host the catalog read already uses (CCR-37-16). | this spec, `plugin_wheel.py`, `plugin_packages.py`, `raw_source.py`, `check_native.py`, `check.py`, `rules.py`, `scan.py` |
 | CCR-41-11 | Sections 16.3, 16.5 and 16.6: the UI-session credential (a page paired by a one-time code the server writes to its own controlling terminal, a rotated `HttpOnly` `SameSite=Strict` session granted 900 seconds, memory only), the routes `session/pair` and `session/confirm`, their reasons, `ui_session` in `vt.plugins.changes.v1`, the `session` audit step, and click changes of a Python package, a profile and a dataset for a paired session. No new outbound path. | this spec, `plugin_ui_session.py`, `plugin_change_items.py`, `plugin_changes.py`, `plugin_change_rules.py`, `plugins_changes.py` |
+| CCR-41-12 | Sections 8.1, 8.4, 8.6, 8.7, 15.2 and the new 8.8: the manifest field `runtime` (`iframe` by default, or `worker`) and its rule with `host_api` and `entry`; host API 4 (`view.render`, `ui.getQuery`, the event `view.event`, the `workerRequest` schema, at most 10 views per second); the view contract `vth.view.v1` (`vth-view.schema.json`, its Python and TypeScript validators and their shared corpus); the runtime gate of `system.read` and `usage.read` (`require_runtime`: the official owner or a worker plugin), `broker.read` official-only until one release after the worker runtime ships (owner decision of 2026-12-16); the closed vocabulary of `market.history` and `market.subscribe`; the catalog `runtime`. No new outbound path. | this spec, [Spec 37](37_PLUGIN_PACKAGES.md) section 15, `manifest.py`, `view.py`, `catalog.py`, `vth-plugin.schema.json`, `vth-view.schema.json`, `protocol.ts`, `viewSchema.ts`, `system_metrics.py`, `js_plugins.py` |
 | CCR-37-16 | Sections 6 and 12: the wheel path of a catalog install or update (select, fetch, verify, stage with `pip install --no-deps --no-index --target`, the stage rule, the check child, install, verify); the one new read, a `GET` of the wheel from `raw.githubusercontent.com`. | [Spec 37](37_PLUGIN_PACKAGES.md) sections 6 and 12 |
 | CCR-41-7 | Sections 7, 15 and 16 and the new 17: one community repository and one catalog with the kinds `js`, `source`, `execution`, `connector`, `profile` and `dataset` (`bot-template` reserved); no `family`; `tier` derived from the owner; the entry fields and the repo-relative assets of a catalog line; the `built_in` locator of a profile; one default source with no `kind`; the entry template and the validator rules (`entry.py`); `kind` in the change API gains `profile` and `dataset`. | this spec, `catalog.py`, `entry.py`, `contracts.py`, `plugin_sources.default.json` |
 
@@ -1021,6 +1151,13 @@ pointer when its owner next edits it.
   `host_api` 1 and 2, the two local-data permissions and the empty-`connect` rule; every host API
   message of sections 8.4, 8.6 and 8.7 is valid or invalid as stated; no method places an order; the
   nineteen methods of the schema are the nineteen of this spec.
+* `tests/python/test_js_plugins_runtime.py` (CCR-41-12): the runtime rule of the manifest, in the
+  parser and the schema, at install and when the folder is read; the 1 MB worker entry; the catalog
+  `runtime`; the runtime gate and the attacker probes (a `runtime` claimed in a header, the query or
+  the body, two versions of one plugin, look-alikes of `equitysi`, a linked or missing manifest);
+  the closed vocabulary with no outbound request and no name resolved.
+  `tests/python/test_view_schema.py` and `web/src/plugins/viewSchema.test.ts`: the shared corpus
+  of `vth.view.v1` in both languages; `web/src/plugins/protocol.test.ts`: host API 4 on the wire.
 * The documents of the change API (section 16): every field and refusal of `changePrepareRequest`,
   `changePrepareResponse`, `changeApplyRequest`, `changeJob`, `changePinRequest`, `changeRefusal`,
   `catalogListing` and `auditLine` is valid or invalid as stated, and no request can carry a URL or
@@ -1073,7 +1210,9 @@ pointer when its owner next edits it.
 - [ ] `check_source`, `check_algo` and `check_connector` accept the built-ins and refuse a broken class with every problem listed.
 - [ ] The JSON Schema and the Python parser agree on the JS manifest.
 - [ ] The JS host API has no method that orders, reads an account or reaches the gateway.
-- [ ] A manifest with `system.read` or `usage.read` has no `connect` and declares `host_api` 2; a plugin that declares 1 sees no local-data method.
+- [ ] A manifest with `system.read` or `usage.read` has no `connect` and declares `host_api` 2 or later; a plugin that declares 1 sees no local-data method.
+- [ ] `runtime`, `host_api` and the entry agree (`iframe`: `.html`, 1 to 3; `worker`: `.js`, 4); the gate reads the installed manifest, never the request.
+- [ ] Python and TypeScript give the same rules on the whole `vth.view.v1` corpus.
 - [ ] The plugin's frame reaches no listener by WebRTC, a child frame, a worker, a script address or a navigation request (`plugins-network.spec.ts`).
 - [ ] `parse_catalog` refuses a yanked `latest`, a `latest` that is not the highest release and a missing folder.
 - [ ] The fields of `vth plugins list`, `install`, `js-list` and `js-install` are the ones of section 9.
@@ -1216,6 +1355,13 @@ Each entry folder (`plugins/<owner>/<name>`, `profiles/<owner>/<name>`, `dataset
 > `entry.parse_listing`; every path is **repo-relative** and a file of the entry's own `assets/`
 > folder, never a URL. The whole file stays under the parser's 1 MB cap.
 
+> Changed by CCR-41-12. A JS plugin line may carry **`runtime`**, `iframe` (the default when absent)
+> or `worker`. The generator writes it from the manifest of the `latest` version, and the parser refuses
+> a value that disagrees with that manifest, and the field on a line of another kind. A reader that
+> does not know `runtime` refuses the line (unknown keys are refused), so the generator writes it only
+> once the readers in use know it; a catalog that holds a worker plugin is unreadable by such a
+> reader in any case, since its manifest is.
+
 `catalog.parse_catalog(text, *, source_id, revision, manifest_of=None)` is the parser, and the CI of
 the repository enforces the same rules. A catalog that breaks a rule is refused whole with a
 `ConfigError` that names the plugin and the rule. For a `js` entry, `manifest_of(folder)` is
@@ -1240,6 +1386,7 @@ commit is reachable from the default branch).
 | `version` | `major.minor.patch` with an optional `-prerelease`, unique per plugin. Order is semver precedence |
 | locator | **Copy kinds: a `folder`, exactly `<plugins\|profiles\|datasets>/<owner>/<name>/<version>`** (`plugins/<name>/<version>` for a JS entry with no `owner`); for a JS entry it exists at the revision and its `vth-plugin.json` is valid and has the same `name` and `version`. **A built-in profile** (owner `equitysi` only) has **one** version with `built_in`, the `market_id` of a profile that ships with the core (`^[a-z0-9_]{1,48}$`), and **no `folder`**: a line with both is refused, and the CI refuses a `profile.yaml` in its folder so a copy cannot drift from the core. **Packages: a `commit`, 40 lower-case hex characters, and never a `folder`**; two versions never name one commit. A package version with both a `folder` and a `commit`, or with neither, is refused. A yanked version's locator must be valid too |
 | `latest` | one of the versions, **not yanked**, and **the highest version that is neither a prerelease nor yanked**: it is computed, never chosen. A plugin with no such version is refused |
+| runtime (CCR-41-12) | optional, a `js` line only: `iframe` or `worker`, absent means `iframe`; it equals the `runtime` of the manifest of `latest` |
 | yank | `"yanked": true` keeps the version installable when it is named and hides it from `latest`; an installed yanked version shows a warning |
 
 ### 15.3 `PluginSource`

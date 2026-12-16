@@ -1,0 +1,3598 @@
+{
+ "description": "The shared corpus of vth.view.v1 (Spec 41 section 8.8): view.py and viewSchema.ts must each give, for every tree, exactly the set of rules in expect (empty: the tree is valid). Macros, expanded the same way by both tests: {$repeat: n, item} in a list is n copies of item; {$text: n, char} is a string of n chars; {$deep: n, leaf} is leaf inside n Stacks (the leaf is at depth n + 1); {$nest: n, leaf} is leaf inside n lists.",
+ "cases": [
+  {
+   "name": "minimal Stack",
+   "expect": [],
+   "tree": {
+    "t": "Stack"
+   }
+  },
+  {
+   "name": "minimal Row",
+   "expect": [],
+   "tree": {
+    "t": "Row"
+   }
+  },
+  {
+   "name": "minimal Grid",
+   "expect": [],
+   "tree": {
+    "t": "Grid",
+    "props": {
+     "columns": 2
+    }
+   }
+  },
+  {
+   "name": "minimal Tabs",
+   "expect": [],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ]
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "minimal Text",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "hi"
+    }
+   }
+  },
+  {
+   "name": "minimal Heading",
+   "expect": [],
+   "tree": {
+    "t": "Heading",
+    "props": {
+     "text": "Title"
+    }
+   }
+  },
+  {
+   "name": "minimal Badge",
+   "expect": [],
+   "tree": {
+    "t": "Badge",
+    "props": {
+     "text": "new"
+    }
+   }
+  },
+  {
+   "name": "minimal Alert",
+   "expect": [],
+   "tree": {
+    "t": "Alert",
+    "props": {
+     "text": "Careful"
+    }
+   }
+  },
+  {
+   "name": "minimal Metric",
+   "expect": [],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "CPU",
+     "value": null
+    }
+   }
+  },
+  {
+   "name": "minimal Table",
+   "expect": [],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "minimal Progress",
+   "expect": [],
+   "tree": {
+    "t": "Progress",
+    "props": {
+     "label": "Disk",
+     "value": 40
+    }
+   }
+  },
+  {
+   "name": "minimal Gauge",
+   "expect": [],
+   "tree": {
+    "t": "Gauge",
+    "props": {
+     "label": "Load",
+     "value": 1.5,
+     "max": 8
+    }
+   }
+  },
+  {
+   "name": "minimal LineChart",
+   "expect": [],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "series": [
+      {
+       "name": "cpu",
+       "values": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "minimal BarChart",
+   "expect": [],
+   "tree": {
+    "t": "BarChart",
+    "props": {
+     "categories": [],
+     "series": [
+      {
+       "name": "turns",
+       "values": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "minimal AreaChart",
+   "expect": [],
+   "tree": {
+    "t": "AreaChart",
+    "props": {
+     "series": [
+      {
+       "name": "mem",
+       "values": [
+        1,
+        null,
+        2
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "minimal CandleChart",
+   "expect": [],
+   "tree": {
+    "t": "CandleChart",
+    "props": {
+     "times": [],
+     "open": [],
+     "high": [],
+     "low": [],
+     "close": []
+    }
+   }
+  },
+  {
+   "name": "minimal Sparkline",
+   "expect": [],
+   "tree": {
+    "t": "Sparkline",
+    "props": {
+     "label": "net",
+     "values": [
+      null
+     ]
+    }
+   }
+  },
+  {
+   "name": "minimal Button",
+   "expect": [],
+   "tree": {
+    "t": "Button",
+    "key": "refresh",
+    "props": {
+     "label": "Refresh"
+    }
+   }
+  },
+  {
+   "name": "minimal Select",
+   "expect": [],
+   "tree": {
+    "t": "Select",
+    "key": "group",
+    "props": {
+     "label": "Group by",
+     "options": [],
+     "value": "day"
+    }
+   }
+  },
+  {
+   "name": "minimal Toggle",
+   "expect": [],
+   "tree": {
+    "t": "Toggle",
+    "key": "live",
+    "props": {
+     "label": "Live",
+     "value": true
+    }
+   }
+  },
+  {
+   "name": "every prop of Stack",
+   "expect": [],
+   "tree": {
+    "t": "Stack",
+    "props": {
+     "gap": 6,
+     "align": "stretch"
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "every prop of Row",
+   "expect": [],
+   "tree": {
+    "t": "Row",
+    "props": {
+     "gap": 1,
+     "align": "baseline",
+     "justify": "between",
+     "wrap": true
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "every prop of Grid",
+   "expect": [],
+   "tree": {
+    "t": "Grid",
+    "props": {
+     "columns": 6,
+     "gap": 3
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "every prop of Tabs",
+   "expect": [],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "a",
+       "title": "A"
+      },
+      {
+       "key": "b",
+       "title": "B"
+      }
+     ],
+     "initial": "zz"
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "every prop of Text",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "tone": "info",
+     "size": "sm",
+     "weight": "bold",
+     "mono": false
+    }
+   }
+  },
+  {
+   "name": "every prop of Heading",
+   "expect": [],
+   "tree": {
+    "t": "Heading",
+    "props": {
+     "text": "x",
+     "level": 3
+    }
+   }
+  },
+  {
+   "name": "every prop of Badge",
+   "expect": [],
+   "tree": {
+    "t": "Badge",
+    "props": {
+     "text": "x",
+     "tone": "warn"
+    }
+   }
+  },
+  {
+   "name": "every prop of Alert",
+   "expect": [],
+   "tree": {
+    "t": "Alert",
+    "props": {
+     "text": "x",
+     "title": "y",
+     "tone": "success"
+    }
+   }
+  },
+  {
+   "name": "every prop of Metric",
+   "expect": [],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "Cost",
+     "value": 12.5,
+     "format": {
+      "as": "money",
+      "decimals": 2,
+      "unit": "per day",
+      "currency": "USD"
+     },
+     "delta": -1.25,
+     "deltaFormat": {
+      "as": "percent"
+     },
+     "tone": "down",
+     "note": "today",
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of Table",
+   "expect": [],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "model",
+       "title": "Model",
+       "align": "start",
+       "tone": "muted"
+      },
+      {
+       "key": "cost",
+       "title": "Cost",
+       "align": "end",
+       "format": {
+        "as": "money",
+        "decimals": 2,
+        "unit": "per day",
+        "currency": "USD"
+       },
+       "tone": "sign"
+      }
+     ],
+     "rows": [
+      {
+       "model": "m1",
+       "cost": 1.5
+      },
+      {
+       "model": null,
+       "cost": true
+      },
+      {}
+     ],
+     "caption": "By model",
+     "sort": {
+      "key": "cost",
+      "dir": "desc"
+     },
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of Progress",
+   "expect": [],
+   "tree": {
+    "t": "Progress",
+    "props": {
+     "label": "x",
+     "value": 140,
+     "max": 100,
+     "format": {
+      "as": "bytes"
+     },
+     "tone": "accent",
+     "note": "n",
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of Gauge",
+   "expect": [],
+   "tree": {
+    "t": "Gauge",
+    "props": {
+     "label": "x",
+     "value": null,
+     "min": -5,
+     "max": 5,
+     "format": {
+      "as": "duration",
+      "decimals": 0
+     },
+     "zones": [
+      {
+       "to": 0,
+       "tone": "up"
+      },
+      {
+       "to": 5,
+       "tone": "down"
+      }
+     ],
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of LineChart",
+   "expect": [],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "title": "CPU",
+     "times": [
+      "2026-12-16T09:30:00Z",
+      "2026-12-16T09:30:01.5Z"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1,
+        null
+       ],
+       "tone": "up"
+      },
+      {
+       "name": "b",
+       "values": [
+        0,
+        -1e+300
+       ]
+      }
+     ],
+     "format": {
+      "as": "percent",
+      "decimals": 1
+     },
+     "yMin": 0,
+     "yMax": 100,
+     "height": "lg",
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of BarChart",
+   "expect": [],
+   "tree": {
+    "t": "BarChart",
+    "props": {
+     "title": "Turns",
+     "categories": [
+      "mon",
+      "tue"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1,
+        2
+       ]
+      }
+     ],
+     "stacked": true,
+     "horizontal": true,
+     "format": {
+      "as": "number"
+     },
+     "height": "sm",
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of AreaChart",
+   "expect": [],
+   "tree": {
+    "t": "AreaChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00Z"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        null
+       ]
+      }
+     ],
+     "stacked": true,
+     "height": "md"
+    }
+   }
+  },
+  {
+   "name": "every prop of CandleChart",
+   "expect": [],
+   "tree": {
+    "t": "CandleChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00Z"
+     ],
+     "open": [
+      1
+     ],
+     "high": [
+      2
+     ],
+     "low": [
+      0.5
+     ],
+     "close": [
+      1.5
+     ],
+     "volume": [
+      100
+     ],
+     "format": {
+      "as": "money",
+      "currency": "VND"
+     },
+     "height": "md",
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of Sparkline",
+   "expect": [],
+   "tree": {
+    "t": "Sparkline",
+    "props": {
+     "label": "x",
+     "values": [
+      1,
+      2
+     ],
+     "tone": "muted",
+     "format": {
+      "as": "number"
+     },
+     "status": "stale",
+     "message": "Last read failed",
+     "asOf": "2026-12-16T09:30:00Z"
+    }
+   }
+  },
+  {
+   "name": "every prop of Button",
+   "expect": [],
+   "tree": {
+    "t": "Button",
+    "key": "go",
+    "props": {
+     "label": "Go",
+     "tone": "danger",
+     "disabled": true,
+     "busy": false
+    }
+   }
+  },
+  {
+   "name": "every prop of Select",
+   "expect": [],
+   "tree": {
+    "t": "Select",
+    "key": "by",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "day",
+       "label": "Day"
+      },
+      {
+       "value": "model",
+       "label": "Model"
+      }
+     ],
+     "value": "model",
+     "disabled": false
+    }
+   }
+  },
+  {
+   "name": "every prop of Toggle",
+   "expect": [],
+   "tree": {
+    "t": "Toggle",
+    "key": "t1",
+    "props": {
+     "label": "x",
+     "value": false,
+     "disabled": true
+    }
+   }
+  },
+  {
+   "name": "a system monitor",
+   "expect": [],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "t": "Heading",
+      "props": {
+       "text": "This server"
+      }
+     },
+     {
+      "t": "Grid",
+      "props": {
+       "columns": 3
+      },
+      "children": [
+       {
+        "t": "Metric",
+        "props": {
+         "label": "CPU",
+         "value": 23.5,
+         "format": {
+          "as": "percent"
+         }
+        }
+       },
+       {
+        "t": "Gauge",
+        "props": {
+         "label": "Memory",
+         "value": 61,
+         "max": 100
+        }
+       },
+       {
+        "t": "Sparkline",
+        "props": {
+         "label": "Net",
+         "values": [
+          1,
+          2,
+          3
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "t": "Row",
+      "children": [
+       {
+        "t": "Button",
+        "key": "refresh",
+        "props": {
+         "label": "Refresh"
+        }
+       },
+       {
+        "t": "Toggle",
+        "key": "live",
+        "props": {
+         "label": "Live",
+         "value": true
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "addresses and markup in text stay text",
+   "expect": [],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "http://x.leak.plg50.test/"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "//x.leak.plg50.test"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "javascript:alert(1)"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "data:text/html,<b>x</b>"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "url(http://x.leak.plg50.test/a.png)"
+      }
+     },
+     {
+      "t": "Badge",
+      "props": {
+       "text": "<img src=x onerror=alert(1)>"
+      }
+     },
+     {
+      "t": "Alert",
+      "props": {
+       "text": "http://x.leak.plg50.test/",
+       "title": "s3://bucket/key"
+      }
+     },
+     {
+      "t": "Metric",
+      "props": {
+       "label": "file:///etc/passwd",
+       "value": 1,
+       "note": "../../etc"
+      }
+     },
+     {
+      "t": "Table",
+      "props": {
+       "columns": [
+        {
+         "key": "u",
+         "title": "http://x.leak.plg50.test/"
+        }
+       ],
+       "rows": [
+        {
+         "u": "http://x.leak.plg50.test/"
+        }
+       ],
+       "caption": "http://x.leak.plg50.test/"
+      }
+     },
+     {
+      "t": "BarChart",
+      "props": {
+       "categories": [
+        "http://x.leak.plg50.test/"
+       ],
+       "series": [
+        {
+         "name": "http://x.leak.plg50.test/",
+         "values": [
+          1
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "t": "Select",
+      "key": "s",
+      "props": {
+       "label": "http://x.leak.plg50.test/",
+       "options": [
+        {
+         "value": "a",
+         "label": "http://x.leak.plg50.test/"
+        }
+       ],
+       "value": "a"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a key that merely resembles a word is fine",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "key": "transactions",
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "emoji count as two units: 1000 is 2000",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": {
+      "$text": 1000,
+      "char": "\ud83d\ude00"
+     }
+    }
+   }
+  },
+  {
+   "name": "emoji count as two units: 1001 is over",
+   "expect": [
+    "string"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": {
+      "$text": 1001,
+      "char": "\ud83d\ude00"
+     }
+    }
+   }
+  },
+  {
+   "name": "Feb 29 of a leap year",
+   "expect": [],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      "2024-02-29T00:00:00Z"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "an empty Select is its empty state",
+   "expect": [],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [],
+     "value": "anything"
+    }
+   }
+  },
+  {
+   "name": "children: [] on a Text is no child",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x"
+    },
+    "children": []
+   }
+  },
+  {
+   "name": "unknown component",
+   "expect": [
+    "component"
+   ],
+   "tree": {
+    "t": "Iframe"
+   }
+  },
+  {
+   "name": "component of another case",
+   "expect": [
+    "component"
+   ],
+   "tree": {
+    "t": "text",
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "no t",
+   "expect": [
+    "component"
+   ],
+   "tree": {
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "t is not a string",
+   "expect": [
+    "component"
+   ],
+   "tree": {
+    "t": 5
+   }
+  },
+  {
+   "name": "unknown prop",
+   "expect": [
+    "prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "html": "<b>"
+    }
+   }
+  },
+  {
+   "name": "unknown node field",
+   "expect": [
+    "prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x"
+    },
+    "onClick": "x"
+   }
+  },
+  {
+   "name": "unknown field inside a prop",
+   "expect": [
+    "prop"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "number",
+      "locale": "vi"
+     }
+    }
+   }
+  },
+  {
+   "name": "format without as",
+   "expect": [
+    "required"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "decimals": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "root is a list",
+   "expect": [
+    "type"
+   ],
+   "tree": [
+    {
+     "t": "Text",
+     "props": {
+      "text": "hi"
+     }
+    }
+   ]
+  },
+  {
+   "name": "root is text",
+   "expect": [
+    "type"
+   ],
+   "tree": "Text"
+  },
+  {
+   "name": "root is null",
+   "expect": [
+    "type"
+   ],
+   "tree": null
+  },
+  {
+   "name": "props is a list",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": [
+     "x"
+    ]
+   }
+  },
+  {
+   "name": "children is an object",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": {
+     "0": {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a child is not a node",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "url key src on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "src": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key href on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "href": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key url on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "url": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key style on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "style": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key class on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "class": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key srcset on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "srcset": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key className on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "className": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key imageUrl on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "imageUrl": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key thumbnailSrc on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "thumbnailSrc": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key data-href on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "data-href": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key formAction on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "formAction": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key posterFrame on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "posterFrame": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key iconName on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "iconName": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key linkTo on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "linkTo": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key background-image on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "background-image": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key HREF on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "HREF": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key uri on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "uri": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key action on props",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "action": "x.leak.plg50.test"
+    }
+   }
+  },
+  {
+   "name": "url key on a node",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x"
+    },
+    "href": "http://x.leak.plg50.test/"
+   }
+  },
+  {
+   "name": "url key inside a prop",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "number",
+      "url": "http://x.leak.plg50.test/"
+     }
+    }
+   }
+  },
+  {
+   "name": "url key inside a series",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "series": [
+      {
+       "name": "a",
+       "values": [],
+       "style": "color:red"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "url key as a table row key",
+   "expect": [
+    "url-prop",
+    "value"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "a": 1,
+       "imageUrl": "http://x.leak.plg50.test/"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "url word in a node key",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Button",
+    "key": "srcButton",
+    "props": {
+     "label": "x"
+    }
+   }
+  },
+  {
+   "name": "url word in a column key",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "link",
+       "title": "A"
+      }
+     ],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "url word in an option value",
+   "expect": [
+    "url-prop"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "classic",
+       "label": "A"
+      }
+     ],
+     "value": "classic"
+    }
+   }
+  },
+  {
+   "name": "option value is not an id",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "//x.leak",
+       "label": "A"
+      }
+     ],
+     "value": "//x.leak"
+    }
+   }
+  },
+  {
+   "name": "node key with a colon",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Button",
+    "key": "http:x",
+    "props": {
+     "label": "x"
+    }
+   }
+  },
+  {
+   "name": "node key with a newline at the end",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Button",
+    "key": "go\n",
+    "props": {
+     "label": "x"
+    }
+   }
+  },
+  {
+   "name": "empty node key",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Text",
+    "key": "",
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "node key of 64",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "key": {
+     "$text": 64,
+     "char": "k"
+    },
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "node key of 65",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Text",
+    "key": {
+     "$text": 65,
+     "char": "k"
+    },
+    "props": {
+     "text": "x"
+    }
+   }
+  },
+  {
+   "name": "time without Z",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "time with an offset",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00+07:00"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "time without seconds",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "asOf": "2026-12-16T09:30Z"
+    }
+   }
+  },
+  {
+   "name": "Feb 30",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "asOf": "2026-02-30T00:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "Feb 29 of a common year",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "asOf": "2025-02-29T00:00:00Z"
+    }
+   }
+  },
+  {
+   "name": "an address as a time",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "asOf": "http://x.leak.plg50.test/"
+    }
+   }
+  },
+  {
+   "name": "text where a number goes",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": "12"
+    }
+   }
+  },
+  {
+   "name": "a boolean where a number goes",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Progress",
+    "props": {
+     "label": "x",
+     "value": true
+    }
+   }
+  },
+  {
+   "name": "a number where text goes",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": 5
+    }
+   }
+  },
+  {
+   "name": "null in a bar series",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "BarChart",
+    "props": {
+     "categories": [
+      "a"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        null
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "gap 7",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Stack",
+    "props": {
+     "gap": 7
+    }
+   }
+  },
+  {
+   "name": "gap 2.5",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Stack",
+    "props": {
+     "gap": 2.5
+    }
+   }
+  },
+  {
+   "name": "Grid of 0 columns",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Grid",
+    "props": {
+     "columns": 0
+    }
+   }
+  },
+  {
+   "name": "decimals 9",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "number",
+      "decimals": 9
+     }
+    }
+   }
+  },
+  {
+   "name": "Progress max 0",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Progress",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "max": 0
+    }
+   }
+  },
+  {
+   "name": "Heading level 4",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Heading",
+    "props": {
+     "text": "x",
+     "level": 4
+    }
+   }
+  },
+  {
+   "name": "Heading level true",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Heading",
+    "props": {
+     "text": "x",
+     "level": true
+    }
+   }
+  },
+  {
+   "name": "Heading level 2.0 is 2",
+   "expect": [],
+   "tree": {
+    "t": "Heading",
+    "props": {
+     "text": "x",
+     "level": 2.0
+    }
+   }
+  },
+  {
+   "name": "currency in lower case",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "money",
+      "currency": "usd"
+     }
+    }
+   }
+  },
+  {
+   "name": "currency of four letters",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "money",
+      "currency": "USDT"
+     }
+    }
+   }
+  },
+  {
+   "name": "unit of 12",
+   "expect": [],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "number",
+      "unit": {
+       "$text": 12,
+       "char": "a"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "unit of 13",
+   "expect": [
+    "string"
+   ],
+   "tree": {
+    "t": "Metric",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "format": {
+      "as": "number",
+      "unit": {
+       "$text": 13,
+       "char": "a"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "a tone outside the list",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "tone": "red"
+    }
+   }
+  },
+  {
+   "name": "a colour as a tone",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Badge",
+    "props": {
+     "text": "x",
+     "tone": "#ff0000"
+    }
+   }
+  },
+  {
+   "name": "sign is a column tone only",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "tone": "sign"
+    }
+   }
+  },
+  {
+   "name": "a lone surrogate",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "\ud800"
+    }
+   }
+  },
+  {
+   "name": "a control without a key",
+   "expect": [
+    "required"
+   ],
+   "tree": {
+    "t": "Toggle",
+    "props": {
+     "label": "x",
+     "value": true
+    }
+   }
+  },
+  {
+   "name": "a Select without props",
+   "expect": [
+    "required"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s"
+   }
+  },
+  {
+   "name": "children on a Text",
+   "expect": [
+    "children"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x"
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "Tabs with fewer panels",
+   "expect": [
+    "tabs"
+   ],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "a",
+       "title": "A"
+      },
+      {
+       "key": "b",
+       "title": "B"
+      }
+     ]
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "Tabs without children",
+   "expect": [
+    "required"
+   ],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "two siblings with one key",
+   "expect": [
+    "key"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "t": "Text",
+      "key": "a",
+      "props": {
+       "text": "x"
+      }
+     },
+     {
+      "t": "Text",
+      "key": "a",
+      "props": {
+       "text": "y"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "two controls with one key in two places",
+   "expect": [
+    "key"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "t": "Row",
+      "children": [
+       {
+        "t": "Button",
+        "key": "go",
+        "props": {
+         "label": "x"
+        }
+       }
+      ]
+     },
+     {
+      "t": "Row",
+      "children": [
+       {
+        "t": "Button",
+        "key": "go",
+        "props": {
+         "label": "y"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tab keys repeat",
+   "expect": [
+    "key"
+   ],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "a",
+       "title": "A"
+      },
+      {
+       "key": "a",
+       "title": "B"
+      }
+     ]
+    },
+    "children": [
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "column keys repeat",
+   "expect": [
+    "key"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      },
+      {
+       "key": "a",
+       "title": "B"
+      }
+     ],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "option values repeat",
+   "expect": [
+    "key"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "a",
+       "label": "B"
+      }
+     ],
+     "value": "a"
+    }
+   }
+  },
+  {
+   "name": "a Select value outside its options",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      }
+     ],
+     "value": "b"
+    }
+   }
+  },
+  {
+   "name": "a row key that is no column",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "b": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a sort key that is no column",
+   "expect": [
+    "value"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [],
+     "sort": {
+      "key": "b",
+      "dir": "asc"
+     }
+    }
+   }
+  },
+  {
+   "name": "a cell that is a list",
+   "expect": [
+    "type"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "a": [
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "series shorter than times",
+   "expect": [
+    "length"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00Z",
+      "2026-12-16T09:30:00Z"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "volume longer than times",
+   "expect": [
+    "length"
+   ],
+   "tree": {
+    "t": "CandleChart",
+    "props": {
+     "times": [
+      "2026-12-16T09:30:00Z"
+     ],
+     "open": [
+      1
+     ],
+     "high": [
+      1
+     ],
+     "low": [
+      1
+     ],
+     "close": [
+      1
+     ],
+     "volume": [
+      1,
+      2
+     ]
+    }
+   }
+  },
+  {
+   "name": "bar values longer than categories",
+   "expect": [
+    "length"
+   ],
+   "tree": {
+    "t": "BarChart",
+    "props": {
+     "categories": [
+      "a"
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        1,
+        2
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Gauge without max",
+   "expect": [
+    "required"
+   ],
+   "tree": {
+    "t": "Gauge",
+    "props": {
+     "label": "x",
+     "value": 1
+    }
+   }
+  },
+  {
+   "name": "depth 12",
+   "expect": [],
+   "tree": {
+    "$deep": 11,
+    "leaf": {
+     "t": "Text",
+     "props": {
+      "text": "hi"
+     }
+    }
+   }
+  },
+  {
+   "name": "depth 13",
+   "expect": [
+    "depth"
+   ],
+   "tree": {
+    "$deep": 12,
+    "leaf": {
+     "t": "Text",
+     "props": {
+      "text": "hi"
+     }
+    }
+   }
+  },
+  {
+   "name": "nodes 2000",
+   "expect": [],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "$repeat": 1999,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": "hi"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "nodes 2001",
+   "expect": [
+    "nodes"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "$repeat": 2000,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": "hi"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "string 2000",
+   "expect": [],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": {
+      "$text": 2000,
+      "char": "a"
+     }
+    }
+   }
+  },
+  {
+   "name": "string 2001",
+   "expect": [
+    "string"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": {
+      "$text": 2001,
+      "char": "a"
+     }
+    }
+   }
+  },
+  {
+   "name": "cell of 2001",
+   "expect": [
+    "string"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "a": {
+        "$text": 2001,
+        "char": "a"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "points 5000",
+   "expect": [],
+   "tree": {
+    "t": "Sparkline",
+    "props": {
+     "label": "x",
+     "values": [
+      {
+       "$repeat": 5000,
+       "item": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "points 5001",
+   "expect": [
+    "points"
+   ],
+   "tree": {
+    "t": "Sparkline",
+    "props": {
+     "label": "x",
+     "values": [
+      {
+       "$repeat": 5001,
+       "item": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "times 5000",
+   "expect": [],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      {
+       "$repeat": 5000,
+       "item": "2026-12-16T09:30:00Z"
+      }
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        {
+         "$repeat": 5000,
+         "item": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "times 5001",
+   "expect": [
+    "points"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "times": [
+      {
+       "$repeat": 5001,
+       "item": "2026-12-16T09:30:00Z"
+      }
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        {
+         "$repeat": 5001,
+         "item": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "categories 5001",
+   "expect": [
+    "points"
+   ],
+   "tree": {
+    "t": "BarChart",
+    "props": {
+     "categories": [
+      {
+       "$repeat": 5001,
+       "item": "c"
+      }
+     ],
+     "series": [
+      {
+       "name": "a",
+       "values": [
+        {
+         "$repeat": 5001,
+         "item": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "candles 5001",
+   "expect": [
+    "points"
+   ],
+   "tree": {
+    "t": "CandleChart",
+    "props": {
+     "times": [
+      {
+       "$repeat": 5001,
+       "item": "2026-12-16T09:30:00Z"
+      }
+     ],
+     "open": [
+      {
+       "$repeat": 5001,
+       "item": 1
+      }
+     ],
+     "high": [
+      {
+       "$repeat": 5001,
+       "item": 1
+      }
+     ],
+     "low": [
+      {
+       "$repeat": 5001,
+       "item": 1
+      }
+     ],
+     "close": [
+      {
+       "$repeat": 5001,
+       "item": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "series 16",
+   "expect": [],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "series": [
+      {
+       "$repeat": 16,
+       "item": {
+        "name": "a",
+        "values": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "series 17",
+   "expect": [
+    "series"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "series": [
+      {
+       "$repeat": 17,
+       "item": {
+        "name": "a",
+        "values": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "series 0",
+   "expect": [
+    "series"
+   ],
+   "tree": {
+    "t": "LineChart",
+    "props": {
+     "series": []
+    }
+   }
+  },
+  {
+   "name": "options 40",
+   "expect": [],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "o0",
+       "label": "x"
+      },
+      {
+       "value": "o1",
+       "label": "x"
+      },
+      {
+       "value": "o2",
+       "label": "x"
+      },
+      {
+       "value": "o3",
+       "label": "x"
+      },
+      {
+       "value": "o4",
+       "label": "x"
+      },
+      {
+       "value": "o5",
+       "label": "x"
+      },
+      {
+       "value": "o6",
+       "label": "x"
+      },
+      {
+       "value": "o7",
+       "label": "x"
+      },
+      {
+       "value": "o8",
+       "label": "x"
+      },
+      {
+       "value": "o9",
+       "label": "x"
+      },
+      {
+       "value": "o10",
+       "label": "x"
+      },
+      {
+       "value": "o11",
+       "label": "x"
+      },
+      {
+       "value": "o12",
+       "label": "x"
+      },
+      {
+       "value": "o13",
+       "label": "x"
+      },
+      {
+       "value": "o14",
+       "label": "x"
+      },
+      {
+       "value": "o15",
+       "label": "x"
+      },
+      {
+       "value": "o16",
+       "label": "x"
+      },
+      {
+       "value": "o17",
+       "label": "x"
+      },
+      {
+       "value": "o18",
+       "label": "x"
+      },
+      {
+       "value": "o19",
+       "label": "x"
+      },
+      {
+       "value": "o20",
+       "label": "x"
+      },
+      {
+       "value": "o21",
+       "label": "x"
+      },
+      {
+       "value": "o22",
+       "label": "x"
+      },
+      {
+       "value": "o23",
+       "label": "x"
+      },
+      {
+       "value": "o24",
+       "label": "x"
+      },
+      {
+       "value": "o25",
+       "label": "x"
+      },
+      {
+       "value": "o26",
+       "label": "x"
+      },
+      {
+       "value": "o27",
+       "label": "x"
+      },
+      {
+       "value": "o28",
+       "label": "x"
+      },
+      {
+       "value": "o29",
+       "label": "x"
+      },
+      {
+       "value": "o30",
+       "label": "x"
+      },
+      {
+       "value": "o31",
+       "label": "x"
+      },
+      {
+       "value": "o32",
+       "label": "x"
+      },
+      {
+       "value": "o33",
+       "label": "x"
+      },
+      {
+       "value": "o34",
+       "label": "x"
+      },
+      {
+       "value": "o35",
+       "label": "x"
+      },
+      {
+       "value": "o36",
+       "label": "x"
+      },
+      {
+       "value": "o37",
+       "label": "x"
+      },
+      {
+       "value": "o38",
+       "label": "x"
+      },
+      {
+       "value": "o39",
+       "label": "x"
+      }
+     ],
+     "value": "o0"
+    }
+   }
+  },
+  {
+   "name": "options 41",
+   "expect": [
+    "options"
+   ],
+   "tree": {
+    "t": "Select",
+    "key": "s",
+    "props": {
+     "label": "x",
+     "options": [
+      {
+       "value": "o0",
+       "label": "x"
+      },
+      {
+       "value": "o1",
+       "label": "x"
+      },
+      {
+       "value": "o2",
+       "label": "x"
+      },
+      {
+       "value": "o3",
+       "label": "x"
+      },
+      {
+       "value": "o4",
+       "label": "x"
+      },
+      {
+       "value": "o5",
+       "label": "x"
+      },
+      {
+       "value": "o6",
+       "label": "x"
+      },
+      {
+       "value": "o7",
+       "label": "x"
+      },
+      {
+       "value": "o8",
+       "label": "x"
+      },
+      {
+       "value": "o9",
+       "label": "x"
+      },
+      {
+       "value": "o10",
+       "label": "x"
+      },
+      {
+       "value": "o11",
+       "label": "x"
+      },
+      {
+       "value": "o12",
+       "label": "x"
+      },
+      {
+       "value": "o13",
+       "label": "x"
+      },
+      {
+       "value": "o14",
+       "label": "x"
+      },
+      {
+       "value": "o15",
+       "label": "x"
+      },
+      {
+       "value": "o16",
+       "label": "x"
+      },
+      {
+       "value": "o17",
+       "label": "x"
+      },
+      {
+       "value": "o18",
+       "label": "x"
+      },
+      {
+       "value": "o19",
+       "label": "x"
+      },
+      {
+       "value": "o20",
+       "label": "x"
+      },
+      {
+       "value": "o21",
+       "label": "x"
+      },
+      {
+       "value": "o22",
+       "label": "x"
+      },
+      {
+       "value": "o23",
+       "label": "x"
+      },
+      {
+       "value": "o24",
+       "label": "x"
+      },
+      {
+       "value": "o25",
+       "label": "x"
+      },
+      {
+       "value": "o26",
+       "label": "x"
+      },
+      {
+       "value": "o27",
+       "label": "x"
+      },
+      {
+       "value": "o28",
+       "label": "x"
+      },
+      {
+       "value": "o29",
+       "label": "x"
+      },
+      {
+       "value": "o30",
+       "label": "x"
+      },
+      {
+       "value": "o31",
+       "label": "x"
+      },
+      {
+       "value": "o32",
+       "label": "x"
+      },
+      {
+       "value": "o33",
+       "label": "x"
+      },
+      {
+       "value": "o34",
+       "label": "x"
+      },
+      {
+       "value": "o35",
+       "label": "x"
+      },
+      {
+       "value": "o36",
+       "label": "x"
+      },
+      {
+       "value": "o37",
+       "label": "x"
+      },
+      {
+       "value": "o38",
+       "label": "x"
+      },
+      {
+       "value": "o39",
+       "label": "x"
+      },
+      {
+       "value": "o40",
+       "label": "x"
+      }
+     ],
+     "value": "o0"
+    }
+   }
+  },
+  {
+   "name": "rows 1000",
+   "expect": [],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "$repeat": 1000,
+       "item": {
+        "a": 1
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "rows 1001",
+   "expect": [
+    "rows"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "a",
+       "title": "A"
+      }
+     ],
+     "rows": [
+      {
+       "$repeat": 1001,
+       "item": {
+        "a": 1
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "columns 12",
+   "expect": [],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "c0",
+       "title": "x"
+      },
+      {
+       "key": "c1",
+       "title": "x"
+      },
+      {
+       "key": "c2",
+       "title": "x"
+      },
+      {
+       "key": "c3",
+       "title": "x"
+      },
+      {
+       "key": "c4",
+       "title": "x"
+      },
+      {
+       "key": "c5",
+       "title": "x"
+      },
+      {
+       "key": "c6",
+       "title": "x"
+      },
+      {
+       "key": "c7",
+       "title": "x"
+      },
+      {
+       "key": "c8",
+       "title": "x"
+      },
+      {
+       "key": "c9",
+       "title": "x"
+      },
+      {
+       "key": "c10",
+       "title": "x"
+      },
+      {
+       "key": "c11",
+       "title": "x"
+      }
+     ],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "columns 13",
+   "expect": [
+    "columns"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [
+      {
+       "key": "c0",
+       "title": "x"
+      },
+      {
+       "key": "c1",
+       "title": "x"
+      },
+      {
+       "key": "c2",
+       "title": "x"
+      },
+      {
+       "key": "c3",
+       "title": "x"
+      },
+      {
+       "key": "c4",
+       "title": "x"
+      },
+      {
+       "key": "c5",
+       "title": "x"
+      },
+      {
+       "key": "c6",
+       "title": "x"
+      },
+      {
+       "key": "c7",
+       "title": "x"
+      },
+      {
+       "key": "c8",
+       "title": "x"
+      },
+      {
+       "key": "c9",
+       "title": "x"
+      },
+      {
+       "key": "c10",
+       "title": "x"
+      },
+      {
+       "key": "c11",
+       "title": "x"
+      },
+      {
+       "key": "c12",
+       "title": "x"
+      }
+     ],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "columns 0",
+   "expect": [
+    "columns"
+   ],
+   "tree": {
+    "t": "Table",
+    "props": {
+     "columns": [],
+     "rows": []
+    }
+   }
+  },
+  {
+   "name": "tabs 16",
+   "expect": [],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "t0",
+       "title": "x"
+      },
+      {
+       "key": "t1",
+       "title": "x"
+      },
+      {
+       "key": "t2",
+       "title": "x"
+      },
+      {
+       "key": "t3",
+       "title": "x"
+      },
+      {
+       "key": "t4",
+       "title": "x"
+      },
+      {
+       "key": "t5",
+       "title": "x"
+      },
+      {
+       "key": "t6",
+       "title": "x"
+      },
+      {
+       "key": "t7",
+       "title": "x"
+      },
+      {
+       "key": "t8",
+       "title": "x"
+      },
+      {
+       "key": "t9",
+       "title": "x"
+      },
+      {
+       "key": "t10",
+       "title": "x"
+      },
+      {
+       "key": "t11",
+       "title": "x"
+      },
+      {
+       "key": "t12",
+       "title": "x"
+      },
+      {
+       "key": "t13",
+       "title": "x"
+      },
+      {
+       "key": "t14",
+       "title": "x"
+      },
+      {
+       "key": "t15",
+       "title": "x"
+      }
+     ]
+    },
+    "children": [
+     {
+      "$repeat": 16,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": "hi"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "tabs 17",
+   "expect": [
+    "tabs"
+   ],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": [
+      {
+       "key": "t0",
+       "title": "x"
+      },
+      {
+       "key": "t1",
+       "title": "x"
+      },
+      {
+       "key": "t2",
+       "title": "x"
+      },
+      {
+       "key": "t3",
+       "title": "x"
+      },
+      {
+       "key": "t4",
+       "title": "x"
+      },
+      {
+       "key": "t5",
+       "title": "x"
+      },
+      {
+       "key": "t6",
+       "title": "x"
+      },
+      {
+       "key": "t7",
+       "title": "x"
+      },
+      {
+       "key": "t8",
+       "title": "x"
+      },
+      {
+       "key": "t9",
+       "title": "x"
+      },
+      {
+       "key": "t10",
+       "title": "x"
+      },
+      {
+       "key": "t11",
+       "title": "x"
+      },
+      {
+       "key": "t12",
+       "title": "x"
+      },
+      {
+       "key": "t13",
+       "title": "x"
+      },
+      {
+       "key": "t14",
+       "title": "x"
+      },
+      {
+       "key": "t15",
+       "title": "x"
+      },
+      {
+       "key": "t16",
+       "title": "x"
+      }
+     ]
+    },
+    "children": [
+     {
+      "$repeat": 17,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": "hi"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "tabs 0",
+   "expect": [
+    "tabs"
+   ],
+   "tree": {
+    "t": "Tabs",
+    "props": {
+     "tabs": []
+    },
+    "children": []
+   }
+  },
+  {
+   "name": "zones 8",
+   "expect": [],
+   "tree": {
+    "t": "Gauge",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "max": 9,
+     "zones": [
+      {
+       "$repeat": 8,
+       "item": {
+        "to": 1,
+        "tone": "up"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "zones 9",
+   "expect": [
+    "zones"
+   ],
+   "tree": {
+    "t": "Gauge",
+    "props": {
+     "label": "x",
+     "value": 1,
+     "max": 9,
+     "zones": [
+      {
+       "$repeat": 9,
+       "item": {
+        "to": 1,
+        "tone": "up"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "nesting 64 is not refused for depth",
+   "expect": [
+    "prop"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "extra": {
+      "$nest": 62,
+      "leaf": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "nesting 65",
+   "expect": [
+    "depth"
+   ],
+   "tree": {
+    "t": "Text",
+    "props": {
+     "text": "x",
+     "extra": {
+      "$nest": 63,
+      "leaf": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "bytes 524288",
+   "expect": [],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "$repeat": 257,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": {
+         "$text": 2000,
+         "char": "a"
+        }
+       }
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": {
+        "$text": 1748,
+        "char": "a"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "bytes 524289",
+   "expect": [
+    "bytes"
+   ],
+   "tree": {
+    "t": "Stack",
+    "children": [
+     {
+      "$repeat": 257,
+      "item": {
+       "t": "Text",
+       "props": {
+        "text": {
+         "$text": 2000,
+         "char": "a"
+        }
+       }
+      }
+     },
+     {
+      "t": "Text",
+      "props": {
+       "text": {
+        "$text": 1749,
+        "char": "a"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

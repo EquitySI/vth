@@ -4,15 +4,20 @@ Read-only, behind the gateway like every other route (Spec 41 section 8.6). Only
 calls it, with the plugin's id as the query parameter ``plugin=<owner>/<name>`` (a bare name is
 ``equitysi/<name>``); the plugin's own frame has an opaque origin and no token, so it can never
 reach it. A plugin whose manifest lacks ``system.read`` is refused here as well, so the check does
-not depend on the page alone. Only plugins of the official owner (``ids.MAINTAINER_OWNER``) get
-machine and usage data, whatever their manifest asks for: WebRTC is closed in the plugin's frame,
-but Chromium still resolves and connects to a host the frame names in a preconnect or DNS-prefetch
-hint or in a navigation its policy refuses, and no page policy governs that (Spec 41 section 8.6).
+not depend on the page alone.
+
+Who gets machine and usage data is ``require_runtime`` (Spec 41 sections 8.6 and 8.8): a plugin of
+the official owner (``ids.MAINTAINER_OWNER``), or a plugin whose installed manifest says
+``runtime: worker``. A worker has no document, so it cannot spell data into a host name; an iframe
+plugin of another owner can (Chromium resolves a host its frame names in a preconnect or
+DNS-prefetch hint or in a refused navigation, and no page policy governs that), so it is refused
+whatever its manifest asks for. Account data (``broker.read``) stays with the official owner for
+every runtime: that is the owner's decision, until one release after the worker runtime ships.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
@@ -23,9 +28,21 @@ from vector_trading.server.remote import make_error_body
 from vector_trading.services import js_plugins, system_metrics
 from vector_trading.services.js_plugin_layout import split_id
 
-__all__ = ["api", "find_plugin", "refuse", "require_official_owner", "require_permission"]
+__all__ = [
+    "WORKER_PERMISSIONS",
+    "api",
+    "find_plugin",
+    "refuse",
+    "require_official_owner",
+    "require_permission",
+    "require_runtime",
+]
 
 api = APIRouter(prefix="/system", tags=["system"])
+
+#: What a worker plugin of any owner may read. ``broker.read`` is not here: the owner decided that
+#: account data opens to other owners one release after the worker runtime ships (2026-12-16).
+WORKER_PERMISSIONS: Final = frozenset({"system.read", "usage.read"})
 
 
 def refuse(code: str, message: str, status: int) -> JSONResponse:
@@ -51,16 +68,53 @@ def require_official_owner(plugin: str, permission: str) -> JSONResponse | None:
     return None
 
 
-def require_permission(plugin: str, permission: str) -> JSONResponse | None:
-    """The refusal for a plugin not installed, not of the official owner or lacking
-    ``permission``, else None."""
+def _runtime_refusal(
+    plugin: str, found: js_plugins.Installed, permission: str
+) -> JSONResponse | None:
+    owner, _ = split_id(plugin)
+    if owner == ids.MAINTAINER_OWNER:
+        return None
+    if permission not in WORKER_PERMISSIONS:
+        return require_official_owner(plugin, permission)
+    if found.manifest.runtime == "worker":
+        return None
+    return refuse(
+        "PERMISSION",
+        f"{permission} is granted to plugins of {ids.MAINTAINER_OWNER} and to worker plugins "
+        "(runtime worker) only",
+        403,
+    )
+
+
+def _installed(plugin: str) -> js_plugins.Installed | JSONResponse:
     try:
-        found = find_plugin(plugin)
+        return find_plugin(plugin)
     except ConfigError:
         return refuse("INVALID", "plugin is <owner>/<name>, or a name of the official owner", 422)
     except js_plugins.NotFound:
         return refuse("NOT_FOUND", f"plugin '{plugin}' is not installed", 404)
-    refused = require_official_owner(plugin, permission)
+
+
+def require_runtime(plugin: str, permission: str) -> JSONResponse | None:
+    """The refusal for a plugin whose owner and runtime do not open the data of ``permission``,
+    else None. ``system.read`` and ``usage.read``: the official owner, or a plugin whose installed
+    manifest says ``runtime: worker``. Any other permission (``broker.read``): the official owner
+    only. The runtime is read from the manifest of the version the store serves (the folder
+    ``current.json`` names, which is never edited), never from anything the request says; a
+    plugin that is not installed is refused too."""
+    found = _installed(plugin)
+    if isinstance(found, JSONResponse):
+        return found
+    return _runtime_refusal(plugin, found, permission)
+
+
+def require_permission(plugin: str, permission: str) -> JSONResponse | None:
+    """The refusal for a plugin not installed, refused by ``require_runtime`` or lacking
+    ``permission``, else None. One read of the installed manifest serves both checks."""
+    found = _installed(plugin)
+    if isinstance(found, JSONResponse):
+        return found
+    refused = _runtime_refusal(plugin, found, permission)
     if refused is not None:
         return refused
     if permission not in found.manifest.permissions:

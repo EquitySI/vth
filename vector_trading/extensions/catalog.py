@@ -48,7 +48,7 @@ from vector_trading.extensions.entry import (
     parse_wheels,
     tier_of,
 )
-from vector_trading.extensions.manifest import parse_js_manifest
+from vector_trading.extensions.manifest import JS_RUNTIMES, parse_js_manifest
 
 __all__ = [
     "CATALOG_SCHEMA",
@@ -81,7 +81,7 @@ _LISTING = frozenset(
     {"summary", "tags", "license", "support_url", "cover", "screenshots", "hosts", "permissions"}
 )
 _COMMON = frozenset({"id", "owner", "name", "title", "kind", "tier", "latest", "versions"})
-_COPY_KEYS = _COMMON | _LISTING
+_COPY_KEYS = _COMMON | _LISTING | {"runtime"}
 _PACKAGE_KEYS = _COMMON | _LISTING | {"slug", "folder", "wheels"}
 _COPY_REQUIRED = frozenset({"name", "title", "latest", "versions"})
 _PACKAGE_REQUIRED = frozenset({"name", "title", "kind", "folder", "latest", "versions"})
@@ -128,6 +128,7 @@ class CatalogEntry:
     slug: str = ""
     listing: Listing | None = None
     wheels: tuple[Wheel, ...] = ()
+    runtime: str = "iframe"  # a JS line: the runtime of the manifest of ``latest``
 
     @property
     def id(self) -> str:
@@ -448,8 +449,9 @@ def _check_latest(name: str, latest: str, versions: list[CatalogVersion]) -> Non
 
 def _check_folders(
     name: str, versions: list[CatalogVersion], manifest_of: Callable[[str], str | None]
-) -> None:
+) -> dict[str, str]:
     where = f"plugin {name}"
+    runtimes: dict[str, str] = {}
     for released in versions:
         folder = released.folder or ""
         text = manifest_of(folder)
@@ -464,6 +466,8 @@ def _check_folders(
                 f"{where}: {folder}/vth-plugin.json names {manifest.name} "
                 f"{manifest.version}, not {name} {released.version}."
             )
+        runtimes[released.version] = manifest.runtime
+    return runtimes
 
 
 def _entry(raw: Any, index: int, manifest_of: Callable[[str], str | None] | None) -> CatalogEntry:
@@ -471,10 +475,19 @@ def _entry(raw: Any, index: int, manifest_of: Callable[[str], str | None] | None
     name = header.name
     latest = _version(f"plugin {name}", header.item["latest"], "latest")
     versions = _versions(header, header.item["versions"])
+    runtime = header.item.get("runtime", "iframe")  # the generator copies it from the manifest
+    if header.kind != "js" and "runtime" in header.item:
+        raise _reject(f"plugin {name}: runtime is a field of a JS plugin line only.")
+    if runtime not in JS_RUNTIMES:
+        raise _reject(f'plugin {name}: runtime must be "iframe" or "worker"; found {runtime!r}.')
     if header.kind == "js":
         if manifest_of is None:
             raise TypeError("a catalog with a JS plugin needs manifest_of to check its folders.")
-        _check_folders(name, versions, manifest_of)
+        found = _check_folders(name, versions, manifest_of).get(latest, runtime)
+        if runtime != found:
+            raise _reject(
+                f"plugin {name}: runtime is {runtime}, but the manifest of {latest} says {found}."
+            )
     _check_latest(name, latest, versions)
     listing = parse_listing(
         header.item, lambda m: _reject(f"plugin {name}: {m}"), header.prefix, js=header.kind == "js"
@@ -500,6 +513,7 @@ def _entry(raw: Any, index: int, manifest_of: Callable[[str], str | None] | None
         header.slug,
         listing,
         wheels,
+        runtime,
     )
 
 

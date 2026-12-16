@@ -1,6 +1,8 @@
-/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1, 2 and 3 (Spec 41 sections 8.4, 8.6 and 8.7): what a plugin
- *  may send and the checks the host makes before it acts. Pure: no DOM, no network. The JSON Schema of the same
- *  messages is `vector_trading/extensions/vth-plugin.schema.json`. */
+/** The wire protocol `vth.plugin.v1` of the JS plugin host API 1, 2, 3 and 4 (Spec 41 sections 8.4, 8.6, 8.7 and 8.8): what
+ *  a plugin may send and the checks the host makes before it acts. Pure: no DOM, no network. The JSON Schema of the same
+ *  messages is `vector_trading/extensions/vth-plugin.schema.json`; that of a view is `vth-view.schema.json`. */
+
+import { VIEW_UPDATES_PER_SECOND, controlsOf, validateView, type ViewControl } from "./viewSchema";
 
 export const PROTOCOL = "vth.plugin.v1";
 /** At most this many bytes in a message, as JSON. */
@@ -31,11 +33,30 @@ export type UsageQuery = { group_by: UsageGroup; since?: string; until?: string 
 export const LOCAL_METHODS = ["system.sample", "system.subscribe", "system.unsubscribe", "usage.summary", "usage.subscribe", "usage.unsubscribe"] as const;
 export type LocalMethod = (typeof LOCAL_METHODS)[number];
 
-/** The five methods of host API 3, the connected account read only: only a plugin that declares `host_api` 3 and holds
- *  `broker.read` is served them. There is no method that sends, changes or removes an order. */
-/** The official owner: until a frame cannot reach the network outside its `connect`, only its plugins get the
- *  local data of host API 2 and the account of host API 3 (the server refuses the others too). */
+/** The official owner. An iframe plugin of another owner gets neither the local data of host API 2 nor the account of
+ *  host API 3: its frame can still make a browser resolve a name (Spec 41 section 8.6). `grantsLocalData` says who does. */
 export const OFFICIAL_OWNER = "equitysi";
+
+/** `runtime` of a manifest: `iframe` (the default, a page in a sandboxed frame) or `worker` (one script in a worker with
+ *  no document, drawn by the host from `vth.view.v1`; Spec 41 section 8.8). */
+export const RUNTIMES = ["iframe", "worker"] as const;
+export type Runtime = (typeof RUNTIMES)[number];
+/** Host API 4 is the host API of a worker plugin, and only of one: 1, 2 and 3, plus the view. */
+export const WORKER_HOST_API = 4;
+export type LocalDataPermission = "system.read" | "usage.read" | "broker.read";
+
+/** Whether the host serves the data of `permission` to a plugin of `owner` whose installed manifest names `runtime`, as
+ *  the server's `require_runtime` decides. `system.read` and `usage.read`: the official owner, or a worker plugin of any
+ *  owner (a worker has no document, so it cannot spell data into a name). `broker.read`: the official owner only, for
+ *  any runtime: the owner decided to open account data to other owners one release later. The manifest must also hold
+ *  the permission; this is the owner and runtime part of the rule only. */
+export function grantsLocalData(owner: string, runtime: Runtime, permission: LocalDataPermission): boolean {
+  if (owner === OFFICIAL_OWNER) return true;
+  return runtime === "worker" && permission !== "broker.read";
+}
+
+/** The five methods of host API 3, the connected account read only: only a plugin that declares `host_api` 3 or 4 and holds
+ *  `broker.read` is served them. There is no method that sends, changes or removes an order. */
 export const BROKER_METHODS = ["broker.accounts", "broker.snapshot", "broker.quote", "broker.subscribe", "broker.unsubscribe"] as const;
 export type BrokerMethod = (typeof BROKER_METHODS)[number];
 /** `vth.broker.*`: one call per second per plugin; a subscription reads every 2 seconds to 1 minute. */
@@ -64,7 +85,23 @@ export type Request =
   | { id: number; method: "broker.snapshot"; params: { account_id: string } }
   | { id: number; method: "broker.quote"; params: { account_id: string; symbol: string } }
   | { id: number; method: "broker.subscribe"; params: { account_id: string; interval_ms: number } }
-  | { id: number; method: "broker.unsubscribe"; params: { subscription: string } };
+  | { id: number; method: "broker.unsubscribe"; params: { subscription: string } }
+  | { id: number; method: "view.render"; params: { tree: unknown } }
+  | { id: number; method: "ui.getQuery" };
+
+/** The two methods of host API 4: a worker plugin draws its view (`vth.view.render(tree)`) and reads the query of the
+ *  address (`vth.ui.getQuery()`: a worker has no `location`). Only `checkRequest` with `hostApi` 4 accepts them; for host
+ *  API 1 to 3 they are unknown methods, as before. */
+export const VIEW_METHODS = ["view.render", "ui.getQuery"] as const;
+export type ViewMethod = (typeof VIEW_METHODS)[number];
+/** `vth.view.render`: at most 10 views in one second (besides the 50 messages of `MAX_PER_SECOND`). */
+export const VIEW_RENDER_PER_SECOND = VIEW_UPDATES_PER_SECOND;
+/** The event a control sends back to the plugin: `{protocol, event: "view.event", data: {key, value}}`. */
+export const VIEW_EVENT = "view.event";
+export interface ViewEvent {
+  key: string;
+  value: string | boolean;
+}
 
 /** What the shim reports without a request: it has no id and no answer. */
 export type PluginEvent = { event: "alive" } | { event: "violation" | "error"; data: string };
@@ -171,9 +208,30 @@ function checkBroker(id: number, method: BrokerMethod, params: unknown): Checked
   }
 }
 
+/** What the host knows of the plugin when it checks a message. */
+export interface CheckOptions {
+  /** The `host_api` the manifest declares; the two methods of host API 4 exist only for 4. Default 1. */
+  hostApi?: number;
+}
+
+/** A method of host API 4 as a request, or why it is not one. A tree is checked whole against `vth.view.v1`. */
+function checkView(id: number, method: ViewMethod, params: unknown): Checked {
+  const refuse = (message: string): Checked => ({ ok: false, id, message });
+  if (method === "ui.getQuery") {
+    return params === undefined || (isObject(params) && Object.keys(params).length === 0)
+      ? { ok: true, request: { id, method } }
+      : refuse("ui.getQuery takes no params");
+  }
+  if (!isObject(params) || !onlyKeys(params, ["tree"]) || !("tree" in params)) return refuse("view.render: params is {tree}");
+  const [first] = validateView(params.tree);
+  if (first !== undefined) return refuse(`view.render: ${first.rule} at ${first.path}: ${first.message}`.slice(0, 500));
+  return { ok: true, request: { id, method, params: { tree: params.tree } } };
+}
+
 /** A message of the plugin as a request, or why it is not one. Only the eight methods of host API 1, the six of host
- *  API 2 and the five of host API 3 exist; which of them a plugin is served is the host's decision. */
-export function checkRequest(data: unknown): Checked {
+ *  API 2, the five of host API 3 and, with `hostApi` 4, the two of host API 4 exist; which of them a plugin is served
+ *  is the host's decision. */
+export function checkRequest(data: unknown, options: CheckOptions = {}): Checked {
   const id = idOf(data);
   if (!isObject(data) || data.protocol !== PROTOCOL) return { ok: false, id: null, message: "not a vth.plugin.v1 message" };
   if (id === null) return { ok: false, id: null, message: "id must be an integer of 1 or more" };
@@ -234,6 +292,9 @@ export function checkRequest(data: unknown): Checked {
     default:
       if ((LOCAL_METHODS as readonly unknown[]).includes(data.method)) return checkLocal(id, data.method as LocalMethod, params);
       if ((BROKER_METHODS as readonly unknown[]).includes(data.method)) return checkBroker(id, data.method as BrokerMethod, params);
+      if ((options.hostApi ?? 1) >= WORKER_HOST_API && (VIEW_METHODS as readonly unknown[]).includes(data.method)) {
+        return checkView(id, data.method as ViewMethod, params);
+      }
       return refuse("unknown method");
   }
 }
@@ -247,6 +308,45 @@ export function checkPluginEvent(data: unknown): PluginEvent | null {
   }
   return null;
 }
+
+/** A dataset as `market.datasets` lists it: the words a market request may use. */
+export interface DatasetWords {
+  id: string;
+  symbols: readonly string[];
+}
+
+/** The closed vocabulary of `market.history` and `market.subscribe` (Spec 41 section 8.4): `dataset` is an id that
+ *  `market.datasets` lists, and every symbol is one of that dataset's symbols. The refusal (answered `INVALID` before
+ *  any read), or null when the request keeps to it or is not a market read. So no string of the plugin reaches the
+ *  gateway but a name the host itself listed. */
+export function checkMarketWords(request: Request, datasets: readonly DatasetWords[]): string | null {
+  if (request.method !== "market.history" && request.method !== "market.subscribe") return null;
+  const found = datasets.find((row) => row.id === request.params.dataset);
+  if (found === undefined) return `${request.method}: dataset is not one of market.datasets`;
+  const unknown = (request.params.symbols ?? []).find((symbol) => !found.symbols.includes(symbol));
+  if (unknown !== undefined) return `${request.method}: a symbol is not one of the dataset's symbols`;
+  return null;
+}
+
+/** The event `data` (from the host's own renderer) as the plugin may get it, or null: its key names a control of the
+ *  last tree the host accepted (`controls`, from `viewControls`) that is not disabled, and its value is `true` for a
+ *  Button, a boolean for a Toggle, one of the option values the plugin sent for a Select. The host drops anything else. */
+export function checkViewEvent(data: unknown, controls: ReadonlyMap<string, ViewControl>): ViewEvent | null {
+  if (!isObject(data) || !onlyKeys(data, ["key", "value"]) || typeof data.key !== "string") return null;
+  const control = controls.get(data.key);
+  const { value } = data;
+  if (control === undefined) return null;
+  if (control.t === "Button" && value === true) return { key: data.key, value };
+  if (control.t === "Toggle" && typeof value === "boolean") return { key: data.key, value };
+  if (control.t === "Select" && typeof value === "string" && control.values.includes(value)) return { key: data.key, value };
+  return null;
+}
+
+/** The controls of a tree `checkRequest` accepted, for `checkViewEvent`: kept until the next accepted tree. */
+export const viewControls = (tree: unknown): ReadonlyMap<string, ViewControl> => controlsOf(tree);
+
+/** The message that carries a checked event to the plugin. */
+export const viewEventMessage = (event: ViewEvent) => ({ protocol: PROTOCOL, event: VIEW_EVENT, data: { key: event.key, value: event.value } });
 
 /** The size of a message as JSON, or Infinity when it cannot be written as JSON. */
 export function sizeOf(data: unknown): number {
