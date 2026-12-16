@@ -27,10 +27,19 @@ def fake_docker(tmp_path: Path) -> Path:
     return bin_dir
 
 
-def run(fake_docker: Path, mode: str, **env: str) -> str:
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    """The folder ``make docker-up`` runs the script in; it holds no compose.override.yaml."""
+    folder = tmp_path / "checkout"
+    folder.mkdir()
+    return folder
+
+
+def run(fake_docker: Path, mode: str, cwd: Path | None = None, **env: str) -> str:
     base = {"PATH": f"{fake_docker}:/usr/bin:/bin", "HOME": str(fake_docker)}
     done = subprocess.run(
         ["/bin/sh", str(SCRIPT), mode],
+        cwd=cwd if cwd is not None else fake_docker,
         env={**base, **env},
         capture_output=True,
         text=True,
@@ -81,6 +90,49 @@ def test_the_list_of_files_wins(fake_docker: Path) -> None:
         VT_COMPOSE_FILES="compose.yaml compose.local.yaml",
     )
     assert out.split() == ["-p", "vector-trading", "-f", "compose.yaml", "-f", "compose.local.yaml"]
+
+
+def test_the_override_file_is_added_when_it_exists(fake_docker: Path, checkout: Path) -> None:
+    (checkout / "compose.override.yaml").write_text("services: {}\n", encoding="utf-8")
+    assert run(fake_docker, "files", cwd=checkout).split() == [
+        "-p",
+        "vector-trading",
+        "-f",
+        "compose.yaml",
+        "-f",
+        "compose.override.yaml",
+    ]
+    behind_traefik = run(fake_docker, "files", cwd=checkout, FAKE_NETWORK="traefik-network")
+    assert behind_traefik.split()[2:] == [
+        "-f",
+        "compose.yaml",
+        "-f",
+        "compose.traefik.yaml",
+        "-f",
+        "compose.override.yaml",
+    ]
+
+
+def test_no_override_file_without_it(fake_docker: Path, checkout: Path) -> None:
+    assert "compose.override.yaml" not in run(fake_docker, "files", cwd=checkout)
+
+
+def test_the_list_of_files_also_replaces_the_override(fake_docker: Path, checkout: Path) -> None:
+    (checkout / "compose.override.yaml").write_text("services: {}\n", encoding="utf-8")
+    out = run(
+        fake_docker,
+        "files",
+        cwd=checkout,
+        VT_COMPOSE_FILES="compose.yaml compose.harness.yaml",
+    )
+    assert out.split() == [
+        "-p",
+        "vector-trading",
+        "-f",
+        "compose.yaml",
+        "-f",
+        "compose.harness.yaml",
+    ]
 
 
 def test_access_without_traefik_shows_the_local_url_only(fake_docker: Path) -> None:

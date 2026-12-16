@@ -10,7 +10,9 @@ make docker-down        # stops it; ~/.vth stays
 ```
 
 `make docker-up` also uses the Traefik route (below) when the Docker network `traefik-network` exists on the
-computer; `VT_COMPOSE_FILES="compose.yaml"` (or any list of files) overrides that choice.
+computer, and `compose.override.yaml` (last) when that file is next to `compose.yaml`; it prints the
+`docker compose` command it runs. `VT_COMPOSE_FILES="compose.yaml"` (or any list of files) replaces that
+choice, the override file included: name it in the list to keep it.
 
 Without `make`: `mkdir -p ~/.vth && docker compose up -d --build`.
 

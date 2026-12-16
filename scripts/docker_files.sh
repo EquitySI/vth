@@ -1,11 +1,12 @@
 #!/bin/sh
 # Which compose files `make docker-up` uses, and how to open the site afterwards.
 #
-#   docker_files.sh files    prints "-p vector-trading -f compose.yaml [-f compose.traefik.yaml]"
+#   docker_files.sh files    prints "-p vector-trading -f compose.yaml [-f compose.traefik.yaml] [-f compose.override.yaml]"
 #   docker_files.sh access   prints the URLs of the site and, behind Traefik, the line that maps its name
 #
-# The Traefik file is used when the external Docker network `traefik-network` exists. VT_COMPOSE_FILES
-# (space separated file names) replaces that choice. The project name is fixed (COMPOSE_PROJECT_NAME
+# The Traefik file is used when the external Docker network `traefik-network` exists, and
+# compose.override.yaml when it exists in the current folder, last (compose reads it by itself only without
+# -f). VT_COMPOSE_FILES (space separated file names) replaces that choice, the override file included. The project name is fixed (COMPOSE_PROJECT_NAME
 # overrides it): compose would otherwise name it after the folder, and a second checkout of the repository
 # would then try to create a second container called `vth`. Needs only POSIX sh and, for the network, `docker`.
 set -eu
@@ -23,6 +24,9 @@ files() {
     out="-p $project -f compose.yaml"
     if docker network inspect "$network" >/dev/null 2>&1; then
         out="$out -f compose.traefik.yaml"
+    fi
+    if [ -f compose.override.yaml ]; then
+        out="$out -f compose.override.yaml"
     fi
     printf '%s\n' "$out"
 }
