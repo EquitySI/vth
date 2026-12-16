@@ -7,19 +7,22 @@ the catalog parser changes, this is the one function that changes.
 
 It reads no disk and opens no network. The folder of a JS version is not opened here (a source
 reads one file, the index): ``stage`` reads the folder at install and the install is refused when
-its manifest is not the version the catalog lists; the CI of the repository checks every folder.
+its manifest is not the version, or the ``runtime``, the catalog lists; the CI of the repository
+checks every folder. A JS line's ``runtime`` is ``iframe`` or ``worker`` (``iframe`` when the line
+states none) and is taken from the line.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from vector_trading.extensions.catalog import CatalogEntry, parse_catalog
 from vector_trading.extensions.contracts import CATALOG_KIND_FOLDER, CATALOG_PATH, COPY_KINDS
 from vector_trading.extensions.entry import Image
-from vector_trading.extensions.manifest import JS_PLUGIN_SCHEMA
+from vector_trading.extensions.manifest import JS_PLUGIN_SCHEMA, JS_RUNTIMES, WORKER_HOST_API
 from vector_trading.services.plugin_sources.base import Asset, Listing
 
 __all__ = ["CATALOG_PATH", "Index", "read_index"]
@@ -35,19 +38,55 @@ class Index:
     entries: tuple[Listing, ...]
 
 
-def _declared(folder: str) -> str | None:
-    """The manifest a catalog line declares for its folder ``plugins/[<owner>/]<name>/<version>``:
-    the parser asks for the file of every folder, and the index holds none of them."""
+def _runtimes(text: str) -> dict[str, str]:
+    """The ``runtime`` each JS line of the document states, by the folder of each of its versions.
+    Read only once ``parse_catalog`` has parsed the document, so ``text`` is JSON of at most 1 MB;
+    a line of another shape maps nothing and the parser refuses it."""
+    out: dict[str, str] = {}
+    lines = json.loads(text).get("plugins")
+    for line in lines if isinstance(lines, list) else []:
+        versions = line.get("versions") if isinstance(line, dict) else None
+        runtime = line.get("runtime", "iframe") if isinstance(line, dict) else None
+        if not isinstance(versions, list) or runtime not in JS_RUNTIMES:
+            continue
+        for version in versions:
+            folder = version.get("folder") if isinstance(version, dict) else None
+            if isinstance(folder, str):
+                out[folder] = runtime
+    return out
+
+
+def _declared(folder: str, runtime: str) -> str | None:
+    """The manifest a catalog line declares for its folder ``plugins/[<owner>/]<name>/<version>``
+    and its ``runtime``: the parser asks for the file of every folder, and the index holds none of
+    them."""
     parts = folder.split("/")
     if len(parts) < 3 or parts[0] != "plugins":
         return None
-    return json.dumps(
-        {
-            "schema": JS_PLUGIN_SCHEMA, "name": parts[-2], "title": parts[-2],
-            "version": parts[-1], "entry": "index.html", "host_api": 1,
-            "sends": "declared by the catalog line; the manifest is read at install",
-        }
-    )  # fmt: skip
+    worker = runtime == "worker"
+    declared: dict[str, object] = {
+        "schema": JS_PLUGIN_SCHEMA, "name": parts[-2], "title": parts[-2],
+        "version": parts[-1], "entry": "main.js" if worker else "index.html",
+        "host_api": WORKER_HOST_API if worker else 1,
+        "sends": "declared by the catalog line; the manifest is read at install",
+    }  # fmt: skip
+    if worker:
+        declared["runtime"] = runtime
+    return json.dumps(declared)
+
+
+def _manifest_of(text: str) -> Callable[[str], str | None]:
+    """``manifest_of`` for ``parse_catalog``: the folders' runtimes are read on its first call,
+    after the parser has checked the size and the JSON of ``text``."""
+    runtimes: dict[str, str] | None = None
+
+    def manifest_of(folder: str) -> str | None:
+        nonlocal runtimes
+        if runtimes is None:
+            runtimes = _runtimes(text)
+        return _declared(folder, runtimes.get(folder, "iframe"))
+
+    return manifest_of
 
 
 def _base(entry: CatalogEntry) -> str:
@@ -71,8 +110,11 @@ def read_index(text: str, *, source_id: str, revision: str) -> Index:
     The size is at most 1 MB and every rule of ``parse_catalog`` holds: ``schema``, no repeated
     key, ids, versions, ``latest``, ``revision`` (a whole number of 1 or more) and
     ``generated_at`` (a UTC time) when stated, and the entry fields with their images (``.webp``,
-    ``.png`` or ``.jpg`` of the item's ``assets/`` folder, each with its SHA-256 and size)."""
-    catalog = parse_catalog(text, source_id=source_id, revision=revision, manifest_of=_declared)
+    ``.png`` or ``.jpg`` of the item's ``assets/`` folder, each with its SHA-256 and size), and
+    a JS line's ``runtime`` is ``iframe`` (also when absent) or ``worker``."""
+    catalog = parse_catalog(
+        text, source_id=source_id, revision=revision, manifest_of=_manifest_of(text)
+    )
     entries: list[Listing] = []
     for entry in catalog.plugins:
         shown = entry.listing

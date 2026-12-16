@@ -1,0 +1,8 @@
+{
+  "type": "plugin",
+  "entry": "plugins/equitysi/demo",
+  "remove": [
+    "1.0.0/index.html",
+    "1.0.0/style.css"
+  ]
+}
