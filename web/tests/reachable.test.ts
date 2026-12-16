@@ -19,6 +19,8 @@ const KEPT: Record<string, string> = {
   "screens/plugins/testing.ts": "test helper: the catalog, the offers and the fake API the tests of the Plugins screens share; the app never imports it",
   "design/tokens/css.ts": "test oracle: tokensCss() is the token sheet that tokens.test.ts and design-kit.test.tsx check the stylesheets against",
   "i18n/terms.ts": "test data: the quant and trading words that the completeness tests of every screen leave in English",
+  "plugins/worker/bridge.ts": "the worker runtime spike (PLG-48): its unit tests and the e2e harness load it; the app does not use it yet",
+  "plugins/worker/prelude.ts": "the worker runtime spike (PLG-48): the bridge and its tests load it; the app does not use it yet",
   "i18n/jsx-dev-runtime.ts": "the development JSX runtime: Vite and Vitest load `@lang/jsx-dev-runtime` by name (jsxImportSource in vite.config.ts), which no import shows",
 };
 

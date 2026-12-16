@@ -76,7 +76,8 @@ function watch(page: Page) {
     void dialog.dismiss();
   });
   return {
-    outside: () => seen.filter((url) => !url.startsWith(`${base}/`) && !url.startsWith("data:")),
+    // A picture is drawn from a `blob:` address of this page's own origin: no request leaves it.
+    outside: () => seen.filter((url) => !url.startsWith(`${base}/`) && !url.startsWith("data:") && !url.startsWith(`blob:${base}/`)),
     images: () => seen.filter((url) => /\.(png|jpe?g|webp|gif|svg)$/.test(url)),
     alerts: () => alerts,
   };
@@ -108,7 +109,7 @@ test("the list shows Official for equitysi and Community for any other owner, wi
   }
   await expect(row(page, "Binance spot").getByText("Official - EquitySI")).toBeVisible();
   await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(5);
-  for (const one of await pictures(page)) expect(one.src.startsWith(ASSETS)).toBe(true);
+  for (const one of await pictures(page)) expect(one.src.startsWith(`blob:${base}/`)).toBe(true);
   expect(seen.images().length).toBeGreaterThan(0);
   expect(seen.images().every((url) => url.startsWith(`${base}${ASSETS}`))).toBe(true);
   expect(seen.outside()).toEqual([]);
@@ -149,7 +150,7 @@ test("the description is text: a <script> in it is letters, never run, and no ta
   await expect(needs.getByText("stream.example.com")).toBeVisible();
   await expect(needs.getByText("market.read")).toBeVisible();
   await expect.poll(async () => (await pictures(page)).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(1);
-  for (const one of await pictures(page)) expect(one.src.startsWith(ASSETS)).toBe(true);
+  for (const one of await pictures(page)) expect(one.src.startsWith(`blob:${base}/`)).toBe(true);
   expect(seen.outside()).toEqual([]);
   await page.close();
 });

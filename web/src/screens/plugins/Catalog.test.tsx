@@ -176,12 +176,27 @@ describe("the detail", () => {
     expect(screen.getByText(/1\.1\.0: faster\./)).toBeInTheDocument();
   });
 
-  it("draws an image only from the asset route", async () => {
-    detail(`/plugins?item=${YAHOO.id}`);
-    await screen.findByText(/not bold/);
-    const sources = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src") ?? "");
-    expect(sources.length).toBeGreaterThan(0);
-    expect(sources.every((src) => src.startsWith("/api/v1/plugins/assets/"))).toBe(true);
+  it("draws an image only from the asset route, read with X-Requested-By", async () => {
+    const reads = vi.fn(async (_url: string, _init?: RequestInit) => new Response("png", { headers: { "content-type": "image/png" } }));
+    const made = vi.fn((_blob: Blob | MediaSource) => `blob:http://vth.lan/${made.mock.calls.length}`);
+    vi.stubGlobal("fetch", reads);
+    vi.spyOn(URL, "createObjectURL").mockImplementation(made);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    try {
+      detail(`/plugins?item=${YAHOO.id}`);
+      await screen.findByText(/not bold/);
+      await vi.waitFor(() => expect(document.querySelectorAll("img").length).toBeGreaterThan(0));
+      const sources = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src") ?? "");
+      expect(sources.every((src) => src.startsWith("blob:"))).toBe(true);
+      expect(reads.mock.calls.length).toBeGreaterThan(0);
+      for (const [url, init] of reads.mock.calls) {
+        expect(url.startsWith("/api/v1/plugins/assets/")).toBe(true);
+        expect(init?.headers).toMatchObject({ "X-Requested-By": "vth-ui" });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 
   it("names the owner: Official for equitysi, Community for anyone else", async () => {
