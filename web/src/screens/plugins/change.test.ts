@@ -13,6 +13,8 @@ import {
   stagesOf,
   stripText,
   versionText,
+  WORKER_LABEL,
+  workerLabelOf,
   type ChangeFlow,
   type Review,
 } from "./change";
@@ -35,6 +37,28 @@ describe("the review", () => {
     expect(versionText(review({ from_version: "1.0.0" }, "update"))).toBe("1.0.0 to 1.1.0");
     expect(mainLabel(review({ from_version: "1.1.0", to_version: "1.0.0" }, "use"))).toBe("Use equitysi/yahoo-chart 1.0.0 (3f9a7c1)");
     expect(mainLabel(review({}, "remove"))).toBe("Remove equitysi/yahoo-chart");
+  });
+});
+
+describe("the worker label", () => {
+  const worker = { permissions: ["system.read", "usage.read"], connect: [], sends: "Nothing.", host_api: 4, runtime: "worker" };
+
+  it("labels a worker plugin with no connect, and only that", () => {
+    const one = review({ manifest: worker });
+    expect(one.runtime).toBe("worker");
+    expect(workerLabelOf(one)).toBe("Runs without a page: can read system and usage data and cannot send it anywhere");
+    expect(WORKER_LABEL).toBe(workerLabelOf(one));
+  });
+
+  it("gives no label to an iframe plugin, a worker that connects out, or a manifest without a runtime", () => {
+    expect(review().runtime).toBe("iframe");
+    expect(workerLabelOf(review())).toBeNull();
+    const iframe = { ...worker, runtime: "iframe" };
+    const connects = { ...worker, permissions: ["market.read"], connect: ["https://api.demo-feed.com"] };
+    const spelled = { ...worker, runtime: "Worker" };
+    expect(workerLabelOf(review({ manifest: iframe }))).toBeNull();
+    expect(workerLabelOf(review({ manifest: connects }))).toBeNull();
+    expect(workerLabelOf(review({ manifest: spelled }))).toBeNull();
   });
 });
 

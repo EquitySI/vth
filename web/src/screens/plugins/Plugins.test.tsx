@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginsApi } from "../../api/plugins";
@@ -187,6 +187,20 @@ describe("the review", () => {
     expect(main).toBeDisabled();
     fireEvent.click(within(modal).getByRole("checkbox", { name: "I chose this withdrawn version on purpose" }));
     expect(main).toBeEnabled();
+  });
+
+  it("labels a worker plugin's review, and not an iframe plugin's", async () => {
+    const label = "Runs without a page: can read system and usage data and cannot send it anywhere";
+    const manifest = { permissions: ["system.read"], connect: [], sends: "Nothing.", host_api: 4, runtime: "worker" };
+    const api = fakeApi({ review: (request) => prepared(request, { manifest }) });
+    view(api, "/plugins?change=install:equitysi/yahoo-chart@1.1.0");
+    const modal = await dialog();
+    expect(await within(modal).findByText(label)).toBeInTheDocument();
+    cleanup();
+    view(fakeApi(), "/plugins?change=install:equitysi/yahoo-chart@1.1.0");
+    const plain = await dialog();
+    await within(plain).findByRole("button", { name: /^Install equitysi\/yahoo-chart/ });
+    expect(within(plain).queryByText(label)).toBeNull();
   });
 
   it("shows the code banner and its box before code that runs", async () => {
