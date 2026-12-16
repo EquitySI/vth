@@ -193,7 +193,8 @@ web-e2e:
 
 # The site in Docker (docs/docker.md): the home folder (VT_HOME_DIR, default ~/.vth) is created on the host
 # and mounted into the container; VT_HOST and VT_PORT choose the address (default 0.0.0.0:8976). Behind Traefik
-# (the network traefik-network exists) the route file is used too, and the target prints how to open the site.
+# (the network traefik-network exists) the route file is used too, then compose.override.yaml when it exists;
+# VT_COMPOSE_FILES replaces that list (scripts/docker_files.sh). The target prints how to open the site.
 docker-up:
 	@mkdir -p "$${VT_HOME_DIR:-$$HOME/.vth}"
 	@files="$$(sh scripts/docker_files.sh files)"; \

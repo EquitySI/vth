@@ -10,7 +10,9 @@ make docker-down        # stops it; ~/.vth stays
 ```
 
 `make docker-up` also uses the Traefik route (below) when the Docker network `traefik-network` exists on the
-computer; `VT_COMPOSE_FILES="compose.yaml"` (or any list of files) overrides that choice.
+computer, and `compose.override.yaml` (last) when that file is next to `compose.yaml`; it prints the
+`docker compose` command it runs. `VT_COMPOSE_FILES="compose.yaml"` (or any list of files) replaces that
+choice, the override file included: name it in the list to keep it.
 
 Without `make`: `mkdir -p ~/.vth && docker compose up -d --build`.
 
@@ -21,7 +23,7 @@ Without `make`: `mkdir -p ~/.vth && docker compose up -d --build`.
 | `VT_HOME_DIR` | `~/.vth` | The folder on the host that is the home of the server (`VT_HOME=/vth` inside). |
 | `VT_HOST` | `0.0.0.0` | The address the port is published on. Use `127.0.0.1` to keep the site on this computer. |
 | `VT_PORT` | `8976` | The port of the site, inside the container and on the host. |
-| `VT_TRAEFIK_HOST` | `vector-trading.equitysi.local` | The host name of the Traefik route (below). |
+| `VT_TRAEFIK_HOST` | `vth.equitysi.local` | The host name of the Traefik route (below). |
 | `VT_UID`, `VT_GID` | `1000` | The user the container runs as; set them to `id -u` and `id -g` when yours differ, so the files in `~/.vth` are yours. |
 
 `vth serve` itself reads `VT_HOST` and `VT_PORT` when `--host` and `--port` are not given. A bare `vth serve`
@@ -87,6 +89,48 @@ The image holds no harness. To use one from the container, mount its folder and 
 `-v /opt/tools/claude:/harness/claude` with `VT_CLAUDE_HOME=/harness/claude` in a `compose.override.yaml`.
 Keep credentials in the mounted folders: never write one into an image.
 
+## Harness CLIs in the container
+
+To run the CLIs installed on the host (`claude`, `agy`, `codex`) inside the container, opt in to
+`compose.harness.example.yaml`. It is not used unless you name it:
+
+```bash
+cp compose.harness.example.yaml compose.harness.yaml
+# set the five variables below in .env (next to compose.yaml) or in the shell, then:
+VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
+VT_COMPOSE_FILES="compose.yaml compose.harness.yaml" make docker-up        # without Traefik
+```
+
+Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.env`: put
+`VT_COMPOSE_FILES` in the shell. Every path comes from a variable, and an unset one stops
+`docker compose` with its name (`required variable VT_HARNESS_AGY_BIN is missing a value`).
+
+| Variable | On the host | In the container | Mode |
+|---|---|---|---|
+| `VT_HARNESS_CLAUDE_BIN` | the `claude` program (one file) | `/usr/local/bin/claude` | read-only |
+| `VT_HARNESS_AGY_BIN` | the `agy` program (one file) | `/usr/local/bin/agy` | read-only |
+| `VT_HARNESS_CODEX_BIN` | the `codex` program (one file) | `/usr/local/bin/codex` | read-only |
+| `VT_HARNESS_CLAUDE_DIR` | the state folder of `claude` (its `~/.claude`) | `/tmp/.claude` | read-write |
+| `VT_HARNESS_GEMINI_DIR` | the state folder of `agy` (its `~/.gemini`) | `/tmp/.gemini` | read-write |
+
+- **Programs are read-only** single files on `PATH`: nothing in the container can replace them. Point each
+  variable at the real, self-contained executable (for `claude`, the file in
+  `~/.local/share/claude/versions/`; for `codex`, the `bin/codex` of its release), not at a launcher script
+  or a symlink that needs other files. When the host updates a CLI to a new path, change the variable and run
+  `make docker-up` again.
+- **State folders are read-write** because the CLIs write their settings, sessions and refreshed logins there.
+  `HOME` is `/tmp` in the container and it runs as `VT_UID:VT_GID`, so they land in `/tmp/.claude` and
+  `/tmp/.gemini`, and the host folders must belong to that user.
+- **Logins.** A CLI keeps its login in its state folder or in the keyring of the host. The container has no
+  keyring, and `codex` keeps its state in `~/.codex`, which is not mounted, so a CLI may need a one-time login
+  inside the container: `docker exec -it vth claude`, then `/login`. A login kept in a mounted folder
+  survives a rebuild; one written elsewhere in `/tmp` does not.
+
+**Security.** vth has no login. Anything that can run a command in the container (a bot, a plugin, an alpha,
+anyone who reaches the site) can run these CLIs with their logins and read or change their state folders. Use
+it only where you would let those run as you. Never mount the Docker socket, a whole home folder, SSH keys,
+cloud credentials or a keyring, and never write a secret into the compose file or `.env`.
+
 ## Behind Traefik
 
 ```bash
@@ -94,7 +138,7 @@ make docker-up          # adds compose.traefik.yaml by itself when traefik-netwo
 docker compose -p vector-trading -f compose.yaml -f compose.traefik.yaml up -d      # the same, by hand
 ```
 
-The route is `Host(`vector-trading.equitysi.local`)` on the `web` entrypoint, to port `VT_PORT`, on the external
+The route is `Host(`vth.equitysi.local`)` on the `web` entrypoint, to port `VT_PORT`, on the external
 network `traefik-network`. Set `VT_TRAEFIK_HOST` for another name. The server has no login: use this only behind
 authentication or on a trusted network.
 
@@ -104,8 +148,8 @@ cannot find it until the computer that runs the browser knows the address of the
 Traefik; `make docker-up` prints the line:
 
 ```
-192.168.1.107 vector-trading.equitysi.local
+192.168.1.107 vth.equitysi.local
 ```
 
-Check the route without a browser: `curl -H 'Host: vector-trading.equitysi.local' http://<traefik host>/healthz`.
+Check the route without a browser: `curl -H 'Host: vth.equitysi.local' http://<traefik host>/healthz`.
 If that answers but the browser does not, the hosts line is missing on the browser's computer.

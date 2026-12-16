@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST_VARIABLE = "${VT_TRAEFIK_HOST:-"
-DEFAULT_HOST = "vector-trading.equitysi.local"
+DEFAULT_HOST = "vth.equitysi.local"
 RULE = "traefik.http.routers.vector-trading.rule"
 
 
