@@ -22,7 +22,7 @@ from typing import Any, Final
 import polars as pl
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.extensions.manifest import JsPluginManifest
+from vector_trading.extensions.manifest import WORKER_ENTRY_MAX_BYTES, JsPluginManifest
 from vector_trading.services import data
 from vector_trading.services.js_plugin_layout import (
     CURRENT_FILE,
@@ -63,6 +63,7 @@ __all__ = [
     "NotFound",
     "PluginRefused",
     "canonical_id",
+    "check_words",
     "csp",
     "datasets",
     "find",
@@ -205,6 +206,8 @@ BROKER_SHIM_SOURCE: Final = """  window.vth.broker = {
 """
 
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+#: A dataset id as ``services.data`` names one (its ``ID_RE``, read whole).
+_DATASET = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _ALLOWED = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -281,8 +284,14 @@ def find(root: Path, name: str, version: str | None = None) -> Installed:
         raise NotFound(name)
     try:
         manifest = read_manifest(directory, split_id(name)[1])
+        too_large = (
+            manifest.runtime == "worker"
+            and (directory / manifest.entry).stat().st_size > WORKER_ENTRY_MAX_BYTES
+        )
     except (ConfigError, OSError, UnicodeDecodeError) as exc:
         raise NotFound(name) from exc
+    if too_large:
+        raise NotFound(name)  # a worker plugin is one script of at most 1 MB (Spec 41 section 8.1)
     return Installed(directory, directory.name, manifest)
 
 
@@ -382,6 +391,24 @@ def _iso(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
+def check_words(
+    settings: Settings, plugin: Installed, dataset: str, symbols: list[str] | None
+) -> None:
+    """The closed vocabulary of ``market.history`` and ``market.subscribe`` (Spec 41 section 8.4):
+    ``dataset`` is an id that ``datasets`` lists and every symbol is one of that dataset's symbols.
+    ``ValueError`` (``INVALID``) for a name that is not a dataset id or a symbol that is not
+    listed, ``NotFound`` for a dataset id that is not listed; both before any read, so no string
+    of a plugin reaches a reader but a name this host listed itself."""
+    if not isinstance(dataset, str) or not _DATASET.fullmatch(dataset):
+        raise ValueError("dataset is not a dataset id")
+    listed = {row["id"]: row for row in datasets(settings, plugin)}
+    if dataset not in listed:
+        raise NotFound(dataset)
+    known = set(listed[dataset]["symbols"])
+    if any(not isinstance(symbol, str) or symbol not in known for symbol in symbols or []):
+        raise ValueError("a symbol is not one of the dataset's symbols")
+
+
 def history(
     settings: Settings,
     plugin: Installed,
@@ -391,15 +418,13 @@ def history(
     end: str | None,
     limit: int | None,
 ) -> dict[str, list[Any]]:
-    """Columnar bars sorted by symbol then time; the most recent ``limit`` rows when cut."""
+    """Columnar bars sorted by symbol then time; the most recent ``limit`` rows when cut. The
+    dataset and the symbols keep to ``check_words`` first."""
     _need_market(plugin)
     count = HISTORY_DEFAULT if limit is None else limit
     if not 1 <= count <= HISTORY_MAX:
         raise ValueError(f"limit must be 1 to {HISTORY_MAX}")
-    try:
-        data._path(settings, dataset)
-    except (ConfigError, DataError) as exc:
-        raise NotFound(dataset) from exc
+    check_words(settings, plugin, dataset, symbols)
     try:
         frame = data.read_frame(settings, dataset, symbols or None, start, end)
     except DataError:
