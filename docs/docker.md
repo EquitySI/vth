@@ -87,6 +87,48 @@ The image holds no harness. To use one from the container, mount its folder and 
 `-v /opt/tools/claude:/harness/claude` with `VT_CLAUDE_HOME=/harness/claude` in a `compose.override.yaml`.
 Keep credentials in the mounted folders: never write one into an image.
 
+## Harness CLIs in the container
+
+To run the CLIs installed on the host (`claude`, `agy`, `codex`) inside the container, opt in to
+`compose.harness.example.yaml`. It is not used unless you name it:
+
+```bash
+cp compose.harness.example.yaml compose.harness.yaml
+# set the five variables below in .env (next to compose.yaml) or in the shell, then:
+VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
+VT_COMPOSE_FILES="compose.yaml compose.harness.yaml" make docker-up        # without Traefik
+```
+
+Use the same `VT_COMPOSE_FILES` for `make docker-down`. `make` does not read `.env`: put
+`VT_COMPOSE_FILES` in the shell. Every path comes from a variable, and an unset one stops
+`docker compose` with its name (`required variable VT_HARNESS_AGY_BIN is missing a value`).
+
+| Variable | On the host | In the container | Mode |
+|---|---|---|---|
+| `VT_HARNESS_CLAUDE_BIN` | the `claude` program (one file) | `/usr/local/bin/claude` | read-only |
+| `VT_HARNESS_AGY_BIN` | the `agy` program (one file) | `/usr/local/bin/agy` | read-only |
+| `VT_HARNESS_CODEX_BIN` | the `codex` program (one file) | `/usr/local/bin/codex` | read-only |
+| `VT_HARNESS_CLAUDE_DIR` | the state folder of `claude` (its `~/.claude`) | `/tmp/.claude` | read-write |
+| `VT_HARNESS_GEMINI_DIR` | the state folder of `agy` (its `~/.gemini`) | `/tmp/.gemini` | read-write |
+
+- **Programs are read-only** single files on `PATH`: nothing in the container can replace them. Point each
+  variable at the real, self-contained executable (for `claude`, the file in
+  `~/.local/share/claude/versions/`; for `codex`, the `bin/codex` of its release), not at a launcher script
+  or a symlink that needs other files. When the host updates a CLI to a new path, change the variable and run
+  `make docker-up` again.
+- **State folders are read-write** because the CLIs write their settings, sessions and refreshed logins there.
+  `HOME` is `/tmp` in the container and it runs as `VT_UID:VT_GID`, so they land in `/tmp/.claude` and
+  `/tmp/.gemini`, and the host folders must belong to that user.
+- **Logins.** A CLI keeps its login in its state folder or in the keyring of the host. The container has no
+  keyring, and `codex` keeps its state in `~/.codex`, which is not mounted, so a CLI may need a one-time login
+  inside the container: `docker exec -it vth claude`, then `/login`. A login kept in a mounted folder
+  survives a rebuild; one written elsewhere in `/tmp` does not.
+
+**Security.** vth has no login. Anything that can run a command in the container (a bot, a plugin, an alpha,
+anyone who reaches the site) can run these CLIs with their logins and read or change their state folders. Use
+it only where you would let those run as you. Never mount the Docker socket, a whole home folder, SSH keys,
+cloud credentials or a keyring, and never write a secret into the compose file or `.env`.
+
 ## Behind Traefik
 
 ```bash

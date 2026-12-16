@@ -1,0 +1,37 @@
+# Opt-in: the harness CLIs installed on the host (claude, agy, codex), used inside the vth container.
+# Copy it to compose.harness.yaml, set the five variables (in .env or the shell) and start with
+#   VT_COMPOSE_FILES="compose.yaml compose.traefik.yaml compose.harness.yaml" make docker-up
+# (leave compose.traefik.yaml out without Traefik). See docs/docker.md, "Harness CLIs in the container".
+#
+#   VT_HARNESS_CLAUDE_BIN  the claude program on the host (one self-contained file)  -> /usr/local/bin/claude, read-only
+#   VT_HARNESS_AGY_BIN     the agy program on the host                               -> /usr/local/bin/agy, read-only
+#   VT_HARNESS_CODEX_BIN   the codex program on the host                             -> /usr/local/bin/codex, read-only
+#   VT_HARNESS_CLAUDE_DIR  the claude state folder on the host (its ~/.claude)       -> /tmp/.claude, read-write
+#   VT_HARNESS_GEMINI_DIR  the gemini/agy state folder on the host (its ~/.gemini)   -> /tmp/.gemini, read-write
+#
+# HOME is /tmp in the container (compose.yaml) and the container runs as VT_UID:VT_GID, so the state
+# folders must belong to that user. Anything that can run a command in the container (a bot, a plugin,
+# anyone who reaches the site: vth has no login) can run these CLIs and read or change their state
+# folders, logins included. Never mount the Docker socket, a whole home folder, SSH keys, cloud
+# credentials or a keyring, and never write a secret into this file.
+services:
+  app:
+    volumes:
+      - type: bind
+        source: ${VT_HARNESS_CLAUDE_BIN:?set VT_HARNESS_CLAUDE_BIN to the claude program on the host, see docs/docker.md}
+        target: /usr/local/bin/claude
+        read_only: true
+      - type: bind
+        source: ${VT_HARNESS_AGY_BIN:?set VT_HARNESS_AGY_BIN to the agy program on the host, see docs/docker.md}
+        target: /usr/local/bin/agy
+        read_only: true
+      - type: bind
+        source: ${VT_HARNESS_CODEX_BIN:?set VT_HARNESS_CODEX_BIN to the codex program on the host, see docs/docker.md}
+        target: /usr/local/bin/codex
+        read_only: true
+      - type: bind
+        source: ${VT_HARNESS_CLAUDE_DIR:?set VT_HARNESS_CLAUDE_DIR to the claude state folder on the host, see docs/docker.md}
+        target: /tmp/.claude
+      - type: bind
+        source: ${VT_HARNESS_GEMINI_DIR:?set VT_HARNESS_GEMINI_DIR to the gemini state folder on the host, see docs/docker.md}
+        target: /tmp/.gemini
