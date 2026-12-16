@@ -426,7 +426,17 @@ test.afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-const readState = (page: Page): Promise<State | null> => page.evaluate(() => (window as unknown as { vthState?: State }).vthState ?? null).catch(() => null);
+/** `promise`, or `fallback` after `ms`: a page that is navigating or a popup that will not close never stalls a case (its
+ *  counts are still read, and a stalled close of the browser leaves a log the count cannot read, which fails the case). */
+const bounded = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
+  Promise.race([promise.catch(() => fallback), new Promise<T>((done) => setTimeout(() => done(fallback), ms))]);
+
+const readState = (page: Page): Promise<State | null> =>
+  bounded(
+    page.evaluate(() => (window as unknown as { vthState?: State }).vthState ?? null),
+    2000,
+    null,
+  );
 
 /** One leg of a case in a fresh page: its listeners and the page's state. The listeners stay open until the browser has
  *  closed: what a page sends as it closes (a beacon, a deferred fetch) counts, and their ports are in the browser's log. */
@@ -447,7 +457,7 @@ async function leg(context: BrowserContext, one: Case, which: Leg, run: number, 
   try {
     const id = String(pages.size + 1);
     pages.set(id, params);
-    await page.goto(`${siteBase}/${which}?page=${id}`, { waitUntil: "load" });
+    await page.goto(`${siteBase}/${which}?page=${id}`, { waitUntil: "load", timeout: 15_000 });
     for (let tick = 0; tick < 80; tick += 1) {
       state = (await readState(page)) ?? state;
       if (state && state.notes.length > 0 && (which === "control" || state.pong > 0)) break;
@@ -457,7 +467,7 @@ async function leg(context: BrowserContext, one: Case, which: Leg, run: number, 
     await page.waitForTimeout(1500);
     state = (await readState(page)) ?? state;
   } finally {
-    for (const other of context.pages()) await other.close().catch(() => undefined);
+    for (const other of context.pages()) await bounded(other.close(), 5000, undefined);
   }
   return { heard, state: state ?? { notes: [], pong: 0, valid: 0, invalid: 0, broadcast: 0, relayed: 0 } };
 }
@@ -485,8 +495,8 @@ async function measure(browser: Browser, one: Case): Promise<Record<Leg, Seen>> 
       legs.push({ which, heard: got.heard, state: got.state });
     }
   } finally {
-    await context.browser()?.close();
-    await context.close().catch(() => undefined);
+    await bounded(context.browser()?.close() ?? Promise.resolve(), 15_000, undefined);
+    await bounded(context.close(), 15_000, undefined);
   }
   // The counts are read once the browser has closed and had a moment to send what it held.
   await new Promise((wait) => setTimeout(wait, 500));
