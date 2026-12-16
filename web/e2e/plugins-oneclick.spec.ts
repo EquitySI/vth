@@ -71,7 +71,8 @@ function watch(page: Page) {
   page.on("request", (request) => seen.push(`${request.method()} ${request.url()}`));
   return {
     applies: () => seen.filter((line) => line.startsWith("POST ") && line.endsWith("/api/v1/plugins/changes/apply")).length,
-    outside: () => seen.filter((line) => !line.split(" ")[1]!.startsWith(base) && !line.split(" ")[1]!.startsWith("data:")),
+    // A picture is drawn from a `blob:` address of this page's own origin: no request leaves it.
+    outside: () => seen.filter((line) => !line.split(" ")[1]!.startsWith(base) && !line.split(" ")[1]!.startsWith("data:") && !line.split(" ")[1]!.startsWith(`blob:${base}/`)),
   };
 }
 

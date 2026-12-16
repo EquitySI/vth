@@ -1,8 +1,9 @@
 """The plugin catalog of the Plugins e2e specs: a git repository on disk that stands for the
 community repository, read with no network.
 
-``python web/e2e/plugin_catalog.py <work> serve <port>`` builds the repository once under
-``<work>`` and runs ``vth serve`` on 127.0.0.1 with the source list replaced by that repository:
+``python web/e2e/plugin_catalog.py <work> serve <port> [<serve options>...]`` builds the repository
+once under ``<work>`` and runs ``vth serve`` on 127.0.0.1 (with the options given, such as
+``--allow-host``) with the source list replaced by that repository:
 the catalog and its files are read from the working tree, and the folders are staged with git
 over ``file://``. ``python web/e2e/plugin_catalog.py <work> cli <args...>`` runs one ``vth``
 command against the same repository, as if a person typed it on this terminal, so a spec can run
@@ -425,7 +426,8 @@ def main() -> None:
     if mode in ("serve", "paired"):
         if mode == "paired":
             _pairable(work)
-        args = ["serve", "--host", "127.0.0.1", "--port", rest[0], "--home", str(work / "home")]
+        home = ["--home", str(work / "home")]
+        args = ["serve", "--host", "127.0.0.1", "--port", rest[0], *home, *rest[1:]]
     elif mode == "cli":
         # The spec stands for the person at the terminal: the typed name is in argv already.
         runner._leads_terminal = lambda: True  # type: ignore[assignment]

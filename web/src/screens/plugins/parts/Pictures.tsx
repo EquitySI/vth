@@ -1,12 +1,14 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { readAsset } from "../../../api/plugins";
 import { Icon } from "../../../design/primitives";
 import css from "./cover.module.css";
 import viewer from "./shotviewer.module.css";
 
-// The pictures of a catalog item (PLG-30, the PLG-29 design). An image is only ever an `<img>` of the core's asset
-// route (`/api/v1/plugins/assets/<source>/<revision>/<path>`): the core serves a file the cached catalog lists, after
-// its SHA-256 and size check, so no request leaves the origin. The three states of a picture: loading (a quiet block),
-// failed (the alt text and "Image unavailable") and shown.
+// The pictures of a catalog item (PLG-30, the PLG-29 design). An image is only ever read from the core's asset route
+// (`/api/v1/plugins/assets/<source>/<revision>/<path>`): the core serves a file the cached catalog lists, after its
+// SHA-256 and size check, so no request leaves the origin. The page reads it with `X-Requested-By` (an `<img>` cannot
+// send it, and without it a plain-http page on a LAN address is refused) and draws the bytes from a `blob:` address.
+// The three states of a picture: loading (a quiet block), failed (the alt text and "Image unavailable") and shown.
 
 export type CoverSize = "row" | "hero" | "shot";
 
@@ -20,12 +22,43 @@ export interface CoverProps {
   size?: CoverSize | undefined;
 }
 
+type Shown = "loading" | "ok" | "failed";
+
+/** The bytes of one asset address as a `blob:` address of this page, revoked when the address changes or the picture
+ *  goes; null while it loads or when the read failed. */
+function useAsset(url: string | null, onFail: () => void): string | null {
+  const [src, setSrc] = useState<{ url: string; blob: string } | null>(null);
+  const fail = useRef(onFail);
+  fail.current = onFail;
+  useEffect(() => {
+    if (url === null || !isAssetUrl(url)) return undefined;
+    const stop = new AbortController();
+    let made: string | null = null;
+    readAsset(url, stop.signal).then(
+      (blob) => {
+        if (stop.signal.aborted) return;
+        made = URL.createObjectURL(blob);
+        setSrc({ url, blob: made });
+      },
+      () => {
+        if (!stop.signal.aborted) fail.current();
+      },
+    );
+    return () => {
+      stop.abort();
+      if (made !== null) URL.revokeObjectURL(made);
+    };
+  }, [url]);
+  return src !== null && src.url === url ? src.blob : null;
+}
+
 export function Cover({ url, alt, size = "row" }: CoverProps) {
-  const [state, setState] = useState<{ url: string | null; shown: "loading" | "ok" | "failed" }>({ url, shown: "loading" });
+  const [state, setState] = useState<{ url: string | null; shown: Shown }>({ url, shown: "loading" });
   const shown = state.url === url ? state.shown : "loading";
   if (state.url !== url) {
     setState({ url, shown: "loading" });
   }
+  const src = useAsset(url, () => setState({ url, shown: "failed" }));
   if (url === null || !isAssetUrl(url)) {
     return (
       <span className={css.cover} data-size={size} data-state="none" role="img" aria-label={alt || "No picture"}>
@@ -48,17 +81,18 @@ export function Cover({ url, alt, size = "row" }: CoverProps) {
   }
   return (
     <span className={css.cover} data-size={size} data-state={shown} aria-busy={shown === "loading" || undefined}>
-      <img
-        className={css.image}
-        src={url}
-        alt={alt}
-        loading={size === "hero" ? "eager" : "lazy"}
-        decoding="async"
-        referrerPolicy="no-referrer"
-        draggable={false}
-        onLoad={() => setState({ url, shown: "ok" })}
-        onError={() => setState({ url, shown: "failed" })}
-      />
+      {src === null ? null : (
+        <img
+          className={css.image}
+          src={src}
+          alt={alt}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onLoad={() => setState({ url, shown: "ok" })}
+          onError={() => setState({ url, shown: "failed" })}
+        />
+      )}
     </span>
   );
 }

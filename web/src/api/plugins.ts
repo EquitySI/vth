@@ -3,7 +3,9 @@
  *  The page reads the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
  *  (`GET /api/v1/plugins/changes`) and the entry text of one item (`GET /api/v1/plugins/entry?id=`). A change is two
  *  calls: `prepare` shows and keeps the plan, `apply` runs exactly that plan, and the page calls `apply` only from the
- *  confirm button of its review. Every change call sends `X-Requested-By: vth-ui` and JSON; the session cookie the
+ *  confirm button of its review. Every call, read or change, sends `X-Requested-By: vth-ui`, and a change call JSON:
+ *  a browser sends no `Sec-Fetch-Site` to a plain-http page on a LAN address or name, and the server's read rule lets
+ *  a read of `/api/` through there only with that header (docs/server_access.md). The session cookie the
  *  first `prepare` sets is sent back by the browser, and the `confirm_id` lives only in the page's memory. A Python
  *  package, a profile or a dataset changes only from a page paired by the code the server shows on its terminal
  *  (`session/pair`, `session/confirm`); the page sends the typed code once and keeps none of it. Nothing here
@@ -176,34 +178,42 @@ function refusalOf(status: number, body: unknown): ApiError {
 /** The reason word of a refusal (`confirm_expired`, `commit_moved`, ...), or null. */
 export const reasonOf = (error: ErrorView): string | null => error.problems.find((problem) => problem.field === "reason")?.message ?? null;
 
-async function call<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
-  let response: Response;
+/** The header of every call to `/api/`: what the server's read rule accepts where the browser sends no Fetch
+ *  Metadata, and the word the change API needs (docs/api/plugins-changes.md, the guard). */
+const READ_HEADERS = { "X-Requested-By": "vth-ui" } as const;
+
+/** The headers of every change call: the CSRF word and JSON. */
+const CHANGE_HEADERS = { ...READ_HEADERS, "Content-Type": "application/json" } as const;
+
+/** One call of this server; a POST with `body` sends it as JSON. */
+async function send(path: string, body: string | null, signal?: AbortSignal): Promise<Response> {
+  const init: RequestInit = body === null ? { headers: READ_HEADERS } : { method: "POST", headers: CHANGE_HEADERS, body };
   try {
-    response = await fetch(path, { ...init, credentials: "same-origin", ...(signal ? { signal } : {}) });
+    return await fetch(path, { ...init, credentials: "same-origin", ...(signal ? { signal } : {}) });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new ApiError({ code: "NETWORK", message: "Cannot reach the PC.", problems: [], retryable: true, command: null });
   }
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw refusalOf(response.status, body);
-  return body as T;
 }
 
-/** The headers of every change call: the CSRF word and JSON (docs/api/plugins-changes.md, the guard). */
-const CHANGE_HEADERS = { "X-Requested-By": "vth-ui", "Content-Type": "application/json" } as const;
+async function call<T>(path: string, body: string | null = null, signal?: AbortSignal): Promise<T> {
+  const response = await send(path, body, signal);
+  const answer: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw refusalOf(response.status, answer);
+  return answer as T;
+}
 
-const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> =>
-  call<T>(path, { method: "POST", headers: CHANGE_HEADERS, body: JSON.stringify(body) }, signal);
+const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> => call<T>(path, JSON.stringify(body), signal);
 
 /** Every item of the catalog, of every kind, next to what is installed. */
-export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> => call<CatalogListing>("/api/v1/plugins/catalog?kind=all", {}, signal);
+export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> => call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
 
 /** What this machine offers by click, per kind. */
-export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> => call<ChangeOffers>("/api/v1/plugins/changes", {}, signal);
+export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> => call<ChangeOffers>("/api/v1/plugins/changes", null, signal);
 
 /** The description, the changelog and the pictures of one item. */
 export const readEntryText = (id: string, signal?: AbortSignal): Promise<CatalogEntryText> =>
-  call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, {}, signal);
+  call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, null, signal);
 
 /** Reads the change and keeps its plan on the server; changes nothing. */
 export const prepareChange = (request: ChangeRequest, signal?: AbortSignal): Promise<ChangePrepared> =>
@@ -213,7 +223,21 @@ export const prepareChange = (request: ChangeRequest, signal?: AbortSignal): Pro
 export const applyChange = (confirmId: string): Promise<{ job_id: string }> => post<{ job_id: string }>("/api/v1/plugins/changes/apply", { confirm_id: confirmId });
 
 export const readJob = (jobId: string, signal?: AbortSignal): Promise<ChangeJobState> =>
-  call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, { headers: { "X-Requested-By": "vth-ui" } }, signal);
+  call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, null, signal);
+
+/** The media types the asset route serves: a `blob:` address of anything else (an SVG, a page) would be a document of
+ *  this page's origin. */
+const PICTURE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+/** One picture of the asset route (`/api/v1/plugins/assets/...`), read with the header: an `<img>` cannot send it,
+ *  so the page draws the bytes from a `blob:` address of its own. Only a PNG, JPEG or WebP comes back. */
+export async function readAsset(url: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await send(url, null, signal);
+  if (!response.ok) throw refusalOf(response.status, await response.json().catch(() => null));
+  const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!PICTURE_TYPES.has(type)) throw refusalOf(415, { message: `the asset route answered ${type || "no type"}, not a picture` });
+  return new Blob([await response.arrayBuffer()], { type });
+}
 
 /** Keeps a plugin at a version (`version` null unpins). One click, no review. */
 export const pinPlugin = (name: string, version: string | null, kind: ChangeKind = "js"): Promise<{ pinned: boolean; version: string | null }> =>

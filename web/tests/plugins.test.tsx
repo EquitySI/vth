@@ -55,6 +55,8 @@ function serve(over: Partial<Omit<Server, "calls">> = {}) {
       if (url === "/api/v1/plugins/changes/prepare") return json(prepared(JSON.parse(String(init?.body))));
       if (url.startsWith("/api/v1/plugins/entry")) return json(ENTRY);
       if (url.startsWith("/api/v1/plugins-js")) return json({ items: [] });
+      // A picture stays loading, as an `<img>` does in jsdom: its words are those of the list.
+      if (url.startsWith("/api/v1/plugins/assets/")) return new Promise<Response>(() => undefined);
       return json({ code: "NOT_FOUND", message: "no route" }, 404);
     }),
   );

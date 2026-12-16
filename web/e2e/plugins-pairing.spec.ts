@@ -73,7 +73,8 @@ function watch(page: Page) {
   page.on("request", (request) => seen.push(`${request.method()} ${request.url()}`));
   return {
     pairs: () => seen.filter((line) => line === `POST ${base}/api/v1/plugins/session/pair`).length,
-    outside: () => seen.filter((line) => !line.split(" ")[1]!.startsWith(base) && !line.split(" ")[1]!.startsWith("data:")),
+    // A picture is drawn from a `blob:` address of this page's own origin: no request leaves it.
+    outside: () => seen.filter((line) => !line.split(" ")[1]!.startsWith(base) && !line.split(" ")[1]!.startsWith("data:") && !line.split(" ")[1]!.startsWith(`blob:${base}/`)),
   };
 }
 
@@ -174,8 +175,10 @@ test("a profile and a dataset: one pairing, install each by click through the re
   // A new browser has no paired cookie: it pairs again.
   const { page, seen } = await plugins(browser, "profile");
   const dialog = page.getByRole("dialog");
+  // Counted before the click: the page asks for the code at once, and it can be on the terminal before the click ends.
+  const before = codes().length;
   await row(page, "Tight spot").getByRole("button", { name: "Install Tight spot" }).click();
-  const code = await pair(dialog, codes().length);
+  const code = await pair(dialog, before);
   await expect(dialog.getByText("What it changes")).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("Market profile", { exact: true })).toBeVisible();
   await expect(dialog.getByText("tight_spot", { exact: true })).toBeVisible();
