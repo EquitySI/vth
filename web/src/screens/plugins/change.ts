@@ -53,11 +53,17 @@ export const cannotDoOf = (permissions: readonly string[]): readonly string[] =>
 
 /** The label of a worker plugin's review (Spec 41 section 8.8): it runs in a worker with no page, so it can hold
  *  `system.read` and `usage.read` whatever its owner, and with no `connect` it has no way out. A worker that lists
- *  `connect` may hold neither permission, so it gets no label. */
+ *  `connect` may hold neither permission, so it gets no label. Account data is named only when the manifest grants
+ *  `broker.read` (an official plugin only, section 8.7). */
 export const WORKER_LABEL = "Runs without a page: can read system and usage data and cannot send it anywhere";
 
-export const workerLabelOf = (review: Review): string | null =>
-  review.kind === "js" && review.runtime === "worker" && review.connect.length === 0 ? WORKER_LABEL : null;
+export const WORKER_ACCOUNT_LABEL =
+  "Runs without a page: can read system and usage data and your connected account, read only, and cannot send it anywhere";
+
+export function workerLabelOf(review: Review): string | null {
+  if (review.kind !== "js" || review.runtime !== "worker" || review.connect.length > 0) return null;
+  return review.permissions.includes("broker.read") ? WORKER_ACCOUNT_LABEL : WORKER_LABEL;
+}
 
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 

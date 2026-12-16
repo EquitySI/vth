@@ -13,6 +13,7 @@ import {
   stagesOf,
   stripText,
   versionText,
+  WORKER_ACCOUNT_LABEL,
   WORKER_LABEL,
   workerLabelOf,
   type ChangeFlow,
@@ -59,6 +60,15 @@ describe("the worker label", () => {
     expect(workerLabelOf(review({ manifest: iframe }))).toBeNull();
     expect(workerLabelOf(review({ manifest: connects }))).toBeNull();
     expect(workerLabelOf(review({ manifest: spelled }))).toBeNull();
+  });
+
+  it("names account data only when the manifest grants broker.read", () => {
+    const plain = workerLabelOf(review({ manifest: worker }));
+    expect(plain).toContain("can read system and usage data");
+    expect(plain).not.toMatch(/account/i);
+    const account = workerLabelOf(review({ manifest: { ...worker, permissions: [...worker.permissions, "broker.read"] } }));
+    expect(account).toBe("Runs without a page: can read system and usage data and your connected account, read only, and cannot send it anywhere");
+    expect(WORKER_ACCOUNT_LABEL).toBe(account);
   });
 });
 
