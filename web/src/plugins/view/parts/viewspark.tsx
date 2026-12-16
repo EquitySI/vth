@@ -2,6 +2,7 @@ import { useT } from "../i18n";
 import { NOTHING_PICKED, ScrubControl } from "../../../design/primitives/data";
 import { indexAtShare, useScrub } from "../../../design/primitives/scrub";
 import css from "./viewspark.module.css";
+import { pick } from "../tones";
 import { TONE_COLOR } from "./viewchartkit";
 import { decimate, formatValue, NO_VALUE, summarize, type ViewFormatSpec, type ViewToneName } from "./viewformat";
 
@@ -43,7 +44,7 @@ export function ViewSpark({ label, values, tone = "accent", format, defaultPoint
   const text = (n: number | null) => (n === null ? NO_VALUE : formatValue(n, format));
   const shown = index === null ? sum.last : picked;
   const summary = `${label}. ${t("{} values", String(sum.count))}. ${t("Last {}, min {}, max {}", text(sum.last), text(sum.min), text(sum.max))}`;
-  const color = TONE_COLOR[tone];
+  const color = pick(TONE_COLOR, tone, TONE_COLOR.default);
   const lowAt = sum.min === null ? -1 : values.indexOf(sum.min);
   const highAt = sum.max === null ? -1 : values.indexOf(sum.max);
   return (

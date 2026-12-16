@@ -12,7 +12,7 @@ export function useT(): Translate {
   return useCallback<Translate>(
     (text, ...values) => {
       if (lang === "en") return values.length === 0 ? text : fill(text, values);
-      const own = VIEW_VI[text];
+      const own = Object.hasOwn(VIEW_VI, text) ? VIEW_VI[text] : undefined;
       if (values.length === 0) return own ?? translate(text, lang);
       return fill(own ?? text, values);
     },

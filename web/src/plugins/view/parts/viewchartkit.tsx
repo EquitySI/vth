@@ -3,6 +3,7 @@ import { useT } from "../i18n";
 import css from "./viewchartkit.module.css";
 import { LOCAL_ZONE } from "../../../design/primitives/pointer";
 import type { ViewToneName } from "./viewformat";
+import { pick } from "../tones";
 
 // What the charts of a plugin's view (PLG-49) have in common: the look of the nth series (a colour from the fixed list, a dash and a
 // shape, so no line is told apart by colour alone), the key that shows and hides a series from the keyboard, the sizes, the time axis.
@@ -37,7 +38,7 @@ export interface SeriesLook {
 export function seriesLook(index: number, tone?: ViewToneName | undefined): SeriesLook {
   const cycle = CYCLE[index % CYCLE.length] ?? "s1";
   return {
-    color: tone === undefined ? `var(--color-chart-${cycle})` : TONE_COLOR[tone],
+    color: tone === undefined ? `var(--color-chart-${cycle})` : pick(TONE_COLOR, tone, TONE_COLOR.default),
     dash: DASHES[Math.floor(index / CYCLE.length) % DASHES.length],
     shape: SHAPES[index % SHAPES.length] ?? "circle",
     pattern: (Math.floor(index / CYCLE.length) % 3) as 0 | 1 | 2,

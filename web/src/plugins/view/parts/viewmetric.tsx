@@ -1,5 +1,6 @@
 import { useT } from "../i18n";
 import { Icon } from "../../../design/primitives/icons";
+import { pick } from "../tones";
 import css from "./viewmetric.module.css";
 import { formatSigned, formatValue, NO_VALUE, wayOf, type ViewFormatSpec, type ViewToneName } from "./viewformat";
 
@@ -167,7 +168,7 @@ export function ViewGauge({ label, value, min = 0, max, zones, format }: ViewGau
         : out === "above"
           ? t("Above the maximum ({})", formatValue(max, format))
           : zone
-            ? t("{} zone", t(TONE_WORD[zone.tone]))
+            ? t("{} zone", t(pick(TONE_WORD, zone.tone, TONE_WORD.default)))
             : "";
   const text = formatValue(value, format);
   const needle = at === null ? null : point(at, RADIUS - 6);
@@ -186,7 +187,7 @@ export function ViewGauge({ label, value, min = 0, max, zones, format }: ViewGau
         <svg viewBox="0 0 120 70" className={css.dialSvg} aria-hidden="true" focusable="false">
           <path d={arc(0, 1)} className={css.arc} style={{ stroke: "var(--color-border-default)" }} />
           {bands.map((band) => (
-            <path key={`${band.from}:${band.to}`} d={arc(band.from, band.to)} className={css.arc} style={{ stroke: TONE_STROKE[band.tone] }} data-tone={band.tone} />
+            <path key={`${band.from}:${band.to}`} d={arc(band.from, band.to)} className={css.arc} style={{ stroke: pick(TONE_STROKE, band.tone, TONE_STROKE.default) }} data-tone={band.tone} />
           ))}
           {bands.slice(1).map((band) => {
             const a = point(band.from, RADIUS - 7);
