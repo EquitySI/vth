@@ -457,7 +457,9 @@ async function leg(context: BrowserContext, one: Case, which: Leg, run: number, 
   try {
     const id = String(pages.size + 1);
     pages.set(id, params);
-    await page.goto(`${siteBase}/${which}?page=${id}`, { waitUntil: "load", timeout: 15_000 });
+    // The probe's own report says when it has run: a control page's load may wait on what the case started (an image, a
+    // popup), so the page is only waited for until its document commits.
+    await page.goto(`${siteBase}/${which}?page=${id}`, { waitUntil: "commit", timeout: 15_000 });
     for (let tick = 0; tick < 80; tick += 1) {
       state = (await readState(page)) ?? state;
       if (state && state.notes.length > 0 && (which === "control" || state.pong > 0)) break;
