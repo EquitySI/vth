@@ -1,0 +1,6 @@
+{
+  "type": "plugin",
+  "remove": [
+    "1.0.0/index.html"
+  ]
+}

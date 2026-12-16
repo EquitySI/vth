@@ -15,7 +15,7 @@ import polars as pl
 import pytest
 
 from vector_trading.errors import ConfigError
-from vector_trading.extensions import check, rules, scan, testing
+from vector_trading.extensions import check, check_worker, rules, scan, testing
 from vector_trading.extensions.contracts import DATASET_SCHEMA, Bar, StreamBar
 
 REPO = Path(__file__).resolve().parents[2]
@@ -324,6 +324,155 @@ def test_the_hardcode_rules_leave_example_hosts_in_tests_alone() -> None:
 def test_the_entry_template_constants_are_the_ones_the_rules_name() -> None:
     assert rules.COMMUNITY_TAG == "vth-community"
     assert rules.PLACEHOLDER_MARK == "vth-template-placeholder"
+
+
+# ------------------------------------------------------------------------------ worker plugins
+
+_STATUS = 'vth.ui.setStatus({ state: "running" });\n'
+_VIEW = 'vth.view.render({ t: "Text", props: { text: "Ready" } });\n'
+
+
+def _worker(tmp_path: Path, main: str, **manifest_over: object) -> Path:
+    """The passing worker fixture (``HC-VIEW/good``) with ``main.js`` replaced."""
+    _type, folder, _base_ref = check.materialize(FIXTURES / "HC-VIEW" / "good", tmp_path)
+    (folder / "1.0.0" / "main.js").write_text(main)
+    if manifest_over:
+        path = folder / "1.0.0" / "vth-plugin.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **manifest_over}))
+    return folder
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+
+@needs_node
+def test_a_worker_plugin_runs_in_the_mock_host_and_static_mode_skips_it(tmp_path: Path) -> None:
+    folder = _worker(
+        tmp_path, _STATUS + 'vth.view.render({ t: "Text", props: { text: "x", color: "red" } });\n'
+    )
+    report = check.run("plugin", folder)
+    assert report.rules() == {"HC-VIEW"}, report.text()
+    expected = "HC-VIEW 1.0.0/main.js vth.view.render: prop at /props/color: `color` is not a field"
+    assert expected in report.text()
+    assert check.run("plugin", folder, static=True).findings == ()
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("main", "message"),
+    [
+        (_STATUS, "draws no view within 2 s of starting"),
+        (_STATUS + _VIEW + "setTimeout(function () { null.x; }, 20);\n", "uncaught error"),
+        (
+            _STATUS
+            + _VIEW
+            + 'vth["us" + "age"].summary({ group_by: "day" }).catch(function () {});\n',
+            "calls usage.summary without the permission usage.read.",
+        ),
+        (
+            _STATUS + 'vth.view.render({ t: "Button", key: "go", props: { label: "Go" } });\n',
+            'did not answer the view.event {key: "go", value: true}',
+        ),
+        (
+            _STATUS
+            + _VIEW
+            + 'var s = "o" + "k";\nvth.ui.setStatus({ state: s }).catch(function () {});\n',
+            'calls vth.ui.setStatus with state "ok"',
+        ),
+        (
+            _STATUS + "for (var i = 0; i < 12; i++) {\n  " + _VIEW.strip() + "\n}\n",
+            "more than 10 times a second",
+        ),
+        (_STATUS + _VIEW + "while (true) {}\n", "does not answer the host's ping"),
+        (
+            _STATUS + _VIEW + 'self["fe" + "tch"]("rows.json").catch(function () {});\n',
+            "calls fetch, which a worker plugin may not use here.",
+        ),
+    ],
+    ids=["no-view", "crash", "permission", "event", "status", "rate", "blocked", "network"],
+)
+def test_the_worker_mock_host_reports_its_run(main: str, message: str, tmp_path: Path) -> None:
+    report = check.run("plugin", _worker(tmp_path, main))
+    assert report.rules() == {"CON-PLUGIN"}, report.text()
+    assert message in report.text()
+
+
+@needs_node
+def test_a_worker_answers_a_select_and_reads_only_fixtures(tmp_path: Path) -> None:
+    main = _STATUS + (
+        "var group = 'day';\n"
+        "function draw(rows) {\n"
+        "  vth.view.render({ t: 'Stack', children: [\n"
+        "    { t: 'Select', key: 'group', props: { label: 'By', value: group, options: [\n"
+        "      { value: 'day', label: 'Day' }, { value: 'model', label: 'Model' }] } },\n"
+        "    { t: 'Text', props: { text: rows + ' rows by ' + group } }] });\n"
+        "}\n"
+        "vth.view.onEvent(function (e) { group = e.value; load(); });\n"
+        "function load() {\n"
+        "  return vth.system.sample().then(function (s) { draw(s.disk.length); });\n"
+        "}\n"
+        "load();\n"
+    )
+    assert check.run("plugin", _worker(tmp_path, main)).findings == ()
+
+
+def test_a_static_worker_finding_skips_the_mock_host(tmp_path: Path) -> None:
+    folder = _worker(tmp_path, _STATUS + _VIEW + 'document.title = "x";\n')
+    report = check.run("plugin", folder)
+    assert report.rules() == {"HC-WORKER-DOM"}, report.text()
+    assert "1.0.0/main.js:3 names document, which a worker does not have" in report.text()
+
+
+def test_a_worker_network_call_is_hc_net_and_never_js_net(tmp_path: Path) -> None:
+    folder = _worker(tmp_path, _STATUS + _VIEW + 'fetch("rows.json");\n')
+    report = check.run("plugin", folder, static=True)
+    assert report.rules() == {"HC-NET"}, report.text()
+    assert "uses fetch with an empty connect" in report.text()
+
+
+def test_without_node_the_mock_host_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = _worker(tmp_path, _STATUS + _VIEW)
+    monkeypatch.setattr(check_worker.shutil, "which", lambda _name: None)
+    findings = check_worker.worker_contract(_subject(folder))
+    assert [f.rule for f in findings] == ["CON-PLUGIN"]
+    assert "node is not installed" in findings[0].message
+
+
+def _subject(folder: Path) -> check.Subject:
+    subject = check.Subject("plugin", folder, check._read(folder), owner="kimnt93", slug="demo")
+    subject.versions = ("1.0.0",)
+    subject.manifest_ok = True
+    return subject
+
+
+@pytest.mark.parametrize(
+    ("code", "connect", "found"),
+    [
+        ("// document, window and fetch(x) in a comment\n", False, set()),
+        ('var a = "document.title, import(x), importScripts(y)";\n', False, set()),
+        ("var t = `window ${1}`; /* new Worker(x) */\n", False, set()),
+        ("self.fetch(url);\n", False, {"HC-NET"}),
+        ("fetch(url); new XMLHttpRequest(); new WebSocket(u); new EventSource(u);\n", True, set()),
+        ("importScripts('a.js');\n", True, {"HC-NET"}),
+        ("import('./a.js');\n", True, {"HC-NET"}),
+        ("var w = new Worker(u);\n", True, {"HC-NET"}),
+        ("var w = new SharedWorker(u);\n", True, {"HC-NET"}),
+        ("navigator.sendBeacon(u, d);\n", True, {"HC-NET"}),
+        ("var q = self.location.search;\n", True, {"HC-WORKER-DOM"}),
+        ("node.innerHTML = x;\n", True, {"HC-WORKER-DOM"}),
+        ("localStorage.setItem(k, v);\n", True, {"HC-WORKER-DOM"}),
+        ("row.location.city;\nvar documents = 1;\n", True, set()),
+        ("export const a = 1;\n", True, {"HC-WORKER-BUNDLE"}),
+        ("import { a } from './a.js';\n", True, {"HC-WORKER-BUNDLE"}),
+        ("var u = import.meta.url;\n", True, {"HC-WORKER-BUNDLE"}),
+        ("var important = 1; exported(1);\n", True, set()),
+    ],
+)
+def test_the_worker_text_rules(code: str, connect: bool, found: set[str]) -> None:
+    findings = check_worker.worker_findings("1.0.0/main.js", code, connect=connect)
+    assert {f.rule for f in findings} == found, findings
 
 
 # ----------------------------------------------------------------------- the shipped JSON Schema

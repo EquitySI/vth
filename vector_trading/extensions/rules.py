@@ -210,7 +210,8 @@ RULES: Final[tuple[Rule, ...]] = (
         "syntax",
         ("plugin",),
         "the plugin uses fetch, WebSocket, XMLHttpRequest, "
-        "EventSource, sendBeacon, import() or window.open with an empty connect.",
+        "EventSource, sendBeacon, import() or window.open with an empty connect (a worker "
+        "plugin's network calls are HC-NET's).",
     ),
     # (4) the input to output contract, offline (runs author code; skipped by --static)
     _r("CON-SOURCE", "contract", ("data",), "check_source refuses the source class."),
@@ -241,7 +242,16 @@ RULES: Final[tuple[Rule, ...]] = (
         "contract",
         ("plugin",),
         "a plugin version never calls vth.ui.setStatus, or calls it with a string or a state "
-        "other than running or disconnected (the community mock host reports its run here too).",
+        "other than running or disconnected (the community mock host reports its run here too); "
+        "a worker plugin does not start in the worker mock host, draws no view within 2 s, calls "
+        "a host method its permissions do not open, or leaves a view.event unanswered.",
+    ),
+    _r(
+        "HC-VIEW",
+        "contract",
+        ("plugin",),
+        "a worker plugin calls vth.view.render, in the worker mock host, with a tree that "
+        "vth.view.v1 refuses: an unknown component, prop or key, a URL-bearing key, a cap.",
     ),
     _r(
         "NAT-BUILD",
@@ -293,9 +303,11 @@ RULES: Final[tuple[Rule, ...]] = (
     _r(
         "HC-NET",
         "hardcode",
-        ("data",),
+        ("data", "plugin"),
         "a direct HTTP client (requests, urllib.request, httpx, "
-        "aiohttp): a source reads the network through self.http.",
+        "aiohttp): a source reads the network through self.http; a worker plugin uses "
+        "importScripts, import(, new Worker, SharedWorker or sendBeacon, or fetch, "
+        "XMLHttpRequest, WebSocket or EventSource with an empty connect.",
     ),
     _r(
         "HC-PANDAS",
@@ -308,6 +320,20 @@ RULES: Final[tuple[Rule, ...]] = (
         "hardcode",
         ("plugin",),
         "a plugin calls submit, cancel or an order function: plugins are read only.",
+    ),
+    _r(
+        "HC-WORKER-DOM",
+        "hardcode",
+        ("plugin",),
+        "a worker plugin names document, window, localStorage, location. or innerHTML, which a "
+        "worker does not have: it draws through vth.view.",
+    ),
+    _r(
+        "HC-WORKER-BUNDLE",
+        "hardcode",
+        ("plugin",),
+        "a worker plugin is not one classic script: its entry is over 1 MB or has an import or "
+        "export statement, or its version folder holds another script, page or style file.",
     ),
     _r(
         "HC-BUILDNET",

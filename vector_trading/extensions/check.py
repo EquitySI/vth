@@ -48,6 +48,7 @@ from vector_trading.extensions import ids, scan
 from vector_trading.extensions.check_contract import step_contract
 from vector_trading.extensions.check_native import native_build, native_hardcode, native_manifest
 from vector_trading.extensions.check_syntax import step_manifest, step_syntax
+from vector_trading.extensions.check_worker import worker_contract, worker_hardcode
 from vector_trading.extensions.contracts import (
     DATASET_HOSTS,
     FILE_MAX_BYTES,
@@ -466,8 +467,14 @@ def run(
         "entry": lambda: _step_entry(subject),
         "manifest": lambda: step_manifest(subject) + native_manifest(subject),
         "syntax": lambda: step_syntax(subject),
-        "contract": lambda: [] if static else step_contract(subject) + native_build(subject),
-        "hardcode": lambda: _step_hardcode(subject) + native_hardcode(subject),
+        "contract": lambda: (
+            []
+            if static
+            else step_contract(subject) + native_build(subject) + worker_contract(subject)
+        ),
+        "hardcode": lambda: (
+            _step_hardcode(subject) + native_hardcode(subject) + worker_hardcode(subject)
+        ),
         "secret": lambda: _step_secret(subject, base),
     }
     findings: list[Finding] = []
@@ -495,17 +502,25 @@ def _apply(root: Path, change: dict[str, Any]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         text = "".join(content) if isinstance(content, list) else str(content)
         target.write_text(text, encoding="utf-8")
+    for rel, size in change.get("pad", {}).items():
+        target = root / rel
+        line = "// " + "x" * 96 + "\n"
+        missing = max(0, int(size) - target.stat().st_size)
+        target.write_text(
+            target.read_text(encoding="utf-8") + line * (missing // len(line) + 1), encoding="utf-8"
+        )
 
 
 def materialize(fixture: Path, dest: Path) -> tuple[str, Path, str | None]:
     """Build the fixture folder ``fixture`` under ``dest``: ``(type, entry folder, base ref)``.
 
-    ``fixture.json`` is ``{"type", "entry", "files", "remove", "history"}``: the base entry
+    ``fixture.json`` is ``{"type", "entry", "files", "remove", "pad", "history"}``: the base entry
     ``_base/<type>/`` is copied to ``dest/<entry>`` (by default the folder of ``kimnt93``'s
     ``demo`` of that type), then the files beside ``fixture.json`` and the ``files`` and
-    ``remove`` of the document are applied. With ``history`` (a list of such
-    changes) ``dest`` becomes a git repository whose first commit is the base ref, and each change
-    is one more commit."""
+    ``remove`` of the document are applied, and each file of ``pad`` grows by comment lines to at
+    least its size in bytes (no large file sits in this repository). With ``history`` (a list of
+    such changes) ``dest`` becomes a git repository whose first commit is the base ref, and each
+    change is one more commit."""
     document = json.loads((fixture / _FIXTURE_FILE).read_text(encoding="utf-8"))
     type_ = str(document["type"])
     entry = dest / str(document.get("entry") or _FIXTURE_ENTRY[type_])

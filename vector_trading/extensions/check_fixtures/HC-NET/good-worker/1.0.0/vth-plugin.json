@@ -1,0 +1,17 @@
+{
+  "schema": "vth.plugin.v1",
+  "name": "demo",
+  "title": "Demo worker",
+  "version": "1.0.0",
+  "entry": "main.js",
+  "runtime": "worker",
+  "icon": "chart",
+  "host_api": 4,
+  "permissions": [
+    "market.read"
+  ],
+  "connect": [
+    "https://api.demo-feed.com"
+  ],
+  "sends": "The symbol shown, to api.demo-feed.com."
+}

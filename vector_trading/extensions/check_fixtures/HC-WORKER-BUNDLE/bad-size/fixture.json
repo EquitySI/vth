@@ -1,0 +1,10 @@
+{
+  "type": "plugin",
+  "remove": [
+    "1.0.0/index.html",
+    "1.0.0/style.css"
+  ],
+  "pad": {
+    "1.0.0/main.js": 1000001
+  }
+}
