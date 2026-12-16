@@ -1,0 +1,124 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.body {
+  min-width: 0;
+}
+
+/* The numbers an error keeps: grey, and the strip above says so in words. */
+.body[data-kept] {
+  filter: grayscale(1);
+}
+
+.strip {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.strip[data-tone="error"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+  color: var(--color-status-danger);
+}
+
+.strip[data-tone="stale"] {
+  background: var(--color-status-warning-bg);
+  border-color: var(--color-status-warning-fill);
+  color: var(--color-status-warning);
+}
+
+.kept {
+  color: var(--color-text-muted);
+}
+
+.asOf {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  text-align: end;
+}
+
+.loading,
+.empty,
+.errorBox {
+  border: var(--border-width-thin) dashed var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  justify-content: center;
+  min-width: 0;
+  padding: var(--space-3);
+}
+
+.loading {
+  border-style: solid;
+}
+
+.empty {
+  align-items: center;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.emptyTitle {
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.words {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.bar {
+  animation: shimmer 1.8s ease-in-out infinite;
+  background-color: var(--color-bg-hover);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-text-default) 6%, transparent), transparent);
+  background-repeat: no-repeat;
+  background-size: 40% 100%;
+  border-radius: var(--radius-sm);
+  display: block;
+  height: 12px;
+  width: 90%;
+}
+
+.bar[data-short] {
+  width: 55%;
+}
+
+.loading[data-shape="block"] .bar {
+  flex: 1 1 auto;
+  max-height: 28px;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -70% 0;
+  }
+
+  to {
+    background-position: 170% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+    background-image: none;
+  }
+}

@@ -309,6 +309,25 @@ def test_the_catalog_schema_has_the_runtime_field() -> None:
     assert not line.is_valid({**row, "runtime": "page"})
 
 
+# ---------------------------------------------------------------------- the served entry
+
+
+def test_a_worker_entry_is_served_byte_for_byte(root: Path, client: TestClient) -> None:
+    folder = install(root, "acme", manifest())
+    got = client.get("/plugins-static/acme/glance/1.0.0/main.js")
+    assert got.status_code == 200
+    assert got.content == (folder / "main.js").read_bytes()
+    assert b"<script" not in got.content
+
+
+def test_an_iframe_entry_still_gets_the_shim(root: Path, client: TestClient) -> None:
+    folder = install(root, "acme", iframe())
+    got = client.get("/plugins-static/acme/glance/1.0.0/index.html")
+    assert got.status_code == 200
+    shim = b'<script src="/plugins-static/acme/glance/1.0.0/__vth__/shim.js"></script>'
+    assert got.content == shim + (folder / "index.html").read_bytes()
+
+
 # ---------------------------------------------------------------------- the gate
 
 

@@ -6,6 +6,8 @@ import { Badge, Notice, Screen, Skeleton, Stack, Text } from "../design/primitiv
 import type { Run, RunState } from "./host";
 import { JsPluginFrame } from "./JsPluginFrame";
 import { useJsPlugins } from "./useJsPlugins";
+import { runtimeOf } from "./worker/runtime";
+import { WorkerPluginFrame } from "./worker/WorkerPluginFrame";
 
 const LABEL: Record<RunState, string> = {
   loading: "Loading",
@@ -58,7 +60,9 @@ export function JsPluginRedirect() {
 }
 
 /** `/plugins/<owner>/<name>?<query>`: one installed JS plugin in its own tab. The URL and its query are the view: the
- *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). */
+ *  plugin writes its state into the query with `vth.ui.setQuery` (replacing the address, never adding history). The
+ *  entry picks the runtime (`runtimeOf`): a `.js` entry runs in a worker the host draws for (`WorkerPluginFrame`), an
+ *  `.html` entry in its sandboxed frame (`JsPluginFrame`), never the other way round. */
 export function JsPluginPage() {
   const { owner = "", name = "" } = useParams();
   const id = `${owner}/${name}`;
@@ -109,17 +113,29 @@ export function JsPluginPage() {
       </Screen>
     );
   }
+  const runtime = runtimeOf(item.entry);
+  if (runtime === null) {
+    return (
+      <Screen title={item.title}>
+        <Notice tone="danger" title="This plugin does not load">
+          Its entry is neither a page (.html) nor a script (.js).
+        </Notice>
+      </Screen>
+    );
+  }
   const restart = run.state === "crashed" || run.state === "blocked";
-  const retry = () => {
-    if (restart) {
-      setRun({ state: "loading", detail: null });
-      setFrameQuery(search);
-      setFrameKey((count) => count + 1);
-    } else {
-      setRetryToken((count) => count + 1);
-    }
+  const startAgain = () => {
+    setRun({ state: "loading", detail: null });
+    setFrameQuery(search);
+    setFrameKey((count) => count + 1);
   };
-  const help = HELP[run.state];
+  const retry = () => {
+    if (restart) startAgain();
+    else setRetryToken((count) => count + 1);
+  };
+  // A worker's frame says itself why it stopped, with its own Retry.
+  const help = runtime === "worker" && run.state === "crashed" ? undefined : HELP[run.state];
+  const key = `${item.id}@${item.version}@${item.commit ?? ""}@${frameKey}`;
   return (
     <Screen
       title={title ?? item.title}
@@ -149,18 +165,32 @@ export function JsPluginPage() {
             {run.detail ? `${help} ${run.detail}` : help}
           </Notice>
         ) : null}
-        <div style={{ height: "calc(100vh - 260px)", minHeight: 480 }}>
-          <JsPluginFrame
-            key={`${item.id}@${item.version}@${item.commit ?? ""}@${frameKey}`}
+        {runtime === "worker" ? (
+          <WorkerPluginFrame
+            key={key}
             item={item}
             query={frameQuery}
             onTitle={setTitle}
             onRun={setRun}
             onQuery={(params) => setSearchParams(params, { replace: true })}
             retryToken={retryToken}
+            onRestart={startAgain}
             onLive={() => setLive(true)}
           />
-        </div>
+        ) : (
+          <div style={{ height: "calc(100vh - 260px)", minHeight: 480 }}>
+            <JsPluginFrame
+              key={key}
+              item={item}
+              query={frameQuery}
+              onTitle={setTitle}
+              onRun={setRun}
+              onQuery={(params) => setSearchParams(params, { replace: true })}
+              retryToken={retryToken}
+              onLive={() => setLive(true)}
+            />
+          </div>
+        )}
       </Stack>
     </Screen>
   );

@@ -52,7 +52,7 @@ def _serve(plugin: js_plugins.Installed, path: str, base: str) -> Response:
         body, media = js_plugins.read_file(plugin, path)
     except js_plugins.NotFound:
         return _refuse("NOT_FOUND", "not found", 404)
-    if path == plugin.manifest.entry:
+    if path == plugin.manifest.entry and plugin.manifest.runtime != "worker":
         body = js_plugins.with_shim(body, base)
     return Response(body, media_type=media, headers=headers)
 
