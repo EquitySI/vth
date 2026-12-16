@@ -29,6 +29,7 @@ import {
   stopsOf,
   titleOf,
   versionText,
+  workerLabelOf,
   type ChangeAddress,
   type ChangeFlow,
   type Job,
@@ -259,6 +260,7 @@ function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
 
 /** What it can do, what it cannot, where it connects, what it says it sends. */
 function Access({ review }: { review: Review }) {
+  const worker = workerLabelOf(review);
   return (
     <Stack gap={4}>
       {review.kind === "profile" ? (
@@ -269,6 +271,7 @@ function Access({ review }: { review: Review }) {
       ) : null}
       {review.kind === "js" ? (
       <Stack gap={2}>
+        {worker === null ? null : <Notice tone="info" icon="shield" title={worker} />}
         <Heading level={3}>What it can do</Heading>
         {review.permissions.length === 0 ? <Text tone="muted">It asks for no permission.</Text> : null}
         {review.permissions.map((permission) => (

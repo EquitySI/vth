@@ -24,6 +24,7 @@ import yaml
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import entry as entries
 from vector_trading.extensions import ids
+from vector_trading.extensions.check_worker import worker_file
 from vector_trading.extensions.contracts import GROUP_OF_KIND, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest, parse_package_manifest
 from vector_trading.extensions.rules import CATALOG_KIND_OF, KIND_OF, PACKAGE_TYPES, Finding
@@ -263,6 +264,7 @@ def _js_api(subject: Subject, path: str, text: str) -> list[Finding]:
         return []
     held = set(subject.plugin.permissions)
     connect = subject.plugin.connect
+    worker = worker_file(subject, path)  # a worker's network calls are HC-NET's (check_worker)
     for number, line in enumerate(text.splitlines(), 1):
         for match in _JS_NAMESPACE.finditer(line):
             needed = _JS_NAMESPACES[match.group(1)]
@@ -271,7 +273,7 @@ def _js_api(subject: Subject, path: str, text: str) -> list[Finding]:
                     Finding(path, number, "JS-API",
                             f"calls vth.{match.group(1)} without the permission {needed}.")
                 )  # fmt: skip
-        if not connect:
+        if not connect and not worker:
             for match in _JS_NET.finditer(line):
                 out.append(
                     Finding(path, number, "JS-NET",

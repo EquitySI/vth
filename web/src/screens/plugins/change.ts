@@ -51,6 +51,14 @@ export const CANNOT_DO_BROKER: readonly string[] = ["Place, cancel or change ord
 
 export const cannotDoOf = (permissions: readonly string[]): readonly string[] => (permissions.includes("broker.read") ? CANNOT_DO_BROKER : CANNOT_DO);
 
+/** The label of a worker plugin's review (Spec 41 section 8.8): it runs in a worker with no page, so it can hold
+ *  `system.read` and `usage.read` whatever its owner, and with no `connect` it has no way out. A worker that lists
+ *  `connect` may hold neither permission, so it gets no label. */
+export const WORKER_LABEL = "Runs without a page: can read system and usage data and cannot send it anywhere";
+
+export const workerLabelOf = (review: Review): string | null =>
+  review.kind === "js" && review.runtime === "worker" && review.connect.length === 0 ? WORKER_LABEL : null;
+
 export const OWNER_NOTE = "The owner is the author's GitHub login, checked when the item was merged. It is not a signature.";
 
 /** What a remove takes away, per kind. */
@@ -99,6 +107,8 @@ export interface Review {
   files: number;
   bytes: number;
   host_api: number | null;
+  /** A JS plugin's runtime from its manifest: `iframe` unless the manifest says `worker`. */
+  runtime: "iframe" | "worker";
   permissions: string[];
   connect: string[];
   sends: string;
@@ -110,7 +120,7 @@ export interface Review {
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
   const { review } = prepared;
-  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown } = review.manifest ?? {};
+  const manifest: NonNullable<ChangePrepared["review"]["manifest"]> & { market_id?: unknown; runtime?: unknown } = review.manifest ?? {};
   const widened = review.widened;
   const added = widened ? { permissions: [...widened.permissions], hosts: [...widened.hosts] } : null;
   return {
@@ -128,6 +138,7 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     files: review.files,
     bytes: review.size_bytes,
     host_api: typeof manifest.host_api === "number" ? manifest.host_api : null,
+    runtime: manifest.runtime === "worker" ? "worker" : "iframe",
     permissions: manifest.permissions ?? [],
     connect: manifest.connect ?? manifest.hosts ?? [],
     sends: manifest.sends ?? "",
