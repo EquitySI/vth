@@ -1,0 +1,235 @@
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  min-width: 0;
+}
+
+.metric dd {
+  margin: 0;
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value {
+  align-items: center;
+  display: flex;
+  font-size: var(--font-size-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  gap: var(--space-1);
+  line-height: var(--line-height-tight);
+  min-width: 0;
+}
+
+.figure {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value[data-none] {
+  color: var(--color-text-muted);
+}
+
+.value[data-tone="up"] {
+  color: var(--color-status-success);
+}
+
+.value[data-tone="down"] {
+  color: var(--color-status-danger);
+}
+
+.value[data-tone="warn"] {
+  color: var(--color-status-warning);
+}
+
+.value[data-tone="accent"],
+.value[data-tone="info"] {
+  color: var(--color-status-info);
+}
+
+.value[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+.delta {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  gap: 2px;
+}
+
+.delta[data-way="up"] {
+  color: var(--color-status-success);
+}
+
+.delta[data-way="down"] {
+  color: var(--color-status-danger);
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* Progress */
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.progressHead {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.progressText {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+}
+
+.over {
+  background: var(--color-status-warning-bg);
+  border-radius: var(--radius-sm);
+  color: var(--color-status-warning);
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-1);
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-pill);
+  block-size: 8px;
+  overflow: hidden;
+}
+
+.fill {
+  background: var(--color-status-info-fill);
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  display: block;
+}
+
+.track[data-tone="up"] .fill {
+  background: var(--color-status-success-fill);
+}
+
+.track[data-tone="down"] .fill {
+  background: var(--color-status-danger-fill);
+}
+
+.track[data-tone="warn"] .fill {
+  background: var(--color-status-warning-fill);
+}
+
+.track[data-tone="muted"] .fill,
+.track[data-tone="default"] .fill {
+  background: var(--color-text-muted);
+}
+
+/* Over the maximum: the bar is full and striped, so the word is not the only sign. */
+.fill[data-over] {
+  background-image: repeating-linear-gradient(45deg, var(--color-bg-surface) 0 2px, transparent 2px 6px);
+}
+
+/* Gauge */
+.gauge {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dial {
+  inline-size: min(100%, 200px);
+  position: relative;
+}
+
+.dialSvg {
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+}
+
+.arc {
+  fill: none;
+  stroke-width: 8;
+}
+
+.edge {
+  stroke: var(--color-bg-surface);
+  stroke-width: 2;
+}
+
+.needle {
+  stroke: var(--color-text-default);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+}
+
+.hub {
+  fill: var(--color-text-default);
+}
+
+.end {
+  fill: var(--color-text-muted);
+  font-size: 7px;
+}
+
+.reading {
+  display: block;
+  font-size: var(--font-size-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  text-align: center;
+}
+
+.reading[data-none] {
+  color: var(--color-text-muted);
+}
+
+.zone {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-1);
+}
+
+.zone[data-out] {
+  color: var(--color-status-warning);
+}

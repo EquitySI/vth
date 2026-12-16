@@ -1,0 +1,162 @@
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  overflow: auto;
+}
+
+.grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-md);
+  font-variant-numeric: tabular-nums;
+  inline-size: 100%;
+}
+
+.caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+}
+
+.hiddenCaption {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  inset-block-start: 0;
+  letter-spacing: 0.02em;
+  padding: 0 var(--space-3);
+  position: sticky;
+  text-align: start;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+}
+
+.head[data-align="end"] .sort {
+  flex-direction: row-reverse;
+}
+
+.sort {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-1);
+  min-block-size: var(--target-min);
+  padding: 0;
+}
+
+.sort:hover {
+  color: var(--color-text-default);
+}
+
+.sort:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+.markSpace {
+  display: inline-block;
+  inline-size: 14px;
+}
+
+.cell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  font-weight: var(--font-weight-regular);
+  max-inline-size: 28ch;
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+}
+
+tbody tr:last-child .cell {
+  border-block-end: 0;
+}
+
+.text {
+  align-items: center;
+  display: inline-flex;
+  gap: 2px;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.cell[data-none] {
+  color: var(--color-text-muted);
+}
+
+.cell[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+.cell[data-tone="up"],
+.cell[data-way="up"] {
+  color: var(--color-status-success);
+}
+
+.cell[data-tone="down"],
+.cell[data-way="down"] {
+  color: var(--color-status-danger);
+}
+
+.cell[data-tone="warn"] {
+  color: var(--color-status-warning);
+}
+
+.cell[data-tone="accent"],
+.cell[data-tone="info"] {
+  color: var(--color-status-info);
+}
+
+/* A wide table keeps its first column in view while it scrolls sideways. */
+.grid[data-wide] tbody th.cell,
+.grid[data-wide] thead th:first-child {
+  inset-inline-start: 0;
+  position: sticky;
+}
+
+.grid[data-wide] tbody th.cell {
+  background: var(--color-bg-surface);
+  border-inline-end: var(--border-width-thin) solid var(--color-border-default);
+  z-index: 1;
+}
+
+.grid[data-wide] thead th:first-child {
+  z-index: 3;
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  margin: 0;
+  text-align: end;
+}

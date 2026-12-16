@@ -1,0 +1,64 @@
+/* The text, the badge and the grid of a plugin's view: the app's own looks (text.module.css, feedback.module.css) plus the accent
+   tone and a fixed column count. Every value is a token; the plugin picks a name from a list. */
+
+.text {
+  font-size: var(--font-size-md);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.text[data-size="sm"] { font-size: var(--font-size-sm); }
+.text[data-weight="bold"] { font-weight: var(--font-weight-bold); }
+.text[data-mono] {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+.text[data-tone="muted"] { color: var(--color-text-muted); }
+.text[data-tone="accent"] { color: var(--color-text-link); }
+.text[data-tone="success"] { color: var(--color-status-success); }
+.text[data-tone="warning"] { color: var(--color-status-warning); }
+.text[data-tone="danger"] { color: var(--color-status-danger); }
+.text[data-tone="info"] { color: var(--color-status-info); }
+
+.badge {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  line-height: var(--line-height-tight);
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px var(--space-2);
+  white-space: nowrap;
+}
+.badge > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge[data-tone="muted"] { color: var(--color-text-muted); }
+.badge[data-tone="accent"] { border-color: currentcolor; color: var(--color-text-link); }
+.badge[data-tone="success"] { background: var(--color-status-success-bg); border-color: transparent; color: var(--color-status-success); }
+.badge[data-tone="warning"] { background: var(--color-status-warning-bg); border-color: transparent; color: var(--color-status-warning); }
+.badge[data-tone="danger"] { background: var(--color-status-danger-bg); border-color: transparent; color: var(--color-status-danger); }
+.badge[data-tone="info"] { background: var(--color-status-info-bg); border-color: transparent; color: var(--color-status-info); }
+
+.grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+.grid[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.grid[data-columns="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.grid[data-columns="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.grid[data-gap="1"] { gap: var(--space-1); }
+.grid[data-gap="2"] { gap: var(--space-2); }
+.grid[data-gap="4"] { gap: var(--space-4); }
+.grid[data-gap="5"] { gap: var(--space-5); }
+.grid[data-gap="6"] { gap: var(--space-6); }

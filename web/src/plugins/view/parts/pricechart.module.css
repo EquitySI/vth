@@ -1,0 +1,199 @@
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+
+.yAxis {
+  flex: none;
+  width: 56px;
+}
+
+.ticks {
+  position: relative;
+}
+
+.tick {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.plot {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+}
+
+.svg {
+  display: block;
+  overflow: visible;
+  width: 100%;
+}
+
+/* Room between the two panes, so the lowest price and the highest volume on the axis do not meet. */
+.lower {
+  margin-block-start: var(--space-3);
+}
+
+.grid {
+  stroke: var(--color-chart-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.wick,
+.body {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.up .wick,
+.up .body {
+  stroke: var(--color-status-success-fill);
+}
+
+.up .body {
+  fill: var(--color-bg-surface);
+}
+
+.down .wick,
+.down .body {
+  stroke: var(--color-status-danger-fill);
+}
+
+.down .body {
+  fill: var(--color-status-danger-fill);
+}
+
+.volume {
+  fill: var(--color-border-strong);
+}
+
+.crosshair {
+  border-inline-start: var(--border-width-thin) solid var(--color-border-strong);
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+}
+
+.readout {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  width: max-content;
+  z-index: 3;
+}
+
+.readout[data-side="start"] {
+  inset-inline-start: 0;
+}
+
+.readout[data-side="end"] {
+  inset-inline-end: 0;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.pair {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.value {
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.xAxis {
+  display: flex;
+  justify-content: space-between;
+  margin-inline-start: 64px;
+}
+
+.xTick,
+.key {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.xTick {
+  white-space: nowrap;
+}
+
+.nothing {
+  align-items: center;
+  border: var(--border-width-thin) dashed var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  justify-content: center;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* The read-out line: one line of figures above the plot, wrapping if the pane is narrow. */
+.line {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  min-height: var(--target-row);
+}
+
+.line .pair {
+  gap: var(--space-1);
+  justify-content: flex-start;
+}
+
+.value[data-way="up"] {
+  color: var(--color-status-success);
+}
+
+.value[data-way="down"] {
+  color: var(--color-status-danger);
+}
+
+.value[data-way] {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
