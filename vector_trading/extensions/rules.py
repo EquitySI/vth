@@ -336,6 +336,13 @@ RULES: Final[tuple[Rule, ...]] = (
         "export statement, or its version folder holds another script, page or style file.",
     ),
     _r(
+        "HC-WORKER-BROKER",
+        "hardcode",
+        ("plugin",),
+        "a worker plugin of an owner other than the official one holds broker.read, which stays "
+        "with the official owner (Spec 41 section 8.7).",
+    ),
+    _r(
         "HC-BUILDNET",
         "hardcode",
         PACKAGE_TYPES,

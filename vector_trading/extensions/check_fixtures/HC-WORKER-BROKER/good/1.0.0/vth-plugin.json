@@ -1,0 +1,16 @@
+{
+  "schema": "vth.plugin.v1",
+  "name": "demo",
+  "title": "Demo worker",
+  "version": "1.0.0",
+  "entry": "main.js",
+  "runtime": "worker",
+  "icon": "chart",
+  "host_api": 4,
+  "permissions": [
+    "system.read",
+    "broker.read"
+  ],
+  "connect": [],
+  "sends": "Nothing: it reads the numbers of this server and the account, and keeps them here."
+}

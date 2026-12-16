@@ -423,6 +423,20 @@ def test_a_static_worker_finding_skips_the_mock_host(tmp_path: Path) -> None:
     assert "1.0.0/main.js:3 names document, which a worker does not have" in report.text()
 
 
+@pytest.mark.parametrize(
+    ("owner", "found"), [("kimnt93", {"HC-WORKER-BROKER"}), ("equitysi", set())]
+)
+def test_broker_read_in_a_worker_is_official_only_in_static_mode(
+    owner: str, found: set[str], tmp_path: Path
+) -> None:
+    fixture = FIXTURES / "HC-WORKER-BROKER" / "good"
+    folder = tmp_path / "plugins" / owner / "demo"
+    shutil.copytree(check.materialize(fixture, tmp_path / "made")[1], folder)
+    report = check.run("plugin", folder, static=True)
+    assert report.rules() == found, report.text()
+    assert ("broker.read is for official plugins only" in report.text()) == bool(found)
+
+
 def test_a_worker_network_call_is_hc_net_and_never_js_net(tmp_path: Path) -> None:
     folder = _worker(tmp_path, _STATUS + _VIEW + 'fetch("rows.json");\n')
     report = check.run("plugin", folder, static=True)

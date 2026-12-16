@@ -4,7 +4,8 @@ A version whose ``vth-plugin.json`` says ``runtime: worker`` is one classic scri
 a Web Worker with no document. The hard-code step reads it without running it (``HC-WORKER-BUNDLE``:
 the entry is at most ``WORKER_ENTRY_MAX_BYTES``, the only script of the version outside its tests,
 with no ``import`` or ``export`` statement; ``HC-WORKER-DOM`` and the worker half of ``HC-NET``, in
-``worker_findings``: text in, findings out, like the scans of ``scan.py``). The contract step runs
+``worker_findings``: text in, findings out, like the scans of ``scan.py``; ``HC-WORKER-BROKER``,
+``broker.read`` in a worker whose owner is not the official one). The contract step runs
 it in the worker mock host (``check_worker_host.HOST_SOURCE``, Node ``worker_threads``, offline)
 when those rules pass: the host's findings are ``CON-PLUGIN`` and every view it draws is
 validated against ``vth.view.v1`` (``view.validate_view``), a refused one being ``HC-VIEW``.
@@ -182,11 +183,25 @@ def _version_hardcode(subject: Subject, version: str, manifest: JsPluginManifest
     return out
 
 
+def _broker(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
+    """``HC-WORKER-BROKER``: ``broker.read`` in a worker of another owner than the official one
+    (Spec 41 section 8.7), refused here rather than only by the broker routes when it runs."""
+    if subject.official or "broker.read" not in manifest.permissions:
+        return []
+    return [
+        Finding(f"{version}/vth-plugin.json", 0, "HC-WORKER-BROKER",
+                f"lists broker.read, but its owner is {subject.owner}: broker.read is for "
+                "official plugins only; remove it.")
+    ]  # fmt: skip
+
+
 def worker_hardcode(subject: Subject) -> list[Finding]:
-    """``HC-WORKER-BUNDLE``, ``HC-WORKER-DOM`` and the worker half of ``HC-NET``."""
+    """``HC-WORKER-BUNDLE``, ``HC-WORKER-DOM``, ``HC-WORKER-BROKER`` and the worker half of
+    ``HC-NET``."""
     out: list[Finding] = []
     for version, manifest in sorted(worker_versions(subject).items()):
         out.extend(_version_hardcode(subject, version, manifest))
+        out.extend(_broker(subject, version, manifest))
     return out
 
 
