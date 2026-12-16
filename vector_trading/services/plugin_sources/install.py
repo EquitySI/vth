@@ -8,10 +8,10 @@ check, the version store and the record of where the files came from are the one
 install.
 
 Refused: an item that is not a JS plugin; a yanked ``latest``; a folder whose manifest is not the
-version the catalog lists; and a version that is installed from other files than the catalog holds
-now (a released folder is immutable). A version that is installed from the same files is only made
-current. A stale catalog still installs: the files are read from git, not from the catalog, and
-checked as for any install.
+version the catalog lists, or for ``latest`` not the ``runtime`` its line states; and a version
+that is installed from other files than the catalog holds now (a released folder is immutable). A
+version that is installed from the same files is only made current. A stale catalog still
+installs: the files are read from git, not from the catalog, and checked as for any install.
 
 ``stage_from_catalog`` is that read and those checks alone, so ``js-update`` of a plugin installed
 from a catalog takes its next version through the same stage, size cap and rules.
@@ -105,6 +105,11 @@ def stage_from_catalog(
             if manifest.version != chosen.version:
                 raise ConfigError(
                     f"the folder of {plugin_id} {chosen.version} holds version {manifest.version}"
+                )
+            if chosen.version == entry.latest and manifest.runtime != entry.runtime:
+                raise ConfigError(
+                    f"the catalog line of {plugin_id} says runtime {entry.runtime}, but the "
+                    f"manifest of {chosen.version} says {manifest.runtime}: nothing was changed"
                 )
             notice(f"title: {manifest.title}")
             notice(f"version: {manifest.version}")
