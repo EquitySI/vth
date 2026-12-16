@@ -145,10 +145,10 @@ def test_access_without_traefik_shows_the_local_url_only(fake_docker: Path) -> N
 def test_access_behind_traefik_shows_the_name_and_the_hosts_line(fake_docker: Path) -> None:
     out = run(fake_docker, "access", FAKE_NETWORK="traefik-network")
     assert "http://localhost:8976" in out
-    assert "http://vector-trading.equitysi.local" in out
+    assert "http://vth.equitysi.local" in out
     assert "/etc/hosts" in out
     assert "C:\\Windows\\System32\\drivers\\etc\\hosts" in out
-    assert out.strip().splitlines()[-1].endswith(" vector-trading.equitysi.local")
+    assert out.strip().splitlines()[-1].endswith(" vth.equitysi.local")
 
 
 def test_access_uses_the_chosen_host_name(fake_docker: Path) -> None:

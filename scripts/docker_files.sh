@@ -42,7 +42,7 @@ access() {
     echo "Site:     http://localhost:$port"
     case "$(files)" in
     *compose.traefik.yaml*)
-        host="${VT_TRAEFIK_HOST:-vector-trading.equitysi.local}"
+        host="${VT_TRAEFIK_HOST:-vth.equitysi.local}"
         echo "Traefik:  http://$host"
         echo "A .local name has no DNS: on the computer of the browser add a line to /etc/hosts"
         printf '%s\n' 'On Windows the file is C:\Windows\System32\drivers\etc\hosts'

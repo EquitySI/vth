@@ -23,7 +23,7 @@ Without `make`: `mkdir -p ~/.vth && docker compose up -d --build`.
 | `VT_HOME_DIR` | `~/.vth` | The folder on the host that is the home of the server (`VT_HOME=/vth` inside). |
 | `VT_HOST` | `0.0.0.0` | The address the port is published on. Use `127.0.0.1` to keep the site on this computer. |
 | `VT_PORT` | `8976` | The port of the site, inside the container and on the host. |
-| `VT_TRAEFIK_HOST` | `vector-trading.equitysi.local` | The host name of the Traefik route (below). |
+| `VT_TRAEFIK_HOST` | `vth.equitysi.local` | The host name of the Traefik route (below). |
 | `VT_UID`, `VT_GID` | `1000` | The user the container runs as; set them to `id -u` and `id -g` when yours differ, so the files in `~/.vth` are yours. |
 
 `vth serve` itself reads `VT_HOST` and `VT_PORT` when `--host` and `--port` are not given. A bare `vth serve`
@@ -138,7 +138,7 @@ make docker-up          # adds compose.traefik.yaml by itself when traefik-netwo
 docker compose -p vector-trading -f compose.yaml -f compose.traefik.yaml up -d      # the same, by hand
 ```
 
-The route is `Host(`vector-trading.equitysi.local`)` on the `web` entrypoint, to port `VT_PORT`, on the external
+The route is `Host(`vth.equitysi.local`)` on the `web` entrypoint, to port `VT_PORT`, on the external
 network `traefik-network`. Set `VT_TRAEFIK_HOST` for another name. The server has no login: use this only behind
 authentication or on a trusted network.
 
@@ -148,8 +148,8 @@ cannot find it until the computer that runs the browser knows the address of the
 Traefik; `make docker-up` prints the line:
 
 ```
-192.168.1.107 vector-trading.equitysi.local
+192.168.1.107 vth.equitysi.local
 ```
 
-Check the route without a browser: `curl -H 'Host: vector-trading.equitysi.local' http://<traefik host>/healthz`.
+Check the route without a browser: `curl -H 'Host: vth.equitysi.local' http://<traefik host>/healthz`.
 If that answers but the browser does not, the hosts line is missing on the browser's computer.
