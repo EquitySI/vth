@@ -38,6 +38,10 @@ vi.mock("./JsPluginFrame", async () => {
   };
 });
 
+vi.mock("./worker/WorkerPluginFrame", () => ({
+  WorkerPluginFrame: ({ item }: { item: { entry: string } }) => <div>{`worker frame of ${item.entry}`}</div>,
+}));
+
 let items: unknown[] = [ITEM];
 beforeEach(() => {
   items = [ITEM];
@@ -94,6 +98,28 @@ describe("a JS plugin tab on the PC", () => {
     view(<JsPluginsPanel exclude={new Set(["equitysi/demo"])} />, "/plugins");
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByText("Installed from elsewhere")).toBeNull();
+  });
+});
+
+describe("the runtime of a plugin, from its entry", () => {
+  it("runs a .js entry in the worker host, never in the iframe frame", async () => {
+    items = [{ ...ITEM, entry: "main.js", host_api: 4 }];
+    view(<JsPluginPage />);
+    expect(await screen.findByText("worker frame of main.js")).toBeInTheDocument();
+    expect(screen.queryByText("frame")).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+  it("runs a .html entry in the iframe frame, never in the worker host", async () => {
+    view(<JsPluginPage />);
+    expect(await screen.findByText("frame")).toBeInTheDocument();
+    expect(screen.queryByText(/worker frame/)).toBeNull();
+  });
+  it("runs nothing for an entry that is neither", async () => {
+    items = [{ ...ITEM, entry: "main.JS" }];
+    view(<JsPluginPage />);
+    expect(await screen.findByText("This plugin does not load")).toBeInTheDocument();
+    expect(screen.queryByText("frame")).toBeNull();
+    expect(screen.queryByText(/worker frame/)).toBeNull();
   });
 });
 
