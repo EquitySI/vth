@@ -29,9 +29,11 @@ import {
   COMPARE_LIMIT,
   KIND_WORDS,
   PAGE_SIZE,
+  SOURCE_WORDS,
   comparedRows,
   counts,
   isKind,
+  isSource,
   listedProfiles,
   openedRow,
   panelOf,
@@ -70,6 +72,12 @@ export interface ProfilesViewProps {
   onValidate: () => void;
   onRetry: () => void;
 }
+
+const SOURCE_OPTIONS = [
+  { value: "all", label: "All sources" },
+  { value: "official", label: SOURCE_WORDS.official },
+  { value: "community", label: SOURCE_WORDS.community },
+];
 
 const KIND_OPTIONS = [
   { value: "all", label: "All" },
@@ -220,12 +228,27 @@ function Filters({ address, search, onSearch, onAddress }: ProfilesViewProps) {
           }
         }}
       />
+      <Select
+        inline
+        label="Source"
+        value={address.source}
+        options={SOURCE_OPTIONS}
+        onChange={(value) => {
+          if (isSource(value)) {
+            onAddress({ ...address, q: search, source: value });
+          }
+        }}
+      />
     </>
   );
 }
 
 function NoMatch({ address, search, onAddress, onSearch, total }: ProfilesViewProps & { total: number }) {
-  const words = [search.trim() ? `"${search.trim()}"` : "", address.kind === "all" ? "" : `kind ${KIND_WORDS[address.kind]}`]
+  const words = [
+    search.trim() ? `"${search.trim()}"` : "",
+    address.kind === "all" ? "" : `kind ${KIND_WORDS[address.kind]}`,
+    address.source === "all" ? "" : `source ${SOURCE_WORDS[address.source]}`,
+  ]
     .filter(Boolean)
     .join(" and ");
   return (
@@ -237,7 +260,7 @@ function NoMatch({ address, search, onAddress, onSearch, total }: ProfilesViewPr
         variant: "secondary",
         onPress: () => {
           onSearch("");
-          onAddress({ ...address, q: "", kind: "all" });
+          onAddress({ ...address, q: "", kind: "all", source: "all" });
         },
       }}
     >

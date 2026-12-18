@@ -1,97 +1,175 @@
-import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import type { AccountRow, ConnectorsList } from "../../design/contract/connectors";
+import type { AccountRow, AccountStatus, ConnectorsList, Environment } from "../../design/contract/connectors";
+import type { AccountStrategy } from "../../design/contract/strategies";
 import {
   Button,
-  Card,
+  CellLink,
+  CellText,
+  DataTable,
+  EmptyState,
   Grid,
   Heading,
+  ListToolbar,
   Notice,
   Screen,
-  Section,
   Skeleton,
   Stack,
   Stat,
+  StatusChip,
   Text,
+  useColumnChoice,
   useDevice,
+  type DataColumn,
+  type IconName,
+  type StatusTone,
 } from "../../design/primitives";
+import { useNow } from "../shared/clock";
 import { formatClock, formatCount, plural } from "../shared/format";
-import { AddAccountDialog } from "./AddAccountDialog";
-import { STATUS_WORD } from "./badges";
+import { activeText, pendingText } from "../switch-version/versions";
+import { STATUS_WORD, modeWords } from "./badges";
 import { GROUP_LABEL, buildAccountCenter, type PlacedCard, type PlacedGroup } from "./center";
 import type { ConnectorsUi, StatusChange } from "./screen";
-import { VenueCardView } from "./VenueCardView";
 
-// S-18: the account center (Spec 16 section 18.18). A pure view of the two commands it is built from,
-// `connectors list` and `connectors accounts`, each its own ScreenState because each can fail alone. The
-// PC adds accounts; the tablet and the phone only look (Spec 30 section 4.1).
+// S-18: the account center (Spec 16 section 18.18). A pure view of the two commands it is built from, `connectors list`
+// and `connectors accounts`, each its own ScreenState because each can fail alone. Two tables on the list pattern: the
+// accounts (a venue, opened, narrows them to its own) and the venues with their state in words and why one is not
+// connected. Adding an account is the venue's form on the Connectors page; the tablet and the phone only look (Spec 30
+// section 4.1).
 
 export interface ConnectorsViewProps {
   list: ScreenState<ConnectorsList>;
   accounts: ScreenState<AccountRow[]>;
   ui: ConnectorsUi;
-  /** Statuses that changed while the page was open: said in words above the cards and announced. */
+  /** Statuses that changed while the page was open: said in words above the tables and announced. */
   changes?: readonly StatusChange[] | undefined;
   /** The account open beside the list (tablet). */
   selected?: string | undefined;
-  /** The list pane of a tablet: one column of cards, no counts. */
+  /** The list pane of a tablet: no counts and no header actions. */
   compact?: boolean | undefined;
   onRetry: () => void;
   onToggle: (venue: string) => void;
   onOpenAccount: (key: string) => void;
-  /** Add an account on the venue of a card, or on none (the header's button). */
+  /** The quick actions of an account row: Connect (signs in) and Run health check. The account page opens and starts it. */
+  onConnect?: ((key: string) => void) | undefined;
+  onHealth?: ((key: string) => void) | undefined;
+  /** Add an account on a venue, or on none (the header's button): the venue's form on the Connectors page. */
   onAdd: (venue: string | null) => void;
-  onVenue: (venue: string) => void;
-  onSelect: (connector: string) => void;
-  onAccount: (value: string) => void;
-  onValue: (name: string, value: string) => void;
-  onSubmitAdd: () => void;
-  onCloseAdd: () => void;
-  /** A dialog over the center: the sign-in of an account just added. */
-  dialog?: ReactNode | undefined;
 }
 
-/** The venues of the first load: four brokers and six exchanges (the last answer sets the count after that). */
-const SKELETON_VENUES = { stock_brokers: 4, crypto_exchanges: 6 } as const;
-
-function Loading({ slow, compact }: { slow: boolean; compact: boolean }) {
-  return (
-    <Stack gap={5}>
-      {(["stock_brokers", "crypto_exchanges"] as const).map((group) => (
-        <Stack key={group} gap={3}>
-          <Heading level={2}>{GROUP_LABEL[group]}</Heading>
-          <Grid min={compact ? 260 : 320} gap={3}>
-            {Array.from({ length: SKELETON_VENUES[group] }, (_, index) => (
-              <Card key={index}>
-                <Skeleton label={`Loading ${GROUP_LABEL[group].toLowerCase()} venue ${index + 1}`} shape="rows" rows={4} slow={slow && index === 0} />
-              </Card>
-            ))}
-          </Grid>
-        </Stack>
-      ))}
-    </Stack>
-  );
+/** One account of the table: its row and the venue it is on. */
+interface AccountLine {
+  key: string;
+  venue: string;
+  venueName: string;
+  environment: Environment;
+  status: AccountStatus;
+  strategy: AccountStrategy | null;
+  /** No session, or the session ended: Connect is offered. */
+  connect: boolean;
 }
 
-/** A group of venues under its name and how many are connected; the app's as a section of its grouped look. */
-function Group({ group, known, children }: { group: PlacedGroup; known: boolean; children: ReactNode }) {
-  const note = <Text size="sm" tone="muted">{known ? `${group.connected} of ${group.venues.length} connected` : plural(group.venues.length, "venue")}</Text>;
-  if (useDevice().platform === "app") {
-    return (
-      <Section label={group.label} note={note}>
-        {children}
-      </Section>
-    );
-  }
-  return (
-    <Stack gap={3}>
-      <Stack direction="row" gap={3} align="baseline" wrap>
-        <Heading level={2}>{group.label}</Heading>
-        {note}
-      </Stack>
-      {children}
-    </Stack>
-  );
+const ACCOUNT_COLUMNS = [
+  { id: "key", label: "Account", locked: true },
+  { id: "venue", label: "Venue" },
+  { id: "mode", label: "Mode" },
+  { id: "status", label: "Status" },
+  { id: "version", label: "Version" },
+];
+
+const STATUS_TONE: Record<AccountStatus, StatusTone> = { live: "success", ready: "muted", halted: "danger", needs_auth: "warning" };
+const STATUS_ICON: Record<AccountStatus, IconName> = { live: "zap", ready: "check", halted: "halt", needs_auth: "lock" };
+
+function versionLine(strategy: AccountStrategy | null): string {
+  const pending = pendingText(strategy);
+  return `${activeText(strategy)}${strategy?.active?.due ? ", refit due" : ""}${pending ? `, ${pending}` : ""}`;
+}
+
+function accountColumns(onOpen: (key: string) => void, changed: readonly string[]): DataColumn<AccountLine>[] {
+  return [
+    {
+      id: "key",
+      label: "Account",
+      priority: 1,
+      minWidth: 200,
+      primary: true,
+      title: (line) => line.key,
+      render: (line, cell) => (
+        <CellLink mono tab={cell.tab} label={`Open account ${line.key}`} onPress={() => onOpen(line.key)}>
+          {line.key}
+        </CellLink>
+      ),
+    },
+    { id: "venue", label: "Venue", priority: 2, width: 150, title: (line) => line.venueName, render: (line) => <CellText>{line.venueName}</CellText> },
+    {
+      id: "mode",
+      label: "Mode",
+      priority: 1,
+      width: 116,
+      title: (line) => modeWords(line.environment),
+      render: (line) => <StatusChip label={line.environment === "LIVE" ? "Live" : "Sandbox"} tone={line.environment === "LIVE" ? "warning" : "info"} icon={line.environment === "LIVE" ? "zap" : "flask"} />,
+    },
+    {
+      id: "status",
+      label: "Status",
+      priority: 1,
+      width: 150,
+      title: (line) => (changed.includes(line.key) ? "Changed while this page was open" : undefined),
+      render: (line) => <StatusChip label={STATUS_WORD[line.status]} tone={STATUS_TONE[line.status]} icon={STATUS_ICON[line.status]} />,
+    },
+    {
+      id: "version",
+      label: "Version",
+      priority: 3,
+      width: 230,
+      title: (line) => versionLine(line.strategy),
+      render: (line) => <CellText mono={line.strategy?.active != null} tone={line.strategy?.active ? undefined : "muted"}>{versionLine(line.strategy)}</CellText>,
+    },
+  ];
+}
+
+const VENUE_REASON: Record<NonNullable<PlacedCard["reason"]>, string> = {
+  planned: "Planned: not built yet",
+  needs_auth: "Sign in again",
+  not_installed: "Not installed",
+  no_account: "No account yet",
+};
+
+const VENUE_COLUMNS = [
+  { id: "name", label: "Venue", locked: true },
+  { id: "group", label: "Group" },
+  { id: "region", label: "Region" },
+  { id: "state", label: "State" },
+  { id: "why", label: "Why" },
+  { id: "accounts", label: "Accounts" },
+];
+
+function venueColumns(groupOf: (venue: string) => string, onOpen: (venue: string) => void, open: string | null): DataColumn<PlacedCard>[] {
+  return [
+    {
+      id: "name",
+      label: "Venue",
+      priority: 1,
+      minWidth: 170,
+      primary: true,
+      title: (card) => `${card.name}, ${card.region}`,
+      render: (card, cell) => (
+        <CellLink tab={cell.tab} label={open === card.venue ? `Show every account, not only ${card.name}` : `Show the accounts of ${card.name}`} onPress={() => onOpen(card.venue)}>
+          {card.name}
+        </CellLink>
+      ),
+    },
+    { id: "group", label: "Group", priority: 3, width: 150, render: (card) => <CellText tone="muted">{groupOf(card.venue)}</CellText> },
+    { id: "region", label: "Region", priority: 2, width: 90, render: (card) => <CellText tone="muted">{card.region}</CellText> },
+    {
+      id: "state",
+      label: "State",
+      priority: 1,
+      width: 150,
+      render: (card) => <StatusChip label={card.state === "connected" ? "Connected" : "Not connected"} tone={card.state === "connected" ? "success" : "muted"} icon={card.state === "connected" ? "check" : "plug"} />,
+    },
+    { id: "why", label: "Why", priority: 2, minWidth: 170, render: (card) => <CellText tone="muted">{card.reason ? VENUE_REASON[card.reason] : ""}</CellText> },
+    { id: "accounts", label: "Accounts", align: "end", priority: 1, width: 90, render: (card) => <CellText number>{formatCount(card.accounts.length)}</CellText> },
+  ];
 }
 
 function venueOfAccount(groups: readonly PlacedGroup[], key: string): PlacedCard | undefined {
@@ -100,12 +178,14 @@ function venueOfAccount(groups: readonly PlacedGroup[], key: string): PlacedCard
 
 export function ConnectorsView(props: ConnectorsViewProps) {
   const { list, accounts, ui, changes = [], selected, compact = false, onRetry } = props;
-  const { platform } = useDevice();
-  const pc = platform === "pc";
+  const pc = useDevice().platform === "pc";
+  const accountChoice = useColumnChoice("connectors-accounts");
+  const venueChoice = useColumnChoice("connectors-venues");
+  const now = useNow();
   if (list.status === "loading") {
     return (
       <Screen title="Accounts" large views>
-        <Loading slow={list.slow} compact={compact} />
+        <Skeleton label="Loading the accounts" shape="table" rows={6} slow={list.slow} />
       </Screen>
     );
   }
@@ -116,20 +196,15 @@ export function ConnectorsView(props: ConnectorsViewProps) {
         <Notice tone="danger" title="The accounts did not load" action={{ label: "Try again", onPress: onRetry }}>
           {listFailure?.message ?? "The PC did not answer."}
         </Notice>
-        <Stack gap={5}>
-          {(["stock_brokers", "crypto_exchanges"] as const).map((group) => (
-            <Stack key={group} gap={2}>
-              <Heading level={2}>{GROUP_LABEL[group]}</Heading>
-              <Text size="sm" tone="muted">Its venues are not shown until the PC answers.</Text>
-            </Stack>
-          ))}
-        </Stack>
+        <Text size="sm" tone="muted">Its venues are not shown until the PC answers.</Text>
       </Screen>
     );
   }
   const rows = accounts.data;
   const known = rows !== null;
   const center = buildAccountCenter({ ...list.data, accounts: rows ?? [] });
+  const cards = center.groups.flatMap((group) => group.venues);
+  const groupOf = (venue: string) => GROUP_LABEL[center.groups.find((group) => group.venues.some((card) => card.venue === venue))?.group ?? "stock_brokers"];
   const connectedVenues = center.groups.reduce((sum, group) => sum + group.connected, 0);
   const counts = {
     live: rows?.filter((account) => account.status === "live").length ?? 0,
@@ -137,19 +212,41 @@ export function ConnectorsView(props: ConnectorsViewProps) {
     needs_auth: rows?.filter((account) => account.status === "needs_auth").length ?? 0,
   };
   const changedKeys = changes.map((change) => change.key);
-  const aside = pc ? (
-    <>
-      {list.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(list.fetched_at)} UTC`}</Text> : null}
-      <Button icon="plus" variant="primary" label="Add account" popup="dialog" onPress={() => props.onAdd(null)} />
-    </>
-  ) : undefined;
+  const rowOf = new Map((rows ?? []).map((row) => [row.key, row]));
+  const lines: AccountLine[] = cards.flatMap((card) =>
+    card.accounts.map((account) => {
+      const expires = rowOf.get(account.key)?.session.expires_at ?? null;
+      return {
+        key: account.key,
+        venue: card.venue,
+        venueName: card.name,
+        environment: account.environment,
+        status: account.status,
+        strategy: account.strategy,
+        connect: account.status === "needs_auth" || (expires !== null && Date.parse(expires) <= now.getTime()),
+      };
+    }),
+  );
+  const shown = ui.open === null ? lines : lines.filter((line) => line.venue === ui.open);
+  const aside =
+    compact ? undefined : (
+      <>
+        {list.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(list.fetched_at)} UTC`}</Text> : null}
+        {pc ? <Button icon="plus" variant="primary" label="Add account" onPress={() => props.onAdd(null)} /> : null}
+      </>
+    );
+  const noAccounts = (
+    <EmptyState icon="plug" title="No accounts yet" action={pc ? { label: "Add account", onPress: () => props.onAdd(null), variant: "secondary" } : undefined}>
+      <Text tone="muted">{pc ? "Connect a broker or an exchange. Every venue below is Not connected until an account is added." : "Add one on the PC: Connectors, Add connection."}</Text>
+    </EmptyState>
+  );
   return (
     <Screen
       title="Accounts"
       large
       views
       subtitle={known && center.accounts > 0 ? `${plural(center.accounts, "account")} on ${plural(connectedVenues, "venue")}` : undefined}
-      aside={compact ? undefined : aside}
+      aside={aside}
     >
       {accounts.error !== null && rows === null ? (
         <Notice tone="danger" title="The accounts did not load" action={{ label: "Try again", onPress: onRetry }}>
@@ -159,11 +256,6 @@ export function ConnectorsView(props: ConnectorsViewProps) {
       {accounts.stale && accounts.error ? (
         <Notice tone="warning" title="The accounts could not be refreshed" action={{ label: "Try again", onPress: onRetry }}>
           {accounts.error.message}
-        </Notice>
-      ) : null}
-      {known && center.accounts === 0 ? (
-        <Notice tone="info" title="No accounts yet" icon="plug">
-          Add one on the PC: Accounts, Add account.
         </Notice>
       ) : null}
       {changes.map((change) => {
@@ -184,43 +276,100 @@ export function ConnectorsView(props: ConnectorsViewProps) {
           <Stat label="Needs sign-in" value={formatCount(counts.needs_auth)} tone={counts.needs_auth > 0 ? "warning" : "default"} note="no session" />
         </Grid>
       )}
-      <Stack gap={5}>
-        {center.groups.map((group) => (
-          <Group key={group.group} group={group} known={known}>
-            <Grid min={compact ? 260 : 320} gap={3}>
-              {group.venues.map((card) => (
-                <VenueCardView
-                  key={card.venue}
-                  card={card}
-                  group={group.group}
-                  known={known}
-                  canAdd={pc}
-                  open={ui.open === card.venue}
-                  changed={changedKeys}
-                  selected={selected}
-                  onToggle={() => props.onToggle(card.venue)}
-                  onOpenAccount={props.onOpenAccount}
-                  onAdd={() => props.onAdd(card.venue)}
-                />
-              ))}
-            </Grid>
-          </Group>
-        ))}
-      </Stack>
-      {ui.add && pc ? (
-        <AddAccountDialog
-          form={ui.add}
-          connectors={list.data.connectors}
-          venues={list.data.venues}
-          onVenue={props.onVenue}
-          onSelect={props.onSelect}
-          onAccount={props.onAccount}
-          onValue={props.onValue}
-          onConfirm={props.onSubmitAdd}
-          onClose={props.onCloseAdd}
+      <Stack gap={2}>
+        <Heading level={2}>Accounts</Heading>
+        <ListToolbar
+          label="Filter the accounts"
+          filters={{
+            fields: [{ id: "venue", label: "Venue", options: cards.filter((card) => card.accounts.length > 0).map((card) => ({ value: card.venue, label: card.name })), values: ui.open === null ? [] : [ui.open] }],
+            onChange: (_field, values) => {
+              const next = values.find((value) => value !== ui.open) ?? null;
+              if (next !== null) {
+                props.onToggle(next);
+              } else if (ui.open !== null) {
+                props.onToggle(ui.open);
+              }
+            },
+            onClear: () => {
+              if (ui.open !== null) {
+                props.onToggle(ui.open);
+              }
+            },
+          }}
+          count={known ? (ui.open === null ? plural(lines.length, "account") : `${shown.length} of ${plural(lines.length, "account")}`) : undefined}
+          columns={{
+            items: ACCOUNT_COLUMNS,
+            visible: accountChoice.wanted ?? ACCOUNT_COLUMNS.map((column) => column.id),
+            noRoom: accountChoice.noRoom,
+            onToggle: (id) => accountChoice.toggle(id, ACCOUNT_COLUMNS.map((column) => column.id)),
+            onReset: accountChoice.reset,
+          }}
         />
-      ) : null}
-      {props.dialog}
+        <DataTable
+          label="Accounts"
+          columns={accountColumns(props.onOpenAccount, changedKeys)}
+          rows={known ? shown : []}
+          rowKey={(line) => line.key}
+          choice={accountChoice}
+          loading={accounts.status === "loading"}
+          slow={accounts.slow}
+          empty={known ? noAccounts : <Text tone="muted">Nothing was read yet.</Text>}
+          current={selected ?? null}
+          onOpen={(line) => props.onOpenAccount(line.key)}
+          openLabel={(line) => `Open account ${line.key}`}
+          fresh={(line) => changedKeys.includes(line.key)}
+          rowMenu={(line) => [
+            {
+              id: "verbs",
+              items: [
+                ...(line.connect && pc && props.onConnect ? [{ id: "connect", label: "Connect", icon: "plug" as const }] : []),
+                ...(pc && props.onHealth ? [{ id: "health", label: "Run health check", icon: "refresh" as const }] : []),
+                { id: "venue", label: ui.open === line.venue ? "Show every venue" : `Show only ${line.venueName}`, icon: "filter" as const },
+              ],
+            },
+          ]}
+          onRowAction={(line, action) =>
+            action === "connect" ? props.onConnect?.(line.key) : action === "health" ? props.onHealth?.(line.key) : props.onToggle(line.venue)
+          }
+          copyId={(line) => line.key}
+          footer={{ total: shown.length, noun: "accounts" }}
+        />
+      </Stack>
+      <Stack gap={2}>
+        <Heading level={2}>Venues</Heading>
+        <ListToolbar
+          label="The venues"
+          count={`${connectedVenues} of ${cards.length} connected`}
+          columns={{
+            items: VENUE_COLUMNS,
+            visible: venueChoice.wanted ?? VENUE_COLUMNS.map((column) => column.id),
+            noRoom: venueChoice.noRoom,
+            onToggle: (id) => venueChoice.toggle(id, VENUE_COLUMNS.map((column) => column.id)),
+            onReset: venueChoice.reset,
+          }}
+        />
+        <DataTable
+          label="Venues"
+          columns={venueColumns(groupOf, props.onToggle, ui.open)}
+          rows={cards}
+          rowKey={(card) => card.venue}
+          choice={venueChoice}
+          current={ui.open}
+          onOpen={(card) => props.onToggle(card.venue)}
+          openLabel={(card) => (ui.open === card.venue ? `Show every account, not only ${card.name}` : `Show the accounts of ${card.name}`)}
+          rowMenu={(card) => [
+            {
+              id: "verbs",
+              items: [
+                ...(card.accounts.length > 0 ? [{ id: "accounts", label: ui.open === card.venue ? "Show every account" : "Show its accounts", icon: "filter" as const }] : []),
+                ...(pc && card.reason !== "planned" ? [{ id: "add", label: "Add account", icon: "plus" as const }] : []),
+              ],
+            },
+          ]}
+          onRowAction={(card, action) => (action === "add" ? props.onAdd(card.venue) : props.onToggle(card.venue))}
+          footer={{ total: cards.length, noun: "venues" }}
+        />
+      </Stack>
     </Screen>
   );
 }

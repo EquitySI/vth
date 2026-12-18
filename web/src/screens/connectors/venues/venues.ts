@@ -1,0 +1,67 @@
+import type { ConnectorVenue, VenueKind, VenueReadiness, VenueSource } from "./api";
+
+// What the venues list holds besides its data: the search, the filters and the sort. Pure, so the list is tested without
+// a screen.
+
+export type VenueSortKey = "name" | "kind" | "accounts" | "status";
+
+export interface VenuesUi {
+  query: string;
+  source: VenueSource[];
+  status: VenueReadiness[];
+  kind: VenueKind[];
+  sort: { key: VenueSortKey; asc: boolean };
+}
+
+export const initialVenuesUi: VenuesUi = { query: "", source: [], status: [], kind: [], sort: { key: "name", asc: true } };
+
+export const KIND_WORD: Record<VenueKind, string> = {
+  stock: "Stocks",
+  crypto_spot: "Crypto spot",
+  test: "Test (no network, no money)",
+};
+
+export const STATUS_WORD: Record<VenueReadiness, string> = {
+  ready: "Ready",
+  not_installed: "Package not installed",
+  needs_setup: "Needs setup",
+};
+
+export const SOURCE_WORD: Record<VenueSource, string> = { official: "Official", community: "Community" };
+
+const STATUS_ORDER: Record<VenueReadiness, number> = { ready: 0, needs_setup: 1, not_installed: 2 };
+const KIND_ORDER: Record<VenueKind, number> = { stock: 0, crypto_spot: 1, test: 2 };
+
+const same = <T extends string>(wanted: readonly T[], value: T) => wanted.length === 0 || wanted.includes(value);
+
+/** The venues the search and the filters keep, in the order asked for: a tie keeps the server's order, so the order is
+ * stable. The bundled test connectors stay last unless a column is sorted. */
+export function visibleVenues(venues: readonly ConnectorVenue[], ui: VenuesUi): ConnectorVenue[] {
+  const query = ui.query.trim().toLowerCase();
+  const kept = venues.filter(
+    (venue) =>
+      (query === "" || venue.name.toLowerCase().includes(query) || venue.id.toLowerCase().includes(query) || (venue.plugin ?? "").toLowerCase().includes(query)) &&
+      same(ui.source, venue.source) &&
+      same(ui.status, venue.readiness) &&
+      same(ui.kind, venue.kind),
+  );
+  const sign = ui.sort.asc ? 1 : -1;
+  const byName = (a: ConnectorVenue, b: ConnectorVenue) => a.name.localeCompare(b.name);
+  return kept.sort((a, b) => {
+    switch (ui.sort.key) {
+      case "accounts":
+        return sign * (a.accounts - b.accounts) || byName(a, b);
+      case "status":
+        return sign * (STATUS_ORDER[a.readiness] - STATUS_ORDER[b.readiness]) || byName(a, b);
+      case "kind":
+        return sign * (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || byName(a, b);
+      case "name":
+        return (a.kind === "test" ? 1 : 0) - (b.kind === "test" ? 1 : 0) || sign * byName(a, b);
+    }
+  });
+}
+
+/** Pressing a header: the same column turns the order over, another starts ascending (the count, descending). */
+export function sortedBy(ui: VenuesUi, key: VenueSortKey): VenuesUi {
+  return { ...ui, sort: ui.sort.key === key ? { key, asc: !ui.sort.asc } : { key, asc: key !== "accounts" } };
+}

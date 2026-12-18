@@ -16,7 +16,7 @@ import { CommandPalette } from "../src/screens/command-palette/CommandPalette";
 import { HaltAccountsContext } from "../src/screens/command-palette/haltAccounts";
 import { haltItems } from "../src/screens/command-palette/palette";
 import { LiveCard } from "../src/screens/overview/Cards";
-import { orderKey } from "../src/screens/trading-orders/TradingOrdersView";
+import { orderKey } from "../src/screens/trading-orders/model";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
 // Live, Orders and Positions (S-43 to S-45) and Halt in the top bar, on Home and in the palette, on a fake PC that answers
@@ -73,6 +73,17 @@ const FILLS = [
   { fill_id: "f2", client_order_id: "past-filled", symbol: "BTCUSDT", side: "BUY", qty: "0.2", price: "97100", fee: "0", fee_currency: "USD", at: "2026-12-10T07:02:00Z" },
 ];
 
+/** `connectors positions --by symbol` as the server sums it: BTCUSDT is held in USD by two accounts and in VND by one. */
+const BY_SYMBOL = {
+  by: "symbol",
+  positions: [
+    { symbol: "BTCUSDT", currency: "USD", qty: "0.00360", avg_price: "97100.00", market_value: "350.46", accounts: ["fake:a", "fake:c"] },
+    { symbol: "BTCUSDT", currency: "VND", qty: "1", avg_price: "100", market_value: null, accounts: ["fake:stopped"] },
+    { symbol: "ETHUSDT", currency: "USD", qty: "0.05000", avg_price: "3190.00", market_value: "159.67", accounts: ["fake:a"] },
+  ],
+  errors: [{ key: "fake:b", code: "CONNECTOR_UNAVAILABLE", message: "fake:b did not answer" }],
+};
+
 // -- the fake PC -------------------------------------------------------------------------------------------------------
 
 interface Pc {
@@ -84,6 +95,7 @@ interface Pc {
   hold: Record<string, () => Promise<void>>;
   cancel: () => Envelope;
   halt: (key: string) => Envelope;
+  positions: () => Envelope;
 }
 
 const A = account("fake:a", "LIVE");
@@ -120,6 +132,7 @@ const freshPc = (over: Partial<Pc> = {}): Pc => ({
   hold: {},
   cancel: () => ok({ action: "cancel", key: "fake:a", canceled: true, client_order_id: "open-1" }),
   halt: (key) => ok({ action: "halt", key, account: account(key, "LIVE", { halted: true }) }),
+  positions: () => ok(BY_SYMBOL),
   ...over,
 });
 
@@ -148,6 +161,8 @@ const transport: Transport = {
         return pc.halt(key);
       case "connectors cancel":
         return pc.cancel();
+      case "connectors positions":
+        return pc.positions();
       case "version":
         return ok({ version: "0.3.0", engine: "x", python: "3" });
       case "bots list":
@@ -317,68 +332,112 @@ describe("Live", () => {
 // -- Orders --------------------------------------------------------------------------------------------------------------
 
 describe("Orders", () => {
+  const table = () => within(screen.getByRole("table", { name: "Orders" }));
+  const rowOfId = (id: string) => within(screen.getByText(id).closest("tr") as HTMLElement);
+
   it("lists the open orders first and the past orders newest first, each with its derived state", async () => {
     const gate = gateOf();
     open("/trading/orders", { hold: { "connectors accounts": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading orders" })).toBeInTheDocument();
     gate.release();
-    await screen.findByRole("rowheader", { name: /^ETHUSDT/ });
-    const rows = within(screen.getByRole("region", { name: "Orders" })).getAllByRole("row").slice(1);
+    await screen.findByText("open-1");
+    await screen.findByText("past-filled");
+    const rows = table().getAllByRole("row").slice(1);
     const ids = rows.map((row) => within(row).getByText(/^(open-1|past-[a-z]+)$/).textContent);
     expect(ids).toEqual(["open-1", "past-unknown", "past-cancelled", "past-filled"]);
-    const stateOf = (id: string) => within(screen.getByText(id).closest("tr") as HTMLElement);
-    expect(stateOf("open-1").getByText("Partly filled")).toBeInTheDocument();
-    expect(stateOf("past-filled").getByText("Filled")).toBeInTheDocument();
-    expect(stateOf("past-cancelled").getByText("Canceled")).toBeInTheDocument();
-    expect(stateOf("past-unknown").getByText("Unknown")).toBeInTheDocument();
+    expect(rowOfId("open-1").getByText("Partly filled")).toBeInTheDocument();
+    expect(rowOfId("past-filled").getByText("Filled")).toBeInTheDocument();
+    expect(rowOfId("past-cancelled").getByText("Canceled")).toBeInTheDocument();
+    expect(rowOfId("past-unknown").getByText("Unknown")).toBeInTheDocument();
     // A dry run is not an order; a past order's fills are summed exactly.
     expect(screen.queryByText("dry-1")).toBeNull();
-    expect(stateOf("past-filled").getByText("0.3 of 0.3")).toBeInTheDocument();
     expect(count("connectors fills")).toBe(5);
   });
 
-  it("filters by account, state and a part of the symbol in any case, all in the address", async () => {
+  it("draws Filled and Target as two numeric columns, and Type as its own column", async () => {
     open("/trading/orders");
-    await screen.findByRole("rowheader", { name: /^ETHUSDT/ });
-    fireEvent.click(screen.getByRole("radio", { name: "Open" }));
-    expect(screen.getByTestId("address")).toHaveTextContent("/trading/orders?state=open");
+    await screen.findByText("open-1");
+    for (const header of ["Type", "Filled", "Target", "Price"]) {
+      expect(table().getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/ of /)).toBeNull();
+    const open1 = rowOfId("open-1");
+    expect(open1.getByText("0.5")).toBeInTheDocument();
+    expect(open1.getByText("2")).toBeInTheDocument();
+    expect(open1.getByText("Limit")).toBeInTheDocument();
+    expect(rowOfId("past-filled").getAllByText("0.3")).toHaveLength(2);
+    expect(rowOfId("past-filled").getByText("Market")).toBeInTheDocument();
+  });
+
+  it("sorts by Target, largest first, from its header and in the address", async () => {
+    open("/trading/orders");
+    await screen.findByText("past-filled");
+    fireEvent.click(table().getByRole("button", { name: /^Target/ }));
+    expect(screen.getByTestId("address")).toHaveTextContent("sort=-target");
+    const ids = table().getAllByRole("row").slice(1).map((row) => within(row).getByText(/^(open-1|past-[a-z]+)$/).textContent);
+    expect(ids.slice(0, 2)).toEqual(["past-cancelled", "open-1"]);
+  });
+
+  it("filters by account, status, type and a part of the symbol or id in any case, all in the address", async () => {
+    open("/trading/orders?state=open");
+    await screen.findByText("open-1");
     expect(screen.queryByText("past-filled")).toBeNull();
-    expect(screen.getByText("open-1")).toBeInTheDocument();
     cleanup();
     open("/trading/orders?state=filled&symbol=btc");
     await screen.findByText("past-filled");
     expect(screen.queryByText("open-1")).toBeNull();
     expect(screen.queryByText("past-cancelled")).toBeNull();
     cleanup();
+    open("/trading/orders?type=LIMIT");
+    await screen.findByText("open-1");
+    expect(screen.getByText("past-cancelled")).toBeInTheDocument();
+    expect(screen.queryByText("past-filled")).toBeNull();
+    cleanup();
+    open("/trading/orders?symbol=PAST-UNK");
+    await screen.findByText("past-unknown");
+    expect(screen.queryByText("open-1")).toBeNull();
+    cleanup();
     open("/trading/orders?account=fake:b");
-    expect(await screen.findByText("No order matches.")).toBeInTheDocument();
+    expect(await screen.findByText("No order matches")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" }).at(-1) as HTMLElement);
+    expect(await screen.findByText("open-1")).toBeInTheDocument();
+  });
+
+  it("says No orders yet when no account has an order", async () => {
+    const empty = () => ok({ open_orders: [], history: [] });
+    open("/trading/orders", { orders: { "fake:a": empty, "fake:b": empty, "fake:c": empty, "fake:sb": empty, "fake:stopped": empty } });
+    expect(await screen.findByText("No orders yet")).toBeInTheDocument();
   });
 
   it("never reads an account that needs a sign-in, and names it", async () => {
     open("/trading/orders");
-    await screen.findByRole("rowheader", { name: /^ETHUSDT/ });
+    await screen.findByText("open-1");
     expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
     expect(callsOn("fake-otp:desk")).toEqual([]);
   });
 
   it("a failed account read empties only its orders, with Retry", async () => {
     open("/trading/orders", { orders: { ...freshPc().orders, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "fake:b did not answer") } });
-    await screen.findByRole("rowheader", { name: /^ETHUSDT/ });
+    await screen.findByText("open-1");
     expect(await screen.findByText("fake:b could not be read")).toBeInTheDocument();
     expect(screen.getByText("fake:b did not answer")).toBeInTheDocument();
-    expect(screen.getByText("open-1")).toBeInTheDocument();
     pc.orders["fake:b"] = () => ok({ key: "fake:b", open_orders: [], history: [] });
     press("Retry");
     await waitFor(() => expect(screen.queryByText("fake:b could not be read")).toBeNull());
   });
 
+  const askCancel = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Actions of fake:a/open-1" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Cancel order/ }));
+  };
+
   it("Cancel asks first, and a double press on its confirmation sends one `connectors cancel`", async () => {
     open("/trading/orders");
     await screen.findByText("open-1");
-    press("Cancel ETHUSDT open-1");
+    await askCancel();
     expect(await screen.findByText("Cancel the open order on fake:a?")).toBeInTheDocument();
     expect(count("connectors cancel")).toBe(0);
-    const confirm = screen.getByRole("button", { name: "Cancel order" });
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel order" });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await waitFor(() => expect(count("connectors cancel")).toBe(1));
@@ -389,21 +448,19 @@ describe("Orders", () => {
     open("/trading/orders");
     await screen.findByText("open-1");
     pc.orders["fake:a"] = () => ok({ key: "fake:a", open_orders: [], history: [...HISTORY, cancelRow("open-1", "2026-12-10T10:00:00Z")] });
-    press("Cancel ETHUSDT open-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
-    await waitFor(() => expect(within(screen.getByText("open-1").closest("tr") as HTMLElement).getByText("Canceled")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: /^Cancel ETHUSDT/ })).toBeNull();
+    await askCancel();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel order" }));
+    await waitFor(() => expect(rowOfId("open-1").getByText("Canceled")).toBeInTheDocument());
   });
 
   it("a failed cancel keeps the row and says The order was not cancelled", async () => {
     open("/trading/orders", { cancel: () => fail("CONNECTOR_REJECTED", "the venue refused the cancel") });
     await screen.findByText("open-1");
-    press("Cancel ETHUSDT open-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+    await askCancel();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel order" }));
     expect(await screen.findByText("The order was not cancelled")).toBeInTheDocument();
     expect(screen.getByText("the venue refused the cancel")).toBeInTheDocument();
-    expect(within(screen.getByText("open-1").closest("tr") as HTMLElement).getByText("Partly filled")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel ETHUSDT open-1" })).toBeEnabled();
+    expect(rowOfId("open-1").getByText("Partly filled")).toBeInTheDocument();
   });
 
   it("a second read keeps the rows and says Updating", async () => {
@@ -411,8 +468,8 @@ describe("Orders", () => {
     await screen.findByText("open-1");
     const gate = gateOf();
     pc.hold["connectors orders"] = gate.held;
-    press("Cancel ETHUSDT open-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+    await askCancel();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel order" }));
     await waitFor(() => expect(count("connectors cancel")).toBe(1));
     expect(await screen.findByText("Updating")).toBeInTheDocument();
     expect(screen.getByText("open-1")).toBeInTheDocument();
@@ -420,15 +477,12 @@ describe("Orders", () => {
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
   });
 
-  it("shows 100 rows and then Show 100 more", async () => {
-    const many = Array.from({ length: 130 }, (_, index) => submitRow(`bulk-${String(index).padStart(3, "0")}`, `2026-12-10T06:${String(index % 60).padStart(2, "0")}:00Z`));
+  it("holds many orders in one windowed table and counts them", async () => {
+    const many = Array.from({ length: 230 }, (_, index) => submitRow(`bulk-${String(index).padStart(3, "0")}`, `2026-12-10T06:${String(index % 60).padStart(2, "0")}:00Z`));
     open("/trading/orders", { orders: { ...freshPc().orders, "fake:b": () => ok({ key: "fake:b", open_orders: [], history: many }) } });
     await screen.findByText("open-1");
-    const region = () => within(screen.getByRole("region", { name: "Orders" }));
-    expect(region().getAllByRole("row")).toHaveLength(101);
-    press("Show 100 more");
-    expect(region().getAllByRole("row")).toHaveLength(135);
-    expect(screen.queryByRole("button", { name: /Show 100 more/ })).toBeNull();
+    expect(await screen.findByText(/^234 orders, 1 open/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Orders" })).toBeInTheDocument();
   });
 
   it("offers New order for the accounts that are ready or live, and opens that account's ticket", async () => {
@@ -447,44 +501,98 @@ describe("Orders", () => {
 // -- Positions -------------------------------------------------------------------------------------------------------------
 
 describe("Positions", () => {
+  const table = (name: string) => within(screen.getByRole("table", { name }));
+
   it("groups the positions by account with the venue's own figures, and no profit, weight or total", async () => {
     const gate = gateOf();
     open("/trading/positions", { hold: { "connectors accounts": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading positions" })).toBeInTheDocument();
     gate.release();
-    const region = await screen.findByRole("region", { name: "Positions of fake:a" });
-    for (const header of ["Symbol", "Quantity", "Average price", "Price", "Value"]) {
-      expect(within(region).getByRole("columnheader", { name: header })).toBeInTheDocument();
+    await screen.findAllByText("0.00120");
+    const byAccount = table("Positions by account");
+    for (const header of ["Symbol", "Net quantity", "Average price", "Mark price", "Value"]) {
+      expect(byAccount.getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
     }
-    for (const header of ["Profit", "Weight"]) {
-      expect(within(region).queryByRole("columnheader", { name: header })).toBeNull();
+    for (const header of [/Profit/, /P&L/, /Weight/]) {
+      expect(byAccount.queryByRole("columnheader", { name: header })).toBeNull();
     }
-    expect(within(region).getByText("0.00120")).toBeInTheDocument();
-    expect(within(region).getByText("116.82")).toBeInTheDocument();
-    expect(within(await screen.findByRole("region", { name: "Positions of fake:c" })).getByText("VIC")).toBeInTheDocument();
-    // Two accounts hold positions in different currencies: nothing adds their values.
-    expect(screen.queryByText(/^Value /)).toBeNull();
-    expect(screen.getAllByText("No open positions.").length).toBeGreaterThanOrEqual(1);
+    expect(byAccount.getAllByText("116.82")).toHaveLength(2);
+    expect(byAccount.getByText("VIC")).toBeInTheDocument();
+    expect(byAccount.getByRole("button", { name: "fake:a, 2 positions" })).toHaveAttribute("aria-expanded", "true");
+    // fake:b is flat: it has no group.
+    expect(byAccount.queryByRole("button", { name: /^fake:b,/ })).toBeNull();
+  });
+
+  it("closes an account's group and opens it again", async () => {
+    open("/trading/positions");
+    await screen.findAllByText("0.00120");
+    fireEvent.click(screen.getByRole("button", { name: "fake:a, 2 positions" }));
+    await waitFor(() => expect(screen.queryByText("ETHUSDT")).toBeNull());
+    expect(screen.getAllByText("0.00120")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "fake:a, 2 positions" }));
+    expect(await screen.findByText("ETHUSDT")).toBeInTheDocument();
   });
 
   it("never reads an account in status needs_auth, and names it", async () => {
     open("/trading/positions");
-    await screen.findByRole("region", { name: "Positions of fake:a" });
+    await screen.findAllByText("0.00120");
     expect(screen.getByText("Not read, needs sign-in: fake-otp:desk")).toBeInTheDocument();
     expect(callsOn("fake-otp:desk")).toEqual([]);
     // Positions need the snapshot only.
     expect(count("connectors orders")).toBe(0);
     expect(count("connectors fills")).toBe(0);
+    expect(count("connectors positions")).toBe(0);
   });
 
   it("each account loads and fails on its own", async () => {
     open("/trading/positions", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "fake:b did not answer") } });
-    await screen.findByRole("region", { name: "Positions of fake:a" });
+    await screen.findAllByText("0.00120");
     expect(await screen.findByText("fake:b could not be read")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Positions of fake:c" })).toBeInTheDocument();
+    expect(screen.getByText("VIC")).toBeInTheDocument();
     pc.snapshots["fake:b"] = () => ok(snapshot("fake:b", "USD", "0.2"));
     press("Retry");
     await waitFor(() => expect(screen.queryByText("fake:b could not be read")).toBeNull());
+  });
+
+  it("by symbol asks the server for the sums, reads no snapshot itself, and keeps two currencies apart", async () => {
+    open("/trading/positions?by=symbol");
+    const bySymbol = await screen.findByRole("table", { name: "Positions by symbol" });
+    expect(pc.calls.find((argv) => argv[1] === "positions")).toEqual(["connectors", "positions", "--by", "symbol"]);
+    expect(count("connectors account")).toBe(0);
+    expect(within(bySymbol).getByRole("columnheader", { name: /^Accounts/ })).toBeInTheDocument();
+    expect(within(bySymbol).queryByRole("columnheader", { name: /^Mark price/ })).toBeNull();
+    expect(within(bySymbol).getByText("0.00360")).toBeInTheDocument();
+    expect(within(bySymbol).getByText("350.46 USD")).toBeInTheDocument();
+    expect(screen.getByText("Held in more than one currency, one row each: BTCUSDT. Money of two currencies is not added.")).toBeInTheDocument();
+    expect(within(bySymbol).getAllByText("BTCUSDT")).toHaveLength(2);
+  });
+
+  it("by symbol opens a symbol's accounts, and an account opens its page", async () => {
+    open("/trading/positions?by=symbol");
+    await screen.findByRole("table", { name: "Positions by symbol" });
+    fireEvent.click(screen.getByRole("button", { name: "2 accounts of BTCUSDT" }));
+    fireEvent.click(await screen.findByRole("button", { name: "fake:c, open its account" }));
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Ac");
+  });
+
+  it("by symbol names the accounts the server could not read, and a failed read offers Try again", async () => {
+    open("/trading/positions?by=symbol");
+    expect(await screen.findByText("fake:b could not be read")).toBeInTheDocument();
+    expect(screen.getByText("fake:b did not answer")).toBeInTheDocument();
+    cleanup();
+    open("/trading/positions?by=symbol", { positions: () => fail("CONNECTOR_UNAVAILABLE", "the server did not answer") });
+    expect(await screen.findByText("The positions by symbol did not load")).toBeInTheDocument();
+    pc.positions = () => ok(BY_SYMBOL);
+    press("Try again");
+    expect(await screen.findByRole("table", { name: "Positions by symbol" })).toBeInTheDocument();
+  });
+
+  it("switches between By account and By symbol in the address", async () => {
+    open("/trading/positions");
+    await screen.findAllByText("0.00120");
+    fireEvent.click(screen.getByRole("radio", { name: "By symbol" }));
+    expect(screen.getByTestId("address")).toHaveTextContent("by=symbol");
+    expect(await screen.findByRole("table", { name: "Positions by symbol" })).toBeInTheDocument();
   });
 });
 
@@ -682,15 +790,30 @@ describe("every text of Live, Orders and Positions has a Vietnamese entry", () =
   it("Orders and the cancel question", async () => {
     open("/trading/orders");
     await screen.findByText("open-1");
-    press("Cancel ETHUSDT open-1");
+    fireEvent.click(screen.getByRole("button", { name: "Actions of fake:a/open-1" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Cancel order/ }));
     await screen.findByText("Cancel the open order on fake:a?");
     expect(own(missing(textsOf(document.body)))).toEqual([]);
   });
 
-  it("Positions", async () => {
-    open("/trading/positions");
-    await screen.findByRole("region", { name: "Positions of fake:a" });
-    await waitFor(() => expect(screen.getAllByText("No open positions.").length).toBeGreaterThan(0));
+  it("Orders with nothing that matches", async () => {
+    open("/trading/orders?account=fake:b");
+    await screen.findByText("No order matches");
     expect(own(missing(textsOf(document.body)))).toEqual([]);
+  });
+
+  it("Positions by account", async () => {
+    open("/trading/positions");
+    await screen.findByRole("table", { name: "Positions by account" });
+    await waitFor(() => expect(screen.getAllByText("0.00120").length).toBeGreaterThan(0));
+    expect(own(missing(textsOf(document.body)))).toEqual([]);
+  });
+
+  it("Positions by symbol, with an account the server could not read", async () => {
+    open("/trading/positions?by=symbol");
+    await screen.findByRole("table", { name: "Positions by symbol" });
+    fireEvent.click(screen.getByRole("button", { name: "2 accounts of BTCUSDT" }));
+    await screen.findByRole("button", { name: "fake:c, open its account" });
+    expect(own(missing(textsOf(document.body))).filter((text) => text !== "fake:b did not answer")).toEqual([]);
   });
 });

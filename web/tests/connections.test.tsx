@@ -93,7 +93,7 @@ const transport: Transport = {
 
 const sent = (...prefix: string[]) => seen.filter((argv) => prefix.every((part, i) => argv[i] === part));
 
-function setup(locale: "en" | "vi" = "en", at = "/connections") {
+function setup(locale: "en" | "vi" = "en", at = "/connections?view=export") {
   localStorage.setItem(LOCALE_KEY, locale);
   const router = createMemoryRouter(
     [{ path: "/connections", element: <Connections /> }, { path: "/", element: <p>home</p> }],
@@ -389,7 +389,7 @@ describe("Connections page", () => {
     await act(() => router.navigate("/"));
     expect(await screen.findByText("home")).toBeInTheDocument();
     expect(keptAnywhere(router)).toEqual([]);
-    await act(() => router.navigate("/connections"));
+    await act(() => router.navigate("/connections?view=export"));
     await screen.findByText("dashboard");
     expect(keptAnywhere(router)).toEqual([]);
   });
@@ -506,12 +506,12 @@ describe("Connections page", () => {
   });
 
   it("keeps the open tab in the address, and ?tab= opens it", async () => {
-    const { router } = setup("en", "/connections?tab=activity");
+    const { router } = setup("en", "/connections?view=export&tab=activity");
     expect(await screen.findByRole("tab", { name: /Activity/ })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: /Export keys/ }));
-    await waitFor(() => expect(router.state.location.search).toBe(""));
+    await waitFor(() => expect(router.state.location.search).toBe("?view=export"));
     fireEvent.click(screen.getByRole("tab", { name: /Acting/ }));
-    await waitFor(() => expect(router.state.location.search).toBe("?tab=acting"));
+    await waitFor(() => expect(router.state.location.search).toBe("?view=export&tab=acting"));
   });
 });
 

@@ -10,6 +10,7 @@ import { StartDialog } from "./StartDialog";
 import { DOWNLOAD_ADDRESS, datasetAddress, symbolListAddress, type RowAction } from "./entries";
 import { withJob, type ListView } from "./list";
 import { initialListModel, isEmptyData, listReducer, type DatasetsData } from "./model";
+import { Storage, type StorageApi } from "./storage/Storage";
 
 // The container of S-12: reads `data list --all`, lays the downloads that run in this window over the rows, and runs the
 // row actions and the dialogs. The view draws it all.
@@ -24,6 +25,8 @@ export interface DatasetsProps {
   onView: (change: Partial<ListView>, options?: { replace?: boolean }) => void;
   /** Go to an address of the app. */
   navigate: (address: string) => void;
+  /** The data cache of the Storage panel (`data cache status|set|clear`, `config show`). */
+  storage?: StorageApi | undefined;
 }
 
 type Dialog = { kind: "start" | "delete"; id: string } | { kind: "import" } | null;
@@ -41,7 +44,7 @@ function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
   });
 }
 
-export function Datasets({ api, jobs, now, view, onView, navigate }: DatasetsProps) {
+export function Datasets({ api, jobs, now, view, onView, navigate, storage }: DatasetsProps) {
   const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData });
   const [model, dispatch] = useReducer(listReducer, undefined, initialListModel);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -119,6 +122,7 @@ export function Datasets({ api, jobs, now, view, onView, navigate }: DatasetsPro
       }
       onRetry={resource.retry}
       onDismiss={() => dispatch({ type: "dismiss" })}
+      storage={storage ? <Storage api={storage} now={now} onClose={() => onView({ panel: "" })} /> : undefined}
     >
       {dialog?.kind === "start" && open ? (
         <StartDialog dataset={open} now={now} onStart={(id, start) => api.download(id, start, ended(id, "download"))} onClose={() => setDialog(null)} />

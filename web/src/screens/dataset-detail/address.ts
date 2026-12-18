@@ -3,7 +3,8 @@ import type { DataSort, FilterOp } from "../../design/contract/datasets";
 // What the explorer shows, as an address (Spec 16 section 13.2). Each view writes its own keys:
 //   /datasets/:id?symbols=BTCUSDT&from=2024-03-01&to=2024-03-31&columns=datetime,close
 //                &filter=close:gt:40000&sort=volume&dir=desc&page=2        the Table view
-//   /datasets/:id?view=chart&symbol=BTCUSDT&from=2024-03-01&to=2024-03-31  the Chart view
+//   /datasets/:id?view=chart&symbols=BTCUSDT,ETHUSDT&symbol=ETHUSDT&from=2024-03-01&to=2024-03-31  the Chart view
+//   (the symbols and the period are the toolbar's, the same in Table and Chart; `symbol` is the one of the picked drawn now)
 //   /datasets/:id?view=sql&sql=SELECT ...&page=2                           the SQL view (PC)
 // and facts=hidden when the side panel is closed. A reload and the Back button bring the same view back.
 
@@ -84,6 +85,14 @@ export const FIRST_VIEW: ExploreAddress = {
   factsHidden: false,
 };
 
+/** The symbol the chart draws: the one asked for when it is among the picked, else the first picked, else the dataset's first. */
+export function chartSymbol(view: Pick<ExploreAddress, "symbol" | "symbols">, all: readonly string[]): string {
+  if (view.symbol && (view.symbols.length === 0 || view.symbols.includes(view.symbol))) {
+    return view.symbol;
+  }
+  return view.symbols[0] ?? all[0] ?? "";
+}
+
 export function parseExploreAddress(query: URLSearchParams): ExploreAddress {
   const asked = query.get("view");
   const column = query.get("sort");
@@ -91,7 +100,8 @@ export function parseExploreAddress(query: URLSearchParams): ExploreAddress {
   return {
     view: asked === "chart" || asked === "sql" ? asked : "table",
     columns: list(query.get("columns")),
-    symbols: list(query.get("symbols")),
+    // An older chart address named its one symbol alone.
+    symbols: list(query.get("symbols")).length > 0 ? list(query.get("symbols")) : asked === "chart" ? list(query.get("symbol")) : [],
     from: day(query.get("from")),
     to: day(query.get("to")),
     filters: query.getAll("filter").flatMap((text) => parseFilter(text) ?? []),
@@ -127,6 +137,7 @@ export function exploreAddress(id: string, view: ExploreAddress): string {
     }
   }
   if (view.view === "chart") {
+    set("symbols", view.symbols.join(","));
     set("symbol", view.symbol);
     set("from", view.from);
     set("to", view.to);

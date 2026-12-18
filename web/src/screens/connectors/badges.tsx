@@ -16,11 +16,6 @@ export function ModeBadge({ environment }: { environment: Environment }) {
   );
 }
 
-/** A venue's state, in words: Connected when an account of it is ready, live or halted. */
-export function StateBadge({ connected }: { connected: boolean }) {
-  return connected ? <Badge label="Connected" tone="success" icon="check" /> : <Badge label="Not connected" tone="muted" icon="plug" />;
-}
-
 export const STATUS_WORD: Record<AccountStatus, string> = {
   live: "Trading enabled",
   ready: "Ready",

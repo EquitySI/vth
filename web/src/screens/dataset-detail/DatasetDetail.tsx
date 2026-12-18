@@ -7,7 +7,7 @@ import { DeleteDialog } from "../datasets/DeleteDialog";
 import { symbolListAddress } from "../datasets/entries";
 import { StartDialog } from "../datasets/StartDialog";
 import { toErrorView, useResource } from "../shared/resource";
-import { exploreAddress, FIRST_VIEW, parseExploreAddress, type ExploreAddress, type View } from "./address";
+import { chartSymbol, exploreAddress, FIRST_VIEW, parseExploreAddress, type ExploreAddress, type View } from "./address";
 import { DatasetDetailView } from "./DatasetDetailView";
 import { isDay } from "./FilterPane";
 import { addFilter, draftError, draftFor, requestFilter } from "./filters";
@@ -133,7 +133,7 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
     }
   });
   const limits = useAsked(dataset && view.view === "sql" ? "limits" : null, (signal) => api.sqlLimits(signal));
-  const symbol = view.symbol ?? dataset?.symbols[0] ?? "";
+  const symbol = chartSymbol(view, dataset?.symbols ?? []);
   const chartQuery = {
     symbol,
     from: view.from,
@@ -158,7 +158,8 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
   const show = (next: View) => {
     dispatch({ type: "leave", place: view });
     const held = model.places[next] ?? { ...FIRST_VIEW, view: next };
-    navigate(exploreAddress(id, { ...held, factsHidden: view.factsHidden }));
+    // The views are one place: the symbols and the period of the bar go with the person.
+    navigate(exploreAddress(id, { ...held, symbols: view.symbols, from: view.from, to: view.to, factsHidden: view.factsHidden }));
   };
 
   const failed = (text: string) => (error: unknown) => dispatch({ type: "announce", tone: "danger", text: `${text}: ${toErrorView(error).message}` });
