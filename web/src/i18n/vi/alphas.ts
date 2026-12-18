@@ -37,8 +37,7 @@ export const alphas: Readonly<Record<string, string>> = {
     "Mã khai báo dữ liệu nó đọc: các mã, khung nến và các ngày. Mỗi giá trị được đóng dấu và đọc lúc đóng nến của nó.",
   "The code declares what it trades, apart from the data it reads: the venue, the instrument and the symbol.":
     "Mã khai báo thứ nó giao dịch, tách khỏi dữ liệu nó đọc: sàn, công cụ và mã.",
-  "{n} run of this alpha, newest first.": "{n} lần chạy của alpha này, mới nhất trước.",
-  "{n} runs of this alpha, newest first.": "{n} lần chạy của alpha này, mới nhất trước.",
+  "{n} run of this alpha, newest first.": "{n} lượt chạy của alpha này, mới nhất trước.",
   "Best objective": "Mục tiêu tốt nhất",
   "What the alpha's code declares: its type, its default and the bounds it may move in": "Điều mã của alpha khai báo: kiểu, giá trị mặc định và giới hạn được di chuyển",
   "{}, default {}, {n} to {n} step {n}": "{}, mặc định {}, {} đến {} bước {}",
