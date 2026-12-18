@@ -148,7 +148,7 @@ test("the dialog previews the version on the sandbox account, shows each gate in
   expect(await strategyOf(request)).toBeNull();
   expect(await changes(request)).toBe(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(new RegExp(`/connectors\\?account=${ACCOUNT}$`));
+  await expect(page).toHaveURL(new RegExp(`/live/accounts\\?account=${ACCOUNT}$`));
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await strategyOf(request)).toBeNull();
 });
@@ -259,7 +259,7 @@ test("a passed switch on a sandbox account asks for no key, and one press sends 
   // The server was never asked to record anything: its account still runs nothing.
   expect(await strategyOf(request)).toBeNull();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page).toHaveURL(new RegExp(`/connectors\\?account=${ACCOUNT}$`));
+  await expect(page).toHaveURL(new RegExp(`/live/accounts\\?account=${ACCOUNT}$`));
 });
 
 test("a passed switch on a live account asks for its key typed in full before Confirm is on", async ({ page }) => {
