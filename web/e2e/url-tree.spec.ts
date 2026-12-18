@@ -154,7 +154,9 @@ test("the left bar: Home, Research, Live and Agents, the tabs of a section and t
   await nav.getByRole("link", { name: "Live", exact: true }).click();
   await expect(page).toHaveURL(/\/live$/);
   const live = page.getByRole("navigation", { name: "Live views" });
-  for (const view of ["Summary", "Accounts", "Connectors", "Orders", "Positions", "Logs", "Alerts"]) {
+  for (const view of ["Summary", "Accounts", "Connectors", "Orders", "Positions", "Logs"]) {
     await expect(live.getByRole("link", { name: view, exact: true })).toBeVisible();
   }
+  // The Alerts tab carries its unread count in its name.
+  await expect(live.getByRole("link", { name: /^Alerts\b/ })).toBeVisible();
 });
