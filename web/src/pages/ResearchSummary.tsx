@@ -1,34 +1,40 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, Card, Grid, Screen, Text, type IconName } from "../design/primitives";
-import { hasScreen, useRouteTable } from "../components/workspace/routeTable";
+import { useJobs } from "../api/jobs";
+import { UpdatingMark } from "../design/primitives";
+import { createResearchHomeApi } from "../screens/research-home/client";
+import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { ResearchHome } from "../screens/research-home/ResearchHome";
+import { NowProvider } from "../screens/shared/clock";
 
-/** The ways into Research's views, and the two things most often started there. */
-export const RESEARCH_LINKS: readonly { label: string; icon: IconName; address: string }[] = [
-  { label: "Alphas", icon: "flask", address: "/research/alphas" },
-  { label: "Runs", icon: "runs", address: "/research/runs" },
-  { label: "Optimize", icon: "optimize", address: "/research/optimize" },
-  { label: "Strategies", icon: "merge", address: "/research/strategies" },
-  { label: "Datasets", icon: "database", address: "/research/datasets" },
-  { label: "Profiles", icon: "sliders", address: "/research/profiles" },
-  { label: "New alpha", icon: "plus", address: "/research/alphas/new" },
-  { label: "Download data", icon: "download", address: "/research/datasets/download" },
-];
+/** The time "ago" is measured against: it moves on every minute while the page is open. */
+function useMinute(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
 
-/** Research's Summary (`/research/summary`), where the section opens: the ways into its views. The summary of the
- * period (its counts and each alpha's latest run) is built on this page by the package that adds `research summary`. */
+const nowIso = () => new Date().toISOString();
+
+/** Research's Summary (`/research/summary`), where the section opens: the runs, alphas, strategies and data of the period
+ * of the address, over `research summary`, `runs list --since --until` and the lists of the other tabs. */
 export function ResearchSummary() {
   const navigate = useNavigate();
-  const table = useRouteTable();
+  const jobs = useJobs();
+  const latest = useRef(jobs);
+  useEffect(() => {
+    latest.current = jobs;
+  }, [jobs]);
+  const api = useMemo(() => createResearchHomeApi(() => latest.current), []);
+  const period = usePeriod();
+  const minute = useMinute();
   return (
-    <Screen title="Research">
-      <Card title="Go to">
-        <Grid min={150} gap={2}>
-          {RESEARCH_LINKS.filter((link) => table.paths.length === 0 || hasScreen(table, link.address)).map((link) => (
-            <Button key={link.address} label={link.label} icon={link.icon} variant="secondary" fill onPress={() => navigate(link.address)} />
-          ))}
-        </Grid>
-      </Card>
-      <Text tone="muted">Alphas, runs, strategies and the data they read.</Text>
-    </Screen>
+    <NowProvider now={minute}>
+      <UpdatingMark />
+      <ResearchHome key={periodKey(period)} api={api} now={nowIso} onOpen={navigate} period={period} jobs={jobs} picker={<PeriodControl />} />
+    </NowProvider>
   );
 }
