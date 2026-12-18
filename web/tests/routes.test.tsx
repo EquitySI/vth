@@ -32,6 +32,7 @@ import { Setup } from "../src/pages/Setup";
 import { Strategies } from "../src/pages/Strategies";
 import { StrategyBuilder } from "../src/pages/StrategyBuilder";
 import { StrategyDetail } from "../src/pages/StrategyDetail";
+import { StrategyMethod } from "../src/pages/StrategyMethod";
 import { Studio } from "../src/pages/Studio";
 import { Trading } from "../src/pages/Trading";
 import { TradingLogs } from "../src/pages/TradingLogs";
@@ -77,6 +78,7 @@ const TREE: [string, string, ComponentType][] = [
   ["/research/optimize/job_1", "/research/optimize/:id", Optimize],
   ["/research/strategies", "/research/strategies", Strategies],
   ["/research/strategies/new", "/research/strategies/new", StrategyBuilder],
+  ["/research/strategies/method", "/research/strategies/method", StrategyMethod],
   ["/research/strategies/crypto_core", "/research/strategies/:name", StrategyDetail],
   ["/research/datasets", "/research/datasets", Datasets],
   ["/research/datasets/download", "/research/datasets/download", Download],
@@ -205,7 +207,7 @@ describe("the routes", () => {
     };
     const all = Object.values(byArea).flatMap((routes) => routes.map((route) => route.path));
     expect(new Set(all).size).toBe(all.length);
-    expect(byArea.strategies?.map((route) => route.path)).toEqual(["/research/strategies", "/research/strategies/new", "/research/strategies/:name"]);
+    expect(byArea.strategies?.map((route) => route.path)).toEqual(["/research/strategies", "/research/strategies/new", "/research/strategies/method", "/research/strategies/:name"]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
     expect(byArea.trading?.map((route) => route.path)).toEqual(["/live", "/live/accounts", "/live/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
     expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/research/optimize", "/research/optimize/:id", "/research/runs", "/research/runs/:id", "/research/runs/book"]);
