@@ -33,6 +33,7 @@ from vector_trading.services.settings import Settings
 __all__ = ["fingerprint", "prepare", "recheck", "refuse_python_here", "work"]
 
 Progress = Callable[..., None]
+Notice = Callable[[str], None]
 
 
 def _quiet(*_args: Any, **_kwargs: Any) -> None:
@@ -162,27 +163,37 @@ def prepare(
 
 
 def _run(
-    item: Item, chosen: Any, settings: Settings, action: str, *, dry_run: bool, progress: Progress
+    item: Item,
+    chosen: Any,
+    settings: Settings,
+    action: str,
+    *,
+    dry_run: bool,
+    progress: Progress,
+    notice: Notice = _quiet,
+    cancel: Any = None,
 ) -> dict[str, Any]:
-    """The install front's call for ``item`` at ``chosen`` (``plugin_install.install``)."""
+    """The install front's call for ``item`` at ``chosen`` (``plugin_install.install``);
+    ``cancel`` stops a dataset's download at its next request."""
     kind = item.entry.kind
     if kind in plugin_packages.PACKAGE_KINDS:
         package = plugin_packages.Package(item.source, item.catalog, item.listing)
         return plugin_packages.install_package(
-            package, chosen, dry_run=dry_run, notice=_quiet, progress=progress
+            package, chosen, dry_run=dry_run, notice=notice, progress=progress
         )
     if kind == "profile":
         from vector_trading.services import plugin_profiles
 
+        progress("inspect", 15.0, "reading profile.yaml")
         return plugin_profiles.install_profile(
-            item, chosen, settings=settings, dry_run=dry_run, notice=_quiet, action=action
+            item, chosen, settings=settings, dry_run=dry_run, notice=notice, action=action
         )
     if kind == "dataset":
         from vector_trading.services import plugin_datasets
 
         return plugin_datasets.install_dataset(
-            item, chosen, settings=settings, dry_run=dry_run, notice=_quiet, progress=progress,
-            action=action,
+            item, chosen, settings=settings, dry_run=dry_run, notice=notice, progress=progress,
+            action=action, cancel=cancel,
         )  # fmt: skip
     raise Refused("INVALID", "bad_request", f"{item.id} is a {kind} item")
 
@@ -230,18 +241,27 @@ def recheck(plan: Any, sources: Sequence[PluginSource]) -> None:
 
 
 def work(
-    plan: Any, settings: Settings, sources: Sequence[PluginSource], progress: Progress
+    plan: Any,
+    settings: Settings,
+    sources: Sequence[PluginSource],
+    progress: Progress,
+    *,
+    notice: Notice = _quiet,
+    cancel: Any = None,
 ) -> dict[str, Any]:
     """Run ``plan``: the reviewed version of the reviewed line, or the removal."""
     if plan.action == "remove":
         return plugin_install.remove(
-            plan.plugin_id, settings=settings, notice=_quiet, progress=progress
+            plan.plugin_id, settings=settings, notice=notice, progress=progress
         )
     item = _current(plan, sources)
     chosen = next(v for v in item.entry.versions if v.version == plan.to_version)
     if item.entry.kind in PYTHON_KINDS and chosen.commit != plan.commit:
         raise ConfigError(f"{plan.plugin_id} {plan.to_version} is not at the reviewed commit")
-    return _run(item, chosen, settings, plan.action, dry_run=False, progress=progress)
+    return _run(
+        item, chosen, settings, plan.action, dry_run=False, progress=progress, notice=notice,
+        cancel=cancel,
+    )  # fmt: skip
 
 
 def pin(request: dict[str, Any], settings: Settings) -> dict[str, Any]:

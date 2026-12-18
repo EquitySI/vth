@@ -557,6 +557,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "plugins js-prune",
         "plugins js-versions",
         "plugins js-outdated",
+        "plugins catalog",
         "chat harnesses set",
         "chat sessions home",
         "chat sessions renew",

@@ -29,10 +29,10 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from vector_trading.errors import ConfigError, DataError
+from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.extensions.catalog import CatalogVersion
 from vector_trading.services import plugin_change_items as items
-from vector_trading.services import plugin_install
+from vector_trading.services import plugin_install, plugin_lines
 from vector_trading.services import plugin_sources as rules
 from vector_trading.services.plugin_change_rules import (
     APPLY_LIMIT,
@@ -461,23 +461,19 @@ class ChangeService:
 
     def _work(self, job: Job, settings: Settings) -> dict[str, Any]:
         plan = job.plan
-
-        def progress(stage: str, *_args: Any, **_kw: Any) -> None:
-            job.stage = stage
-
-        def quiet(_text: str) -> None:
-            return None
-
+        progress, note = job.step, job.note
         if plan.kind != "js":
-            return items.work(plan, settings, list(self._sources()), progress)
+            return items.work(
+                plan, settings, list(self._sources()), progress, notice=note, cancel=job.token
+            )
         from vector_trading.services import plugin_js_versions as versions
 
         if plan.action == "use":
             return versions.js_use(
-                plan.plugin_id, str(plan.to_version), notice=quiet, progress=progress
+                plan.plugin_id, str(plan.to_version), notice=note, progress=progress
             )
         if plan.action == "remove":
-            return versions.js_remove(plan.plugin_id, notice=quiet, progress=progress)
+            return versions.js_remove(plan.plugin_id, notice=note, progress=progress)
         sources = [
             _Recorded(source, pin=(str(plan.commit), str(plan.content_id)))
             for source in self._sources()
@@ -488,7 +484,7 @@ class ChangeService:
             settings=settings,
             allow_yanked=plan.allow_yanked,
             dry_run=False,
-            notice=quiet,
+            notice=note,
             progress=progress,
             sources=sources,
         )
@@ -496,14 +492,19 @@ class ChangeService:
     def _run(self, job: Job, settings: Settings, origin: str) -> None:
         plan = job.plan
         result = "failed"
+        reason = "job_failed"
         try:
-            job.result = self._work(job, settings)
-            job.state = "succeeded"
+            with plugin_lines.lines_to(job.note):
+                job.result = self._work(job, settings)
+            job.end("succeeded")
             result = "changed" if job.result.get("status") == "changed" else "unchanged"
+        except CancelledError:
+            job.end("cancelled", "the change was cancelled; nothing was installed")
+            reason = "cancelled"
         except (ConfigError, DataError, OSError) as exc:
-            job.state, job.error = "failed", rules._clean(str(exc), 2000)
+            job.end("failed", rules._clean(str(exc), 2000))
         except Exception as exc:  # a job always ends with a state
-            job.state, job.error = "failed", rules._clean(f"{type(exc).__name__}: {exc}", 2000)
+            job.end("failed", rules._clean(f"{type(exc).__name__}: {exc}", 2000))
         finally:
             job.done.set()
             self.audit.write(
@@ -518,7 +519,7 @@ class ChangeService:
                 origin=origin,
                 session=plan.session,
                 result=result,
-                reason=None if result != "failed" else "job_failed",
+                reason=None if result != "failed" else reason,
             )
 
     def job(self, session: str | None, job_id: str) -> Job:
@@ -526,6 +527,14 @@ class ChangeService:
             job = self._jobs.get(job_id)
         if job is None or job.session != session:
             raise Refused("NOT_FOUND", "unknown_job", "no such change job for this session")
+        return job
+
+    def cancel(self, session: str | None, job_id: str) -> Job:
+        """Ask the job of this session to stop at its next stage (CCR-41-13)."""
+        job = self.job(session, job_id)
+        refusal = job.request_cancel()
+        if refusal is not None:
+            raise refusal
         return job
 
     # ------------------------------------------------------------------ pin
