@@ -413,6 +413,7 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
         "VT_CONNECTORS_", "VT_CONNECTORS_KEY", "VT_HOST", "VT_MAX_JOBS", "VT_MAX_UPLOAD_MB", "VT_REMOTE",
         "VT_PLUGINS_JS_DIR", "VT_PORT", "VT_REMOTE_HOST", "VT_REMOTE_NAME", "VT_REMOTE_PORT", "VT_SCHEDULER",
         "VT_EXAMPLES_RUN",  # read by the process that ends a run, never by the check's child
+        "VT_NODE",  # set by `serve --node` for its own app, never needed by the check's child
         "VT_DATA_CACHE_MB", "VT_SQL_MEMORY_MB", "VT_SQL_TIMEOUT_S",  # the child is given its panel
     }  # fmt: skip
     package = Path(check_process.__file__).resolve().parents[1]
