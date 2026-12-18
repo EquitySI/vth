@@ -30,8 +30,50 @@ export interface Transport {
 }
 
 const BASE = "/api/v1/cli";
+
+/** Every gateway call says it comes from this UI. A laptop's browser paired with `vth serve --remote` holds its
+ * token in an HttpOnly cookie the server set: the browser sends it with each same-origin call and no script here
+ * can read it. The server takes a call of /api/ on that cookie only with this header, which a page of another
+ * site cannot add. */
+export const REQUESTED_BY = { "X-Requested-By": "vth-web" } as const;
+
 const post = (url: string, body: unknown, signal?: AbortSignal) =>
-  fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+  fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", ...REQUESTED_BY },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+/** The gateway answered 401: this browser is not paired (any more) with the main it was served from. */
+export class NotPairedError extends Error {
+  readonly status = 401;
+  constructor() {
+    super("this browser is no longer paired with the main; pair it again with a new code");
+    this.name = "NotPairedError";
+  }
+}
+
+/** Reloading shows the server's sign-in page: an unpaired browser never gets the UI, so it never runs open. */
+const reloadPage = () => {
+  if (typeof window !== "undefined") window.location.reload();
+};
+let onNotPaired: () => void = reloadPage;
+
+/** Replaces what a 401 does (tests); `null` restores the reload. */
+export function setNotPairedHandler(handler: (() => void) | null) {
+  onNotPaired = handler ?? reloadPage;
+}
+
+function checked(response: Response): Response {
+  if (response.status === 401) {
+    onNotPaired();
+    throw new NotPairedError();
+  }
+  if (!response.ok) throw new Error(`the gateway failed (${response.status})`);
+  return response;
+}
 
 function asEnvelope(event: CliEvent): Envelope {
   const { event: _name, ...rest } = event;
@@ -40,8 +82,7 @@ function asEnvelope(event: CliEvent): Envelope {
 
 export const httpTransport: Transport = {
   async run(argv, stdin) {
-    const response = await post(BASE, { argv, stdin: stdin ?? null });
-    if (!response.ok) throw new Error(`the gateway failed (${response.status})`);
+    const response = checked(await post(BASE, { argv, stdin: stdin ?? null }));
     return (await response.json()) as Envelope;
   },
 
@@ -49,8 +90,8 @@ export const httpTransport: Transport = {
     const controller = new AbortController();
     let callId = "";
     const done = (async () => {
-      const response = await post(`${BASE}/stream`, { argv, stdin: stdin ?? null }, controller.signal);
-      if (!response.ok || !response.body) throw new Error(`the gateway failed (${response.status})`);
+      const response = checked(await post(`${BASE}/stream`, { argv, stdin: stdin ?? null }, controller.signal));
+      if (!response.body) throw new Error(`the gateway failed (${response.status})`);
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
