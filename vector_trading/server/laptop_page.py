@@ -28,7 +28,9 @@ LAPTOP_PAGE_HEADERS: tuple[tuple[str, str], ...] = (
         "frame-ancestors 'none'; base-uri 'none'",
     ),
     ("x-frame-options", "DENY"),
-    ("referrer-policy", "no-referrer"),
+    # Not no-referrer: under it a browser sends ``Origin: null`` with the form, which the origin
+    # guard refuses. same-origin sends no referrer to another site and this server's own origin.
+    ("referrer-policy", "same-origin"),
 )
 
 _STYLE = """

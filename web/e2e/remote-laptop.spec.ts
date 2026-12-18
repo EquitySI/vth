@@ -162,6 +162,9 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   await page.getByRole("button", { name: "Pair" }).click();
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).pathname).toBe("/");
+  const isGateway = (one: { url: string }) => new URL(one.url).pathname.startsWith("/api/v1/cli");
+  await expect.poll(() => sent.filter(isGateway).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const fromUi = sent.filter(isGateway);
 
   // The token is in an HttpOnly, SameSite=Strict cookie: no script on the page can read it.
   expect(await page.evaluate(() => document.cookie)).toBe("");
@@ -176,9 +179,7 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   expect(await call(page, ["version"], {})).toMatchObject({ status: 403, kind: "CROSS_SITE_REQUEST" });
 
   // The UI's own gateway calls carried the header and no token a script holds.
-  const gateway = sent.filter((one) => new URL(one.url).pathname.startsWith("/api/v1/cli"));
-  expect(gateway.length).toBeGreaterThan(0);
-  for (const one of gateway) {
+  for (const one of fromUi) {
     expect(one.headers["x-requested-by"]).toBe("vth-web");
     expect(one.headers.authorization).toBeUndefined();
     expect(one.url).not.toContain(cookies[0]?.value ?? "-");
@@ -193,7 +194,10 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   const again = await page.reload();
   expect(again?.status()).toBe(401);
   await expect(page.getByRole("heading", { name: "Pair this browser with e2e-main" })).toBeVisible();
-  expect(await call(page, ["version"])).toMatchObject({ status: 401, kind: "UNAUTHORIZED" });
+  // The sign-in page's CSP lets no script fetch; the revoked cookie, sent by the laptop's own context, is refused.
+  const revoked = await laptop.request.post(`${remote}/api/v1/cli`, { data: { argv: ["version"] }, headers: { "X-Requested-By": "vth-web" } });
+  expect(revoked.status()).toBe(401);
+  expect((await laptop.cookies(remote)).map((cookie) => cookie.name)).toEqual(["vth_operator"]);
 
   // A wrong code pairs nothing.
   await page.getByLabel("Pairing code").fill("AAAA-AAAA");

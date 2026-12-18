@@ -152,6 +152,7 @@ def test_a_laptop_pairs_on_the_sign_in_page_and_gets_the_ui(tmp_path: Path) -> N
         assert "Pair this browser with main" in page.text
         assert "default-src 'none'" in page.headers["content-security-policy"]
         assert "<script" not in page.text
+        assert page.headers["referrer-policy"] == "same-origin"  # no-referrer sends Origin: null
 
         token, resp = _pair_laptop(client, app)
         assert resp.headers["location"] == "/"
