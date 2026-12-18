@@ -1,25 +1,23 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { DataSettingsView, SettingsView as SettingsData, ThemePref } from "../../design/contract/settings";
-import { Button, Columns, Dialog, Screen, SectionLinks, SettingSection, Skeleton, Stack, Text } from "../../design/primitives";
-import { AppearanceCard } from "./AppearanceCard";
-import { ClearCacheDialog, DataSection } from "./DataSection";
+import type { SettingsView as SettingsData, ThemePref } from "../../design/contract/settings";
+import { Button, Dialog, Screen, Skeleton, Stack, Tabs, Text } from "../../design/primitives";
+import { LanguageCard, ThemeCard } from "./AppearanceCard";
 import { ErrorNotice } from "./ErrorNotice";
+import { HarnessTable } from "./HarnessTable";
 import type { SettingsActions } from "./SettingsActions";
 import { UpdateCard } from "./UpdateCard";
-import { RESTART_APP_TEXT, RESTART_TEXT, SECTIONS, isSection, newerOf, type SettingsAddress, type SettingsUi } from "./settings";
+import { RESTART_APP_TEXT, RESTART_TEXT, TABS, isTab, newerOf, type SettingsAddress, type SettingsUi } from "./settings";
 
-// S-31: Settings and update (Spec 16 section 18.28), as tight rows: the update with the version that runs, and the
-// display choices, then the Data section (S-38, Spec 16 section 18.35). The design's harness table and the phone's
-// pairing data are taken over by the packages that build them (Spec 16 section 13.2 row 27).
+// S-31: Settings and update (Spec 16 section 18.28), as tight rows in four tabs: General (the version and the
+// update), Theme, Language and Harnesses (Spec 16 row 27). The data cache settings are the Storage panel of the
+// datasets page.
 
 export interface SettingsViewProps {
   state: ScreenState<SettingsData>;
-  /** The Data section's own loading: it is read apart and again every 10 s. */
-  data: ScreenState<DataSettingsView | null>;
   ui: SettingsUi;
   /** The theme of this device: the app keeps it, the view only shows it. */
   theme: ThemePref;
-  /** The section the address names. */
+  /** The tab the address names and the harness that is open. */
   address: SettingsAddress;
   actions: SettingsActions;
 }
@@ -28,23 +26,7 @@ export function SettingsView(props: SettingsViewProps) {
   const { state, ui, actions } = props;
   const data = state.data;
   return (
-    <Screen
-      title="Settings"
-      large
-      subtitle={data ? `vth ${data.version.version}` : undefined}
-      aside={
-        <SectionLinks
-          label="Sections of Settings"
-          items={SECTIONS}
-          current={props.address.section}
-          onPick={(id) => {
-            if (isSection(id)) {
-              actions.onSection(id);
-            }
-          }}
-        />
-      }
-    >
+    <Screen title="Settings" large subtitle={data ? `vth ${data.version.version}` : undefined}>
       <Stack gap={3}>
         {state.stale && state.error && data ? (
           <ErrorNotice tone="warning" title="Settings could not be read again" error={state.error} onRetry={actions.onRetry} />
@@ -52,7 +34,6 @@ export function SettingsView(props: SettingsViewProps) {
         <Body {...props} />
       </Stack>
       {ui.dialog === "install" ? <InstallDialog data={data} ui={ui} actions={actions} /> : null}
-      {ui.dialog === "clear-cache" && props.data.data ? <ClearCacheDialog view={props.data.data} actions={actions} /> : null}
     </Screen>
   );
 }
@@ -71,15 +52,7 @@ function Body(props: SettingsViewProps) {
     return (
       <ErrorNotice
         title="Settings did not load"
-        error={
-          state.error ?? {
-            code: "NETWORK",
-            message: "The server did not answer.",
-            problems: [],
-            retryable: true,
-            command: null,
-          }
-        }
+        error={state.error ?? { code: "NETWORK", message: "The server did not answer.", problems: [], retryable: true, command: null }}
         onRetry={props.actions.onRetry}
       />
     );
@@ -87,18 +60,25 @@ function Body(props: SettingsViewProps) {
   return <Loaded {...props} view={state.data} />;
 }
 
-function Loaded({ view: data, data: dataState, ui, theme, actions, address }: SettingsViewProps & { view: SettingsData }) {
+function Loaded({ view: data, ui, theme, actions, address }: SettingsViewProps & { view: SettingsData }) {
+  const tabs = TABS.filter((tab) => tab.id !== "harnesses" || data.harnesses);
+  const active = tabs.some((tab) => tab.id === address.tab) ? address.tab : "general";
   return (
-    <Stack gap={4}>
-      <SettingSection id="general" title="General" current={address.section === "general"}>
-        <Columns
-          main={<UpdateCard data={data} ui={ui} actions={actions} headingLevel={3} />}
-          side={<AppearanceCard theme={theme} locale={data.locale} actions={actions} />}
-          ratio="3:2"
-        />
-      </SettingSection>
-      <DataSection state={dataState} ui={ui.data} actions={actions} current={address.section === "data"} />
-    </Stack>
+    <Tabs
+      label="Settings"
+      tabs={tabs}
+      active={active}
+      onSelect={(id) => {
+        if (isTab(id)) {
+          actions.onTab(id);
+        }
+      }}
+    >
+      {active === "general" ? <UpdateCard data={data} ui={ui} actions={actions} headingLevel={3} /> : null}
+      {active === "theme" ? <ThemeCard theme={theme} actions={actions} /> : null}
+      {active === "language" ? <LanguageCard locale={data.locale} actions={actions} /> : null}
+      {active === "harnesses" && data.harnesses ? <HarnessTable rows={data.harnesses} ui={ui} actions={actions} open={address.harness} /> : null}
+    </Tabs>
   );
 }
 

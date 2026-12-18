@@ -227,7 +227,7 @@ function RowMenu({ item, pinning, offerOf, onChange, onPin, onOpen }: PluginList
 }
 
 /** A change that runs, ended or failed after its modal was closed: it stays in its row. */
-function Strip({ item, job, onChange, onDismissJob }: PluginListProps & { item: CatalogItem; job: Job }) {
+export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProps, "onChange" | "onDismissJob"> & { item: CatalogItem; job: Job }) {
   if (job.state === "running") {
     const stages = stagesOf(job);
     const at = stages.findIndex((stage) => stage.state === "running");

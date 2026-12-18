@@ -43,7 +43,7 @@ const MANIFEST = {
 const INDEX = `<!doctype html><html><head><meta charset="utf-8"><title>probe</title></head>
 <body><pre id="result">running</pre><pre id="retried">no</pre><script src="probe.js"></script></body></html>`;
 
-// ?quiet skips the forbidden attempts (they put the tab in "Blocked by policy"); ?status reports a lost connection;
+// ?quiet skips the forbidden attempts (they put the tab in "Blocked host"); ?status reports a lost connection;
 // ?setquery writes the view into the address twice; ?crash throws an error after the first screen.
 const PROBE = `(async function () {
   var q = new URLSearchParams(window.vthQuery || "");
@@ -179,10 +179,10 @@ for (const [label, kind] of kinds) {
       expect(result.badLimit).toBe("INVALID");
       await expect(page.getByRole("heading", { level: 1, name: "Probe finished" })).toBeVisible();
       // The frame's policy stopped what it tried: the tab says so, and Retry now starts the frame again.
-      await expect(page.getByText("Blocked by policy").first()).toBeVisible();
+      await expect(page.getByText("Blocked host").first()).toBeVisible();
       await page.getByRole("button", { name: "Retry now" }).click();
       await expect(frame.locator("#result")).toContainText('"history"', { timeout: 30_000 });
-      await expect(page.getByText("Blocked by policy").first()).toBeVisible();
+      await expect(page.getByText("Blocked host").first()).toBeVisible();
       await page.close();
     });
 
@@ -192,7 +192,7 @@ for (const [label, kind] of kinds) {
       const frame = page.frameLocator("iframe");
       await expect(page.getByText("Disconnected").first()).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText(/stream down/)).toBeVisible();
-      await expect(page.getByText("Blocked by policy")).toHaveCount(0);
+      await expect(page.getByText("Blocked host")).toHaveCount(0);
       await page.getByRole("button", { name: "Retry now" }).click();
       await expect(frame.locator("#retried")).toHaveText("yes");
       await expect(page.getByText("Running").first()).toBeVisible();
@@ -214,12 +214,12 @@ for (const [label, kind] of kinds) {
       await page.close();
     });
 
-    test("an error in the plugin shows Stopped, and Retry now starts it again", async () => {
+    test("an error in the plugin shows Crashed, and Retry now starts it again", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
       await page.goto(`${base}/plugins/${ID}?quiet=1&crash=1`);
-      await expect(page.getByText("Stopped").first()).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText("Crashed").first()).toBeVisible({ timeout: 30_000 });
       await page.getByRole("button", { name: "Retry now" }).click();
-      await expect(page.getByText("Loading").first().or(page.getByText("Stopped").first())).toBeVisible();
+      await expect(page.getByText("Loading").first().or(page.getByText("Crashed").first())).toBeVisible();
       await page.close();
     });
 
@@ -256,10 +256,10 @@ for (const [label, kind] of kinds) {
       await page.close();
     });
 
-    test("the plugin is a child of Plugins in the sidebar, beside the tab Plugins of the page", async () => {
+    test("the plugin is a child of Plugins in the sidebar, beside the Plugins page of JS plugins", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins?tab=js`);
-      await expect(page.getByRole("tab", { name: /^Plugins/ })).toHaveAttribute("aria-selected", "true");
+      await page.goto(`${base}/plugins`);
+      await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
       // Under Schedules in the sidebar, beside the System menu's own entry.
       await expect(page.getByRole("link", { name: "Schedules" })).toBeVisible();
       const group = page.getByRole("group", { name: "Plugins" });
@@ -272,7 +272,7 @@ for (const [label, kind] of kinds) {
 
     test("the address before the owner replaces itself with /plugins/<owner>/<name> and keeps the query", async () => {
       const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-      await page.goto(`${base}/plugins?tab=js`);
+      await page.goto(`${base}/plugins`);
       const before = await page.evaluate(() => history.length);
       await page.goto(`${base}/plugins/js/${YAHOO}?view=a`);
       await expect(page).toHaveURL(new RegExp(`/plugins/equitysi/${YAHOO}\\?view=a$`));
@@ -284,7 +284,7 @@ for (const [label, kind] of kinds) {
       // skips the old address.
       expect(await page.evaluate(() => history.length)).toBe(before + 1);
       await page.goBack();
-      await expect(page).toHaveURL(/\/plugins\?tab=js$/);
+      await expect(page).toHaveURL(/\/plugins$/);
       await page.close();
     });
   });

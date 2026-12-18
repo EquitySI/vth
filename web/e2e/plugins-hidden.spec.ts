@@ -51,7 +51,7 @@ for (const [device, width, height, touch] of [
       await expect(palette.getByRole("option", { name: /Settings/ }).first()).toBeVisible();
     });
 
-    for (const address of ["/plugins", "/plugins?tab=js", "/plugins/js/yahoo-chart"]) {
+    for (const address of ["/plugins", "/plugins?tab=js", "/plugins/marketplace", "/plugins/js/yahoo-chart"]) {
       test(`${address} opens Home, with no plugin page and no plugin list read`, async ({ page }) => {
         const reads: string[] = [];
         page.on("request", (request) => {

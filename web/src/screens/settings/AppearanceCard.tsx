@@ -4,9 +4,10 @@ import type { SettingsActions } from "./SettingsActions";
 import { LOCALE_OPTIONS, THEME_OPTIONS, isLocale, isThemePref } from "./settings";
 
 // Theme and language (Spec 16 row 34): display choices that belong to each device, so they are kept on this
-// device and never sent to the PC.
+// device and never sent to the PC. Each has its own tab.
 
-export function AppearanceCard({ theme, locale, actions }: { theme: ThemePref; locale: Locale; actions: SettingsActions }) {
+/** The Theme tab. */
+export function ThemeCard({ theme, actions }: { theme: ThemePref; actions: SettingsActions }) {
   return (
     <SettingList>
       <SettingRow label="Theme" hint="Auto follows this device.">
@@ -21,6 +22,14 @@ export function AppearanceCard({ theme, locale, actions }: { theme: ThemePref; l
           }}
         />
       </SettingRow>
+    </SettingList>
+  );
+}
+
+/** The Language tab. */
+export function LanguageCard({ locale, actions }: { locale: Locale; actions: SettingsActions }) {
+  return (
+    <SettingList>
       <SettingRow label="Language" hint="Saved on this device only.">
         <BareField fixed>
           <Select

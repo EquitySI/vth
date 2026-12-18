@@ -18,7 +18,7 @@ function Harness({ api }: { api: PluginsApi }) {
       api={api}
       now={() => new Date().toISOString()}
       copy={() => undefined}
-      address={readPluginsAddress(new URLSearchParams(location.search))}
+      address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
       navigate={(address, options) => void navigate(address, options)}
     />
   );

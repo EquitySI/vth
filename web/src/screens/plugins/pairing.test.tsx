@@ -26,7 +26,7 @@ function Harness({ api }: { api: PluginsApi }) {
         api={api}
         now={() => new Date().toISOString()}
         copy={() => undefined}
-        address={readPluginsAddress(new URLSearchParams(location.search))}
+        address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
         navigate={(address, options) => void navigate(address, options)}
       />
       <Where />
@@ -45,7 +45,7 @@ function pairingApi(over: Parameters<typeof fakeApi>[0] = {}) {
   return api;
 }
 
-function view(api: PluginsApi, at = `/plugins?change=install:${EXEC.id}@0.1.0`) {
+function view(api: PluginsApi, at = `/plugins/marketplace?change=install:${EXEC.id}@0.1.0`) {
   return render(
     <MemoryRouter initialEntries={[at]}>
       <Harness api={api} />
@@ -106,7 +106,7 @@ describe("the pairing box", () => {
 
   it("opens from the row's Install button and says on the page that the first click pairs it", async () => {
     const api = pairingApi();
-    view(api, "/plugins?tab=python");
+    view(api, "/plugins/marketplace?kind=source,execution,connector");
     expect(await screen.findByText("Packages, profiles and datasets ask for a code first")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Install Execution algorithms" }));
     await offered(api);

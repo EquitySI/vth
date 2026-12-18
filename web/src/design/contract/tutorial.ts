@@ -1,40 +1,73 @@
-// The data of the Tutorial (Spec 16 section 18.30, S-33, PC only). The steps are static content shipped with
-// the web build: the tutorial sends no command, so it has no loading, empty or error state. What the person
-// has done is the only thing it remembers, on the device, like the workspace session (Spec 16 section 14.7).
+// The data of the Tutorial (PC only): six lessons, from the basics to the advanced, and a glossary of 66 terms, in
+// English and in Vietnamese. The lessons are the product's own text, bundled with the app: reading them sends no
+// command and fetches nothing. What the person has read is the screen's only state, kept on the device like the
+// workspace session.
 
-export type TutorialStepId = "download" | "alpha" | "backtest" | "compare" | "paper";
+export type TutorialLang = "en" | "vi";
 
-/** What the person says about a step. The first step not done is shown as next, so that is not stored. */
-export type TutorialStatus = "todo" | "done";
+export type TutorialLevel = "basic" | "intermediate" | "advanced";
 
-export interface TutorialStep {
-  id: TutorialStepId;
+export type TutorialTopic = "platform" | "quant" | "usage";
+
+/** What a callout is: a tip, a warning, a plain note or a worked example. */
+export type CalloutTone = "info" | "tip" | "warning" | "example";
+
+export type TutorialBlock =
+  | { kind: "paragraph"; text: string }
+  | { kind: "heading"; text: string }
+  | { kind: "bullets"; items: string[] }
+  | { kind: "code"; language: "bash" | "python" | "yaml" | "toml" | "json"; title?: string; code: string }
+  | { kind: "callout"; tone: CalloutTone; title: string; text: string }
+  | { kind: "table"; headers: string[]; rows: string[][] }
+  | { kind: "terms"; items: { term: string; meaning: string }[] };
+
+export interface TutorialLesson {
+  /** "01-platform-architecture": the same in both languages, and the address's `lesson=`. */
+  id: string;
+  /** 1 to 6: the number "Used in lesson N" shows. */
+  order: number;
   title: string;
-  /** What the step is for, in one sentence. */
   summary: string;
-  /** What to do, one instruction per line. */
-  how: string[];
-  /** What the person sees when it worked. */
-  result: string;
-  /** The same step in a terminal. */
-  command: string;
-  /** The real screen that does it. */
-  address: string;
-  /** The button that opens it: "Open Download data". */
-  open: string;
-  /** A second way in, for the person with nothing to start from. */
-  help: { label: string; address: string } | null;
+  level: TutorialLevel;
+  topic: TutorialTopic;
+  /** Minutes to read it, as the lesson says. */
+  readMinutes: number;
+  /** The terms the lesson leans on: a glossary term by its name, or a command or a word of its own. */
+  keyTerms: string[];
+  blocks: TutorialBlock[];
 }
 
-/** The steps the person ticked off, in the order of the steps. Stored on the device under `vt-tutorial`. */
+export interface GlossaryItem {
+  /** "sharpe-ratio": the same in both languages, and the address's `term=`. */
+  id: string;
+  /** The term as the trade writes it, in the original language in both. */
+  term: string;
+  topic: TutorialTopic;
+  meaning: string;
+  notes?: string;
+}
+
+export interface TutorialCourse {
+  lang: TutorialLang;
+  levels: Record<TutorialLevel, { label: string; description: string }>;
+  topics: Record<TutorialTopic, { label: string; description: string }>;
+  /** In reading order. */
+  lessons: TutorialLesson[];
+  /** In alphabetical order of the term. */
+  glossary: GlossaryItem[];
+  /** Ids of lessons this language does not have yet: they are shown in the other language, with a notice. */
+  untranslated?: string[] | undefined;
+}
+
+/** The lessons the person marked as read, in the order of the lessons. Stored on the device under `vt-tutorial`. */
 export interface TutorialProgress {
-  done: TutorialStepId[];
+  read: string[];
 }
 
-/** GAP: Spec 16 section 18.30 says the content is static and gives no type; the progress is the screen's only
- * state, so the data contract names it. The steps ship with the screen; the prototype keeps the progress in
- * memory, the port stores it like `vt-workspace`. */
 export interface TutorialApi {
   progress: () => TutorialProgress;
   save: (progress: TutorialProgress) => void;
+  /** The course in a language. The lessons are bundled with the screen, so the app's answer is at once; the view
+   * still draws the loading, slow and error states of a promise. */
+  course: (lang: TutorialLang, signal?: AbortSignal) => Promise<TutorialCourse>;
 }

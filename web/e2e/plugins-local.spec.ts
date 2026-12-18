@@ -245,7 +245,7 @@ test("a plugin with system.read cannot reach the gateway, another host or localS
   // Nothing of the chat but figures: not the text, the title or an id.
   expect(raw).not.toContain("SECRET");
   // The frame's policy stopped what it tried: the tab says so.
-  await expect(page.getByText("Blocked by policy").first()).toBeVisible();
+  await expect(page.getByText("Blocked host").first()).toBeVisible();
 
   // A new turn is stored: the plugin hears a usage event, and it holds both harnesses.
   addTurn("codex", "gpt", '{"input_tokens": 7, "output_tokens": 1}');

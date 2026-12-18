@@ -1,6 +1,15 @@
 // Words of the settings screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
 export const settings: Readonly<Record<string, string>> = {
+  // The last turn of a harness at the ages the design's catalog lacks.
+  "Worked just now": "Chạy được vừa xong",
+  "Worked {n} min ago": "Chạy được {} phút trước",
+  "Failed just now": "Lỗi vừa xong",
+  "Failed just now: {}": "Lỗi vừa xong: {}",
+  "Failed {n} min ago": "Lỗi {} phút trước",
+  "Failed {n} min ago: {}": "Lỗi {} phút trước: {}",
+  "Failed {n} days ago": "Lỗi {} ngày trước",
+  "Failed {n} days ago: {}": "Lỗi {} ngày trước: {}",
   // The design's catalog has these only for a release published days ago.
   "Published just now. It replaces {n}": "Vừa phát hành. Thay cho bản {}",
   "Published just now. This vth is the desktop app's bundled build; the app replaces it, not this page.": "Vừa phát hành. vth này đi kèm app máy tính; app sẽ tự thay, không phải trang này.",
