@@ -8,6 +8,9 @@ import { I18nProvider } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
 import { forgetCurrencies } from "../src/screens/runs/client";
 import { UpdatingMark } from "../src/design/primitives";
+import { returnsOf } from "../src/api/research";
+import { Performance } from "../src/screens/run-detail/Performance";
+import { cumulativeOf, drawdownOf, formatDayTick } from "../src/screens/run-detail/RunCharts";
 
 // The run detail (S-09, Spec 16 section 18.9) on a fake PC: the metrics line, the three curves on one axis (cumulative
 // return, drawdown, daily return) from `runs series --what returns` with their crosshair values, the optimization steps
@@ -428,5 +431,58 @@ describe("loading parts (D-135, Spec 16 section 17.6)", () => {
     await act(async () => release());
     await screen.findByText("Performance");
     expect(screen.queryByLabelText("Loading the chart")).toBeNull();
+  });
+});
+
+describe("the curves card on its own (Performance)", () => {
+  const draw = (returns: Parameters<typeof Performance>[0]["returns"]) =>
+    render(
+      <I18nProvider>
+        <I18nBridge>
+          <Performance title="Performance" runId="r_large000" returns={returns} />
+        </I18nBridge>
+      </I18nProvider>,
+    );
+  const base = { error: null, stale: false, fetched_at: "2026-12-18T10:00:00Z", slow: false };
+
+  it("says it is still working when the curves are slow", () => {
+    draw({ ...base, status: "loading", data: null, fetched_at: null, slow: true });
+    expect(screen.getByLabelText("Loading the curves")).toBeInTheDocument();
+    expect(screen.getByText("Still working...")).toBeInTheDocument();
+  });
+
+  it("says a run of one trading day has no curve, and a run with none stored says so", () => {
+    const one = { timezone: "UTC", currency: "USDT", initial_cash: 10000, days: 1, date: ["2024-01-02"], equity: [10100], return: [0.01] };
+    draw({ ...base, status: "full", data: one });
+    expect(screen.getByText("This run spans one trading day: there is no curve to draw.")).toBeInTheDocument();
+    cleanup();
+    draw({ ...base, status: "full", data: { ...one, days: 0, date: [], equity: [], return: [] } });
+    expect(screen.getByText("This run has no curve: its equity was not stored.")).toBeInTheDocument();
+  });
+
+  it("draws a run of several years with month ticks and every day under the crosshair", () => {
+    const days = 1500;
+    const start = Date.parse("2020-01-01T00:00:00Z");
+    const date = Array.from({ length: days }, (_, at) => new Date(start + at * 86_400_000).toISOString().slice(0, 10));
+    const daily = date.map((_, at) => (at % 7 === 0 ? -0.01 : 0.002));
+    let equity = 10000;
+    const curve = daily.map((value) => (equity *= 1 + value));
+    draw({ ...base, status: "full", data: { timezone: "UTC", currency: "USDT", initial_cash: 10000, days, date, equity: curve, return: daily } });
+    expect(screen.getByText(/1,500 trading days in UTC, USDT/)).toBeInTheDocument();
+    const slider = screen.getByRole("slider", { name: "Values of Run r_large000" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("1500");
+    // A span of more than a year is ticked by month.
+    expect(formatDayTick(Date.parse("2024-02-14T00:00:00Z"))).toBe("14 Feb");
+    expect(document.body.textContent).toMatch(/Jan 202[0-4]/);
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(text(screen.getByRole("group", { name: "Picked point" }).textContent)).toMatch(/%/);
+  });
+
+  it("works out the curves from the daily returns: the start counts as the first high", () => {
+    const returns = { equity: [9000, 9900, 9400], initial_cash: 10000 };
+    expect(cumulativeOf(returns).map((value) => Math.round(value * 1000) / 1000)).toEqual([-0.1, -0.01, -0.06]);
+    expect(drawdownOf(returns).map((value) => Math.round(value * 1000) / 1000)).toEqual([-0.1, -0.01, -0.06]);
+    expect(drawdownOf({ equity: [11000, 9900, 12100], initial_cash: 10000 }).map((value) => Math.round(value * 1000) / 1000)).toEqual([0, -0.1, 0]);
+    expect(returnsOf({ date: ["2024-01-01"], equity: [1, 2], return: [0], initial_cash: 1 }).days).toBe(0);
   });
 });
