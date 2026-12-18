@@ -1,0 +1,221 @@
+import type { ReactNode } from "react";
+import type { ScreenState } from "../../../design/contract/common";
+import {
+  Button,
+  CellButton,
+  CellLine,
+  CellLink,
+  CellText,
+  DataTable,
+  EmptyState,
+  ListToolbar,
+  Notice,
+  OwnerBadge,
+  Screen,
+  Skeleton,
+  Stack,
+  StatusChip,
+  Text,
+  useColumnChoice,
+  type DataColumn,
+  type IconName,
+  type StatusTone,
+} from "../../../design/primitives";
+import { formatCount, plural } from "../../shared/format";
+import type { ConnectorVenue, VenueKind, VenueReadiness, VenueSource } from "./api";
+import { canAdd } from "./addConnection";
+import { ConnectorsSwitch, type ConnectorsPart } from "./ConnectorsSwitch";
+import { KIND_WORD, SOURCE_WORD, STATUS_WORD, sortedBy, visibleVenues, type VenueSortKey, type VenuesUi } from "./venues";
+
+// Connectors, the part that lists the venues: who offers each connector (official, or a community one from an installed
+// plugin), what it trades, how many connections are on it, whether it is ready, and the action that adds a connection or
+// installs the package it needs. The Add connection dialog is drawn over it (`dialog`).
+
+export interface ConnectorVenuesViewProps {
+  venues: ScreenState<ConnectorVenue[]>;
+  ui: VenuesUi;
+  onUi: (ui: VenuesUi) => void;
+  onPart: (part: ConnectorsPart) => void;
+  onRetry: () => void;
+  /** Add a connection on a venue, or on none (the header's button). */
+  onAdd: (venue: string | null) => void;
+  /** Install the package of a venue: the plugin manager opens. */
+  onInstall: (venue: ConnectorVenue | null) => void;
+  /** The Add connection dialog, when the address asks for it. */
+  dialog?: ReactNode | undefined;
+}
+
+const COLUMNS = [
+  { id: "name", label: "Venue", locked: true },
+  { id: "kind", label: "Kind" },
+  { id: "source", label: "Source" },
+  { id: "accounts", label: "Connections" },
+  { id: "status", label: "Status" },
+  { id: "action", label: "Action", locked: true },
+];
+
+const STATUS_TONE: Record<VenueReadiness, StatusTone> = { ready: "success", not_installed: "warning", needs_setup: "warning" };
+const STATUS_ICON: Record<VenueReadiness, IconName> = { ready: "check", not_installed: "download", needs_setup: "settings" };
+
+function columnsOf(props: ConnectorVenuesViewProps): DataColumn<ConnectorVenue>[] {
+  const openOf = (venue: ConnectorVenue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(venue));
+  return [
+    {
+      id: "name",
+      label: "Venue",
+      priority: 1,
+      minWidth: 190,
+      primary: true,
+      sortable: true,
+      title: (venue) => `${venue.name}, ${venue.region}`,
+      render: (venue, cell) => (
+        <CellLink tab={cell.tab} label={canAdd(venue) ? `Add a connection to ${venue.name}` : `Install the package of ${venue.name}`} onPress={() => openOf(venue)}>
+          {venue.name}
+        </CellLink>
+      ),
+    },
+    { id: "kind", label: "Kind", priority: 2, width: 170, sortable: true, render: (venue) => <CellText tone="muted">{KIND_WORD[venue.kind]}</CellText> },
+    {
+      id: "source",
+      label: "Source",
+      priority: 1,
+      width: 190,
+      title: (venue) => (venue.plugin ? `Made by ${venue.plugin}` : "Made by EquitySI"),
+      render: (venue) => (
+        <CellLine>
+          <OwnerBadge tier={venue.source} />
+          {venue.plugin ? <CellText tone="muted">{venue.plugin}</CellText> : null}
+        </CellLine>
+      ),
+    },
+    { id: "accounts", label: "Connections", align: "end", priority: 1, width: 110, sortable: true, render: (venue) => <CellText number>{formatCount(venue.accounts)}</CellText> },
+    {
+      id: "status",
+      label: "Status",
+      priority: 1,
+      width: 200,
+      sortable: true,
+      render: (venue, cell) => (
+        <StatusChip
+          label={STATUS_WORD[venue.readiness]}
+          tone={STATUS_TONE[venue.readiness]}
+          icon={STATUS_ICON[venue.readiness]}
+          reason={venue.detail ?? undefined}
+          reasonTitle={venue.readiness === "not_installed" ? "What is missing" : "What to do"}
+          tab={cell.tab}
+        />
+      ),
+    },
+    {
+      id: "action",
+      label: "Action",
+      priority: 1,
+      minWidth: 220,
+      render: (venue, cell) =>
+        canAdd(venue) ? (
+          <CellButton label="Add connection" context={venue.name} icon="plus" tab={cell.tab} onPress={() => props.onAdd(venue.id)} />
+        ) : (
+          <CellLine>
+            <CellText tone="muted">Install the package first</CellText>
+            <CellButton label="Install" context={venue.name} icon="download" tab={cell.tab} onPress={() => props.onInstall(venue)} />
+          </CellLine>
+        ),
+    },
+  ];
+}
+
+const FILTER_OF = <T extends string>(words: Record<T, string>, order: readonly T[]) => order.map((value) => ({ value, label: words[value] }));
+const SUBTITLE = "Venues, official and community";
+
+export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
+  const { venues, ui, onUi } = props;
+  const choice = useColumnChoice("connector-venues");
+  const aside = (
+    <>
+      <ConnectorsSwitch part="venues" onPart={props.onPart} />
+      <Button icon="plus" variant="primary" label="Add connection" popup="dialog" onPress={() => props.onAdd(null)} />
+    </>
+  );
+  if (venues.data === null) {
+    return (
+      <Screen title="Connectors" subtitle={SUBTITLE} aside={aside}>
+        {venues.status === "error" ? (
+          <Notice tone="danger" title="The venues did not load" action={{ label: "Try again", onPress: props.onRetry }}>
+            {venues.error?.message ?? "The PC did not answer."}
+          </Notice>
+        ) : (
+          <Skeleton label="Loading the venues" shape="table" rows={7} slow={venues.slow} />
+        )}
+        {props.dialog}
+      </Screen>
+    );
+  }
+  const all = venues.data;
+  const shown = visibleVenues(all, ui);
+  const connections = all.reduce((sum, venue) => sum + venue.accounts, 0);
+  const filtering = ui.query.trim() !== "" || ui.source.length + ui.status.length + ui.kind.length > 0;
+  const none = (
+    <EmptyState icon="plug" title="No venue matches" action={{ label: "Clear the filters", onPress: () => onUi({ ...ui, query: "", source: [], status: [], kind: [] }), variant: "secondary" }}>
+      <Text tone="muted">Change the search or the filters to see the venues again.</Text>
+    </EmptyState>
+  );
+  const noConnectors = (
+    <EmptyState icon="plug" title="No connector installed" action={{ label: "Open the plugin manager", onPress: () => props.onInstall(null), variant: "secondary" }}>
+      <Text tone="muted">A connector is a package or a plugin that knows how to sign in to a broker or an exchange. Install one to add a connection.</Text>
+    </EmptyState>
+  );
+  return (
+    <Screen title="Connectors" subtitle={all.length === 0 ? SUBTITLE : `${plural(all.length, "venue")}, ${plural(connections, "connection")}`} aside={aside}>
+      {venues.stale && venues.error ? (
+        <Notice tone="warning" title="The venues could not be refreshed" action={{ label: "Try again", onPress: props.onRetry }}>
+          {venues.error.message}
+        </Notice>
+      ) : null}
+      <Stack gap={2}>
+        <ListToolbar
+          label="The venues"
+          search={{ label: "Search the venues", placeholder: "Search by name", value: ui.query, onChange: (query) => onUi({ ...ui, query }) }}
+          filters={{
+            fields: [
+              { id: "source", label: "Source", multi: true, options: FILTER_OF<VenueSource>(SOURCE_WORD, ["official", "community"]), values: ui.source },
+              { id: "status", label: "Status", multi: true, options: FILTER_OF<VenueReadiness>(STATUS_WORD, ["ready", "needs_setup", "not_installed"]), values: ui.status },
+              { id: "kind", label: "Kind", multi: true, options: FILTER_OF<VenueKind>(KIND_WORD, ["stock", "crypto_spot", "test"]), values: ui.kind },
+            ],
+            onChange: (field, values) => {
+              if (field === "source") {
+                onUi({ ...ui, source: values.filter((value): value is VenueSource => value in SOURCE_WORD) });
+              } else if (field === "status") {
+                onUi({ ...ui, status: values.filter((value): value is VenueReadiness => value in STATUS_WORD) });
+              } else {
+                onUi({ ...ui, kind: values.filter((value): value is VenueKind => value in KIND_WORD) });
+              }
+            },
+            onClear: () => onUi({ ...ui, source: [], status: [], kind: [] }),
+          }}
+          count={filtering ? `${shown.length} of ${plural(all.length, "venue")}` : plural(all.length, "venue")}
+          columns={{
+            items: COLUMNS,
+            visible: choice.wanted ?? COLUMNS.map((column) => column.id),
+            noRoom: choice.noRoom,
+            onToggle: (id) => choice.toggle(id, COLUMNS.map((column) => column.id)),
+            onReset: choice.reset,
+          }}
+        />
+        <DataTable
+          label="Venues"
+          columns={columnsOf(props)}
+          rows={shown}
+          rowKey={(venue) => venue.id}
+          choice={choice}
+          sort={{ key: ui.sort.key, asc: ui.sort.asc, onSort: (key) => onUi(sortedBy(ui, key as VenueSortKey)) }}
+          empty={all.length === 0 ? noConnectors : none}
+          onOpen={(venue) => (canAdd(venue) ? props.onAdd(venue.id) : props.onInstall(venue))}
+          openLabel={(venue) => (canAdd(venue) ? `Add a connection to ${venue.name}` : `Install the package of ${venue.name}`)}
+          copyId={(venue) => venue.id}
+          footer={{ total: shown.length, noun: "venues" }}
+        />
+      </Stack>
+      {props.dialog}
+    </Screen>
+  );
+}

@@ -3,7 +3,6 @@ import type {
   AccountHead,
   AccountPosition,
   AccountSnapshot,
-  DoctorCheck,
   DriftReport,
   OpenOrder,
 } from "../../design/contract/connectors";
@@ -16,7 +15,6 @@ import {
   Columns,
   Dialog,
   Divider,
-  EmptyState,
   Grid,
   Heading,
   KeyValue,
@@ -36,13 +34,14 @@ import { ModeBadge, StatusBadge, modeWords, STATUS_WORD } from "../connectors/ba
 import { limitLines } from "../connectors/format";
 import { versionSentence } from "../switch-version/versions";
 import { Block } from "./Block";
+import { ConnectDialog } from "./ConnectDialog";
+import { HealthBlock } from "./HealthBlock";
+import { SignInOnPc } from "./SignInOnPc";
 import { HistoryCard, StrategyCard } from "./StrategyBlocks";
 import {
   DRIFT_WORDS,
   amount,
   bps,
-  checkLabel,
-  failedChecks,
   feeText,
   fillRate,
   filledOf,
@@ -52,7 +51,7 @@ import {
   sentOf,
   sideWord,
 } from "./format";
-import { hasMoreFills, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live, type VersionBlocks } from "./screen";
+import { hasMoreFills, needsConnect, type AccountAction, type AccountBlocks, type AccountUi, type BlockName, type Live, type VersionBlocks } from "./screen";
 
 // S-19: Account detail with halt (Spec 16 section 18.19). A pure view of six ScreenStates, one for the
 // account and one for each block that loads on its own. Every platform can halt (D-111); resume is the
@@ -72,8 +71,17 @@ export interface AccountDetailViewProps {
   onConfirm: () => void;
   /** Opens the order ticket (S-20) beside the account. PC only: left out, no button is drawn. */
   onNewOrder?: (() => void) | undefined;
-  /** Opens the sign-in dialog; PC only: left out, the page says where to sign in. */
+  /** Opens the sign-in dialog, the venue's own steps typed there; PC only: left out, the page says where to sign in. */
   onSignIn?: (() => void) | undefined;
+  /** Connect (PC only: left out, no button is drawn): logs in with the stored credentials; the code it asks for; the
+   * health check. */
+  onConnect?: (() => void) | undefined;
+  onWay?: ((way: string) => void) | undefined;
+  onCode?: ((value: string) => void) | undefined;
+  onResend?: (() => void) | undefined;
+  onVerify?: (() => void) | undefined;
+  onCloseConnect?: (() => void) | undefined;
+  onRunHealth?: (() => void) | undefined;
   /** The version's history, members and choices: the PC's Strategy blocks are drawn with them and `onSwitch`. */
   versions?: VersionBlocks | undefined;
   /** Opens the switch dialog for a target: "NAME@V", "rollback" or "none". PC only. */
@@ -201,23 +209,6 @@ function Fills({ fills, fresh }: { fills: AccountFill[]; fresh: readonly string[
   );
 }
 
-function Doctor({ checks }: { checks: DoctorCheck[] }) {
-  return (
-    <Stack gap={3}>
-      {checks.map((check) => (
-        <Stack key={check.name} gap={0}>
-          <Stack direction="row" gap={2} align="center" wrap>
-            <Text weight="medium">{checkLabel(check)}</Text>
-            {check.ok ? <Badge label="Passed" tone="success" icon="check" /> : <Badge label="Failed" tone="danger" icon="alert" />}
-          </Stack>
-          <Text size="sm" tone="muted">{check.detail}</Text>
-          {check.ok ? null : <Text size="sm">{check.fix}</Text>}
-        </Stack>
-      ))}
-    </Stack>
-  );
-}
-
 function Drift({ drift }: { drift: DriftReport | null }) {
   if (drift === null) {
     return <Text tone="muted">No drift report yet for this account. It appears once the account has sent orders.</Text>;
@@ -241,24 +232,6 @@ function Drift({ drift }: { drift: DriftReport | null }) {
       />
       {hasGap(drift) && drift.reason ? <Text size="sm" tone="muted">{`Shown as - because: ${drift.reason}`}</Text> : null}
     </Stack>
-  );
-}
-
-function SignInOnPc({ account, onSignIn }: { account: AccountHead; onSignIn?: (() => void) | undefined }) {
-  return (
-    <EmptyState icon="lock" title="Sign in on the PC">
-      <Stack gap={3}>
-        <Text tone="muted">
-          {`${account.key} has no session, so its balances, open orders and fills cannot be read. Sign in at the PC with the venue's own steps.`}
-        </Text>
-        <Text variant="mono" weight="medium">{`vth connectors auth ${account.key}`}</Text>
-        {onSignIn ? (
-          <Stack direction="row" gap={2} wrap>
-            <Button variant="secondary" icon="key" label="Sign in" context={account.key} popup="dialog" onPress={onSignIn} />
-          </Stack>
-        ) : null}
-      </Stack>
-    </EmptyState>
   );
 }
 
@@ -435,6 +408,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
   const { accountKey, blocks, ui, live, onBack, onRetry, onMoreFills, onAsk, onCancel, onConfirm, onNewOrder } = props;
   const { head } = blocks;
   const { platform } = useDevice();
+  const now = useNow();
   const back = onBack ? { label: "Accounts", onPress: onBack } : undefined;
   if (head.status === "error" || (head.status !== "loading" && head.data === null)) {
     return (
@@ -449,7 +423,17 @@ export function AccountDetailView(props: AccountDetailViewProps) {
   const account = head.data;
   const needsAuth = account !== null && !account.session.present;
   const pc = platform === "pc";
-  const aside = pc && head.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(head.fetched_at)} UTC`}</Text> : undefined;
+  const connecting = ui.connect?.phase === "connecting";
+  const connect = pc && account !== null && props.onConnect !== undefined && needsConnect(account, now);
+  const aside =
+    pc && (head.fetched_at || connect) ? (
+      <>
+        {head.fetched_at ? <Text size="sm" tone="muted">{`Updated ${formatClock(head.fetched_at)} UTC`}</Text> : null}
+        {connect && props.onConnect ? (
+          <Button variant="primary" icon="plug" label={connecting ? "Connecting..." : "Connect"} context={accountKey} busy={connecting} disabled={connecting || ui.connect?.phase === "code"} onPress={props.onConnect} />
+        ) : null}
+      </>
+    ) : undefined;
   return (
     <Screen
       title={accountKey}
@@ -474,6 +458,16 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           {`${ui.failure.error.message} The account is unchanged.`}
         </Notice>
       ) : null}
+      {ui.connect?.phase === "failed" ? (
+        <Notice tone="danger" title={`${accountKey} did not connect`} action={props.onConnect ? { label: "Try again", onPress: props.onConnect } : undefined}>
+          {`${ui.connect.error.message} Nothing changed on the account.`}
+        </Notice>
+      ) : null}
+      {ui.connected ? (
+        <Notice tone="success" title={`${accountKey} is connected`}>
+          Its balances, open orders and fills are read again now.
+        </Notice>
+      ) : null}
       {live.notes.map((note) => (
         <Notice key={note.fill.fill_id} tone="info" title={`${sideWord(note.fill.side)} order on ${note.fill.symbol} filled at ${amount(note.fill.price)}`}>
           {`${amount(note.fill.qty)} ${note.fill.symbol} filled. The order left the open orders, and the balances and the drift were updated.`}
@@ -494,7 +488,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
       ) : null}
       {needsAuth && account ? (
         <Card title="Balances, orders and fills">
-          <SignInOnPc account={account} onSignIn={props.onSignIn} />
+          <SignInOnPc account={account} onConnect={pc ? props.onConnect : undefined} onSignIn={props.onSignIn} />
         </Card>
       ) : (
         <>
@@ -548,20 +542,7 @@ export function AccountDetailView(props: AccountDetailViewProps) {
         </>
       )}
       <Grid min={420} gap={4}>
-        <Block
-          title="Doctor"
-          noun="the doctor's checks"
-          state={blocks.doctor}
-          shape="rows"
-          rows={4}
-          onRetry={() => onRetry("doctor")}
-          actions={(checks) => {
-            const failed = failedChecks(checks);
-            return failed > 0 ? <Badge label={`${failed} failed`} tone="danger" icon="alert" /> : <Badge label="All passed" tone="success" icon="check" />;
-          }}
-        >
-          {(checks) => <Doctor checks={checks} />}
-        </Block>
+        <HealthBlock account={account} state={blocks.doctor} ui={ui.health} onRun={pc ? props.onRunHealth : undefined} onRetry={() => onRetry("doctor")} />
         {needsAuth ? null : (
           <Block title="Drift" noun="the drift" state={blocks.drift} shape="rows" rows={3} onRetry={() => onRetry("drift")}>
             {(drift) => <Drift drift={drift} />}
@@ -575,6 +556,17 @@ export function AccountDetailView(props: AccountDetailViewProps) {
           openOrders={blocks.orders.data ? blocks.orders.data.length : null}
           onCancel={onCancel}
           onConfirm={onConfirm}
+        />
+      ) : null}
+      {ui.connect?.phase === "code" && props.onWay && props.onCode && props.onResend && props.onVerify && props.onCloseConnect ? (
+        <ConnectDialog
+          accountKey={accountKey}
+          entry={ui.connect.entry}
+          onWay={props.onWay}
+          onCode={props.onCode}
+          onResend={props.onResend}
+          onVerify={props.onVerify}
+          onClose={props.onCloseConnect}
         />
       ) : null}
       {props.dialog}

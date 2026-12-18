@@ -1,4 +1,4 @@
-import { useReducer, useRef, useState } from "react";
+import { useReducer, useRef, useState, type ReactNode } from "react";
 import type { ConnectionsApi, ConnectionsView as ConnectionsData, KeyUse } from "../../design/contract/connections";
 import { useTicker } from "../devices/useTicker";
 import { useAddressSync } from "../shared/addressSync";
@@ -36,9 +36,11 @@ export interface ConnectionsProps {
   /** The tab the address asks for; a change made here is written back through `navigate`. */
   tab?: ConnectionsUi["tab"] | undefined;
   navigate?: ((address: string) => void) | undefined;
+  /** The switch to the other part of /live/connectors, drawn in the page's actions. */
+  switcher?: ReactNode;
 }
 
-export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }: ConnectionsProps) {
+export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate, switcher }: ConnectionsProps) {
   const [ui, dispatch] = useReducer(connectionsUi, undefined, () => ({ ...initialConnectionsUi, ...(tab ? { tab } : {}) }));
   useAddressSync(
     connectionsAddressOf(ui.tab),
@@ -177,7 +179,7 @@ export function Connections({ api, now, copy, pollMs = POLL_MS, tab, navigate }:
 
   return (
     <NowProvider now={clock}>
-      <ConnectionsView state={{ ...resource.state, data: shown }} ui={ui} actions={actions} />
+      <ConnectionsView state={{ ...resource.state, data: shown }} ui={ui} actions={actions} switcher={switcher} />
     </NowProvider>
   );
 }

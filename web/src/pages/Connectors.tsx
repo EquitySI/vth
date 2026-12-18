@@ -44,7 +44,8 @@ function OrderTicketRoute({ accountKey, navigate }: { accountKey: string; naviga
 /** Accounts (S-18), an account's detail with Halt (S-19), the order ticket (S-20) and the switch dialog (S-42). They are one
  * address: `/live/accounts` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
  * `&ticket=1` puts the order ticket beside the account, and `&assign=crypto_core%403`, `assign=rollback` or `assign=none` opens
- * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing. */
+ * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing.
+ * `&start=connect` or `&start=health` (a row action of the list) runs Connect or the health check once as it opens. */
 export function Connectors() {
   const navigate = useNavigate();
   const [query] = useSearchParams();
@@ -56,9 +57,10 @@ export function Connectors() {
   const strategies = useMemo(() => createSwitchClient(), []);
   const go = (address: string, options?: { replace?: boolean | undefined }) => navigate(address, options);
   const account = query.get("account");
+  const start = query.get("start");
 
   const center = (selected?: string, compact?: boolean) => (
-    <CenterScreen api={connectorsApi} now={now} navigate={go} selected={selected} compact={compact} signIn={signInApi} />
+    <CenterScreen api={connectorsApi} now={now} navigate={go} selected={selected} compact={compact} />
   );
   const detail = (key: string, back?: () => void, newOrder?: () => void) => (
     <AccountDetail
@@ -75,6 +77,8 @@ export function Connectors() {
         target === null ? go(`/live/accounts?account=${key}`, { replace: true }) : go(`/live/accounts?account=${key}&assign=${encodeURIComponent(target)}`)
       }
       onOpenStrategy={(name, version) => go(`/research/strategies/${encodeURIComponent(name)}?version=${version}`)}
+      start={start === "connect" || start === "health" ? start : null}
+      onStarted={() => go(`/live/accounts?account=${key}`, { replace: true })}
     />
   );
 
