@@ -1,15 +1,13 @@
+import type { RunReturns } from "../../api/research";
 import type { ScreenState } from "../../design/contract/common";
 import type { Run, RunDetailView as RunDetailContent, Step, TradeRow, TradesPage } from "../../design/contract/runs";
 import {
   Badge,
   Button,
   Card,
-  Code,
   Dialog,
   EmptyState,
-  Grid,
   KeyValue,
-  LineChart,
   MetricStrip,
   Notice,
   ProgressBar,
@@ -34,8 +32,6 @@ import {
   formatDateTime,
   formatDuration,
   formatMoney,
-  formatMonth,
-  formatPercent,
   formatRatio,
   plural,
 } from "../shared/format";
@@ -43,24 +39,14 @@ import { KIND_WORD, STATE_TONE, STATE_WORD, formatReturn, metricOf, signTone } f
 import { fiveMetrics } from "../runs/metrics";
 import { StepList, stepColumns } from "../runs/stepColumns";
 import { BookSection } from "./BookSection";
-import { AssumptionsCard, SectionTitle } from "./parts";
-import {
-  configValue,
-  describeEvent,
-  equityLabel,
-  formatCompact,
-  formatPrice,
-  formatQty,
-  humanize,
-  paramsText,
-  periodOf,
-  pointsFor,
-} from "./format";
+import { SectionTitle } from "./parts";
+import { Performance } from "./Performance";
+import { describeEvent, formatPrice, formatQty, humanize, paramsText, periodOf } from "./format";
 import { tradePages } from "./runDetailModel";
 
-// S-09: one run (Spec 16 section 18.9): its header, the metrics, the equity curve with the drawdown
-// below it, the trades, the request and the diagnostics. A running run shows its progress, a failed
-// run its error, an optimization its steps, and a book run the book and each leg.
+// S-09: one run (Spec 16 section 18.9): its header with the parameters, the metrics, the three curves on one time axis
+// (cumulative return, drawdown, daily return) and the trades. A running run shows its progress, a failed run its error,
+// an optimization its steps, and a book run the book and each leg.
 
 export interface RunDetailViewProps {
   /** The id the screen was opened for: it titles the screen while nothing has loaded. */
@@ -76,6 +62,11 @@ export interface RunDetailViewProps {
   legBusy?: string | null;
   /** The point the charts show before anyone points at them, as a share along the period (the gallery). */
   point?: number;
+  /** The chart has the keyboard focus from the start. */
+  focused?: boolean;
+  /** The daily returns the three curves are drawn from (`runs series --what returns`); left out while there are none to read. */
+  returns?: ScreenState<RunReturns> | undefined;
+  onRetryReturns?: () => void;
   onRetry: () => void;
   onTradesPage: (page: number) => void;
   onRunAgain: () => void;
@@ -100,7 +91,6 @@ export function RunDetailView(props: RunDetailViewProps) {
         <Skeleton label="Loading the metrics" shape="figures" rows={6} />
         <Skeleton label="Loading the chart" shape="chart" />
         <Skeleton label="Loading the trades" shape="table" rows={6} slow={state.slow} />
-        <Skeleton label="Loading the setup and checks" shape="rows" rows={4} />
       </Screen>
     );
   }
@@ -191,8 +181,10 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
   const { platform } = useDevice();
   const run = data.run;
   const running = run.state === "running";
-  const facts: { label: string; value: string; to?: string }[] = [
+  const version = run.book ? null : run.source_hash;
+  const facts: { label: string; value: string; to?: string; mono?: boolean }[] = [
     { label: "Alpha", value: run.alpha, to: `/research/alphas?alpha=${encodeURIComponent(run.alpha)}` },
+    ...(version ? [{ label: "Version", value: version.slice(0, 8), mono: true }] : []),
     { label: "Dataset", value: run.dataset },
     { label: "Profile", value: run.profile },
     { label: "Period", value: periodOf(data) },
@@ -210,10 +202,29 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
         ) : (
           fact.value
         ),
+        mono: fact.mono === true,
       }))}
     />
   );
-  return platform === "app" ? <Card>{list}</Card> : list;
+  // A book's legs carry their own parameters, each in its own card.
+  const params = Object.entries(run.book ? {} : ((run.request.params ?? {}) as Record<string, unknown>)).map(
+    ([key, value]) => `${key} ${Array.isArray(value) ? value.join(" to ") : String(value)}`,
+  );
+  const header =
+    params.length === 0 ? (
+      list
+    ) : (
+      <Stack gap={2}>
+        {list}
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Text size="sm" tone="muted">Parameters</Text>
+          {params.map((param) => (
+            <Badge key={param} label={param} quiet />
+          ))}
+        </Stack>
+      </Stack>
+    );
+  return platform === "app" ? <Card>{header}</Card> : header;
 }
 
 function Body(props: ReadyProps) {
@@ -227,43 +238,36 @@ function Body(props: ReadyProps) {
   }
   if (run.state === "cancelled") {
     return (
-      <>
-        <Notice tone="info" title="This run was cancelled">
-          It stopped before it finished, so it has no metrics. The request below is kept.
-        </Notice>
-        <RequestSection data={data} />
-      </>
+      <Notice tone="info" title="This run was cancelled">
+        It stopped before it finished, so it has no metrics.
+      </Notice>
     );
   }
   if (run.kind === "optimization") {
     return (
-      <>
-        <OptimizationSection data={data} updated={props.updated === true} />
-        <RequestSection data={data} />
-      </>
+<OptimizationSection data={data} updated={props.updated === true} />
     );
   }
   if (data.book) {
     return (
-      <>
-        <BookSection
-          data={data}
-          book={data.book}
-          updated={props.updated === true}
-          legBusy={props.legBusy ?? null}
-          onRetryLeg={props.onRetryLeg}
-          point={props.point}
-        />
-        <AssumptionsCard lines={data.book.book.assumptions} />
-      </>
+      <BookSection
+        data={data}
+        book={data.book}
+        updated={props.updated === true}
+        legBusy={props.legBusy ?? null}
+        onRetryLeg={props.onRetryLeg}
+        point={props.point}
+        focused={props.focused}
+        returns={props.returns}
+        onRetryReturns={props.onRetryReturns}
+      />
     );
   }
   return (
     <>
       <BacktestMetrics run={run} updated={props.updated === true} />
-      <Curves data={data} point={props.point} />
+      <Performance title="Performance" runId={run.id} returns={props.returns} onRetry={props.onRetryReturns} point={props.point} focused={props.focused} />
       <TradesSection {...props} trades={data.trades} />
-      <RequestSection data={data} />
     </>
   );
 }
@@ -298,59 +302,6 @@ function BacktestMetrics({ run, updated }: { run: Run; updated: boolean }) {
       <SectionTitle title="Metrics">{badge}</SectionTitle>
       {strip}
     </Stack>
-  );
-}
-
-function Curves({ data, point }: { data: RunDetailContent; point: number | undefined }) {
-  const { platform } = useDevice();
-  const equity = data.equity ?? [];
-  const drawdown = data.drawdown ?? [];
-  const app = platform === "app";
-  if (equity.length < 2) {
-    return (
-      <Card title="Equity and drawdown">
-        <Text tone="muted">This run has no curve: it made no trades, or its series was not stored.</Text>
-      </Card>
-    );
-  }
-  const lowest = drawdown.length > 0 ? Math.min(...drawdown.map((entry) => entry.v)) : null;
-  const start = equity[0]?.v ?? 0;
-  const currency = data.currency ?? undefined;
-  return (
-    <Card
-      title="Equity and drawdown"
-      actions={
-        data.bars === null ? undefined : (
-          <Text size="sm" tone="muted">{`${formatCount(data.bars)} bars drawn as ${formatCount(equity.length)} points`}</Text>
-        )
-      }
-    >
-      <Stack gap={2}>
-        <LineChart
-          label={equityLabel("Equity", equity, lowest, formatCompact)}
-          name="Equity"
-          series={[{ id: "equity", label: "Equity", color: "s1", points: pointsFor(equity) }]}
-          baseline={start}
-          yFormat={formatCompact}
-          xFormat={formatMonth}
-          valueFormat={(value) => formatMoney(value, currency)}
-          defaultPoint={point}
-          height={app ? 170 : 220}
-        />
-        <Text size="sm" tone="muted" weight="medium">Drawdown</Text>
-        <LineChart
-          label={`Drawdown from 0 down to ${formatPercent(lowest, { decimals: 1 })}`}
-          name="Drawdown"
-          series={[{ id: "drawdown", label: "Drawdown", color: "bad", fill: true, points: pointsFor(drawdown) }]}
-          domain={{ max: 0 }}
-          yFormat={(value) => formatPercent(value, { decimals: 0 })}
-          xFormat={formatMonth}
-          valueFormat={(value) => formatPercent(value, { decimals: 1 })}
-          defaultPoint={point}
-          height={app ? 90 : 100}
-        />
-      </Stack>
-    </Card>
   );
 }
 
@@ -559,10 +510,9 @@ function RunningSection(props: ReadyProps) {
       <Stack gap={2}>
         <SectionTitle title="Metrics" />
         <Card>
-          <Text tone="muted">The metrics, the curve and the trades appear here when the run finishes.</Text>
+          <Text tone="muted">The metrics, the curves and the trades appear here when the run finishes.</Text>
         </Card>
       </Stack>
-      <RequestSection data={data} />
     </>
   );
 }
@@ -581,71 +531,16 @@ function FailedSection(props: ReadyProps) {
         <Stack gap={2}>
           <Text>{run.error ?? "The engine stopped without saying why."}</Text>
           <Text tone="muted">
-            {platform === "pc"
-              ? "Fix the cause, then run it again. The request below is kept, so nothing has to be typed twice."
-              : "Fix the cause on the PC and run it again there. The request below is kept."}
+            {platform === "pc" ? "Fix the cause, then run it again." : "Fix the cause on the PC and run it again there."}
           </Text>
         </Stack>
       </Notice>
       <Stack gap={2}>
         <SectionTitle title="Metrics" />
         <Card>
-          <Text tone="muted">This run has no metrics: it stopped before it finished.</Text>
+          <Text tone="muted">This run has no metrics and no curve: it stopped before it finished.</Text>
         </Card>
       </Stack>
-      <RequestSection data={data} />
-    </>
-  );
-}
-
-function RequestSection({ data }: { data: RunDetailContent }) {
-  const run = data.run;
-  const diagnostics = run.diagnostics;
-  const checked = diagnostics?.checked === true;
-  const checkBars = diagnostics?.check_bars;
-  const counts = (value: unknown): string =>
-    typeof value === "object" && value !== null
-      ? Object.entries(value as Record<string, unknown>).map(([key, count]) => `${key} ${String(count)}`).join(", ") || "none"
-      : EMPTY;
-  return (
-    <>
-      <Grid min={340} gap={3}>
-        <Card title="Request" fill>
-          <KeyValue
-            columns={1}
-            items={[
-              { label: "Alpha", value: run.alpha },
-              { label: "Dataset", value: run.dataset },
-              { label: "Profile", value: run.profile },
-              { label: "Parameters", value: paramsText(run.request.params as Record<string, unknown> | undefined) },
-              { label: "Starting cash", value: configValue(run, "initial_cash") },
-              { label: "Fills at", value: configValue(run, "fill_at") },
-              { label: "Slippage", value: configValue(run, "slippage_bps") === EMPTY ? EMPTY : `${configValue(run, "slippage_bps")} bps` },
-            ]}
-          />
-          <Code label="Request as sent to the engine">{JSON.stringify(run.request, null, 2)}</Code>
-        </Card>
-        <Card title="Diagnostics" fill>
-          {diagnostics ? (
-            <KeyValue
-              columns={1}
-              items={[
-                { label: "Bars", value: formatCount(typeof diagnostics.bars === "number" ? diagnostics.bars : null) },
-                { label: "Symbols", value: formatCount(typeof diagnostics.symbols === "number" ? diagnostics.symbols : null) },
-                { label: "Interval", value: String(diagnostics.interval ?? EMPTY) },
-                { label: "Look-ahead pre-check", value: checked ? `Passed on ${String(checkBars ?? "?")} bars` : "Not run" },
-                { label: "Rules applied", value: counts(diagnostics.rule_counts) },
-                { label: "Orders rejected", value: counts(diagnostics.rejection_counts) },
-                { label: "Dataset fingerprint", value: run.dataset_fingerprint ?? EMPTY, mono: true },
-                { label: "Alpha source", value: run.source_hash ?? EMPTY, mono: true },
-              ]}
-            />
-          ) : (
-            <Text tone="muted">No diagnostics: the run stopped before the engine produced any.</Text>
-          )}
-        </Card>
-      </Grid>
-      {data.assumptions.length > 0 && run.state === "succeeded" ? <AssumptionsCard lines={data.assumptions} /> : null}
     </>
   );
 }
