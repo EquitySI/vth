@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useReducer } from "react";
-import type { DevicesApi, DevicesData } from "../../design/contract/devices";
+import { useEffect, useEffectEvent, useReducer, useState } from "react";
+import type { DevicesApi, DevicesData, PairCodeResult } from "../../design/contract/devices";
 import { NowProvider } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
 import { DevicesView } from "./DevicesView";
@@ -13,9 +13,12 @@ import {
   isEmptyData,
   newDeviceIds,
   polled,
+  secondsLeft,
   withCode,
   withRevoked,
 } from "./devices";
+import { LaptopPairCard } from "./LaptopPairCard";
+import { laptopPair, pairedLaptop } from "./laptop";
 import { useTicker } from "./useTicker";
 
 // S-29: Devices. Reads `remote status` and `remote devices`, makes a code, reads the device list every 2 s
@@ -30,9 +33,20 @@ export interface DevicesProps {
   now: () => string;
   /** Put text on the clipboard: the page does it; a screen never touches the browser. */
   copy: (text: string) => void;
+  /** Makes a laptop code (`remote pair --scope operator`); the real command unless a test gives another. */
+  laptopCode?: () => Promise<PairCodeResult>;
 }
 
-export function Devices({ api, now, copy }: DevicesProps) {
+interface LaptopState {
+  code: PairCodeResult | null;
+  busy: boolean;
+  /** The name of the laptop that used the code. */
+  paired: string | null;
+}
+
+const NO_LAPTOP: LaptopState = { code: null, busy: false, paired: null };
+
+export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProps) {
   const resource = useResource<DevicesData>(
     async (signal) => {
       const [status, devices] = await Promise.all([api.status(signal), api.devices(signal)]);
@@ -43,7 +57,9 @@ export function Devices({ api, now, copy }: DevicesProps) {
   const [ui, dispatch] = useReducer(devicesUi, undefined, () => initialUi());
   const clock = useTicker(now);
   const data = resource.state.data;
-  const polling = data?.code != null && !codeExpired(data.code, clock);
+  const [laptop, setLaptop] = useState<LaptopState>(NO_LAPTOP);
+  const laptopWaits = laptop.code != null && secondsLeft(laptop.code, clock) > 0;
+  const polling = (data?.code != null && !codeExpired(data.code, clock)) || laptopWaits;
 
   const poll = useEffectEvent(async (signal: AbortSignal) => {
     const next = await api.devices(signal);
@@ -51,6 +67,10 @@ export function Devices({ api, now, copy }: DevicesProps) {
     resource.patch((view) => polled(view, next));
     if (added.length > 0) {
       dispatch({ type: "fresh", ids: added });
+    }
+    const joined = laptop.code ? pairedLaptop(added, next) : undefined;
+    if (joined) {
+      setLaptop({ code: null, busy: false, paired: joined.name });
     }
   });
   useEffect(() => {
@@ -70,11 +90,26 @@ export function Devices({ api, now, copy }: DevicesProps) {
   const failed = (error: unknown) => dispatch({ type: "failed", message: toErrorView(error).message });
 
   const makeCode = () => {
+    setLaptop(NO_LAPTOP); // a new code ends the laptop's unused one
     dispatch({ type: "busy", what: "code" });
     api.createCode().then((result) => {
       resource.patch((view) => withCode(view, codeOf(result, new Date(now()))));
       dispatch({ type: "code-started" });
     }, failed);
+  };
+
+  const makeLaptopCode = () => {
+    setLaptop({ ...NO_LAPTOP, busy: true });
+    laptopCode().then(
+      (code) => {
+        resource.patch((view) => ({ ...view, code: null })); // the phone's unused code ended too
+        setLaptop({ code, busy: false, paired: null });
+      },
+      (error: unknown) => {
+        setLaptop(NO_LAPTOP);
+        failed(error);
+      },
+    );
   };
 
   const confirm = () => {
@@ -105,6 +140,15 @@ export function Devices({ api, now, copy }: DevicesProps) {
         onConfirm={confirm}
         onClose={() => dispatch({ type: "close" })}
         onRetry={resource.retry}
+        laptop={
+          <LaptopPairCard
+            code={laptop.code}
+            busy={laptop.busy}
+            paired={laptop.paired}
+            onPair={makeLaptopCode}
+            onDone={() => setLaptop(NO_LAPTOP)}
+          />
+        }
       />
     </NowProvider>
   );

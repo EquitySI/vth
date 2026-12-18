@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { DevicesData, RemoteDevice } from "../../design/contract/devices";
 import {
@@ -47,9 +48,11 @@ export interface DevicesViewProps {
   onConfirm: () => void;
   onClose: () => void;
   onRetry: () => void;
+  /** Pair a laptop (DIST-03), drawn under the server card while the server runs. */
+  laptop?: ReactNode;
 }
 
-const PLATFORM = { ios: "iOS", android: "Android" } as const;
+const PLATFORM: Record<string, string> = { ios: "iOS", android: "Android", laptop: "Laptop", desktop: "Desktop app", worker: "Worker" };
 /** The last minute of a code is drawn as a warning. */
 const LAST_SECONDS = 60;
 
@@ -128,6 +131,7 @@ function Loaded(props: DevicesViewProps & { data: DevicesData }) {
   return (
     <Stack gap={4}>
       <ServerCard data={data} codeShown={codeShown} />
+      {data.server.running ? props.laptop : null}
       {data.server.running && data.code ? <PairCard {...props} code={data.code} now={now} /> : null}
       {data.just_paired ? (
         <Notice
@@ -334,7 +338,7 @@ function DeviceTable(props: DevicesViewProps & { data: DevicesData; now: Date; f
           key: "platform",
           header: "Platform",
           optional: true,
-          cell: (device) => <Text size="sm">{PLATFORM[device.platform]}</Text>,
+          cell: (device) => <Text size="sm">{PLATFORM[device.platform] ?? device.platform}</Text>,
         },
         {
           key: "seen",
