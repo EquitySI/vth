@@ -16,8 +16,8 @@ export interface AlphaPageProps {
   name: string;
   tab: PageTab;
   now: () => string;
-  /** The bodies of the other tabs, which the route builds. */
-  setup: ReactNode;
+  /** The bodies of the other tabs, which the route builds. Setup is given the page's mark for the runs it stores. */
+  setup: ((onStored: (ids: readonly string[]) => void) => ReactNode) | null;
   optimize: ReactNode;
   code: ReactNode;
   /** The point the charts show before anyone points at them (a test). */
@@ -61,6 +61,12 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
     shown.current = tab;
   }, [tab, refresh]);
 
+  // The runs a run stored are marked New on Results, and the table goes back to its first page.
+  const markFresh = (ids: readonly string[]) => {
+    setFresh((current) => new Set([...current, ...ids]));
+    setRunsPage(1);
+  };
+
   const run = () => {
     if (!data || running !== null) {
       return;
@@ -84,8 +90,7 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
         handle.current = null;
         setRunning(null);
         if (end.ok) {
-          setFresh((current) => new Set([...current, ...runIdsOf(end.data)]));
-          setRunsPage(1);
+          markFresh(runIdsOf(end.data));
         } else {
           setRefusal({ message: end.message, checks: end.checks.map((check) => check.text) });
         }
@@ -121,7 +126,7 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
         />
       ) : null
     ) : tab === "setup" ? (
-      setup
+      setup?.(markFresh)
     ) : tab === "optimize" ? (
       optimize
     ) : (

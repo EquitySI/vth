@@ -1,7 +1,7 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../src/api/transport";
-import { address, callsOf, fail, flagsOf, ok, openPage, pc, plan, setupAnswer } from "./fixtures/alphaPage";
+import { address, callsOf, fail, flagsOf, ok, openPage, pc, plan, runRow, setupAnswer } from "./fixtures/alphaPage";
 
 // The Setup tab (`?tab=setup`) on a fake PC: what `alphas setup NAME` reads from the code, a change asked again a moment
 // later (the checks and the size of the run are the engine's answer), a refused setup with Run off, the question above
@@ -180,6 +180,20 @@ describe("the run matrix", () => {
     expect(await screen.findByText("The run is done: 1 backtest stored.")).toBeInTheDocument();
     fireEvent.click(within(matrix).getByRole("button", { name: "Open run r_cell0001" }));
     await waitFor(() => expect(address()).toBe("/research/runs/r_cell0001"));
+  });
+
+  it("the runs a finished run stored are marked New on Results", async () => {
+    openPage(SETUP);
+    await ready();
+    press("Run grid");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    pc.runs = [runRow("r_cell0001", { created: "2026-12-07T00:00:00Z" }), runRow("r_latest00")];
+    await act(async () => pc.finish?.(ok({ run: { runs: ["r_cell0001"] } })));
+    await screen.findByText("The run is done: 1 backtest stored.");
+    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
+    const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
+    await waitFor(() => expect(within(table).getByRole("button", { name: "Open run r_cell0001" })).toBeInTheDocument());
+    expect(within(table).getAllByText("New")).toHaveLength(1);
   });
 
   it("Stop cancels the run", async () => {

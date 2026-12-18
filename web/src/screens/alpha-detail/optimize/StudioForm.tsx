@@ -144,7 +144,6 @@ function GridEditor({ params, model, on, problems }: { params: readonly SetupPar
       key: "declared",
       header: "Declared",
       share: 24,
-      drop: 1,
       hint: "What the alpha's code declares: its type, its default and the bounds it may move in",
       cell: (param) => (
         <Text size="sm" tone="muted">

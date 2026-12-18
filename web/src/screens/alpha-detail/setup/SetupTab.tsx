@@ -19,13 +19,15 @@ export interface SetupTabProps {
   now: () => string;
   /** Go to an address of this app. */
   onNavigate: (address: string) => void;
+  /** The runs a finished run stored, for the page to mark. */
+  onStored?: (ids: readonly string[]) => void;
 }
 
-export function SetupTab({ api, name, now, onNavigate }: SetupTabProps) {
+export function SetupTab({ api, name, now, onNavigate, onStored }: SetupTabProps) {
   const resource = useResource<SetupOpened>((signal) => api.open(name, signal), { now });
   const opened = resource.state.data;
   if (opened) {
-    return <Ready key={opened.answer.spec.source_hash} api={api} name={name} opened={opened} onNavigate={onNavigate} />;
+    return <Ready key={opened.answer.spec.source_hash} api={api} name={name} opened={opened} onNavigate={onNavigate} onStored={onStored} />;
   }
   return <SetupView name={name} state={resource.state} opened={null} answer={null} checking={false} checkError={null} model={null} on={null} onRetry={resource.retry} onOpen={onNavigate} />;
 }
@@ -35,9 +37,10 @@ interface ReadyProps {
   name: string;
   opened: SetupOpened;
   onNavigate: (address: string) => void;
+  onStored: ((ids: readonly string[]) => void) | undefined;
 }
 
-function Ready({ api, name, opened, onNavigate }: ReadyProps) {
+function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
   const [model, dispatch] = useReducer(reducer, opened.answer, initialModel);
   const [answer, setAnswer] = useState<SetupAnswer>(opened.answer);
   const [checking, setChecking] = useState(false);
@@ -98,7 +101,9 @@ function Ready({ api, name, opened, onNavigate }: ReadyProps) {
       .then((end) => {
         handle.current = null;
         if (end.ok) {
-          dispatch({ type: "finished", runs: runIdsOf(end.data) });
+          const runs = runIdsOf(end.data);
+          dispatch({ type: "finished", runs });
+          onStored?.(runs);
         } else if (end.needsConfirm && end.trials !== null) {
           dispatch({ type: "failed", message: "" });
           dispatch({ type: "ask", mode, trials: end.trials });
