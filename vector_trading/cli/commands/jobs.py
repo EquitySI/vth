@@ -10,7 +10,7 @@ from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
 jobs_app = typer.Typer(
-    help="The jobs of the gateway: list, show, cancel and retry.", no_args_is_help=True
+    help="The jobs of the gateway: list, show, cancel, retry and import.", no_args_is_help=True
 )
 
 #: The states a person may retry from.
@@ -39,8 +39,36 @@ def _job(env: Env, job_id: str) -> dict[str, Any]:
 
 
 def _state(job: dict[str, Any]) -> str:
+    facts = job.get("dispatch") or {}
+    if facts.get("stop") == "stop_unknown" and job["state"] == "running":
+        return "running (stop_unknown)"
+    if facts.get("result_state") and job["state"] in ("running", "failed"):
+        return f"{job['state']} ({facts['result_state']})"
     health = job.get("health")
     return f"{job['state']} ({health})" if health and health != "ok" else str(job["state"])
+
+
+def _with_facts(env: Env, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each job with its ``dispatch`` block: what the main knows of a job placed on a worker."""
+    from vector_trading.services.dispatch.facts import Facts, public
+
+    placed = [j["id"] for j in jobs if j.get("worker_id")]
+    found = Facts(env.settings.data_dir).many(placed) if placed else {}
+    return [
+        {**j, "dispatch": (found.get(j["id"]) or public(None)) if j.get("worker_id") else None}
+        for j in jobs
+    ]
+
+
+def _main(env: Env) -> Any:
+    from vector_trading.services.dispatch import recovery
+
+    return recovery.main_of(env.settings, env.store, _registry(env))
+
+
+def _worker_job(job: dict[str, Any]) -> None:
+    if job["worker_id"] is None:
+        raise ConfigError(f"job {job['id']} ran on the main: there is no worker to ask about it")
 
 
 def _record(job: dict[str, Any]) -> str:
@@ -81,7 +109,9 @@ def add(app: typer.Typer) -> None:
 
         if not 1 <= limit <= 500:
             raise ConfigError("--limit must be between 1 and 500")
-        items = [public(j) for j in _registry(env).list_jobs(state, command, limit)]
+        items = _with_facts(
+            env, [public(j) for j in _registry(env).list_jobs(state, command, limit)]
+        )
 
         def text() -> str:
             if not items:
@@ -122,7 +152,7 @@ def add(app: typer.Typer) -> None:
         """Show one job: state, placement, heartbeat, attempts and result reference."""
         from vector_trading.services.job_registry import kept_result, public
 
-        job = _job(env, job_id)
+        job = _with_facts(env, [_job(env, job_id)])[0]
         data = public(job)
         if result:
             data["envelope"] = kept_result(job)
@@ -130,22 +160,69 @@ def add(app: typer.Typer) -> None:
 
     @cmd(jobs_app, "cancel", "vt.jobs.cancel.v1", group="jobs")
     def cancel_cmd(
+        env: Env,
+        job_id: Annotated[str, typer.Argument(help="The job id (jb_...).")],
+        mark_lost: Annotated[
+            bool,
+            typer.Option(
+                "--mark-lost",
+                help="Stop waiting for a worker that did not confirm the stop: the job is lost.",
+            ),
+        ] = False,
+    ) -> Result:
+        """Ask a running job to stop; on a worker, say whether it confirmed (else stop_unknown)."""
+        from vector_trading.services.dispatch import recovery
+
+        job = _job(env, job_id)
+        if mark_lost:
+            _worker_job(job)
+            data = recovery.mark_lost(_main(env), job["id"])
+            return Result("vt.jobs.cancel.v1", data, f"Marked {job_id} lost.")
+        if job["worker_id"] is not None:
+            data = recovery.cancel(_main(env), job["id"])
+        else:
+            data = _registry(env).request_cancel(job["id"])
+        if not data["cancel_requested"]:
+            text = f"{job_id} already ended: {data['state']}."
+        elif data.get("stop") == "stop_unknown":
+            text = (
+                f"Stop sent to {job_id}, not confirmed: its worker did not answer (stop_unknown)."
+            )
+        else:
+            text = f"Asked {job_id} to stop."
+        return Result("vt.jobs.cancel.v1", data, text)
+
+    @cmd(jobs_app, "import", "vt.jobs.import.v1", group="jobs")
+    def import_cmd(
         env: Env, job_id: Annotated[str, typer.Argument(help="The job id (jb_...).")]
     ) -> Result:
-        """Ask a running job to stop; a job whose process is gone is marked lost."""
+        """Ask a job's worker now: take the result it keeps, or settle the job on its answer."""
+        from vector_trading.services.dispatch import recovery
+        from vector_trading.services.job_registry import public
+
         job = _job(env, job_id)
-        data = _registry(env).request_cancel(job["id"])
-        if data["cancel_requested"]:
-            text = f"Asked {job_id} to stop."
-        else:
-            text = f"{job_id} already ended: {data['state']}."
-        return Result("vt.jobs.cancel.v1", data, text)
+        _worker_job(job)
+        answer = recovery.check(_main(env), job["id"])
+        shown = _with_facts(env, [_job(env, job_id)])[0]
+        data = {**answer.public(), "job": public(shown)}
+        ok = answer.answer not in ("import_failed", "failed")
+        text = f"{job_id}: {answer.answer}: {answer.message}"
+        return Result("vt.jobs.import.v1", data, text, exit_code=0 if ok else runner.EXIT_USER)
 
     @cmd(jobs_app, "retry", "vt.jobs.retry.v1", group="jobs", stream=True)
     def retry_cmd(
-        env: Env, job_id: Annotated[str, typer.Argument(help="The job id (jb_...).")]
+        env: Env,
+        job_id: Annotated[str, typer.Argument(help="The job id (jb_...).")],
+        on: Annotated[
+            str | None,
+            typer.Option(
+                "--on",
+                help="Place the new attempt: a worker's node id or name, auto or main.",
+            ),
+        ] = None,
     ) -> Result:
         """Run a failed, cancelled or lost compute job again, as a new job."""
+        from vector_trading.services.dispatch import retry
         from vector_trading.services.job_registry import RETRYABLE, public
 
         registry = _registry(env)
@@ -167,6 +244,7 @@ def add(app: typer.Typer) -> None:
             )
         if "-" in argv and stdin is None:
             raise ConfigError(f"the standard input of job {job_id} was too large to keep")
+        run_argv = retry.argv_on(job, on)
         new_id, _ = registry.open(
             command=job["command"],
             argv=argv,
@@ -176,7 +254,8 @@ def add(app: typer.Typer) -> None:
             retry_of=job["id"],
             attempts=int(job["attempts"]) + 1,
         )
-        envelope = _run_again(env, registry, new_id, argv, stdin)
+        with retry.opened(new_id):
+            envelope = _run_again(env, registry, new_id, run_argv, stdin, placed=on is not None)
         data = {
             "job": public(registry.get(new_id) or {}),
             "retry_of": job["id"],
@@ -188,9 +267,12 @@ def add(app: typer.Typer) -> None:
 
 
 def _run_again(
-    env: Env, registry: Any, job_id: str, argv: list[str], stdin: str | None
+    env: Env, registry: Any, job_id: str, argv: list[str], stdin: str | None, placed: bool
 ) -> dict[str, Any]:
-    """Run ``argv`` in this process as job ``job_id`` and return its envelope."""
+    """Run ``argv`` in this process as job ``job_id`` and return its envelope.
+
+    ``placed``: the argv has ``--on``, whose dispatch starts and ends the row itself; a row it
+    never reached (the placement refused) ends here."""
     from vector_trading.cli.main import root_command
 
     def forward(event: dict[str, Any]) -> None:
@@ -202,7 +284,8 @@ def _run_again(
 
     shared = env.shared or runner.Shared(env.settings)
     token = env.cancel
-    registry.start(job_id, token)
+    if not placed:
+        registry.start(job_id, token)
     envelope: dict[str, Any] = runner.error_envelope(
         {"code": "INTERNAL", "message": "the command stopped without an answer", "details": {}}
     )
@@ -219,4 +302,5 @@ def _run_again(
         )
         return envelope
     finally:
-        registry.finish(job_id, envelope)
+        if not placed or (registry.get(job_id) or {}).get("state") == "queued":
+            registry.finish(job_id, envelope)

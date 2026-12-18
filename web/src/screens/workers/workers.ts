@@ -208,3 +208,38 @@ export function rowVerbs(row: WorkerRow, viewed: ViewedFrom): { id: "rename" | "
   }
   return [{ id: "revoke", label: "Revoke" }];
 }
+
+// ---- what the main cannot confirm (UX-10 W4, DIST-08) ----
+
+/** "2 jobs unverifiable": running jobs on a worker that stopped answering; null when there are none. */
+export function unverifiableText(worker: Worker): string | null {
+  const count = worker.unverifiable_jobs ?? 0;
+  return count > 0 ? `${plural(count, "job")} unverifiable` : null;
+}
+
+/** Whether a worker's spool is full: it takes no new job. */
+export function spoolFull(spool: Worker["spool"]): boolean {
+  return spool !== null && spool.bytes >= spool.cap_bytes;
+}
+
+export const SPOOL_FULL = "Spool full: the worker takes no new job";
+
+/** The marks of a row, the most pressing first: what needs a look that the state chip does not say. The list draws the
+ * first beside the name; the worker's page says them all. The word is the meaning, never the colour alone. */
+export function rowFlags(worker: Worker): { label: string; tone: "warning" | "danger" | "info" }[] {
+  const flags: { label: string; tone: "warning" | "danger" | "info" }[] = [];
+  if (worker.spool && spoolFull(worker.spool)) {
+    flags.push({ label: "Spool full", tone: "warning" });
+  }
+  const stops = worker.unconfirmed_stops ?? 0;
+  if (stops > 0) {
+    flags.push({ label: stops === 1 ? "1 stop not confirmed" : `${stops} stops not confirmed`, tone: "warning" });
+  }
+  if (worker.spool && !spoolFull(worker.spool)) {
+    flags.push({ label: `${plural(worker.spool.results, "result")} waiting`, tone: "info" });
+  }
+  return flags;
+}
+
+/** The command that updates a side, run at its own console. */
+export const UPDATE_COMMAND = "vth update install";

@@ -1,8 +1,8 @@
 import type { ScreenState } from "../../../design/contract/common";
-import type { Job, JobState, JobsListAnswer } from "../../../design/contract/workers";
+import type { Job, JobState, JobsListAnswer, MainLink } from "../../../design/contract/workers";
 import { JOB_STATES, MAIN_TARGET } from "../../../design/contract/workers";
 import { CellLink, CellText, DataTable, EmptyState, ListToolbar, Notice, Screen, Stack, Text, useColumnChoice, type DataColumn } from "../../../design/primitives";
-import { JOB_STATE_LOOK, JobStateChip } from "../parts";
+import { JOB_STATE_LOOK, JobStateChip, MainLinkBanner } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatCount } from "../../shared/format";
 import { KIND_WORD, chipOf, countsLine, durationOf, filtered, type JobsAddress } from "./jobs";
@@ -22,6 +22,8 @@ export interface JobsViewProps {
   onOpen: (id: string) => void;
   onWorkers: () => void;
   onRetry: () => void;
+  /** The page's link to its main; left out, it answers. */
+  link?: MainLink | undefined;
 }
 
 const COLUMNS = [
@@ -83,6 +85,7 @@ export function JobsView(props: JobsViewProps) {
     return (
       <Screen title="Jobs" subtitle="Reading the jobs">
         <Stack gap={2}>
+          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onRetry} /> : null}
           <ListToolbar label="Search and filter the jobs" search={{ label: "Search jobs", placeholder: "Job id or command", value: "", onChange: props.onSearch }} />
           <DataTable label="Jobs" columns={columns(now, (id) => id, props.onOpen)} rows={[]} rowKey={(row) => row.id} choice={choice} loading slow={state.slow} />
         </Stack>
@@ -92,9 +95,13 @@ export function JobsView(props: JobsViewProps) {
   if (!data) {
     return (
       <Screen title="Jobs">
-        <Notice tone="danger" title="The jobs did not load" action={{ label: "Try again", onPress: props.onRetry }}>
-          {state.error?.message ?? "The main did not answer."}
-        </Notice>
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : (
+          <Notice tone="danger" title="The jobs did not load" action={{ label: "Try again", onPress: props.onRetry }}>
+            {state.error?.message ?? "The main did not answer."}
+          </Notice>
+        )}
       </Screen>
     );
   }
@@ -110,7 +117,9 @@ export function JobsView(props: JobsViewProps) {
   return (
     <Screen title="Jobs" subtitle={data.jobs.length === 0 ? "No job yet" : subtitle}>
       <Stack gap={3}>
-        {state.stale && state.error ? (
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : state.stale && state.error ? (
           <Notice tone="warning" title="The jobs could not be read again" action={{ label: "Try again", onPress: props.onRetry }}>
             {`${state.error.message} Showing the list from ${formatAgo(state.fetched_at, now)}.`}
           </Notice>

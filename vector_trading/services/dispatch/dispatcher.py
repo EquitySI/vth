@@ -9,7 +9,10 @@ this call or from ``vth jobs cancel`` in another process, is passed on to the wo
 
 When the job succeeded the main downloads the bundle (resuming a cut download), checks its SHA-256
 and size, imports it into its own store or data folder and then tells the worker to free its spool.
-A bundle that fails the check is not imported and stays in the worker's spool.
+A bundle that fails the check is not imported and stays in the worker's spool (``IMPORT_FAILED``);
+a link that drops during the download leaves the result waiting there (``RESULT_WAITING``), and
+``services/dispatch/recovery`` takes it when the worker answers again. Each miss, answer and result
+of a job is noted in its facts (``facts``).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.services import data_fingerprint
 from vector_trading.services.dispatch import client, importer
+from vector_trading.services.dispatch.facts import Facts
 from vector_trading.services.job_registry import JobRegistry
 from vector_trading.services.remote import node_client
 
@@ -43,6 +47,22 @@ class WorkerJobFailed(ConfigError):  # type: ignore[misc]
 
 class JobLost(ConfigError):  # type: ignore[misc]
     """The worker stopped answering and could not be asked to stop: the job is lost."""
+
+
+class ImportFailed(ConfigError):  # type: ignore[misc]
+    """The result did not match the hash the worker announced: not imported, kept there."""
+
+    code = "IMPORT_FAILED"
+
+
+class ResultWaiting(ConfigError):  # type: ignore[misc]
+    """The link dropped while the result was taken: it waits in the worker's spool."""
+
+    code = "RESULT_WAITING"
+
+
+def facts_of(registry: JobRegistry) -> Facts:
+    return Facts(registry.path.parent)
 
 
 @dataclass
@@ -66,33 +86,61 @@ class Hooks:
             time.sleep(seconds)
 
 
-def _cancel_asked(registry: JobRegistry, job_id: str) -> bool:
-    job = registry.get(job_id)
-    return bool(job and job["cancel_requested"])
-
-
 def follow(
     home: Path, node: dict[str, Any], registry: JobRegistry, job_id: str, hooks: Hooks
 ) -> dict[str, Any]:
     """Poll the worker until the job ends; returns the worker's last view of it."""
+    facts = facts_of(registry)
+    facts.follow(job_id, os.getpid())
+    try:
+        return _follow(home, node, registry, job_id, hooks, facts)
+    finally:
+        facts.unfollow(job_id)
+
+
+def _follow(
+    home: Path,
+    node: dict[str, Any],
+    registry: JobRegistry,
+    job_id: str,
+    hooks: Hooks,
+    facts: Facts,
+) -> dict[str, Any]:
     answered = hooks.clock()
     asked_stop = False
+    missed = False
     while True:
-        if not asked_stop and (hooks.cancelled() or _cancel_asked(registry, job_id)):
-            with contextlib.suppress(node_client.NodeUnreachable):
+        job = registry.get(job_id)
+        if job is not None and job["state"] in TERMINAL:  # settled elsewhere: marked lost
+            error = job["error"] or {}
+            raise JobLost(
+                f"job {job_id} was settled {job['state']} while it ran: "
+                f"{error.get('message') or error.get('code') or ''}".rstrip(": ")
+            )
+        asked = bool(job and job["cancel_requested"])
+        if not asked_stop and (hooks.cancelled() or asked):
+            try:
                 client.cancel(home, node, job_id)
                 asked_stop = True
+                facts.stop(job_id, True)
+            except node_client.NodeUnreachable:
+                facts.stop(job_id, False)
         try:
             view = client.status(home, node, job_id)
         except node_client.NodeRevoked:
-            registry.settle(job_id, "failed", "WORKER_REVOKED", "the worker revoked this main")
+            registry.settle(job_id, "lost", "WORKER_REVOKED", REVOKED_TEXT)
             raise
         except node_client.NodeUnreachable:
+            facts.missed(job_id)
+            missed = True
             if hooks.clock() - answered > hooks.lost_after:
                 _stop_check(home, node, registry, job_id, hooks)
             hooks.sleep(hooks.poll)
             continue
         answered = hooks.clock()
+        if missed:
+            facts.answered(job_id)
+            missed = False
         state = str(view.get("state"))
         registry.remote_beat(job_id, state == "running", view.get("progress"))
         percent = view.get("progress")
@@ -101,6 +149,12 @@ def follow(
         if state in TERMINAL:
             return view
         hooks.sleep(hooks.poll)
+
+
+REVOKED_TEXT = (
+    "the worker no longer accepts this main (revoked, or another home answers at its address); "
+    "whether the job still runs there is unverifiable"
+)
 
 
 def _stop_check(
@@ -147,12 +201,23 @@ def take_result(
         def shown(have: int, total: int) -> None:
             hooks.progress("result", 99.0 * have / max(total, 1), "taking the result")
 
-        client.fetch_result(home, node, job_id, part, size, shown)
-        if part.stat().st_size != size or data_fingerprint.content_sha256(part) != bundle["sha256"]:
+        facts = Facts(settings.data_dir)
+        facts.waiting(job_id, view.get("finished"), size)
+        try:
+            client.fetch_result(home, node, job_id, part, size, shown)
+        except node_client.NodeUnreachable:
+            raise ResultWaiting(
+                f"the link to worker {node['id']} dropped while the result of job {job_id} was "
+                "taken; it waits in the worker's spool and is imported when the worker answers "
+                f"again (vth jobs import {job_id})"
+            ) from None
+        got = data_fingerprint.content_sha256(part)
+        if part.stat().st_size != size or got != bundle["sha256"]:
+            facts.import_failed(job_id, str(bundle["sha256"]), got, part.stat().st_size)
             part.unlink()
-            raise ConfigError(
+            raise ImportFailed(
                 f"the result of job {job_id} does not match the hash the worker announced; it was "
-                "not imported and stays in the worker's spool"
+                f"not imported and stays in the worker's spool (retry: vth jobs import {job_id})"
             )
         whole = part.with_suffix("")
         os.replace(part, whole)
@@ -165,6 +230,7 @@ def take_result(
                 imported = importer.import_run(store, whole)
         finally:
             whole.unlink()
+        facts.imported(job_id)
     with contextlib.suppress(node_client.NodeUnreachable):
         client.acknowledge(home, node, job_id)
     return imported
@@ -174,7 +240,9 @@ __all__ = [
     "LOST_SECONDS",
     "POLL_SECONDS",
     "Hooks",
+    "ImportFailed",
     "JobLost",
+    "ResultWaiting",
     "WorkerJobFailed",
     "expected_fingerprint",
     "follow",

@@ -64,6 +64,38 @@ def report(settings: Any) -> dict[str, Any]:
         "plugins": installed_plugins(),
         "accepts": sorted(DISPATCHABLE) if node_mode() else [],
         "max_dataset_bytes": MAX_DATASET_BYTES,
+        "spool": spool(settings.home),
+    }
+
+
+def spool(home: Path) -> dict[str, Any]:
+    """The bounded result spool of this home as a worker (DIST-08): the jobs it runs, the
+    results that wait for their main, their bytes and the caps. Counts only: which main a result
+    belongs to is not told to another."""
+    from vector_trading.services.dispatch.node_server import SPOOL_BYTES, SPOOL_JOBS, TERMINAL
+
+    running = waiting = size = kept = 0
+    for path in sorted((home / "node" / "spool").glob("jb_*/state.json")):
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        kept += 1
+        if job.get("state") not in TERMINAL:
+            running += 1
+            continue
+        result = path.parent / "result.tar"
+        if job.get("state") == "succeeded" and result.is_file():
+            waiting += 1
+            size += result.stat().st_size
+    return {
+        "running": running,
+        "waiting": waiting,
+        "kept": kept,
+        "bytes": size,
+        "cap_bytes": SPOOL_BYTES,
+        "cap_jobs": SPOOL_JOBS,
+        "full": kept >= SPOOL_JOBS or size >= SPOOL_BYTES,
     }
 
 

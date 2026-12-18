@@ -2,6 +2,7 @@ import { useReducer, useState } from "react";
 import type { WorkersApi } from "../../design/contract/workers";
 import { toErrorView, useResource } from "../shared/resource";
 import { askReducer } from "./ask";
+import { useMainLink } from "./mainLink";
 import { jobsKey, type WorkerDetailData } from "./detail";
 import { WorkerDetailView } from "./WorkerDetailView";
 
@@ -35,6 +36,7 @@ export async function loadDetail(api: WorkersApi, id: string, signal?: AbortSign
 export function WorkerDetail({ api, id, now, refreshMs, copy, onOpenJob, onAdd, onWorkers }: WorkerDetailProps) {
   const resource = useResource<WorkerDetailData>((signal) => loadDetail(api, id, signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const [ask, dispatch] = useReducer(askReducer, null);
+  const link = useMainLink(resource, resource.state.data?.list.main.name ?? "the main", now);
   const [copied, setCopied] = useState<string | null>(null);
   const worker = resource.state.data?.worker ?? null;
 
@@ -55,6 +57,7 @@ export function WorkerDetail({ api, id, now, refreshMs, copy, onOpenJob, onAdd, 
   return (
     <WorkerDetailView
       state={resource.state}
+      link={link}
       ask={ask}
       copied={copied}
       onCopy={(text) => {

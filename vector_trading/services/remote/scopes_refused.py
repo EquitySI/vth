@@ -13,6 +13,7 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         "jobs show",
         "jobs cancel",
         "jobs retry",
+        "jobs import",
         "nodes pair-code",
         "nodes add",
         "nodes list",

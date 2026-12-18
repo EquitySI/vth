@@ -341,6 +341,21 @@ class NodeJobs:
         shutil.rmtree(self.folder / job_id, ignore_errors=True)
         return {"job_id": job_id, "removed": True}
 
+    def forget(self, device_id: str) -> int:
+        """The main ``device_id`` unpaired from this worker: stop its running jobs and drop the
+        results it will never take. Returns how many jobs it had here."""
+        with self._lock:
+            mine = [j for j in self._jobs.values() if j.get("device_id") == device_id]
+            ended = [j["job_id"] for j in mine if j["state"] in TERMINAL]
+            for job_id in ended:
+                del self._jobs[job_id]
+        for job in mine:
+            if job["state"] not in TERMINAL:
+                self._stop(job["job_id"], "REVOKED")
+        for job_id in ended:
+            shutil.rmtree(self.folder / job_id, ignore_errors=True)
+        return len(mine)
+
     def shutdown(self) -> None:
         """Stop every running child (the worker is stopping)."""
         with self._lock:

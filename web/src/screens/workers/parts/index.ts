@@ -8,3 +8,4 @@ export { MainChip, type MainChipProps } from "./mainchip";
 export { MAIN_ONLY_WHY, MainOnlyNote } from "./mainonly";
 export { PlacementField, PlacementReason, type PlaceChoice, type PlacementFieldProps, type PlacementReasonProps, type PlacementTone } from "./placement";
 export { JOB_STATE_LOOK, JobStateChip, WORKER_STATE_LOOK, WorkerStateChip, type JobChipState, type JobStateChipProps, type WorkerStateChipProps } from "./workerstate";
+export { MainLinkBanner, type MainLinkBannerProps } from "./mainlink";

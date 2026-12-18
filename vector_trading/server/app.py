@@ -60,6 +60,7 @@ from vector_trading.services import completion
 from vector_trading.services.alert_check import AlertCheckThread, connector_alerts
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.scheduler import SchedulerThread
+from vector_trading.services.dispatch import recovery
 from vector_trading.services.dispatch.node_server import NodeJobs
 from vector_trading.services.export import Feed
 from vector_trading.services.export.sources import default_sources
@@ -211,9 +212,13 @@ def create_app(
             start_scheduler = os.environ.get("VT_SCHEDULER") == "1"
         scheduler_thread: SchedulerThread | None = None
         alert_check: AlertCheckThread | None = None
+        replay: recovery.Replay | None = None
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
+            if node_jobs is None:  # the main takes what its workers kept while it was away
+                replay = recovery.Replay(recovery.main_of(cfg, ctx.store))
+                replay.start()
             # The 60 s check of Spec 30 section 14.5 starts and stops beside the scheduler.
             alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
             alert_check.start()
@@ -234,6 +239,8 @@ def create_app(
                 alert_check.stop()
             if node_jobs is not None:
                 node_jobs.shutdown()
+            if replay is not None:
+                replay.stop()
             if scheduler_thread is not None:
                 scheduler_thread.stop()
             ctx.jobs.shutdown()

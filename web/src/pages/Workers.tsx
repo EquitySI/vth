@@ -121,6 +121,7 @@ export function JobPage() {
       onOpenWorker={(worker) => navigate(workerAddress(worker))}
       onOpenRun={(run) => navigate(`/research/runs/${encodeURIComponent(run)}`)}
       onJobs={() => navigate(JOBS_PATH)}
+      onOpenJob={(job) => navigate(jobPage(job))}
     />
   );
 }

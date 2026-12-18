@@ -1,14 +1,14 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { Job, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
+import type { Job, MainLink, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
 import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Notice, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
-import { JobStateChip, WorkerStateChip } from "./parts";
+import { JobStateChip, MainLinkBanner, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatDateTime, plural } from "../shared/format";
 import type { WorkerAsk } from "./ask";
 import { DATASET_MATCH, PLUGIN_MATCH, attemptText, datasetNote, installsOf, jobDuration, readyCounts, shortHash, type WorkerDetailData } from "./detail";
 import { WorkerAskDialog } from "./WorkerAskDialog";
-import { MAIN_IS, ONLY_AT_MAIN, UNVERIFIABLE, canManage, canRevoke, lastVerifiedText, loadWord, skewText, spoolText } from "./workers";
+import { MAIN_IS, ONLY_AT_MAIN, SPOOL_FULL, UNVERIFIABLE, UPDATE_COMMAND, canManage, canRevoke, lastVerifiedText, loadWord, skewText, spoolFull, spoolText } from "./workers";
 
 // The page of one worker (UX-10, PC): its state and the reason, what the main knows of it, what it has ready (datasets
 // with their content hash, plugins with their versions, compared with the main) and its jobs. Offline, its readiness is
@@ -35,6 +35,8 @@ export interface WorkerDetailViewProps {
   onAdd: () => void;
   onWorkers: () => void;
   onRetry: () => void;
+  /** The page's link to its main; left out, it answers. */
+  link?: MainLink | undefined;
 }
 
 export function WorkerDetailView(props: WorkerDetailViewProps) {
@@ -45,6 +47,7 @@ export function WorkerDetailView(props: WorkerDetailViewProps) {
     return (
       <Screen title="Worker" subtitle="Reading the worker" back={back}>
         <Stack gap={3}>
+          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onRetry} /> : null}
           <Skeleton label="Loading the worker" shape="detail" slow={state.slow} />
           <Skeleton label="Loading its readiness" shape="table" rows={6} slow={state.slow} />
         </Stack>
@@ -54,9 +57,13 @@ export function WorkerDetailView(props: WorkerDetailViewProps) {
   if (!data) {
     return (
       <Screen title="Worker" back={back}>
-        <Notice tone="danger" title="The worker did not load" action={{ label: "Try again", onPress: props.onRetry }}>
-          {state.error?.message ?? "The main did not answer."}
-        </Notice>
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : (
+          <Notice tone="danger" title="The worker did not load" action={{ label: "Try again", onPress: props.onRetry }}>
+            {state.error?.message ?? "The main did not answer."}
+          </Notice>
+        )}
       </Screen>
     );
   }
@@ -72,6 +79,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
   const viewed = data.list.viewed_from;
   const manage = canRevoke(worker, viewed);
   const revoked = worker.state === "revoked";
+  const spool = worker.spool ?? data.ready?.spool ?? null;
   const skew = skewText(worker, data.list.main.name);
   const aside = revoked ? (
     canManage(viewed) ? <Button variant="secondary" label="Add worker" icon="plus" onPress={props.onAdd} /> : null
@@ -84,7 +92,9 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
   return (
     <Screen title={worker.name} subtitle={`Worker at ${worker.url}, paired ${formatAgo(worker.paired_at, now)}`} back={{ label: "Workers", onPress: props.onWorkers }} aside={aside}>
       <Stack gap={3}>
-        {props.state.stale && props.state.error ? (
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : props.state.stale && props.state.error ? (
           <Notice tone="warning" title="The worker could not be read again" action={{ label: "Try again", onPress: props.onRetry }}>
             {`${props.state.error.message} Showing what was read ${formatAgo(props.state.fetched_at, now)}.`}
           </Notice>
@@ -99,14 +109,29 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
             The main no longer dials it and keeps no token for it. What it ran stays on the main. To use this computer again, pair it again with a new code.
           </Notice>
         ) : null}
-        {skew ? (
+        {skew && worker.skew ? (
           <Notice tone="danger" title={skew}>
-            {`${worker.name} runs ${worker.facts.version ?? UNVERIFIABLE}; this main accepts ${data.list.main.accepts.min} to ${data.list.main.accepts.max}. No job is placed on it until the versions overlap.`}
+            <Stack gap={2}>
+              <Text>{`${worker.name} runs ${worker.facts.version ?? UNVERIFIABLE}; this main runs ${data.list.main.version} and accepts ${data.list.main.accepts.min} to ${data.list.main.accepts.max}. No job is placed on it until the versions overlap.`}</Text>
+              <Text weight="medium">{worker.skew.side === "worker" ? `Next: at ${worker.name}'s own console` : `Next: at ${data.list.main.name}'s own console, the main`}</Text>
+              <CopyCode label="Update command" value={UPDATE_COMMAND} copied={props.copied === UPDATE_COMMAND} onCopy={() => props.onCopy(UPDATE_COMMAND)} />
+              <Text tone="muted" size="sm">Then Check now: the main reads its version again.</Text>
+            </Stack>
           </Notice>
         ) : null}
-        {worker.spool ? (
-          <Notice tone="info" title="Results wait on the worker">
-            {`${worker.name} finished jobs while the main was away: ${spoolText(worker.spool)}. The main imports them when it reaches the worker again.`}
+        {(worker.unverifiable_jobs ?? 0) > 0 ? (
+          <Notice tone="warning" icon="wifiOff" title={`${worker.name} did not answer ${worker.missed && worker.missed > 1 ? `${worker.missed} times` : "once"}. ${plural(worker.unverifiable_jobs ?? 0, "job")} may still be running there.`}>
+            Its running jobs are unverifiable: the main cannot tell whether they run or stopped. Each is marked lost once the heartbeat window ends and a stop check fails; then it can be retried here or on another worker.
+          </Notice>
+        ) : null}
+        {(worker.unconfirmed_stops ?? 0) > 0 ? (
+          <Notice tone="warning" title={worker.unconfirmed_stops === 1 ? "1 stop sent, not confirmed" : `${worker.unconfirmed_stops} stops sent, not confirmed`}>
+            {`${worker.name} did not confirm a cancel. The job may still run there. Open the job to check again or to mark it lost.`}
+          </Notice>
+        ) : null}
+        {spool ? (
+          <Notice tone={spoolFull(spool) ? "warning" : "info"} title={spoolFull(spool) ? SPOOL_FULL : "Results wait on the worker"}>
+            {`${worker.name} finished jobs while the main was away: ${spoolText(spool)}. They are sent when the main reaches it again: the main checks each hash and imports them into its runs.`}
           </Notice>
         ) : null}
         {!manage && !revoked && viewed.from === "remote" ? (

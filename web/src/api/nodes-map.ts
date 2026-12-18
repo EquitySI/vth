@@ -82,10 +82,32 @@ export function jobKindOf(command: string): JobKind {
 
 const OPEN_STATES: readonly string[] = ["placed", "running"];
 
+/** Which side a version refusal names (`nodes.check_protocol`): "update the worker" or "update the main". */
+export function skewOf(node: Pick<NodeRow, "reason" | "protocol">, state: WorkerState): Worker["skew"] {
+  const reason = node.reason ?? "";
+  if (state !== "incompatible" || !/node protocol/.test(reason)) {
+    return null;
+  }
+  const side = /update the (main|this main)/.test(reason) ? "main" : "worker";
+  const range = /speaks (\d+) to (\d+)/.exec(reason);
+  return { side, needs: { min: range?.[1] ?? NOT_AVAILABLE, max: range?.[2] ?? NOT_AVAILABLE } };
+}
+
+/** The spool a worker reported, as the screens draw it; null when it holds no result. */
+export function spoolOf(report: ReadyReport | null): Worker["spool"] {
+  const spool = report?.spool;
+  if (!spool || (spool.waiting === 0 && !spool.full)) {
+    return null;
+  }
+  return { results: spool.waiting, bytes: spool.full ? Math.max(spool.bytes, spool.cap_bytes) : spool.bytes, cap_bytes: spool.cap_bytes };
+}
+
 /** One worker of `nodes list` (or `nodes status`), with what its jobs and its last report say. */
 export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyReport | null = null): Worker {
   const state = workerState(node);
   const answered = report ?? node.report ?? null;
+  const open = jobs.filter((job) => job.worker_id === node.id && OPEN_STATES.includes(job.state));
+  const silent = open.filter((job) => job.dispatch?.unverifiable_since || job.health === "unverifiable");
   return {
     id: node.id,
     name: node.name,
@@ -108,8 +130,11 @@ export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyRe
     paired_by: null,
     revoked_at: node.revoked_at,
     revoked_by: null,
-    skew: null,
-    spool: null,
+    skew: skewOf(node, state),
+    spool: spoolOf(answered),
+    missed: Math.max(0, ...silent.map((job) => job.dispatch?.missed ?? 0)),
+    unverifiable_jobs: silent.length,
+    unconfirmed_stops: open.filter((job) => job.dispatch?.stop === "stop_unknown").length,
   };
 }
 
@@ -173,7 +198,7 @@ export function readyOf(workerId: string, worker: ReadyReport | null, main: Read
     const match: PluginMatch = !found ? "missing" : order === 0 ? "matches" : order < 0 ? "older" : "newer";
     return { id: one.name, version: found?.version ?? null, main_version: one.version, match, install: match === "matches" ? null : installCommand(one.name) };
   });
-  return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins };
+  return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins, spool: spoolOf(worker) };
 }
 
 const isJobState = (value: string): value is JobState => (JOB_STATES as readonly string[]).includes(value);
@@ -218,17 +243,31 @@ function attemptOf(row: JobRow, n: number): Attempt {
   };
 }
 
-/** One job of the registry. A stop that was asked for and not yet seen is `stop_unknown`. */
+/** Whether a cancel waits for its answer: a worker's job by what its worker said (DIST-08), a job of the main while the
+ * request is not yet seen. */
+function stopOf(row: JobRow, state: JobState): Job["stop"] {
+  if (state !== "running") {
+    return null;
+  }
+  if (row.dispatch) {
+    return row.dispatch.stop === "stop_unknown" ? "stop_unknown" : null;
+  }
+  return row.cancel_requested ? "stop_unknown" : null;
+}
+
+/** One job of the registry, with what the main cannot confirm about it on a worker. */
 export function jobOf(row: JobRow, chain: readonly JobRow[] = [row]): Job {
   const state: JobState = isJobState(row.state) ? row.state : "failed";
   const first = Math.max(1, row.attempts - chain.length + 1);
+  const facts = row.dispatch ?? null;
+  const silent = state === "running" && row.worker_id !== null && (facts?.unverifiable_since || row.health === "unverifiable");
   return {
     id: row.id,
     command: row.argv ? row.argv.join(" ") : row.command,
     kind: jobKindOf(row.command),
     worker_id: state === "queued" ? row.worker_id : (row.worker_id ?? (row.target || MAIN_TARGET)),
     state,
-    stop: row.cancel_requested && state === "running" ? "stop_unknown" : null,
+    stop: stopOf(row, state),
     placement: placementOf(row),
     request_id: row.request_id ?? NOT_AVAILABLE,
     attempts: chain.map((one, index) => attemptOf(one, first + index)),
@@ -236,6 +275,8 @@ export function jobOf(row: JobRow, chain: readonly JobRow[] = [row]): Job {
     created_at: row.created,
     started_at: row.started,
     ended_at: row.finished,
+    unverifiable_since: silent ? (facts?.unverifiable_since ?? row.heartbeat ?? row.started) : null,
+    result_state: facts?.result_state ?? null,
   };
 }
 
@@ -261,5 +302,8 @@ export function detailOf(
     log: [],
     retryable: viewed.from === "main" && RETRYABLE.has(row.command) && row.argv !== null,
     viewed_from: viewed,
+    missed: row.dispatch?.missed ?? 0,
+    spooled: row.dispatch?.result_state === "waiting" ? row.dispatch.spooled : null,
+    import_failure: row.dispatch?.result_state === "import_failed" ? row.dispatch.import_failure : null,
   };
 }

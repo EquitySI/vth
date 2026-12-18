@@ -18,7 +18,9 @@ from vector_trading.errors import ConfigError
 from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.services import data_fingerprint
 from vector_trading.services.dispatch import readiness, rules
+from vector_trading.services.dispatch.client import PROTOCOL_HEADER
 from vector_trading.services.dispatch.node_server import NodeJobs, NodeRefused
+from vector_trading.services.remote import nodes
 
 router = APIRouter(prefix="/node", tags=["node"])
 
@@ -55,6 +57,18 @@ def _context(request: Request) -> tuple[RemoteState, NodeJobs, str]:
     return state, jobs, str(device.id)
 
 
+def _check_protocol(value: str | None) -> None:
+    """Refuse a main whose node protocol is outside this worker's range, naming the side to
+    update (DIST-08). A main that sends none speaks the first protocol."""
+    if value is None:
+        return
+    try:
+        peer = int(value)
+    except ValueError:
+        raise nodes.VersionRefused(f"'{value[:16]}' is not a node protocol") from None
+    nodes.check_protocol(peer, "main", "worker")
+
+
 def _client(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
 
@@ -68,7 +82,11 @@ async def _serve(request: Request, route: str, command: str | None, work: Any) -
         return error_response(kind=exc.kind, message=exc.message, status_code=exc.status)
     status, code = 200, None
     try:
+        _check_protocol(request.headers.get(PROTOCOL_HEADER))
         result = await run_in_threadpool(work, jobs, device_id)
+    except nodes.VersionRefused as exc:
+        status, code = 409, "VERSION_MISMATCH"
+        result = error_response(kind=code, message=str(exc), status_code=409)
     except NodeRefused as exc:
         status, code = exc.status, exc.kind
         result = error_response(kind=exc.kind, message=str(exc), status_code=exc.status)

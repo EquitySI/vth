@@ -21,8 +21,9 @@ export const WORKER_STATE_LOOK: Readonly<Record<WorkerState, Look>> = {
   revoked: { label: "Revoked", tone: "muted", icon: "lock" },
 };
 
-/** A job's state, and the cancel answer `stop_unknown`: the stop was sent and not confirmed. */
-export type JobChipState = JobState | "stop_unknown";
+/** A job's state, or what the main cannot confirm about it (DIST-08): the stop was sent and not confirmed, its worker does
+ * not answer (it may still run), its result waits in the worker's spool, or its result failed the hash check. */
+export type JobChipState = JobState | "stop_unknown" | "unverifiable" | "result_waiting" | "import_failed";
 
 export const JOB_STATE_LOOK: Readonly<Record<JobChipState, Look>> = {
   queued: { label: "Queued", tone: "muted", icon: "clock" },
@@ -33,6 +34,9 @@ export const JOB_STATE_LOOK: Readonly<Record<JobChipState, Look>> = {
   lost: { label: "Lost", tone: "warning", icon: "wifiOff" },
   cancelled: { label: "Cancelled", tone: "muted", icon: "stop" },
   stop_unknown: { label: "Stop unknown", tone: "warning", icon: "alert" },
+  unverifiable: { label: "Unverifiable", tone: "warning", icon: "wifiOff" },
+  result_waiting: { label: "Result waiting", tone: "info", icon: "clock" },
+  import_failed: { label: "Import failed", tone: "danger", icon: "alert" },
 };
 
 export interface WorkerStateChipProps {

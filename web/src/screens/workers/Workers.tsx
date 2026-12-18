@@ -2,6 +2,7 @@ import { useReducer, useState } from "react";
 import type { WorkerState, WorkersApi, WorkersList } from "../../design/contract/workers";
 import { toErrorView, useResource } from "../shared/resource";
 import { askReducer } from "./ask";
+import { useMainLink } from "./mainLink";
 import { WorkersView } from "./WorkersView";
 import type { WorkersAddress } from "./workers";
 
@@ -37,6 +38,7 @@ export function changedRows(before: WorkersList | null, after: WorkersList): str
 export function Workers({ api, now, address, refreshMs, onAddress, onOpen, onAdd, onJobs }: WorkersProps) {
   const resource = useResource<WorkersList>((signal) => api.list(signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const [ask, dispatch] = useReducer(askReducer, null);
+  const link = useMainLink(resource, resource.state.data?.main.name ?? "the main", now);
   const [search, setSearch] = useState({ from: address.q, text: address.q });
   if (search.from !== address.q) {
     setSearch({ from: address.q, text: address.q });
@@ -66,6 +68,7 @@ export function Workers({ api, now, address, refreshMs, onAddress, onOpen, onAdd
   return (
     <WorkersView
       state={resource.state}
+      link={link}
       address={address}
       search={search.text}
       ask={ask}

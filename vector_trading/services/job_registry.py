@@ -4,7 +4,8 @@ The rows live in ``<data>/jobs.sqlite3``, apart from ``vt.sqlite``: opening this
 anything as interrupted. A running job carries its owner (process id and a random instance id) and
 a heartbeat the owner writes every 10 s. A reader that finds a running row whose heartbeat is older
 than the stale window and whose owner process is gone settles it as ``lost``; while the owner still
-lives the row only shows ``health: unverifiable``.
+lives the row only shows ``health: unverifiable``. A job placed on a worker is never settled so:
+the worker may still run it, and only its answer settles the job (``services/dispatch/recovery``).
 
 A row of a remote call keeps the command path and never the argv, the standard input, the envelope
 or the error message ([Spec 30](30_MOBILE_REMOTE.md) section 3.11). A local row keeps its standard
@@ -372,6 +373,19 @@ class JobRegistry:
                 (state, self.now(), code, message[:500], job_id),
             )
 
+    def reopen(self, job_id: str, code: str) -> bool:
+        """Run again the end of a job that failed with ``code`` (an import retried after its hash
+        check refused it); True when it was reopened."""
+        with self._lock, self._connect() as conn:
+            return (
+                conn.execute(
+                    "UPDATE jobs SET state = 'running', finished = NULL, error_code = NULL, "
+                    "error_message = NULL WHERE id = ? AND state = 'failed' AND error_code = ?",
+                    (job_id, code),
+                ).rowcount
+                == 1
+            )
+
     def prune(self, keep: int = KEEP_JOBS) -> int:
         """Delete the oldest finished jobs past ``keep`` rows, with their event files."""
         with self._lock, self._connect() as conn:
@@ -490,7 +504,9 @@ class JobRegistry:
         """The public form of a row, after settling a running job whose owner is gone."""
         health = "ok"
         if row["state"] == "running" and self._stale(row):
-            if row["owner_pid"] is not None and self._alive(int(row["owner_pid"])):
+            # A worker's job outlives the process that followed it: only its worker can say.
+            owner = row["owner_pid"] is not None and self._alive(int(row["owner_pid"]))
+            if owner or row["worker_id"] is not None:
                 health = "unverifiable"
             else:
                 self._settle_lost(str(row["id"]))

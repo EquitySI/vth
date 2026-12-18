@@ -54,6 +54,16 @@ export function startFailed(job: Job, reason: string, at: string): Job {
   return { ...job, state: "placed", attempts: [...attempts, { n: attempts.length + 1, worker_id: worker, started_at: at, ended_at: null, state: "running", reason: null }] };
 }
 
+/** Mark as lost anyway is offered while a stop waits for an answer (UX-10 W4, DIST-08). */
+export function canMarkLost(job: Job): boolean {
+  return job.stop === "stop_unknown" && job.state === "running";
+}
+
+/** Retry import is offered for a result that failed its hash check. */
+export function canRetryImport(job: Job): boolean {
+  return job.result_state === "import_failed";
+}
+
 /** Whether the job stopped because its starts kept failing. */
 export function stoppedAfterStarts(job: Job): boolean {
   return job.state === "failed" && job.attempts.length >= MAX_STARTS && job.attempts.every((step) => step.state === "failed");
