@@ -39,6 +39,13 @@ GATES = ("reproducible", "results_shown", "paper_stage", "sandbox_stage", "shado
          "holdout_looked_at", "trade_diff", "limits", "no_open_orders")  # fmt: skip
 
 
+#: The fit of a strategy of one member: the alpha fit_trend alone, weighted 1.
+SOLO: dict[str, Any] = {
+    "candidates": [{"alpha": "fit_trend"}],
+    "weights": {"method": "equal", "cap": 1.0, "floor": 0.0},
+}
+
+
 @pytest.fixture(autouse=True)
 def clean_registry() -> Iterator[None]:
     alone()
@@ -118,8 +125,9 @@ class Quiet:
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A home with ``blend@1`` and ``other@1``, a refit ``blend@2`` of ``blend@1``, every one
-    reproduced on today's engine, and one look at the holdout of ``blend@1``."""
+    """A home with ``blend@1`` and ``other@1``, a refit ``blend@2`` of ``blend@1``, the
+    one-member ``solo@1`` (fit_trend alone), every one reproduced on today's engine, and one
+    look at the holdouts of ``blend@1`` and ``solo@1``."""
     registry.clear()
     root = tmp_path_factory.mktemp("assign")
     settings, store = make_home(root)
@@ -136,6 +144,11 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     versions.save(settings, store, again["run"], "blend", "refit", "terminal:t")
     for ref in ("blend@1", "other@1", "blend@2"):
         assert reproduce.reproduce(settings, store, ref)["reproduced"]["ok"]
+    # An alpha placed on an account: a strategy of one member (UX-08k).
+    solo = run_fit(settings, store, Job(small_request(end="2024-08-20", **SOLO)))
+    versions.save(settings, store, solo["run"], "solo", "fit_trend alone", "terminal:t")
+    run_holdout(settings, store, solo["run"], "terminal:t")
+    assert reproduce.reproduce(settings, store, "solo@1")["reproduced"]["ok"]
     store.close()
     registry.clear()
     return root
@@ -812,3 +825,59 @@ def test_a_preview_reads_and_never_writes(home: Any) -> None:
     with db.connect(home) as conn:
         assert conn.execute("SELECT COUNT(*) FROM account_assignments").fetchone()[0] == before
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == runs
+
+
+# -- an alpha placed through a one-member strategy, and the Returns view (UX-08k) -------------------
+
+
+def test_an_alpha_placed_through_a_one_member_strategy_passes_every_gate(home: Any) -> None:
+    """The run slot places an alpha as the strategy of one member: on a live account it asks for
+    every gate a strategy does, and with the evidence each one passes and the confirm records."""
+    service = seeded_sandbox(home, "solo@1", days=9, fills=12)
+    paper_session(home, "solo@1", 120)
+
+    shown = preview(home, service, to("solo@1"))
+
+    assert names(shown) == ["reproducible", "results_shown", "paper_stage", "sandbox_stage",
+                            "holdout_looked_at", "trade_diff", "limits", "no_open_orders"]  # fmt: skip
+    assert [g["gate"] for g in shown["gates"] if not g["ok"]] == []
+    assert shown["ok"] is True
+    version = versions.show(home, "solo", 1, [])["version"]
+    assert [m["alpha"] for m in version["members"]] == ["fit_trend"]
+    assert version["members"][0]["weight"] == pytest.approx(1.0)
+    done = confirm(home, service, to("solo@1"), shown["preview_id"])
+    assert done["confirmed"] == {"by": "terminal:t", "at": db.stamp(NOW)}
+    stored = rows(home)[-1]
+    assert (stored["strategy"], stored["version"]) == ("solo", 1)
+    assert all(g["ok"] for g in json.loads(stored["gates_json"]))
+
+
+def test_a_one_member_strategy_without_its_evidence_is_refused_like_any_other(home: Any) -> None:
+    service = fake(home, environment="LIVE", connector="binance")
+
+    shown = preview(home, service, to("solo@1"))
+
+    assert shown["ok"] is False
+    assert {g["gate"] for g in shown["gates"] if not g["ok"]} == {"paper_stage", "sandbox_stage"}
+    with pytest.raises(StrategyGate, match="A gate fails"):
+        confirm(home, service, to("solo@1"), shown["preview_id"])
+    assert rows(home) == []
+
+
+@pytest.mark.parametrize("environment", ["SANDBOX", "LIVE"])
+def test_assign_refuses_a_returns_view_as_research_only(home: Any, environment: str) -> None:
+    service = fake(home, environment=environment, connector="binance")
+    view = "rv_0123456789abcdef"
+
+    for call in (
+        lambda: preview(home, service, to(view)),
+        lambda: confirm(home, service, to(view), "ap_0123456789abcdef"),
+    ):
+        with pytest.raises(StrategyInvalid) as caught:
+            call()
+        assert caught.value.details == {"reason": "research_only"}
+        assert caught.value.problems[0]["code"] == "research_only"
+        assert "cannot run on an account" in str(caught.value)
+    with pytest.raises(StrategyInvalid, match="Returns view"):
+        strategy_run.load(home, view)  # the path of paper start and live run --strategy
+    assert rows(home) == []
