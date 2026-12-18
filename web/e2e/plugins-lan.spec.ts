@@ -98,19 +98,20 @@ function watch(page: Page) {
   };
 }
 
-const row = (page: Page, title: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: title, exact: true }) });
+/** A card of the marketplace (UX-08m: every entry of the catalog is there), by its title. */
+const row = (page: Page, title: string) => page.getByRole("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 
 test("the catalog loads on a plain-http name with no Sec-Fetch-* headers: every entry, every picture, no 403", async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const seen = watch(page);
-  await page.goto(`${base}/plugins`);
-  await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible({ timeout: 30_000 });
+  await page.goto(`${base}/plugins/marketplace`);
+  await expect(page.getByRole("heading", { level: 1, name: "Marketplace" })).toBeVisible({ timeout: 30_000 });
   await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("6 entries", { exact: true })).toBeVisible();
   for (const title of ["Yahoo chart", "DNSE data", "Binance spot", "TWAP orders", "Tight spot", "VN30 daily"]) {
     await expect(row(page, title)).toBeVisible();
   }
-  await expect(page.getByText("The plugins did not load")).toHaveCount(0);
+  await expect(page.getByText("The marketplace did not load")).toHaveCount(0);
   const images = () =>
     page.locator("img").evaluateAll((all) => all.map((image) => ({ src: image.getAttribute("src") ?? "", loaded: (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0 })));
   await expect.poll(async () => (await images()).filter((one) => one.loaded).length).toBeGreaterThanOrEqual(5);

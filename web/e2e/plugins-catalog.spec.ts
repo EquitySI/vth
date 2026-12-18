@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The Plugins page as the community catalog (PLG-30, the PLG-29 design), on a server of its own whose catalog is a git
+// The marketplace as the community catalog (PLG-30, the PLG-29 design; UX-08m moved it to /plugins/marketplace), on a server of its own whose catalog is a git
 // repository on disk (plugin_catalog.py): no network. The owner's badge, the filters in the address, the detail with
 // its install lines, the author's text shown as text, pictures only from the asset route, the command line the page
 // shows accepted by the typed CLI as it is, and no install control on a phone.
@@ -91,15 +91,16 @@ async function open(browser: Browser, at: string, width = 1400) {
   return { page, seen };
 }
 
-const row = (page: Page, title: string) => page.getByRole("row").filter({ has: page.getByRole("button", { name: title, exact: true }) });
+/** A card of the marketplace, by its title. */
+const row = (page: Page, title: string) => page.getByRole("article").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 
 /** The images on the page: each drawn from the asset route, and each loaded. */
 async function pictures(page: Page) {
   return page.locator("img").evaluateAll((images) => images.map((image) => ({ src: image.getAttribute("src") ?? "", loaded: (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0 })));
 }
 
-test("the list shows Official for equitysi and Community for any other owner, with covers from the asset route", async ({ browser }) => {
-  const { page, seen } = await open(browser, "/plugins");
+test("the marketplace shows Official for equitysi and Community for any other owner, with covers from the asset route", async ({ browser }) => {
+  const { page, seen } = await open(browser, "/plugins/marketplace");
   await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
   await expect(row(page, "Yahoo chart").getByText("Official - EquitySI")).toBeVisible();
   await expect(row(page, "Yahoo chart").getByText("Community", { exact: true })).toHaveCount(0);
@@ -117,20 +118,20 @@ test("the list shows Official for equitysi and Community for any other owner, wi
 });
 
 test("the filters are the address, and a title opens the detail with them kept", async ({ browser }) => {
-  const { page, seen } = await open(browser, "/plugins");
+  const { page, seen } = await open(browser, "/plugins/marketplace");
   await expect(row(page, "Yahoo chart")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("radio", { name: "Community" }).click();
-  await expect(page).toHaveURL(`${base}/plugins?tier=community`);
+  await expect(page).toHaveURL(`${base}/plugins/marketplace?source=community`);
   await expect(row(page, "Yahoo chart")).toHaveCount(0);
   await expect(page.getByText("4 of 6")).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search the catalog" }).fill("dnse");
-  await expect(page).toHaveURL(`${base}/plugins?tier=community&q=dnse`);
+  await page.getByRole("searchbox", { name: "Search the marketplace" }).fill("dnse");
+  await expect(page).toHaveURL(`${base}/plugins/marketplace?q=dnse&source=community`);
   await expect(page.getByText("1 of 6")).toBeVisible();
-  await row(page, "DNSE data").getByRole("button", { name: "DNSE data", exact: true }).click();
-  await expect(page).toHaveURL(`${base}/plugins?item=kimnt93/dnse-data&tier=community&q=dnse`);
+  await row(page, "DNSE data").getByRole("link", { name: "DNSE data", exact: true }).click();
+  await expect(page).toHaveURL(`${base}/plugins/marketplace?item=kimnt93/dnse-data&q=dnse&source=community`);
   await expect(page.getByRole("heading", { level: 1, name: "DNSE data" })).toBeVisible();
   await page.getByRole("button", { name: "Back to the list" }).first().click();
-  await expect(page).toHaveURL(`${base}/plugins?tier=community&q=dnse`);
+  await expect(page).toHaveURL(`${base}/plugins/marketplace?q=dnse&source=community`);
   await page.reload();
   await expect(page.getByText("1 of 6")).toBeVisible({ timeout: 30_000 });
   expect(seen.outside()).toEqual([]);
@@ -182,7 +183,7 @@ for (const [id, version, title] of [
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
     const seen = watch(page);
-    await page.goto(`${base}/plugins?item=${id}&version=${version}`);
+    await page.goto(`${base}/plugins/marketplace?item=${id}&version=${version}`);
     await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible({ timeout: 30_000 });
     const method = page.getByRole("region", { name: "How to install" });
     const shown = (await method.getByLabel("Install command", { exact: true }).innerText()).trim();
@@ -198,7 +199,7 @@ for (const [id, version, title] of [
 }
 
 test("a package says why it installs from the terminal, keeps its command, and has no dead button", async ({ browser }) => {
-  const { page } = await open(browser, "/plugins?item=kimnt93.twap");
+  const { page } = await open(browser, "/plugins/marketplace?item=kimnt93.twap");
   await expect(page.getByRole("heading", { level: 1, name: "TWAP orders" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("region", { name: "How to install" }).getByLabel("Install command", { exact: true })).toHaveText("vth plugins install kimnt93/twap --version 1.0.0");
   // This server runs under the spec, not in the foreground of a terminal: it cannot show a pairing code (no_terminal).
@@ -208,7 +209,7 @@ test("a package says why it installs from the terminal, keeps its command, and h
 });
 
 test("a phone (390 px) has no install control, on the list or on a detail", async ({ browser }) => {
-  for (const at of ["/plugins", "/plugins?item=equitysi/yahoo-chart", "/plugins?item=equitysi/yahoo-chart&change=install:equitysi/yahoo-chart@1.0.0"]) {
+  for (const at of ["/plugins", "/plugins/marketplace", "/plugins?item=equitysi/yahoo-chart", "/plugins?item=equitysi/yahoo-chart&change=install:equitysi/yahoo-chart@1.0.0"]) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const seen = watch(page);
     await page.goto(`${base}${at}`);

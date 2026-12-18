@@ -1,5 +1,7 @@
 import type { ErrorView } from "../../design/contract/common";
 import type {
+  HarnessRow,
+  HarnessTurn,
   InstallEvent,
   InstallMode,
   InstallResult,
@@ -8,12 +10,12 @@ import type {
   ThemePref,
   UpdateInfo,
 } from "../../design/contract/settings";
-import { dataReducer, initialDataUi, type DataAction, type DataUi } from "./data";
+import { formatAgo } from "../shared/format";
 
 // The words and the rules of Settings (S-31) that the view draws and the container drives. Everything here is
-// pure: the update flow, the address and the reducer of what is open or busy. The Data section (S-38) has its own
-// rules in `data.ts`. The design also holds the phone's pairing data and the harness table; the packages that
-// build those take them over.
+// pure: the update flow, the harness commands, the tabs of the address and the reducer of what is open or busy. The
+// data cache settings are the Storage panel of the datasets page (`screens/datasets/storage`), which reads its rules
+// from `data.ts`.
 
 export const THEME_OPTIONS: { value: ThemePref; label: string }[] = [
   { value: "auto", label: "Auto" },
@@ -89,42 +91,108 @@ export function isWorking(flow: UpdateFlow): boolean {
   return flow.step === "checking" || flow.step === "installing";
 }
 
+// ----------------------------------------------------------------------------------------------- harnesses
+
+export type HarnessTone = "success" | "warning" | "muted";
+
+/** A harness is Ready when it is found and enabled (the chat picker lists only those, Spec 16 row 24). */
+export function harnessBadge(row: HarnessRow): { label: string; tone: HarnessTone } {
+  if (!row.detected) {
+    return { label: "Not found", tone: "muted" };
+  }
+  return row.enabled ? { label: "Ready", tone: "success" } : { label: "Disabled", tone: "warning" };
+}
+
+export function argsText(row: HarnessRow): string {
+  return row.extra_args.length === 0 ? "None" : row.extra_args.join(" ");
+}
+
+/** A value the person fills in a command they copy. */
+const slot = (name: string) => `<${name}>`;
+
+/** The command that sets the two values this page only shows (Spec 29 section 3 rule 5). */
+export function setCommand(row: HarnessRow): string {
+  return `vth chat harnesses set ${row.name} --path ${slot("path")} --arg ${slot("argument")}`;
+}
+
+export function turnText(turn: HarnessTurn | null, now: Date): string {
+  if (!turn) {
+    return "No turn yet";
+  }
+  const when = formatAgo(turn.at, now);
+  return turn.ok ? `Worked ${when}` : `Failed ${when}${turn.message ? `: ${turn.message}` : turn.code ? `: ${turn.code}` : ""}`;
+}
+
+/** The models a Select offers: the harness's own list, and the stored default when it is not in it. */
+export function modelOptions(row: HarnessRow): { value: string; label: string }[] {
+  const names = row.default_model && !row.models.includes(row.default_model) ? [row.default_model, ...row.models] : row.models;
+  return [{ value: "", label: "The harness's own default" }, ...names.map((name) => ({ value: name, label: name }))];
+}
+
 // ------------------------------------------------------------------------------------------------ address
 
-export type SectionId = "general" | "data";
+export type SettingsTab = "general" | "theme" | "language" | "harnesses";
 
-export const SECTIONS: { id: SectionId; label: string }[] = [
+export const TABS: { id: SettingsTab; label: string }[] = [
   { id: "general", label: "General" },
-  { id: "data", label: "Data" },
+  { id: "theme", label: "Theme" },
+  { id: "language", label: "Language" },
+  { id: "harnesses", label: "Harnesses" },
 ];
 
-/** What the address keeps: the section it jumps to (`/settings?tab=data`, Spec 16 section 13.2; the old `?section=` redirects). */
+/** What the address keeps: the tab that is open and the harness that is open in it. */
 export interface SettingsAddress {
-  section: SectionId | null;
+  tab: SettingsTab;
+  harness: string | null;
 }
 
-export const NO_ADDRESS: SettingsAddress = { section: null };
+export const NO_ADDRESS: SettingsAddress = { tab: "general", harness: null };
 
-export function isSection(value: string | null): value is SectionId {
-  return SECTIONS.some((section) => section.id === value);
+export function isTab(value: string | null): value is SettingsTab {
+  return TABS.some((tab) => tab.id === value);
 }
 
+/** `/settings?tab=theme`; a harness named without a tab opens the Harnesses tab. */
 export function readSettingsAddress(query: URLSearchParams): SettingsAddress {
-  const section = query.get("tab");
-  return { section: isSection(section) ? section : null };
+  const tab = query.get("tab");
+  const harness = query.get("harness") || null;
+  return { tab: isTab(tab) ? tab : harness ? "harnesses" : "general", harness };
+}
+
+export function writeSettingsAddress(address: SettingsAddress): string {
+  const query = new URLSearchParams();
+  if (address.tab !== "general") {
+    query.set("tab", address.tab);
+  }
+  if (address.harness) {
+    query.set("harness", address.harness);
+  }
+  const text = query.toString();
+  return text ? `/settings?${text}` : "/settings";
+}
+
+/** The Data tab is gone: the data cache settings are the Storage panel of the datasets page. Its old address lands
+ * there; any other address stays. */
+export function movedAddress(query: URLSearchParams): string | null {
+  return query.get("tab") === "data" || query.get("section") === "data" ? "/research/datasets?panel=storage" : null;
 }
 
 // ------------------------------------------------------------------------------------------------ reducer
 
-export type Dialog = "install" | "clear-cache";
+export type Dialog = "install";
 
 export interface SettingsUi {
   update: UpdateFlow;
   dialog: Dialog | null;
-  data: DataUi;
+  /** What was copied last: "harness:<name>:set" or "harness:<name>:login". */
+  copied: string | null;
+  /** The harnesses with a change in flight: one change at a time per harness. */
+  busy: readonly string[];
+  /** What failed and why, by place: "harness:<name>". Shown where the person pressed. */
+  problems: Readonly<Record<string, string>>;
 }
 
-export const initialSettingsUi: SettingsUi = { update: { step: "idle" }, dialog: null, data: initialDataUi };
+export const initialSettingsUi: SettingsUi = { update: { step: "idle" }, dialog: null, copied: null, busy: [], problems: {} };
 
 /** What the shell's one check per page load has said (Spec 16 section 18.1): Settings sends no check of its own. */
 export type ShellCheck =
@@ -144,8 +212,17 @@ export type SettingsAction =
   | { type: "install-event"; event: InstallEvent }
   | { type: "installed"; result: InstallResult }
   | { type: "install-failed"; error: ErrorView }
-  | { type: "ask-clear" }
-  | DataAction;
+  | { type: "copied"; id: string }
+  | { type: "change"; key: string }
+  | { type: "changed"; key: string }
+  | { type: "change-failed"; key: string; message: string }
+  | { type: "dismiss"; key: string };
+
+function without(record: Readonly<Record<string, string>>, key: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
+}
+
+export const harnessKey = (name: string) => `harness:${name}`;
 
 export function settingsUi(ui: SettingsUi, action: SettingsAction): SettingsUi {
   const { update } = ui;
@@ -186,18 +263,15 @@ export function settingsUi(ui: SettingsUi, action: SettingsAction): SettingsUi {
       return update.step === "installing"
         ? { ...ui, update: { step: "install-failed", error: action.error, info: update.info } }
         : ui;
-    case "ask-clear":
-      return { ...ui, dialog: "clear-cache" };
-    case "data-clearing":
-      return { ...ui, dialog: null, data: dataReducer(ui.data, action) };
-    case "data-type":
-    case "data-saving":
-    case "data-saved":
-    case "data-refused":
-    case "data-save-failed":
-    case "data-cleared":
-    case "data-clear-failed":
-    case "data-more":
-      return { ...ui, data: dataReducer(ui.data, action) };
+    case "copied":
+      return { ...ui, copied: action.id };
+    case "change":
+      return ui.busy.includes(action.key) ? ui : { ...ui, busy: [...ui.busy, action.key], problems: without(ui.problems, action.key) };
+    case "changed":
+      return { ...ui, busy: ui.busy.filter((key) => key !== action.key) };
+    case "change-failed":
+      return { ...ui, busy: ui.busy.filter((key) => key !== action.key), problems: { ...ui.problems, [action.key]: action.message } };
+    case "dismiss":
+      return { ...ui, problems: without(ui.problems, action.key) };
   }
 }

@@ -1,13 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { clearDataCache, dataSettingsView, installState, installUpdate, setDataSettings, versionInfo, viewed, asScreenError } from "../api/settings";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { chatHarnessesList, chatModels, type HarnessInfo } from "../api/chat";
+import { run } from "../api/cli";
+import { installState, installUpdate, versionInfo, viewed, asScreenError } from "../api/settings";
 import { appRestart, isDesktop } from "../api/desktop";
-import type { SettingsView, UpdateInfo } from "../design/contract/settings";
+import type { HarnessRow, SettingsView, UpdateInfo } from "../design/contract/settings";
 import { UpdatingMark } from "../design/primitives";
+import { copyText } from "../screens/connections/copyText";
 import { type SettingsCalls, Settings as SettingsScreen } from "../screens/settings/Settings";
-import { readSettingsAddress, type SectionId, type ShellCheck } from "../screens/settings/settings";
-import { datasetAddress } from "../screens/datasets/entries";
+import { movedAddress, readSettingsAddress, writeSettingsAddress, type ShellCheck } from "../screens/settings/settings";
 import { UPDATE_KEY, type UpdateInfo as ShellUpdate, checkForUpdate } from "../components/UpdateDialog";
 import { useI18n } from "../lib/i18n";
 import { useThemePref } from "../lib/theme";
@@ -24,17 +26,42 @@ const viewOf = (info: ShellUpdate): UpdateInfo => ({
   notes: info.notes,
 });
 
-/** Settings and update (S-31, Spec 16 section 18.28): the version, the update, the theme and the language, and the Data
- * section (S-38, 18.35, `/settings?tab=data`): what the data cache holds in each process, its budget and the SQL limits.
- * It sends no check when it opens: it shows the answer of the shell's one check per page load (`useUpdateCheck`, without
- * `--force`). */
+/** A row of `chat harnesses` as the table reads it; the models come after, from `chat models`. */
+export const harnessRowOf = (info: HarnessInfo): HarnessRow => ({
+  name: info.name,
+  detected: info.detected,
+  path: info.path,
+  version: info.version,
+  enabled: info.enabled,
+  default_model: info.default_model || null,
+  extra_args: info.extra_args,
+  login_hint: info.login_hint ?? null,
+  last_turn: info.last_turn ?? null,
+  models: [],
+});
+
+/** `chat harnesses set`: an empty model goes as `--model ""`, which gives the choice back to the harness. */
+const setHarness = (name: string, change: { enabled?: boolean | undefined; default_model?: string | undefined }) =>
+  run<HarnessInfo>([
+    "chat",
+    "harnesses",
+    "set",
+    name,
+    ...(change.default_model === undefined ? [] : ["--model", change.default_model]),
+    ...(change.enabled === true ? ["--enable"] : change.enabled === false ? ["--disable"] : []),
+  ]);
+
+/** Settings and update (S-31, Spec 16 section 18.28, `/settings?tab=general|theme|language|harnesses`): the version and
+ * the update, the theme, the language and the harnesses. It sends no check when it opens: it shows the answer of the
+ * shell's one check per page load (`useUpdateCheck`, without `--force`). The old Data tab is the Storage panel of the
+ * datasets page now: its address lands there. */
 export function Settings() {
   const [theme, setTheme] = useThemePref();
   const { locale, setLocale } = useI18n();
   const queries = useQueryClient();
-  const navigate = useNavigate();
   const [query, setQuery] = useSearchParams();
   const address = useMemo(() => readSettingsAddress(query), [query]);
+  const moved = movedAddress(query);
   // The shell's query, read without starting it: `enabled: false` never fetches, not even again after a failure.
   const check = useQuery({ queryKey: UPDATE_KEY, queryFn: () => checkForUpdate(false), enabled: false, staleTime: Infinity });
   const shell: ShellCheck = useMemo(
@@ -49,16 +76,19 @@ export function Settings() {
 
   const api: SettingsCalls = useMemo(
     () => ({
-      settings: async (): Promise<SettingsView> => ({
-        theme,
-        locale,
-        version: await viewed(versionInfo, "version"),
-        update: null,
-        install: installState(),
-        device: null,
-        harnesses: null,
-        app: null,
-      }),
+      settings: async (): Promise<SettingsView> => {
+        const [version, harnesses] = await Promise.all([viewed(versionInfo, "version"), viewed(chatHarnessesList, "chat harnesses")]);
+        return {
+          theme,
+          locale,
+          version,
+          update: null,
+          install: installState(),
+          device: null,
+          harnesses: harnesses.map(harnessRowOf),
+          app: null,
+        };
+      },
       checkUpdate: async () => {
         const info = await viewed(() => checkForUpdate(true), "update check");
         // The system menu and the update dialog read the same answer.
@@ -66,13 +96,15 @@ export function Settings() {
         return viewOf(info);
       },
       installUpdate,
-      dataSettings: () => viewed(dataSettingsView, "data cache status"),
-      setDataSettings,
-      clearDataCache: () => viewed(clearDataCache, "data cache clear"),
+      setHarness: async (name, change) => harnessRowOf(await viewed(() => setHarness(name, change), "chat harnesses set")),
+      models: async (name) => (await chatModels(name)).items.map((model) => model.id),
     }),
     [queries, theme, locale],
   );
 
+  if (moved) {
+    return <Navigate to={moved} replace />;
+  }
   return (
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
@@ -85,10 +117,11 @@ export function Settings() {
         locale={locale}
         onLocale={setLocale}
         shell={shell}
+        copy={copyText}
         onRestart={isDesktop() ? () => void appRestart().catch(() => undefined) : undefined}
         address={address}
-        onSection={(section: SectionId) => setQuery(section === "general" ? {} : { tab: section }, { replace: true })}
-        onDataset={(id) => navigate(datasetAddress(id))}
+        onTab={(tab) => setQuery(writeSettingsAddress({ tab, harness: null }).split("?")[1] ?? "", { replace: true })}
+        onHarnessOpen={(harness) => setQuery(writeSettingsAddress({ tab: "harnesses", harness }).split("?")[1] ?? "", { replace: true })}
       />
     </>
   );

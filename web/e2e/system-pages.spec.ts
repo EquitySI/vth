@@ -1,7 +1,8 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { cli } from "./cli";
 
-// The five system pages on a real `vth serve` with a temporary home: Profiles, Plugins, Connections and the Tutorial.
+// The system pages on a real `vth serve` with a temporary home: Profiles, Plugins and Connections (the Tutorial is in
+// system.spec.ts).
 // (Setup is the desktop app's page and has no browser test.) Nothing here is a real account, venue or key: the export key
 // is made by the page on this temporary home, and its secret is read only to check that it is shown once. It is never
 // printed, logged or saved: every check on it is a boolean, so a failure cannot carry it into a report.
@@ -112,23 +113,4 @@ test("/connections?tab= opens the Acting and Activity tabs", async ({ page }) =>
   await page.getByRole("tab", { name: /Activity/ }).click();
   await expect(page).toHaveURL(/tab=activity/);
   await expect(page.getByText("No acting calls yet")).toBeVisible();
-});
-
-async function stepsOf(page: Page) {
-  await page.goto("/tutorial");
-  await expect(page.getByRole("heading", { level: 1, name: "Tutorial" })).toBeVisible();
-}
-
-test("/tutorial walks its first step and keeps a tick on this device", async ({ page }) => {
-  await stepsOf(page);
-  await expect(page.getByRole("heading", { name: "1. Download data" })).toBeVisible();
-  await expect(page.getByText("0 of 5 steps done")).toBeVisible();
-  await page.getByRole("checkbox", { name: "I did step 1" }).check();
-  await expect(page.getByText("1 of 5 steps done")).toBeVisible();
-  await page.reload();
-  await expect(page.getByText("1 of 5 steps done")).toBeVisible();
-  await page.getByRole("button", { name: "Start over" }).click();
-  await expect(page.getByText("0 of 5 steps done")).toBeVisible();
-  await page.getByRole("button", { name: "Open Download data" }).click();
-  await expect(page).toHaveURL(/\/datasets\/download/);
 });
