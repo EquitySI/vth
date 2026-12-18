@@ -165,3 +165,66 @@ def test_harness_home_is_refused_when_no_person_typed_it(
     assert envelope["ok"] is False
     assert envelope["error"]["code"] == "CONFIG_ERROR"
     assert "/opt/x" not in json.dumps(envelope)
+
+
+# ---- the provider fields of a row (UX-08i) ------------------------------------------------------
+
+
+def test_every_row_carries_its_provider_id_state_and_colour(no_ambient_harness: Path) -> None:
+    from vector_trading.services.chat.harness_meta import STATES
+
+    home = no_ambient_harness / "vt"
+    rows = [h.to_dict() for h in list_harnesses(ChatConfig(), {}, home)]
+    assert [r["provider_id"] for r in rows] == [
+        "agy", "claude", "codex", "devin", "grok", "omp", "opencode", "pi", "qwen",
+    ]  # fmt: skip
+    for row in rows:
+        assert row["state"] in STATES and row["color"] == f"harness.{row['name']}"
+        assert row["state"] == "not-installed"  # nothing is on PATH here
+        assert row["hint"].startswith(f"Not found on this computer: install {row['name']}")
+        assert (row["models"], row["models_source"], row["efforts"]) == ([], "none", [])
+    assert "provider_id" not in list_harnesses(ChatConfig())[0].to_dict()  # no home: as before
+
+
+def test_a_found_claude_lists_its_fixed_models_and_efforts(no_ambient_harness: Path) -> None:
+    home = no_ambient_harness / "h"
+    _program(home / "bin")
+    config_path = no_ambient_harness / "vt" / "chat" / "harnesses.json"
+    info = update_harness_config(config_path, "claude", home=str(home)).to_dict()
+    assert (info["state"], info["hint"], info["models_source"]) == ("ready", None, "static")
+    assert [m["id"] for m in info["models"]][:2] == ["fable", "opus"]
+    assert sum(m["is_default"] for m in info["models"]) == 1
+    assert "high" in info["efforts"] and info["default_effort"] == ""
+
+
+def test_a_turn_that_failed_for_its_sign_in_reads_needs_login() -> None:
+    from vector_trading.services.chat.harness_meta import SIGN_IN_SENTENCES, state_of
+
+    sentence = next(iter(SIGN_IN_SENTENCES))
+    assert state_of("ready", {"ok": False, "message": sentence}) == "needs-login"
+    assert state_of("ready", {"ok": False, "message": "Harness 'devin' failed"}) == "ready"
+    assert state_of("ready", {"ok": True, "message": None}) == "ready"
+    assert state_of("disabled", None) == "ready"
+    assert state_of("planned", None) == state_of("not_detected", None) == "not-installed"
+
+
+def test_the_default_effort_is_stored_checked_and_removed(no_ambient_harness: Path) -> None:
+    from vector_trading.errors import ConfigError
+    from vector_trading.services.chat.harness_meta import check_effort
+
+    home = no_ambient_harness / "h"
+    _program(home / "bin")
+    vt = no_ambient_harness / "vt"
+    config_path = vt / "chat" / "harnesses.json"
+    update_harness_config(config_path, "claude", home=str(home))
+    check_effort(vt, "claude", "high")
+    with pytest.raises(ConfigError, match="no effort 'turbo'"):
+        check_effort(vt, "claude", "turbo")
+    check_effort(vt, "qwen", "anything")  # no known list: the harness judges it
+    info = update_harness_config(config_path, "claude", effort="high")
+    assert info.to_dict()["default_effort"] == "high"
+    assert load_config(config_path).harnesses["claude"].default_effort == "high"
+    with pytest.raises(ConfigError, match="--effort"):
+        update_harness_config(config_path, "claude", effort="-x")
+    update_harness_config(config_path, "claude", effort="")
+    assert "default_effort" not in load_config(config_path).to_dict()["harnesses"]["claude"]

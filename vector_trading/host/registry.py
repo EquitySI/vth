@@ -36,6 +36,7 @@ from vector_trading.errors import (
 )
 from vector_trading.fence import alpha_on_stack
 from vector_trading.host import recipe as recipe_mod
+from vector_trading.host import spec as spec_mod
 from vector_trading.host.import_check import _ALPHA_MODULE
 from vector_trading.host.import_check import check_imports as check_imports
 
@@ -44,12 +45,17 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 @dataclass(frozen=True)
 class ParamSpec:
-    """One alpha parameter, as the form needs it."""
+    """One alpha parameter, as the form needs it; the bounds come from ``ranges=``
+    (``host/spec.py``)."""
 
     name: str
     type: str  # "int" | "float" | "bool" | "str" | "choice"
     default: Any
     choices: tuple[Any, ...] | None = None
+    min: float | None = None
+    max: float | None = None
+    step: float | None = None
+    grid: tuple[float, float] | None = None  # the range a grid of it starts with
 
 
 @dataclass
@@ -66,6 +72,8 @@ class AlphaSpec:
     data: dict[str, Any] | None = None  # the data recipe (host/recipe.py)
     lookback: int | None = None  # declared lookback in bars (Spec 06 section 4.3)
     tags: tuple[str, ...] = ()
+    targets: tuple[dict[str, Any], ...] = ()  # what it trades (host/spec.py)
+    legs: tuple[dict[str, Any], ...] = ()  # the legs of its book (host/spec.py)
     extra: dict[str, Any] = field(default_factory=dict)
     # The source text the alpha was loaded from; None for an alpha registered by an import.
     _source: str | None = field(default=None, repr=False, compare=False)
@@ -110,9 +118,17 @@ class AlphaSpec:
             "lookback": self.lookback,
             "tags": list(self.tags),
             "params": [
-                {"name": p.name, "type": p.type, "default": p.default, "choices": p.choices}
+                {
+                    "name": p.name,
+                    "type": p.type,
+                    "default": p.default,
+                    "choices": p.choices,
+                    **spec_mod.bounds(p),
+                }
                 for p in self.params
             ],
+            **({"targets": list(self.targets)} if self.targets else {}),
+            **({"legs": list(self.legs)} if self.legs else {}),
         }
 
 
@@ -246,14 +262,21 @@ def register_alpha(
     data: dict[str, Any] | None = None,
     lookback: int | None = None,
     tags: Sequence[str] = (),
+    ranges: dict[str, Any] | None = None,
+    targets: Sequence[dict[str, Any]] | None = None,
+    legs: Sequence[dict[str, Any]] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name).
     ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``).
     ``lookback`` is the number of past bars the author promises the alpha needs (``vth check``
-    measures it, Spec 06 section 4.3); ``tags`` are free labels."""
+    measures it, Spec 06 section 4.3); ``tags`` are free labels. ``ranges``, ``targets`` and
+    ``legs`` declare its run setup (``host/spec.py``)."""
     recipe = recipe_mod.validate(data) if data is not None else None
     declared = _declared_lookback(lookback)
     labels = _tags(tags)
+    bounds = spec_mod.check_ranges(ranges) if ranges is not None else {}
+    traded = spec_mod.check_targets(targets) if targets is not None else ()
+    booked = spec_mod.check_legs(legs, traded) if legs is not None else ()
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         alpha_name = name or fn.__name__
@@ -266,11 +289,13 @@ def register_alpha(
             name=alpha_name,
             description=description or (inspect.getdoc(fn) or "").split("\n")[0],
             fn=fn,
-            params=params_of(fn),
+            params=spec_mod.apply_ranges(params_of(fn), bounds),
             module=getattr(fn, "__module__", None),
             data=recipe,
             lookback=declared,
             tags=labels,
+            targets=traded,
+            legs=booked,
         )
         collector = _COLLECT.get()
         if collector is not None:

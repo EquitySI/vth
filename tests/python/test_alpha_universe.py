@@ -306,6 +306,23 @@ def test_recipe_universe_refuses_what_it_cannot_read_naming_the_field(
         recipe.validate({"universe": body})
 
 
+def test_a_universe_recipe_read_without_running_is_the_registered_one() -> None:
+    from vector_trading.host import spec as spec_mod
+
+    body = universe_of(markets=["binance_spot", "binance_spot"], filter={"top": 5})
+    source = (
+        "from vector_trading import register_alpha\n\n"
+        f"@register_alpha(name='uni', data={{'universe': {body!r}}})\n"
+        "def uni(df, k: int = 2):\n    return df\n"
+    )
+    loaded = registry.load_source(source, "uni.py")[0]
+    tree = ast.parse(source)
+    fn, call = alpha_service.register_alpha_defs(tree, "uni")[0]
+    declared = spec_mod.declared_in(fn, call)
+    assert declared["data"] == loaded.data == recipe.validate({"universe": body})
+    assert declared["params"] == loaded.params and declared["declared"] is False
+
+
 def test_recipe_universe_takes_no_other_key_beside_it() -> None:
     with pytest.raises(ConfigError, match="interval"):
         recipe.validate({"universe": universe_of(), "interval": "1d"})

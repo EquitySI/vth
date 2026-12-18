@@ -618,3 +618,40 @@ def test_gateway_send_without_ndjson_streams_deltas_and_keeps_cli_output(
     streamed = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", "hi")
     names = [e["event"] for e in streamed.lines()]
     assert names == ["start", "start", "delta", "delta", "result"]
+
+
+@posix_only
+def test_harness_rows_read_cached_models_and_a_default_effort_starts_new_sessions(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = _make_fake_agy(home)
+    as_person(monkeypatch, "--path", str(fake_bin))
+    assert pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin), "--json").code == 0
+
+    def agy() -> dict[str, Any]:
+        rows = pbt("chat", "harnesses", "list", "--json").json()["data"]["items"]
+        return next(row for row in rows if row["name"] == "agy")
+
+    before = agy()
+    assert (before["provider_id"], before["state"], before["color"]) == (
+        "agy",
+        "ready",
+        "harness.agy",
+    )
+    assert (before["models"], before["models_source"], before["efforts"]) == ([], "none", [])
+
+    assert pbt("chat", "models", "agy", "--json").code == 0  # lists and caches the models
+    after = agy()
+    assert after["models_source"] == "cache"
+    assert [m["id"] for m in after["models"]] == ["gemini-3.8-flash-high", "gemini-3.8-flash-low"]
+    assert after["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+
+    refused = pbt("chat", "harnesses", "set", "agy", "--effort", "turbo", "--json")
+    assert refused.code != 0 and "no effort 'turbo'" in refused.json()["error"]["message"]
+    assert agy()["default_effort"] == ""
+    chosen = pbt("chat", "harnesses", "set", "agy", "--effort", "high", "--json")
+    assert chosen.code == 0 and chosen.json()["data"]["default_effort"] == "high"
+    session = pbt("chat", "sessions", "new", "--harness", "agy", "--json").json()["data"]
+    assert session["reasoning"] == "high"
+    given = pbt("chat", "sessions", "new", "--harness", "agy", "-r", "low", "--json").json()
+    assert given["data"]["reasoning"] == "low"
