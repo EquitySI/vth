@@ -88,23 +88,22 @@ test("Compare says an optimization has no equity curve, leaves it out and compar
   await expect(key).not.toContainText(optimization);
 });
 
-test("Run detail shows the metrics line and the value under the pointer of the equity curve", async ({ page, request }) => {
+test("Run detail shows the metrics line and the values under the pointer of its curves", async ({ page, request }) => {
   const [id] = await latest(request, 1);
   await page.goto(`/research/runs/${id}`);
   const line = page.getByRole("group", { name: `Result of ${id}` });
   await expect(line).toBeVisible({ timeout: 30_000 });
   await expect(line).toContainText("%");
-  const slider = page.getByRole("slider", { name: "Values of Equity" });
-  await expect(slider).toBeVisible();
+  const slider = page.getByRole("slider", { name: `Values of Run ${id}` });
+  await expect(slider).toBeVisible({ timeout: 30_000 });
   await slider.focus();
   await slider.press("End");
-  await expect(page.locator('[aria-live="polite"]').filter({ hasText: /Equity [\d,]+/ }).first()).toBeVisible();
+  await expect(page.getByRole("group", { name: "Picked point" })).toContainText("%");
   await expect(page.getByRole("region", { name: "Trades" })).toBeVisible();
-  await expect(page.getByLabel("Request as sent to the engine")).toBeVisible();
 });
 
 test("Optimize shows the combination count the server gives for the grid", async ({ page }) => {
-  await page.goto("/research/optimize?alpha=sample_momentum");
+  await page.goto("/research/optimize/new?alpha=sample_momentum");
   const start = page.getByRole("button", { name: /Start optimization/ });
   await expect(start).toBeVisible({ timeout: 30_000 });
   await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "List" }).click();

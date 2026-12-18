@@ -199,6 +199,9 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
         label: fact.label,
         value: fact.to ? (
           <Button label={fact.value} variant="link" context="in the Alpha library" onPress={() => onAddress(fact.to ?? "/research/alphas")} />
+        ) : fact.mono ? (
+          // An id or a hash is data: the translator leaves it as it is.
+          <span translate="no">{fact.value}</span>
         ) : (
           fact.value
         ),

@@ -6,7 +6,8 @@ import type { Job } from "../src/api/jobs";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { UpdatingMark } from "../src/design/primitives";
 import { I18nBridge } from "../src/i18n";
-import { I18nProvider } from "../src/lib/i18n";
+import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
+import { translate } from "../src/i18n/translate";
 import { researchRoutes } from "../src/routes/research";
 import { forgetEarliest } from "../src/screens/research-home/PeriodControl";
 import { ResearchHome } from "../src/screens/research-home/ResearchHome";
@@ -361,5 +362,32 @@ describe("realtime", () => {
     expect(within(row).getByText("New")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Mark as seen" }));
     expect(screen.queryByText("New")).toBeNull();
+  });
+});
+
+describe("Vietnamese", () => {
+  it("draws the summary's cards, strip and period in Vietnamese", async () => {
+    localStorage.setItem(LOCALE_KEY, "vi");
+    open();
+    await waitFor(() => expect(text(document.body.textContent)).toContain("mom_fast"));
+    const shown = text(document.body.textContent);
+    for (const english of ["Runs per day", "Latest runs", "Best alphas", "Data coverage", "Running and queued", "Last 7 days", "Research now"]) {
+      expect(shown, english).not.toContain(english);
+    }
+  });
+
+  it("has a Vietnamese entry for the words of the period's empty lists and of the new pages", () => {
+    for (const english of [
+      "No runs in the last 7 days",
+      "No optimizations in the last 30 days",
+      "Widen to last 90 days",
+      "Best of 12 trials",
+      "Curves of the best 5 trials",
+      "Stopped at 3 of 12 trials",
+      "The metrics, the curves and the trades appear here when the run finishes.",
+      "14 Feb",
+    ]) {
+      expect(translate(english, "vi"), english).not.toBe(english);
+    }
   });
 });

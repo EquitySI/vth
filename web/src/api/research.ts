@@ -103,7 +103,27 @@ export interface RunReturns {
   return: number[];
 }
 
-export const runReturns = (id: string) => run<RunReturns>(["runs", "series", id, "--what", "returns"]);
+const numbers = (value: unknown): number[] => (Array.isArray(value) ? value.map((item) => (typeof item === "number" ? item : Number.NaN)) : []);
+
+/** The answer as the charts read it: columns that are missing or of unequal length leave no day to draw. */
+export function returnsOf(answer: Partial<Record<keyof RunReturns, unknown>>): RunReturns {
+  const date = Array.isArray(answer.date) ? answer.date.map(String) : [];
+  const equity = numbers(answer.equity);
+  const daily = numbers(answer.return);
+  const cash = typeof answer.initial_cash === "number" && answer.initial_cash > 0 ? answer.initial_cash : null;
+  const whole = cash !== null && equity.length === date.length && daily.length === date.length;
+  return {
+    timezone: typeof answer.timezone === "string" ? answer.timezone : "UTC",
+    currency: typeof answer.currency === "string" ? answer.currency : null,
+    initial_cash: cash ?? 0,
+    days: whole ? date.length : 0,
+    date: whole ? date : [],
+    equity: whole ? equity : [],
+    return: whole ? daily : [],
+  };
+}
+
+export const runReturns = async (id: string) => returnsOf(await run<Partial<Record<keyof RunReturns, unknown>>>(["runs", "series", id, "--what", "returns"]));
 
 // -- the trials of an optimization -------------------------------------------------------------
 

@@ -24,7 +24,7 @@ import {
 } from "../../design/primitives";
 import type { PeriodFilter } from "../research-home/periodLists";
 import { useNow } from "../shared/clock";
-import { EMPTY, formatAgo, formatCount, formatDuration, formatRatio, plural } from "../shared/format";
+import { EMPTY, formatAgo, formatCount, formatDateTime, formatDuration, formatRatio, plural } from "../shared/format";
 import { newOptimizeAddress, runAddress } from "./address";
 import { STATE_TONE, STATE_WORD, humanize } from "./format";
 import { hasListFilters, type ListModel } from "./list";
@@ -243,7 +243,7 @@ function columnsOf(props: OptimizeListViewProps, now: Date): DataColumn<Optimize
       priority: 2,
       width: 96,
       sortable: true,
-      title: (row) => row.started,
+      title: (row) => formatDateTime(row.started),
       render: (row) => <CellText tone="muted">{formatAgo(row.started, now)}</CellText>,
     },
     {

@@ -56,7 +56,7 @@ const ROWS = [
   run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } }),
   OPT,
 ];
-const STEP = (index: number) => ({ index, params: { fast: 6 + 2 * index }, train: 1.5, train_metrics: { ...LINE, trades: 60 }, test: 0.8, test_metrics: { ...LINE, trades: 60 }, trades: 60, eligible: true, rank: index });
+const STEP = (index: number) => ({ id: `o_12345678#${index}`, curve_run: "o_12345678", index, params: { fast: 6 + 2 * index }, train: 1.5, train_metrics: { ...LINE, trades: 60 }, test: 0.8, test_metrics: { ...LINE, trades: 60 }, trades: 60, eligible: true, rank: index });
 
 const transport: Transport = {
   async run(argv) {
@@ -67,6 +67,8 @@ const transport: Transport = {
       const found = ROWS.find((row) => row.id === argv[2]);
       return found ? ok({ run: found, book: found.book ? { name: "Cash and carry", legs: 2, assumptions: ["Funding is paid every 8 h."] } : null }) : fail("STORE_ERROR", "run was not found");
     }
+    if (key === "runs series" && argv.includes("returns")) return ok({ timezone: "UTC", currency: "USDT", initial_cash: 10000, days: 3, date: ["2024-01-02", "2024-02-01", "2024-03-01"], equity: [10000, 10400, 11834], return: [0, 0.04, 0.1379] });
+    if (key === "runs export") return ok({ what: "equity", content: JSON.stringify({ datetime: ["2023-01-02T00:00:00Z", "2023-06-01T00:00:00Z"], equity: [10000, 10500] }) });
     if (key === "runs series" && argv.includes("equity")) return ok({ datetime: ["2024-01-02T00:00:00Z", "2024-02-01T00:00:00Z", "2024-03-01T00:00:00Z"], equity: [10000, 10400, 11834], drawdown: [0, -0.02, 0] });
     if (key === "runs series") return ok({ total: 1, page: 1, page_size: 25, columns: ["datetime", "symbol", "side", "qty", "price", "value", "fee", "pnl", "reason", "fill_id"], rows: [["2024-01-03T00:00:00Z", "BTCUSDT", "BUY", 0.5, 42000, 21000, 8.4, null, "entry", "f1"]] });
     if (key === "runs steps") return ok({ total: 2, page: 1, page_size: 25, objective: "sharpe_ratio", steps: [STEP(1), STEP(2)] });
@@ -177,7 +179,7 @@ describe("English stays the default", () => {
   });
 
   it("Optimize", async () => {
-    renderAt("en", "/research/optimize");
+    renderAt("en", "/research/optimize/new");
     expect(await screen.findByRole("button", { name: /Start optimization/ })).toBeTruthy();
     expect(body()).toContain("Train and test split");
   });
@@ -226,10 +228,12 @@ describe("every text of the runs screens has a Vietnamese entry", () => {
     expect((await findings("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb", () => screen.findByText("Equity, rebased to 1.00"))).join(" | ")).toBe("");
   });
 
-  it("Optimize, the form and an optimization", async () => {
-    expect((await findings("/research/optimize", () => screen.findByRole("button", { name: /Start optimization/ }))).join(" | ")).toBe("");
+  it("Optimize, the list, the form and an optimization with its trials and curves", async () => {
+    expect((await findings("/research/optimize", () => screen.findByRole("table", { name: "Optimizations" }))).join(" | ")).toBe("");
     cleanup();
-    expect((await findings("/research/optimize/o_12345678", () => screen.findByText("Best parameters"))).join(" | ")).toBe("");
+    expect((await findings("/research/optimize/new", () => screen.findByRole("button", { name: /Start optimization/ }))).join(" | ")).toBe("");
+    cleanup();
+    expect((await findings("/research/optimize/o_12345678", () => screen.findByRole("img", { name: /^Cumulative return of the best/ }))).join(" | ")).toBe("");
   });
 });
 
@@ -251,7 +255,7 @@ describe("Vietnamese", () => {
   });
 
   it("Optimize: the form is in Vietnamese and keeps its terms", async () => {
-    renderAt("vi", "/research/optimize");
+    renderAt("vi", "/research/optimize/new");
     await waitFor(() => expect(body()).not.toContain("Start optimization"));
     expect(body()).not.toContain("Train and test split");
     expect(body()).toContain("Sharpe");
