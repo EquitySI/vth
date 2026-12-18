@@ -819,7 +819,7 @@ describe("the account detail", () => {
 // ------------------------------------------------------------------------------------------------ the account center
 
 describe("the version line of the account center", () => {
-  it("shows crypto_core@2 on the closed card of an account that runs it, and a pending change beside it, and none for an account without a version", async () => {
+  it("shows crypto_core@2 in the Version of an account that runs it, a pending change beside it, and No strategy for one without", async () => {
     open("/live/accounts", {
       accounts: [ACCOUNT("binance:main", "LIVE"), ACCOUNT("binance-sandbox:main", "SANDBOX"), ACCOUNT("binance:alt", "LIVE")],
       strategy: {
@@ -828,14 +828,11 @@ describe("the version line of the account center", () => {
         "binance:alt": null,
       },
     });
-    await screen.findByRole("heading", { level: 3, name: "Binance" });
-    expect((await screen.findAllByText("crypto_core@2")).length).toBe(2);
-    expect(screen.getByText("@3 from 12 Dec 07:00")).toBeInTheDocument();
-    expect(screen.queryByText("binance:alt")).toBeNull();
-    press(/^Show 3 accounts/);
-    // An open card says it on each account's row, and "No strategy" for the one with none.
-    expect(await screen.findByText("No strategy")).toBeInTheDocument();
-    expect(screen.getAllByText("crypto_core@2").length).toBe(2);
+    const table = await screen.findByRole("table", { name: "Accounts" });
+    const row = (key: string) => within(table).getByText(key).closest("tr") as HTMLElement;
+    await waitFor(() => expect(within(row("binance:main")).getByText("crypto_core@2")).toBeInTheDocument());
+    expect(within(row("binance-sandbox:main")).getByText("crypto_core@2, @3 from 12 Dec 07:00")).toBeInTheDocument();
+    expect(within(row("binance:alt")).getByText("No strategy")).toBeInTheDocument();
     expect(previews()).toHaveLength(0);
   });
 });
