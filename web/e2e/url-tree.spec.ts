@@ -40,9 +40,11 @@ const TREE = [
   "/agents/ada",
   "/chat",
   "/plugins",
+  "/plugins/acme/nothing",
   "/settings",
   "/tutorial",
   "/devices",
+  "/setup",
 ];
 
 // Every old address and where it is served now.
@@ -79,6 +81,7 @@ const OLD: [string, string][] = [
   ["/settings?section=data", "/settings?tab=data"],
   ["/research/boards/movers", "/plugins"],
   ["/live/boards/movers", "/plugins"],
+  ["/plugins/js/nothing?view=x", "/plugins/equitysi/nothing?view=x"],
 ];
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });

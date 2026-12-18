@@ -47,7 +47,7 @@ function Backdrop({ value, chips }: { value: string; chips: readonly string[] })
           part
         ),
       )}
-      {value.endsWith("\n") ? "​" : null}
+      {value.endsWith("\n") ? "\u200b" : null}
     </>
   );
 }
