@@ -345,4 +345,7 @@ def add(app: typer.Typer) -> None:
         )
         return Result("vt.live.drift.v1", data, _drift_text(data))
 
+    from vector_trading.cli.commands import live_slot
+
+    live_slot.add(live_app)
     app.add_typer(live_app, name="live")

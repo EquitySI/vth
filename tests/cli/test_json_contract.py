@@ -458,6 +458,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "strategies history": (("fake:main",), None),
     "strategies assign": (("fake:main", "nope@1"), None),
     "strategies unassign": (("fake:main",), None),
+    "strategies method-check": (("-",), "def method(returns, previous):\n    return {}\n"),
+    "strategies methods": ((), None),
+    "strategies returns": (("--target", "BTCUSDT", "--candidates", "sample_momentum"), None),
     "alphas new": (("demo", "--template", "momentum"), None),
     "alphas save": (("sample_momentum", "-"), ALPHA_SOURCE + "\n# edit\n"),
     "alphas delete": (("sample_momentum",), None),
@@ -643,6 +646,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "connectors positions": (("--by", "symbol"), None),
     "live run": (("--connector", "fake:main", "-a", "sample_momentum", "-d", "sample_panel"), None),
     "live drift": (("fake:main",), None),
+    "live slot": (("fake:main", "--choices", "strategy"), None),
     "exec run": (
         ("--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty", "0.301",
          "--algo", "twap", "--window", WINDOW, "--interval", "30m"),

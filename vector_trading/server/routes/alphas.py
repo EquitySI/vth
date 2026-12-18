@@ -35,8 +35,9 @@ router = APIRouter(tags=["alphas"])
 class WeightedPoolRequest(PoolRequest):
     """The pool request with the optional weights (PORT-00); without them it is the old call."""
 
-    weights: Literal["equal", "inverse-vol", "custom"] | None = Field(
-        None, description="also combine the alphas: equal, inverse-vol or custom weights"
+    weights: Literal["equal", "inverse_vol", "inverse-vol", "custom"] | None = Field(
+        None,
+        description="also combine the alphas: equal, inverse_vol (alias inverse-vol) or custom",
     )
     custom: dict[str, float] | None = Field(
         None, max_length=40, description="alpha to weight for custom (positive, normalised)"
