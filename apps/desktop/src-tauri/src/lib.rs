@@ -7,9 +7,13 @@
 
 mod allowlist;
 mod config;
+mod links;
 mod notify;
+mod routes;
 mod runner;
+mod save;
 mod updater;
+mod window;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -288,7 +292,7 @@ fn app_set_config(
 }
 
 fn show_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(window::MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -328,6 +332,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
@@ -338,6 +343,7 @@ pub fn run() {
                     *config = saved;
                 }
             }
+            window::create_main(&handle)?;
             build_tray(&handle)?;
             Ok(())
         })
@@ -348,6 +354,7 @@ pub fn run() {
             app_status,
             app_set_config,
             notify::app_notify,
+            save::app_save_file,
             updater::app_check_update,
             updater::app_install_update,
             updater::app_restart
