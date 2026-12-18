@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useMemo, type ReactNode } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, cleanup } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
@@ -362,33 +362,33 @@ describe("pages follow the locale", () => {
     expect(designCatalog["Setup is in the desktop app"]).toBeTruthy();
   });
 
-  it("Tutorial", () => {
+  it("Tutorial", async () => {
     renderApp("/tutorial");
     expect(h1()).toBe("Tutorial");
-    expect(screen.getByText("Five steps from data to paper trading. Each button opens the real screen.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "1. Download data" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeInTheDocument();
+    expect(screen.getByText("Six lessons and a glossary, from the basics to the advanced")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Mark as read" })).toBeInTheDocument();
     // The design's words of this page are in the Vietnamese catalog (this harness keeps the design's own lookup in English).
-    for (const text of ["Five steps from data to paper trading. Each button opens the real screen.", "Download data", "Start over", "Your progress", "All five steps are done"]) {
+    for (const text of ["Six lessons and a glossary, from the basics to the advanced", "Mark as read", "On this page", "Search lessons and terms", "Glossary"]) {
       expect(designCatalog[text], text).toBeTruthy();
     }
   });
 
-  it("Tutorial renders without a provider as English", () => {
+  it("Tutorial renders without a provider as English", async () => {
     render(<MemoryRouter><Tutorial /></MemoryRouter>);
     expect(h1()).toBe("Tutorial");
-    expect(screen.getByRole("button", { name: "Start over" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Mark as read" })).toBeInTheDocument();
+    cleanup();
     render(<MemoryRouter><Overview /></MemoryRouter>, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
     expect(screen.getAllByText("Latest runs").length).toBe(1);
   });
 
-  it("a locale change does not remount the page state", () => {
+  it("a locale change keeps what was read", async () => {
     renderApp("/tutorial");
-    fireEvent.click(screen.getByRole("checkbox", { name: "I did step 1" }));
-    expect(screen.getByText("1 of 5 steps done")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as read" }));
+    expect(screen.getByText("1 of 6 read · 17%", { exact: false })).toBeInTheDocument();
     switchTo("Tiếng Việt");
-    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeChecked();
+    expect(await screen.findByRole("button", { name: /^(Mark as read|Đánh dấu đã đọc)$/, pressed: true })).toBeInTheDocument();
     switchTo("English");
-    expect(screen.getByRole("checkbox", { name: "I did step 1" })).toBeChecked();
+    expect(await screen.findByRole("button", { name: "Mark as read", pressed: true })).toBeInTheDocument();
   });
 });

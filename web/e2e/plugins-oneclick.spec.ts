@@ -79,7 +79,7 @@ function watch(page: Page) {
 async function plugins(browser: Browser) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const seen = watch(page);
-  await page.goto(`${base}/plugins?tab=js`);
+  await page.goto(`${base}/plugins`);
   await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
   await expect(page.getByText("Yahoo chart", { exact: true })).toBeVisible({ timeout: 30_000 });
   return { page, seen };
@@ -128,7 +128,7 @@ test("Cancel changes nothing", async ({ browser }) => {
   await expect(dialog.getByText(/^[0-9a-f]{40}$/)).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/\/plugins\?tab=js$/);
+  await expect(page).toHaveURL(/\/plugins$/);
   expect(seen.applies()).toBe(0);
   expect(folder("kimnt93", "dnse-data")).toEqual([]);
   await page.reload();
@@ -209,7 +209,7 @@ for (const [device, width, height, touch] of [
 
 test("a PC with a mouse at 1024 px keeps the install control", async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
-  await page.goto(`${base}/plugins?tab=js`);
+  await page.goto(`${base}/plugins`);
   await expect(row(page, "DNSE data").getByRole("button", { name: "Install DNSE data" })).toBeVisible({ timeout: 30_000 });
   await page.close();
 });

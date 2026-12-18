@@ -11,7 +11,7 @@ import { vi as pageWords } from "../src/locales/vi";
 // The design's English-keyed catalogs follow the language the person chose (`vt-locale`, `useI18n().locale`).
 
 const PAGE_AREAS = [
-  "agents", "alerts", "alphas", "books", "bots", "chat", "datasets", "devices", "home", "markets", "paper", "profiles", "research", "runs",
+  "agents", "alerts", "alphas", "books", "bots", "chat", "datasets", "devices", "home", "markets", "paper", "plugins", "profiles", "research", "runs",
   "schedules", "settings", "strategies", "trading", "workspace",
 ];
 
@@ -51,8 +51,8 @@ describe("the catalogs", () => {
     // The workspace file holds the words of the shell and the palette that the design's catalog lacks (NEXT-31), the devices
     // and settings files those of their screens (NEXT-40), the schedules file those of the schedules screens (ORG-18), the
     // datasets file those of the list and its dialogs (NEXT-41), the home file those of Home and Generate examples (NEXT-32), the trading file those of the accounts screens (NEXT-33), the
-    // runs file those of the run detail and its walk-forward folds (NEXT-39), the profiles file those of the profile list and its validator (NEXT-48), the alphas file those of Alpha Studio and New alpha (NEXT-47), the strategies file those of the strategy screens (NEXT-42) the bots file those of Enable and Disable and the refusals of the bot workspace (NEXT-46), the chat file those of Chat and the Bot Dock (NEXT-57), the research file those of the Research summary, the run page, Optimize and the period (UX-08e), the agents file those of the agent's page, its Skills tab, the slash menu and the dock's width (UX-08j).
-    const filled = ["workspace", "devices", "home", "settings", "schedules", "datasets", "trading", "runs", "profiles", "alphas", "strategies", "bots", "chat", "research", "agents"];
+    // runs file those of the run detail and its walk-forward folds (NEXT-39), the profiles file those of the profile list and its validator (NEXT-48), the alphas file those of Alpha Studio and New alpha (NEXT-47), the strategies file those of the strategy screens (NEXT-42) the bots file those of Enable and Disable and the refusals of the bot workspace (NEXT-46), the chat file those of Chat and the Bot Dock (NEXT-57), the research file those of the Research summary, the run page, Optimize and the period (UX-08e), the agents file those of the agent's page, its Skills tab, the slash menu and the dock's width (UX-08j), the plugins file those of the plugins list and the marketplace (UX-08m).
+    const filled = ["workspace", "devices", "home", "settings", "schedules", "datasets", "trading", "runs", "profiles", "alphas", "strategies", "bots", "chat", "research", "agents", "plugins"];
     for (const name of PAGE_AREAS.filter((area) => !filled.includes(area))) {
       expect(pageAreas[name as keyof typeof pageAreas], name).toEqual({});
     }

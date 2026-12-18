@@ -80,10 +80,13 @@ test("Settings switches to the dark theme and to Tiếng Việt, and both surviv
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/settings-light.png` });
 
+  // Theme and Language are tabs of Settings (UX-08m).
+  await page.getByRole("tab", { name: "Theme" }).click();
   await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Dark" }).check();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: `${SHOTS}/settings-dark.png` });
 
+  await page.getByRole("tab", { name: "Language" }).click();
   await page.getByRole("combobox", { name: "Language" }).click();
   await page.getByRole("option", { name: "Tiếng Việt" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
@@ -94,6 +97,7 @@ test("Settings switches to the dark theme and to Tiếng Việt, and both surviv
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("lang", "vi");
   await expect(page.getByRole("heading", { level: 1, name: "Cài đặt" })).toBeVisible();
+  await page.getByRole("tab", { name: "Giao diện" }).click();
   await expect(page.getByRole("radiogroup", { name: "Giao diện" }).getByRole("radio", { name: "Tối" })).toBeChecked();
 });
 

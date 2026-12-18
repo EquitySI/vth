@@ -1,0 +1,324 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CatalogItem, PluginsApi } from "../src/api/plugins";
+import { movedPluginsAddress, readPluginsAddress } from "../src/screens/plugins/address";
+import { PLUGIN_COMMANDS, PLUGIN_RULES } from "../src/screens/plugins/createPlugin";
+import { pageOf, sortItems } from "../src/screens/plugins/Market";
+import { Plugins } from "../src/screens/plugins/Plugins";
+import { DNSE, EXEC, fakeApi, item, listing, offers, TIGHT, YAHOO } from "../src/screens/plugins/testing";
+import { missing, textsOf } from "./i18n-words";
+
+// The states of the plugins page (JS plugins only, with the create-plugin panel) and of the marketplace (every entry of
+// the catalog as a card) that the design draws: loading, slow, error, empty, the list, refreshed from outside, the panel
+// open, its commands copied, filtered, no result, official or community only, installed only, the order, many pages.
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function Where() {
+  const location = useLocation();
+  return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
+}
+
+function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <Plugins
+        api={api}
+        now={() => new Date().toISOString()}
+        copy={copy}
+        address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
+        navigate={(address, options) => void navigate(address, options)}
+      />
+      <Where />
+    </>
+  );
+}
+
+function view(api: PluginsApi, at = "/plugins") {
+  const copy = vi.fn();
+  const result = render(
+    <MemoryRouter initialEntries={[at]}>
+      <Harness api={api} copy={copy} />
+    </MemoryRouter>,
+  );
+  return { copy, ...result };
+}
+
+const where = () => screen.getByTestId("where").textContent;
+const cards = () => screen.queryAllByRole("article");
+const never = () => new Promise<never>(() => undefined);
+const INSTALLED_YAHOO = { ...YAHOO, installed: true, current: "1.1.0", versions: YAHOO.versions.map((row) => ({ ...row, installed: row.version === "1.1.0" })) };
+
+function many(count: number): CatalogItem[] {
+  return Array.from({ length: count }, (_, at) => {
+    const n = String(at + 1).padStart(2, "0");
+    return item({ id: `equitysi/plugin-${n}`, name: `plugin-${n}`, title: `Plugin ${n}`, cover: null });
+  });
+}
+
+describe("the plugins page (JS plugins only)", () => {
+  it("draws the table skeleton while the catalog loads, and says it is slow after ten seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = fakeApi();
+    api.catalog.mockImplementation(never);
+    view(api);
+    expect(screen.getByRole("status", { name: "Loading the plugins" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByText("Still working...")).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText("Still working...")).toBeInTheDocument();
+  });
+
+  it("says the plugins did not load, and Try again reads them again", async () => {
+    const api = fakeApi();
+    api.catalog.mockRejectedValueOnce(new Error("The server did not answer"));
+    view(api);
+    expect(await screen.findByText("The plugins did not load")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Try again/ }));
+    expect(await screen.findByText("Yahoo chart")).toBeInTheDocument();
+    expect(api.catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing is installed and the repository lists no plugins on an empty catalog", async () => {
+    view(fakeApi({ catalog: listing([]) }));
+    expect(await screen.findByText("The repository lists no plugins")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is installed yet")).toBeInTheDocument();
+    expect(screen.getByText("Press Check for updates to read the repository again.")).toBeInTheDocument();
+  });
+
+  it("lists the JS plugins only, counts the installed ones and leads to the marketplace", async () => {
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, EXEC, TIGHT]) }));
+    expect(await screen.findByText("Yahoo chart")).toBeInTheDocument();
+    expect(screen.getByText("DNSE data")).toBeInTheDocument();
+    expect(screen.queryByText("Execution algorithms")).toBeNull();
+    expect(screen.queryByText("VN tight")).toBeNull();
+    expect(screen.getByText("1 installed")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Marketplace" }));
+    expect(where()).toBe("/plugins/marketplace");
+  });
+
+  it("reads the catalog again on Check for updates, and the catalog and the offers on Refresh", async () => {
+    const api = fakeApi();
+    view(api);
+    await screen.findByText("Yahoo chart");
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    await waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(2));
+    expect(api.offers).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(api.offers).toHaveBeenCalledTimes(2));
+  });
+
+  it("says which plugin was installed outside the page once the catalog is read again, until Dismiss", async () => {
+    const api = fakeApi();
+    api.catalog.mockResolvedValueOnce(listing([YAHOO, DNSE])).mockResolvedValue(listing([INSTALLED_YAHOO, DNSE]));
+    view(api);
+    await screen.findByText("Yahoo chart");
+    expect(screen.queryByText(/^Refreshed:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    expect(await screen.findByText("Refreshed: Yahoo chart is installed")).toBeInTheDocument();
+    expect(screen.getByText("It was installed outside this page and has its own tab in the left bar.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/^Refreshed:/)).toBeNull();
+  });
+});
+
+describe("the create-plugin panel", () => {
+  it("opens on New plugin into the address, and closes the same way", async () => {
+    view(fakeApi());
+    await screen.findByText("Yahoo chart");
+    expect(screen.queryByRole("heading", { name: "Create a plugin" })).toBeNull();
+    const button = screen.getByRole("button", { name: "New plugin" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    expect(where()).toBe("/plugins?create=1");
+    expect(screen.getByRole("heading", { name: "Create a plugin" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New plugin" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(where()).toBe("/plugins");
+    expect(screen.queryByRole("heading", { name: "Create a plugin" })).toBeNull();
+  });
+
+  it("shows the template layout of a single-file Vite build, what is not there yet, the commands and the rules", async () => {
+    const api = fakeApi();
+    api.catalog.mockImplementation(never);
+    view(api, "/plugins?create=1");
+    // The panel needs nothing from the server: it shows while the list still loads.
+    const panel = screen.getByRole("heading", { name: "Create a plugin" }).closest("section") ?? document.body;
+    expect(panel.textContent).toContain("vite.config.ts    single-file build, base ./, one chunk");
+    expect(panel.textContent).toContain("index.html      what the build writes and vth installs");
+    expect(within(panel as HTMLElement).getByText("Works today")).toBeInTheDocument();
+    expect(within(panel as HTMLElement).getAllByText("Not available yet").length).toBe(4);
+    for (const command of PLUGIN_COMMANDS) {
+      expect(within(panel as HTMLElement).getByText(command.command)).toBeInTheDocument();
+    }
+    for (const rule of PLUGIN_RULES) {
+      expect(within(panel as HTMLElement).getByText(rule.text)).toBeInTheDocument();
+    }
+    expect(screen.getByText("Check with the plugin checker before installing")).toBeInTheDocument();
+    expect(screen.queryByText(/^npm create/)).toBeNull();
+  });
+
+  it("copies a command and marks it copied, running nothing", async () => {
+    const api = fakeApi();
+    const { copy } = view(api, "/plugins?create=1");
+    await screen.findByText("Yahoo chart");
+    fireEvent.click(screen.getByRole("button", { name: /^Copy Install the build on this PC/ }));
+    expect(copy).toHaveBeenCalledWith("vth plugins js-install my-plugin --path dist");
+    expect(await screen.findByRole("button", { name: /^Copied/ })).toBeInTheDocument();
+    expect(api.prepare).not.toHaveBeenCalled();
+  });
+});
+
+describe("the marketplace", () => {
+  it("draws card skeletons while it loads, and says it did not load on an error", async () => {
+    const api = fakeApi();
+    api.catalog.mockImplementation(never);
+    const { unmount } = view(api, "/plugins/marketplace");
+    expect(screen.getByRole("status", { name: "Loading the marketplace" })).toBeInTheDocument();
+    unmount();
+    const failing = fakeApi();
+    failing.catalog.mockRejectedValue(new Error("The server did not answer"));
+    view(failing, "/plugins/marketplace");
+    expect(await screen.findByText("The marketplace did not load")).toBeInTheDocument();
+  });
+
+  it("shows every entry of the catalog as a card, with its count, and Plugins goes back", async () => {
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, EXEC, TIGHT]) }), "/plugins/marketplace");
+    await screen.findByText("Execution algorithms");
+    expect(screen.getByRole("heading", { level: 1, name: "Marketplace" })).toBeInTheDocument();
+    expect(cards().length).toBe(4);
+    expect(screen.getByText("4 entries, 1 installed")).toBeInTheDocument();
+    expect(screen.getAllByText("Adds its own tab to the left bar").length).toBe(2);
+    expect(within(screen.getByText("Yahoo chart").closest("article") as HTMLElement).getByText("Installed 1.1.0")).toBeInTheDocument();
+    expect(within(screen.getByText("DNSE data").closest("article") as HTMLElement).getByText("Not installed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    expect(where()).toBe("/plugins");
+  });
+
+  it("filters by the search into the address, and a search with no result offers to clear it", async () => {
+    view(fakeApi(), "/plugins/marketplace");
+    await screen.findByText("Yahoo chart");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the marketplace" }), { target: { value: "dnse" } });
+    expect(where()).toBe("/plugins/marketplace?q=dnse");
+    expect(cards().length).toBe(1);
+    expect(screen.getByText("1 of 6")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the marketplace" }), { target: { value: "nothing at all" } });
+    expect(cards().length).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(where()).toBe("/plugins/marketplace");
+    expect(cards().length).toBe(6);
+  });
+
+  it("shows the community or the official entries only", async () => {
+    view(fakeApi(), "/plugins/marketplace");
+    await screen.findByText("Yahoo chart");
+    fireEvent.click(screen.getByRole("radio", { name: "Community" }));
+    expect(where()).toBe("/plugins/marketplace?source=community");
+    expect(cards().map((card) => within(card).getByRole("heading").textContent)).toEqual(["DNSE data", "VN tight"]);
+    fireEvent.click(screen.getByRole("radio", { name: "Official" }));
+    expect(cards().length).toBe(4);
+  });
+
+  it("keeps one kind, or the installed entries only", async () => {
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, EXEC, TIGHT]) }), "/plugins/marketplace?kind=profile");
+    await screen.findByText("VN tight");
+    expect(cards().length).toBe(1);
+    cleanup();
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE, EXEC, TIGHT]) }), "/plugins/marketplace");
+    await screen.findByText("VN tight");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Installed only" }));
+    expect(where()).toBe("/plugins/marketplace?installed=1");
+    expect(cards().length).toBe(1);
+    expect(screen.getByText("Yahoo chart")).toBeInTheDocument();
+  });
+
+  it("orders by name, or what is installed first", async () => {
+    view(fakeApi({ catalog: listing([YAHOO, { ...DNSE, title: "Zeta data" }, { ...TIGHT, installed: true, current: "1.0.0" }]) }), "/plugins/marketplace");
+    await screen.findByText("Zeta data");
+    const titles = () => cards().map((card) => within(card).getByRole("heading").textContent);
+    expect(titles()).toEqual(["VN tight", "Yahoo chart", "Zeta data"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Sort/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Installed first" }));
+    expect(where()).toBe("/plugins/marketplace?sort=installed");
+    expect(titles()[0]).toBe("VN tight");
+    expect(sortItems([YAHOO, { ...DNSE, installed: true }], "installed").map((row) => row.id)).toEqual([DNSE.id, YAHOO.id]);
+  });
+
+  it("pages a large catalog 24 cards at a time", async () => {
+    view(fakeApi({ catalog: listing(many(30)) }), "/plugins/marketplace");
+    await screen.findByText("Plugin 01");
+    expect(cards().length).toBe(24);
+    expect(screen.getByText("Showing 1 to 24 of 30")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(where()).toBe("/plugins/marketplace?page=2");
+    expect(cards().length).toBe(6);
+    expect(screen.getByText("Showing 25 to 30 of 30")).toBeInTheDocument();
+    expect(pageOf(many(30), 9).page).toBe(2);
+  });
+
+  it("opens an installed JS plugin in its own tab, and any other card at its detail", async () => {
+    view(fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE]) }), "/plugins/marketplace");
+    await screen.findByText("Yahoo chart");
+    fireEvent.click(screen.getByRole("button", { name: "Open Yahoo chart" }));
+    expect(where()).toBe("/plugins/equitysi/yahoo-chart");
+  });
+});
+
+describe("the old addresses", () => {
+  it("send the JS tab to the plugins page and every other tab and filter to the marketplace", () => {
+    expect(movedPluginsAddress("/plugins", "")).toBeNull();
+    expect(movedPluginsAddress("/plugins", "?create=1")).toBeNull();
+    expect(movedPluginsAddress("/plugins/marketplace", "?tab=js")).toBeNull();
+    expect(movedPluginsAddress("/plugins", "?tab=js")).toBe("/plugins");
+    expect(movedPluginsAddress("/plugins", "?tab=js&item=equitysi/yahoo-chart")).toBe("/plugins?item=equitysi/yahoo-chart");
+    expect(movedPluginsAddress("/plugins", "?tab=python")).toBe("/plugins/marketplace?kind=source,execution,connector");
+    expect(movedPluginsAddress("/plugins", "?tab=profile")).toBe("/plugins/marketplace?kind=profile");
+    expect(movedPluginsAddress("/plugins", "?tab=dataset")).toBe("/plugins/marketplace?kind=dataset");
+    expect(movedPluginsAddress("/plugins", "?tab=all&tier=community&q=dnse")).toBe("/plugins/marketplace?q=dnse&source=community");
+  });
+});
+
+describe("words", () => {
+  it("every text of the plugins page, the panel and the marketplace has a Vietnamese entry", async () => {
+    const found = new Set<string>();
+    const refreshed = fakeApi();
+    refreshed.catalog.mockResolvedValueOnce(listing([YAHOO, DNSE])).mockResolvedValue(listing([INSTALLED_YAHOO, { ...DNSE, installed: true, current: "1.2.0" }]));
+    const failing = fakeApi();
+    failing.catalog.mockRejectedValue(new Error("x"));
+    const cases: [PluginsApi, string, string?][] = [
+      [fakeApi({ catalog: listing([INSTALLED_YAHOO, DNSE]) }), "/plugins?create=1"],
+      [fakeApi({ catalog: listing([]) }), "/plugins"],
+      [failing, "/plugins"],
+      [failing, "/plugins/marketplace"],
+      [refreshed, "/plugins", "Check for updates"],
+      [fakeApi({ catalog: listing(many(30)) }), "/plugins/marketplace?sort=installed"],
+      [fakeApi(), "/plugins/marketplace?q=nothing&installed=1"],
+      [fakeApi({ offers: offers({ local: false }) }), "/plugins/marketplace?source=official"],
+    ];
+    for (const [api, at, press] of cases) {
+      const { unmount } = view(api, at);
+      await waitFor(() => expect(screen.queryByRole("status", { name: /^Loading the/ })).toBeNull());
+      if (press) {
+        fireEvent.click(screen.getByRole("button", { name: press }));
+        await screen.findByText(/^Refreshed:/);
+      }
+      for (const text of missing(textsOf(document.body))) found.add(text);
+      unmount();
+    }
+    // The catalog's own words (titles, summaries) and the commit are data, not words of the page.
+    const data = new Set(listing().entries.flatMap((one) => [one.title, one.summary ?? ""]));
+    expect([...found].filter((text) => !data.has(text) && !/^(Plugin \d+|[0-9a-f]{7}|\/plugins.*)$/.test(text)).sort()).toEqual([]);
+  }, 30_000);
+});

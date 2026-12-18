@@ -78,7 +78,7 @@ const OLD: [string, string][] = [
   ["/connections", "/live/connectors?view=export"],
   ["/connections?tab=acting", "/live/connectors?view=export&tab=acting"],
   ["/paper", "/research/alphas"],
-  ["/settings?section=data", "/settings?tab=data"],
+  ["/settings?section=data", "/research/datasets?panel=storage"],
   ["/research/boards/movers", "/plugins"],
   ["/live/boards/movers", "/plugins"],
   ["/plugins/js/nothing?view=x", "/plugins/equitysi/nothing?view=x"],
