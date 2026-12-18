@@ -163,7 +163,7 @@ export const hasMatrix = (spec: SetupSpec, draft: Draft) => cellsOf(spec, draft)
 /** "12 runs x 48 trials = 576 trials, about 9 min". */
 export function planText(plan: SetupPlan): string {
   const seconds = plan.seconds_estimate;
-  const about = seconds < 90 ? `about ${Math.max(1, seconds)} s` : `about ${Math.round(seconds / 60)} min`;
+  const about = seconds < 90 ? `about ${Math.max(1, Math.round(seconds))} s` : `about ${Math.round(seconds / 60)} min`;
   if (plan.trials === 1) {
     return `1 trial, ${about}`;
   }

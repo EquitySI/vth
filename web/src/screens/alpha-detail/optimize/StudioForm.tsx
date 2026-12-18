@@ -191,7 +191,7 @@ export function CapDialog({ trials, onChange, onRun }: { trials: number; onChang
     >
       <Stack gap={2}>
         <Text>{`The grid makes ${plural(trials, "trial")}, above the cap of ${formatCount(TRIAL_CAP)} that runs without asking.`}</Text>
-        <Text tone="muted" size="sm">Narrow a range, or add a constraint, to try fewer. The trials list keeps the best 200, and the best five keep their curves.</Text>
+        <Text tone="muted" size="sm">Narrow a range, or add a constraint, to try fewer. Every trial is stored, and the best five keep their curves.</Text>
       </Stack>
     </Dialog>
   );
