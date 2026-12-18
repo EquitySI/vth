@@ -489,4 +489,7 @@ def add(app: typer.Typer) -> None:
             _assign_text(document, f"vth strategies unassign {account}"),
         )
 
+    from vector_trading.cli.commands import strategies_research
+
+    strategies_research.add(strategies_app)
     app.add_typer(strategies_app, name="strategies")

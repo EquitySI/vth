@@ -579,6 +579,10 @@ FATHER_DENY: frozenset[str] = frozenset(
         "strategies history",
         "strategies assign",
         "strategies unassign",
+        "strategies method-check",
+        "strategies methods",
+        "strategies returns",
+        "live slot",
     }
 )
 

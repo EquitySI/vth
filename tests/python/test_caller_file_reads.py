@@ -1,10 +1,11 @@
 """Who may make ``vth`` read a file by a path it names: the reads of issue 459.
 
 ``signal --holdings`` and ``--risk @FILE``, ``live run --risk @FILE``, ``connectors
---fields-file`` and ``submit --order``, the positional file of ``alphas save``, ``alphas lint``
-and the ``editor`` commands, ``data validate`` and ``data inspect``, and every paper ``--db``
-read a path only on a person's own local call (``common.local_file``): the command line of a
-process that leads the foreground of its terminal, with no gateway call and no ``VT_BOT_ID``.
+--fields-file`` and ``submit --order``, the positional file of ``alphas save``, ``alphas lint``,
+``strategies method-check`` and the ``editor`` commands, ``data validate`` and ``data
+inspect``, and every paper ``--db`` read a path only on a person's own local call
+(``common.local_file``): the command line of a process that leads the foreground of its
+terminal, with no gateway call and no ``VT_BOT_ID``.
 The gateway, the server and its stream jobs, bots and programs that start ``vth`` are refused
 before the path is touched, with no file content, no copy left in the home, no order and no
 change to the connector's state. ``-`` (stdin) keeps working for every caller.
@@ -65,6 +66,15 @@ from vector_trading import register_alpha
 @register_alpha(name="cf_hold")
 def cf_hold(df, w: float = 0.3):
     return df["close"] * 0.0 + w
+"""
+
+METHOD = """
+from vector_trading import register_method
+
+
+@register_method(name="cf_equal", description="Equal weight")
+def method(returns, previous):
+    return {member: 1 / len(returns) for member in returns}
 """
 
 PROFILE_YAML = f"""market_id: {PROFILE}
@@ -215,6 +225,8 @@ READS = [
          lambda w: ["alphas", "save", "cf_copied", w], secret=f"x = '{MARKER}'\n"),
     Read("alphas-lint", "alphas lint", "file", "lint.py", lambda w: ["alphas", "lint", w],
          secret=f"x = ('{MARKER}'\n"),
+    Read("strategies-method-check", "strategies method-check", "file", "method.py",
+         lambda w: ["strategies", "method-check", w], secret=f"x = ('{MARKER}'\n"),
     _editor("complete"),
     _editor("hover"),
     _editor("signature"),
@@ -640,6 +652,10 @@ def test_a_person_may_name_alpha_and_editor_files(home: Path) -> None:
     for kind in ("complete", "signature"):
         done = _local(home, "editor", kind, str(code), "--line", "2", "--column", "2")
         assert done.returncode == 0, (kind, done.stdout + done.stderr)
+    method = _write(home, "method.py", METHOD)
+    checked = _local(home, "strategies", "method-check", str(method))
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert _envelope(checked)["data"]["ran"] is False
 
 
 def test_a_person_may_validate_and_inspect_a_data_file(home: Path) -> None:
@@ -794,6 +810,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("bots audit", "target"): "a bot or department id",
     ("connectors halt", "reason"): "text",
     ("exec run", "fallback"): "an algorithm name",
+    ("strategies returns", "target"): "a symbol, e.g. BTCUSDT; not a file",
     **{(c, p): "a strategy version reference, NAME@V"
        for c, p in (("backtest", "strategy"), ("paper start", "strategy"),
                     ("strategies diff", "a"), ("strategies diff", "b"),

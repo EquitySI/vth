@@ -608,6 +608,10 @@
     "stream": false
   },
   {
+    "name": "live slot",
+    "stream": false
+  },
+  {
     "name": "metrics list",
     "stream": false
   },
@@ -784,8 +788,20 @@
     "stream": false
   },
   {
+    "name": "strategies method-check",
+    "stream": false
+  },
+  {
+    "name": "strategies methods",
+    "stream": false
+  },
+  {
     "name": "strategies reproduce",
     "stream": true
+  },
+  {
+    "name": "strategies returns",
+    "stream": false
   },
   {
     "name": "strategies save",

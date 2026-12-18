@@ -203,7 +203,9 @@ def _mean_abs(matrix: list[list[dict[str, Any]]], i: int) -> float | None:
 
 # -- the weighted pool (PORT-00) ----------------------------------------------------------------
 
-METHODS = ("equal", "inverse-vol", "custom")
+METHODS = ("equal", "inverse_vol", "custom")
+#: Spellings an older caller or a stored request may still send, and the method each names.
+ALIASES = {"inverse-vol": "inverse_vol"}
 MIN_WEIGHTED = 2
 #: A standard deviation at most this share of the series' mean absolute daily return is float
 #: rounding (``pct_change`` of float64 equity errs by about 1e-16 of a return), not volatility.
@@ -233,9 +235,14 @@ TURNOVER = (
 )
 
 
+def canonical(method: str) -> str:
+    """The method's name in ``METHODS``: an alias becomes the name it stands for."""
+    return ALIASES.get(method, method)
+
+
 def _check_options(names: list[str], weights: str | None, custom: dict[str, float] | None) -> str:
     """The weight method, or a ConfigError that names what is wrong with the options."""
-    method = weights or "custom"
+    method = canonical(weights or "custom")
     if method not in METHODS:
         raise ConfigError(f"unknown weight method {method!r}: use {', '.join(METHODS)}.")
     twice = sorted({n for n in names if names.count(n) > 1})
@@ -302,12 +309,12 @@ def _nominal(
             std = _vol(f["r"])
             if std is None:
                 raise ConfigError(
-                    f"inverse-vol: the volatility of {m} is undefined (fewer than 2 daily "
+                    f"inverse_vol: the volatility of {m} is undefined (fewer than 2 daily "
                     "returns). Use equal or custom weights."
                 )
             if std == 0.0:
                 raise ConfigError(
-                    f"inverse-vol: the volatility of {m} is zero, 1/volatility is undefined. "
+                    f"inverse_vol: the volatility of {m} is zero, 1/volatility is undefined. "
                     "Use equal or custom weights."
                 )
             raw[m] = 1.0 / std
@@ -409,13 +416,13 @@ def _portfolio(
     level = 1 + curve
     drawdown = level / level.cum_max() - 1
     notes = [CORRELATION, CURVES]
-    if method == "inverse-vol":
+    if method == "inverse_vol":
         notes.insert(0, IN_SAMPLE)
     return {
         "method": method,
         "weights": w,
         "rule": RULE,
-        "in_sample": method == "inverse-vol",
+        "in_sample": method == "inverse_vol",
         "dates": [str(d) for d in daily["d"]],
         "equity": [_clean(v) for v in curve],
         "drawdown": [_clean(v) for v in drawdown],

@@ -392,7 +392,7 @@ def add(app: typer.Typer) -> None:
         weights: Annotated[
             str | None,
             typer.Option(
-                "--weights", help="equal, inverse-vol or custom: also combine the alphas."
+                "--weights", help="equal, inverse_vol or custom: also combine the alphas."
             ),
         ] = None,
         weight: Annotated[

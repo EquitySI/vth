@@ -14,7 +14,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -194,14 +194,17 @@ def _compare(
     return checked, matched
 
 
-def paper_stage(
+def paper_progress(
     ctx: Context, conn: sqlite3.Connection, name: str, number: int, live: bool
-) -> tuple[bool, str]:
-    """The paper stage on the line of ``name@number``: a session of the version on a live feed
-    for ``paper_days`` days (and for a live account ``paper_bars`` decided bars), every checked
-    decision matching the version's backtest."""
+) -> dict[str, Any]:
+    """The paper stage on the line of ``name@number`` as numbers: a session of the version on a
+    live feed for ``paper_days`` days (and for a live account ``paper_bars`` decided bars),
+    every checked decision matching the version's backtest. The best session counts: ``ok``,
+    ``words`` (the gate's evidence), ``days`` of ``need_days``, ``bars`` of ``need_bars``,
+    ``checked`` and ``matched``, the ``problems`` that fail it whatever the counts, and the
+    days each count was reached (``days_on``, ``bars_on``; ``None`` until it is)."""
     need_days, need_bars = int(ctx.gates["paper_days"]), int(ctx.gates["paper_bars"])
-    best: tuple[tuple[int, int], bool, str] | None = None
+    best: dict[str, Any] | None = None
     for version in line(conn, name, number):
         ref = f"{name}@{version}"
         for session in _paper_sessions(ctx.settings, name, version):
@@ -231,14 +234,56 @@ def paper_stage(
                 + f" (session {session['id']} of {ref})."
             )
             rank = (days, len(bars))
-            if best is None or (ok, rank) > (best[1], best[0]):
-                best = (rank, ok, words)
+            if best is None or (ok, rank) > (best["ok"], best["rank"]):
+                first = bars[0].date() if bars else None
+                best = {
+                    "ok": ok,
+                    "words": words,
+                    "rank": rank,
+                    "days": days,
+                    "need_days": need_days,
+                    "bars": len(bars),
+                    "need_bars": need_bars,
+                    "checked": checked,
+                    "matched": matched,
+                    "problems": problems,
+                    "days_on": (
+                        (first + timedelta(days=need_days - 1)).isoformat()
+                        if first is not None and days >= need_days
+                        else None
+                    ),
+                    "bars_on": (
+                        bars[need_bars - 1].date().isoformat() if len(bars) >= need_bars else None
+                    ),
+                }
     if best is None:
-        return False, (
-            f"Paper stage: no paper session of {name}@{number} on a live feed. "
-            f"Start one with 'vth paper start --strategy {name}@{number}'."
-        )
-    return best[1], best[2]
+        return {
+            "ok": False,
+            "words": (
+                f"Paper stage: no paper session of {name}@{number} on a live feed. "
+                f"Start one with 'vth paper start --strategy {name}@{number}'."
+            ),
+            "days": 0,
+            "need_days": need_days,
+            "bars": 0,
+            "need_bars": need_bars,
+            "checked": 0,
+            "matched": 0,
+            "problems": ["no paper session on a live feed"],
+            "days_on": None,
+            "bars_on": None,
+        }
+    best.pop("rank")
+    return best
+
+
+def paper_stage(
+    ctx: Context, conn: sqlite3.Connection, name: str, number: int, live: bool
+) -> tuple[bool, str]:
+    """The paper stage on the line of ``name@number`` (:func:`paper_progress`) as the gate
+    reads it: ``(ok, words)``."""
+    found = paper_progress(ctx, conn, name, number, live)
+    return bool(found["ok"]), str(found["words"])
 
 
 def _windows(
@@ -256,12 +301,14 @@ def _windows(
     return out
 
 
-def sandbox_stage(
+def sandbox_progress(
     ctx: Context, conn: sqlite3.Connection, name: str, number: int, connector: str
-) -> tuple[bool, str]:
-    """The sandbox stage on the line of ``name@number``: the version active on a sandbox
-    account of the venue of ``connector`` for ``sandbox_days`` days, with ``sandbox_fills``
-    filled orders and no decision that ended in an error."""
+) -> dict[str, Any]:
+    """The sandbox stage on the line of ``name@number`` as numbers: the version active on a
+    sandbox account of the venue of ``connector`` for ``sandbox_days`` days, with
+    ``sandbox_fills`` filled orders and no decision that ended in an error. The best account
+    counts: ``ok``, ``words``, ``days`` of ``need_days``, ``fills`` of ``need_fills``,
+    ``errors`` and the ``account``."""
     need_days, need_fills = int(ctx.gates["sandbox_days"]), int(ctx.gates["sandbox_fills"])
     members = {(name, version) for version in line(conn, name, number)}
     sandbox = [
@@ -270,7 +317,7 @@ def sandbox_stage(
         if view["environment"] == "SANDBOX"
         and str(view["connector"]).removesuffix(SANDBOX_SUFFIX) == connector
     ]
-    best: tuple[tuple[int, int], bool, str] | None = None
+    best: dict[str, Any] | None = None
     for view in sorted(sandbox, key=lambda v: v["key"]):
         key = view["key"]
         rows = db.assigned(conn, key, _stamp(ctx.now))["rows"]
@@ -296,14 +343,41 @@ def sandbox_stage(
             else f"Sandbox stage: {days} of {need_days} days, {fills} of {need_fills} fills, "
             f"{errors} decisions that ended in an error on {key}."
         )
-        if best is None or (ok, (days, fills)) > (best[1], best[0]):
-            best = ((days, fills), ok, words)
+        if best is None or (ok, (days, fills)) > (best["ok"], (best["days"], best["fills"])):
+            best = {
+                "ok": ok,
+                "words": words,
+                "days": days,
+                "need_days": need_days,
+                "fills": fills,
+                "need_fills": need_fills,
+                "errors": errors,
+                "account": key,
+            }
     if best is None:
-        return False, (
-            f"Sandbox stage: {name}@{number} has not run on a sandbox account of "
-            f"{connector}. Assign it to one first."
-        )
-    return best[1], best[2]
+        return {
+            "ok": False,
+            "words": (
+                f"Sandbox stage: {name}@{number} has not run on a sandbox account of "
+                f"{connector}. Assign it to one first."
+            ),
+            "days": 0,
+            "need_days": need_days,
+            "fills": 0,
+            "need_fills": need_fills,
+            "errors": 0,
+            "account": None,
+        }
+    return best
+
+
+def sandbox_stage(
+    ctx: Context, conn: sqlite3.Connection, name: str, number: int, connector: str
+) -> tuple[bool, str]:
+    """The sandbox stage on the line of ``name@number`` (:func:`sandbox_progress`) as the gate
+    reads it: ``(ok, words)``."""
+    found = sandbox_progress(ctx, conn, name, number, connector)
+    return bool(found["ok"]), str(found["words"])
 
 
 def shadow_stage(
