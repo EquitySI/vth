@@ -486,4 +486,83 @@ export const workers: Readonly<Record<string, string>> = {
   "{} lacks what this job needs: install it there, or choose another worker.": "{} thiếu thứ tác vụ này cần: cài nó ở đó, hoặc chọn worker khác.",
   "Placed on {}: {}.": "Đã xếp lên {}: {}.",
   "Placed: {}.": "Đã xếp: {}.",
+  // The failure states (DIST-08, UX-10 W4): a worker that stops answering, a stop it does not confirm, its result spool,
+  // a result that fails its hash check, version skew, and a page whose main does not answer.
+  "Unverifiable": "Không xác minh được",
+  "Result waiting": "Kết quả đang chờ",
+  "Import failed": "Nhập thất bại",
+  "{} did not answer {n} times. This job may still be running there.": "{} không trả lời {} lần. Tác vụ này có thể vẫn đang chạy ở đó.",
+  "{} did not answer once. This job may still be running there.": "{} không trả lời một lần. Tác vụ này có thể vẫn đang chạy ở đó.",
+  "The {n} s heartbeat window is over and the main is checking whether it stopped. If the stop check fails, the job is marked lost and can be retried. Offline is not proof of stopped.":
+    "Khoảng heartbeat {} s đã hết và máy chính đang kiểm tra xem nó đã dừng chưa. Nếu kiểm tra dừng không thành, tác vụ bị đánh dấu mất và có thể chạy lại. Mất kết nối không chứng minh là đã dừng.",
+  "It stays unverifiable until the {n} s heartbeat window ends and a stop check fails; then it is lost and can be retried. Offline is not proof of stopped.":
+    "Nó vẫn không xác minh được cho đến khi khoảng heartbeat {} s kết thúc và một lần kiểm tra dừng không thành; khi đó nó bị mất và có thể chạy lại. Mất kết nối không chứng minh là đã dừng.",
+  "Stop sent, not confirmed": "Đã gửi lệnh dừng, chưa được xác nhận",
+  "Mark as lost anyway": "Vẫn đánh dấu là mất",
+  "Mark as lost": "Đánh dấu là mất",
+  "Keep waiting": "Tiếp tục chờ",
+  "Mark job {} as lost?": "Đánh dấu tác vụ {} là mất?",
+  "The main stops waiting for {}. If the job still runs there, its result is not imported, and a retry may run it a second time while the first one runs.":
+    "Máy chính ngừng chờ {}. Nếu tác vụ vẫn chạy ở đó, kết quả của nó không được nhập, và một lần chạy lại có thể chạy nó lần thứ hai trong khi lần đầu vẫn chạy.",
+  "Nothing is sent to {}. Mark it lost only when you know the job stopped there, or when running it twice does no harm: a compute job is side-effect free.":
+    "Không gì được gửi đến {}. Chỉ đánh dấu là mất khi bạn biết tác vụ đã dừng ở đó, hoặc khi chạy hai lần không gây hại: tác vụ tính toán không có tác dụng phụ.",
+  "Finished on {}, result waiting to be imported": "Đã chạy xong trên {}, kết quả đang chờ được nhập",
+  "It finished {}. {} keeps the result ({}) in its spool and sends it when the main reaches it again; the main then checks its hash and imports it.":
+    "Nó chạy xong {}. {} giữ kết quả ({}) trong spool và gửi khi máy chính kết nối lại; sau đó máy chính kiểm tra hash và nhập nó.",
+  "The result did not match its hash and was not imported": "Kết quả không khớp hash và không được nhập",
+  "{} finished the job, but the result the main pulled has another hash than {} announced: it may have been cut or changed on the way. The main's runs are as they were. Retry import pulls it again and checks it again.":
+    "{} đã chạy xong tác vụ, nhưng kết quả máy chính kéo về có hash khác với hash {} đã báo: nó có thể đã bị cắt hoặc thay đổi trên đường. Các lượt chạy của máy chính vẫn như cũ. Nhập lại sẽ kéo nó về lần nữa và kiểm tra lại.",
+  "Announced hash": "Hash đã báo",
+  "Hash received": "Hash nhận được",
+  "Result size": "Kích thước kết quả",
+  "Retry import": "Nhập lại",
+  "{n} job unverifiable": "{} tác vụ không xác minh được",
+  "{n} jobs unverifiable": "{} tác vụ không xác minh được",
+  "{n} result waiting": "{} kết quả đang chờ",
+  "{n} results waiting": "{} kết quả đang chờ",
+  "{n} stop not confirmed": "{} lệnh dừng chưa được xác nhận",
+  "{n} stops not confirmed": "{} lệnh dừng chưa được xác nhận",
+  "{n} stop sent, not confirmed": "Đã gửi {} lệnh dừng, chưa được xác nhận",
+  "{n} stops sent, not confirmed": "Đã gửi {} lệnh dừng, chưa được xác nhận",
+  "{} did not answer once. {n} job may still be running there.": "{} không trả lời một lần. {} tác vụ có thể vẫn đang chạy ở đó.",
+  "{} did not answer once. {n} jobs may still be running there.": "{} không trả lời một lần. {} tác vụ có thể vẫn đang chạy ở đó.",
+  "{} did not answer {n} times. {n} job may still be running there.": "{} không trả lời {} lần. {} tác vụ có thể vẫn đang chạy ở đó.",
+  "{} did not answer {n} times. {n} jobs may still be running there.": "{} không trả lời {} lần. {} tác vụ có thể vẫn đang chạy ở đó.",
+  "Its running jobs are unverifiable: the main cannot tell whether they run or stopped. Each is marked lost once the heartbeat window ends and a stop check fails; then it can be retried here or on another worker.":
+    "Các tác vụ đang chạy của nó không xác minh được: máy chính không biết chúng còn chạy hay đã dừng. Mỗi tác vụ bị đánh dấu mất khi khoảng heartbeat kết thúc và một lần kiểm tra dừng không thành; khi đó có thể chạy lại ở đây hoặc trên worker khác.",
+  "{} did not confirm a cancel. The job may still run there. Open the job to check again or to mark it lost.":
+    "{} chưa xác nhận lệnh hủy. Tác vụ có thể vẫn chạy ở đó. Mở tác vụ để kiểm tra lại hoặc đánh dấu là mất.",
+  "Spool full": "Spool đầy",
+  "Spool full: the worker takes no new job": "Spool đầy: worker không nhận tác vụ mới",
+  "{} finished jobs while the main was away: {}. They are sent when the main reaches it again: the main checks each hash and imports them into its runs.":
+    "{} đã chạy xong các tác vụ khi máy chính vắng mặt: {}. Chúng được gửi khi máy chính kết nối lại: máy chính kiểm tra từng hash và nhập chúng vào các lượt chạy.",
+  "{} runs {}; this main runs {} and accepts {} to {}. No job is placed on it until the versions overlap.":
+    "{} chạy {}; máy chính này chạy {} và nhận từ {} đến {}. Không tác vụ nào được đặt lên nó cho đến khi hai phiên bản khớp nhau.",
+  "Next: at {}'s own console, the main": "Tiếp theo: tại console của chính {}, máy chính",
+  "Next: at {}'s own console": "Tiếp theo: tại console của chính {}",
+  "Update command": "Lệnh cập nhật",
+  "Then Check now: the main reads its version again.": "Sau đó bấm Kiểm tra ngay: máy chính đọc lại phiên bản của nó.",
+  "Reconnecting to {}": "Đang kết nối lại {}",
+  "Reconnecting to the main": "Đang kết nối lại máy chính",
+  "It stopped answering. You see the last known state as of {} while this page dials again.":
+    "Nó đã ngừng trả lời. Bạn đang xem trạng thái biết được gần nhất lúc {} trong khi trang này gọi lại.",
+  "{} does not answer. You see the last known state as of {}.": "{} không trả lời. Bạn đang xem trạng thái biết được gần nhất lúc {}.",
+  "The main does not answer. You see the last known state as of {}.": "Máy chính không trả lời. Bạn đang xem trạng thái biết được gần nhất lúc {}.",
+  "Last contact {}; last try {}. Jobs on the workers keep running and their results wait there until the main is back: nothing is marked stopped because the main is away.":
+    "Liên lạc lần cuối {}; lần thử cuối {}. Các tác vụ trên worker vẫn chạy và kết quả chờ ở đó cho đến khi máy chính quay lại: không gì bị đánh dấu là đã dừng vì máy chính vắng mặt.",
+  "Last contact {}. Jobs on the workers keep running and their results wait there until the main is back: nothing is marked stopped because the main is away.":
+    "Liên lạc lần cuối {}. Các tác vụ trên worker vẫn chạy và kết quả chờ ở đó cho đến khi máy chính quay lại: không gì bị đánh dấu là đã dừng vì máy chính vắng mặt.",
+  // Retry on: where a new attempt may go
+  "runs here, on the main": "chạy ở đây, trên máy chính",
+  "runs on the main only": "chỉ chạy trên máy chính",
+  "the only ready worker, else this main": "worker sẵn sàng duy nhất, nếu không thì máy chính này",
+  "answered at the last check": "đã trả lời ở lần kiểm tra trước",
+  "revoked at the main's own console": "đã thu hồi tại console của chính máy chính",
+  "No output yet.": "Chưa có đầu ra.",
+  // "Worker state" on a job's page: the state word, then why
+  "connected: {}": "đã kết nối: {}",
+  "unverifiable: {}": "không xác minh được: {}",
+  "incompatible: {}": "không tương thích: {}",
+  "checking: {}": "đang kiểm tra: {}",
+  "revoked: {}": "đã thu hồi: {}",
 };

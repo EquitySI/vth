@@ -31,10 +31,39 @@ export const LOST_TEXT = (worker: string) =>
 export const STOP_UNKNOWN_TEXT = (worker: string) =>
   `The stop was sent and not confirmed. ${worker} did not answer. It may still be running. Offline is not proof of stopped.`;
 
-/** The chip of a job: its state, or the cancel answer that waits. */
+/** The chip of a job: its state, or what the main cannot confirm about it: a cancel that waits for its answer, a worker
+ * that does not answer (unverifiable: it may still run), a result waiting in the worker's spool, an import that failed
+ * its hash check. */
 export function chipOf(job: Job): JobChipState {
-  return job.stop ?? job.state;
+  if (job.stop) {
+    return job.stop;
+  }
+  if (job.state === "running" && job.unverifiable_since) {
+    return "unverifiable";
+  }
+  if (job.result_state === "waiting" && job.state === "running") {
+    return "result_waiting";
+  }
+  return job.result_state === "import_failed" ? "import_failed" : job.state;
 }
+
+/** UX-10 W4 (DIST-08): the words of the failure states, as the plan puts them. */
+export const UNVERIFIABLE_TEXT = (worker: string, missed: number) =>
+  `${worker} did not answer ${missed <= 1 ? "once" : `${missed} times`}. This job may still be running there.`;
+
+export const UNVERIFIABLE_NEXT = (window: number, past: boolean) =>
+  past
+    ? `The ${window} s heartbeat window is over and the main is checking whether it stopped. If the stop check fails, the job is marked lost and can be retried. Offline is not proof of stopped.`
+    : `It stays unverifiable until the ${window} s heartbeat window ends and a stop check fails; then it is lost and can be retried. Offline is not proof of stopped.`;
+
+export const STOP_SENT = "Stop sent, not confirmed";
+
+export const MARK_LOST_WHAT = (worker: string) =>
+  `The main stops waiting for ${worker}. If the job still runs there, its result is not imported, and a retry may run it a second time while the first one runs.`;
+
+export const SPOOLED_TEXT = (worker: string) => `Finished on ${worker}, result waiting to be imported`;
+
+export const IMPORT_FAILED_TEXT = "The result did not match its hash and was not imported";
 
 /** The name of where a job runs or ran. */
 export function whereOf(job: Job, names: (id: Target) => string): string {

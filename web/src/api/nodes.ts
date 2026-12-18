@@ -27,7 +27,7 @@ import { isDesktop } from "./desktop";
 import { desktopRemote } from "./devices";
 import { viewed } from "./settings";
 import { chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
-import type { JobCancelData, JobRow, NodeRevokeData, NodeRow, NodesListData, ReadyReport } from "./nodes-types";
+import type { JobCancelData, JobImportData, JobRow, NodeRevokeData, NodeRow, NodesListData, ReadyReport } from "./nodes-types";
 
 export * from "./nodes-types";
 
@@ -47,8 +47,12 @@ export const nodesRevoke = (id: string) => run<NodeRevokeData>(["nodes", "revoke
 export const jobsList = (limit = 200) => run<{ items: JobRow[] }>(["jobs", "list", "--limit", limit]);
 /** `vth jobs show ID` (vt.jobs.show.v1). */
 export const jobsShow = (id: string) => run<JobRow>(["jobs", "show", id]);
-/** `vth jobs cancel ID` (vt.jobs.cancel.v1). */
+/** `vth jobs cancel ID` (vt.jobs.cancel.v1): on a worker, `stop` says whether it confirmed. */
 export const jobsCancel = (id: string) => run<JobCancelData>(["jobs", "cancel", id]);
+/** `vth jobs cancel ID --mark-lost` (vt.jobs.cancel.v1): stop waiting for a stop that was not confirmed. */
+export const jobsMarkLost = (id: string) => run<JobCancelData>(["jobs", "cancel", id, "--mark-lost"]);
+/** `vth jobs import ID` (vt.jobs.import.v1): ask the job's worker now and take the result it keeps. */
+export const jobsImport = (id: string) => run<JobImportData>(["jobs", "import", id]);
 
 // -- who looks ------------------------------------------------------------------------------------------------------
 
@@ -223,9 +227,9 @@ export async function jobDetail(id: string): Promise<JobDetail> {
 const answerOf = (detail: JobDetail): CancelAnswer => (detail.job.state === "cancelled" ? "cancelled" : "stop_unknown");
 
 /** `jobs retry` runs the job again as a new one and answers only when that ends: the page opens the new job as soon as
- * the registry lists it. */
-async function retryJob(id: string): Promise<JobDetail> {
-  const started = await stream(["jobs", "retry", id], () => undefined);
+ * the registry lists it. A target places it (`--on`): a worker, `auto` or `main`. */
+async function retryJob(id: string, target: string | null): Promise<JobDetail> {
+  const started = await stream(["jobs", "retry", id, ...opt("on", target)], () => undefined);
   let failure: unknown = null;
   started.done.catch((error: unknown) => {
     failure = error;
@@ -254,21 +258,54 @@ async function cancelJob(id: string): Promise<{ detail: JobDetail; answer: Cance
   return { detail, answer: answerOf(detail) };
 }
 
+/** Check again: `jobs import` asks the worker now; a worker that answers gets the stop again. */
 async function checkStop(id: string): Promise<{ detail: JobDetail; answer: CancelAnswer }> {
+  await jobsImport(id);
   const detail = await jobDetail(id);
   return { detail, answer: answerOf(detail) };
+}
+
+/** The command placements a retry may name: `auto` decides by the rules, the main, and each worker as last checked. A
+ * job that runs on the main only (a `check`, a `compare`) is retried there. */
+export async function retryTargetsOf(id: string): Promise<RetryTarget[]> {
+  const [row, nodes, name] = await Promise.all([jobsShow(id), nodeRows(), mainName()]);
+  const main: RetryTarget = { target: MAIN_TARGET, name, state: "main", verdict: "runs here, on the main", ready: true };
+  if (!PLACED_COMMANDS.has(row.command)) {
+    return [{ ...main, verdict: "runs on the main only" }];
+  }
+  const auto: RetryTarget = { target: "auto", name: "Auto", state: "main", verdict: "the only ready worker, else this main", ready: true };
+  const workers = nodes
+    .filter((node) => !node.revoked)
+    .map((node): RetryTarget => {
+      const worker = workerOf(node, []);
+      const ready = worker.state === "connected";
+      return { target: node.id, name: node.name, state: worker.state, verdict: ready ? "answered at the last check" : (node.reason ?? worker.reason), ready };
+    });
+  return [auto, main, ...workers];
+}
+
+/** The commands `--on` places (`DISPATCHABLE` of the dispatch rules). */
+const PLACED_COMMANDS: ReadonlySet<string> = new Set(["backtest", "optimize", "data download"]);
+
+async function markLostJob(id: string): Promise<JobDetail> {
+  await jobsMarkLost(id);
+  return jobDetail(id);
+}
+
+async function importJob(id: string): Promise<JobDetail> {
+  await jobsImport(id);
+  return jobDetail(id);
 }
 
 export const jobsPagesApi: JobsPagesApi = {
   list: () => viewed(jobsAnswer, "jobs list"),
   show: (id) => viewed(() => jobDetail(id), "jobs show"),
   cancel: (id) => viewed(() => cancelJob(id), "jobs cancel"),
-  checkStop: (id) => viewed(() => checkStop(id), "jobs show"),
-  async retryTargets(): Promise<RetryTarget[]> {
-    // `jobs retry` takes no --on: the new attempt is placed by the same rules as the first.
-    return [{ target: "auto", name: "Auto", state: "main", verdict: "placed by the same rules as the first attempt", ready: true }];
-  },
-  retry: (id) => viewed(() => retryJob(id), "jobs retry"),
+  checkStop: (id) => viewed(() => checkStop(id), "jobs import"),
+  retryTargets: (id) => viewed(() => retryTargetsOf(id), "jobs show"),
+  retry: (id, target) => viewed(async () => retryJob(id, PLACED_COMMANDS.has((await jobsShow(id)).command) ? target : null), "jobs retry"),
+  markLost: (id) => viewed(() => markLostJob(id), "jobs cancel"),
+  retryImport: (id) => viewed(() => importJob(id), "jobs import"),
 };
 
 // -- placement ------------------------------------------------------------------------------------------------------

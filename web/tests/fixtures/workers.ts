@@ -1,5 +1,5 @@
 import type { CliEvent } from "../../src/api/cli";
-import type { JobRow, NodeRow, ReadyReport } from "../../src/api/nodes-types";
+import type { JobFacts, JobRow, NodeRow, ReadyReport } from "../../src/api/nodes-types";
 import { type Envelope, type Transport, setTransport } from "../../src/api/transport";
 
 // A main with its workers and jobs, as `vth nodes` and `vth jobs` answer (DIST-01, DIST-04, DIST-05): the fixtures of
@@ -87,6 +87,9 @@ export function jobRow(partial: Partial<JobRow> & Pick<JobRow, "id">): JobRow {
   };
 }
 
+/** The dispatch block of a worker job the main has nothing more to say about. */
+export const NO_FACTS: JobFacts = { stop: null, stop_at: null, unverifiable_since: null, missed: 0, result_state: null, spooled: null, import_failure: null, checked_at: null };
+
 export const RUNNING_JOB = jobRow({ id: "job_run0000001" });
 export const DONE_JOB = jobRow({ id: "job_done000002", state: "succeeded", finished: at(30), heartbeat: at(30), result_ref: "r_7f3a", progress: 100 });
 export const FAILED_JOB = jobRow({ id: "job_fail000003", state: "failed", finished: at(60), error: { code: "DATA_ERROR", message: "dataset vnx-1d has no bars in the range" } });
@@ -100,6 +103,10 @@ export interface Main {
   sent: string[][];
   /** A command that fails: its first two words, and the CLI's message. */
   failing: Record<string, string>;
+  /** The main does not answer: every call fails before it reaches it (DIST-08). */
+  down?: boolean;
+  /** Workers that do not answer the main: a stop sent to them is not confirmed (DIST-08). */
+  silent?: string[];
 }
 
 export function main(partial: Partial<Main> = {}): Main {
@@ -142,9 +149,33 @@ function answer(state: Main, argv: string[]): Envelope {
       const row = state.jobs.find((job) => job.id === id);
       return row ? ok(row) : fail("NOT_FOUND", `job '${id}' not found`);
     }
-    case "jobs cancel":
+    case "jobs cancel": {
+      const row = state.jobs.find((job) => job.id === id);
+      if (argv.includes("--mark-lost")) {
+        const error = { code: "MARKED_LOST", message: "marked lost by the person: the worker never confirmed the stop" };
+        state.jobs = state.jobs.map((job) => (job.id === id ? { ...job, state: "lost", error, finished: NOW.toISOString(), health: "lost" } : job));
+        return ok({ job_id: id, state: "lost", marked_lost: true });
+      }
+      if (row?.worker_id && state.silent?.includes(row.worker_id)) {
+        const facts = { ...NO_FACTS, ...row.dispatch, stop: "stop_unknown" as const, stop_at: NOW.toISOString() };
+        state.jobs = state.jobs.map((job) => (job.id === id ? { ...job, cancel_requested: true, dispatch: facts } : job));
+        return ok({ job_id: id, state: "running", stop: "stop_unknown", worker_confirmed: false });
+      }
       state.jobs = state.jobs.map((job) => (job.id === id ? { ...job, state: "cancelled", cancel_requested: true, finished: NOW.toISOString() } : job));
       return ok({ job_id: id, cancel_requested: true, state: "cancelled" });
+    }
+    case "jobs import": {
+      const row = state.jobs.find((job) => job.id === id);
+      if (!row) {
+        return fail("NOT_FOUND", `job '${id}' not found`);
+      }
+      if (row.worker_id && state.silent?.includes(row.worker_id)) {
+        return ok({ job_id: id, answer: "unverifiable", message: "the worker did not answer", job: row });
+      }
+      const done = { ...row, state: "succeeded", finished: NOW.toISOString(), result_ref: "r_imported", dispatch: { ...NO_FACTS, ...row.dispatch, result_state: null, import_failure: null } };
+      state.jobs = state.jobs.map((job) => (job.id === id ? done : job));
+      return ok({ job_id: id, answer: "imported", message: "imported", job: done });
+    }
     default:
       return fail("ERROR", `unexpected ${argv.join(" ")}`);
   }
@@ -155,6 +186,9 @@ export function installMain(state: Main): void {
   const transport: Transport = {
     async run(argv) {
       const words = argv.map(String);
+      if (state.down) {
+        throw new TypeError("Failed to fetch");
+      }
       state.sent.push(words);
       return answer(state, words);
     },

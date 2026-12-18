@@ -59,6 +59,31 @@ export interface ReadyReport {
   max_dataset_bytes?: number | undefined;
   /** With NODE: the worker's state at this check. */
   state?: string | undefined;
+  /** The worker's bounded result spool (DIST-08): counts only. */
+  spool?: ReadySpool | undefined;
+}
+
+export interface ReadySpool {
+  running: number;
+  waiting: number;
+  kept: number;
+  bytes: number;
+  cap_bytes: number;
+  cap_jobs: number;
+  full: boolean;
+}
+
+/** What the main knows of a job placed on a worker beyond its state (`dispatch` of `jobs show`, DIST-08). */
+export interface JobFacts {
+  /** `sent`: the worker answered the stop; `stop_unknown`: it did not. */
+  stop: "sent" | "stop_unknown" | null;
+  stop_at: string | null;
+  unverifiable_since: string | null;
+  missed: number;
+  result_state: "waiting" | "import_failed" | null;
+  spooled: { finished_at: string; bytes: number } | null;
+  import_failure: { expected: string; got: string; bytes: number; at: string } | null;
+  checked_at: string | null;
 }
 
 export interface NodeRevokeData {
@@ -99,14 +124,27 @@ export interface JobRow {
   result_kept: boolean;
   events: number;
   progress: number;
+  /** Placed on a worker: what the main knows beyond the state (DIST-08); null for a job of the main. */
+  dispatch?: JobFacts | null | undefined;
   /** `jobs show --result`: the envelope it kept. */
   envelope?: { ok: boolean; data?: Record<string, unknown> | undefined; error?: { code: string; message: string } | undefined } | null | undefined;
 }
 
 export interface JobCancelData {
   job_id: string;
-  cancel_requested: boolean;
+  cancel_requested?: boolean | undefined;
   state: string;
+  /** On a worker: `sent` when it answered the stop, `stop_unknown` when it did not. */
+  stop?: "sent" | "stop_unknown" | null | undefined;
+  marked_lost?: boolean | undefined;
+}
+
+/** `jobs import ID` (vt.jobs.import.v1): what the job's worker answered now. */
+export interface JobImportData {
+  job_id: string;
+  answer: string;
+  message: string;
+  job: JobRow;
 }
 
 export interface JobRetryData {

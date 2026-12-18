@@ -3,7 +3,7 @@ import { ApiError } from "../src/api/cli";
 import { addError, jobsPagesApi, needsLogin, placementOptions, viewer, workersApi } from "../src/api/nodes";
 import { setTransport } from "../src/api/transport";
 import { AddWorkerError } from "../src/design/contract/workers";
-import { FP, GPU, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, main, sentOf } from "./fixtures/workers";
+import { FP, GPU, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf } from "./fixtures/workers";
 
 // The workers and jobs calls of the web over `vth nodes` and `vth jobs` (DIST-06), on a fake transport: what each call
 // sends, and how the main's refusals reach the screens.
@@ -102,12 +102,24 @@ describe("the jobs", () => {
     const state = main();
     installMain(state);
     const detail = await jobsPagesApi.retry(RUNNING_JOB.id, "auto");
-    expect(sentOf(state, "jobs retry")).toEqual([["jobs", "retry", RUNNING_JOB.id]]);
+    expect(sentOf(state, "jobs retry")).toEqual([["jobs", "retry", RUNNING_JOB.id, "--on", "auto"]]);
     expect(detail.job.id).toBe("job_retry00005");
   });
 
-  it("offers one retry target: the same rules as the first attempt", async () => {
-    expect(await jobsPagesApi.retryTargets(RUNNING_JOB.id)).toEqual([expect.objectContaining({ target: "auto", ready: true })]);
+  it("a retry of a job that runs on the main only names no placement", async () => {
+    const check = jobRow({ id: "job_check00006", command: "check", argv: ["check", "--alpha", "momentum"], target: "main", worker_id: null, state: "failed" });
+    const state = main({ jobs: [check] });
+    installMain(state);
+    await jobsPagesApi.retry(check.id, GPU.id).catch(() => undefined);
+    expect(sentOf(state, "jobs retry")).toEqual([["jobs", "retry", check.id]]);
+    expect(await jobsPagesApi.retryTargets(check.id)).toEqual([expect.objectContaining({ target: "main", verdict: "runs on the main only" })]);
+  });
+
+  it("offers auto, the main and each worker not revoked as retry targets (DIST-08)", async () => {
+    installMain(main());
+    const targets = await jobsPagesApi.retryTargets(RUNNING_JOB.id);
+    expect(targets.map((one) => one.target)).toEqual(["auto", "main", GPU.id, LAPTOP.id]);
+    expect(targets.find((one) => one.target === LAPTOP.id)).toMatchObject({ ready: false });
   });
 });
 

@@ -1,8 +1,8 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { WorkerState, WorkersList } from "../../design/contract/workers";
+import type { MainLink, WorkerState, WorkersList } from "../../design/contract/workers";
 import { WORKER_STATES } from "../../design/contract/workers";
 import { Badge, Button, CellFill, CellLine, CellLink, CellText, DataTable, EmptyState, ListToolbar, Notice, Screen, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
-import { WORKER_STATE_LOOK, WorkerStateChip } from "./parts";
+import { MainLinkBanner, WORKER_STATE_LOOK, WorkerStateChip } from "./parts";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, formatDateTime } from "../shared/format";
 import type { WorkerAsk } from "./ask";
@@ -22,7 +22,9 @@ import {
   metaLine,
   osText,
   readinessText,
+  rowFlags,
   rowVerbs,
+  unverifiableText,
   stateCounts,
   versionText,
   type WorkerRow,
@@ -58,6 +60,8 @@ export interface WorkersViewProps {
   onAskConfirm: () => unknown;
   onAskClose: () => void;
   onRetry: () => void;
+  /** The page's link to its main; left out, it answers. */
+  link?: MainLink | undefined;
 }
 
 const COLUMNS: { id: string; label: string; locked?: boolean }[] = [
@@ -88,6 +92,7 @@ function columns(now: Date, onOpen: (id: string) => void, remote = false): DataC
             {row.name}
           </CellLink>
           {row.kind === "main" ? <Badge label="Main" tone="info" icon="server" /> : null}
+          {row.kind === "worker" ? rowFlags(row.worker).slice(0, 1).map((flag) => <Badge key={flag.label} label={flag.label} tone={flag.tone} dot />) : null}
         </CellLine>
       ),
     },
@@ -170,8 +175,12 @@ function columns(now: Date, onOpen: (id: string) => void, remote = false): DataC
       priority: 1,
       width: 112,
       hint: "Jobs running of how many it runs at once",
-      title: (row) => (row.kind === "main" ? loadText(row.main.load) : loadWord(row.worker)),
+      title: (row) => (row.kind === "main" ? loadText(row.main.load) : (unverifiableText(row.worker) ?? loadWord(row.worker))),
       render: (row) => {
+        const unverifiable = row.kind === "worker" ? unverifiableText(row.worker) : null;
+        if (unverifiable) {
+          return <CellText tone="warning">{unverifiable}</CellText>;
+        }
         const load = row.kind === "main" ? row.main.load : row.worker.load;
         if (!load) {
           return <CellText tone={row.kind === "worker" && row.worker.state === "offline" ? "warning" : "muted"}>{row.kind === "worker" ? loadWord(row.worker) : ""}</CellText>;
@@ -192,6 +201,7 @@ export function WorkersView(props: WorkersViewProps) {
     return (
       <Screen title="Workers" subtitle="Reading the workers">
         <Stack gap={2}>
+          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onRetry} /> : null}
           <ListToolbar label="Search and filter the workers" search={{ label: "Search workers", placeholder: "Name, address, version or OS", value: "", onChange: props.onSearch }} />
           <DataTable label="Workers" columns={columns(now, props.onOpen)} rows={[]} rowKey={(row) => row.id} choice={choice} loading slow={state.slow} />
         </Stack>
@@ -201,9 +211,13 @@ export function WorkersView(props: WorkersViewProps) {
   if (!data) {
     return (
       <Screen title="Workers">
-        <Notice tone="danger" title="The workers did not load" action={{ label: "Try again", onPress: props.onRetry }}>
-          {state.error?.message ?? "The main did not answer."}
-        </Notice>
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : (
+          <Notice tone="danger" title="The workers did not load" action={{ label: "Try again", onPress: props.onRetry }}>
+            {state.error?.message ?? "The main did not answer."}
+          </Notice>
+        )}
       </Screen>
     );
   }
@@ -226,7 +240,9 @@ export function WorkersView(props: WorkersViewProps) {
   return (
     <Screen title="Workers" subtitle={subtitle} aside={add}>
       <Stack gap={3}>
-        {state.stale && state.error ? (
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
+        ) : state.stale && state.error ? (
           <Notice tone="warning" title="The workers could not be read again" action={{ label: "Try again", onPress: props.onRetry }}>
             {`${state.error.message} Showing the list from ${formatAgo(state.fetched_at, now)}.`}
           </Notice>

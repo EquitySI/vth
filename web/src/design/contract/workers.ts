@@ -88,6 +88,12 @@ export interface Worker {
   /** Results the worker finished while the main was away, held in its bounded spool. GAP: DIST-04 names the spool,
    * not its fields. */
   spool: { results: number; bytes: number; cap_bytes: number } | null;
+  /** UX-10 W4 (DIST-08): the most answers a job of this worker missed in a row; 0 or left out when it answers. */
+  missed?: number | undefined;
+  /** Jobs running there that the main cannot confirm now: unverifiable until the window ends and the stop check fails. */
+  unverifiable_jobs?: number | undefined;
+  /** Cancels sent to it that it did not confirm (`stop_unknown`). */
+  unconfirmed_stops?: number | undefined;
 }
 
 /** This machine, the main. It is first in the list, has the Main badge and cannot be revoked. */
@@ -155,6 +161,8 @@ export interface WorkerReady {
   current: boolean;
   datasets: ReadyDataset[];
   plugins: ReadyPlugin[];
+  /** The worker's result spool as it answered now (DIST-08); null when it holds none or did not answer. */
+  spool?: Worker["spool"] | undefined;
 }
 
 // ---- jobs: `vth jobs list|show|cancel|retry` (DIST-01, DIST-04) ----
@@ -208,6 +216,12 @@ export interface Job {
   created_at: IsoTime;
   started_at: IsoTime | null;
   ended_at: IsoTime | null;
+  /** UX-10 W4 (DIST-08): since when its worker does not answer. The job is unverifiable (it may still run there) until
+   * the heartbeat window ends and a stop check fails; then it is lost. */
+  unverifiable_since?: IsoTime | null | undefined;
+  /** What happened to its result: `waiting` it finished on the worker and the result waits in the worker's spool;
+   * `import_failed` the result did not match its hash and was not imported. */
+  result_state?: "waiting" | "import_failed" | null | undefined;
 }
 
 // ---- remotes: the devices paired to the main ----
@@ -422,6 +436,12 @@ export interface JobDetail {
   /** Compute jobs are side-effect free and deterministic: only they may be retried. */
   retryable: boolean;
   viewed_from: ViewedFrom;
+  /** UX-10 W4 (DIST-08): answers missed in a row while it is unverifiable. */
+  missed?: number | undefined;
+  /** Finished on the worker, the result in its spool: when it finished and how big the result is. */
+  spooled?: { finished_at: IsoTime; bytes: number } | null | undefined;
+  /** The import that failed its hash check: the hash the worker announced, the one the main computed, when. */
+  import_failure?: { expected: string; got: string; bytes: number; at: IsoTime } | null | undefined;
 }
 
 /** A worker a retry may go to, with what `nodes ready` says about the job's needs there. */
@@ -461,4 +481,23 @@ export interface JobsPagesApi {
   retryTargets(id: string, signal?: AbortSignal): Promise<RetryTarget[]>;
   /** ["jobs", "retry", ID, "--on", TARGET]: a new attempt, on the same or another worker. */
   retry(id: string, target: Target, signal?: AbortSignal): Promise<JobDetail>;
+  /** ["jobs", "cancel", ID, "--mark-lost"]: stop waiting for a stop that was not confirmed and mark the job lost. A
+   * result it sends later is not imported. */
+  markLost(id: string, signal?: AbortSignal): Promise<JobDetail>;
+  /** ["jobs", "import", ID]: pull the result from the worker again and check its hash. */
+  retryImport(id: string, signal?: AbortSignal): Promise<JobDetail>;
+}
+
+// ---- how this page reaches its main (UX-10 W4, DIST-08) ----
+
+/** The page's link to its main: answering, reconnecting (the first 10 s), offline. */
+export type MainLinkState = "connected" | "reconnecting" | "offline";
+
+export interface MainLink {
+  state: MainLinkState;
+  main_name: string;
+  /** The last answer from the main: what is on screen is as of then. */
+  last_contact: IsoTime | null;
+  /** When the page last dialed. */
+  tried_at: IsoTime | null;
 }

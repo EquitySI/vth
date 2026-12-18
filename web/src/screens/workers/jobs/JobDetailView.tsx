@@ -1,12 +1,13 @@
 import type { ScreenState } from "../../../design/contract/common";
-import type { Attempt, JobDetail, RetryTarget } from "../../../design/contract/workers";
+import type { Attempt, JobDetail, MainLink, RetryTarget } from "../../../design/contract/workers";
 import { MAIN_TARGET, NOT_AVAILABLE } from "../../../design/contract/workers";
 import { Badge, Button, Card, Columns, CopyCode, DenseTable, KeyValue, Menu, Notice, Screen, Skeleton, Stack, Steps, Text, type DenseColumn, type MenuGroup, type StepItem } from "../../../design/primitives";
-import { JobStateChip, LogPanel } from "../parts";
+import { JobStateChip, LogPanel, MainLinkBanner } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
 import { canCancel, canCheckStop, canRetry, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
-import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, STOP_UNKNOWN_TEXT, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
+import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
+import { FailureNotices, ImportFailedResult, MarkLostDialog } from "./JobFailures";
 
 // The page of one job (UX-10 W2, PC): where it runs and why it was placed there, the states it went through, every
 // attempt, the facts, the result (imported, failed, lost) and the tail of its log. Cancel while it runs (the answer may be
@@ -36,11 +37,21 @@ export interface JobDetailViewProps {
   onCancel: () => unknown;
   onCheckStop: () => unknown;
   onRetry: (target: string) => unknown;
+  /** DIST-08: Mark as lost anyway asks first; the confirm says what it means. */
+  askLost?: boolean | undefined;
+  markingLost?: boolean | undefined;
+  importing?: boolean | undefined;
+  onMarkLost?: (() => void) | undefined;
+  onMarkLostClose?: (() => void) | undefined;
+  onMarkLostConfirm?: (() => unknown) | undefined;
+  onRetryImport?: (() => unknown) | undefined;
   onCopy: (text: string) => void;
   onOpenWorker: (id: string) => void;
   onOpenRun: (id: string) => void;
   onJobs: () => void;
   onReload: () => void;
+  /** The page's link to its main; left out, it answers. */
+  link?: MainLink | undefined;
 }
 
 export function JobDetailView(props: JobDetailViewProps) {
@@ -50,6 +61,7 @@ export function JobDetailView(props: JobDetailViewProps) {
     return (
       <Screen title={`Job ${id}`} subtitle="Reading the job" back={back}>
         <Stack gap={3}>
+          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onReload} /> : null}
           <Skeleton label="Loading the job" shape="detail" slow={state.slow} />
           <Skeleton label="Loading its attempts" shape="table" rows={3} slow={state.slow} />
         </Stack>
@@ -59,9 +71,13 @@ export function JobDetailView(props: JobDetailViewProps) {
   if (!state.data) {
     return (
       <Screen title={`Job ${id}`} back={back}>
-        <Notice tone="danger" title="The job did not load" action={{ label: "Try again", onPress: props.onReload }} secondaryAction={{ label: "All jobs", onPress: props.onJobs, variant: "secondary" }}>
-          {state.error?.message ?? "The main did not answer."}
-        </Notice>
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onReload} />
+        ) : (
+          <Notice tone="danger" title="The job did not load" action={{ label: "Try again", onPress: props.onReload }} secondaryAction={{ label: "All jobs", onPress: props.onJobs, variant: "secondary" }}>
+            {state.error?.message ?? "The main did not answer."}
+          </Notice>
+        )}
       </Screen>
     );
   }
@@ -138,7 +154,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
     },
     { key: "started", header: "Started", share: 14, cell: (row) => <Text variant="number">{formatClock(row.started_at)}</Text> },
     { key: "ended", header: "Ended", share: 14, cell: (row) => <Text variant="number" tone={row.ended_at ? undefined : "muted"}>{row.ended_at ? formatClock(row.ended_at) : "not yet"}</Text> },
-    { key: "state", header: "State", share: 14, cell: (row) => <JobStateChip state={row === last && job.stop ? job.stop : row.state} /> },
+    { key: "state", header: "State", share: 14, cell: (row) => <JobStateChip state={row === last && (job.state === row.state || job.result_state === "import_failed") ? chipOf(job) : row.state} /> },
     { key: "reason", header: "Reason", share: 32, clip: true, full: (row) => row.reason ?? "", cell: (row) => <Text size="sm" tone="muted">{row.reason ?? ""}</Text> },
   ];
   const steps: StepItem[] = timelineOf(job).map((step) => ({
@@ -151,7 +167,9 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
   return (
     <Screen title={`Job ${job.id}`} subtitle={`${KIND_WORD[job.kind]}, created ${formatAgo(job.created_at, now)}${remote ? `. Seen from ${detail.viewed_from.remote_name ?? "a remote"}` : ""}`} back={{ label: "All jobs", onPress: props.onJobs }} aside={aside}>
       <Stack gap={3}>
-        {props.state.stale && props.state.error ? (
+        {props.link && props.link.state !== "connected" ? (
+          <MainLinkBanner link={props.link} onRetry={props.onReload} />
+        ) : props.state.stale && props.state.error ? (
           <Notice tone="warning" title="The job could not be read again" action={{ label: "Try again", onPress: props.onReload }}>
             {`${props.state.error.message} Showing what was read ${formatAgo(props.state.fetched_at, now)}.`}
           </Notice>
@@ -171,11 +189,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
         </Stack>
         <CopyCode label="Command" value={`vth ${job.command}`} copied={local.copied === `vth ${job.command}`} onCopy={() => props.onCopy(`vth ${job.command}`)} />
         {local.failure ? <Notice tone="danger" title={local.failure} /> : null}
-        {job.stop === "stop_unknown" ? (
-          <Notice tone="warning" title="Stop unknown" action={{ label: "Check again", onPress: props.onCheckStop }}>
-            {STOP_UNKNOWN_TEXT(whereName)}
-          </Notice>
-        ) : null}
+        <FailureNotices detail={detail} whereName={whereName} now={now} onMarkLost={() => props.onMarkLost?.()} />
         {local.answer === "cancelled" && job.state === "cancelled" ? <Notice tone="success" title={`Cancelled: ${whereName} confirmed the stop.`} /> : null}
         {stoppedAfterStarts(job) ? (
           <Notice tone="danger" title={`Stopped after ${MAX_STARTS} failed starts`}>
@@ -199,7 +213,11 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
                   </Stack>
                 )}
               </Card>
-              <Result detail={detail} whereName={whereName} now={now} onOpenRun={props.onOpenRun} />
+              {job.result_state === "import_failed" && detail.import_failure ? (
+                <ImportFailedResult detail={detail} whereName={whereName} now={now} importing={props.importing} onRetryImport={() => props.onRetryImport?.()} />
+              ) : (
+                <Result detail={detail} whereName={whereName} now={now} onOpenRun={props.onOpenRun} />
+              )}
               <Card title="Log">
                 <Stack gap={2}>
                   <LogPanel label={`Log of job ${job.id}`} lines={detail.log.map((line) => ({ at: formatClock(line.at), text: line.text, error: line.error }))} />
@@ -235,6 +253,9 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
           }
         />
       </Stack>
+      {props.askLost ? (
+        <MarkLostDialog jobId={job.id} whereName={whereName} busy={props.markingLost} onClose={() => props.onMarkLostClose?.()} onConfirm={() => props.onMarkLostConfirm?.()} />
+      ) : null}
     </Screen>
   );
 }

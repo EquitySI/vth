@@ -3,6 +3,7 @@ import type { JobsListAnswer, JobsPagesApi } from "../../../design/contract/work
 import { useResource } from "../../shared/resource";
 import type { JobsAddress } from "./jobs";
 import { JobsView } from "./JobsView";
+import { useMainLink } from "../mainLink";
 
 // All jobs as a container: reads `jobs list` (every 2 s while it ticks) and keeps the search; the filter is the address.
 
@@ -31,6 +32,7 @@ export function changedJobs(before: JobsListAnswer | null, after: JobsListAnswer
 
 export function Jobs({ api, now, address, refreshMs, onAddress, onOpen, onWorkers }: JobsProps) {
   const resource = useResource<JobsListAnswer>((signal) => api.list(signal), { now, ...(refreshMs ? { refreshMs } : {}) });
+  const link = useMainLink(resource, "the main", now);
   const [search, setSearch] = useState({ from: address.q, text: address.q });
   if (search.from !== address.q) {
     setSearch({ from: address.q, text: address.q });
@@ -43,6 +45,7 @@ export function Jobs({ api, now, address, refreshMs, onAddress, onOpen, onWorker
   return (
     <JobsView
       state={resource.state}
+      link={link}
       address={address}
       search={search.text}
       fresh={fresh.ids}
