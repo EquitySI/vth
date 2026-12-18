@@ -5,8 +5,10 @@ import { Badge, Button, EmptyState, Notice, Panes, ProgressBar, Screen, Segmente
 import { formatBytes, formatMegabytes, formatRange, heldText, missingOf } from "../datasets/format";
 import { formatCount } from "../shared/format";
 import { datasetTitle } from "./format";
-import type { ExploreAddress, View } from "./address";
+import { chartSymbol, type ExploreAddress, type View } from "./address";
 import { ChartPane, type BarsState } from "./ChartPane";
+import { ChartView } from "./ChartView";
+import { ExploreBar } from "./ExploreBar";
 import { FactsPanel, type StatsState } from "./FactsPanel";
 import { FilterPane, type RowsState } from "./FilterPane";
 import type { FilterDraft } from "./filters";
@@ -121,12 +123,39 @@ export function DatasetDetailView(props: DatasetDetailViewProps) {
     `${formatBytes(dataset.size_bytes)} on disk`,
     `${formatMegabytes(dataset.memory_bytes)} in memory${dataset.cached ? ", held now" : ""}`,
   ].join(" · ");
+  const countText = !pc
+    ? null
+    : view.view === "table"
+      ? props.rows.result
+        ? `${formatCount(props.rows.result.total)} ${props.rows.result.total === 1 ? "row" : "rows"}`
+        : null
+      : view.view === "chart"
+        ? props.bars.data
+          ? `${formatCount(props.bars.data.rows)} ${props.bars.data.rows === 1 ? "bar" : "bars"}`
+          : null
+        : props.sql.result
+          ? `${formatCount(props.sql.result.rows.length)} ${props.sql.result.rows.length === 1 ? "row" : "rows"}${props.sql.result.more ? " on this page" : ""}`
+          : null;
   const pane =
-    view.view === "chart" ? (
+    view.view === "chart" && pc ? (
+      <ChartView
+        columns={dataset.columns}
+        symbols={dataset.symbols}
+        picked={view.symbols}
+        symbol={chartSymbol(view, dataset.symbols)}
+        from={view.from}
+        to={view.to}
+        bars={props.bars}
+        onSymbol={props.onChartSymbol}
+        onClearPeriod={() => props.onChartPeriod(null, null)}
+        onRetry={props.onRetryBars}
+        point={props.point}
+      />
+    ) : view.view === "chart" ? (
       <ChartPane
         columns={dataset.columns}
         symbols={dataset.symbols}
-        symbol={view.symbol ?? dataset.symbols[0] ?? ""}
+        symbol={chartSymbol(view, dataset.symbols)}
         from={view.from}
         to={view.to}
         end={dataset.end}
@@ -176,6 +205,7 @@ export function DatasetDetailView(props: DatasetDetailViewProps) {
         onSort={props.onSort}
         onPage={props.onPage}
         onRetry={props.onRetryRows}
+        bar={pc}
       />
     );
 
@@ -238,18 +268,34 @@ export function DatasetDetailView(props: DatasetDetailViewProps) {
         sideLabel="About this dataset"
         main={
           <>
-            <Stack direction="row">
-              <Segmented
-                label="How to look at the rows"
-                value={view.view}
-                options={[
-                  { value: "table", label: "Table" },
-                  { value: "chart", label: "Chart" },
-                  ...(pc ? [{ value: "sql", label: "SQL" }] : []),
-                ]}
-                onChange={(value) => props.onView(value === "sql" || value === "chart" ? value : "table")}
+            {pc ? (
+              <ExploreBar
+                view={view.view}
+                onView={props.onView}
+                symbols={dataset.symbols}
+                shown={view.symbols}
+                onSymbols={props.onSymbols}
+                from={view.from}
+                to={view.to}
+                first={dataset.start ? dataset.start.slice(0, 10) : null}
+                last={dataset.end ? dataset.end.slice(0, 10) : null}
+                onPeriod={props.onPeriod}
+                bar={dataset.interval}
+                count={countText}
               />
-            </Stack>
+            ) : (
+              <Stack direction="row">
+                <Segmented
+                  label="How to look at the rows"
+                  value={view.view}
+                  options={[
+                    { value: "table", label: "Table" },
+                    { value: "chart", label: "Chart" },
+                  ]}
+                  onChange={(value) => props.onView(value === "chart" ? value : "table")}
+                />
+              </Stack>
+            )}
             {!pc && props.asked === "sql" ? (
               <Text size="sm" tone="muted">
                 SQL queries are on the PC. The table of the rows is shown here.

@@ -394,6 +394,23 @@ describe("Chart", () => {
     expect(sent("data bars")[0]).toContain("BTCUSDT");
   });
 
+  it("draws the first picked symbol, switches between the picked ones in tabs, and counts the bars", async () => {
+    open("/research/datasets/majors_60m?view=chart&symbols=ETHUSDT%2CBTCUSDT");
+    expect(await screen.findByRole("img", { name: /^ETHUSDT price and volume from/ })).toBeInTheDocument();
+    expect(screen.getByText("8,736 bars")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "BTCUSDT" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=chart&symbols=ETHUSDT,BTCUSDT&symbol=BTCUSDT"));
+    expect(await screen.findByRole("img", { name: /^BTCUSDT price and volume from/ })).toBeInTheDocument();
+  });
+
+  it("keeps the symbols picked in the bar when the view changes", async () => {
+    open("/research/datasets/majors_60m?symbols=ETHUSDT");
+    await screen.findByText(/Rows 1 to 50 of 8,736 matching/);
+    fireEvent.click(screen.getByRole("radio", { name: "Chart" }));
+    expect(await screen.findByRole("img", { name: /^ETHUSDT price and volume from/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "ETHUSDT" })).toBeNull();
+  });
+
   it("says No rows for a symbol the dataset does not hold", async () => {
     open("/research/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: () => 0 });
     expect(await screen.findByText("No rows for XRPUSDT")).toBeInTheDocument();
@@ -672,7 +689,9 @@ function untranslated(root: ParentNode): string[] {
   }
   const exempt = (text: string) => !/\p{L}/u.test(PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text));
   // Data is shown as it is: ids, symbols, columns, the file and its fingerprint, the venue and the address of the probe.
-  const data = /^(\/research\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
+  // The symbol picker names itself from parts that have entries ("All symbols, Symbols"); the bar size, the chart's
+  // spans (1D, 1W) and Fit stay as they are in Vietnamese.
+  const data = /^((All symbols|\d+ symbols?), Symbols$|Bar \d+[mhd]$|1[DW]$|Fit$|\/research\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
   return [...found].filter((text) => !exempt(text) && !data.test(text) && translate(text, "vi") === text).sort();
 }
 
