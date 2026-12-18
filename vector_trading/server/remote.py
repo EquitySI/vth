@@ -156,13 +156,9 @@ def _is_table_route(method: str, path: str) -> bool:
         return True
     if method == "POST" and path == "/api/v1/cli/stream":
         return True
+    if path.startswith("/api/v1/node/"):  # served by vth serve --node; a paired main only
+        return True
     return bool(method == "POST" and path.startswith("/api/v1/cli/") and path.endswith("/cancel"))
-
-
-UNAUTH_MSG = "a valid device token is required; pair this phone again with: vth remote pair"
-PAIR_INVALID_MSG = (
-    "the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair"
-)
 
 
 class RemoteAuthMiddleware:

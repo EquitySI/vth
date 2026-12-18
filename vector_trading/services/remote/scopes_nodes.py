@@ -1,7 +1,8 @@
 """The ``operator`` and ``worker`` scopes of distributed mode (Spec 28 section 3.2).
 
-- ``worker``: what a main may run at a worker it paired with. Wave 1 is the ready check only:
-  ``version`` and ``nodes ready``. Dispatched compute commands come with dispatch.
+- ``worker``: what a main may run at a worker it paired with through the gateway: ``version`` and
+  ``nodes ready``. Dispatched compute jobs go through the node routes of ``vth serve --node``
+  (``server/node_routes.py``), checked by ``services/dispatch/rules.py``.
 - ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads,
   plus starting backtests, optimizations and data downloads, paper control, schedules, halting an
   account and the job list. Never a live run, a key, an account's setup, pairing or devices.
