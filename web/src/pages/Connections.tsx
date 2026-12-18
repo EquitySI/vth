@@ -7,7 +7,7 @@ import { connectionsTabOf } from "../screens/connections/connections";
 
 const now = () => new Date().toISOString();
 
-/** Connections (S-28, Spec 16 section 18.27, Spec 38, `/connections`): the export keys, acting over MCP and the acting
+/** Connections (S-28, Spec 16 section 18.27, Spec 38, `/live/connectors?view=export`): the export keys, acting over MCP and the acting
  * log. A new key lives only in the state of its one dialog and is gone when the dialog closes. The open tab is in the
  * address (`?tab=acting`, section 13.2). */
 export function Connections() {

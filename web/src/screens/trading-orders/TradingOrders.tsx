@@ -60,9 +60,9 @@ export function TradingOrders({ api, now, navigate, filters, onFilters }: Tradin
       onMore={() => setRows((shown) => shown + ORDER_PAGE)}
       onRetry={book.retry}
       onRetryAccount={book.reread}
-      onAccounts={() => navigate("/connectors")}
-      onOpenAccount={(key) => navigate(`/connectors?account=${encodeURIComponent(key)}`)}
-      onNewOrder={(key) => navigate(`/connectors?account=${encodeURIComponent(key)}&ticket=1`)}
+      onAccounts={() => navigate("/live/accounts")}
+      onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}`)}
+      onNewOrder={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}&ticket=1`)}
       onAskCancel={setAsking}
       onConfirmCancel={confirm}
     />

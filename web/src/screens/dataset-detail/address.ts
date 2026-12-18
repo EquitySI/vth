@@ -139,5 +139,5 @@ export function exploreAddress(id: string, view: ExploreAddress): string {
   }
   set("facts", view.factsHidden ? "hidden" : null);
   const text = query.toString().replaceAll("%2C", ",").replaceAll("%3A", ":");
-  return `/datasets/${encodeURIComponent(id)}${text ? `?${text}` : ""}`;
+  return `/research/datasets/${encodeURIComponent(id)}${text ? `?${text}` : ""}`;
 }

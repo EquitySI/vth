@@ -90,7 +90,7 @@ const transport: Transport = {
 function renderAt(locale: Locale, address: string, library: Record<string, unknown>[] = LIBRARY) {
   localStorage.setItem(LOCALE_KEY, locale);
   setTransport({ ...transport, run: (argv, stdin) => (argv[0] === "alphas" && argv[1] === "library" ? Promise.resolve(ok({ items: library })) : transport.run(argv, stdin)) });
-  const list = alphasRoutes.filter((route) => route.path === "/alphas");
+  const list = alphasRoutes.filter((route) => route.path === "/research/alphas");
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -174,7 +174,7 @@ const library = () => screen.findByRole("region", { name: "Alphas" });
 
 describe("English stays the default", () => {
   it("Alphas", async () => {
-    renderAt("en", "/alphas");
+    renderAt("en", "/research/alphas");
     expect(await library()).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Alphas");
     expect(screen.getByRole("button", { name: /New alpha/ })).toBeTruthy();
@@ -188,34 +188,34 @@ describe("English stays the default", () => {
 
 describe("every text of the alpha screens has a Vietnamese entry", () => {
   it("the library, with an alpha with a universe, one with no backtest and one that does not load", async () => {
-    expect((await findings("/alphas", library)).join(" | ")).toBe("");
+    expect((await findings("/research/alphas", library)).join(" | ")).toBe("");
   });
 
   it("the library with two alphas ticked, and with a search that matches none", async () => {
-    renderAt("en", "/alphas?pool=ema_cross");
+    renderAt("en", "/research/alphas?pool=ema_cross");
     await library();
     expect(missing(textsOf(document.body)).join(" | ")).toBe("");
     cleanup();
-    expect((await findings("/alphas?q=nothing", () => screen.findByText("No alphas match this search"))).join(" | ")).toBe("");
+    expect((await findings("/research/alphas?q=nothing", () => screen.findByText("No alphas match this search"))).join(" | ")).toBe("");
   });
 
   it("the empty library", async () => {
-    expect((await findings("/alphas", () => screen.findByText("No alphas"), [])).join(" | ")).toBe("");
+    expect((await findings("/research/alphas", () => screen.findByText("No alphas"), [])).join(" | ")).toBe("");
   });
 
   it("the detail of an alpha over instruments, of one with a universe, of one with no backtest, and of one that is gone", async () => {
     const out: string[] = [];
     for (const name of ["ema_cross", "uni_alpha", "none_alpha"]) {
-      out.push(...(await findings(`/alphas?open=${name}`, () => screen.findByRole("dialog").then((box) => within(box).findByText(name === "none_alpha" ? "No backtest of this alpha yet" : name === "uni_alpha" ? "1 symbol is not downloaded" : "Latest backtest")))).map((text) => `${name}: ${text}`));
+      out.push(...(await findings(`/research/alphas?open=${name}`, () => screen.findByRole("dialog").then((box) => within(box).findByText(name === "none_alpha" ? "No backtest of this alpha yet" : name === "uni_alpha" ? "1 symbol is not downloaded" : "Latest backtest")))).map((text) => `${name}: ${text}`));
       cleanup();
     }
     expect(out.join(" | ")).toBe("");
-    expect((await findings("/alphas?open=gone_alpha", () => screen.findByText("There is no alpha named gone_alpha"))).join(" | ")).toBe("");
+    expect((await findings("/research/alphas?open=gone_alpha", () => screen.findByText("There is no alpha named gone_alpha"))).join(" | ")).toBe("");
   });
 
   it("the pool of two alphas, of one, of none, and with a ticked alpha that has no backtest", async () => {
     const out: string[] = [];
-    for (const address of ["/alphas?view=pool&pool=ema_cross,uni_alpha", "/alphas?view=pool&pool=ema_cross", "/alphas?view=pool", "/alphas?view=pool&pool=ema_cross,none_alpha"]) {
+    for (const address of ["/research/alphas?view=pool&pool=ema_cross,uni_alpha", "/research/alphas?view=pool&pool=ema_cross", "/research/alphas?view=pool", "/research/alphas?view=pool&pool=ema_cross,none_alpha"]) {
       out.push(...(await findings(address, () => screen.findByRole("tab", { name: /Pool/ }).then(() => new Promise((resolve) => setTimeout(resolve, 300))))).map((text) => `${address}: ${text}`));
       cleanup();
     }
@@ -225,7 +225,7 @@ describe("every text of the alpha screens has a Vietnamese entry", () => {
 
 describe("Vietnamese", () => {
   it("the library switches its chrome and keeps the quant terms", async () => {
-    renderAt("vi", "/alphas");
+    renderAt("vi", "/research/alphas");
     expect(await library()).toBeTruthy();
     expect(translate("Alphas", "vi")).not.toBe("");
     expect(body()).not.toContain("No alphas match");
@@ -237,7 +237,7 @@ describe("Vietnamese", () => {
   });
 
   it("the detail is in Vietnamese and keeps names and code as they are", async () => {
-    renderAt("vi", "/alphas?open=ema_cross");
+    renderAt("vi", "/research/alphas?open=ema_cross");
     const box = await screen.findByRole("dialog");
     await waitFor(() => expect(within(box).queryByText("Latest backtest")).toBeNull());
     expect(within(box).getByText(/register_alpha/)).toBeTruthy();
@@ -245,7 +245,7 @@ describe("Vietnamese", () => {
   });
 
   it("the pool is in Vietnamese and keeps its own Sharpe name", async () => {
-    renderAt("vi", "/alphas?view=pool&pool=ema_cross,uni_alpha");
+    renderAt("vi", "/research/alphas?view=pool&pool=ema_cross,uni_alpha");
     await screen.findByRole("region", { name: /Correlation of the pool|Tương quan/ });
     expect(body()).not.toContain("The pool is empty");
     expect(body()).not.toContain("Suggestions");

@@ -17,7 +17,7 @@ const listOf = async (request: Parameters<typeof cli>[0], market: string) => {
 };
 
 test("the Symbols link of a market row opens its list, with the header, the values and the state of its datasets", async ({ page }) => {
-  await page.goto("/datasets?q=dnse_futures_1d");
+  await page.goto("/research/datasets?q=dnse_futures_1d");
   const row = page.getByRole("row").filter({ hasText: "dnse_futures_1d" });
   await row.getByRole("button", { name: /Symbols/ }).click();
   await expect(page).toHaveURL(/\/datasets\/lists\/dnse_futures$/);
@@ -36,7 +36,7 @@ test("the Symbols link of a market row opens its list, with the header, the valu
 
 test("Reset to default asks first, and Keep my list sends nothing", async ({ page, request }) => {
   const before = await listOf(request, "binance_spot");
-  await page.goto("/datasets/lists/binance_spot");
+  await page.goto("/research/datasets/lists/binance_spot");
   await expect(page.getByRole("table", { name: "Symbols" })).toBeVisible();
   await page.getByRole("button", { name: "Reset to default" }).click();
   const dialog = page.getByRole("dialog", { name: "Go back to the top 100?" });
@@ -50,7 +50,7 @@ test("Reset to default asks first, and Keep my list sends nothing", async ({ pag
 test("Remove takes a symbol off the list, the page shows it taken off, and `data markets list` shows it gone", async ({ page, request }) => {
   const before = await listOf(request, "binance_perp");
   expect(before?.symbols.map((entry) => entry.symbol)).toContain("SOLUSDT");
-  await page.goto("/datasets/lists/binance_perp");
+  await page.goto("/research/datasets/lists/binance_perp");
   const table = page.getByRole("table", { name: "Symbols" });
   await table.getByRole("row").filter({ hasText: "SOLUSDT" }).getByRole("checkbox").check();
   await page.getByRole("button", { name: "Remove 1" }).click();

@@ -62,7 +62,7 @@ const row = (page: Page, name: string) => table(page).locator("tbody tr").filter
 
 test("the library lists the seeded alphas with the metrics of their latest run and the data line of a universe", async ({ page }) => {
   const outside = watchOutside(page);
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await expect(row(page, "e2e_momentum")).toBeVisible();
   for (const name of ["e2e_reversion", "sample_momentum"]) await expect(row(page, name)).toBeVisible();
   // the five items of the metrics line: a percentage for the return, the drawdown, the fee, the win rate
@@ -78,7 +78,7 @@ test("the library lists the seeded alphas with the metrics of their latest run a
 });
 
 test("search and sort stay in the address, and the addresses of today still work", async ({ page }) => {
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await page.getByRole("textbox", { name: "Search alphas" }).fill("e2e_rev");
   await expect(page).toHaveURL(/\/alphas\?q=e2e_rev$/);
   await expect(row(page, "e2e_reversion")).toBeVisible();
@@ -89,15 +89,15 @@ test("search and sort stay in the address, and the addresses of today still work
   await table(page).getByRole("button", { name: /^Sharpe/ }).click();
   await expect(page).toHaveURL(/\/alphas\?sort=sharpe_ratio&dir=desc$/);
   // `?tab=pool` lands on `?view=pool`, and `?open=<name>` opens the detail
-  await page.goto("/alphas?tab=pool&pool=e2e_momentum,e2e_reversion");
+  await page.goto("/research/alphas?tab=pool&pool=e2e_momentum,e2e_reversion");
   await expect(page).toHaveURL(/\/alphas\?pool=e2e_momentum,e2e_reversion&view=pool$/);
-  await page.goto("/alphas?open=e2e_reversion");
+  await page.goto("/research/alphas?open=e2e_reversion");
   await expect(page.getByRole("dialog").getByText("Latest backtest")).toBeVisible();
 });
 
 test("the detail shows the description, the latest run with its curve, the parameters, the source and the runs", async ({ page }) => {
   const outside = watchOutside(page);
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await page.getByRole("button", { name: /Open alpha e2e_momentum/ }).click();
   await expect(page).toHaveURL(/\/alphas\?open=e2e_momentum$/);
   const dialog = page.getByRole("dialog");
@@ -115,7 +115,7 @@ test("the detail shows the description, the latest run with its curve, the param
 });
 
 test("an alpha with no backtest says so, with Open in Studio, and one with a universe names its data", async ({ page }) => {
-  await page.goto("/alphas?open=e2e_universe");
+  await page.goto("/research/alphas?open=e2e_universe");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("No backtest of this alpha yet")).toBeVisible();
   await expect(dialog.getByText("binance_spot_1d").first()).toBeVisible();
@@ -128,7 +128,7 @@ test("an alpha with no backtest says so, with Open in Studio, and one with a uni
 
 test("two alphas added to the pool show the heat map, the members and the weighted pool", async ({ page }) => {
   const outside = watchOutside(page);
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await page.getByRole("checkbox", { name: "Tick alpha e2e_momentum for the pool" }).check();
   await page.getByRole("checkbox", { name: "Tick alpha e2e_reversion for the pool" }).check();
   await expect(page.getByText("2 of 40 ticked for the pool")).toBeVisible();
@@ -148,19 +148,19 @@ test("two alphas added to the pool show the heat map, the members and the weight
 });
 
 test("the pool of one alpha has its figures and no heat map, and an empty pool says so", async ({ page }) => {
-  await page.goto("/alphas?view=pool&pool=e2e_momentum");
+  await page.goto("/research/alphas?view=pool&pool=e2e_momentum");
   await expect(page.getByText("Pool Sharpe (252-day year)")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("One alpha is in the pool")).toBeVisible();
   await expect(page.getByRole("region", { name: "Correlation of the pool" })).toHaveCount(0);
   await shot(page, "pool-one");
-  await page.goto("/alphas?view=pool&pool=");
+  await page.goto("/research/alphas?view=pool&pool=");
   await expect(page.getByText("The pool is empty")).toBeVisible();
   await expect(page.getByText("Tick alphas in the Library to add them.")).toBeVisible();
   await shot(page, "pool-empty");
 });
 
 test("Add to pool in the detail puts the alpha in the address", async ({ page }) => {
-  await page.goto("/alphas?open=e2e_momentum");
+  await page.goto("/research/alphas?open=e2e_momentum");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Latest backtest")).toBeVisible();
   await dialog.getByRole("button", { name: "Add to pool" }).click();
@@ -169,7 +169,7 @@ test("Add to pool in the detail puts the alpha in the address", async ({ page })
 });
 
 test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }) => {
-  await page.goto("/alphas?view=pool&pool=e2e_momentum,e2e_reversion");
+  await page.goto("/research/alphas?view=pool&pool=e2e_momentum,e2e_reversion");
   const combiner = page.getByTestId("combiner");
   await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 30_000 });
   await expect(combiner.getByText("Diversification ratio", { exact: true })).toBeVisible();
@@ -206,7 +206,7 @@ async function refuseMarkets(page: Page): Promise<{ asked: number }> {
 test("new alpha with no network: the templates show at once, and the markets list fails beside the picker only", async ({ page }) => {
   const markets = await refuseMarkets(page);
   const started = Date.now();
-  await page.goto("/alphas/new");
+  await page.goto("/research/alphas/new");
   // the templates and the file preview do not wait for the markets list
   await expect(page.getByRole("radio", { name: /Trend/ })).toBeVisible({ timeout: 5_000 });
   expect(Date.now() - started).toBeLessThan(5_000);
@@ -231,7 +231,7 @@ test("new alpha with no network: the templates show at once, and the markets lis
 test("new alpha with no network: a local dataset is listed, a symbol is chosen and the alpha is created (QA-05 N-02)", async ({ page, request }) => {
   const markets = await refuseMarkets(page);
   const outside = watchOutside(page);
-  await page.goto("/alphas/new");
+  await page.goto("/research/alphas/new");
   // Data starts from the datasets of this PC: the sample panel and the lists of the broker markets, with the markets call refused
   const sample = page.getByRole("checkbox", { name: /^sample_panel \(local dataset\)/ });
   await expect(sample).toBeVisible({ timeout: 5_000 });
@@ -260,7 +260,7 @@ test("new alpha with no network: a local dataset is listed, a symbol is chosen a
 });
 
 test("new alpha: when the markets list answers it adds its entries and lists nothing twice", async ({ page }) => {
-  await page.goto("/alphas/new");
+  await page.goto("/research/alphas/new");
   await expect(page.getByRole("checkbox", { name: /^Binance Spot/ })).toHaveCount(1, { timeout: 30_000 });
   await expect(page.getByText(/Reading the markets list/)).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByRole("checkbox", { name: /^Binance Spot/ })).toHaveCount(1);

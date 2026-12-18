@@ -113,8 +113,8 @@ function DoneCard({ view, actions }: { view: ExamplesView; actions: ExamplesActi
         <Text>{`All ${view.status?.done ?? EXAMPLE_STEPS.length} steps are done: ${createdLine(view.created)}. Nothing left this PC.`}</Text>
         <Stack direction="row" gap={2} wrap>
           {actions.onOpenGuide ? <Button label="Open the guide" icon="book" onPress={actions.onOpenGuide} /> : null}
-          <Button label="Open the runs" variant="secondary" icon="runs" onPress={() => actions.onOpen("/runs")} />
-          <Button label="Open the bots" variant="secondary" icon="bot" onPress={() => actions.onOpen("/bots")} />
+          <Button label="Open the runs" variant="secondary" icon="runs" onPress={() => actions.onOpen("/research/runs")} />
+          <Button label="Open the bots" variant="secondary" icon="bot" onPress={() => actions.onOpen("/agents")} />
         </Stack>
         <Text size="sm" tone="muted">{guideLine(view)}</Text>
       </Stack>

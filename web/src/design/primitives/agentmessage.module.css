@@ -1,0 +1,94 @@
+/* A message between two agents: a card with a rail on the start side, unlike a bubble. */
+.card {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-inline-start: var(--space-1) solid var(--color-status-info-fill);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.card[data-direction="incoming"] {
+  border-inline-start-color: var(--color-status-success-fill);
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.names {
+  align-items: center;
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arrow {
+  color: var(--color-text-muted);
+  flex: none;
+}
+
+.state {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  padding: 0 var(--space-2);
+}
+
+.state[data-state="replied"] {
+  background: var(--color-status-success-bg);
+  border-color: transparent;
+  color: var(--color-status-success);
+}
+
+.state[data-state="failed"] {
+  background: var(--color-status-danger-bg);
+  border-color: transparent;
+  color: var(--color-status-danger);
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.open {
+  align-items: center;
+  color: var(--color-text-link);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  min-height: var(--target-min);
+  text-decoration: none;
+  width: fit-content;
+}
+
+.open:hover,
+.open:focus-visible {
+  text-decoration: underline;
+}
+
+.open[data-touch] {
+  min-height: var(--target-touch);
+}

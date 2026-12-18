@@ -202,7 +202,7 @@ function Ready(props: StrategyBuilderProps & { state: ScreenState<BuilderOptions
     saving.current = true;
     dispatchSave({ type: "send" });
     api.save(fit.run, nameOf(save), save.note.trim()).then(
-      (version) => navigate(`/strategies/${encodeURIComponent(version.strategy)}?version=${version.version}`),
+      (version) => navigate(`/research/strategies/${encodeURIComponent(version.strategy)}?version=${version.version}`),
       (error: unknown) => {
         saving.current = false;
         dispatchSave({ type: "refused", error: toErrorView(error) });

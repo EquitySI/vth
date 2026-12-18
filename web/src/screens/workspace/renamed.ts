@@ -1,0 +1,92 @@
+// The old addresses of the app and where each is served now (the URL tree of UX-08c). A link, a bookmark, an alert or
+// a reply of an agent that still names an old address opens the same page: the route of the old address replaces
+// itself with the new one, its query and fragment kept.
+
+/** The query of `params` as a string with its `?`, empty when it has none. */
+function queryOf(params: URLSearchParams): string {
+  const text = params.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
+/** The address an old one is now served at, with its query and fragment kept: `/alphas` became `/research/alphas`,
+ * `/connectors` became `/live/accounts`, `/trading` became `/live`, `/bots*` became `/agents*`. null when the address
+ * is not an old one. */
+export function renamedAddress(address: string): string | null {
+  const hash = address.indexOf("#");
+  const fragment = hash === -1 ? "" : address.slice(hash);
+  const body = hash === -1 ? address : address.slice(0, hash);
+  const end = body.indexOf("?");
+  const path = end === -1 ? body : body.slice(0, end);
+  const raw = end === -1 ? "" : body.slice(end);
+  const query = new URLSearchParams(raw);
+  // The query as it was written, where the new address keeps it whole.
+  const rest = `${raw === "?" ? "" : raw}${fragment}`;
+  const word = (root: string): boolean => path === root || path.startsWith(`${root}/`);
+
+  if (path === "/trading") {
+    return `/live${rest}`;
+  }
+  if (word("/bots")) {
+    return `/agents${path.slice("/bots".length)}${rest}`;
+  }
+  if (path === "/schedules") {
+    return `/agents/schedules${rest}`;
+  }
+  if (path === "/research") {
+    return `/research/summary${rest}`;
+  }
+  for (const root of ["/alphas", "/strategies", "/runs", "/datasets", "/profiles", "/optimize"]) {
+    if (word(root)) {
+      return `/research${path}${rest}`;
+    }
+  }
+  if (path === "/ohlcv") {
+    // The OHLCV store's address (D-122): the datasets that are downloaded.
+    query.set("state", "downloaded");
+    return `/research/datasets${queryOf(query)}${fragment}`;
+  }
+  if (path === "/connectors") {
+    return `/live/accounts${rest}`;
+  }
+  if (path === "/connections") {
+    query.delete("view");
+    return `/live/connectors${queryOf(new URLSearchParams([["view", "export"], ...query]))}${fragment}`;
+  }
+  if (path === "/paper") {
+    // The paper session folds into the research lists (plan decision 3).
+    return `/research/alphas${fragment}`;
+  }
+  if (path === "/settings" && query.has("section")) {
+    const section = query.get("section");
+    query.delete("section");
+    if (section && !query.has("tab")) {
+      query.set("tab", section);
+    }
+    return `/settings${queryOf(query)}${fragment}`;
+  }
+  if (/^\/(?:research|live)\/boards\/[^/]+$/.test(path)) {
+    // A board of the old Research and Live pages: its plugin's page is found on Plugins.
+    return `/plugins${fragment}`;
+  }
+  return null;
+}
+
+/** The old addresses the route table serves only to send them on, as route paths. */
+export const RENAMED_PATHS: readonly string[] = [
+  "/alphas/*",
+  "/bots/*",
+  "/connections",
+  "/connectors",
+  "/datasets/*",
+  "/live/boards/:id",
+  "/ohlcv",
+  "/optimize/*",
+  "/paper",
+  "/profiles/*",
+  "/research",
+  "/research/boards/:id",
+  "/runs/*",
+  "/schedules",
+  "/strategies/*",
+  "/trading",
+];

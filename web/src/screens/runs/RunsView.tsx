@@ -151,7 +151,7 @@ function RunsList(props: RunsViewProps) {
   if (state.status === "empty") {
     return (
       <Screen title="Runs" aside={aside}>
-        <EmptyState icon="runs" title="No runs yet" action={{ label: "Open Alpha Studio", onPress: () => props.onAddress("/alphas") }}>
+        <EmptyState icon="runs" title="No runs yet" action={{ label: "Open Alpha Studio", onPress: () => props.onAddress("/research/alphas") }}>
           <Text tone="muted">Start a backtest from Alpha Studio. Each run you start appears here with its metrics and curves.</Text>
         </EmptyState>
       </Screen>
@@ -313,7 +313,7 @@ function RunsTable(props: RunsViewProps & { runs: Run[]; sort: RunsSort }) {
       sortable: true,
       keep: true,
       cell: (run) => (
-        <Button label={run.alpha} variant="link" context="in the Alpha library" onPress={() => props.onAddress(`/alphas?alpha=${encodeURIComponent(run.alpha)}`)} />
+        <Button label={run.alpha} variant="link" context="in the Alpha library" onPress={() => props.onAddress(`/research/alphas?alpha=${encodeURIComponent(run.alpha)}`)} />
       ),
     },
     // A narrow pane leaves it out.

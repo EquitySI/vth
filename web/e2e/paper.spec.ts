@@ -109,7 +109,7 @@ test("paper: Stop asks first, and ends the session", async ({ page, request }) =
 });
 
 test("studio: risk controls and compare show raw, managed and benchmark", async ({ page }) => {
-  await page.goto("/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum");
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await page.getByRole("button", { name: /Risk controls/ }).click();
   await page.getByLabel("Stop loss %").fill("3");

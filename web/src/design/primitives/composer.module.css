@@ -1,0 +1,584 @@
+.composer {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  position: relative;
+}
+
+.box {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  position: relative;
+}
+
+/* The box is the text area's focus ring. */
+.box:has(.field:focus-visible) {
+  border-color: var(--color-border-focus);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-border-focus);
+}
+
+.box[data-disabled] {
+  background: var(--color-bg-raised);
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  max-height: 168px;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-1) 0;
+}
+
+/* The text and the marks behind it share one box and one font, so a chip drawn behind lands under its words. */
+.text {
+  min-width: 0;
+  position: relative;
+}
+
+.backdrop,
+.field {
+  font: inherit;
+  line-height: var(--line-height-normal);
+  overflow-wrap: break-word;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  white-space: pre-wrap;
+  width: 100%;
+}
+
+.backdrop {
+  color: transparent;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: absolute;
+}
+
+.chip {
+  background: var(--color-bg-highlight);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--color-border-default);
+  color: transparent;
+}
+
+.field {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  display: block;
+  max-height: calc(var(--line-height-normal) * 8em + var(--space-3));
+  min-height: calc(var(--line-height-normal) * 1em + var(--space-3));
+  overflow-y: auto;
+  position: relative;
+  resize: none;
+}
+
+.field:focus-visible {
+  outline: none;
+}
+
+.field:disabled {
+  color: var(--color-text-muted);
+}
+
+.field::placeholder {
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 1023px) {
+  .field {
+    min-height: var(--target-touch);
+  }
+}
+
+.tools {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.toolsStart {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.toolsEnd {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.go {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.send,
+.queue {
+  align-items: center;
+  background: var(--color-action-primary);
+  border: 0;
+  color: var(--color-text-on-action);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  height: var(--target-control);
+  justify-content: center;
+}
+
+.send {
+  border-radius: var(--radius-pill);
+  padding: 0;
+  width: var(--target-control);
+}
+
+.queue {
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  padding: 0 var(--space-3) 0 var(--space-2);
+}
+
+.send[data-touch],
+.queue[data-touch] {
+  height: var(--target-touch);
+}
+
+.send[data-touch] {
+  width: var(--target-touch);
+}
+
+.queue[data-touch] {
+  min-width: var(--target-touch);
+}
+
+.send:hover:not(:disabled),
+.queue:hover:not(:disabled) {
+  background: var(--color-action-primary-active);
+}
+
+/* Grey while there is nothing to send. */
+.send:disabled,
+.queue:disabled {
+  background: var(--color-bg-hover);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.footnote {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-4);
+  margin: 0;
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.where {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  max-width: 50%;
+}
+
+.where span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One line, never wrapped: the page context is sent in the background. */
+.hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- the Page context switch ---- */
+
+.context {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.context[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.context:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.context[aria-checked="true"] {
+  color: var(--color-text-default);
+}
+
+.track {
+  background: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  display: inline-block;
+  flex: none;
+  height: 14px;
+  position: relative;
+  width: 24px;
+}
+
+.context[aria-checked="true"] .track {
+  background: var(--color-action-primary);
+}
+
+.thumb {
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-pill);
+  height: 10px;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  position: absolute;
+  transition: transform var(--duration-fast);
+  width: 10px;
+}
+
+.context[aria-checked="true"] .thumb {
+  transform: translateX(10px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thumb {
+    transition: none;
+  }
+}
+
+/* A narrow composer keeps the icon and the switch; the word stays the button's name. */
+@container (max-width: 520px) {
+  .contextWord {
+    display: none;
+  }
+}
+
+/* ---- the usage ring ---- */
+
+.usageTools {
+  display: inline-flex;
+}
+
+.usageFoot {
+  display: none;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.usageFoot .ring {
+  height: var(--target-min);
+  width: var(--target-min);
+}
+
+.usageFoot .ringTip {
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+}
+
+/* The Queue button shows its clock and no word where the toolbar is tight, so the model name keeps its room. */
+.queueNarrow {
+  display: none;
+}
+
+/* A narrow box: the hint takes a line of its own under the place and the ring, and may wrap there instead of being cut. */
+@container (max-width: 520px) {
+  .footnote {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .hint {
+    flex: 1 1 100%;
+    order: 3;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .usageFoot {
+    order: 2;
+  }
+}
+
+/* No room for it among the tools: it goes to the end of the line under the box. */
+@container (max-width: 400px) {
+  .usageTools {
+    display: none;
+  }
+
+  .queueWord {
+    display: none;
+  }
+
+  /* Queue and Stop together leave the model name no room: they go to a line of their own instead of cutting it. */
+  .toolsEnd {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .tools {
+    align-items: flex-start;
+  }
+
+  .queue {
+    min-width: var(--target-control);
+    padding: 0 var(--space-2);
+  }
+
+  .queueWide {
+    display: none;
+  }
+
+  .queueNarrow {
+    display: inline-flex;
+  }
+
+  .usageFoot {
+    display: inline-flex;
+  }
+}
+
+.composer[data-platform="app"] .usageTools {
+  display: none;
+}
+
+.composer[data-platform="app"] .usageFoot {
+  display: inline-flex;
+}
+
+.ringBox {
+  display: inline-flex;
+  flex: none;
+  position: relative;
+}
+
+.ring {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: default;
+  display: inline-flex;
+  height: var(--target-control);
+  justify-content: center;
+  padding: 0;
+  width: var(--target-control);
+}
+
+.ring:hover {
+  background: var(--color-bg-hover);
+}
+
+/* On a touch screen the ring is a 44 px target; the extra size hangs over the line it sits on instead of making it taller. */
+.ring[data-touch],
+.usageFoot .ring[data-touch] {
+  height: var(--target-touch);
+  margin: calc((var(--target-min) - var(--target-touch)) / 2);
+  width: var(--target-touch);
+}
+
+.ring[data-tone="warning"] {
+  color: var(--color-status-warning);
+}
+
+.ring[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.ringTrack {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 2;
+}
+
+.ringValue {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.ringTip {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  inset-block-end: calc(100% + var(--space-2));
+  inset-inline-start: 0;
+  padding: var(--space-2) var(--space-3);
+  pointer-events: none;
+  position: absolute;
+  white-space: nowrap;
+  z-index: var(--z-tooltip);
+}
+
+/* ---- the mention menu ---- */
+
+.mention {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elevation-popover);
+  inset-block-end: calc(100% + var(--space-2));
+  inset-inline: 0;
+  padding: var(--space-1);
+  position: absolute;
+  z-index: var(--z-popover);
+}
+
+.mentionList {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.mentionHeader {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+
+.mentionHelp {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.mentionUsage {
+  color: var(--color-text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.mentionItem[data-disabled] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.mentionGroup {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+
+.mentionItem {
+  align-items: center;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  gap: var(--space-3);
+  min-height: var(--target-row);
+  padding: var(--space-1) var(--space-3);
+}
+
+[data-platform="app"] .mentionItem {
+  min-height: var(--target-touch);
+}
+
+.mentionItem[data-active] {
+  background: var(--color-bg-highlight);
+}
+
+.mentionLabel {
+  flex: none;
+}
+
+.mentionDetail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mentionEmpty {
+  color: var(--color-text-muted);
+  padding: var(--space-3);
+}
+
+/* ---- drop to attach ---- */
+
+.drop {
+  align-items: center;
+  background: var(--color-bg-canvas);
+  border: var(--border-width-focus) dashed var(--color-border-focus);
+  border-radius: var(--radius-xl);
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-2);
+  justify-content: center;
+  opacity: 0.9;
+  pointer-events: none;
+  position: fixed;
+  z-index: var(--z-sidebar);
+}
+
+/* A phone's tools are 44 px targets: the gaps give way so the model keeps its name. */
+.composer[data-platform="app"] .tools,
+.composer[data-platform="app"] .toolsEnd {
+  gap: 0;
+}
+
+.composer[data-platform="app"] .context {
+  padding: 0 var(--space-2);
+}
+
+/* The app: the field they write in has the cards' surface and corners. */
+.composer[data-platform="app"] .box {
+  border-color: var(--color-app-line);
+  border-radius: var(--app-card-radius);
+}
+
+.composer[data-platform="app"] .box:has(.field:focus-visible) {
+  border-color: var(--color-border-focus);
+}

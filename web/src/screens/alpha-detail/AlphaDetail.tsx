@@ -17,7 +17,7 @@ export interface AlphaDetailProps {
   /** Close the dialog (PC), or go back to the library (phone). */
   onClose: () => void;
   onTogglePool?: () => void;
-  /** Go to an address of this app: "/runs/r_67341871", "/alphas/mom_demo". */
+  /** Go to an address of this app: "/research/runs/r_67341871", "/research/alphas/mom_demo". */
   onNavigate: (address: string) => void;
 }
 

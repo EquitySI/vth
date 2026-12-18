@@ -1,0 +1,95 @@
+.card {
+  align-items: stretch;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--app-card-radius, var(--radius-lg));
+  box-sizing: border-box;
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: var(--space-2);
+  min-height: var(--target-touch);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  width: 100%;
+}
+
+.card:hover {
+  background: var(--color-bg-hover);
+}
+
+.card:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.card[data-current] {
+  background: var(--color-bg-highlight);
+  border-color: var(--color-text-default);
+}
+
+.card[data-muted] > .top > .titles {
+  color: var(--color-text-muted);
+}
+
+.top {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.titles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-text-default);
+  display: -webkit-box;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.foot {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.engine {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+  min-width: 0;
+}

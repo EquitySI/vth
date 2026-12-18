@@ -313,14 +313,14 @@ describe("operations pages", () => {
     expect(h1()).toBe("Accounts");
     expect(await screen.findByRole("button", { name: "Add account" })).toBeTruthy();
     cleanup();
-    renderIn("en", <Connectors />, "/connectors?account=demo:main", true);
+    renderIn("en", <Connectors />, "/live/accounts?account=demo:main", true);
     expect(await screen.findByText("Balances and positions")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Halt account demo:main" })).toBeTruthy();
     noRawKeys();
   });
 
   it("Accounts in Vietnamese keeps Halt, dry run, order and SANDBOX terms", async () => {
-    renderIn("vi", <Connectors />, "/connectors?account=demo:main", true);
+    renderIn("vi", <Connectors />, "/live/accounts?account=demo:main", true);
     expect(await screen.findByText("Số dư và vị thế")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Halt/ })).toBeTruthy();
     expect(body()).not.toContain("Balances and positions");
@@ -328,7 +328,7 @@ describe("operations pages", () => {
   });
 
   it("Bots in Vietnamese", async () => {
-    renderIn("vi", <Bots />, "/bots", true);
+    renderIn("vi", <Bots />, "/agents", true);
     expect(await screen.findByRole("heading", { level: 2, name: "Chief of staff" })).toBeTruthy();
     expect(h1()).toBe("Bots");
     expect(screen.getByRole("button", { name: "Bot mới" })).toBeTruthy();
@@ -347,8 +347,8 @@ describe("operations pages", () => {
   it("BotWorkspace translates its tabs, its buttons and the words of Enable and Disable", async () => {
     renderIn(
       "vi",
-      <Routes><Route path="/bots/:id" element={<BotWorkspace />} /></Routes>,
-      "/bots/helper",
+      <Routes><Route path="/agents/:id" element={<BotWorkspace />} /></Routes>,
+      "/agents/helper",
       true,
     );
     expect(await screen.findByRole("tab", { name: "Tổng quan" })).toBeTruthy();

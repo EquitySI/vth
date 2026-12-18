@@ -118,7 +118,7 @@ function Probe() {
   );
 }
 
-function open(address = "/strategies", items: StrategyRow[] = [CORE, TREND], gate: Pc["gate"] = null) {
+function open(address = "/research/strategies", items: StrategyRow[] = [CORE, TREND], gate: Pc["gate"] = null) {
   pc = { items, calls: [], gate, failing: false };
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...strategiesRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
@@ -180,11 +180,11 @@ describe("the list", () => {
   it("opens a strategy from its name and the builder from New strategy", async () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: /^crypto_core/ }));
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core"));
     cleanup();
     open();
     fireEvent.click(await screen.findByRole("button", { name: "New strategy" }));
-    await waitFor(() => expect(address()).toBe("/strategies/new"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/new"));
   });
 
   it("puts the search and the sort in the address, and opens from them", async () => {
@@ -194,28 +194,28 @@ describe("the list", () => {
     expect(names()).toEqual(["crypto_core", "trend_only"]);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search strategies" }), { target: { value: "alts" } });
     // A search is one entry in the address, written when the typing rests.
-    expect(address()).toBe("/strategies");
+    expect(address()).toBe("/research/strategies");
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
-    expect(address()).toBe("/strategies?q=alts");
+    expect(address()).toBe("/research/strategies?q=alts");
     expect(names()).toEqual(["trend_only"]);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search strategies" }), { target: { value: "" } });
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
     choose("Sort by", "Name");
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
-    expect(address()).toBe("/strategies?sort=name");
+    expect(address()).toBe("/research/strategies?sort=name");
     expect(names()).toEqual(["crypto_core", "trend_only"]);
     choose("Sort by", "Smallest drawdown");
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
-    expect(address()).toBe("/strategies?sort=drawdown");
+    expect(address()).toBe("/research/strategies?sort=drawdown");
     expect(names()).toEqual(["crypto_core", "trend_only"]);
     choose("Sort by", "Newest version");
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
     // A value at its default is left out of the address.
-    expect(address()).toBe("/strategies");
+    expect(address()).toBe("/research/strategies");
   });
 
   it("opens an address with a search and a sort in the page", async () => {
-    open("/strategies?q=binance&sort=sharpe");
+    open("/research/strategies?q=binance&sort=sharpe");
     await screen.findByRole("button", { name: /^crypto_core/ });
     expect(screen.getByRole("searchbox", { name: "Search strategies" })).toHaveValue("binance");
     expect(names()).toEqual(["crypto_core", "trend_only"]);
@@ -224,25 +224,25 @@ describe("the list", () => {
   });
 
   it("says so when nothing matches the search, with a way to clear it", async () => {
-    open("/strategies?q=nothing_like_this");
+    open("/research/strategies?q=nothing_like_this");
     expect(await screen.findByText("No strategy matches")).toBeInTheDocument();
     press("Clear search");
     await waitFor(() => expect(screen.getByRole("button", { name: /^crypto_core/ })).toBeInTheDocument());
   });
 
   it("says what to do when there is no strategy", async () => {
-    open("/strategies", []);
+    open("/research/strategies", []);
     expect(await screen.findByText("No strategies yet")).toBeInTheDocument();
     expect(screen.getByText("Combine alphas into one with New strategy.")).toBeInTheDocument();
     press("New strategy");
-    await waitFor(() => expect(address()).toBe("/strategies/new"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/new"));
   });
 
   it("says so, with Try again, when the list does not load", async () => {
     open();
     cleanup();
     pc = { items: [CORE], calls: [], gate: null, failing: true };
-    router = createMemoryRouter(strategiesRoutes, { initialEntries: ["/strategies"] });
+    router = createMemoryRouter(strategiesRoutes, { initialEntries: ["/research/strategies"] });
     render(
       <I18nProvider>
         <I18nBridge>
@@ -286,7 +286,7 @@ describe("the read every 30 s", () => {
     open();
     await screen.findByRole("button", { name: /^crypto_core/ });
     fireEvent.click(screen.getByRole("button", { name: "New strategy" }));
-    await waitFor(() => expect(address()).toBe("/strategies/new"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/new"));
     const closed = listCalls().length;
     await act(async () => void (await vi.advanceTimersByTimeAsync(95_000)));
     expect(listCalls().length).toBe(closed);
@@ -296,7 +296,7 @@ describe("the read every 30 s", () => {
 describe("loading", () => {
   it("draws the loading part as a table, with its name, on the first read, then the rows", async () => {
     let release = (): void => undefined;
-    open("/strategies", [CORE], () => new Promise<void>((resolve) => (release = resolve)));
+    open("/research/strategies", [CORE], () => new Promise<void>((resolve) => (release = resolve)));
     expect(await screen.findByRole("status", { name: "Loading the strategies" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^crypto_core/ })).toBeNull();
     release();
@@ -322,7 +322,7 @@ describe("loading", () => {
 describe("Vietnamese", () => {
   it("says the empty list in Vietnamese, from the catalogs of the strategies files", async () => {
     localStorage.setItem(LOCALE_KEY, "vi");
-    open("/strategies", []);
+    open("/research/strategies", []);
     expect(await screen.findByText("Chưa có chiến lược")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Chiến lược mới" })).toBeInTheDocument();
   });
@@ -330,7 +330,7 @@ describe("Vietnamese", () => {
 
 describe("no switching of a version", () => {
   it("sends no `strategies assign`, `unassign` or `history`, and offers no switch", async () => {
-    open("/strategies?q=core");
+    open("/research/strategies?q=core");
     await screen.findByRole("button", { name: /^crypto_core/ });
     expect(screen.queryByRole("button", { name: /Switch/ })).toBeNull();
     expect(pc.calls.filter((argv) => argv[0] === "strategies" && ["assign", "unassign", "history"].includes(argv[1] ?? ""))).toEqual([]);
@@ -342,8 +342,8 @@ describe("the model of the list", () => {
   it("reads and writes its address with the defaults left out", () => {
     expect(listPlaceOf(new URLSearchParams("q=core&sort=name"))).toEqual({ q: "core", sort: "name" });
     expect(listPlaceOf(new URLSearchParams("sort=bogus"))).toEqual({ q: "", sort: "newest" });
-    expect(listAddressOf({ q: "", sort: "newest" })).toBe("/strategies");
-    expect(listAddressOf({ q: "a b", sort: "sharpe" })).toBe("/strategies?q=a+b&sort=sharpe");
+    expect(listAddressOf({ q: "", sort: "newest" })).toBe("/research/strategies");
+    expect(listAddressOf({ q: "a b", sort: "sharpe" })).toBe("/research/strategies?q=a+b&sort=sharpe");
   });
 
   it("sorts by what the command sent, the largest first, and a figure that is not there last", () => {

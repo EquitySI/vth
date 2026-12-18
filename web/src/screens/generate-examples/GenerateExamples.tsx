@@ -78,8 +78,8 @@ function Offer({ view, actions }: { view: ExamplesView; actions: ExamplesActions
         <Stack gap={3}>
           <Text>{`The examples were generated${view.status.at ? ` on ${formatDateTime(view.status.at)} UTC` : ""}: ${view.status.done} steps done${view.status.failed > 0 ? `, ${view.status.failed} failed` : ""}.`}</Text>
           <Stack direction="row" gap={2} wrap>
-            <Button label="Open the runs" icon="runs" onPress={() => actions.onOpen("/runs")} />
-            <Button label="Open the bots" variant="secondary" icon="bot" onPress={() => actions.onOpen("/bots")} />
+            <Button label="Open the runs" icon="runs" onPress={() => actions.onOpen("/research/runs")} />
+            <Button label="Open the bots" variant="secondary" icon="bot" onPress={() => actions.onOpen("/agents")} />
             {actions.onOpenGuide ? <Button label="Open the guide" variant="secondary" icon="book" onPress={actions.onOpenGuide} /> : null}
           </Stack>
           <Text size="sm" tone="muted">{guideLine(view)}</Text>

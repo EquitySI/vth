@@ -574,4 +574,21 @@ export const system: Readonly<Record<string, string>> = {
 
   // tutorial: what a step's button is about
   "of step {n}": "của bước {}",
+
+  // The design's words this file did not have yet (UX-08c).
+  "{n} Choose a dataset by its name, such as binance_ohlcv_1d. The symbols come from its list.": "{} Chọn một dataset theo tên, ví dụ binance_ohlcv_1d. Danh sách mã lấy từ danh sách của nó.",
+  "{n} Give it a name and choose its data: bar size, datasets and symbols.": "{} Đặt tên và chọn dữ liệu: khung bar, dataset và mã.",
+  "Alphas, runs, datasets and agents show up here after you open their pages. Nothing is cached yet.": "Alpha, lượt chạy, dataset và agent hiện ở đây sau khi bạn mở trang của chúng. Chưa có gì trong cache.",
+  "Search screens, commands, alphas, runs, datasets and agents": "Tìm màn hình, lệnh, alpha, lượt chạy, dataset và agent",
+  "Show or hide the Agent Dock": "Hiện hoặc ẩn Agent Dock",
+  "Try part of a name. The palette searches the screens, the commands, and the alphas, runs, datasets and agents you opened before.": "Thử gõ một phần tên. Bảng lệnh tìm trong màn hình, lệnh, và các alpha, lượt chạy, dataset, agent bạn đã mở.",
+  "Ask an agent": "Hỏi agent",
+  "Idle {n} days, revoked in {n} days": "Nghỉ {} ngày, thu hồi sau {} ngày",
+  "{n} proposals": "{} đề xuất",
+  "Export access": "Quyền xuất dữ liệu",
+  "Connectors page": "Trang Connector",
+  "Connectors: venues, official and community, add a connection": "Connector: các sàn, chính thức và cộng đồng, thêm kết nối",
+  "Venues, official and community, add a connection": "Các sàn, chính thức và cộng đồng, thêm kết nối",
+  "The venues, who made each one, and the form that adds a connection are drawn in the next step of the design. Export access is on the other part of this page.": "Các sàn, ai làm ra từng connector và biểu mẫu thêm kết nối sẽ được vẽ ở bước sau của thiết kế. Quyền xuất dữ liệu nằm ở phần kia của trang này.",
+  "Connectors are the venues and the accounts that trade at them. They are set up at the PC. Open Connectors on the PC.": "Connector là các sàn và những tài khoản giao dịch ở đó. Chúng được thiết lập trên PC. Hãy mở Connector trên PC.",
 };

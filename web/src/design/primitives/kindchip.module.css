@@ -1,0 +1,54 @@
+/* A square-cornered tag with the kind's shape in front of its word: it never takes the tier badge's pill. */
+.chip {
+  composes: tag from "./chips.module.css";
+  background: var(--color-bg-raised);
+  border-color: var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  flex: none;
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.toggle {
+  align-items: center;
+  background: transparent;
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+.toggle:hover {
+  background: var(--color-bg-hover);
+}
+
+.toggle[aria-pressed="true"] {
+  background: var(--color-bg-highlight);
+  border-color: var(--color-text-default);
+  font-weight: var(--font-weight-bold);
+}
+
+.toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}

@@ -71,7 +71,7 @@ const TAB_WORD: Record<DetailTab, string> = { results: "Results", members: "Memb
 
 export function StrategyDetailView(props: StrategyDetailViewProps) {
   const { name, state, place, onNavigate, onRetry } = props;
-  const back = { label: "Strategies", onPress: () => onNavigate("/strategies") };
+  const back = { label: "Strategies", onPress: () => onNavigate("/research/strategies") };
 
   if (state.error?.code === "STRATEGY_NOT_FOUND") {
     return (

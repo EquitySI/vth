@@ -3,7 +3,7 @@ import type { Tone } from "../../design/primitives";
 
 // The state of a dataset in words, its actions, and the addresses the datasets section links to.
 
-/** The symbol list of a market (S-48, `/datasets/lists/<market>`) is built: a market row and its dataset page link to it. */
+/** The symbol list of a market (S-48, `/research/datasets/lists/<market>`) is built: a market row and its dataset page link to it. */
 export const SYMBOL_LIST_PAGE = true;
 
 export function statusText(row: Pick<DatasetRow, "state" | "job">): string {
@@ -65,9 +65,9 @@ export function actionLabel(row: DatasetRow, action: RowAction): string {
 }
 
 /** The symbol list of a broker's market (S-48). */
-export const symbolListAddress = (market: string): string => `/datasets/lists/${encodeURIComponent(market)}`;
+export const symbolListAddress = (market: string): string => `/research/datasets/lists/${encodeURIComponent(market)}`;
 
-export const datasetAddress = (id: string): string => `/datasets/${encodeURIComponent(id)}`;
+export const datasetAddress = (id: string): string => `/research/datasets/${encodeURIComponent(id)}`;
 
 /** The download form for a venue that is no broker market (S-14). */
-export const DOWNLOAD_ADDRESS = "/datasets/download";
+export const DOWNLOAD_ADDRESS = "/research/datasets/download";

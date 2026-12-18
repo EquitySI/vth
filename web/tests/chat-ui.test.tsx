@@ -232,13 +232,13 @@ describe("the composer", () => {
 
   it("sends with the harness and model picked for the chat, and the page attached to it", async () => {
     setTransport(transport([harness("claude"), harness("agy", { default_model: "g1" })], [CHAT]));
-    renderChat("/chat?session=s_1&context=%2Fruns%2Fr_67341871");
+    renderChat("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871");
     await message();
     await waitFor(() => expect(openOptions("Harness and model").length).toBeGreaterThan(1));
     pickValue("Harness and model", "agy:m1");
     await typeAndSend("hello");
     await waitFor(() => expect(streams).toHaveLength(1));
-    expect(streams[0]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--context-url", "/runs/r_67341871", "--", "s_1", "hello"]);
+    expect(streams[0]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--context-url", "/research/runs/r_67341871", "--", "s_1", "hello"]);
   });
 
   it("Attach lists the newest runs and datasets, and the one picked goes into the address", async () => {
@@ -249,7 +249,7 @@ describe("the composer", () => {
     expect(await screen.findByText("r_67341871")).toBeInTheDocument();
     expect(screen.getByText("sample_panel")).toBeInTheDocument();
     fireEvent.click(screen.getByText("r_67341871"));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_1&context=%2Fruns%2Fr_67341871"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871"));
   });
 
   it("a harness that is not ready shows its sign-in command and keeps Send closed", async () => {
@@ -473,7 +473,7 @@ describe("a chat a schedule opened", () => {
     expect(screen.getByText("Scheduled")).toBeInTheDocument();
     expect(runs).toContainEqual(["chat", "sessions", "show", "s_5d6e7f80"]);
     fireEvent.click(screen.getByRole("button", { name: /Open schedule/ }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/bots/schedules?schedule=analyst/morning-report"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/schedules?schedule=analyst/morning-report"));
   });
 
   it("shows no such line on a session no schedule opened", async () => {

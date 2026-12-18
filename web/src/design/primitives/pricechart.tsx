@@ -1,5 +1,6 @@
 import { useT } from "../../i18n";
 import { NOTHING_PICKED, ScrubControl } from "./data";
+import { Icon } from "./icons";
 import { pointerTime } from "./pointer";
 import css from "./pricechart.module.css";
 import { useScrub } from "./scrub";
@@ -40,9 +41,19 @@ export interface PriceChartProps {
   xFormat: (t: number) => string;
   height?: number | undefined;
   volumeHeight?: number | undefined;
+  /** Draw the volume pane under the candles; true unless it is false (a plugin's candle chart may have no volume). */
+  volume?: boolean | undefined;
   /** The candle read before anyone points, as a share along the axis: 0 first, 1 last. */
   defaultPoint?: number | undefined;
+  /** One read-out line above the plot in place of the floating box: the open, high, low, close, volume and the change
+   * of the candle pointed at, or of the last one while none is. The control under it says the same words. */
+  readoutLine?: boolean | undefined;
+  /** The time of a candle in the read-out line; the local and the UTC time when not given. */
+  timeFormat?: ((t: number) => string) | undefined;
 }
+
+/** "+0.31 %", "-0.12 %": a fraction with its sign. */
+const changeText = (value: number): string => `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.abs(value * 100).toFixed(2)}\u00a0%`;
 
 const FIELDS = [
   ["Open", "open"],
@@ -54,6 +65,8 @@ const FIELDS = [
 
 export function PriceChart(props: PriceChartProps) {
   const { label, bars, axisFormat, xFormat, height = 260, volumeHeight = 70 } = props;
+  const withVolume = props.volume !== false;
+  const fields = withVolume ? FIELDS : FIELDS.filter(([, key]) => key !== "volume");
   const t = useT();
   const count = bars.length;
   const at = (share: number) => Math.min(count - 1, Math.max(0, Math.floor(share * count)));
@@ -62,7 +75,7 @@ export function PriceChart(props: PriceChartProps) {
   if (count === 0) {
     return (
       <div className={css.nothing} style={{ height }} role="img" aria-label={label}>
-        No bars to draw
+        {t("No bars to draw")}
       </div>
     );
   }
@@ -84,7 +97,7 @@ export function PriceChart(props: PriceChartProps) {
   const picked = index === null ? undefined : bars[index];
   const head = picked ? pointerTime(picked.t, picked.last, picked.bars) : [];
   const readings = picked
-    ? FIELDS.map(([field, key]) => {
+    ? fields.map(([field, key]) => {
         const value = picked[key];
         const text = value === null ? "-" : key === "volume" ? props.volumeFormat(value) : props.priceFormat(value);
         return { field, text };
@@ -92,8 +105,40 @@ export function PriceChart(props: PriceChartProps) {
     : [];
   const reason = picked && picked.close === null ? (picked.reason ?? "no bar") : null;
 
+  // The read-out line: the candle pointed at, else the last one, with its change against the close before it.
+  const shown = props.readoutLine ? (picked ?? bars[count - 1]) : undefined;
+  const shownAt = picked ? index : count - 1;
+  const before = shownAt === null || shownAt < 1 ? undefined : bars[shownAt - 1]?.close;
+  const change = shown && shown.close !== null && before !== null && before !== undefined && before !== 0 ? (shown.close - before) / before : null;
+  const lineTime = shown ? (props.timeFormat ? props.timeFormat(shown.t) : pointerTime(shown.t, shown.last, shown.bars).join(" / ")) : "";
+  const lineWords = shown
+    ? `${lineTime}. ${fields.map(([field, key]) => `${t(field)} ${shown[key] === null ? "-" : key === "volume" ? props.volumeFormat(shown[key] ?? 0) : props.priceFormat(shown[key] ?? 0)}`).join("; ")}${
+        change === null ? "" : `; ${t("Change")} ${changeText(change)}`
+      }`
+    : "";
+
   return (
     <figure className={css.chart}>
+      {shown ? (
+        <p className={css.line} aria-hidden="true">
+          <span className={css.muted}>{lineTime}</span>
+          {fields.map(([field, key]) => (
+            <span key={field} className={css.pair}>
+              <span className={css.muted}>{t(field)}</span>
+              <span className={css.value}>{shown[key] === null ? "-" : key === "volume" ? props.volumeFormat(shown[key] ?? 0) : props.priceFormat(shown[key] ?? 0)}</span>
+            </span>
+          ))}
+          {change === null ? null : (
+            <span className={css.pair}>
+              <span className={css.muted}>{t("Change")}</span>
+              <span className={css.value} data-way={change > 0 ? "up" : change < 0 ? "down" : "flat"}>
+                {change === 0 ? null : <Icon name={change > 0 ? "arrowUp" : "arrowDown"} size={14} />}
+                {changeText(change)}
+              </span>
+            </span>
+          )}
+        </p>
+      ) : null}
       <div className={css.row}>
         <div className={css.yAxis} aria-hidden="true">
           <div className={css.ticks} style={{ height }}>
@@ -103,11 +148,13 @@ export function PriceChart(props: PriceChartProps) {
               </span>
             ))}
           </div>
-          <div className={`${css.ticks} ${css.lower}`} style={{ height: volumeHeight }}>
-            <span className={css.tick} style={{ top: "10%" }}>
-              {axisFormat(most)}
-            </span>
-          </div>
+          {withVolume ? (
+            <div className={`${css.ticks} ${css.lower}`} style={{ height: volumeHeight }}>
+              <span className={css.tick} style={{ top: "10%" }}>
+                {axisFormat(most)}
+              </span>
+            </div>
+          ) : null}
         </div>
         <div ref={area} className={css.plot}>
           <div role="img" aria-label={label}>
@@ -131,7 +178,7 @@ export function PriceChart(props: PriceChartProps) {
                 );
               })}
             </svg>
-            <svg className={`${css.svg} ${css.lower}`} style={{ height: volumeHeight }} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {withVolume ? <svg className={`${css.svg} ${css.lower}`} style={{ height: volumeHeight }} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <line x1="0" x2="100" y1="100" y2="100" className={css.grid} />
               {bars.map((bar, i) =>
                 bar.volume === null ? null : (
@@ -145,7 +192,7 @@ export function PriceChart(props: PriceChartProps) {
                   />
                 ),
               )}
-            </svg>
+            </svg> : null}
           </div>
           <ScrubControl
             index={index}
@@ -153,13 +200,13 @@ export function PriceChart(props: PriceChartProps) {
             control={control}
             count={count}
             name={`Values of ${props.name}`}
-            valueText={picked ? head.join(", ") : NOTHING_PICKED}
+            valueText={props.readoutLine ? lineWords : picked ? head.join(", ") : NOTHING_PICKED}
           />
           {picked && index !== null ? (
             <>
               <span className={css.crosshair} style={{ insetInlineStart: `${x(index)}%` }} aria-hidden="true" />
               {/* The label takes the side of the plot the pointer is not on, so it never hides its own candle. */}
-              <div className={css.readout} data-side={x(index) < 50 ? "end" : "start"} aria-hidden="true">
+              {props.readoutLine ? null : <div className={css.readout} data-side={x(index) < 50 ? "end" : "start"} aria-hidden="true">
                 {head.map((line) => (
                   <span key={line} className={css.muted}>
                     {line}
@@ -167,16 +214,16 @@ export function PriceChart(props: PriceChartProps) {
                 ))}
                 {readings.map((reading) => (
                   <span key={reading.field} className={css.pair}>
-                    <span>{reading.field}</span>
+                    <span>{t(reading.field)}</span>
                     <span className={css.value}>{reading.text}</span>
                   </span>
                 ))}
                 {reason ? <span className={css.muted}>{reason}</span> : null}
-              </div>
+              </div>}
             </>
           ) : null}
           <span className={css.hidden} aria-live="polite">
-            {picked ? `${head.join(", ")}. ${readings.map((reading) => `${t(reading.field)} ${reading.text}`).join("; ")}${reason ? `. ${t(reason)}` : ""}` : ""}
+            {props.readoutLine ? (picked ? lineWords : "") : picked ? `${head.join(", ")}. ${readings.map((reading) => `${t(reading.field)} ${reading.text}`).join("; ")}${reason ? `. ${t(reason)}` : ""}` : ""}
           </span>
         </div>
       </div>
@@ -187,7 +234,7 @@ export function PriceChart(props: PriceChartProps) {
           </span>
         ))}
       </div>
-      <figcaption className={css.key}>Hollow candle: closed at or above its open. Filled: closed below it. Bars under it: volume.</figcaption>
+      <figcaption className={css.key}>{t(withVolume ? "Hollow candle: closed at or above its open. Filled: closed below it. Bars under it: volume." : "Hollow candle: closed at or above its open. Filled: closed below it.")}</figcaption>
     </figure>
   );
 }

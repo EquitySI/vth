@@ -133,7 +133,7 @@ function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry 
     starting.current = controller;
     dispatch({ type: "starting" });
     api.start(request, controller.signal).then(
-      (started) => onNavigate(`/optimize/${started.id}`),
+      (started) => onNavigate(`/research/optimize/${started.id}`),
       (error: unknown) => {
         if (!controller.signal.aborted) {
           dispatch({ type: "startFailed", message: toErrorView(error).message });

@@ -103,7 +103,7 @@ export function BookForm({ api, now, initialBook, initialProfile, reread = 0, on
     running.current = controller;
     dispatch({ type: "starting" });
     api.start(configOf(model.form), controller.signal).then(
-      (started) => onOpen(`/runs/${started.run_id}`),
+      (started) => onOpen(`/research/runs/${started.run_id}`),
       (error: unknown) => {
         starting.current = false;
         if (!controller.signal.aborted) {

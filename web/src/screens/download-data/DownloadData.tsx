@@ -167,7 +167,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
   const stop = () => jobId && cancelJob(jobId);
 
   return (
-    <Screen title="Download new data" back={{ label: "Datasets", onPress: () => navigate("/datasets") }}>
+    <Screen title="Download new data" back={{ label: "Datasets", onPress: () => navigate("/research/datasets") }}>
       <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
         <div className="space-y-4">
           <div className="card p-4">
@@ -356,8 +356,8 @@ export function DownloadData({ navigate }: DownloadDataProps) {
                   {live && job.state === "succeeded" && <div className="text-good">{t("download.feedRunning")}</div>}
                   {(result.skipped?.length ?? 0) > 0 && <div className="text-warn">{t("download.noData", { list: result.skipped?.join(", ") ?? "" })}</div>}
                   <div className="flex gap-2">
-                    <Link className="btn btn-primary" to={`/datasets/${result.dataset_id}`}>{t("download.viewData")}</Link>
-                    <Link className="btn" to="/optimize">{t("download.backtest")}</Link>
+                    <Link className="btn btn-primary" to={`/research/datasets/${result.dataset_id}`}>{t("download.viewData")}</Link>
+                    <Link className="btn" to="/research/optimize">{t("download.backtest")}</Link>
                   </div>
                 </div>
               )}

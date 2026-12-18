@@ -396,7 +396,7 @@ describe("the pure rules of the dialog", () => {
 describe("each state of the dialog", () => {
   it("checks the gates first: the loading part has its name, and there is no Confirm until the preview is there", async () => {
     const gate = gateOf();
-    open("/connectors?account=fake:main&assign=crypto_core%403", { hold: { preview: gate.held } });
+    open("/live/accounts?account=fake:main&assign=crypto_core%403", { hold: { preview: gate.held } });
     const inside = await dialog();
     expect(inside.getByText("Checking the gates...")).toBeInTheDocument();
     expect(await inside.findByRole("status", { name: "Checking the gates" })).toBeInTheDocument();
@@ -408,7 +408,7 @@ describe("each state of the dialog", () => {
   });
 
   it("passed, sandbox account: from and to, the badge, each gate in words in the command's order, the orders and their total from the command, the results", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     expect(inside.getByText("crypto_core@2 to crypto_core@3")).toBeInTheDocument();
     expect(inside.getByText("fake:main")).toBeInTheDocument();
@@ -435,7 +435,7 @@ describe("each state of the dialog", () => {
   });
 
   it("blocked: the failed gates in words with what is missing, the orders still shown, Confirm off, and nothing to type", async () => {
-    open("/connectors?account=binance:main&assign=crypto_core%403", { gates: { "binance:main": BLOCKED_GATES } });
+    open("/live/accounts?account=binance:main&assign=crypto_core%403", { gates: { "binance:main": BLOCKED_GATES } });
     const inside = await previewed();
     expect(inside.getAllByText("Not passed")).toHaveLength(2);
     expect(inside.getByText("6 of 14 days and 6 of 100 decided bars (session p_7c3e91d2)")).toBeInTheDocument();
@@ -449,7 +449,7 @@ describe("each state of the dialog", () => {
   });
 
   it("is blocked when `ok` is false even though every gate shows passed, and never sends a confirm", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403", { notOk: true });
+    open("/live/accounts?account=fake:main&assign=crypto_core%403", { notOk: true });
     const inside = await previewed();
     expect(confirmButton(inside)).toBeDisabled();
     expect(inside.getByText("Confirm is off: the preview did not pass.")).toBeInTheDocument();
@@ -458,7 +458,7 @@ describe("each state of the dialog", () => {
   });
 
   it("error: the preview that failed says why and Try again asks for it once more", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403", { previewFails: fail("STRATEGY_NOT_FOUND", "No strategy named 'crypto_core'.") });
+    open("/live/accounts?account=fake:main&assign=crypto_core%403", { previewFails: fail("STRATEGY_NOT_FOUND", "No strategy named 'crypto_core'.") });
     const inside = await dialog();
     expect(await inside.findByText("The preview did not load")).toBeInTheDocument();
     expect(inside.getByText("No strategy named 'crypto_core'.")).toBeInTheDocument();
@@ -470,7 +470,7 @@ describe("each state of the dialog", () => {
   });
 
   it("confirmed: says what the account runs from which bar, with no Confirm left", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     press(/^Confirm/, inside);
     expect(await inside.findByText("Switch recorded")).toBeInTheDocument();
@@ -480,13 +480,13 @@ describe("each state of the dialog", () => {
   });
 
   it("an unassign says the positions stay and sends no orders; a roll back asks for the live account's key", async () => {
-    open("/connectors?account=binance:main&assign=none");
+    open("/live/accounts?account=binance:main&assign=none");
     const unassign = await previewed();
     expect(unassign.getByText("No orders. The positions stay as they are.")).toBeInTheDocument();
     expect(unassign.getByText(/The positions stay as they are. The account runs no version/)).toBeInTheDocument();
     expect(unassign.queryByText("Out of sample")).toBeNull();
     cleanup();
-    open("/connectors?account=binance:main&assign=rollback");
+    open("/live/accounts?account=binance:main&assign=rollback");
     const rollback = await previewed();
     expect(rollback.getByText("crypto_core@2 to crypto_core@1")).toBeInTheDocument();
     expect(rollback.getByRole("textbox", { name: "Type binance:main to confirm a live account" })).toHaveValue("");
@@ -494,7 +494,7 @@ describe("each state of the dialog", () => {
   });
 
   it("tells that the account is halted: a switch sends nothing until it is resumed", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403", { accounts: [ACCOUNT("fake:main", "SANDBOX", { halted: true })] });
+    open("/live/accounts?account=fake:main&assign=crypto_core%403", { accounts: [ACCOUNT("fake:main", "SANDBOX", { halted: true })] });
     const inside = await previewed();
     expect(await inside.findByText("fake:main is halted")).toBeInTheDocument();
     expect(inside.getByText(/New orders are refused until someone resumes it on the PC/)).toBeInTheDocument();
@@ -504,7 +504,7 @@ describe("each state of the dialog", () => {
     const many = Array.from({ length: 120 }, (_, at) => ({ symbol: `S${String(at).padStart(3, "0")}USDT`, side: "BUY" as const, qty: "1", value: "10", est_cost: "0.01" }));
     const original = TRADES.splice(0, TRADES.length, ...many);
     try {
-      open("/connectors?account=fake:main&assign=crypto_core%403");
+      open("/live/accounts?account=fake:main&assign=crypto_core%403");
       const inside = await previewed();
       expect(inside.getByText(`120 orders, estimated cost ${TOTAL} USDT in total`)).toBeInTheDocument();
       expect(inside.getByText("Showing 50 of 120 orders.")).toBeInTheDocument();
@@ -520,7 +520,7 @@ describe("each state of the dialog", () => {
 
 describe("Confirm", () => {
   it("is off for a live account until its key is typed exactly: near misses, a prefix and the empty key keep it off", async () => {
-    open("/connectors?account=binance:main&assign=crypto_core%403");
+    open("/live/accounts?account=binance:main&assign=crypto_core%403");
     const inside = await previewed();
     expect(inside.getByText("Live")).toBeInTheDocument();
     expect(inside.getByText("Real money")).toBeInTheDocument();
@@ -538,12 +538,12 @@ describe("Confirm", () => {
   });
 
   it("is off for a sandbox account with a gate failed, and a key typed for one live account never opens another's", async () => {
-    open("/connectors?account=binance:main&assign=crypto_core%403");
+    open("/live/accounts?account=binance:main&assign=crypto_core%403");
     const first = await previewed();
     typeKey(first, "binance:main");
     expect(confirmButton(first)).toBeEnabled();
     // Another account is another dialog: nothing typed carries over, and the first account's key does not open it.
-    await act(async () => void (await router.navigate("/connectors?account=binance:alt&assign=crypto_core%403")));
+    await act(async () => void (await router.navigate("/live/accounts?account=binance:alt&assign=crypto_core%403")));
     const second = await waitFor(async () => {
       const inside = within(screen.getByRole("dialog"));
       await inside.findByRole("table", { name: "Gates of this switch" });
@@ -559,7 +559,7 @@ describe("Confirm", () => {
 
   it("sends the preview's argv plus --confirm and the preview's own id, and the account's version line follows the answer", async () => {
     const gate = gateOf();
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     // Before the answer the account runs what it did.
     pc.hold.confirm = gate.held;
@@ -581,11 +581,11 @@ describe("Confirm", () => {
     const reads = callsOf("connectors accounts").length;
     expect(reads).toBeGreaterThanOrEqual(2);
     press("Done", inside);
-    expect(address()).toBe("/connectors?account=fake:main");
+    expect(address()).toBe("/live/accounts?account=fake:main");
   });
 
   it("shows a change that waits for its bar as pending, with the version that runs until then", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403", { effective: false });
+    open("/live/accounts?account=fake:main&assign=crypto_core%403", { effective: false });
     const inside = await previewed();
     press(/^Confirm/, inside);
     expect(await inside.findByText("Switch recorded")).toBeInTheDocument();
@@ -596,7 +596,7 @@ describe("Confirm", () => {
 
   it("sends one confirm for two presses in the same instant, for a press while it runs and for a key held down", async () => {
     const gate = gateOf();
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     pc.hold.confirm = gate.held;
     const button = confirmButton(inside);
@@ -620,7 +620,7 @@ describe("Confirm", () => {
   });
 
   it("keeps the account's version when a gate refuses the confirm, offers Preview again, and never reuses the old id", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     pc.refuse = fail("STRATEGY_GATE", "fake:main has changed since the preview (the versions, the positions or the decision bar). Preview again.");
     press(/^Confirm/, inside);
@@ -652,7 +652,7 @@ describe("Confirm", () => {
   });
 
   it("shows another error of the confirm as an error, says it is not known whether it was recorded, and offers Preview again", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     pc.refuse = fail("CONNECTOR_ERROR", "The venue did not answer.");
     press(/^Confirm/, inside);
@@ -663,7 +663,7 @@ describe("Confirm", () => {
   });
 
   it("does not take an answer that does not say it was recorded for a switch", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     pc.refuse = ok({ ...previewOf(["strategies", "assign", "fake:main", "crypto_core@3"], "ap_0000000000000001", false) });
     press(/^Confirm/, inside);
@@ -672,7 +672,7 @@ describe("Confirm", () => {
   });
 
   it("changes nothing by itself: a preview reads, and the dialog sends no order, cancel, halt, resume or enable", async () => {
-    open("/connectors?account=binance:main&assign=crypto_core%403");
+    open("/live/accounts?account=binance:main&assign=crypto_core%403");
     const inside = await previewed();
     typeKey(inside, "binance:main");
     press(/^Confirm/, inside);
@@ -686,7 +686,7 @@ describe("Confirm", () => {
   });
 
   it("refuses an address that is not a version, rollback or none before any command starts", async () => {
-    open("/connectors?account=fake:main&assign=--confirm");
+    open("/live/accounts?account=fake:main&assign=--confirm");
     const inside = await dialog();
     expect(await inside.findByText("The preview did not load")).toBeInTheDocument();
     expect(previews()).toHaveLength(0);
@@ -698,7 +698,7 @@ describe("Confirm", () => {
 
 describe("the account detail", () => {
   it("shows the version line, its members and its last changes, and no dialog until the address asks", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     expect(await screen.findByRole("heading", { name: "Strategy" })).toBeInTheDocument();
     expect(await screen.findByText("Runs since 4 Oct 2026.")).toBeInTheDocument();
     expect(await screen.findByRole("table", { name: "Members and weights" })).toBeInTheDocument();
@@ -709,10 +709,10 @@ describe("the account detail", () => {
   });
 
   it("shows no version for an account that never ran one, and the line of a change that waits", async () => {
-    open("/connectors?account=fake:main", { strategy: { "fake:main": null } });
+    open("/live/accounts?account=fake:main", { strategy: { "fake:main": null } });
     expect(await screen.findByText("The account runs no version. Take one with Switch version; a single alpha is a strategy of one member.")).toBeInTheDocument();
     cleanup();
-    open("/connectors?account=fake:main", { strategy: { "fake:main": strategyOf(2, { name: "crypto_core", version: 3, effective_from: "2026-12-12T00:00:00Z" }) } });
+    open("/live/accounts?account=fake:main", { strategy: { "fake:main": strategyOf(2, { name: "crypto_core", version: 3, effective_from: "2026-12-12T00:00:00Z" }) } });
     expect(await screen.findByText("@3 from 12 Dec 07:00")).toBeInTheDocument();
     expect(await screen.findByText(/^Waiting: @3, at the bar that closes at \d\d Dec 2026 \d\d:\d\d .+ \/ (?:\d\d Dec 2026 )?00:00 UTC\.$/)).toBeInTheDocument();
     // Roll back is off while a change waits for its bar.
@@ -720,23 +720,23 @@ describe("the account detail", () => {
   });
 
   it("opens Roll back and Unassign in the address, and each previews with its own argv and confirms with that preview's id", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByRole("table", { name: "Version history, newest first" });
     press(/^Roll back/);
-    expect(address()).toBe("/connectors?account=fake:main&assign=rollback");
+    expect(address()).toBe("/live/accounts?account=fake:main&assign=rollback");
     let inside = await previewed();
     expect(previews()).toEqual([["strategies", "assign", "fake:main", "--rollback"]]);
     press(/^Confirm/, inside);
     await inside.findByText("Switch recorded");
     expect(confirms()).toEqual([["strategies", "assign", "fake:main", "--rollback", "--confirm", "ap_0000000000000001"]]);
     press("Done", inside);
-    expect(address()).toBe("/connectors?account=fake:main");
+    expect(address()).toBe("/live/accounts?account=fake:main");
     cleanup();
 
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByRole("table", { name: "Version history, newest first" });
     press(/^Unassign/);
-    expect(address()).toBe("/connectors?account=fake:main&assign=none");
+    expect(address()).toBe("/live/accounts?account=fake:main&assign=none");
     inside = await previewed();
     expect(inside.getByRole("heading", { name: "Unassign fake:main" })).toBeInTheDocument();
     expect(previews()).toEqual([["strategies", "unassign", "fake:main"]]);
@@ -749,48 +749,48 @@ describe("the account detail", () => {
   });
 
   it("turns Roll back off when there is no earlier version, and Unassign off when no version runs", async () => {
-    open("/connectors?account=binance:alt");
+    open("/live/accounts?account=binance:alt");
     await screen.findByRole("table", { name: "Version history, newest first" });
     expect(screen.getByRole("button", { name: /^Roll back/ })).toBeDisabled();
     expect(screen.getByText(/No earlier version to roll back to\./)).toBeInTheDocument();
     cleanup();
-    open("/connectors?account=fake:main", { strategy: { "fake:main": null }, history: { "fake:main": [] } });
+    open("/live/accounts?account=fake:main", { strategy: { "fake:main": null }, history: { "fake:main": [] } });
     await screen.findByText("No change yet. A confirmed switch, roll back or unassign is listed here.");
     expect(screen.getByRole("button", { name: /^Unassign/ })).toBeDisabled();
   });
 
   it("keeps the dialog's `assign` in the address: a reload opens it again and confirms nothing", async () => {
-    open("/connectors?account=fake:main&assign=crypto_core%403");
+    open("/live/accounts?account=fake:main&assign=crypto_core%403");
     await previewed();
-    expect(address()).toBe("/connectors?account=fake:main&assign=crypto_core%403");
+    expect(address()).toBe("/live/accounts?account=fake:main&assign=crypto_core%403");
     cleanup();
     fresh();
-    mount("/connectors?account=fake:main&assign=crypto_core%403");
+    mount("/live/accounts?account=fake:main&assign=crypto_core%403");
     const inside = await previewed();
     expect(inside.getByRole("heading", { name: "Switch fake:main to crypto_core@3" })).toBeInTheDocument();
     expect(confirms()).toHaveLength(0);
     expect(confirmButton(inside)).toBeEnabled();
     press("Cancel", inside);
-    expect(address()).toBe("/connectors?account=fake:main");
+    expect(address()).toBe("/live/accounts?account=fake:main");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(confirms()).toHaveLength(0);
   });
 
   it("offers Switch version in the account's page and puts the chosen version in the address", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByRole("table", { name: "Version history, newest first" });
     const choose = await screen.findByRole("button", { name: /Switch version/ });
     await waitFor(() => expect(choose).toBeEnabled());
     fireEvent.click(choose);
     const option = await screen.findByRole("option", { name: /crypto_core@3/ });
     fireEvent.click(option);
-    expect(address()).toBe("/connectors?account=fake:main&assign=crypto_core%403");
+    expect(address()).toBe("/live/accounts?account=fake:main&assign=crypto_core%403");
     await previewed();
   });
 
   it("keeps the first read's loading part, then the data on a second read with Updating", async () => {
     const first = gateOf();
-    open("/connectors?account=fake:main", { hold: { history: first.held } });
+    open("/live/accounts?account=fake:main", { hold: { history: first.held } });
     expect(await screen.findByRole("status", { name: "Loading the version history" })).toBeInTheDocument();
     first.release();
     await screen.findByRole("table", { name: "Version history, newest first" });
@@ -798,7 +798,7 @@ describe("the account detail", () => {
     // A switch is read again from the account: the rows stay while it runs, and "Updating" says so.
     const second = gateOf();
     pc.hold.history = second.held;
-    await act(async () => void (await router.navigate("/connectors?account=fake:main&assign=crypto_core%403")));
+    await act(async () => void (await router.navigate("/live/accounts?account=fake:main&assign=crypto_core%403")));
     const inside = await previewed();
     press(/^Confirm/, inside);
     await inside.findByText("Switch recorded");
@@ -810,7 +810,7 @@ describe("the account detail", () => {
   });
 
   it("reads a loading part with its name for the strategies and the members too", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByRole("table", { name: "Members and weights" });
     expect(screen.queryByRole("status", { name: "Loading the members" })).toBeNull();
   });
@@ -820,7 +820,7 @@ describe("the account detail", () => {
 
 describe("the version line of the account center", () => {
   it("shows crypto_core@2 on the closed card of an account that runs it, and a pending change beside it, and none for an account without a version", async () => {
-    open("/connectors", {
+    open("/live/accounts", {
       accounts: [ACCOUNT("binance:main", "LIVE"), ACCOUNT("binance-sandbox:main", "SANDBOX"), ACCOUNT("binance:alt", "LIVE")],
       strategy: {
         "binance:main": strategyOf(2),
@@ -879,7 +879,7 @@ describe("the strategy detail's runs view", () => {
   }
 
   it("opens the dialog from the address with the account, previews it, and confirms with the preview's id; Cancel leaves the runs view", async () => {
-    await openRuns("/strategies/crypto_core?view=runs&assign=crypto_core%403&account=fake:main");
+    await openRuns("/research/strategies/crypto_core?view=runs&assign=crypto_core%403&account=fake:main");
     const inside = await previewed();
     expect(inside.getByRole("heading", { name: "Switch fake:main to crypto_core@3" })).toBeInTheDocument();
     expect(previews()).toEqual([["strategies", "assign", "fake:main", "crypto_core@3"]]);
@@ -889,7 +889,7 @@ describe("the strategy detail's runs view", () => {
     expect(confirms()).toEqual([["strategies", "assign", "fake:main", "crypto_core@3", "--confirm", "ap_0000000000000001"]]);
     press("Done", inside);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(address()).toBe("/strategies/crypto_core?view=runs");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs");
   });
   // ---------------------------------------------------------------------------- the buttons that open the dialog
 
@@ -905,7 +905,7 @@ describe("the strategy detail's runs view", () => {
   const assignCalls = () => pc.calls.filter((argv) => argv[0] === "strategies" && (argv[1] === "assign" || argv[1] === "unassign"));
 
   it("Switch to @3 opens the dialog through the address with the account and the version, and the button sends no argv itself", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    await openRuns("/research/strategies/crypto_core?view=runs", RUNS);
     const table = await accountsTable();
     await screen.findByRole("heading", { name: "crypto_core@3" });
     expect(assignCalls()).toHaveLength(0);
@@ -913,7 +913,7 @@ describe("the strategy detail's runs view", () => {
     const held = gateOf();
     pc.hold.preview = held.held;
     fireEvent.click(table.getByRole("button", { name: /Switch to @3/ }));
-    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
     const inside = await dialog();
     expect(inside.getByRole("heading", { name: "Switch binance:main to crypto_core@3" })).toBeInTheDocument();
     // The one argv is the dialog's preview (no `--confirm`), asked for by the dialog and held; nothing else of the family.
@@ -924,16 +924,16 @@ describe("the strategy detail's runs view", () => {
     expect(confirms()).toHaveLength(0);
     press("Cancel", inside);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(address()).toBe("/strategies/crypto_core?view=runs");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs");
     expect(confirms()).toHaveLength(0);
   });
 
   it("Roll back and Unassign of an account open the dialog with \"rollback\" and \"none\", and only the dialog's preview is sent", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    await openRuns("/research/strategies/crypto_core?view=runs", RUNS);
     let table = await accountsTable();
     fireEvent.click(table.getByRole("button", { name: /More changes of binance:main/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Roll back/ }));
-    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=rollback&account=binance:main");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs&assign=rollback&account=binance:main");
     let inside = await previewed();
     expect(inside.getByRole("heading", { name: "Roll back binance:main" })).toBeInTheDocument();
     expect(assignCalls()).toEqual([["strategies", "assign", "binance:main", "--rollback"]]);
@@ -942,7 +942,7 @@ describe("the strategy detail's runs view", () => {
     table = await accountsTable();
     fireEvent.click(table.getByRole("button", { name: /More changes of binance:alt/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Unassign/ }));
-    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=none&account=binance:alt");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs&assign=none&account=binance:alt");
     inside = await previewed();
     expect(inside.getByRole("heading", { name: "Unassign binance:alt" })).toBeInTheDocument();
     expect(assignCalls()).toEqual([
@@ -955,7 +955,7 @@ describe("the strategy detail's runs view", () => {
   });
 
   it("offers no Switch on the version an account already runs, and none on an account whose change waits for its bar", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", RUNS);
+    await openRuns("/research/strategies/crypto_core?view=runs", RUNS);
     const table = await accountsTable();
     const rows = table.getAllByRole("row");
     const rowOf = (account: string) => within(rows.find((row) => within(row).queryByText(account)) as HTMLElement);
@@ -968,7 +968,7 @@ describe("the strategy detail's runs view", () => {
   });
 
   it("shows no change buttons when no account runs a version, and keeps Start paper out", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", { ...SHOW, accounts: [] });
+    await openRuns("/research/strategies/crypto_core?view=runs", { ...SHOW, accounts: [] });
     await screen.findByText("No account runs a version of crypto_core. Switch an account puts one on it.");
     expect(screen.queryByRole("button", { name: /Switch to|More changes|Roll back|Unassign/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Start paper/ })).toBeNull();
@@ -976,7 +976,7 @@ describe("the strategy detail's runs view", () => {
   });
 
   it("Switch an account lists the accounts of the venue, turns off the one that runs this version, and a pick opens the dialog", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", RUNS, { strategy: { "fake:main": strategyOf(2), "binance:main": strategyOf(2), "binance:alt": strategyOf(3) } });
+    await openRuns("/research/strategies/crypto_core?view=runs", RUNS, { strategy: { "fake:main": strategyOf(2), "binance:main": strategyOf(2), "binance:alt": strategyOf(3) } });
     await screen.findByRole("heading", { name: "crypto_core@3" });
     const menu = await screen.findByRole("button", { name: /Switch an account/ });
     await waitFor(() => expect(menu).toBeEnabled());
@@ -986,13 +986,13 @@ describe("the strategy detail's runs view", () => {
     expect(screen.getByRole("menuitem", { name: /binance:alt, Live/ })).toHaveAttribute("aria-disabled", "true");
     expect(assignCalls()).toHaveLength(0);
     fireEvent.click(screen.getByRole("menuitem", { name: /binance:main, Live/ }));
-    expect(address()).toBe("/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
+    expect(address()).toBe("/research/strategies/crypto_core?view=runs&assign=crypto_core%403&account=binance:main");
     await previewed();
     expect(assignCalls()).toEqual([["strategies", "assign", "binance:main", "crypto_core@3"]]);
   });
 
   it("turns Switch an account off while no account of the venue is offered, and sends nothing from the page", async () => {
-    await openRuns("/strategies/crypto_core?view=runs", RUNS, { accounts: [ACCOUNT("fake:main", "SANDBOX")] });
+    await openRuns("/research/strategies/crypto_core?view=runs", RUNS, { accounts: [ACCOUNT("fake:main", "SANDBOX")] });
     await screen.findByRole("heading", { name: "crypto_core@3" });
     await waitFor(() => expect(callsOf("connectors accounts").length).toBeGreaterThan(0));
     expect(screen.getByRole("button", { name: /Switch an account/ })).toBeDisabled();

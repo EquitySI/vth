@@ -1,0 +1,422 @@
+/* The one dense table. Rows are 32 px and one line; the header is 28 px and sticks to the top of the page's scroll. */
+
+.frame {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+  position: relative;
+}
+
+.banner {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* A table that is not windowed grows with its rows and the page scrolls; the header sticks to the page. */
+.scroller {
+  min-width: 0;
+  /* Never wider than the frame, even for the frame of a draw before the columns are fitted: a phone's browser widens
+   * the page to what overflows it. */
+  overflow-x: clip;
+}
+
+/* A windowed table is a viewport of its own, so a thousand rows do not make a page of 32,000 px. */
+.scroller[data-windowed] {
+  max-height: min(68vh, 640px);
+  overflow-y: auto;
+}
+
+.scroller[data-windowed]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-md);
+  table-layout: fixed;
+  width: 100%;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  box-sizing: border-box;
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  height: 28px;
+  inset-block-start: 0;
+  overflow: hidden;
+  padding: 0 var(--space-3);
+  position: sticky;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: var(--z-raised);
+}
+
+.head:first-child {
+  border-start-start-radius: var(--radius-lg);
+}
+
+.head:last-child {
+  border-start-end-radius: var(--radius-lg);
+}
+
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+}
+
+.head[data-pick],
+.cell[data-pick] {
+  padding: 0;
+  text-align: center;
+}
+
+.head[data-menu],
+.cell[data-menu] {
+  padding: 0 var(--space-1);
+  text-align: center;
+}
+
+.headText {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.sort {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  gap: var(--space-half);
+  height: 100%;
+  max-width: 100%;
+  /* A target of at least 24 px, whatever the word. */
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+
+.sortText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The arrow of a column that is numbers comes first, so the word keeps its place at the right edge. */
+.head[data-align="end"] .sort {
+  flex-direction: row-reverse;
+}
+
+.sort:hover {
+  color: var(--color-text-default);
+}
+
+.head[aria-sort="ascending"],
+.head[aria-sort="descending"] {
+  color: var(--color-text-default);
+}
+
+.sort:focus-visible,
+.link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.row {
+  outline: none;
+}
+
+.row:hover {
+  background: var(--color-bg-hover);
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
+}
+
+.row[data-heading] {
+  background: var(--color-bg-raised);
+}
+
+.row[data-heading] .cell {
+  font-weight: var(--font-weight-medium);
+}
+
+.row[data-heading]:hover {
+  background: var(--color-bg-hover);
+}
+
+.row[data-selected] {
+  background: var(--color-bg-highlight);
+}
+
+.row[data-fresh] .cell:first-child,
+.row[data-fresh] .cell[data-pick] + .cell {
+  box-shadow: inset var(--border-width-focus) 0 0 var(--color-border-focus);
+}
+
+.row[data-current] {
+  background: var(--color-bg-highlight);
+}
+
+.cell {
+  box-sizing: border-box;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-regular);
+  height: 32px;
+  line-height: var(--line-height-tight);
+  overflow: hidden;
+  padding: 0 var(--space-3);
+  text-align: start;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.cell[data-primary] {
+  font-weight: var(--font-weight-medium);
+}
+
+.row:last-child .cell,
+.row:last-child .emptyCell {
+  border-block-end: 0;
+}
+
+.pick {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  height: 28px;
+  justify-content: center;
+  width: 100%;
+}
+
+.box {
+  accent-color: var(--color-action-primary);
+  cursor: pointer;
+  height: 16px;
+  margin: 0;
+  width: 16px;
+}
+
+/* One line of small things: a name and its chips. It clips; its text cuts with an ellipsis. */
+.line {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line > .text,
+.line > .link {
+  flex: 0 1 auto;
+}
+
+/* The name of a row keeps its room when a chip stands beside it. */
+.line > .link[data-mono] {
+  flex-shrink: 0;
+}
+
+.line > .link[data-keep] {
+  flex-shrink: 0;
+  max-width: 70%;
+}
+
+/* A word with a small icon before it: the icon keeps its size, the word takes the room and cuts with an ellipsis. */
+.text[data-icon] {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+}
+
+.text[data-icon] > svg {
+  flex: none;
+}
+
+.iconText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.text[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+.text[data-tone="success"] {
+  color: var(--color-status-success);
+}
+
+.text[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.text[data-tone="warning"] {
+  color: var(--color-status-warning);
+}
+
+.text[data-mono] {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.text[data-strong] {
+  font-weight: var(--font-weight-medium);
+}
+
+.text[data-number] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The name of a row: one link style, a plain strong word, underlined on hover and focus. */
+.link {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: block;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  /* A target of at least 24 px: the line is as high as the target. */
+  line-height: 24px;
+  max-width: 100%;
+  min-height: 24px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link[data-mono] {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}
+
+.link:hover,
+.link:focus-visible {
+  text-decoration: underline;
+}
+
+.bar {
+  display: block;
+  height: 10px;
+  width: 50%;
+}
+
+.bar[data-wide] {
+  width: 80%;
+}
+
+.cell[data-align="end"] .bar {
+  margin-inline-start: auto;
+}
+
+.emptyCell {
+  padding: var(--space-4) var(--space-3);
+}
+
+.footer {
+  align-items: center;
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-3);
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+}
+
+.pager {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition: none;
+  }
+}
+
+.slowRow {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* A small button in a cell: a hairline box as high as the row's controls, never wider than its cell. */
+.cellButton {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: var(--target-min);
+  padding: 0 var(--space-2);
+}
+
+.cellButton:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.cellButton:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.cellButton:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.cellButtonText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

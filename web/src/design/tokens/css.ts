@@ -14,6 +14,7 @@ import {
   space,
   target,
   themes,
+  zIndex,
   type ColorTheme,
 } from "./tokens";
 
@@ -54,6 +55,12 @@ export function tokensCss(): string {
     ...declarations("breakpoint", breakpoint, "px"),
     ...declarations("layout", layout, "px"),
     ...declarations("elevation", elevation),
+    ...declarations("z", zIndex),
+    // The one focus ring: a 2 px line in the focus color. `offset` stands it off the control; `inset` draws it inside the
+    // edge, for a control that touches its neighbours or sits in a scrolling box that would cut it off.
+    `  --focus-ring: var(--border-width-focus) solid var(--color-border-focus);`,
+    `  --focus-offset: var(--border-width-focus);`,
+    `  --focus-inset: calc(-1 * var(--border-width-focus));`,
     ...declarations("app", app, "px"),
   ];
   const [first, ...others] = Object.entries(themes);

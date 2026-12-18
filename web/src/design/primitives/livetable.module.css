@@ -1,0 +1,122 @@
+.wrap {
+  min-width: 0;
+  position: relative;
+}
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  overflow: auto;
+}
+
+.scroll:focus-visible {
+  outline-offset: var(--focus-inset);
+}
+
+.wrap[data-stale] .table {
+  filter: grayscale(1);
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--font-size-sm);
+  width: 100%;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.head {
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  height: var(--target-control);
+  inset-block-start: 0;
+  padding: 0 var(--space-3);
+  position: sticky;
+  text-align: start;
+  white-space: nowrap;
+  z-index: var(--z-raised);
+}
+
+.head[data-align="end"],
+.cell[data-align="end"],
+.total[data-align="end"] {
+  text-align: end;
+}
+
+.cell {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-regular);
+  height: var(--target-row);
+  padding: 0 var(--space-3);
+  text-align: start;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.cell[data-clip] {
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 40%;
+}
+
+.cell[data-primary] {
+  font-weight: var(--font-weight-medium);
+}
+
+.row:last-child .cell {
+  border-block-end: 0;
+}
+
+.row[data-marked] {
+  background: var(--color-bg-highlight);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row[data-marked] {
+    animation: settle 1.4s ease-out;
+  }
+}
+
+@keyframes settle {
+  from {
+    background: var(--color-status-info-bg);
+  }
+}
+
+.total {
+  background: var(--color-bg-raised);
+  border-block-start: var(--border-width-thin) solid var(--color-border-strong);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  height: var(--target-row);
+  inset-block-end: 0;
+  padding: 0 var(--space-3);
+  position: sticky;
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* A truncated name takes the width of its cell, not its own cap. */
+.cell[data-clip] [data-truncate] {
+  max-width: 100%;
+}
+
+.more {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  margin: var(--space-1) 0 0;
+}

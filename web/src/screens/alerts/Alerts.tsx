@@ -26,7 +26,7 @@ export interface AlertsProps {
   api: AlertsApi;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/runs/r_5a0b9c12", "/connectors?account=binance:main", or the detail pane. */
+  /** Go to an address of this app: "/research/runs/r_5a0b9c12", "/live/accounts?account=binance:main", or the detail pane. */
   onNavigate: (address: string) => void;
   /** The way back to Home (a phone). */
   onBack?: (() => void) | undefined;

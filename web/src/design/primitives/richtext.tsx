@@ -104,6 +104,32 @@ function BlockView({ block, onOpen }: { block: Block; onOpen: ((address: string)
           </pre>
         </div>
       );
+    // The blocks the parser reads since the design's Markdown reply: drawn as plain text until the chat takes
+    // MarkdownReply over (its own package); a picture or a chart is named by its words.
+    case "heading":
+      return (
+        <p className={css.paragraph} dir="auto">
+          <strong>
+            <Spans spans={block.spans} onOpen={onOpen} />
+          </strong>
+        </p>
+      );
+    case "quote":
+      return (
+        <p className={css.paragraph} dir="auto">
+          <Spans spans={block.spans} onOpen={onOpen} />
+        </p>
+      );
+    case "image":
+      return <p className={css.paragraph}>{block.caption ?? block.alt}</p>;
+    case "chart":
+      return <p className={css.paragraph}>{block.chart.title}</p>;
+    case "links":
+      return (
+        <p className={css.paragraph} dir="auto">
+          <Spans spans={[{ kind: "text", text: `${block.label}: ` }, ...block.links.map((link) => ({ kind: "link" as const, ...link }))]} onOpen={onOpen} />
+        </p>
+      );
   }
 }
 

@@ -37,7 +37,7 @@ export function listAddressOf({ q, sort }: ListPlace): string {
     query.set("sort", sort);
   }
   const text = query.toString();
-  return text ? `/strategies?${text}` : "/strategies";
+  return text ? `/research/strategies?${text}` : "/research/strategies";
 }
 
 /** What the search reads: the name and the words of the version line. */

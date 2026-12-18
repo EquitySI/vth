@@ -1,0 +1,130 @@
+.queue {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.head {
+  align-items: center;
+  column-gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.paused {
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+}
+
+.title {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  margin: 0;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  max-height: 144px;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.row {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-height: var(--target-row);
+  min-width: 0;
+}
+
+.row + .row {
+  border-top: var(--border-width-thin) solid var(--color-border-default);
+}
+
+.order {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  width: 14px;
+}
+
+.text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-sm);
+  gap: 2px;
+}
+
+.input {
+  background: var(--color-bg-canvas);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  flex: 1 1 auto;
+  font: inherit;
+  min-height: var(--target-control);
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.action,
+.now,
+.resume {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  min-height: var(--target-min);
+  padding: 0 var(--space-2);
+}
+
+.now,
+.resume {
+  color: var(--color-text-link);
+}
+
+.action:hover,
+.now:hover,
+.resume:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.action[data-touch],
+.now[data-touch],
+.resume[data-touch] {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.input[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.action[data-touch] {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+}

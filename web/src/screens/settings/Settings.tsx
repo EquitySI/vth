@@ -53,7 +53,7 @@ export interface SettingsProps {
   shell: ShellCheck;
   /** Restart the desktop app; absent in a browser. */
   onRestart?: (() => void) | undefined;
-  /** The section the address names (`?section=data`). */
+  /** The section the address names (`?tab=data`). */
   address: SettingsAddress;
   /** Keep the section jumped to in the address, without a history entry. */
   onSection: (section: SectionId) => void;

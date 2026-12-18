@@ -10,6 +10,7 @@ import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
 import { Connections } from "../src/pages/Connections";
 import { systemRoutes } from "../src/routes/system";
+import { tradingRoutes } from "../src/routes/trading";
 
 const desktop = vi.hoisted(() => ({ on: false }));
 vi.mock("../src/api/desktop", () => ({ isDesktop: () => desktop.on }));
@@ -216,8 +217,9 @@ describe("export key calls", () => {
 });
 
 describe("Connections page", () => {
-  it("serves /connections", () => {
-    expect(systemRoutes.map((route) => route.path)).toContain("/connections");
+  it("serves /live/connectors, where the old /connections goes", () => {
+    expect(tradingRoutes.map((route) => route.path)).toContain("/live/connectors");
+    expect(systemRoutes.map((route) => route.path)).not.toContain("/connections");
   });
 
   it("draws the loading parts with their names while the first read runs, then the keys", async () => {
@@ -312,13 +314,13 @@ describe("Connections page", () => {
     expect(sent("export", "keys", "create").length).toBe(1);
   });
 
-  it("in the desktop app points the key at vth serve", async () => {
+  it("in the desktop app leaves the address to the CLI's default server, and shows what it answered", async () => {
     desktop.on = true;
     onCreate = () => ok(created("http://127.0.0.1:8000"), "vt.export.key.v1");
     setup();
     await createKey();
     const box = within(await keyDialog());
-    expect(sent("export", "keys", "create")[0]).toContain("--base-url=http://127.0.0.1:8000");
+    expect(sent("export", "keys", "create")[0]?.some((arg) => arg.startsWith("--base-url"))).toBe(false);
     expect(box.getByText("http://127.0.0.1:8000/api/v1/export/events")).toBeInTheDocument();
     expect(box.getByText("http://127.0.0.1:8000/api/v1/export/mcp")).toBeInTheDocument();
   });

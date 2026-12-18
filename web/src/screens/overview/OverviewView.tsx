@@ -26,7 +26,7 @@ export interface OverviewViewProps {
   onHaltAsk: (key: string) => void;
   /** Open Generate examples (`/examples`). */
   onGenerate: () => void;
-  /** Where the Live accounts figure opens: Live (`/trading`), or the account center while Live is not built. */
+  /** Where the Live accounts figure opens: Live (`/live`), or the account center while Live is not built. */
   liveAddress?: string | undefined;
   /** Whether the app has a screen at this address; a shortcut to a view not built yet is left out. */
   exists?: ((address: string) => boolean) | undefined;
@@ -56,7 +56,7 @@ export function OverviewView(props: OverviewViewProps) {
     body = (
       <>
         {model ? <ExamplesStatus examples={model} actions={examplesActions} /> : null}
-        <Figures cards={cards} liveAddress={props.liveAddress ?? "/trading"} onOpen={onOpen} onShowJobs={examplesActions.onShowJobs} onRetry={onRetry} />
+        <Figures cards={cards} liveAddress={props.liveAddress ?? "/live"} onOpen={onOpen} onShowJobs={examplesActions.onShowJobs} onRetry={onRetry} />
         <Grid min={360} gap={3}>
           <LiveCard state={cards.live} onRetry={retry("live")} onOpen={onOpen} onHalt={props.onHaltAsk} says />
           <HomeRunsCard state={cards.recent} onRetry={retry("recent")} onOpen={onOpen} />

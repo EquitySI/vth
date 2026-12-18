@@ -10,14 +10,14 @@ export interface RouteProps {
   scenario: string;
   params: Record<string, string>;
   query: URLSearchParams;
-  /** Go to an address of this app: "/runs/r_67341871", "/connectors?account=binance:main". `replace` keeps
+  /** Go to an address of this app: "/research/runs/r_67341871", "/live/accounts?account=binance:main". `replace` keeps
    * the history as it is: a filter or a closed dialog is not a place to go back to. */
   navigate: (address: string, options?: { replace?: boolean | undefined }) => void;
 }
 
 export interface RouteDef {
   id: string;
-  /** "/runs/:id": a segment that starts with a colon is a parameter. */
+  /** "/research/runs/:id": a segment that starts with a colon is a parameter. */
   pattern: string;
   title: (params: Record<string, string>, query: URLSearchParams) => string;
   icon: IconName;

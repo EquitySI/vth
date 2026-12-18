@@ -41,7 +41,7 @@ test.afterEach(async ({ request }) => {
 });
 
 test("bots: New bot asks no id, the workspace edits the profile and a memory file, and the list shows it by department", async ({ page, request }) => {
-  await page.goto("/bots");
+  await page.goto("/agents");
   await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Chief of staff", level: 2 })).toBeVisible();
 
@@ -56,7 +56,7 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   await dialog.getByRole("button", { name: "Create bot" }).click();
 
   // The page of the new bot opens by the id the command made from the name.
-  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${BOT}$`));
   await expect(page.getByRole("heading", { name: "Scout E2E", level: 1 })).toBeVisible();
   const made = await data<{ name: string; department: string | null }>(request, ["bots", "show", "--", BOT]);
   expect(made).toMatchObject({ name: "Scout E2E", department: DEPARTMENT });
@@ -92,8 +92,8 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   await expect(page.getByText("the owner reads short answers")).toBeVisible();
 
   // An address of the old workspace lands on the view that took its place.
-  await page.goto(`/bots/${BOT}?tab=instructions`);
-  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}\\?tab=profile$`));
+  await page.goto(`/agents/${BOT}?tab=instructions`);
+  await expect(page).toHaveURL(new RegExp(`/agents/${BOT}\\?tab=profile$`));
 
   // Disable and Enable turn the bot off and on from its page.
   await page.getByRole("button", { name: "Disable Scout E2E" }).click();
@@ -104,18 +104,18 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", BOT])).enabled).toBe(true);
 
   // The list shows the bot under its department, by name.
-  await page.goto("/bots");
+  await page.goto("/agents");
   await expect(page.getByRole("heading", { name: DEPARTMENT_NAME, level: 2 })).toBeVisible();
   const row = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` }).getByRole("button", { name: /Open Scout E2E/ });
   await expect(row).toBeVisible();
   await row.click();
-  await expect(page).toHaveURL(new RegExp(`/bots/${BOT}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${BOT}$`));
 });
 
 test("bots: a disabled bot is muted in the list", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
   await data(request, ["bots", "disable", "--", BOT]);
-  await page.goto("/bots");
+  await page.goto("/agents");
   const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
   const item = group.getByRole("listitem").filter({ hasText: "Scout E2E" });
   await expect(item.getByText("Cannot be chatted with")).toBeVisible();
@@ -124,7 +124,7 @@ test("bots: a disabled bot is muted in the list", async ({ page, request }) => {
 
 test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of another bot", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
-  await page.goto(`/bots/${BOT}`);
+  await page.goto(`/agents/${BOT}`);
   await expect(page.getByText("No chat yet. Its Home chat starts when you first talk to it.")).toBeVisible();
 
   await page.getByRole("button", { name: "Chat with Scout E2E" }).click();
@@ -137,13 +137,13 @@ test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of 
 });
 
 test("bots: /bots/<unknown> shows a not-found screen with a way back to the bots, not a failure to retry", async ({ page }) => {
-  await page.goto("/bots/nope");
+  await page.goto("/agents/nope");
   await expect(page.getByRole("heading", { name: "This bot does not exist" })).toBeVisible();
   await expect(page.getByText("The bot did not load")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Open Bots" }).click();
-  await expect(page).toHaveURL(/\/bots$/);
+  await expect(page).toHaveURL(/\/agents$/);
   await expect(page.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
 });
 
@@ -157,7 +157,7 @@ async function trashed(request: APIRequestContext, id: string): Promise<string[]
 test("bots: a row's menu deletes a bot after asking: it leaves the list and its folder is in bots/.trash", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
   const before = await trashed(request, GONE);
-  await page.goto("/bots");
+  await page.goto("/agents");
   const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
   await expect(group.getByRole("button", { name: /Open Gone E2E/ })).toBeVisible();
 
@@ -185,7 +185,7 @@ for (const { locale, bin, gone, box, delete: action } of [
   test(`bots: the Delete bot dialog text follows the Delete for good box (${locale})`, async ({ page, request }) => {
     await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
-    await page.goto("/bots");
+    await page.goto("/agents");
     const group = page.getByRole("list", { name: new RegExp(DEPARTMENT_NAME) });
     // the row's second button is its menu: "Actions for Gone E2E"
     await group.getByRole("button", { name: /Gone E2E/ }).last().click();
@@ -212,7 +212,7 @@ for (const { locale, close, dialogClose } of [
   test(`bots: the Settings dialog has one button named Close (${locale})`, async ({ page, request }) => {
     await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
-    await page.goto(`/bots/${BOT}`);
+    await page.goto(`/agents/${BOT}`);
     await page.getByRole("button", { name: locale === "en" ? "Settings" : "Cài đặt", exact: true }).click();
     const popup = page.getByRole("dialog");
     await expect(popup.getByTestId("config-template")).toBeVisible();
@@ -226,7 +226,7 @@ for (const { locale, close, dialogClose } of [
 test("bots: Delete for good removes the folder and keeps nothing in bots/.trash", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Gone E2E", "--department", DEPARTMENT]);
   const before = await trashed(request, GONE);
-  await page.goto("/bots");
+  await page.goto("/agents");
   const group = page.getByRole("list", { name: `${DEPARTMENT_NAME} bots` });
   await group.getByRole("button", { name: "Actions for Gone E2E" }).click();
   await page.getByRole("menuitem", { name: /Delete bot/ }).click();
@@ -240,7 +240,7 @@ test("bots: Delete for good removes the folder and keeps nothing in bots/.trash"
 });
 
 test("bots: a department is made, renamed and removed from the Bots page", async ({ page, request }) => {
-  await page.goto("/bots");
+  await page.goto("/agents");
   await page.getByRole("button", { name: "New department" }).click();
   const create = page.getByRole("dialog", { name: "New department" });
   await create.getByLabel("Name").fill("Ops E2E");
@@ -274,7 +274,7 @@ test("bots: the sidebar shows no age of days for a bot with no messages", async 
   await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
   // Its Home chat exists and holds no message.
   await data(request, ["chat", "sessions", "home", "--bot", BOT]);
-  await page.goto("/bots");
+  await page.goto("/agents");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   const row = nav.getByRole("link", { name: /Scout E2E/ }).first();
   await expect(row).toBeVisible();

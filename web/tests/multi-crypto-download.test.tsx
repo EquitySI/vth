@@ -101,7 +101,7 @@ function renderIn(ui: ReactElement, { locale = "en" as Locale, path = "/" } = {}
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/" element={ui} />
-            <Route path="/datasets/:id" element={ui} />
+            <Route path="/research/datasets/:id" element={ui} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>
@@ -360,7 +360,7 @@ describe("multi-source provenance", () => {
   });
 
   it("shows each leg with its vendor symbols and dataset names", async () => {
-    renderIn(<DatasetView />, { path: "/datasets/majors" });
+    renderIn(<DatasetView />, { path: "/research/datasets/majors" });
     const table = await screen.findByRole("table", { name: "Sources and symbol names" });
     const rows = within(table).getAllByRole("row").map((r) => r.textContent);
     expect(rows.slice(1)).toEqual(["binance / spotBTCUSDTBTCUSDT_BINANCE-", "bybit / spotBTCUSDTBTCUSDT_BYBIT2"]);
@@ -369,13 +369,13 @@ describe("multi-source provenance", () => {
   });
 
   it("shows the symbol map of a renamed single-source dataset", async () => {
-    renderIn(<DatasetView />, { path: "/datasets/renamed" });
+    renderIn(<DatasetView />, { path: "/research/datasets/renamed" });
     const table = await screen.findByRole("table", { name: "Sources and symbol names" });
     expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["binance / spotBTCUSDTBTC-"]);
   });
 
   it("shows no multi-source provenance for a plain single-source dataset: one source, no rename", async () => {
-    renderIn(<DatasetView />, { path: "/datasets/btc_1d" });
+    renderIn(<DatasetView />, { path: "/research/datasets/btc_1d" });
     await screen.findByRole("heading", { name: "btc_1d" });
     const table = await screen.findByRole("table", { name: "Sources and symbol names" });
     expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["binance / spotBTCUSDTBTCUSDT-"]);

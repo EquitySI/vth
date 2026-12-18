@@ -169,13 +169,13 @@ async function pageContexts(): Promise<PageContextChoice[]> {
   return [
     ...runs.slice(0, ATTACH_ROWS).map((row): PageContextChoice => ({
       kind: "run",
-      url: `/runs/${encodeURIComponent(row.id)}`,
+      url: `/research/runs/${encodeURIComponent(row.id)}`,
       label: row.id,
       detail: [row.alpha, row.dataset].filter((part) => part).join(" on ") || row.kind,
     })),
     ...datasets.slice(0, ATTACH_ROWS).map((row): PageContextChoice => ({
       kind: "dataset",
-      url: `/datasets/${encodeURIComponent(row.id)}`,
+      url: `/research/datasets/${encodeURIComponent(row.id)}`,
       label: row.id,
       detail: [row.interval, row.rows === null ? null : `${row.rows.toLocaleString("en-US").replaceAll(",", NBSP)}${NBSP}rows`].filter((part) => part).join(", ") || "dataset",
     })),

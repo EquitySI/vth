@@ -26,8 +26,8 @@ export function TradingLogs({ api, now, navigate, filters, onFilters }: TradingL
       onMore={logs.more}
       onRetry={logs.retry}
       onRetryAccount={logs.reread}
-      onAccounts={() => navigate("/connectors")}
-      onOpenAccount={(key) => navigate(`/connectors?account=${encodeURIComponent(key)}`)}
+      onAccounts={() => navigate("/live/accounts")}
+      onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}`)}
     />
   );
 }

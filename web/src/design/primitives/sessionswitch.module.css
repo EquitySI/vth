@@ -1,0 +1,29 @@
+.switch {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  margin-block: calc(var(--space-1) * -1);
+  margin-inline-start: calc(var(--space-2) * -1);
+  max-width: 100%;
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+  padding: 0 var(--space-2);
+}
+
+.switch:hover {
+  color: var(--color-text-default);
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

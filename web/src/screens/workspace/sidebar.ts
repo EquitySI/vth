@@ -6,14 +6,14 @@ import type { SectionId } from "./places";
 // and what is searched for. Pure: the prototype keeps the lasting part for the viewer.
 
 export const SIDEBAR_STEP = 16;
-/** Bots shown before "Show more". */
+/** Agents shown before "Show more". */
 export const BOTS_PAGE = 50;
 /** Chats, and schedules, shown under a bot before "N more". */
 export const LEAVES = 5;
 
-/** The sections that open and close. */
-export type GroupId = "research" | "live" | "bots";
-const GROUPS: readonly GroupId[] = ["research", "live", "bots"];
+/** The entry of the left bar that opens and closes: Agents, over its tree of agents. */
+export type GroupId = "agents";
+const GROUPS: readonly GroupId[] = ["agents"];
 
 export interface SidebarModel {
   width: number;
@@ -78,8 +78,8 @@ export function sidebarReducer(model: SidebarModel, action: SidebarAction): Side
     case "bot":
       return { ...model, bots: { ...model.bots, [action.id]: action.open } };
     case "search":
-      // A search looks through every bot, so the section opens with it.
-      return { ...model, search: action.text, sections: action.text === null ? model.sections : { ...model.sections, bots: true }, limit: BOTS_PAGE };
+      // A search looks through every agent, so the entry opens with it.
+      return { ...model, search: action.text, sections: action.text === null ? model.sections : { ...model.sections, agents: true }, limit: BOTS_PAGE };
     case "more-bots":
       return { ...model, limit: model.limit + BOTS_PAGE };
     case "whole":
@@ -90,9 +90,8 @@ export function sidebarReducer(model: SidebarModel, action: SidebarAction): Side
 /** A narrow window hides the sidebar until asked; a wide one shows it until hidden. */
 export const sidebarShown = (model: SidebarModel, narrow: boolean): boolean => (narrow ? model.over : !model.hidden);
 
-/** As the viewer chose; else Bots is open, and Research and Live trading while the address is in them. */
-export const sectionOpen = (model: SidebarModel, id: GroupId, current: SectionId): boolean =>
-  model.sections[id] ?? (id === "bots" || id === current);
+/** As the viewer chose; else Agents is open. */
+export const sectionOpen = (model: SidebarModel, id: GroupId): boolean => model.sections[id] ?? true;
 
 /** The part that is kept for the viewer. */
 export type SidebarKept = Pick<SidebarModel, "width" | "hidden" | "sections" | "bots">;
@@ -233,18 +232,19 @@ export function scheduleMeta(item: SidebarSchedule, now: Date): string {
 }
 
 export const chatAddress = (id: string): string => `/chat?session=${encodeURIComponent(id)}`;
-export const botPageAddress = (id: string): string => `/bots/${encodeURIComponent(id)}`;
-export const scheduleAddress = (bot: string, id: string): string => `/bots/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
+export const botPageAddress = (id: string): string => `/agents/${encodeURIComponent(id)}`;
+export const scheduleAddress = (bot: string, id: string): string => `/agents/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
 
 /** Pages that belong to a top-level entry without being its view: Generate examples opens from Home. */
-const OWNED_PAGES: Readonly<Record<"home" | "schedules", readonly string[]>> = { home: ["/examples"], schedules: [] };
+const OWNED_PAGES: Readonly<Record<SectionId, readonly string[]>> = { home: ["/examples"], research: [], live: [], agents: [] };
 
-/** The mark of Home or Schedules: only an address that is the entry's view, or one of its own pages, marks it. An
- * address of no view of the sidebar (Settings, a mistyped one) marks no row. */
+/** The mark of an entry of the left bar (Home, Research, Live, Agents): only an address that is one of the section's
+ * views, or one of its own pages, marks it; "page" on the address the entry opens. An address of no view (Settings, a
+ * mistyped one) marks no row. */
 export function entryMark(
   place: { section: SectionId; view: string | null },
   path: string,
-  section: "home" | "schedules",
+  section: SectionId,
   address: string,
 ): false | "page" | "true" {
   if (place.section !== section) {
@@ -267,10 +267,10 @@ export function markOf(address: string): SidebarMark {
     const session = query.get("session");
     return session ? { kind: "chat", id: session } : null;
   }
-  if (path === "/bots/schedules") {
+  if (path === "/agents/schedules") {
     const schedule = query.get("schedule") ?? query.get("open");
     return schedule ? { kind: "schedule", id: schedule } : null;
   }
-  const bot = /^\/bots\/([^/]+)$/.exec(path)?.[1];
+  const bot = /^\/agents\/([^/]+)$/.exec(path)?.[1];
   return bot ? { kind: "bot", id: decodeURIComponent(bot) } : null;
 }

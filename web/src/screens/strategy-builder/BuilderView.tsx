@@ -48,7 +48,7 @@ export function BuilderView(props: BuilderViewProps) {
     <Screen
       title="New strategy"
       subtitle={subtitle}
-      back={{ label: "Strategies", onPress: () => props.onNavigate("/strategies") }}
+      back={{ label: "Strategies", onPress: () => props.onNavigate("/research/strategies") }}
       aside={state.stale && !state.error ? <Spinner label="Updating the choices" /> : undefined}
     >
       <Body {...props} />
@@ -79,14 +79,14 @@ function Body(props: BuilderViewProps) {
   }
   if (data.choices.library.length === 0) {
     return (
-      <EmptyState icon="flask" title="No alphas yet. Create one with New alpha." action={{ label: "New alpha", onPress: () => props.onNavigate("/alphas/new") }}>
+      <EmptyState icon="flask" title="No alphas yet. Create one with New alpha." action={{ label: "New alpha", onPress: () => props.onNavigate("/research/alphas/new") }}>
         <Text tone="muted">A strategy combines alphas of the library.</Text>
       </EmptyState>
     );
   }
   if (data.choices.datasets.length === 0) {
     return (
-      <EmptyState icon="download" title="Download data first" action={{ label: "Download data", onPress: () => props.onNavigate("/datasets/download") }}>
+      <EmptyState icon="download" title="Download data first" action={{ label: "Download data", onPress: () => props.onNavigate("/research/datasets/download") }}>
         <Text tone="muted">The fit runs every candidate on one dataset, and there is none.</Text>
       </EmptyState>
     );

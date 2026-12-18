@@ -85,3 +85,70 @@ it("every var() in the CSS names a token", () => {
   );
   expect(missing).toEqual([]);
 });
+
+// A layer number is written once, in tokens.ts (zIndex); the CSS reads var(--z-*).
+it("every z-index in the CSS reads the --z-* scale", () => {
+  const sheets = import.meta.glob<string>("../**/*.css", { query: "?raw", import: "default", eager: true });
+  const literal = Object.entries(sheets).flatMap(([file, text]) =>
+    [...text.matchAll(/z-index:\s*(-?\d+)\s*;/g)]
+      .map((match) => `${file}: z-index: ${match[1]}`),
+  );
+  expect(literal).toEqual([]);
+});
+
+// Every text role on every surface it can sit on, not only the pairs listed above. `faint` is a fill and an icon
+// colour (a handle, a dot, a disabled label): it is never text, so it is not in this list.
+describe.each(Object.entries(themes))("the %s theme: text on every surface", (_name, t) => {
+  const texts: [string, string][] = [
+    ["text", t.text.default],
+    ["muted text", t.text.muted],
+    ["link", t.text.link],
+    ["success text", t.status.success],
+    ["warning text", t.status.warning],
+    ["danger text", t.status.danger],
+    ["info text", t.status.info],
+  ];
+  const surfaces: [string, string][] = [
+    ["canvas", t.bg.canvas],
+    ["sidebar", t.bg.sidebar],
+    ["surface", t.bg.surface],
+    ["raised", t.bg.raised],
+    ["hover", t.bg.hover],
+    ["highlight", t.bg.highlight],
+    ["app page", t.app.page],
+    ["app card", t.app.card],
+    ["app fill", t.app.fill],
+    ["success tint", t.status.successBg],
+    ["warning tint", t.status.warningBg],
+    ["danger tint", t.status.dangerBg],
+    ["info tint", t.status.infoBg],
+  ];
+  const cases = texts.flatMap(([text, fg]) => surfaces.map(([surface, bg]): [string, string, string] => [`${text} on ${surface}`, fg, bg]));
+  it.each(cases)("%s reaches 4.5:1", (_label, fg, bg) => {
+    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+// The harness badge: the initials (text color) sit on 20 percent of the harness hue over the surface, and the badge is
+// drawn on a surface, a raised row or a hovered row. color-mix in sRGB is a straight mix of the channels.
+function mix(hue: string, over: string, share: number): string {
+  const part = (at: number) => Math.round(Number.parseInt(hue.slice(at, at + 2), 16) * share + Number.parseInt(over.slice(at, at + 2), 16) * (1 - share));
+  return `#${[1, 3, 5].map((at) => part(at).toString(16).padStart(2, "0")).join("")}`;
+}
+
+describe.each(Object.entries(themes))("the %s theme: harness badges", (_name, t) => {
+  const cases = Object.entries(t.harness).flatMap(([harness, hue]) =>
+    [
+      ["surface", t.bg.surface],
+      ["raised", t.bg.raised],
+      ["hover", t.bg.hover],
+      ["highlight", t.bg.highlight],
+    ].map((surface): [string, string, string] => [`${harness} on ${surface[0]}`, hue, surface[1] ?? ""]),
+  );
+  it.each(cases)("%s: the initials reach 4.5:1 on the tint", (_label, hue, surface) => {
+    expect(contrast(t.text.default, mix(hue, surface, 0.2))).toBeGreaterThanOrEqual(4.5);
+  });
+  it("each harness has its own hue", () => {
+    expect(new Set(Object.values(t.harness)).size).toBe(9);
+  });
+});

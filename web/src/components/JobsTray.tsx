@@ -23,10 +23,10 @@ export function linkOf(job: Job): string | null {
   }
   const dataset = (job.result as { dataset_id?: unknown } | null)?.dataset_id;
   if (typeof dataset === "string" && dataset !== "") {
-    return `/datasets/${encodeURIComponent(dataset)}`;
+    return `/research/datasets/${encodeURIComponent(dataset)}`;
   }
   const run = (job.result as { run_id?: unknown } | null)?.run_id;
-  return typeof run === "string" && run !== "" ? `/runs/${encodeURIComponent(run)}` : null;
+  return typeof run === "string" && run !== "" ? `/research/runs/${encodeURIComponent(run)}` : null;
 }
 
 export function rowOf(job: Job): JobRow {
@@ -111,7 +111,7 @@ export function JobsTray() {
               <span className="flex min-w-0 items-center gap-1">
                 {running ? <Loader2 size={12} className="shrink-0 animate-spin" /> : j.state === "succeeded" ? <CheckCircle2 size={12} className="shrink-0 text-good" /> : <XCircle size={12} className="shrink-0 text-bad" />}
                 {dataset && j.state === "succeeded" ? (
-                  <Link className="truncate text-accent" to={`/datasets/${dataset}`}>{j.label}</Link>
+                  <Link className="truncate text-accent" to={`/research/datasets/${dataset}`}>{j.label}</Link>
                 ) : (
                   <span className="truncate" title={failure || j.label}>{j.label}</span>
                 )}

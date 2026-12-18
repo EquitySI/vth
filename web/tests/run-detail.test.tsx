@@ -150,7 +150,7 @@ function open(over: Partial<Pc> = {}, address?: string) {
   forgetCurrencies();
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], {
-    initialEntries: [address ?? `/runs/${pc.run.id}`],
+    initialEntries: [address ?? `/research/runs/${pc.run.id}`],
   });
   return render(
     <I18nProvider>
@@ -252,7 +252,7 @@ describe("a finished backtest", () => {
     open();
     await screen.findByText("Equity and drawdown");
     fireEvent.click(screen.getAllByRole("button", { name: /mom_demo/ })[0] as HTMLElement);
-    await waitFor(() => expect(address()).toBe("/alphas?open=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
   });
 });
 
@@ -277,7 +277,7 @@ describe("a failed run", () => {
     expect(screen.getByLabelText("Request as sent to the engine")).toBeInTheDocument();
     expect(calls("runs series")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /Run again/ }));
-    await waitFor(() => expect(address()).toBe("/alphas/mom_demo?from=r_failed00"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_demo?from=r_failed00"), { timeout: 4000 });
   });
 });
 
@@ -348,7 +348,7 @@ describe("delete", () => {
     const confirm = within(dialog).getByRole("button", { name: "Delete run" });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
-    await waitFor(() => expect(address()).toBe("/runs"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
     expect(pc.deleted).toEqual(["r_aaaaaaaa"]);
     expect(calls("runs delete")[0]).toEqual(["runs", "delete", "r_aaaaaaaa", "--yes"]);
   });
@@ -366,7 +366,7 @@ describe("delete", () => {
 
 describe("a run that is not there, and a server that does not answer", () => {
   it("says the run no longer exists", async () => {
-    open({}, "/runs/r_gone0000");
+    open({}, "/research/runs/r_gone0000");
     await screen.findByText("This run no longer exists");
     expect(screen.getByRole("button", { name: "Open Runs" })).toBeInTheDocument();
   });

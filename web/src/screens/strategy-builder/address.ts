@@ -3,7 +3,7 @@ import type { BuilderStep } from "../../design/contract/strategies";
 // The builder's address (Spec 16 section 13.2): the step, the dataset, the profile, the candidates and the fit
 // run of the results step. The other settings stay in the page, and the fit run holds them.
 
-export const BUILDER_PATH = "/strategies/new";
+export const BUILDER_PATH = "/research/strategies/new";
 
 export const STEPS: readonly BuilderStep[] = ["candidates", "correlation", "combine", "results"];
 

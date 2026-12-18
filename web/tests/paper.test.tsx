@@ -6,7 +6,7 @@ import { ApiError } from "../src/api/cli";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
-import { paperRoutes } from "../src/routes/paper";
+import { Paper } from "../src/pages/Paper";
 import { createPaperApi } from "../src/screens/paper/client";
 
 // Paper (S-17, Spec 16 section 18.17) on a fake PC that answers `paper status`, `paper table` and the four controls with
@@ -149,7 +149,8 @@ function open(address = "/paper", partial: Partial<Pc> = {}) {
   pc = freshPc(partial);
   setTransport(transport);
   const router = createMemoryRouter(
-    [...paperRoutes.map((route) => ({ ...route, element: <><Probe />{route.element}</> })), { path: "*", element: <Probe /> }],
+    // The page has no route of the app since /paper redirects (UX-08c); it is mounted at its old address here.
+    [{ path: "/paper", element: <><Probe /><Paper /></> }, { path: "*", element: <Probe /> }],
     { initialEntries: [address] },
   );
   return render(
@@ -361,7 +362,7 @@ describe("Paper", () => {
     open("/paper", { status: () => status({ session: VERSION_SESSION, members: MEMBERS, residual: 0 }) });
     await loaded();
     press("Open crypto_core@3");
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core?version=3"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core?version=3"));
   });
 });
 

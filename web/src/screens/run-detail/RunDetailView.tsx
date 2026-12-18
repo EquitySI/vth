@@ -84,14 +84,14 @@ export interface RunDetailViewProps {
   onCancelDelete: () => void;
   /** Asks for the series of one leg of a book run again; without it a failed leg shows its error and no retry. */
   onRetryLeg?: (leg: string) => void;
-  /** Go to an address of this app: "/runs" or the alpha. */
+  /** Go to an address of this app: "/research/runs" or the alpha. */
   onAddress: (address: string) => void;
 }
 
 export function RunDetailView(props: RunDetailViewProps) {
   const { runId, state, onRetry, onAddress } = props;
   const { platform, widthClass } = useDevice();
-  const back = platform === "app" && widthClass === "phone" ? { label: "Runs", onPress: () => onAddress("/runs") } : undefined;
+  const back = platform === "app" && widthClass === "phone" ? { label: "Runs", onPress: () => onAddress("/research/runs") } : undefined;
   const title = `Run ${runId}`;
 
   if (state.status === "loading") {
@@ -111,7 +111,7 @@ export function RunDetailView(props: RunDetailViewProps) {
           <EmptyState
             icon="search"
             title="This run no longer exists"
-            action={{ label: "Open Runs", onPress: () => onAddress("/runs"), variant: "secondary" }}
+            action={{ label: "Open Runs", onPress: () => onAddress("/research/runs"), variant: "secondary" }}
           >
             <Text tone="muted">{`${runId} was deleted, or it never existed on this computer. Open Runs to pick another one.`}</Text>
           </EmptyState>
@@ -124,7 +124,7 @@ export function RunDetailView(props: RunDetailViewProps) {
           tone="danger"
           title="The run did not load"
           action={{ label: "Try again", onPress: onRetry }}
-          secondaryAction={{ label: "Back to Runs", onPress: () => onAddress("/runs") }}
+          secondaryAction={{ label: "Back to Runs", onPress: () => onAddress("/research/runs") }}
         >
           <Stack gap={2}>
             <Text>{state.error?.message ?? "The server did not answer."}</Text>
@@ -192,7 +192,7 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
   const run = data.run;
   const running = run.state === "running";
   const facts: { label: string; value: string; to?: string }[] = [
-    { label: "Alpha", value: run.alpha, to: `/alphas?alpha=${encodeURIComponent(run.alpha)}` },
+    { label: "Alpha", value: run.alpha, to: `/research/alphas?alpha=${encodeURIComponent(run.alpha)}` },
     { label: "Dataset", value: run.dataset },
     { label: "Profile", value: run.profile },
     { label: "Period", value: periodOf(data) },
@@ -206,7 +206,7 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
       items={facts.map((fact) => ({
         label: fact.label,
         value: fact.to ? (
-          <Button label={fact.value} variant="link" context="in the Alpha library" onPress={() => onAddress(fact.to ?? "/alphas")} />
+          <Button label={fact.value} variant="link" context="in the Alpha library" onPress={() => onAddress(fact.to ?? "/research/alphas")} />
         ) : (
           fact.value
         ),
