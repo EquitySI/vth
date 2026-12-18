@@ -1,3 +1,4 @@
+import type { ProfileSource } from "../../api/profiles";
 import { BACKTEST_SLIPPAGE_BPS, type ProfileFields, type ProfileKind, type ProfileRow, type ProfileValidation } from "../../design/contract/profiles";
 
 // The state of Profiles that is not the server's. What a person would want back after a reload is in the address
@@ -33,6 +34,20 @@ export type KindFilter = "all" | ProfileKind;
 
 export const KIND_WORDS: Record<ProfileKind, string> = { spot: "Spot", stock: "Stocks", future: "Futures" };
 
+export type SourceFilter = "all" | ProfileSource["tier"];
+
+export const SOURCE_WORDS: Record<ProfileSource["tier"], string> = { official: "Official", community: "Community" };
+
+/** Where a row comes from; a row without the fields (an older server, a test) is official. */
+export function sourceOf(row: ProfileRow): ProfileSource {
+  const sourced = row as ProfileRow & Partial<ProfileSource>;
+  return { tier: sourced.tier === "community" ? "community" : "official", owner: sourced.owner ?? null, plugin: sourced.plugin ?? null };
+}
+
+export function isSource(value: string): value is SourceFilter {
+  return value === "all" || value === "official" || value === "community";
+}
+
 export interface ProfilesAddress {
   /** The profile whose rules are open; null: none asked for. */
   profile: string | null;
@@ -40,11 +55,13 @@ export interface ProfilesAddress {
   compare: string[];
   q: string;
   kind: KindFilter;
+  /** Official or community (from a plugin); "all" is both. */
+  source: SourceFilter;
   sort: SortKey | null;
   asc: boolean;
 }
 
-export const EMPTY_ADDRESS: ProfilesAddress = { profile: null, compare: [], q: "", kind: "all", sort: null, asc: true };
+export const EMPTY_ADDRESS: ProfilesAddress = { profile: null, compare: [], q: "", kind: "all", source: "all", sort: null, asc: true };
 
 export function isKind(value: string): value is KindFilter {
   return value === "all" || value === "spot" || value === "stock" || value === "future";
@@ -73,9 +90,12 @@ export function sortBy(address: ProfilesAddress, key: string): ProfilesAddress {
 }
 
 /** The profiles that match: the kind, and the id, the description, the currency or the file has the text. */
-export function filterProfiles(items: readonly ProfileRow[], filter: { q: string; kind: KindFilter }): ProfileRow[] {
+export function filterProfiles(items: readonly ProfileRow[], filter: { q: string; kind: KindFilter; source?: SourceFilter }): ProfileRow[] {
   const needle = filter.q.trim().toLowerCase();
   return items.filter((item) => {
+    if (filter.source && filter.source !== "all" && sourceOf(item).tier !== filter.source) {
+      return false;
+    }
     // A file that does not load has no rules, so it is of no kind here.
     if (filter.kind !== "all" && (!item.profile || item.kind !== filter.kind)) {
       return false;
@@ -284,9 +304,9 @@ export function canValidate(validator: Pick<ValidatorState, "text" | "status">):
 
 /** The address a view keeps in the query (Spec 16 section 13.2): `useAddressState` holds these keys, and a value at
  * its default is left out. */
-export const ADDRESS_DEFAULTS = { profile: "", compare: [] as string[], q: "", kind: "all", sort: "", dir: "asc" };
+export const ADDRESS_DEFAULTS = { profile: "", compare: [] as string[], q: "", kind: "all", source: "all", sort: "", dir: "asc" };
 
-export type ProfilesQuery = { profile: string; compare: string[]; q: string; kind: string; sort: string; dir: string };
+export type ProfilesQuery = { profile: string; compare: string[]; q: string; kind: string; source: string; sort: string; dir: string };
 
 /** The view an address state asks for: anything this screen does not know is left out. */
 export function addressOf(state: ProfilesQuery): ProfilesAddress {
@@ -295,6 +315,7 @@ export function addressOf(state: ProfilesQuery): ProfilesAddress {
     compare: [...new Set(state.compare.filter(Boolean))].slice(0, COMPARE_LIMIT),
     q: state.q,
     kind: isKind(state.kind) ? state.kind : "all",
+    source: isSource(state.source) ? state.source : "all",
     sort: isSortKey(state.sort) ? state.sort : null,
     asc: state.dir !== "desc",
   };
@@ -307,6 +328,7 @@ export function queryOf(address: ProfilesAddress): ProfilesQuery {
     compare: address.compare,
     q: address.q,
     kind: address.kind,
+    source: address.source,
     sort: address.sort ?? "",
     dir: address.asc ? "asc" : "desc",
   };

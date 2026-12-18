@@ -71,6 +71,17 @@ const BROKEN = {
   problems: ["lot_size: must be > 0, got 0", "profile is not valid YAML: nope"],
   profile: null,
 };
+// A file a plugin installed (`services/dataset_tier.py`): community, with the plugin's owner.
+const COMMUNITY = {
+  ...SPOT,
+  id: "acme_spot",
+  builtin: false,
+  file: "acme_spot.yaml",
+  profile: rules({ market_id: "acme_spot", description: "Acme spot" }),
+  tier: "community",
+  owner: "acme",
+  plugin: "acme/acme-profiles",
+};
 
 interface Pc {
   items: unknown[];
@@ -219,6 +230,21 @@ describe("the list", () => {
     expect(screen.getByText("Differences")).toBeInTheDocument();
   });
 
+  it("says where each profile comes from and filters by it in the address", async () => {
+    await open(pc({ items: [SPOT, COMMUNITY] }));
+    const table = screen.getByRole("table", { name: "Profiles" });
+    const spot = within(table).getByText("binance_spot").closest("tr") as HTMLElement;
+    expect(within(spot).getByText("Official")).toBeInTheDocument();
+    const community = within(table).getByText("acme_spot").closest("tr") as HTMLElement;
+    expect(within(community).getByText("Community")).toBeInTheDocument();
+    expect(within(community).getByRole("button", { name: /^acme\. / })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("combobox", { name: /^Source/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Community" }));
+    expect(where).toBe("/research/profiles?source=community");
+    expect(within(screen.getByRole("table", { name: "Profiles" })).queryByText("binance_spot")).toBeNull();
+    expect(within(screen.getByRole("table", { name: "Profiles" })).getByText("acme_spot")).toBeInTheDocument();
+  });
+
   it("says that nothing matches and clears the filters", async () => {
     await open(pc(), "/research/profiles?q=zzzz");
     expect(screen.getByText("No profile matches")).toBeInTheDocument();
@@ -316,7 +342,7 @@ function textsOf(root: ParentNode): string[] {
 }
 
 // Data is not translated: an id, a file name and the text a profile's own file said.
-const DATA = new Set<string>([...[SPOT, PERP, STOCK, BROKEN].flatMap((row) => [row.id, row.file]), ...BROKEN.problems, "T+2", "Binance spot", "Binance perpetual", "Vietnam stocks", PERP.profile_hash, STOCK.profile_hash, "market_id: my_exchange\ncurrency: USDT\ntimezone: UTC", "market_id: x", "lot_size: 0"]);
+const DATA = new Set<string>([...[SPOT, PERP, STOCK, BROKEN].flatMap((row) => [row.id, row.file]), ...BROKEN.problems, "T+2", "Binance spot", "Binance perpetual", COMMUNITY.id, COMMUNITY.file, "Acme spot", "acme", "acme. Why", "Vietnam stocks", PERP.profile_hash, STOCK.profile_hash, "market_id: my_exchange\ncurrency: USDT\ntimezone: UTC", "market_id: x", "lot_size: 0"]);
 
 function missing(texts: readonly string[]): string[] {
   const exempt = (text: string) => {
@@ -370,6 +396,12 @@ describe("Vietnamese", () => {
     expect(missing(textsOf(document.body)).filter((text) => !text.includes("the gateway is down"))).toEqual([]);
     cleanup();
     await open(pc(), "/research/profiles?compare=binance_spot,binance_perp");
+    expect(missing(textsOf(document.body))).toEqual([]);
+    cleanup();
+    await open(pc({ items: [SPOT, COMMUNITY] }), "/research/profiles?profile=acme_spot&source=community&q=zzzz");
+    expect(missing(textsOf(document.body))).toEqual([]);
+    cleanup();
+    await open(pc({ items: [SPOT, COMMUNITY] }), "/research/profiles?profile=acme_spot");
     expect(missing(textsOf(document.body))).toEqual([]);
   });
 

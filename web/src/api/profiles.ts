@@ -50,9 +50,17 @@ export function fieldsOf(profile: Obj): ProfileFields {
   };
 }
 
+/** Where a profile file comes from (`services/dataset_tier.py`): built in or the person's own is official, a file a
+ * plugin installed is community, with the plugin's owner and name. An older server sends none: official. */
+export interface ProfileSource {
+  tier: "official" | "community";
+  owner: string | null;
+  plugin: string | null;
+}
+
 /** A row of `profiles list` as the screen reads it: a row with no `kind` is `spot` (Spec 16 section 18.16), and a
  * `settlement_days` that is not a number is null, shown as "-", never 0. */
-export function rowOf(row: Schemas["ProfileRow"] & Obj): ProfileRow {
+export function rowOf(row: Schemas["ProfileRow"] & Obj): ProfileRow & ProfileSource {
   const kind = KINDS.find((candidate) => candidate === row.kind) ?? "spot";
   const days = row.settlement_days;
   return {
@@ -65,6 +73,9 @@ export function rowOf(row: Schemas["ProfileRow"] & Obj): ProfileRow {
     kind,
     profile_hash: asText(row.profile_hash, ""),
     settlement_days: kind === "stock" && typeof days === "number" ? days : null,
+    tier: row.tier === "community" ? "community" : "official",
+    owner: typeof row.owner === "string" && row.owner !== "" ? row.owner : null,
+    plugin: typeof row.plugin === "string" && row.plugin !== "" ? row.plugin : null,
   };
 }
 

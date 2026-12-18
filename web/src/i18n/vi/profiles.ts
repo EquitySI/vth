@@ -16,6 +16,9 @@ export const profiles: Readonly<Record<string, string>> = {
   "Reading the profile...": "Đang đọc hồ sơ...",
   "The profile is valid": "Hồ sơ hợp lệ",
   "The profile is invalid ({})": "Hồ sơ không hợp lệ ({})",
+  // Where a profile comes from: official, or community from a plugin.
+  "All sources": "Mọi nguồn",
+  "Where this profile comes from": "Hồ sơ này đến từ đâu",
   // The label of a problem that names no field: the profile itself.
   "profile": "profile",
 };
