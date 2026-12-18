@@ -44,6 +44,10 @@
     "stream": false
   },
   {
+    "name": "alphas setup",
+    "stream": true
+  },
+  {
     "name": "alphas show",
     "stream": false
   },
