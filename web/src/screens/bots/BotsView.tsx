@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   EmptyState,
+  HarnessBadge,
   Heading,
   Notice,
   Screen,
@@ -55,10 +56,14 @@ function rowOf(bot: BotListItem, now: Date, active: string | undefined, onOpen: 
   const status = botStatus(bot);
   return {
     id: bot.id,
+    // The harness it answers with is drawn as that provider's own coloured mark beside its name (UX-08j).
     primary: (
-      <Text tone={bot.enabled ? "default" : "muted"} weight="medium">
-        {bot.name}
-      </Text>
+      <Stack direction="row" gap={2} align="center">
+        {bot.harness.name ? <HarnessBadge harness={bot.harness.name} size={20} /> : null}
+        <Text tone={bot.enabled ? "default" : "muted"} weight="medium">
+          {bot.name}
+        </Text>
+      </Stack>
     ),
     secondary: `${bot.description.replace(/\.$/, "")} · ${lastSessionText(bot, now)}`,
     trailing: (
