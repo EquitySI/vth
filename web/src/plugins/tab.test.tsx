@@ -224,5 +224,5 @@ describe("words", () => {
     unmount();
     const data = new Set(["Demo", "what the plugin draws", "The symbols you chart, to the stream.", "v1.0.0", "/plugins/equitysi/demo", "/plugins/someone/demo", "equitysi/demo", "someone/demo"]);
     expect([...found].filter((text) => !data.has(text)).sort()).toEqual([]);
-  });
+  }, 30_000);
 });

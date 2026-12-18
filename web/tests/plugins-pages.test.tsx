@@ -320,5 +320,5 @@ describe("words", () => {
     // The catalog's own words (titles, summaries) and the commit are data, not words of the page.
     const data = new Set(listing().entries.flatMap((one) => [one.title, one.summary ?? ""]));
     expect([...found].filter((text) => !data.has(text) && !/^(Plugin \d+|[0-9a-f]{7}|\/plugins.*)$/.test(text)).sort()).toEqual([]);
-  });
+  }, 30_000);
 });

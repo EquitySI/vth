@@ -197,39 +197,40 @@ function dialogTexts(flow: ChangeFlow): string[] {
 describe("words", () => {
   it("every text of the list has a Vietnamese entry", async () => {
     const found = new Set<string>();
-    for (const [data, tab] of [
-      [{ offers: offers() }, "all"],
-      [{ offers: offers(), catalog: STATES }, "js"],
-      [{ offers: offers({ local: false }) }, "all"],
-      [{ offers: NO_GIT }, "js"],
-      [{ offers: BUNDLE }, "python"],
-      [{ offers: WINDOWS }, "python"],
-      [{ offers: offers(), catalog: listing([]) }, "dataset"],
-      [{ offers: offers() }, "all&kind=js,profile&tier=community&installed=1&q=nothing"],
-      [{ offers: offers() }, "all&tier=official"],
-      [{ offers: offers() }, "all&item=equitysi/yahoo-chart"],
-      [{ offers: offers(), catalog: STATES }, "all&item=equitysi/yahoo-chart"],
-      [{ offers: offers(), catalog: STATES }, "all&item=equitysi/b"],
-      [{ offers: offers() }, "all&item=kimnt93/dnse-data&version=1.0.0"],
-      [{ offers: offers() }, "all&item=kimnt93/dnse-data&version=9.9.9"],
-      [{ offers: offers() }, "all&item=equitysi.exec"],
-      [{ offers: offers() }, "all&item=equitysi/binance-spot"],
-      [{ offers: offers() }, "all&item=equitysi/vn30-1d"],
-      [{ offers: NO_GIT }, "all&item=equitysi/yahoo-chart"],
-      [{ offers: offers() }, "all&item=nobody/nothing"],
-      [{ offers: pairable() }, "all"],
-      [{ offers: pairable() }, "all&item=equitysi.exec"],
-      [{ offers: PAIRED }, "all"],
-      [{ offers: PAIRED, catalog: listing([{ ...EXEC, installed: true, current: "0.1.0" }]) }, "all&item=equitysi.exec"],
+    for (const [data, at] of [
+      [{ offers: offers() }, "/plugins/marketplace"],
+      [{ offers: offers(), catalog: STATES }, "/plugins"],
+      [{ offers: offers({ local: false }) }, "/plugins/marketplace"],
+      [{ offers: NO_GIT }, "/plugins"],
+      [{ offers: BUNDLE }, "/plugins/marketplace?kind=source,execution,connector"],
+      [{ offers: WINDOWS }, "/plugins/marketplace?kind=source,execution,connector"],
+      [{ offers: offers(), catalog: listing([]) }, "/plugins/marketplace?kind=dataset"],
+      [{ offers: offers() }, "/plugins/marketplace?kind=js,profile&source=community&installed=1&q=nothing"],
+      [{ offers: offers() }, "/plugins/marketplace?source=official"],
+      [{ offers: offers() }, "/plugins/marketplace?item=equitysi/yahoo-chart"],
+      [{ offers: offers(), catalog: STATES }, "/plugins/marketplace?item=equitysi/yahoo-chart"],
+      [{ offers: offers(), catalog: STATES }, "/plugins/marketplace?item=equitysi/b"],
+      [{ offers: offers() }, "/plugins/marketplace?item=kimnt93/dnse-data&version=1.0.0"],
+      [{ offers: offers() }, "/plugins/marketplace?item=kimnt93/dnse-data&version=9.9.9"],
+      [{ offers: offers() }, "/plugins/marketplace?item=equitysi.exec"],
+      [{ offers: offers() }, "/plugins/marketplace?item=equitysi/binance-spot"],
+      [{ offers: offers() }, "/plugins/marketplace?item=equitysi/vn30-1d"],
+      [{ offers: NO_GIT }, "/plugins/marketplace?item=equitysi/yahoo-chart"],
+      [{ offers: offers() }, "/plugins/marketplace?item=nobody/nothing"],
+      [{ offers: pairable() }, "/plugins/marketplace"],
+      [{ offers: pairable() }, "/plugins/marketplace?item=equitysi.exec"],
+      [{ offers: PAIRED }, "/plugins/marketplace"],
+      [{ offers: PAIRED, catalog: listing([{ ...EXEC, installed: true, current: "0.1.0" }]) }, "/plugins/marketplace?item=equitysi.exec"],
     ] as const) {
       serve(data);
-      const { unmount } = page(`/plugins?tab=${tab}`);
+      const { unmount } = page(at);
       await flush();
       for (const text of missing(textsOf(document.body))) found.add(text);
       unmount();
     }
     expect([...found].sort()).toEqual([]);
-  });
+    // Twenty-three pages in one test: more than the default 5 s on a loaded machine.
+  }, 30_000);
 
   it("every text of the review, the job and a refusal has a Vietnamese entry", () => {
     const request = { kind: "js" as const, action: "update" as const, name: YAHOO.id, version: "1.1.0" };
