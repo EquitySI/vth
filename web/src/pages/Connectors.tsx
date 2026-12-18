@@ -6,6 +6,7 @@ import { AccountDetail } from "../screens/account-detail/AccountDetail";
 import { Connectors as CenterScreen } from "../screens/connectors/Connectors";
 import { SignInDialog } from "../screens/connectors/SignInDialog";
 import { createSwitchClient } from "../screens/switch-version/client";
+import { createRunSlotClient } from "../screens/switch-version/runClient";
 import { ORDER_ON_THE_PC } from "../screens/order-ticket/format";
 import { OrderTicket } from "../screens/order-ticket/OrderTicket";
 import { clientOrderId, dayOf } from "../screens/order-ticket/ticket";
@@ -45,7 +46,8 @@ function OrderTicketRoute({ accountKey, navigate }: { accountKey: string; naviga
  * address: `/live/accounts` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
  * `&ticket=1` puts the order ticket beside the account, and `&assign=crypto_core%403`, `assign=rollback` or `assign=none` opens
  * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing.
- * `&start=connect` or `&start=health` (a row action of the list) runs Connect or the health check once as it opens. */
+ * `&start=connect` or `&start=health` (a row action of the list) runs Connect or the health check once as it opens, and
+ * `&run=change` opens the change flow of the account's Run slot. */
 export function Connectors() {
   const navigate = useNavigate();
   const [query] = useSearchParams();
@@ -55,6 +57,7 @@ export function Connectors() {
   const [signedIn, setSignedIn] = useState(0);
   const minute = useMinute();
   const strategies = useMemo(() => createSwitchClient(), []);
+  const runApi = useMemo(() => createRunSlotClient(strategies), [strategies]);
   const go = (address: string, options?: { replace?: boolean | undefined }) => navigate(address, options);
   const account = query.get("account");
   const start = query.get("start");
@@ -79,6 +82,9 @@ export function Connectors() {
       onOpenStrategy={(name, version) => go(`/research/strategies/${encodeURIComponent(name)}?version=${version}`)}
       start={start === "connect" || start === "health" ? start : null}
       onStarted={() => go(`/live/accounts?account=${key}`, { replace: true })}
+      runApi={runApi}
+      changing={query.get("run") === "change"}
+      onChanging={(open) => go(`/live/accounts?account=${key}${open ? "&run=change" : ""}`, { replace: !open })}
     />
   );
 

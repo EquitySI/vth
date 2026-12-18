@@ -1,0 +1,173 @@
+"""The ``operator`` and ``worker`` scopes of distributed mode (Spec 28 section 3.2).
+
+- ``worker``: what a main may run at a worker it paired with. Wave 1 is the ready check only:
+  ``version`` and ``nodes ready``. Dispatched compute commands come with dispatch.
+- ``operator``: a laptop or desktop paired with the main. Everything the ``mobile`` scope reads,
+  plus starting backtests, optimizations and data downloads, paper control, schedules, halting an
+  account and the job list. Never a live run, a key, an account's setup, pairing or devices.
+
+An operator command takes the options of the command itself, less :data:`OPERATOR_DENIED_OPTIONS`
+(another home, or a file on the main named by path), and the gateway runs it with no standard
+input (Spec 30 section 3.9).
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Mapping
+from typing import Any
+
+from vector_trading.services.remote.scopes import MOBILE, SCOPES, OptionKind, Rule
+
+WORKER: Mapping[str, Rule] = {
+    "version": Rule("version", 0, 0, {}),
+    "nodes ready": Rule("nodes ready", 0, 0, {}),
+}
+
+#: The commands an operator may run beyond the ``mobile`` reads (decision 7 of the plan).
+OPERATOR_COMMANDS: frozenset[str] = frozenset(
+    {
+        "backtest",
+        "compare",
+        "check",
+        "optimize",
+        "data download",
+        "paper start",
+        "paper status",
+        "paper pause",
+        "paper resume",
+        "paper stop",
+        "paper table",
+        "bots schedules list",
+        "bots schedules show",
+        "bots schedules add",
+        "bots schedules edit",
+        "bots schedules pause",
+        "bots schedules resume",
+        "bots schedules delete",
+        "bots schedules preview",
+        "bots schedules status",
+        "bots schedules run",
+        "bots schedules runs",
+        "bots schedules board",
+        "connectors halt",
+        "jobs list",
+        "jobs show",
+        "jobs cancel",
+    }
+)
+
+#: Never an operator option: another home, a file on the main named by its path, or a check
+#: turned off. ``@file`` values of the other options are refused by the runner for every gateway
+#: call (``runner._typed_local``).
+OPERATOR_DENIED_OPTIONS: frozenset[str] = frozenset(
+    {
+        "--home",
+        "--db",
+        "--file",
+        "--out",
+        "--book",
+        "--instruments",
+        "--prompt-file",
+        "--unsafe-imports",
+    }
+)
+
+#: Never an operator command, whatever a later edit adds above.
+OPERATOR_NEVER: frozenset[str] = frozenset(
+    {
+        "live run",
+        "exec run",
+        "connectors add",
+        "connectors auth",
+        "connectors enable",
+        "connectors remove",
+        "connectors submit",
+        "connectors cancel",
+        "jobs retry",
+    }
+)
+
+
+def _click_command(path: str) -> Any:
+    from vector_trading.cli.main import root_command
+
+    command = root_command()
+    for word in path.split():
+        command = command.commands[word]
+    return command
+
+
+def _derived(path: str) -> Rule:
+    """The rule of ``path`` from the command's own parameters, less the denied options.
+
+    Typer ships its own copy of click, so parameters are read by their attributes."""
+    options: dict[str, OptionKind] = {}
+    low = high = 0
+    for param in _click_command(path).params:
+        kind_name = getattr(param, "param_type_name", "")
+        if kind_name == "argument":
+            nargs = 64 if param.nargs == -1 else param.nargs
+            low += nargs if param.required else 0
+            high += nargs
+            continue
+        if kind_name != "option":
+            continue
+        flag = bool(getattr(param, "is_flag", False))
+        kind: OptionKind = "flag" if flag else "str"  # the command itself checks the value
+        secondary = tuple(getattr(param, "secondary_opts", ()))
+        for name in (*param.opts, *secondary):
+            if name.startswith("--") and name not in OPERATOR_DENIED_OPTIONS:
+                options[name] = "flag" if name in secondary else kind
+    for name in ("--json", "--ndjson", "--quiet"):
+        options.pop(name, None)
+    return Rule(path, low, high, options)
+
+
+@functools.cache
+def operator_rules() -> Mapping[str, Rule]:
+    """Built on first use: the CLI tree is imported only when an operator calls."""
+    rules: dict[str, Rule] = dict(MOBILE)
+    for path in sorted(OPERATOR_COMMANDS - OPERATOR_NEVER):
+        rules[path] = _derived(path)
+    return rules
+
+
+class _NodeScopes(Mapping[str, Mapping[str, Rule]]):
+    """``worker`` and ``operator``; the operator table is derived on first read."""
+
+    _names = ("operator", "worker")
+
+    def __getitem__(self, key: str) -> Mapping[str, Rule]:
+        if key == "worker":
+            return WORKER
+        if key == "operator":
+            return operator_rules()
+        raise KeyError(key)
+
+    def __iter__(self) -> Any:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+NODE_SCOPES: Mapping[str, Mapping[str, Rule]] = _NodeScopes()
+
+
+def rules_for(scope: str) -> Mapping[str, Rule]:
+    """The rules of a device scope: ``mobile`` (``scopes.SCOPES``), ``operator`` or ``worker``."""
+    if scope in SCOPES:
+        return SCOPES[scope]
+    return NODE_SCOPES.get(scope, {})
+
+
+__all__ = [
+    "NODE_SCOPES",
+    "OPERATOR_COMMANDS",
+    "OPERATOR_DENIED_OPTIONS",
+    "OPERATOR_NEVER",
+    "WORKER",
+    "operator_rules",
+    "rules_for",
+]

@@ -91,6 +91,8 @@ export interface AccountDetailViewProps {
   switchElsewhere?: boolean | undefined;
   /** The Halt sheet over the account (`components/halt`), drawn while a halt is asked. */
   dialog?: ReactNode | undefined;
+  /** The Run section (what the account runs, `live slot`). PC only: given, it takes the Strategy block's place. */
+  run?: ReactNode | undefined;
 }
 
 /** The account's state as the app's dot, under the large title. */
@@ -479,7 +481,11 @@ export function AccountDetailView(props: AccountDetailViewProps) {
         </Notice>
       ) : null}
       {account ? <AccountCard account={account} ui={ui} onAsk={onAsk} onNewOrder={onNewOrder} /> : <HeadSkeleton slow={head.slow} />}
-      {pc && account && props.versions && props.onSwitch ? (
+      {pc ? props.run : null}
+      {pc && account && props.versions && props.run ? (
+        // The Run section says what runs and changes it: the Strategy block would say the same twice.
+        <HistoryCard versions={props.versions} onRetry={onRetry} />
+      ) : pc && account && props.versions && props.onSwitch ? (
         <Columns
           ratio="1:2"
           main={<StrategyCard account={account} versions={props.versions} onRetry={onRetry} onSwitch={props.onSwitch} onOpenStrategy={props.onOpenStrategy} />}

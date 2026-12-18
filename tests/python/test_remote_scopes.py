@@ -797,3 +797,78 @@ def test_the_phone_is_refused_the_desktop_worker() -> None:
         with pytest.raises(CommandForbidden) as phone:
             check(argv)
         assert phone.value.reason == "command"
+
+
+# -- distributed mode: jobs, nodes, the operator and worker scopes (Spec 28 3.1, 3.2) -------------
+
+_DISTRIBUTED = (
+    ["jobs", "list"],
+    ["jobs", "show", "jb_0123456789ab"],
+    ["jobs", "cancel", "jb_0123456789ab"],
+    ["jobs", "retry", "jb_0123456789ab"],
+    ["nodes", "pair-code"],
+    ["nodes", "add", "https://192.168.1.20:8765", "--code", "ABCD-EFGH"],
+    ["nodes", "list"],
+    ["nodes", "status"],
+    ["nodes", "revoke", "n_0123456789abcdef"],
+    ["nodes", "ready"],
+)
+
+
+@pytest.mark.parametrize("argv", _DISTRIBUTED, ids=lambda argv: " ".join(argv[:2]))
+def test_jobs_and_nodes_are_refused_to_the_phone(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:2])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED and path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"
+
+
+def test_the_bots_read_jobs_ask_to_cancel_and_never_retry_or_pair() -> None:
+    from vector_trading.services.bots.scopes import FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY
+
+    assert {"jobs list", "jobs show"} <= FATHER_ALLOWED
+    assert "jobs cancel" in FATHER_CONFIRM
+    assert "jobs retry" in FATHER_DENY
+    assert {p for p in runner.REGISTRY if p.startswith("nodes ")} <= FATHER_DENY
+
+
+def test_the_worker_scope_is_the_ready_check() -> None:
+    from vector_trading.services.remote.scopes_nodes import WORKER
+
+    root_command()
+    assert set(WORKER) == {"version", "nodes ready"}
+    assert check(["nodes", "ready"], "worker") == "nodes ready"
+    for argv in (["nodes", "ready", "n_0123456789abcdef"], ["backtest"], ["runs", "list"]):
+        with pytest.raises(CommandForbidden):
+            check(argv, "worker")
+    with pytest.raises(CommandForbidden):
+        check(["version"], "admin")  # an unknown scope allows nothing
+
+
+def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
+    from vector_trading.services.remote.scopes_nodes import (
+        OPERATOR_DENIED_OPTIONS,
+        OPERATOR_NEVER,
+        operator_rules,
+    )
+
+    root_command()
+    rules = operator_rules()
+    assert set(MOBILE) <= set(rules)
+    for path in ("backtest", "optimize", "data download", "paper start", "connectors halt"):
+        assert path in rules, path
+    assert not set(rules) & OPERATOR_NEVER
+    for path in rules:
+        assert not path.startswith(("nodes ", "remote ", "export keys", "plugins "))
+        assert not set(rules[path].options) & OPERATOR_DENIED_OPTIONS
+        assert path in runner.REGISTRY
+    assert check(["backtest", "--alpha", "x", "--dataset", "y"], "operator") == "backtest"
+    with pytest.raises(CommandForbidden) as home:
+        check(["backtest", "--home", "elsewhere"], "operator")
+    assert home.value.reason == "option"
+    for argv in (["live", "run"], ["connectors", "submit", "a:b"], ["jobs", "retry", "jb_1"]):
+        with pytest.raises(CommandForbidden):
+            check(argv, "operator")

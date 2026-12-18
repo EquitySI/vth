@@ -37,7 +37,7 @@ export interface SwitchViewProps {
   onClose: () => void;
 }
 
-function Summary({ preview, halted }: { preview: AssignPreview; halted: boolean }) {
+export function Summary({ preview, halted }: { preview: AssignPreview; halted: boolean }) {
   return (
     <Stack gap={2}>
       <Stack direction="row" gap={2} align="center" wrap>
@@ -63,7 +63,7 @@ function Summary({ preview, halted }: { preview: AssignPreview; halted: boolean 
   );
 }
 
-function Gates({ preview }: { preview: AssignPreview }) {
+export function Gates({ preview }: { preview: AssignPreview }) {
   return (
     <Stack gap={2}>
       <Stack direction="row" gap={2} align="baseline" wrap>
@@ -94,7 +94,7 @@ function Gates({ preview }: { preview: AssignPreview }) {
   );
 }
 
-function Orders({ preview, shown, onMore }: { preview: AssignPreview; shown: number; onMore: () => void }) {
+export function Orders({ preview, shown, onMore }: { preview: AssignPreview; shown: number; onMore: () => void }) {
   const { trades, currency } = preview;
   const rows = trades.slice(0, shown);
   return (

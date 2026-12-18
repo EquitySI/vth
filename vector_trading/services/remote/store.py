@@ -50,6 +50,62 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 """
 
+#: Version 2 (distributed mode): laptops, desktops and workers pair too, each code names the scope
+#: it grants, and the main keeps the workers it added (``nodes``, see ``remote/nodes.py``). SQLite
+#: cannot change a CHECK, so ``devices`` is copied into a new table.
+MIGRATION_2 = """
+CREATE TABLE devices_v2 (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    platform   TEXT NOT NULL CHECK (platform IN ('ios', 'android', 'laptop', 'desktop', 'worker')),
+    scope      TEXT NOT NULL CHECK (scope IN ('mobile', 'operator', 'worker')),
+    label      TEXT,
+    token_hash TEXT NOT NULL UNIQUE,
+    created    TEXT NOT NULL,
+    last_seen  TEXT NOT NULL,
+    last_ip    TEXT NOT NULL,
+    revoked    INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    revoked_at TEXT,
+    node_id    TEXT
+);
+INSERT INTO devices_v2 (id, name, platform, scope, label, token_hash, created, last_seen, last_ip,
+                        revoked, revoked_at)
+    SELECT id, name, platform, scope, label, token_hash, created, last_seen, last_ip, revoked,
+           revoked_at FROM devices;
+DROP TABLE devices;
+ALTER TABLE devices_v2 RENAME TO devices;
+ALTER TABLE pair_codes ADD COLUMN scope TEXT NOT NULL DEFAULT 'mobile'
+    CHECK (scope IN ('mobile', 'operator', 'worker'));
+CREATE TABLE IF NOT EXISTS nodes (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    fingerprint TEXT,
+    public_key  TEXT NOT NULL,
+    token       TEXT,
+    device_id   TEXT NOT NULL,
+    version     TEXT NOT NULL,
+    protocol    INTEGER NOT NULL,
+    added       TEXT NOT NULL,
+    checked     TEXT,
+    verified    TEXT,
+    state       TEXT NOT NULL DEFAULT 'connected',
+    reason      TEXT,
+    revoked     INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    revoked_at  TEXT
+);
+"""
+SCHEMA_VERSION = 2
+
+#: The scope a pairing grants to each platform; a code redeems only for its own scope.
+PLATFORM_SCOPE = {
+    "ios": "mobile",
+    "android": "mobile",
+    "laptop": "operator",
+    "desktop": "operator",
+    "worker": "worker",
+}
+
 
 @dataclass(frozen=True)
 class PairCode:
@@ -77,6 +133,7 @@ class Device:
     last_ip: str
     revoked: int
     revoked_at: str | None
+    node_id: str | None = None
 
 
 def _format_utc(dt: datetime) -> str:
@@ -136,6 +193,17 @@ class RemoteStore:
             if user_ver == 0:
                 conn.executescript(SCHEMA)
                 conn.execute("PRAGMA user_version = 1;")
+                user_ver = 1
+            if user_ver == 1:
+                conn.isolation_level = None
+                conn.execute("BEGIN IMMEDIATE;")
+                again = conn.execute("PRAGMA user_version;").fetchone()
+                if again is not None and int(again[0]) == 1:  # another process may have done it
+                    for statement in MIGRATION_2.split(";"):
+                        if statement.strip():
+                            conn.execute(statement)
+                    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
+                conn.execute("COMMIT;")
         if os.name == "posix" and self.path.is_file():
             with contextlib.suppress(OSError):
                 self.path.chmod(0o600)
@@ -145,9 +213,12 @@ class RemoteStore:
         ttl_seconds: int = 300,
         label: str | None = None,
         new_code: Callable[[], str] = pairing.new_code,
+        scope: str = "mobile",
     ) -> PairCode:
-        """Create a one-time pairing code and end every earlier unused one (section 3.8)."""
+        """Create a one-time pairing code for ``scope`` and end every earlier unused one (3.8)."""
         check_code_ttl(ttl_seconds)
+        if scope not in set(PLATFORM_SCOPE.values()):
+            raise ConfigError(f"unknown scope '{scope}'")
         now = self._clock()
         created = _format_utc(now)
         expires = _format_utc(now + timedelta(seconds=ttl_seconds))
@@ -176,9 +247,9 @@ class RemoteStore:
                     try:
                         conn.execute(
                             "INSERT INTO pair_codes "
-                            "(id, code_hash, label, created, expires, used) "
-                            "VALUES (?, ?, ?, ?, ?, 0)",
-                            (code_id, code_hash, label, created, expires),
+                            "(id, code_hash, label, created, expires, used, scope) "
+                            "VALUES (?, ?, ?, ?, ?, 0, ?)",
+                            (code_id, code_hash, label, created, expires, scope),
                         )
                     except sqlite3.IntegrityError:
                         if attempt == 2:
@@ -205,10 +276,14 @@ class RemoteStore:
         platform: str,
         client: str,
         new_token: Callable[[], str] = pairing.new_token,
+        node_id: str | None = None,
     ) -> tuple[Device, str] | None:
-        """Atomically redeem a pairing code in one transaction (Spec 30 §3.8)."""
+        """Atomically redeem a pairing code in one transaction (Spec 30 §3.8).
+
+        A code redeems only for a platform of its scope: a phone code never pairs a worker."""
         norm = pairing.normalize_code(code)
-        if norm is None:
+        scope = PLATFORM_SCOPE.get(platform)
+        if norm is None or scope is None:
             return None
         target_hash = hashlib.sha256(norm.encode("ascii")).hexdigest()
         now = self._clock()
@@ -220,8 +295,8 @@ class RemoteStore:
             try:
                 cur = conn.execute(
                     "SELECT id, label, code_hash FROM pair_codes "
-                    "WHERE code_hash = ? AND used = 0 AND expires > ?",
-                    (target_hash, now_iso),
+                    "WHERE code_hash = ? AND used = 0 AND expires > ? AND scope = ?",
+                    (target_hash, now_iso, scope),
                 )
                 row = cur.fetchone()
                 if row is None or not hmac.compare_digest(row["code_hash"], target_hash):
@@ -246,17 +321,19 @@ class RemoteStore:
 
                 conn.execute(
                     "INSERT INTO devices (id, name, platform, scope, label, token_hash, "
-                    "created, last_seen, last_ip, revoked) "
-                    "VALUES (?, ?, ?, 'mobile', ?, ?, ?, ?, ?, 0)",
+                    "created, last_seen, last_ip, revoked, node_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                     (
                         device_id,
                         device_name,
                         platform,
+                        scope,
                         label,
                         token_hash,
                         now_iso,
                         now_iso,
                         client,
+                        node_id,
                     ),
                 )
                 conn.execute("COMMIT;")
@@ -265,13 +342,14 @@ class RemoteStore:
                         id=device_id,
                         name=device_name,
                         platform=platform,
-                        scope="mobile",
+                        scope=scope,
                         label=label,
                         created=now_iso,
                         last_seen=now_iso,
                         last_ip=client,
                         revoked=0,
                         revoked_at=None,
+                        node_id=node_id,
                     ),
                     token,
                 )
@@ -418,7 +496,7 @@ class RemoteStore:
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "SELECT id, name, platform, scope, label, created, last_seen, last_ip, "
-                "revoked, revoked_at FROM devices ORDER BY created DESC, rowid DESC"
+                "revoked, revoked_at, node_id FROM devices ORDER BY created DESC, rowid DESC"
             )
             return [
                 Device(
@@ -432,6 +510,7 @@ class RemoteStore:
                     last_ip=str(r["last_ip"]),
                     revoked=int(r["revoked"]),
                     revoked_at=r["revoked_at"],
+                    node_id=r["node_id"],
                 )
                 for r in cur.fetchall()
             ]
@@ -452,6 +531,8 @@ __all__ = [
     "IDLE_LIMIT",
     "MAX_CODE_TTL",
     "MIN_CODE_TTL",
+    "PLATFORM_SCOPE",
+    "SCHEMA_VERSION",
     "Device",
     "PairCode",
     "RemoteStore",
