@@ -14,6 +14,7 @@ import type {
 import type { StepLineItem } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { isBare, type BuilderPlace } from "./address";
+import type { Product } from "./returns";
 
 // What the person chose in the builder (Spec 16 section 18.37), the jobs it started and what they answered.
 // Everything here is pure: the request that is sent, which steps are open, and what is out of date.
@@ -86,6 +87,10 @@ export interface Problem {
 
 export interface BuilderModel {
   step: BuilderStep;
+  /** A strategy (fit, save, run) or a Returns view (research only). */
+  product: Product;
+  /** The one symbol the candidates of a Returns view trade. */
+  target: string;
   dataset: string;
   profile: string;
   /** In the order they were ticked. */
@@ -120,6 +125,8 @@ export function initialModel(choices: BuilderChoices, place: BuilderPlace, kept:
         { ...kept, sending: null, refused: null }
       : {
           step: "candidates",
+          product: "strategy",
+          target: "",
           dataset: choices.datasets[0]?.id ?? "",
           profile: choices.profiles[0]?.id ?? "",
           candidates: [],
@@ -142,6 +149,8 @@ export function initialModel(choices: BuilderChoices, place: BuilderPlace, kept:
   return {
     ...base,
     step: place.step ?? base.step,
+    product: place.mode ?? (isBare(place) ? base.product : "strategy"),
+    target: place.target ?? base.target,
     dataset: place.dataset ?? base.dataset,
     profile: place.profile ?? base.profile,
     candidates: place.candidates.length > 0 ? place.candidates.slice(0, MAX_CANDIDATES) : base.candidates,
@@ -157,12 +166,16 @@ export const placeOfModel = (model: BuilderModel): BuilderPlace => ({
   profile: model.profile || null,
   candidates: model.candidates,
   fit: model.fitRun,
+  mode: model.product === "returns" ? "returns" : null,
+  target: model.target.trim() || null,
 });
 
 // ------------------------------------------------------------------------------------------------ the actions
 
 export type BuilderAction =
   | { type: "step"; step: BuilderStep }
+  | { type: "product"; product: Product }
+  | { type: "target"; target: string }
   | { type: "dataset"; id: string }
   | { type: "profile"; id: string }
   | { type: "toggle"; alpha: string }
@@ -222,6 +235,11 @@ export function builderReducer(model: BuilderModel, action: BuilderAction): Buil
   switch (action.type) {
     case "step":
       return { ...model, step: action.step };
+    case "product":
+      // A Returns view is made on the Candidates step: the other steps belong to a strategy.
+      return busy(model) ? model : { ...model, product: action.product, step: action.product === "returns" ? "candidates" : model.step };
+    case "target":
+      return { ...model, target: action.target.toUpperCase() };
     case "dataset":
       return busy(model) ? model : { ...model, dataset: action.id, refused: answered(model, "dataset", "walk_forward.window_days"), failed: null };
     case "profile":
@@ -438,6 +456,11 @@ export function stepItems(model: BuilderModel): StepLineItem[] {
     note: count === 0 ? "None ticked" : `${count} ticked`,
     state: count === 0 ? "todo" : "done",
   };
+  if (model.product === "returns") {
+    // A Returns view stops at the candidates: it has no weights, no fit and nothing to save.
+    const locked = (id: BuilderStep, label: string): StepLineItem => ({ id, label, note: "A strategy's step", state: "locked" });
+    return [candidates, locked("correlation", "Correlation"), locked("combine", "Combine"), locked("results", "Results")];
+  }
   let correlation: StepLineItem;
   if (single) {
     correlation = { id: "correlation", label: "Correlation", note: "Skipped: one alpha", state: "skipped" };

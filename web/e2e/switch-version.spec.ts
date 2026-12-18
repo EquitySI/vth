@@ -148,7 +148,7 @@ test("the dialog previews the version on the sandbox account, shows each gate in
   expect(await strategyOf(request)).toBeNull();
   expect(await changes(request)).toBe(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(new RegExp(`/connectors\\?account=${ACCOUNT}$`));
+  await expect(page).toHaveURL(new RegExp(`/live/accounts\\?account=${ACCOUNT}$`));
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await strategyOf(request)).toBeNull();
 });
@@ -259,7 +259,7 @@ test("a passed switch on a sandbox account asks for no key, and one press sends 
   // The server was never asked to record anything: its account still runs nothing.
   expect(await strategyOf(request)).toBeNull();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page).toHaveURL(new RegExp(`/connectors\\?account=${ACCOUNT}$`));
+  await expect(page).toHaveURL(new RegExp(`/live/accounts\\?account=${ACCOUNT}$`));
 });
 
 test("a passed switch on a live account asks for its key typed in full before Confirm is on", async ({ page }) => {
@@ -301,7 +301,7 @@ test("a roll back and an unassign send their own argv, and a reload with `assign
   ]);
 });
 
-test("the version line shows on the account center and the account detail from the `strategy` of `connectors accounts`", async ({ page }) => {
+test("the version line shows on the account center from the `strategy` of `connectors accounts`, and the account detail's Run section reads `live slot`", async ({ page }) => {
   // The real answer with a version put on the account: this home cannot hold one that was confirmed.
   await page.route("**/api/v1/cli", async (route) => {
     const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
@@ -319,11 +319,11 @@ test("the version line shows on the account center and the account detail from t
   await expect(page.getByText(`${NAME}@1`).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("@2 from 12 Dec").first()).toBeVisible();
   await shot(page, "version-line-center");
+  // The account detail says what runs from `live slot`, which reads the confirmed assignments: this home has none.
   await page.goto(`/live/accounts?account=${ACCOUNT}`);
-  await expect(page.getByRole("heading", { name: "Strategy" })).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(`${NAME}@1`).first()).toBeVisible();
-  await expect(page.getByText(/^Waiting: @2, at the bar that closes at/)).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Unassign/ })).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Run", exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Nothing runs on this account")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Choose what to run" })).toBeEnabled();
   await shot(page, "version-line-detail");
 });
 

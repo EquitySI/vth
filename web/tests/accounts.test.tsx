@@ -179,6 +179,9 @@ const transport: Transport = {
         return ok({ account: argv[2], items: [] });
       case "strategies list":
         return ok({ items: [] });
+      // The account's Run slot (UX-08l): nothing runs on these accounts.
+      case "live slot":
+        return ok({ account: argv[2], environment: "SANDBOX", halted: false, slot: null, pending: null, sources: [], source: null, choices: [], change: { assign: "strategies assign", stop: "strategies unassign", no_gates: false } });
       default:
         return fail("UNEXPECTED", argv.join(" "));
     }

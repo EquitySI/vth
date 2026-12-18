@@ -27,6 +27,69 @@ export const strategiesDiff = (a: string, b: string) => run<StrategyDiff>(["stra
 export const strategiesSave = (runId: string, name: string, note: string) =>
   run<StrategyVersion>(["strategies", "save", runId, "--name", name, "--note", note]);
 
+// -- the research side of the builder: the Returns view and the method check -------------------
+
+/** One candidate of a Returns view: its own backtest of the target alone. */
+export interface ReturnsCandidate {
+  candidate: string;
+  alpha: string;
+  run: string;
+  days: number;
+  first_day: string;
+  last_day: string;
+  mean: number | null;
+  vol: number | null;
+  total_return: number | null;
+}
+
+/** `strategies returns` (`vt.strategies.returns.v1`): research only, never saved, never assignable. */
+export interface ReturnsView {
+  id: string;
+  kind: "returns";
+  research_only: true;
+  assignable: false;
+  profile: null;
+  target: string;
+  dataset: string;
+  timezone: string;
+  min_days: number;
+  period: { start: string; end: string; days: number };
+  candidates: ReturnsCandidate[];
+  dates: string[];
+  returns: Record<string, (number | null)[]>;
+  correlation: { names: string[]; matrix: (number | null)[][] };
+  notes: string[];
+}
+
+/** `strategies returns --target SYMBOL --candidates a,b,c`. A refusal is `STRATEGY_INVALID` whose problems carry the reason. */
+export const strategiesReturns = (target: string, candidates: readonly string[]) =>
+  run<ReturnsView>(["strategies", "returns", "--target", target.trim(), "--candidates", candidates.join(",")]);
+
+/** One finding of `strategies method-check`, at a line and a column of the source. */
+export interface MethodProblem {
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  line: number;
+  column: number;
+  fix: string;
+}
+
+/** `strategies method-check -` (`vt.strategies.method_check.v1`). Check only: `ran` is always false, there are no weights. */
+export interface MethodCheck {
+  ok: boolean;
+  ran: false;
+  problems: MethodProblem[];
+  params: { name: string; type: string; default: unknown; choices?: string[] | null }[];
+  members: [];
+  sum: null;
+  rerun: null;
+  hash: string | null;
+}
+
+/** Sends the source on stdin to `strategies method-check -`: it is read, never run, here or on the PC. */
+export const strategiesMethodCheck = (source: string) => run<MethodCheck>(["strategies", "method-check", "-"], source);
+
 // -- the switch of an account's version (Spec 40 section 10) -----------------------------------
 
 /** What an account is to run: "NAME@V", "rollback" (the version before the current one) or "none" (unassign). */

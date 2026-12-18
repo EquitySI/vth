@@ -4,6 +4,7 @@ import type { BuilderOptions, BuilderStep } from "../../design/contract/strategi
 import { EmptyState, Notice, Screen, Skeleton, Spinner, Stack, StepLine, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { CandidatesStep } from "./CandidatesStep";
+import { METHOD_PATH } from "./CodeMethod";
 import { CombineStep } from "./CombineStep";
 import { CorrelationStep } from "./CorrelationStep";
 import { Running } from "./parts";
@@ -42,7 +43,7 @@ export function BuilderView(props: BuilderViewProps) {
     state.status === "loading"
       ? "Loading the alphas, the datasets and the profiles"
       : data && data.choices.library.length > 0 && data.choices.datasets.length > 0
-        ? `${model.dataset}, ${model.profile}: ${model.candidates.length === 0 ? "no candidate ticked" : plural(model.candidates.length, "candidate")}`
+        ? `${model.product === "returns" ? "Returns view" : `${model.dataset}, ${model.profile}`}: ${model.candidates.length === 0 ? "no candidate ticked" : plural(model.candidates.length, "candidate")}`
         : undefined;
   return (
     <Screen
@@ -113,7 +114,7 @@ function Body(props: BuilderViewProps) {
           onNext={() => props.onStep("combine")}
         />
       ) : model.step === "combine" ? (
-        <CombineStep model={model} dispatch={dispatch} onFit={props.onFit} onCandidates={toCandidates} onCorrelation={props.onCorrelate} />
+        <CombineStep model={model} dispatch={dispatch} onFit={props.onFit} onCandidates={toCandidates} onCorrelation={props.onCorrelate} onCodeMethod={() => props.onNavigate(METHOD_PATH)} />
       ) : (
         <ResultsStep
           model={model}

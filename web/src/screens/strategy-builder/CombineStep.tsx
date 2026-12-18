@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { WeightMethod } from "../../design/contract/strategies";
 import {
   BareField,
   Badge,
   Button,
   Columns,
+  Disclosure,
   Notice,
   Segmented,
   Select,
@@ -39,7 +40,17 @@ export interface CombineStepProps {
   onFit: () => void;
   onCandidates: () => void;
   onCorrelation: () => void;
+  /** Opens the check of a method written as code. */
+  onCodeMethod?: (() => void) | undefined;
 }
+
+/** Where a method comes from. A plugin has no discovery and no parameter schema yet; code is checked, never run. */
+type MethodSource = "builtin" | "plugin" | "code";
+
+/** Why a plugin cannot be chosen, as `strategies methods` says it. */
+export const PLUGIN_BLOCKED = "No method plugin exists: there is no discovery and no parameter schema yet.";
+/** What a method written as code is here. */
+export const CODE_ONLY = "A method written as code is checked, never run: a fit cannot use it. Check it on its own page.";
 
 /** The limit of each method (Spec 40 section 4.1). */
 const LIMIT: Record<WeightMethod, string> = {
@@ -110,7 +121,8 @@ function Members({ model, onCandidates }: { model: BuilderModel; onCandidates: (
   );
 }
 
-export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelation }: CombineStepProps) {
+export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelation, onCodeMethod }: CombineStepProps) {
+  const [source, setSource] = useState<MethodSource>("builtin");
   const locked = busy(model);
   const { settings } = model;
   const single = model.candidates.length === 1;
@@ -120,18 +132,44 @@ export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelatio
   const weights = (
     <SettingSection id="weights" title="Weights" note={single ? "One member holds weight 1: no method or cap applies." : "Fitted in each training window"}>
       <SettingList>
-        <SettingRow label="Method" hint={`${defaultNote(methodName(DEFAULTS.method, true))}. ${LIMIT[settings.method]}`}>
-          <BareField fixed>
-            <Select
-              label="Method"
-              bare
-              disabled={locked || single}
-              value={settings.method}
-              options={(Object.keys(LIMIT) as WeightMethod[]).map((method) => ({ value: method, label: methodName(method, true), detail: LIMIT[method] }))}
-              onChange={(method) => dispatch({ type: "setting", patch: { method: method as WeightMethod } })}
+        <SettingRow label="Method source" hint="Built-in methods only, for now">
+          <Stack gap={1} align="end">
+            <Segmented
+              label="Method source"
+              size="sm"
+              value={source}
+              options={[
+                { value: "builtin", label: "Built-in", disabled: locked || single },
+                { value: "plugin", label: "Plugin", disabled: true },
+                { value: "code", label: "Code", disabled: locked || single },
+              ]}
+              onChange={(value) => setSource(value === "code" ? "code" : "builtin")}
             />
-          </BareField>
+            <Badge label="Plugin: Not available yet" quiet />
+            <Text size="sm" tone="muted" align="end">{PLUGIN_BLOCKED}</Text>
+          </Stack>
         </SettingRow>
+        {source === "code" ? (
+          <SettingRow label="Code method" hint="Check only">
+            <Stack gap={1} align="end">
+              <Text size="sm" align="end">{CODE_ONLY}</Text>
+              {onCodeMethod ? <Button label="Check a method" variant="secondary" size="sm" onPress={onCodeMethod} /> : null}
+            </Stack>
+          </SettingRow>
+        ) : (
+          <SettingRow label="Method" hint={`${defaultNote(methodName(DEFAULTS.method, true))}. ${LIMIT[settings.method]}`}>
+            <BareField fixed>
+              <Select
+                label="Method"
+                bare
+                disabled={locked || single}
+                value={settings.method}
+                options={(Object.keys(LIMIT) as WeightMethod[]).map((method) => ({ value: method, label: methodName(method, true), detail: LIMIT[method] }))}
+                onChange={(method) => dispatch({ type: "setting", patch: { method: method as WeightMethod } })}
+              />
+            </BareField>
+          </SettingRow>
+        )}
         <Field {...field} setting="cap" fixed={single} label="Cap per member" allowed="Above 0, up to 1.0">
           <Text size="sm" weight="medium" align="end">
             {kept ? capHint(kept.length) : "Check the correlation to see the members kept"}
@@ -210,10 +248,13 @@ export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelatio
           </Stack>
         }
         side={
-          <Stack gap={4}>
-            {walk}
-            {backtest}
-          </Stack>
+          <Disclosure label="Advanced: defaults used" note="Walk-forward, holdout, backtest and risk">
+            <Stack gap={4}>
+              <Text size="sm" tone="muted">Each field holds its default until you change it. None has been validated on data.</Text>
+              {walk}
+              {backtest}
+            </Stack>
+          </Disclosure>
         }
       />
       <StepBar
@@ -225,7 +266,7 @@ export function CombineStep({ model, dispatch, onFit, onCandidates, onCorrelatio
           </>
         }
       >
-        <Button label="Fit" disabled={locked || model.candidates.length === 0} onPress={onFit} />
+        <Button label="Fit" disabled={locked || model.candidates.length === 0 || (source === "code" && !single)} onPress={onFit} />
       </StepBar>
     </>
   );
