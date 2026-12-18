@@ -439,6 +439,31 @@ def test_top_k_artifacts_defaults_to_5_and_no_split_stores_main(
     assert "--top-k-artifacts" in vth("optimize", "--help").stdout
 
 
+def test_the_summary_names_the_best_params(settings: Settings, store: Store) -> None:
+    out = _optimize(settings, store, grid={"window": [3, 5, 10]})
+    best = next(s for s in _steps(store, out["run_id"]) if s["rank"] == 1)
+    assert out["summary"]["best_params"] == best["params"]
+    assert store.get_run(out["run_id"])["metrics"]["best_params"] == best["params"]
+
+
+def test_trials_are_keyed_by_run_and_index_with_curves_on_the_kept_steps(
+    settings: Settings, store: Store, vth: Callable[..., Any]
+) -> None:
+    grid = {"window": [2, 3, 4, 5, 6, 7, 8]}
+    out = _optimize(settings, store, grid=grid)
+    run_id = out["run_id"]
+    shown = _data(vth("runs", "steps", run_id, "--page-size", "50", "--json"))["steps"]
+    assert sorted(t["id"] for t in shown) == sorted(f"{run_id}#{i}" for i in range(7))
+    curved = [t for t in shown if t["curve_run"] is not None]
+    assert len(curved) == 5 and all(t["curve_run"] == run_id for t in curved)
+    ranked = sorted(t["rank"] for t in curved)
+    assert ranked == [1, 2, 3, 4, 5]
+    show = _data(vth("runs", "show", run_id, "--page-size", "50", "--json"))
+    assert {t["id"]: t["curve_run"] for t in show["steps"]["items"]} == {
+        t["id"]: t["curve_run"] for t in shown
+    }
+
+
 # ---- 9. the full metric set of both periods --------------------------------------------------
 
 

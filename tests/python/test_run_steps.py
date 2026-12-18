@@ -523,7 +523,8 @@ def test_a_version_1_file_upgrades_and_its_old_run_still_reads(
         assert old["list_steps"][0] == 2
         assert [s["index"] for s in old["list_steps"][1]] == [1, 0]
         assert old["get_step"] == OLD_STEPS[0]
-        # ``runs steps`` gives every key of the metrics line, null for one the old run lacks.
+        # ``runs steps`` gives every key of the metrics line, null for one the old run lacks,
+        # and the trial id; an old run stored no curves, so no trial has a curve run.
         assert old["runs steps"]["steps"] == [
             {
                 **step,
@@ -531,6 +532,8 @@ def test_a_version_1_file_upgrades_and_its_old_run_still_reads(
                     split: step[split] and {**dict.fromkeys(metrics_line.KEYS), **step[split]}
                     for split in ("train_metrics", "test_metrics")
                 },
+                "id": f"o_old00001#{step['index']}",
+                "curve_run": None,
             }
             for step in OLD_STEPS
         ]

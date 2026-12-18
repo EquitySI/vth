@@ -22,6 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from vector_trading.cli import metrics_line
+from vector_trading.cli.commands import common, runs_text
 from vector_trading.cli.commands import runs as runs_cmd
 from vector_trading.cli.main import app, root_command
 from vector_trading.cli.runner import Shared, run_in_process
@@ -195,6 +196,15 @@ def test_store_since_is_bound_not_spliced_into_the_sql(store: Store) -> None:
     assert len(_ids(store)) == 3
 
 
+def test_store_until_keeps_runs_created_on_or_before_it(store: Store) -> None:
+    total, rows = store.list_runs(until="2026-02-01T00:00:00Z")
+    assert total == 2
+    assert [r["id"] for r in rows] == [OPTIMIZATION, BACKTEST]
+    window = store.list_runs(since="2026-01-15T00:00:00Z", until="2026-02-28T23:59:59Z")
+    assert [r["id"] for r in window[1]] == [OPTIMIZATION]
+    assert store.list_runs(until="0000' OR 1=1 --")[0] == 0
+
+
 @pytest.mark.parametrize(("page", "page_size"), [(0, 20), (1, 0), (1, -1)])
 def test_store_list_runs_refuses_a_page_below_one(store: Store, page: int, page_size: int) -> None:
     with pytest.raises(ConfigError):
@@ -255,7 +265,7 @@ def test_store_get_step_finds_a_rank(store: Store) -> None:
     assert store.get_step(OPTIMIZATION, 9) is None
 
 
-# ---- --since parsing ----------------------------------------------------------------------------
+# ---- --since and --until parsing ----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -267,13 +277,25 @@ def test_store_get_step_finds_a_rank(store: Store) -> None:
     ],
 )
 def test_since_reads_a_date_or_an_aware_datetime_as_utc(value: str, created: str) -> None:
-    assert runs_cmd._since(value) == created
+    assert common.created_bound(value, "--since") == created
+
+
+@pytest.mark.parametrize(
+    ("value", "created"),
+    [
+        ("2026-02-01", "2026-02-01T23:59:59Z"),
+        ("2026-12-31", "2026-12-31T23:59:59Z"),
+        ("2026-02-01T09:30:00+02:00", "2026-02-01T07:30:00Z"),
+    ],
+)
+def test_until_takes_a_date_whole(value: str, created: str) -> None:
+    assert common.created_bound(value, "--until", end=True) == created
 
 
 @pytest.mark.parametrize("value", ["2026-02-01T09:30:00", "yesterday", "' OR 1=1 --"])
 def test_since_refuses_a_naive_datetime_or_text(value: str) -> None:
-    with pytest.raises(ConfigError):
-        runs_cmd._since(value)
+    with pytest.raises(ConfigError, match="--until"):
+        common.created_bound(value, "--until")
 
 
 # ---- runs list ----------------------------------------------------------------------------------
@@ -289,6 +311,21 @@ def test_list_since_refuses_a_naive_datetime(vth: Callable[..., Any]) -> None:
     result = vth("list", "--since", "2026-03-01T00:00:00", "--json")
     assert result.exit_code == 1
     assert _error(result)["code"] == "CONFIG_ERROR"
+
+
+def test_list_until_includes_the_whole_day(vth: Callable[..., Any]) -> None:
+    data = _data(vth("list", "--until", "2026-03-01", "--json"))
+    assert [r["id"] for r in data["items"]] == [COMPARE, OPTIMIZATION, BACKTEST]
+    data = _data(vth("list", "--until", "2026-02-28", "--json"))
+    assert [r["id"] for r in data["items"]] == [OPTIMIZATION, BACKTEST]
+
+
+def test_list_since_and_until_make_a_window(vth: Callable[..., Any]) -> None:
+    data = _data(vth("list", "--since", "2026-01-02", "--until", "2026-02-01", "--json"))
+    assert (data["total"], [r["id"] for r in data["items"]]) == (1, [OPTIMIZATION])
+    result = vth("list", "--until", "2026-03-01T00:00:00", "--json")
+    assert result.exit_code == 1
+    assert "--until" in _error(result)["message"]
 
 
 def test_list_pages(vth: Callable[..., Any]) -> None:
@@ -354,6 +391,120 @@ def test_show_a_backtest_has_no_steps(vth: Callable[..., Any]) -> None:
     data = _data(vth("show", BACKTEST, "--json"))
     assert data["run"]["id"] == BACKTEST
     assert "steps" not in data
+
+
+def test_show_gives_each_step_a_trial_id_and_the_run_of_its_curve(vth: Callable[..., Any]) -> None:
+    items = _data(vth("show", OPTIMIZATION, "--json"))["steps"]["items"]
+    assert {s["id"]: s["curve_run"] for s in items} == {
+        f"{OPTIMIZATION}#0": OPTIMIZATION,
+        f"{OPTIMIZATION}#1": OPTIMIZATION,
+        f"{OPTIMIZATION}#2": None,
+    }
+    steps = _data(vth("steps", OPTIMIZATION, "--json"))["steps"]
+    assert [(s["id"], s["curve_run"]) for s in steps] == [(s["id"], s["curve_run"]) for s in items]
+
+
+def test_a_repeated_parameter_set_keeps_its_curve_on_its_first_step() -> None:
+    steps = [
+        {"index": 0, "params": {"w": 1}},
+        {"index": 1, "params": {"w": 2}},
+        {"index": 2, "params": {"w": 1}},
+    ]
+    curved = runs_text.curve_steps(steps, {params_hash({"w": 1})})
+    assert curved == {0}
+    trials = runs_text.trials("r1", steps, curved)
+    assert [(t["id"], t["curve_run"]) for t in trials] == [
+        ("r1#0", "r1"),
+        ("r1#1", None),
+        ("r1#2", None),
+    ]
+
+
+# ---- runs series --what returns -----------------------------------------------------------------
+
+RETURNS_RUN = "abcd0000abcd1111"
+HOUR = 3_600
+
+
+def _hours(*offsets: int) -> list[str]:
+    """Bar end times: 2026-03-02T00:00Z plus each offset in hours."""
+    from datetime import UTC, datetime, timedelta
+
+    start = datetime(2026, 3, 2, tzinfo=UTC)
+    return [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ") for h in offsets]
+
+
+def _returns_run(db: Path, timezone: str, equity: list[float], times: list[str]) -> None:
+    store = Store(db)
+    inputs = {
+        "profile": {"timezone": timezone, "currency": "VND"},
+        "config": {"initial_cash": 100.0},
+    }
+    store.create_run(
+        RETURNS_RUN,
+        "backtest",
+        {"alpha": "a1", "profile": "vn"},
+        alpha="a1",
+        config_json=json.dumps(inputs),
+    )
+    store.finish_run(
+        RETURNS_RUN, "succeeded", 1, series={"equity": {"datetime": times, "equity": equity}}
+    )
+    store.close()
+
+
+def test_series_returns_buckets_days_in_the_profile_time_zone(
+    db: Path, vth: Callable[..., Any]
+) -> None:
+    # 15:00Z and 20:00Z on 2 March: one UTC day, two days in Asia/Ho_Chi_Minh (UTC+7).
+    _returns_run(db, "Asia/Ho_Chi_Minh", [110.0, 121.0, 133.1], _hours(15, 20, 30))
+    data = _data(vth("series", RETURNS_RUN, "--what", "returns", "--json"))
+    assert (data["timezone"], data["currency"], data["initial_cash"]) == (
+        "Asia/Ho_Chi_Minh",
+        "VND",
+        100.0,
+    )
+    assert data["date"] == ["2026-03-02", "2026-03-03"]
+    assert data["equity"] == [110.0, 133.1]
+    assert data["days"] == 2
+    assert data["return"][0] == pytest.approx(0.10)
+    assert data["return"][1] == pytest.approx(133.1 / 110.0 - 1.0)
+
+
+def test_series_returns_reads_every_bar_not_the_thinned_curve(
+    db: Path, vth: Callable[..., Any]
+) -> None:
+    hours = list(range(1, 24 * 40 + 1))
+    equity = [100.0 + h for h in hours]
+    _returns_run(db, "UTC", equity, _hours(*hours))
+    data = _data(vth("series", RETURNS_RUN, "--what", "returns", "--max-points", "4", "--json"))
+    assert data["days"] == 40
+    assert data["equity"] == [100.0 + 24 * d for d in range(1, 41)]
+    assert data["return"][0] == pytest.approx(0.24)
+    text = vth("series", RETURNS_RUN, "--what", "returns").stdout
+    assert "timezone" in text and "2026-03-02" in text and "+24.00%" in text
+
+
+def test_series_returns_of_a_run_stored_without_inputs_uses_its_request(
+    vth: Callable[..., Any],
+) -> None:
+    from vector_trading import _core
+
+    data = _data(vth("series", BACKTEST, "--what", "returns", "--json"))
+    cash = _core.BacktestConfig.from_dict({}).initial_cash
+    assert data["initial_cash"] == cash
+    assert data["date"] == ["2025-12-31", "2026-01-01", "2026-01-02"]
+    assert data["return"][0] == pytest.approx(100.0 / cash - 1.0)
+    assert data["return"][2] == pytest.approx(102.0 / 101.0 - 1.0)
+
+
+def test_series_returns_refuses_a_leg_and_a_run_without_equity(vth: Callable[..., Any]) -> None:
+    result = vth("series", BACKTEST, "--what", "returns", "--leg", "a", "--json")
+    assert result.exit_code == 1 and "--leg" in _error(result)["message"]
+    result = vth("series", OPTIMIZATION, "--what", "returns", "--json")
+    assert result.exit_code != 0 and "equity" in _error(result)["message"]
+    result = vth("series", BACKTEST, "--what", "nope", "--json")
+    assert "returns" in _error(result)["message"]
 
 
 # ---- runs export --------------------------------------------------------------------------------

@@ -735,6 +735,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "profiles list",
         "profiles show",
         "profiles validate",
+        "research summary",
         "runs compare",
         "runs export",
         "runs list",

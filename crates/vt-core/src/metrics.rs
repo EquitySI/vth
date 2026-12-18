@@ -7,7 +7,7 @@
 //!
 //! A metric that cannot be computed is `None`, never `0` and never infinite.
 
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use chrono_tz::Tz;
 use serde_json::{Map, Value};
 
@@ -97,6 +97,73 @@ pub(crate) fn local_day(end: DateTimeNs, tz: Option<Tz>) -> i64 {
     i64::from(date.num_days_from_ce())
 }
 
+/// The last equity of each trading date in `timezone` (UTC when unknown), in bar order.
+fn daily_points(timezone: &str, bars: impl Iterator<Item = (DateTimeNs, f64)>) -> Vec<DailyPoint> {
+    let tz = timezone.parse::<Tz>().ok();
+    let mut daily: Vec<DailyPoint> = Vec::new();
+    for (datetime, equity) in bars {
+        let day = local_day(datetime, tz);
+        match daily.last_mut() {
+            Some(last) if last.day == day => last.equity = equity,
+            _ => daily.push(DailyPoint { day, equity }),
+        }
+    }
+    daily
+}
+
+/// The simple return of each daily point; the first against `initial_cash`, and `0` after an
+/// equity at or below zero.
+fn simple_returns(initial_cash: f64, daily: &[DailyPoint]) -> Vec<f64> {
+    let mut returns = Vec::with_capacity(daily.len());
+    let mut previous = initial_cash;
+    for point in daily {
+        returns.push(if previous > 0.0 {
+            point.equity / previous - 1.0
+        } else {
+            0.0
+        });
+        previous = point.equity;
+    }
+    returns
+}
+
+/// One trading date of a run: the date in the profile time zone, its last equity and the simple
+/// return the metrics use for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DailyReturn {
+    /// The date in the profile time zone.
+    pub date: NaiveDate,
+    /// Equity after the last bar of the date.
+    pub equity: f64,
+    /// Simple return of the date: against the previous date's equity, the first against the
+    /// initial cash.
+    pub ret: f64,
+}
+
+/// The daily series the return metrics read, from `(bar time, equity)` rows in time order: the
+/// same day bucketing and returns as [`MetricsInput::new`]. A day that has no calendar date is
+/// left out.
+pub fn daily_returns(
+    initial_cash: f64,
+    timezone: &str,
+    bars: &[(DateTimeNs, f64)],
+) -> Vec<DailyReturn> {
+    let daily = daily_points(timezone, bars.iter().copied());
+    let returns = simple_returns(initial_cash, &daily);
+    daily
+        .iter()
+        .zip(returns)
+        .filter_map(|(point, ret)| {
+            let day = i32::try_from(point.day).ok()?;
+            Some(DailyReturn {
+                date: NaiveDate::from_num_days_from_ce_opt(day)?,
+                equity: point.equity,
+                ret,
+            })
+        })
+        .collect()
+}
+
 fn mean(values: &[f64]) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -141,28 +208,8 @@ impl MetricsInput {
         trades: &[TradeStat],
         fees_paid: f64,
     ) -> MetricsInput {
-        let tz = timezone.parse::<Tz>().ok();
-        let mut daily: Vec<DailyPoint> = Vec::new();
-        for bar in bars {
-            let day = local_day(bar.datetime, tz);
-            match daily.last_mut() {
-                Some(last) if last.day == day => last.equity = bar.equity,
-                _ => daily.push(DailyPoint {
-                    day,
-                    equity: bar.equity,
-                }),
-            }
-        }
-        let mut returns = Vec::with_capacity(daily.len());
-        let mut previous = initial_cash;
-        for point in &daily {
-            returns.push(if previous > 0.0 {
-                point.equity / previous - 1.0
-            } else {
-                0.0
-            });
-            previous = point.equity;
-        }
+        let daily = daily_points(timezone, bars.iter().map(|b| (b.datetime, b.equity)));
+        let returns = simple_returns(initial_cash, &daily);
         let calendar_days = match (daily.first(), daily.last()) {
             (Some(a), Some(b)) => (b.day - a.day + 1) as f64,
             _ => 0.0,

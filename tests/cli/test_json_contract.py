@@ -484,6 +484,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "runs compare": ((RUN_ID, OPT_ID), None),
     "runs series": ((RUN_ID, "--what", "equity", "--max-points", "50"), None),
     "runs steps": ((OPT_ID,), None),
+    "research summary": (("--since", "2026-01-01", "--until", "2026-12-31"), None),
     "sources list": ((), None),
     "sources groups": (("binance", "--market", "spot-usdt"), None),
     "sources symbols": (("binance", "--market", "spot-usdt"), None),

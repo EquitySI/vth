@@ -111,6 +111,8 @@ exists, has its text and JSON form and a test.
 | backtest | `check` | G | S | [x] |
 | backtest | `optimize` (`--preview` counts the combinations) | G | S | [x] |
 | runs | `runs list`, `show`, `export`, `delete`, `compare`, `series` (curves and trade pages for charts), `steps` (the ranked combinations of an optimization) | G | | [x] |
+| runs | `runs list --since --until` (`created` in UTC, both included; a date given to `--until` counts whole), `runs series --what returns` (the daily returns of the stored equity table: the engine's day bucketing in the profile time zone, `_core.daily_returns`, every day, never thinned; with `timezone`, `currency` and `initial_cash`), steps of `runs show` and `runs steps` as trials (`id` `<run>#<index>`, `curve_run` on the steps whose curve is kept), an optimization's summary with `best_params` | G | | [x] |
+| research | `research summary --since --until` (`vt.research.summary.v1`): counts of runs, alphas that ran and strategies in the window from `runs.created`, each alpha's latest succeeded backtest inside it, runs per UTC day; no metric over the window itself (not in the `mobile` scope: it counts strategies) | G | | [x] |
 | alerts | `alerts list` (`vt.alerts.list.v1`: `--unread`, `--limit` 0 to 200, `--before`) and `alerts read` (`vt.alerts.read.v1`: `--through`): the alerts the PC recorded ([Spec 30](30_MOBILE_REMOTE.md) section 14.7; in the `mobile` scope, not a bot's or the Father's) | G | | [x] |
 | alphas | `alphas list`, `show`, `new` (`--show` previews), `source`, `save`, `delete`, `lint`, `validate`, `library`, `pool`, `suggest-name` | G | | [x] |
 | alphas | `alphas evals`, `auto-eval` (`on` only by a person: the local web switch or their own terminal; Spec 29 section 9) | G | | [x] |
