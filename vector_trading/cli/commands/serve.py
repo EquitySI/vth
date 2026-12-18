@@ -443,11 +443,12 @@ def add(app: typer.Typer) -> None:
             typer.echo(NODE_LINE, err=True)
         scheme = "https" if tls_cert is not None else "http"
         typer.echo(_export_line(scheme, advertised_host, final_port), err=True)
-        typer.echo(
-            "  laptop: open the address above in a browser and type a code from: "
-            "vth remote pair --scope operator",
-            err=True,
-        )
+        if not node:
+            typer.echo(
+                "  laptop: open the address above in a browser and type a code from: "
+                "vth remote pair --scope operator",
+                err=True,
+            )
 
         # Step 7: Run uvicorn
         try:

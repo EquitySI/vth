@@ -289,9 +289,11 @@ def create_app(
         v1.include_router(export.catch_all)  # after every other export route
         app.include_router(v1)
         _add_oauth_discovery(app)
-        # The web UI for a paired laptop: RemoteAuthMiddleware serves it to scope operator only.
-        # No CORS middleware and no deprecated REST routes in remote mode.
-        _mount_web_ui(app, web_dist)
+        # The web UI for a laptop paired with the main: RemoteAuthMiddleware serves it to scope
+        # operator only, and a worker (serve --node) serves none. No CORS middleware and no
+        # deprecated REST routes in remote mode.
+        if node_jobs is None:
+            _mount_web_ui(app, web_dist)
     else:
         # Normal mode wiring
         if allowed_hosts is None:

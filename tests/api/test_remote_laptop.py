@@ -28,14 +28,14 @@ MARK = {"X-Requested-By": "vth-web"}
 PAGE = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}  # a browser loading a page
 
 
-def _app(tmp_path: Path) -> Any:
+def _app(tmp_path: Path, node: bool = False) -> Any:
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text(INDEX)
     (dist / "assets" / "app.js").write_text("console.log('ui')")
     settings = load_settings({"VT_HOME": str(tmp_path / "home")}).ensure()
     remote = RemoteConfig(name="main", host="127.0.0.1", port=8765)
-    return create_app(settings, web_dist=dist, remote=remote)
+    return create_app(settings, web_dist=dist, remote=remote, node=node)
 
 
 def _state(app: Any) -> RemoteState:
@@ -341,3 +341,14 @@ def test_no_token_or_code_reaches_the_audit_log(tmp_path: Path) -> None:
     assert token not in text
     assert code.code not in text
     assert code.code.replace("-", "") not in text
+
+
+def test_a_worker_node_serves_no_web_ui(tmp_path: Path) -> None:
+    """Laptops pair with the main only: ``serve --node`` mounts no UI, even for an operator."""
+    app = _app(tmp_path, node=True)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        for path in ("/", "/assets/app.js", "/runs/r_1"):
+            resp = client.get(path, headers=_cookie(token))
+            assert resp.status_code == 404, (path, resp.status_code)
+            assert INDEX not in resp.text
