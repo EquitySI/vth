@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MethodCheck, MethodProblem, ReturnsView } from "../src/api/strategies";
@@ -12,6 +12,7 @@ import { addressOf, placeOf } from "../src/screens/strategy-builder/address";
 import type { CodeMethodApi, CodeTemplate } from "../src/screens/strategy-builder/codemethod/client";
 import { CodeMethod } from "../src/screens/strategy-builder/codemethod/CodeMethod";
 import { PROBLEM_PAGE } from "../src/screens/strategy-builder/codemethod/model";
+import { useReturnsView } from "../src/screens/strategy-builder/ReturnsPanel";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
 import { REFUSAL, RETURNS_REASONS, returnsBlocked, type ReturnsReason } from "../src/screens/strategy-builder/returns";
 
@@ -280,6 +281,23 @@ describe("the Method picker and the Advanced fold", () => {
     expect(screen.getByRole("button", { name: "Fit" })).toBeDisabled();
     expect(address()).toBe(two);
     expect(screen.queryByRole("combobox", { name: "Method" })).toBeNull();
+  });
+});
+
+describe("the returns while they load", () => {
+  it("say they are still working after 10 seconds, as every load does, and not before", () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useReturnsView(() => new Promise<ReturnsView>(() => undefined)));
+      act(() => result.current.show("btc_1d", ["mom_demo", "rev_demo"]));
+      expect(result.current.state).toEqual({ status: "loading", slow: false });
+      act(() => vi.advanceTimersByTime(9_999));
+      expect(result.current.state).toEqual({ status: "loading", slow: false });
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.state).toEqual({ status: "loading", slow: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
