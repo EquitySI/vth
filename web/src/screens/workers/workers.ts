@@ -19,7 +19,7 @@ export function jobAddress(id: string): string {
 
 /** The line a remote reads wherever a main-only action would be. */
 export const ONLY_AT_MAIN = "Only at the main's own console.";
-export const ONLY_AT_MAIN_WHY = "Adding, renaming and revoking workers is done in the main's web UI on the main itself, never from a remote.";
+export const ONLY_AT_MAIN_WHY = "Adding and revoking workers is done in the main's web UI on the main itself, never from a remote.";
 
 /** What a main is, in one sentence: the shell chip's title and the list's note. */
 export const MAIN_IS =

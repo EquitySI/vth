@@ -4,6 +4,7 @@
 import type {
   AddWorkerRequest,
   CancelAnswer,
+  Job,
   JobAsk,
   JobDetail,
   JobsListAnswer,
@@ -11,6 +12,7 @@ import type {
   PlacementApi,
   PlacementOptions,
   RetryTarget,
+  RevokeWorkerResult,
   ViewedFrom,
   Worker,
   WorkerFit,
@@ -23,6 +25,7 @@ import { AddWorkerError, MAIN_TARGET } from "../design/contract/workers";
 import { ApiError, opt, run, stream } from "./cli";
 import { isDesktop } from "./desktop";
 import { desktopRemote } from "./devices";
+import { viewed } from "./settings";
 import { chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
 import type { JobCancelData, JobRow, NodeRevokeData, NodeRow, NodesListData, ReadyReport } from "./nodes-types";
 
@@ -142,29 +145,36 @@ export async function workerReady(id: string): Promise<WorkerReady> {
   return current ? readyOf(id, report, main, nowIso(), true) : { worker_id: id, checked_at: nowIso(), current: false, datasets: [], plugins: [] };
 }
 
+async function workerStatus(id: string): Promise<Worker> {
+  const [found, jobs] = await Promise.all([nodesStatus(id), jobRows()]);
+  const node = found.items[0];
+  if (!node) {
+    throw new ApiError("NOT_FOUND", `worker '${id}' not found`);
+  }
+  return workerOf(node, jobs);
+}
+
+async function workerJobs(id: string): Promise<Job[]> {
+  const rows = await jobRows();
+  const mine = rows.filter((row) => (id === MAIN_TARGET ? row.target === MAIN_TARGET && row.worker_id === null : row.worker_id === id));
+  return mine.map((row) => jobOf(row, chainOf(row, rows)));
+}
+
+async function revokeWorker(id: string): Promise<RevokeWorkerResult> {
+  const before = await jobRows();
+  const answer = await nodesRevoke(id);
+  const running = before.filter((row) => row.worker_id === id && row.state === "running").map((row) => row.id);
+  return { worker_id: answer.node_id, unverifiable: answer.worker_confirmed ? [] : running };
+}
+
+/** Each call fails with an error the screens show: the CLI's own message. */
 export const workersApi: WorkersApi = {
-  list: () => workersList(),
-  async status(id) {
-    const [found, jobs] = await Promise.all([nodesStatus(id), jobRows()]);
-    const node = found.items[0];
-    if (!node) {
-      throw new ApiError("NOT_FOUND", `worker '${id}' not found`);
-    }
-    return workerOf(node, jobs);
-  },
-  ready: (id) => workerReady(id),
-  async jobs(id) {
-    const rows = await jobRows();
-    const mine = rows.filter((row) => (id === MAIN_TARGET ? row.target === MAIN_TARGET && row.worker_id === null : row.worker_id === id));
-    return mine.map((row) => jobOf(row, chainOf(row, rows)));
-  },
+  list: () => viewed(workersList, "nodes list"),
+  status: (id) => viewed(() => workerStatus(id), "nodes status"),
+  ready: (id) => viewed(() => workerReady(id), "nodes ready"),
+  jobs: (id) => viewed(() => workerJobs(id), "jobs list"),
   rename: () => Promise.reject(new Error("Rename is not available: no command renames a worker yet.")),
-  async revoke(id) {
-    const before = await jobRows();
-    const answer = await nodesRevoke(id);
-    const running = before.filter((row) => row.worker_id === id && row.state === "running").map((row) => row.id);
-    return { worker_id: answer.node_id, unverifiable: answer.worker_confirmed ? [] : running };
-  },
+  revoke: (id) => viewed(() => revokeWorker(id), "nodes revoke"),
   probe: (): Promise<WorkerProbe> => Promise.reject(new Error("nodes add pairs in one step: there is no separate check.")),
   async add(request: AddWorkerRequest): Promise<Worker> {
     const url = /^https?:\/\//.test(request.url) ? request.url : `https://${request.url}`;
@@ -238,23 +248,27 @@ async function retryJob(id: string): Promise<JobDetail> {
   return jobDetail(id);
 }
 
+async function cancelJob(id: string): Promise<{ detail: JobDetail; answer: CancelAnswer }> {
+  await jobsCancel(id);
+  const detail = await jobDetail(id);
+  return { detail, answer: answerOf(detail) };
+}
+
+async function checkStop(id: string): Promise<{ detail: JobDetail; answer: CancelAnswer }> {
+  const detail = await jobDetail(id);
+  return { detail, answer: answerOf(detail) };
+}
+
 export const jobsPagesApi: JobsPagesApi = {
-  list: () => jobsAnswer(),
-  show: (id) => jobDetail(id),
-  async cancel(id) {
-    await jobsCancel(id);
-    const detail = await jobDetail(id);
-    return { detail, answer: answerOf(detail) };
-  },
-  async checkStop(id) {
-    const detail = await jobDetail(id);
-    return { detail, answer: answerOf(detail) };
-  },
+  list: () => viewed(jobsAnswer, "jobs list"),
+  show: (id) => viewed(() => jobDetail(id), "jobs show"),
+  cancel: (id) => viewed(() => cancelJob(id), "jobs cancel"),
+  checkStop: (id) => viewed(() => checkStop(id), "jobs show"),
   async retryTargets(): Promise<RetryTarget[]> {
     // `jobs retry` takes no --on: the new attempt is placed by the same rules as the first.
     return [{ target: "auto", name: "Auto", state: "main", verdict: "placed by the same rules as the first attempt", ready: true }];
   },
-  retry: (id) => retryJob(id),
+  retry: (id) => viewed(() => retryJob(id), "jobs retry"),
 };
 
 // -- placement ------------------------------------------------------------------------------------------------------
@@ -311,4 +325,4 @@ export async function placementOptions(ask: JobAsk): Promise<PlacementOptions> {
 }
 
 /** "Run on" reads the workers only: the command places the job itself with `--on`. */
-export const placementApi: Pick<PlacementApi, "options"> = { options: (ask) => placementOptions(ask) };
+export const placementApi: Pick<PlacementApi, "options"> = { options: (ask) => viewed(() => placementOptions(ask), "nodes ready") };

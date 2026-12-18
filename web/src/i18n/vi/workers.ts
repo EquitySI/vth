@@ -54,8 +54,8 @@ export const workers: Readonly<Record<string, string>> = {
   "The main owns runs, accounts and keys, live trading, schedules and paper, and places backtests and optimizations on workers. A worker is another computer that runs backtests, optimizations, alpha checks and data downloads for this main; it never holds accounts, keys or live trading.":
     "Máy chính giữ các lượt chạy, tài khoản và khóa, giao dịch live, lịch chạy và paper, và xếp backtest, tối ưu lên các worker. Worker là một máy tính khác chạy backtest, tối ưu, kiểm tra alpha và tải dữ liệu cho máy chính này; nó không bao giờ giữ tài khoản, khóa hay giao dịch live.",
   "Only at the main's own console.": "Chỉ làm được tại chính máy chính.",
-  "Adding, renaming and revoking workers is done in the main's web UI on the main itself, never from a remote.":
-    "Thêm, đổi tên và thu hồi worker được làm trên giao diện web của máy chính, ngay tại máy chính, không bao giờ từ máy từ xa.",
+  "Adding and revoking workers is done in the main's web UI on the main itself, never from a remote.":
+    "Thêm và thu hồi worker được làm trên giao diện web của máy chính, ngay tại máy chính, không bao giờ từ máy từ xa.",
   "unverifiable": "không xác minh được",
   "unchecked": "chưa kiểm tra",
   "never": "chưa bao giờ",
@@ -433,4 +433,56 @@ export const workers: Readonly<Record<string, string>> = {
     "Thử lại tại đây sẽ chạy lại trên {}; worker khác phải có đủ những gì tác vụ cần. Lần thử mới là lần thử {}.",
   "Only compute jobs are retried: they are side-effect free and deterministic, so a new attempt cannot send an order or change an account.":
     "Chỉ tác vụ tính toán được thử lại: chúng không có tác dụng phụ và tất định, nên một lần thử mới không thể gửi lệnh hay thay đổi tài khoản.",
+
+  // the port (DIST-06): Add worker over `nodes add`, which pairs in one call
+  "worker": "worker",
+  "Next: compare": "Tiếp: so sánh",
+  "Fingerprint typed here": "Dấu vân tay đã nhập ở đây",
+  "It prints its address, its fingerprint and a code:": "Lệnh in ra địa chỉ, dấu vân tay và một mã:",
+  "Type the address, the code and the fingerprint the worker printed. Nothing is sent until Add worker.":
+    "Nhập địa chỉ, mã và dấu vân tay mà worker đã in ra. Chưa có gì được gửi đi cho tới khi bấm Thêm worker.",
+  "Type the fingerprint again": "Nhập lại dấu vân tay",
+  "The fingerprint typed here was not the one on the worker's console. Read it again there, group by group. Nothing was sent.":
+    "Dấu vân tay nhập ở đây không khớp với dấu trên màn hình của worker. Hãy đọc lại ở đó, từng nhóm một. Chưa có gì được gửi đi.",
+  "Compare the fingerprint typed here, row by row, with the one on the worker's console. Go on only if every group is the same: the main trusts only a worker that answers with this fingerprint.":
+    "So sánh dấu vân tay đã nhập ở đây, từng hàng, với dấu trên màn hình của worker. Chỉ tiếp tục nếu mọi nhóm đều giống nhau: máy chính chỉ tin worker trả lời bằng đúng dấu vân tay này.",
+  "The 64 hex digits Fingerprint shows on the worker's console; colons may stay.":
+    "64 chữ số hex mà mục Fingerprint hiện trên màn hình của worker; có thể giữ dấu hai chấm.",
+  "64 hex digits, as Fingerprint shows it; colons may stay": "64 chữ số hex, như mục Fingerprint hiện; có thể giữ dấu hai chấm",
+  "The worker is named by its host name. Add worker dials it, checks its fingerprint, pairs with the code and keeps its token on this main.":
+    "Worker được đặt tên theo tên máy của nó. Thêm worker sẽ kết nối tới nó, kiểm tra dấu vân tay, ghép bằng mã và giữ token của nó trên máy chính này.",
+  "Write the worker's address as the console shows it: https://HOST:PORT.": "Nhập địa chỉ của worker như màn hình hiện: https://HOST:PORT.",
+  "A worker on another computer is reached over https only.": "Worker trên máy khác chỉ được kết nối qua https.",
+  "https://HOST:PORT, like https://100.101.102.140:8765.": "https://HOST:PORT, ví dụ https://100.101.102.140:8765.",
+  "https://HOST:PORT, as Address shows it": "https://HOST:PORT, như mục Address hiện",
+  "Next needs all three: an address, the 8-character code and the fingerprint.": "Để tiếp tục cần đủ ba thứ: địa chỉ, mã 8 ký tự và dấu vân tay.",
+  "The worker may": "Worker được phép",
+  "The code is wrong, used or expired": "Mã sai, đã dùng hoặc đã hết hạn",
+  "Read the code again on the worker's console, or make a new one there with vth nodes pair-code. A few wrong codes in a row stop the worker taking codes for a while.":
+    "Đọc lại mã trên màn hình của worker, hoặc tạo mã mới ở đó bằng vth nodes pair-code. Nhập sai vài lần liên tiếp thì worker sẽ ngừng nhận mã một lúc.",
+  "{} left before the worker stops taking codes for a minute. Read the code again on the worker's console, or make a new one there.":
+    "Còn {} trước khi worker ngừng nhận mã trong một phút. Đọc lại mã trên màn hình của worker, hoặc tạo mã mới ở đó.",
+  "Stop: the fingerprint differs": "Dừng lại: dấu vân tay khác",
+  "The computer at {} answered with another certificate than the fingerprint you typed. Something else may be answering there. Nothing was stored and no code was sent. Check the address and the network, make a new code on the worker, then start again.":
+    "Máy tại {} trả lời bằng một chứng chỉ khác với dấu vân tay bạn đã nhập. Có thể một máy khác đang trả lời ở đó. Không có gì được lưu và không mã nào được gửi. Kiểm tra địa chỉ và mạng, tạo mã mới trên worker, rồi bắt đầu lại.",
+  "The main stored its token and pinned its fingerprint. Open it to see what {} has ready (datasets and plugins).":
+    "Máy chính đã lưu token và ghim dấu vân tay của nó. Mở nó để xem {} có sẵn gì (dataset và plugin).",
+  "Revoke: {}": "Thu hồi: {}",
+  "protocol {} to {}": "giao thức {} đến {}",
+  "{} running": "{} đang chạy",
+  "Ready, {} running": "Sẵn sàng, {} đang chạy",
+  "not available": "chưa có",
+  "The workers could not be read": "Không đọc được các worker",
+  "System: computers that run jobs for this main": "Hệ thống: các máy chạy tác vụ cho máy chính này",
+  "System: jobs placed on the main and its workers": "Hệ thống: các tác vụ được xếp trên máy chính và các worker",
+
+  // Run on (DIST-06): the command places the job with --on
+  "The workers could not be read: {} It runs on this main.": "Không đọc được các worker: {} Việc này chạy trên máy chính này.",
+  "From a remote it runs on {}, the main: the workers are chosen at the main's own console.":
+    "Từ máy từ xa, việc này chạy trên {}, máy chính: worker được chọn tại màn hình của chính máy chính.",
+  "Named by you: {}. Unchecked: it does not answer now. A named worker is never swapped: the main refuses the job if it still does not answer.":
+    "Bạn đã chọn: {}. Chưa kiểm tra: nó hiện không trả lời. Worker đã chọn không bao giờ bị thay: máy chính từ chối tác vụ nếu nó vẫn không trả lời.",
+  "{} lacks what this job needs: install it there, or choose another worker.": "{} thiếu thứ tác vụ này cần: cài nó ở đó, hoặc chọn worker khác.",
+  "Placed on {}: {}.": "Đã xếp lên {}: {}.",
+  "Placed: {}.": "Đã xếp: {}.",
 };

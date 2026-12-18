@@ -193,4 +193,43 @@ export const devices: Readonly<Record<string, string>> = {
     "Trang này ghép trình duyệt của laptop với máy chính. Điện thoại ghép từ app: mở link máy chính hiện ra.",
   "A device is paired from the main it will trust, and revoked there. Open Devices on the PC.":
     "Thiết bị được ghép từ máy chính nó sẽ tin tưởng, và thu hồi ở đó. Mở Thiết bị trên PC.",
+
+  // the desktop app as a remote of a main (DIST-07)
+  "This app as a remote": "Ứng dụng này là máy từ xa",
+  "Every command of this app runs on {}, as a device of the scope operator. Live trading, accounts, keys and devices stay at {}'s own console.":
+    "Mọi lệnh của ứng dụng này chạy trên {}, như một thiết bị có scope operator. Giao dịch live, tài khoản, khóa và thiết bị vẫn ở màn hình của chính {}.",
+  "Pinned fingerprint of {}'s certificate": "Dấu vân tay đã ghim của chứng chỉ {}",
+  "This app is a remote of {}": "Ứng dụng này là máy từ xa của {}",
+  "Devices are managed at the main's own console":
+    "Thiết bị được quản lý tại màn hình của chính máy chính",
+  "Pairing and revoking laptops, phones and desktop apps is done at {} itself, never from a remote.":
+    "Ghép và thu hồi laptop, điện thoại và ứng dụng desktop được làm ngay tại {}, không bao giờ từ máy từ xa.",
+  "Pair with a main": "Ghép với máy chính",
+  "This app runs vth on this computer. Paired with a main, it runs every command there instead, as a remote. At the main's own console, open Devices, choose Pair a new device and then Desktop app: it shows the address, the fingerprint and a code.":
+    "Ứng dụng này chạy vth trên máy này. Khi đã ghép với máy chính, nó chạy mọi lệnh ở đó, như một máy từ xa. Tại màn hình của chính máy chính, mở Thiết bị, chọn Ghép thiết bị mới rồi Ứng dụng desktop: màn hình hiện địa chỉ, dấu vân tay và một mã.",
+  "Main's address": "Địa chỉ máy chính",
+  "Fingerprint of the main's certificate": "Dấu vân tay chứng chỉ của máy chính",
+  "Not needed for a main on this computer over http":
+    "Không cần cho máy chính trên chính máy này qua http",
+  "64 hex digits, as the main shows them; colons may stay":
+    "64 chữ số hex, như máy chính hiện; có thể giữ dấu hai chấm",
+  "Name of this computer": "Tên của máy này",
+  "The main lists this computer by it": "Máy chính liệt kê máy này theo tên đó",
+  "ABCD-EFGH, single use": "ABCD-EFGH, dùng một lần",
+  "The app trusts only a main whose certificate has this fingerprint, and keeps the main's token in its own settings folder: no page ever sees it.":
+    "Ứng dụng chỉ tin máy chính có chứng chỉ mang dấu vân tay này, và giữ token của máy chính trong thư mục cài đặt riêng: không trang nào thấy được nó.",
+  "Not paired": "Chưa ghép",
+  "Unpair": "Hủy ghép",
+  "Unpaired": "Đã hủy ghép",
+  "Unpair did not work": "Hủy ghép không thành công",
+  "The main did not answer: this app forgot its token anyway. Revoke the device at the main's console too.":
+    "Máy chính không trả lời: ứng dụng vẫn đã quên token. Hãy thu hồi thiết bị tại màn hình của máy chính nữa.",
+  "Write the main's address as its console shows it: https://HOST:PORT.":
+    "Nhập địa chỉ máy chính như màn hình của nó hiện: https://HOST:PORT.",
+  "https://HOST:PORT, like https://100.101.102.103:8765.":
+    "https://HOST:PORT, ví dụ https://100.101.102.103:8765.",
+  "Write a name: the main lists this computer by it.": "Nhập tên: máy chính liệt kê máy này theo tên đó.",
+  "At most 64 characters.": "Tối đa 64 ký tự.",
+  "Device id": "Mã thiết bị",
+  "Main": "Máy chính",
 };

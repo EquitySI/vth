@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopRemote } from "../src/api/devices";
 import { DesktopRemoteCard } from "../src/screens/devices/DesktopRemote";
 import { formProblems, formReady, requestOf } from "../src/screens/devices/desktopRemote";
+import { translate } from "../src/i18n/translate";
+import { vi as CATALOG } from "../src/i18n/vi";
 
 // The desktop app as a remote of a main (DIST-07): the form that pairs it, the card of the main it works for, Unpair,
 // and the Devices page in the app. The app keeps the main's token; no answer the page gets carries it.
@@ -134,5 +136,27 @@ describe("the Devices page in the desktop app", () => {
     expect(screen.getByText("Devices are managed at the main's own console")).toBeInTheDocument();
     expect(invoke.mock.calls.map(([command]) => command)).toEqual(["remote_status"]);
     expect(document.body.textContent ?? "").not.toMatch(/token/i);
+  });
+});
+
+describe("Vietnamese", () => {
+  /** The texts of the page with no entry: data (addresses, ids, versions, the fingerprint) aside. */
+  function untranslated(): string[] {
+    const texts = new Set<string>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (/\p{L}/u.test(text) && !node.parentElement?.closest("[translate=no]")) texts.add(text);
+    }
+    return [...texts].filter((text) => !/^(https?:|d_|workstation$|\d|[0-9A-F]{2}:)/.test(text) && !(text in CATALOG) && translate(text, "vi") === text);
+  }
+
+  it("has an entry for every text of both cards and of a refusal", () => {
+    render(<DesktopRemoteCard api={{ pair: vi.fn(), unpair: vi.fn() }} state={UNPAIRED} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pair" }));
+    const unpaired = untranslated();
+    cleanup();
+    render(<DesktopRemoteCard api={{ pair: vi.fn(), unpair: vi.fn() }} state={PAIRED} onChanged={vi.fn()} />);
+    expect([...unpaired, ...untranslated()]).toEqual([]);
   });
 });
