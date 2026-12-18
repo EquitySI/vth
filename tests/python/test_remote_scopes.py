@@ -579,6 +579,8 @@ def test_the_connector_writes_of_the_phone_are_halt_alone() -> None:
         "connectors orders",
         "connectors fills",
         "connectors log",  # a read, refused to the phone by name (CCR-33-7)
+        "connectors positions",  # reads, refused to the phone by name until it has a screen
+        "connectors venues",
     }
     assert writes & set(MOBILE) == {"connectors halt"}
     assert writes - set(MOBILE) == {

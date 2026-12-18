@@ -85,6 +85,21 @@ def test_list_and_show(client: TestClient) -> None:
     assert client.get(f"{BASE}/accounts").json() == []
 
 
+def test_venues_are_served_before_the_connector_id_route(client: TestClient) -> None:
+    from vector_trading.connectors.venues import VENUES
+
+    rows = client.get(f"{BASE}/venues")
+    assert rows.status_code == 200, rows.text
+    venues = rows.json()
+    assert [row["venue"] for row in venues] == [venue.venue for venue in VENUES]
+    assert {row["readiness"] for row in venues} <= {"not_installed", "needs_setup", "ready"}
+    assert all(row["accounts"] == 0 for row in venues)
+    add(client)
+    listed = {row["id"]: row for row in client.get(BASE).json()}
+    assert (listed["fake"]["owner"], listed["fake"]["tier"]) == ("equitysi", "official")
+    assert SECRET not in client.get(f"{BASE}/venues").text
+
+
 def test_account_create_refuses_existing(client: TestClient, service: ConnectorService) -> None:
     first = add(client, max_order_value="500")
     assert first.status_code == 200 and first.json()["created"] is True

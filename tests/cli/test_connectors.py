@@ -827,3 +827,82 @@ def test_other_errors_keep_their_codes() -> None:
     assert runner.error_info(ConfigError("x"))[1] == runner.EXIT_USER
     assert runner.error_info(RuntimeError("x"))[0]["code"] == "INTERNAL"
     assert runner.error_info(RateLimited())[1] == runner.EXIT_RETRY == 5
+
+
+# -- positions of every account, and the venues ---------------------------------------------------
+
+
+def test_positions_by_account_list_each_account_and_name_the_unread_ones(pbt: Pbt) -> None:
+    authed(pbt, "fake:main")
+    authed(pbt, "fake:second")
+    add_account(pbt, "fake:cold")
+    data = ok(pbt("connectors", "positions", "--json"))
+    assert data["by"] == "account"
+    assert [(row["account"], row["symbol"]) for row in data["positions"]] == [
+        ("fake:main", "BTCUSDT"),
+        ("fake:main", "ETHUSDT"),
+        ("fake:second", "BTCUSDT"),
+        ("fake:second", "ETHUSDT"),
+    ]
+    assert all(row["currency"] == "USDT" for row in data["positions"])
+    assert [error["key"] for error in data["errors"]] == ["fake:cold"]
+    text = pbt("connectors", "positions").stdout
+    assert "Not read" in text and "fake:cold" in text and MARKER not in text
+
+
+def test_positions_by_symbol_sum_quantities_and_values_exactly(pbt: Pbt) -> None:
+    authed(pbt, "fake:main")
+    authed(pbt, "fake:second")
+    data = ok(pbt("connectors", "positions", "--by", "symbol", "--json"))
+    assert data["by"] == "symbol" and data["errors"] == []
+    assert data["positions"] == [
+        {
+            "symbol": "BTCUSDT",
+            "currency": "USDT",
+            "qty": "1.0",
+            "avg_price": "30000",
+            "market_value": "31000",
+            "accounts": ["fake:main", "fake:second"],
+        },
+        {
+            "symbol": "ETHUSDT",
+            "currency": "USDT",
+            "qty": "4",
+            "avg_price": "1900",
+            "market_value": "8000",
+            "accounts": ["fake:main", "fake:second"],
+        },
+    ]
+    error = failed(pbt("connectors", "positions", "--by", "nope", "--json"), "CONFIG_ERROR", 1)
+    assert "--by" in error["message"]
+
+
+def test_a_symbol_held_in_two_currencies_is_never_summed_across_them() -> None:
+    from vector_trading.services.connector_positions import by_symbol
+
+    def position(qty: str, value: str | None) -> dict[str, Any]:
+        return {"symbol": "BTC", "qty": qty, "avg_price": "10", "market_value": value}
+
+    rows = by_symbol(
+        [
+            ("a:usd", {"currency": "USD", "positions": [position("1", "11")]}),
+            ("b:vnd", {"currency": "VND", "positions": [position("2", None)]}),
+            ("c:usd", {"currency": "USD", "positions": [position("0.5", "6")]}),
+        ]
+    )
+    assert [(r["currency"], r["qty"], r["market_value"], r["accounts"]) for r in rows] == [
+        ("USD", "1.5", "17", ["a:usd", "c:usd"]),
+        ("VND", "2", None, ["b:vnd"]),
+    ]
+
+
+def test_venues_count_the_accounts_of_a_venue(pbt: Pbt) -> None:
+    add_account(pbt, "binance-sandbox:t1")
+    rows = {row["venue"]: row for row in ok(pbt("connectors", "venues", "--json"))["venues"]}
+    binance = rows["binance"]
+    assert binance["accounts"] == 1
+    assert binance["readiness"] == "not_installed"
+    assert binance["package"] == "vector-trading-connectors"
+    assert binance["fields"] == [] and binance["sandbox_fields"]
+    assert (binance["owner"], binance["tier"]) == ("equitysi", "official")
+    assert MARKER not in json.dumps(rows)

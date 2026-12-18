@@ -19,6 +19,7 @@ from vector_trading.connectors.errors import ConnectorNotFound
 from vector_trading.connectors.service import AccountRef, ConnectorService
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.context import Context, get_context
+from vector_trading.services import connector_venues
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
@@ -77,7 +78,14 @@ def _target(connector: str, account: str) -> str:
 
 @router.get("")
 def list_connectors() -> list[dict[str, Any]]:
-    return registry.describe_all()
+    return connector_venues.with_owners(registry.describe_all())
+
+
+@router.get("/venues")
+async def list_venues(service: ConnectorService = Depends(get_service)) -> list[dict[str, Any]]:
+    """The venues of the account center, as ``connectors venues`` gives them."""
+    accounts = await run_in_threadpool(service.accounts)
+    return connector_venues.venue_list(registry.describe_all(), accounts)
 
 
 @router.get("/accounts")
@@ -216,7 +224,8 @@ async def fills(
     return await service.fills(_target(connector, account), since or None)
 
 
-# ``/connectors/{id}`` is registered last so it never shadows ``/connectors/accounts``.
+# ``/connectors/{id}`` is registered last so it never shadows ``/connectors/accounts`` or
+# ``/connectors/venues``.
 @router.get("/{connector_id}")
 def show_connector(connector_id: str) -> dict[str, Any]:
     known = {item["id"]: item for item in registry.describe_all()}

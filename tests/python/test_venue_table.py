@@ -179,3 +179,102 @@ def test_the_text_listing_is_unchanged(home: Path) -> None:
     assert result.exit_code == 0
     assert result.stdout.splitlines()[0].split()[:2] == ["Id", "Name"]
     assert "stock_brokers" not in result.stdout
+
+
+# -- the venue list of the account center (``connectors venues``) ------------------------------
+
+
+def _connector(
+    connector_id: str, *, installed: bool = True, module: str = "vector_trading.connectors.x"
+) -> dict[str, Any]:
+    return {
+        "id": connector_id,
+        "installed": installed,
+        "install": None if installed else KNOWN_LIVE.get(connector_id),
+        "fields": [{"name": "api_key"}] if installed else [],
+        "auth_steps": [{"id": "credentials"}] if installed else [],
+        "halves": [{"module": module}] if installed else [],
+    }
+
+
+def test_readiness_follows_the_package_and_the_accounts() -> None:
+    from vector_trading.services.connector_venues import READINESS, venue_list
+
+    rows = [
+        _connector("binance"),
+        _connector("binance-sandbox"),
+        _connector("okx"),
+        _connector("okx-sandbox"),
+        _connector("bybit", installed=False),
+        _connector("bybit-sandbox"),
+        _connector("dnse", installed=False),
+        _connector("ssi", installed=False),
+    ]
+    accounts = [{"key": "binance-sandbox:t1"}, {"key": "binance:main"}, {"key": "bybit-sandbox:x"}]
+    found = {row["venue"]: row for row in venue_list(rows, accounts)}
+    assert list(found) == list(ORDER)
+    assert {row["readiness"] for row in found.values()} <= set(READINESS)
+    assert (found["binance"]["readiness"], found["binance"]["accounts"]) == ("ready", 2)
+    assert found["binance"]["detail"] is None and found["binance"]["package"] is None
+    assert found["binance"]["fields"] == [{"name": "api_key"}]
+    assert (found["okx"]["readiness"], found["okx"]["accounts"]) == ("needs_setup", 0)
+    bybit = found["bybit"]
+    assert (bybit["readiness"], bybit["accounts"]) == ("not_installed", 1)
+    assert bybit["package"] == "vector-trading-connectors"
+    assert bybit["fields"] == [] and bybit["auth_steps"] == []
+    assert bybit["sandbox_fields"] == [{"name": "api_key"}]
+    for venue in ORDER:
+        if venue not in BUILT:
+            row = found[venue]
+            assert (row["readiness"], row["detail"], row["package"]) == (
+                "not_installed",
+                "Not built yet.",
+                None,
+            )
+            assert (row["owner"], row["tier"]) == ("equitysi", "official")
+    assert all(set(KEYS) <= set(row) for row in found.values())
+
+
+def test_a_connector_s_owner_is_the_owner_of_its_distribution() -> None:
+    from vector_trading.services.connector_venues import owner_fields
+
+    packages = {
+        "kim_okx": ["kimnt93.okx"],
+        "vector_trading_connectors": ["vector-trading-connectors"],
+    }
+    core = owner_fields(_connector("fake", module="vector_trading.connectors.fake"), packages)
+    assert core == {"owner": "equitysi", "tier": "official"}
+    maintained = owner_fields(
+        _connector("okx", module="vector_trading_connectors.okx.live"), packages
+    )
+    assert maintained == {"owner": "equitysi", "tier": "official"}
+    community = owner_fields(_connector("okx", module="kim_okx.live"), packages)
+    assert community == {"owner": "kimnt93", "tier": "community"}
+    loose = owner_fields(_connector("mine", module="my_connector_file"), packages)
+    assert loose == {"owner": None, "tier": "community"}
+    absent = owner_fields(_connector("bybit", installed=False), packages)
+    assert absent == {"owner": "equitysi", "tier": "official"}
+
+
+def test_connectors_venues_lists_every_venue_and_no_account_data(home: Path) -> None:
+    result = CliRunner().invoke(app, ["connectors", "venues", "--json", "--home", str(home)])
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.stdout)
+    assert document["schema"] == "vt.connectors.venues.v1"
+    rows = document["data"]["venues"]
+    assert [row["venue"] for row in rows] == list(ORDER)
+    assert all(row["accounts"] == 0 for row in rows)
+    for word in ("api_secret_value", "session", "authenticated_at", "max_order_value"):
+        assert word not in json.dumps(rows)
+    text = CliRunner().invoke(app, ["connectors", "venues", "--home", str(home)]).stdout
+    assert text.splitlines()[0].split()[:4] == ["Venue", "Name", "Tier", "Readiness"]
+
+
+def test_connectors_list_rows_carry_owner_and_tier(home: Path) -> None:
+    rows = {row["id"]: row for row in _list("--json", "--home", str(home))["data"]["connectors"]}
+    assert (rows["fake"]["owner"], rows["fake"]["tier"]) == ("equitysi", "official")
+    assert (rows["binance-sandbox"]["owner"], rows["binance-sandbox"]["tier"]) == (
+        "equitysi",
+        "official",
+    )
+    assert {row["tier"] for row in rows.values()} <= {"official", "community"}

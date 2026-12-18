@@ -5,7 +5,6 @@ import io
 import json
 import os
 import sys
-from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -48,30 +47,6 @@ def _run(env: Env, run_id: str) -> dict[str, Any]:
     if found["kind"] in STRATEGY_KINDS and _remote(env):
         raise StoreError(f"run '{run_id}' was not found. List them with: vth runs list.")
     return found
-
-
-def _since(value: str) -> str:
-    """A ``--since`` DATE as the ``created`` text it compares with, in UTC.
-
-    A date is the start of that day in UTC; a date and time needs its offset (``Z`` or
-    ``+HH:MM``).
-    """
-    try:
-        day = date.fromisoformat(value)
-    except ValueError:
-        pass
-    else:
-        return f"{day.isoformat()}T00:00:00Z"
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        moment = None
-    if moment is None or moment.tzinfo is None:
-        raise ConfigError(
-            f"--since '{value}' is not a date (2026-01-31) or a date and time with its offset "
-            "(2026-01-31T09:00:00Z)."
-        )
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _can_prompt(env: Env) -> bool:
@@ -152,6 +127,16 @@ def _curve(env: Env, run: dict[str, Any]) -> dict[str, dict[str, list[Any]]]:
     }
 
 
+def _curved(env: Env, run_id: str) -> set[int]:
+    """The indexes of the steps of an optimization whose equity curve is stored."""
+    curves = {
+        a["params_hash"] for a in env.store.list_artifacts(run_id) if a["artifact_type"] == "equity"
+    }
+    if not curves:
+        return set()
+    return runs_text.curve_steps(env.store.get_series(run_id, "steps") or [], curves)
+
+
 def _rows_csv(table: dict[str, list[Any]]) -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
@@ -174,6 +159,8 @@ def _stored_book(env: Env, run: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def add(app: typer.Typer) -> None:
+    from vector_trading.cli.commands import runs_series  # it imports this module
+
     app.add_typer(runs_app, name="runs")
 
     @cmd(runs_app, "list", "vt.runs.list.v1", group="runs")
@@ -190,6 +177,10 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option(help="Only runs created on or after this UTC date or date and time."),
         ] = None,
+        until: Annotated[
+            str | None,
+            typer.Option(help="Only runs created on or before this UTC date or date and time."),
+        ] = None,
         page: _PAGE = 1,
         page_size: _PAGE_SIZE = 20,
     ) -> Result:
@@ -204,8 +195,9 @@ def add(app: typer.Typer) -> None:
             not asc,
             page,
             page_size,
-            since=_since(since) if since is not None else None,
+            since=c.created_bound(since, "--since") if since is not None else None,
             exclude=STRATEGY_KINDS if _remote(env) else (),
+            until=c.created_bound(until, "--until", end=True) if until is not None else None,
         )
         shown = [
             {
@@ -283,7 +275,7 @@ def add(app: typer.Typer) -> None:
                 "page_size": page_size,
                 "order_by": order_by,
                 "desc": desc,
-                "items": [runs_text.with_line_keys(s) for s in steps],
+                "items": runs_text.trials(run["id"], steps, _curved(env, run["id"])),
             }
             steps_text = runs_text.steps_text(steps, order_by, total, page, page_size)
         if with_curve:
@@ -450,59 +442,7 @@ def add(app: typer.Typer) -> None:
         }
         return Result("vt.runs.compare.v1", data, render.join(lines, table))
 
-    @cmd(runs_app, "series", "vt.runs.series.v1", group="runs")
-    def runs_series(
-        env: Env,
-        run_id: str,
-        what: Annotated[str, typer.Option(help="equity, trades, positions; of a fit more.")] = (
-            "equity"
-        ),
-        max_points: Annotated[int, typer.Option(help="Thin curves to this many points.")] = 2000,
-        symbol: Annotated[str | None, typer.Option(help="Only this symbol.")] = None,
-        leg: Annotated[
-            str | None, typer.Option("--leg", help="A leg of a book run: its own tables.")
-        ] = None,
-        page: int = 1,
-        page_size: int = 50,
-    ) -> Result:
-        """A table of a run for charts and grids: equity (thinned), trades (paged), positions."""
-        from vector_trading.services.series import downsample
-
-        run = _run(env, run_id)
-        extra = STRATEGY_TABLES if run["kind"] in STRATEGY_KINDS else ()
-        if what not in (*TABLES, *extra):
-            raise ConfigError(f"'what' must be {', '.join((*TABLES, *extra))}.")
-        name = what
-        if leg is not None:
-            name = runs_text.leg_table(run, what, leg)
-        table = env.store.get_series(run["id"], name)
-        if table is None:
-            raise AlphaNotFoundError(f"run '{run_id}' has no '{name}' table.")
-        if what == "trades":
-            n = len(next(iter(table.values()), []))
-            rows = [i for i in range(n) if symbol is None or table["symbol"][i] == symbol]
-            chosen = rows[(page - 1) * page_size : page * page_size]
-            data: dict[str, Any] = {
-                "total": len(rows),
-                "page": page,
-                "page_size": page_size,
-                "columns": list(table),
-                "rows": [[table[c][i] for c in table] for i in chosen],
-            }
-            text = render.table(
-                [dict(zip(data["columns"], r, strict=True)) for r in data["rows"]],
-                [(k, k, "l") for k in data["columns"]],
-            )
-            return Result("vt.runs.series.v1", data, text)
-        if what == "positions" and symbol is not None:
-            keep = [i for i, s in enumerate(table["symbol"]) if s == symbol]
-            table = {k: [v[i] for i in keep] for k, v in table.items()}
-        keys = [k for k in ("equity", "target_weight", "residual") if k in table]
-        key = (keys or list(table)[1:] or list(table))[0]
-        # The weights of a fit are one row per fold and member: there is nothing to thin.
-        thinned = table if what == "weights" else downsample(table, key, max_points)
-        n = len(next(iter(thinned.values()), []))
-        return Result("vt.runs.series.v1", thinned, f"{n} points of {what}")
+    runs_series.add(runs_app)
 
     @cmd(runs_app, "steps", "vt.runs.steps.v1", group="runs")
     def runs_steps(
@@ -533,7 +473,7 @@ def add(app: typer.Typer) -> None:
             "page": page,
             "page_size": page_size,
             "objective": objective,
-            "steps": [runs_text.with_line_keys(s) for s in shown],
+            "steps": runs_text.trials(run["id"], shown, _curved(env, run["id"])),
         }
         rows = [
             {

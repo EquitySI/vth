@@ -199,11 +199,39 @@ def test_without_all_the_items_are_the_files_with_the_new_fields(home: Home) -> 
         "memory_bytes": data_cache.estimate_bytes(row["rows"], 5),
         "cached": False,
         "error": None,
+        "tier": "official",
+        "owner": None,
+        "plugin": None,
     }
     data_service.load_panel(home.settings, "sample_panel")
     shown = home.ok("data", "show", "sample_panel")
     assert shown["cached"] is True and shown["missing"] == []
     assert shown["memory_bytes"] == added["memory_bytes"]
+
+
+def test_a_dataset_installed_from_the_catalog_carries_its_owner(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_datasets
+
+    monkeypatch.setenv("HOME", str(tmp_path / "person"))
+    folder = plugin_datasets.records_dir()
+    folder.mkdir(parents=True)
+    record = {"schema": "vt.plugins.dataset.v1", "id": "kimnt93/sample-panel"}
+    (folder / "sample_panel.json").write_text(json.dumps({**record, "dataset_id": "sample_panel"}))
+    (folder / "other.json").write_text(json.dumps({**record, "dataset_id": "not_this_name"}))
+    home.ok("data", "sample", "--bars", "100")
+    rows = home.rows("--all")
+    found = rows["sample_panel"]
+    assert (found["tier"], found["owner"], found["plugin"]) == (
+        "community",
+        "kimnt93",
+        "kimnt93/sample-panel",
+    )
+    market = rows["binance_spot_1d"]
+    assert (market["tier"], market["owner"], market["plugin"]) == ("official", None, None)
+    shown = home.ok("data", "show", "sample_panel")
+    assert (shown["tier"], shown["owner"]) == ("community", "kimnt93")
 
 
 def test_list_and_show_open_no_socket(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:

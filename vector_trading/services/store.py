@@ -297,11 +297,13 @@ class Store:
         page_size: int = 20,
         since: str | None = None,
         exclude: Sequence[str] = (),
+        until: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         """One page of runs and the count of all that match.
 
-        ``since`` is a ``created`` value (``YYYY-MM-DDTHH:MM:SSZ``): only runs created at or
-        after it match. Runs of a kind in ``exclude`` are in neither the page nor the count.
+        ``since`` and ``until`` are ``created`` values (``YYYY-MM-DDTHH:MM:SSZ``): only runs
+        created at or after ``since`` and at or before ``until`` match. Runs of a kind in
+        ``exclude`` are in neither the page nor the count.
         """
         _check_page(page, page_size)
         where, args = [], []
@@ -318,6 +320,9 @@ class Store:
         if since is not None:
             where.append("created>=?")
             args.append(since)
+        if until is not None:
+            where.append("created<=?")
+            args.append(until)
         if exclude:
             where.append(f"kind NOT IN ({','.join('?' * len(exclude))})")
             args.extend(exclude)
@@ -351,6 +356,17 @@ class Store:
             }
             for r in rows
         ]
+
+    def run_inputs(self, run_id: str) -> dict[str, Any] | None:
+        """The inputs a run was keyed by (``config_json``: its profile, config and the rest), or
+        None for a run stored without them."""
+        with self._tx() as c:
+            found = self._resolve(c, run_id)
+            row = c.execute("SELECT config_json FROM runs WHERE id=?", (found,)).fetchone()
+        if row is None or not row["config_json"]:
+            return None
+        inputs = json.loads(row["config_json"])
+        return inputs if isinstance(inputs, dict) else None
 
     def get_series(self, run_id: str, name: str) -> Any | None:
         """The values of a stored series as they were stored, or None."""

@@ -37,6 +37,7 @@ __all__ = [
     "install_dataset",
     "pin_record",
     "record_of",
+    "records",
     "records_dir",
     "remove_dataset",
 ]
@@ -83,6 +84,11 @@ def _records() -> list[dict[str, Any]]:
         ):
             out.append(record)
     return out
+
+
+def records() -> list[dict[str, Any]]:
+    """Every install record that reads, sorted by dataset id."""
+    return _records()
 
 
 def record_of(item_id: str) -> dict[str, Any] | None:
