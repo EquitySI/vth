@@ -16,10 +16,11 @@ Read on main `1f54fd1`, with `src-tauri/allowlist.json` as committed there.
 
 ## The plugin commands the app may run
 
-Only three, all read-only:
+Only four, all read-only:
 
 | Command | Allowed |
 |---|---|
+| `plugins catalog` | yes |
 | `plugins js-list` | yes |
 | `plugins list` | yes |
 | `plugins source list` | yes |
