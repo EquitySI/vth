@@ -1,26 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { jsDatasets, jsHistory, jsPluginBase, type JsPluginItem } from "../api/plugins";
+import { jsDatasets, jsHistory, jsPluginBase, readPluginData, readPluginText, type JsPluginItem } from "../api/plugins";
 import { buildDocument } from "./document";
 import { useResolvedTheme } from "../lib/theme";
 import { createHost, type Host, type Run } from "./host";
-
-const readText = async (url: string): Promise<string> => {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  return response.text();
-};
-
-const readData = async (url: string): Promise<string> => {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  const blob = await response.blob();
-  return new Promise((done, fail) => {
-    const reader = new FileReader();
-    reader.onload = () => done(String(reader.result));
-    reader.onerror = () => fail(new Error("a file could not be read"));
-    reader.readAsDataURL(blob);
-  });
-};
 
 export interface JsPluginFrameProps {
   item: JsPluginItem;
@@ -106,8 +88,8 @@ export function JsPluginFrame({ item, query, onTitle, onRun, onQuery, retryToken
       entry,
       connect: wanted === "" ? [] : wanted.split(" "),
       query,
-      text: readText,
-      data: readData,
+      text: readPluginText,
+      data: readPluginData,
     }).then(
       (html) => current && setPage({ html }),
       (error: unknown) => current && setPage({ error: error instanceof Error ? error.message : "the plugin could not be read" }),

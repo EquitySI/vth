@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { jsDatasets, jsHistory, jsPluginBase, type JsPluginItem } from "../../api/plugins";
+import { jsDatasets, jsHistory, jsPluginBase, readPluginText, type JsPluginItem } from "../../api/plugins";
 import { useResolvedTheme } from "../../lib/theme";
 import { createHost, queryParams, type Host, type HostReads, type Run, type ViewRefusal } from "../host";
 import { VIEW_TIMING_MS } from "../viewSchema";
@@ -45,12 +45,6 @@ export interface WorkerPluginFrameProps {
   mount?: typeof mountBridge;
 }
 
-const readText = async (url: string): Promise<string> => {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  return response.text();
-};
-
 const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
 interface Stop {
@@ -81,7 +75,7 @@ export function WorkerPluginFrame(props: WorkerPluginFrameProps) {
 
   useEffect(() => {
     let current = true;
-    const read = latest.current.readScript ?? readText;
+    const read = latest.current.readScript ?? readPluginText;
     read(`${jsPluginBase({ id, commit })}${entry}`).then(
       (text) => {
         if (!current) return;

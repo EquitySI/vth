@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from vector_trading.cli import runner
+from vector_trading.services.remote import scopes_refused as refused
 from vector_trading.services.remote.errors import CommandForbidden
-from vector_trading.services.remote.scopes_refused import AGENTS_REFUSED, DISTRIBUTED_REFUSED
 
 OptionKind = Literal["flag", "int", "str"]
 
@@ -374,8 +374,8 @@ REFUSED: frozenset[str] = frozenset(
         "remote devices",
         "remote revoke",
         "remote status",
-        *DISTRIBUTED_REFUSED,
-        *AGENTS_REFUSED,
+        *refused.DISTRIBUTED_REFUSED,
+        *refused.AGENTS_REFUSED,
         "export keys create",
         "export keys list",
         "export keys show",
@@ -404,8 +404,8 @@ REFUSED: frozenset[str] = frozenset(
         "plugins js-prune",
         "plugins js-versions",
         "plugins js-outdated",
-        "plugins catalog",
         "plugins source list",
+        *refused.PLUGIN_READS_REFUSED,
         "departments show",
         "departments create",
         "departments edit",

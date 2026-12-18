@@ -81,6 +81,8 @@ __all__ = [
     "read_manifest",
     "read_record",
     "response_headers",
+    "served",
+    "shim",
     "valid_version",
     "with_shim",
 ]
@@ -361,6 +363,19 @@ def with_shim(html: bytes, base: str) -> bytes:
     if head is not None:
         return (text[: head.end()] + tag + text[head.end() :]).encode()
     return (tag + text).encode()
+
+
+def served(plugin: Installed, path: str, base: str) -> tuple[bytes, str]:
+    """The bytes and media type the host serves for ``path`` of ``plugin`` at ``base`` (the
+    address of its version folder): the shim at ``SHIM_PATH``, the entry page of an iframe plugin
+    with the shim as its first script, any other file as it is. ``NotFound`` as ``read_file``.
+    The REST route and ``vth plugins js-file`` both serve through it."""
+    if path == SHIM_PATH:
+        return shim(plugin), "text/javascript"
+    body, media = read_file(plugin, path)
+    if path == plugin.manifest.entry and plugin.manifest.runtime != "worker":
+        body = with_shim(body, base)
+    return body, media
 
 
 def _need_market(plugin: Installed) -> None:
