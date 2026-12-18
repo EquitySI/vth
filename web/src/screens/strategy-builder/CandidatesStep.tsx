@@ -5,9 +5,11 @@ import {
   Button,
   DenseTable,
   EmptyState,
+  Segmented,
   Select,
   Stack,
   Text,
+  TextField,
   Toolbar,
   ToolbarSearch,
   type DenseColumn,
@@ -16,6 +18,8 @@ import { FIVE_HINTS, FIVE_LABELS, fiveMetrics } from "../runs/metrics";
 import { EMPTY, formatCount, plural } from "../shared/format";
 import { dayText } from "../strategy-shared/words";
 import { Refused, StepBar, problemOf } from "./parts";
+import { ReturnsPanel, useReturnsView } from "./ReturnsPanel";
+import { returnsBlocked } from "./returns";
 import {
   MAX_CANDIDATES,
   NO_FILTERS,
@@ -53,8 +57,45 @@ function facts(choices: BuilderChoices, model: BuilderModel): string {
 }
 
 /** The dataset and the profile every candidate runs on. */
+/** What each product is, under the choice. */
+const MEANING = {
+  strategy: "A strategy: weights fitted walk-forward, saved as a version, and able to run on an account once its gates pass.",
+  returns: "A Returns view: the daily returns of alphas that trade one symbol, side by side. Research only: no profile, not saved, cannot run.",
+} as const;
+
+function Product({ model, dispatch }: Pick<CandidatesStepProps, "model" | "dispatch">) {
+  return (
+    <Stack gap={1}>
+      <Segmented
+        label="What to make"
+        size="sm"
+        value={model.product}
+        options={[
+          { value: "strategy", label: "Strategy", disabled: busy(model) },
+          { value: "returns", label: "Returns view", disabled: busy(model) },
+        ]}
+        onChange={(product) => dispatch({ type: "product", product: product === "returns" ? "returns" : "strategy" })}
+      />
+      <Text size="sm" tone="muted">{MEANING[model.product]}</Text>
+    </Stack>
+  );
+}
+
 function Where({ choices, model, dispatch }: Omit<CandidatesStepProps, "onNext">) {
   const locked = busy(model);
+  if (model.product === "returns") {
+    return (
+      <Stack direction="row" gap={2} align="end" wrap>
+        <TextField
+          label="Target symbol"
+          value={model.target}
+          placeholder="BTCUSDT"
+          hint="Each candidate's own backtest of this symbol alone is read."
+          onChange={(target) => dispatch({ type: "target", target })}
+        />
+      </Stack>
+    );
+  }
   return (
     <Stack direction="row" gap={2} align="center" wrap>
       <Select
@@ -225,10 +266,16 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
   const locked = busy(model);
   const tickable = matching.filter((row) => !row.error && !model.candidates.includes(row.name)).map((row) => row.name);
   const problem = problemOf(model, "candidates");
+  const returns = useReturnsView();
+  const making = model.product === "returns";
+  const blocked = returnsBlocked(model.candidates, model.target);
+  const showReturns = () => returns.show(model.target, model.candidates);
   return (
     <>
       <Refused model={model} kind="fit" />
+      <Product model={model} dispatch={dispatch} />
       <Where choices={choices} model={model} dispatch={dispatch} />
+      {making ? <ReturnsPanel state={returns.state} onRetry={showReturns} onMakeStrategy={() => dispatch({ type: "product", product: "strategy" })} /> : null}
       <Filters choices={choices} model={model} dispatch={dispatch} matching={matching.length} />
       {rows.length === 0 ? (
         <EmptyState icon="search" title="No alphas match these filters" action={{ label: "Clear filters", onPress: () => dispatch({ type: "filter", patch: NO_FILTERS }), variant: "secondary" }}>
@@ -263,7 +310,7 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
           <>
             <Text weight="medium" variant="number" announce>{`${count} of ${MAX_CANDIDATES} ticked`}</Text>
             <Text size="sm" tone={problem || count >= MAX_CANDIDATES ? "warning" : "muted"} lines={2}>
-              {problem ??
+              {making ? (blocked ?? model.candidates.join(", ")) : problem ??
                 (count === 0
                   ? "Tick 1 to 40 alphas. The fit runs each one again on the chosen dataset."
                   : count === 1
@@ -279,7 +326,11 @@ export function CandidatesStep({ choices, model, dispatch, onNext }: CandidatesS
           <Button label={`Tick the ${tickable.length} shown`} variant="ghost" disabled={locked} onPress={() => dispatch({ type: "tick", alphas: tickable })} />
         ) : null}
         {count > 0 ? <Button label="Clear ticks" variant="ghost" disabled={locked} onPress={() => dispatch({ type: "untick-all" })} /> : null}
-        <Button label={count === 1 ? "Continue to Combine" : "Check correlation"} disabled={count === 0 || locked} onPress={onNext} />
+        {making ? (
+          <Button label="Show returns" busy={returns.state.status === "loading"} disabled={blocked !== null || returns.state.status === "loading"} onPress={showReturns} />
+        ) : (
+          <Button label={count === 1 ? "Continue to Combine" : "Check correlation"} disabled={count === 0 || locked} onPress={onNext} />
+        )}
       </StepBar>
     </>
   );

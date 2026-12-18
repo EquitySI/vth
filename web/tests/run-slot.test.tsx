@@ -6,10 +6,8 @@ import type { LiveSlot, SlotChoice, SlotGate, SlotRun } from "../src/api/liveSlo
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { AssignPreview } from "../src/design/contract/strategies";
 import { I18nBridge } from "../src/i18n";
-import { TERMS } from "../src/i18n/terms";
-import { translate } from "../src/i18n/translate";
-import { vi as catalog } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
+import { missing, textsOf } from "./i18n-words";
 import { tradingRoutes } from "../src/routes/trading";
 import { changeReducer, gateProgress, gateState, initialChange, stepReady, type RunAccount } from "../src/screens/switch-version/run";
 
@@ -565,35 +563,6 @@ describe("the five-step change flow", () => {
 
 // ------------------------------------------------------------------------------------------------ the words
 
-const NAMES = ["title", "placeholder", "alt", "data-label"];
-function textsOf(root: ParentNode): string[] {
-  const found = new Set<string>();
-  const walker = window.document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style, output")) found.add(text);
-  }
-  for (const element of root.querySelectorAll<HTMLElement>("*")) {
-    if (element.closest("[translate=no]")) continue;
-    for (const name of NAMES) {
-      const value = element.getAttribute(name)?.trim();
-      if (value) found.add(value);
-    }
-  }
-  return [...found];
-}
-const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
-const KEPT = Object.entries(catalog)
-  .filter(([key, to]) => key === to && key.includes("{}"))
-  .map(([key]) => new RegExp(`^${key.split("{}").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s\\S]+?")}$`));
-function missing(texts: readonly string[]): string[] {
-  return texts
-    .filter((text) => {
-      const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
-      return /\p{L}/u.test(rest) && translate(text, "vi") === text && !(text in catalog) && !KEPT.some((pattern) => pattern.test(text));
-    })
-    .sort();
-}
 /** Data the PC sent: keys, names, ids, symbols and the signal's own text. */
 const DATA = /^(fake:main|crypto_core@\d|mom_demo.*|rev_demo|mom_demo, rev_demo|BTCUSDT.*|ap_\w+|r_\w+|Fake connector.*|main|USDT|Updated \d\d:\d\d:\d\d UTC|two alphas|1 open order|14 of 14 days|no open orders|paper: .*|no sandbox run yet|the holdout was not looked at|No strategy of rev_demo alone is saved\.|\/live\/.*)$/;
 
