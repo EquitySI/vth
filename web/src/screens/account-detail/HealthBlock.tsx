@@ -28,7 +28,7 @@ function sessionWords(account: AccountHead, now: Date): { label: string; live: b
   if (ends !== null && Date.parse(ends) <= now.getTime()) {
     return { label: "Session ended", live: false };
   }
-  return { label: "Signed in", live: true };
+  return { label: "Session open", live: true };
 }
 
 function Flags({ account }: { account: AccountHead }) {
