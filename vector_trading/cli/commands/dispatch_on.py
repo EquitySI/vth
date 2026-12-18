@@ -89,7 +89,7 @@ def _on_main(env: Env, registry: Any, job_id: str, kind: str, argv: list[str]) -
 def run_on(env: Env, kind: str, on: str, given: dict[str, Any]) -> Result:
     """Place ``kind`` with the parsed parameters ``given`` and run it there."""
     from vector_trading.cli.commands.nodes import check_node
-    from vector_trading.services.dispatch import dispatcher, placement, readiness, rules
+    from vector_trading.services.dispatch import dispatcher, placement, readiness, retry, rules
     from vector_trading.services.remote.nodes import node_store
 
     settings = env.settings
@@ -106,7 +106,11 @@ def run_on(env: Env, kind: str, on: str, given: dict[str, Any]) -> Result:
     chosen = placement.place(kind, on, node_store(home).list_nodes(), check)
     expected = dispatcher.expected_fingerprint(settings, kind, argv)
     registry = _registry(env)
-    job_id, _ = registry.open(command=kind, argv=argv, stdin=None, kind="stream", caller=env.actor)
+    job_id = retry.opened_job()
+    if job_id is None:
+        job_id, _ = registry.open(
+            command=kind, argv=argv, stdin=None, kind="stream", caller=env.actor
+        )
     node = chosen.node
     registry.place(job_id, None if node is None else node["id"], chosen.reason)
     env.notice(f"placement: {chosen.reason} (job {job_id})")
@@ -115,6 +119,7 @@ def run_on(env: Env, kind: str, on: str, given: dict[str, Any]) -> Result:
         data = _on_main(env, registry, job_id, kind, argv)
         where = "main"
     else:
+        dispatcher.facts_of(registry).expect(job_id, expected)
         data = _on_worker(env, registry, job_id, node, spec, chosen.send, expected)
         where = f"{node['name']} ({node['id']})"
     dispatch = {
@@ -174,9 +179,15 @@ def _on_worker(
             if error.get("code") == "CANCELLED":
                 raise _core.CancelledError("cancelled")
             _raise_for({"error": error}, job_id, f"on {node['name']}")
-        imported = dispatcher.take_result(
-            home, settings, env.store, node, job_id, spec, view, expected, hooks
-        )
+        try:
+            imported = dispatcher.take_result(
+                home, settings, env.store, node, job_id, spec, view, expected, hooks
+            )
+        except dispatcher.ResultWaiting as exc:  # the job stays open: recovery imports it
+            raise DispatchError("RESULT_WAITING", str(exc), {"job_id": job_id}) from None
+        except dispatcher.ImportFailed as exc:
+            registry.settle(job_id, "failed", "IMPORT_FAILED", str(exc))
+            raise DispatchError("IMPORT_FAILED", str(exc), {"job_id": job_id}) from None
     except (DispatchError, dispatcher.JobLost, _core.CancelledError):
         raise
     except Exception as exc:

@@ -20,6 +20,8 @@ from vector_trading.errors import ConfigError
 from vector_trading.services.remote import node_client, nodes
 
 NODE_PATH = "/api/v1/node"
+#: The node protocol of the main, on every call: a worker outside its range refuses (DIST-08).
+PROTOCOL_HEADER = "X-VT-Node-Protocol"
 CHUNK_BYTES = 8 << 20
 TIMEOUT_SECONDS = 30.0
 
@@ -52,7 +54,7 @@ class Link:
         content: bytes | None = None,
         params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self._token}"}
+        headers = {"Authorization": f"Bearer {self._token}", PROTOCOL_HEADER: str(nodes.PROTOCOL)}
         try:
             response = self._client.request(
                 method, NODE_PATH + path, json=body, content=content, params=params, headers=headers
@@ -65,6 +67,8 @@ class Link:
             raise node_client.NodeRevoked(f"worker {self.node['id']} no longer accepts this main")
         if response.status_code >= 400:
             kind, message = _error_of(response)
+            if kind == "VERSION_MISMATCH":
+                raise nodes.VersionRefused(message)
             raise WorkerRefused(kind, message or f"worker refused ({kind})", response.status_code)
         return response
 
@@ -179,6 +183,7 @@ def fetch_result(
 __all__ = [
     "CHUNK_BYTES",
     "NODE_PATH",
+    "PROTOCOL_HEADER",
     "Link",
     "WorkerRefused",
     "acknowledge",

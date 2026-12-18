@@ -86,6 +86,7 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
         "connectors submit",
         "connectors cancel",
         "jobs retry",
+        "jobs import",
     }
 )
 

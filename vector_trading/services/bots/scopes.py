@@ -618,6 +618,7 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "bots shared-skills set",
         "bots shared-skills delete",
         "jobs cancel",
+        "jobs import",
     }
 )
 

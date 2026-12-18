@@ -127,10 +127,11 @@ The main keeps a durable row per gateway job in `<data>/jobs.sqlite3` (table `jo
   unchanged.
 - **Commands.** `jobs list` (`--state`, `--command`, `--limit` 1..500), `jobs show ID`
   (`--result` adds the kept envelope), `jobs cancel ID` (asks the job to stop; a job whose owner is
-  gone is `lost`), `jobs retry ID` (a `failed`, `cancelled` or `lost` job of `backtest`,
-  `compare`, `check`, `optimize` or `data download`, from a local call, runs again in this process
-  as a new job with `retry_of` and `attempts + 1`; no command that can touch an account is
-  retried).
+  gone is `lost`; `--mark-lost`, section 3.4), `jobs retry ID` (a `failed`, `cancelled` or `lost`
+  job of `backtest`, `compare`, `check`, `optimize` or `data download`, from a local call, runs
+  again in this process as a new job with `retry_of` and `attempts + 1`; `--on WORKER|auto|main`
+  places a dispatchable one again, section 3.4; no command that can touch an account is retried),
+  `jobs import ID` (section 3.4).
 
 ### 3.2 Workers: node identity, pairing and scopes (distributed mode, DIST-02)
 
@@ -173,9 +174,10 @@ and talk only to it. Code: `services/remote/nodes.py`, `node_client.py`, `scopes
   `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
   `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
   the command's own options but `--home` and the options that name a file on the main; never
-  `live run`, `exec run`, keys, account setup, pairing, devices or `jobs retry`. The `jobs` and `nodes` commands are refused to
-  the `mobile` scope; bots may read `jobs list|show`, must ask for `jobs cancel` and never run
-  `jobs retry` or a `nodes` command.
+  `live run`, `exec run`, keys, account setup, pairing, devices, `jobs retry` or `jobs import`.
+  The `jobs` and `nodes` commands are refused to the `mobile` scope; bots may read
+  `jobs list|show`, must ask for `jobs cancel` and `jobs import` and never run `jobs retry` or a
+  `nodes` command.
 - **Audit.** The worker writes its `pair` line as for a phone (409 `VERSION_MISMATCH` too); the
   main writes `node_add`, `node_cli` and `node_revoke` lines to its own `audit.log` (`device_id` is
   the worker's node id, `client` its host; never the token or the code).
@@ -255,6 +257,50 @@ The main sends compute jobs to its workers and takes the results back into its o
   to loopback only, proxies ignored); datasets and results travel on that link. A worker downloads
   from the same public sources the main would.
 
+### 3.4 Failure handling (distributed mode, DIST-08)
+
+Offline is never proof of stopped. Code: `services/dispatch/recovery.py`, `facts.py`, `retry.py`.
+- **Facts.** `jobs list` and `jobs show` give a job placed on a worker a `dispatch` block (else
+  `null`): `stop` (`sent`: the worker answered the stop; `stop_unknown`: it did not),
+  `unverifiable_since` and `missed` (the worker's answers missed in a row), `result_state`
+  (`waiting`: the result waits in the worker's spool; `import_failed`: it failed its hash check),
+  `spooled` (`finished_at`, `bytes`), `import_failure` (`expected`, `got`, `bytes`, `at`) and
+  `checked_at`. They live in the `dispatch_facts` table of `jobs.sqlite3`. A running job on a
+  worker is never settled because the process that followed it stopped: it shows health
+  `unverifiable` until its worker answers.
+- **Worker lost.** A worker that does not answer leaves the job `running`, `unverifiable`; after
+  90 s without an answer a stop request is sent, and only when that also fails is the job `lost`
+  (`LOST`). A worker that refuses the main (revoked, or another home answers at its address) or
+  has no record of the job makes it `lost` (`WORKER_REVOKED`, `LOST`): whether it still runs
+  there cannot be known.
+- **Stop unknown.** `jobs cancel ID` on a worker's job asks the worker at once and answers `stop`:
+  `sent` when the worker answered, `stop_unknown` when it did not; the job stays `running` until
+  the worker says it ended. `jobs cancel ID` again sends the stop again. `jobs cancel ID
+  --mark-lost` stops waiting for a stop that was not confirmed (or a worker that is
+  `unverifiable`): the job is `lost` (`MARKED_LOST`), a result sent later is not imported, and the
+  call that followed it ends.
+- **Retry on another worker.** `jobs retry ID --on WORKER|auto|main` runs a `backtest`,
+  `optimize` or `data download` again through the placement rules of section 3.3, as one new row
+  with `retry_of`; a named worker that cannot take it refuses the retry. Only compute jobs, which
+  are deterministic and free of side effects, are retried; a live run, a paper session or a
+  command that touches an account never is.
+- **Spool replay.** `jobs import ID` asks the job's worker now: a result it keeps is pulled,
+  checked and imported (`imported`; the job `succeeded`), a cut download waits (`waiting`), a
+  result that fails its hash stays there (`import_failed`, the job `failed` with `IMPORT_FAILED`;
+  `jobs import` retries it), an end there settles the job, and a silent worker is
+  `unverifiable`. `vth serve` on the main does the same for every job no call follows, at start
+  and every 15 s, so results a worker kept while the main was away come in when it returns. The
+  answer is `vt.jobs.import.v1` (`job_id`, `answer`, `message`, `job`); exit 1 on
+  `import_failed` or `failed`.
+- **Main offline.** A worker finishes what runs and keeps the result in its bounded spool;
+  `nodes ready` gives `spool` (`running`, `waiting`, `kept`, `bytes`, `cap_bytes`, `cap_jobs`,
+  `full`: counts only). Live trading, accounts and the per-account halt stay on the main; nothing
+  fails over.
+- **Version skew.** Every node call carries `X-VT-Node-Protocol`; a worker outside its range
+  answers 409 `VERSION_MISMATCH` with the side to update, as at pairing and in `nodes status`.
+- **Revoked node.** When a main unpairs from a worker (`nodes revoke`), the worker stops that
+  main's running jobs and drops the results it kept for it.
+
 ## 4. Command inventory and checklist
 
 `G` = callable through the gateway. `S` = supports `--ndjson` streaming. Tick when the command
@@ -321,6 +367,7 @@ exists, has its text and JSON form and a test.
 | remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | jobs | `jobs list` (`vt.jobs.list.v1`), `jobs show` (`vt.jobs.show.v1`), `jobs cancel` (`vt.jobs.cancel.v1`): the job registry of section 3.1; not in the `mobile` scope | G | | [x] |
 | jobs | `jobs retry` (`vt.jobs.retry.v1`): runs a failed, cancelled or lost compute job again (section 3.1); not in the `mobile` or `operator` scope, never a bot's | G | S | [x] |
+| jobs | `jobs import` (`vt.jobs.import.v1`): asks a job's worker now and takes the result it keeps (section 3.4); not in the `mobile` or `operator` scope | G | | [x] |
 | nodes | `nodes pair-code` (`vt.nodes.pair_code.v1`), `nodes add` (`vt.nodes.add.v1`), `nodes list` (`vt.nodes.list.v1`), `nodes status` (`vt.nodes.status.v1`), `nodes revoke` (`vt.nodes.revoke.v1`), `nodes ready` (`vt.nodes.ready.v1`): workers of distributed mode (section 3.2); through the gateway in local mode only, not in the `mobile` or `operator` scope or a bot's (`nodes ready` is the one `worker` command) | G | | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots soul show`, `set`, `reset`; `bots profile show`; `bots templates list`, `show`; `bots skills list`, `show`, `set`, `delete`; `bots shared-skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | bots | `bots skills list` items gain `overridden: null`, and `hidden` lists the shared and built-in skills a higher source hides (own, then shared, then built in), each with `overridden` set to the winning source; deleting a shared skill is `bots shared-skills delete`, which the Father asks the person to run | G | | [x] |

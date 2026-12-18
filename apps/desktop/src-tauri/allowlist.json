@@ -608,6 +608,10 @@
     "stream": false
   },
   {
+    "name": "jobs import",
+    "stream": false
+  },
+  {
     "name": "jobs list",
     "stream": false
   },

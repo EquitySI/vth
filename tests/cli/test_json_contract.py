@@ -564,6 +564,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "jobs show": (("jb_000000000000",), None),
     "jobs cancel": (("jb_000000000000",), None),
     "jobs retry": (("jb_000000000000",), None),
+    "jobs import": (("jb_000000000000",), None),
     "nodes pair-code": ((), None),
     "nodes add": (("ftp://worker", "--code", "ABCD-EFGH"), None),
     "nodes list": ((), None),

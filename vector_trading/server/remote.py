@@ -550,6 +550,9 @@ def unpair(request: Request) -> Any:
 
     st.store.revoke(device.id)
     st.cancel_device_calls(device.id)
+    node_jobs = getattr(request.app.state, "node_jobs", None)
+    if node_jobs is not None:  # a main unpaired from this worker: its jobs here end (DIST-08)
+        node_jobs.forget(device.id)
     dur = int((time.monotonic() - t0) * 1000)
     st.audit_log.write(
         device_id=device.id,
