@@ -302,6 +302,8 @@ test("a roll back and an unassign send their own argv, and a reload with `assign
 });
 
 test("the version line shows on the account center from the `strategy` of `connectors accounts`, and the account detail's Run section reads `live slot`", async ({ page }) => {
+  // The Agent Dock, open by default and 560 px wide since UX-08j, narrows the accounts below the width that shows Version.
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
   // The real answer with a version put on the account: this home cannot hold one that was confirmed.
   await page.route("**/api/v1/cli", async (route) => {
     const argv = (route.request().postDataJSON() as { argv: string[] }).argv;

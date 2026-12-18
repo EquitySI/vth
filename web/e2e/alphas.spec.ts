@@ -103,6 +103,8 @@ test("the library lists the seeded alphas with the metrics of their latest run a
 });
 
 test("search and sort stay in the address, and the addresses of today still work", async ({ page }) => {
+  // The Agent Dock, open by default and 560 px wide since UX-08j, leaves the table too narrow for its headers to click.
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
   await page.goto("/research/alphas");
   await page.getByRole("searchbox", { name: "Search alphas" }).fill("e2e_rev");
   await expect(page).toHaveURL(/\/alphas\?q=e2e_rev$/);
