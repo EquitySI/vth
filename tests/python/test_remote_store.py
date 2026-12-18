@@ -328,3 +328,71 @@ def test_a_device_seen_since_it_was_read_is_not_revoked(tmp_path: Path) -> None:
 
     assert store.revoke_idle(stale) is False
     assert store.device_for_token(token) is not None
+
+
+# -- version 2: distributed mode (Spec 28 section 3.2, DIST-02) ------------------------------------
+
+
+V1_SCHEMA = """
+CREATE TABLE pair_codes (
+    id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, label TEXT, created TEXT NOT NULL,
+    expires TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1)), used_at TEXT,
+    device_id TEXT
+);
+CREATE TABLE devices (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('ios', 'android')),
+    scope TEXT NOT NULL CHECK (scope IN ('mobile')), label TEXT,
+    token_hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, last_seen TEXT NOT NULL,
+    last_ip TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+    revoked_at TEXT
+);
+INSERT INTO devices VALUES ('d_0123456789', 'Phone', 'ios', 'mobile', NULL, 'h', '2026-11-22T10:00:00Z',
+    '2026-11-22T10:00:00Z', '100.1.1.1', 0, NULL);
+INSERT INTO pair_codes VALUES ('pc_0123456789', 'c', NULL, '2026-11-22T10:00:00Z',
+    '2099-01-01T00:00:00Z', 0, NULL, NULL);
+PRAGMA user_version = 1;
+"""
+
+
+def test_a_version_1_store_is_migrated_and_keeps_its_devices(tmp_path: Path) -> None:
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    db_path.parent.mkdir()
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(V1_SCHEMA)
+    store = RemoteStore(db_path)
+    devices = store.devices()
+    assert [(d.id, d.platform, d.scope, d.node_id) for d in devices] == [
+        ("d_0123456789", "ios", "mobile", None)
+    ]
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("SELECT scope FROM pair_codes").fetchall() == [("mobile",)]
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"devices", "pair_codes", "nodes"} <= tables
+    RemoteStore(db_path)  # opening again changes nothing
+    assert len(store.devices()) == 1
+
+
+def test_a_code_redeems_only_for_the_platforms_of_its_scope(tmp_path: Path) -> None:
+    store = RemoteStore(tmp_path / "remote" / "remote.sqlite3")
+    worker_code = store.create_code(ttl_seconds=300, scope="worker")
+    assert store.redeem(worker_code.code, "Phone", "ios", "100.1.1.1") is None
+    found = store.redeem(
+        worker_code.code, "main", "worker", "100.1.1.2", node_id="n_0123456789abcdef"
+    )
+    assert found is not None
+    device, _ = found
+    assert (device.platform, device.scope, device.node_id) == (
+        "worker",
+        "worker",
+        "n_0123456789abcdef",
+    )
+    phone_code = store.create_code(ttl_seconds=300)
+    assert store.redeem(phone_code.code, "main", "worker", "100.1.1.2") is None
+    assert store.redeem(phone_code.code, "Phone", "nokia", "100.1.1.2") is None
+    laptop_code = store.create_code(ttl_seconds=300, scope="operator")
+    laptop = store.redeem(laptop_code.code, "Laptop", "laptop", "100.1.1.3")
+    assert laptop is not None and laptop[0].scope == "operator"
+    with pytest.raises(ConfigError, match="unknown scope"):
+        store.create_code(ttl_seconds=300, scope="admin")
