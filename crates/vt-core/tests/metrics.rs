@@ -7,8 +7,9 @@
     reason = "tests may use them"
 )]
 
+use chrono::NaiveDate;
 use serde_json::Value;
-use vt_core::metrics::{BarStat, Metrics, MetricsInput, TradeStat, METRICS};
+use vt_core::metrics::{daily_returns, BarStat, Metrics, MetricsInput, TradeStat, METRICS};
 
 const NANOS: i64 = 1_000_000_000;
 const DAY: i64 = 86_400 * NANOS;
@@ -290,4 +291,49 @@ fn computed_metrics_serialize_with_null_for_missing() {
     assert_eq!(m.get("trades"), Some(0.0));
     assert_eq!(m.get("nope"), None);
     assert_eq!(m.iter().count(), METRICS.len());
+}
+
+#[test]
+fn daily_returns_are_the_series_the_metrics_read() {
+    let equity = [1_010.0, 1_000.0, 1_030.0, 1_030.0];
+    let m = input(1_000.0, &equity, &[], 0.0);
+    let rows: Vec<(i64, f64)> = bars_from_equity(&equity)
+        .iter()
+        .map(|b| (b.datetime, b.equity))
+        .collect();
+    let daily = daily_returns(1_000.0, "UTC", &rows);
+    let returns: Vec<f64> = daily.iter().map(|d| d.ret).collect();
+    assert_eq!(returns, m.returns);
+    assert!((daily[0].ret - 0.01).abs() < 1e-12);
+    assert_eq!(daily[3].ret, 0.0);
+    assert_eq!(daily[2].equity, 1_030.0);
+    // The first bar ends at 1970-01-02T00:00Z: its last instant is on 1970-01-01.
+    assert_eq!(daily[0].date, NaiveDate::from_ymd_opt(1970, 1, 1).unwrap());
+    assert_eq!(daily[3].date, NaiveDate::from_ymd_opt(1970, 1, 4).unwrap());
+}
+
+#[test]
+fn daily_returns_bucket_by_the_profile_time_zone() {
+    // 2026-03-02T15:00Z and 20:00Z: one UTC date, two dates in Asia/Ho_Chi_Minh (UTC+7).
+    let at = |h: i64| (1_772_409_600 + h * 3_600) * NANOS;
+    let rows = [(at(15), 110.0), (at(20), 121.0)];
+    let utc = daily_returns(100.0, "UTC", &rows);
+    assert_eq!(utc.len(), 1);
+    assert!((utc[0].ret - 0.21).abs() < 1e-12);
+    let hcm = daily_returns(100.0, "Asia/Ho_Chi_Minh", &rows);
+    assert_eq!(hcm.len(), 2);
+    assert_eq!(hcm[0].date, NaiveDate::from_ymd_opt(2026, 3, 2).unwrap());
+    assert_eq!(hcm[1].date, NaiveDate::from_ymd_opt(2026, 3, 3).unwrap());
+    assert!((hcm[1].ret - 0.1).abs() < 1e-12);
+    // An unknown zone reads as UTC, as the metrics do.
+    assert_eq!(daily_returns(100.0, "Nowhere/City", &rows), utc);
+}
+
+#[test]
+fn daily_returns_of_no_bars_are_empty_and_a_zero_equity_gives_a_zero_return() {
+    assert!(daily_returns(100.0, "UTC", &[]).is_empty());
+    let rows = [(DAY, 0.0), (2 * DAY, 50.0)];
+    let daily = daily_returns(100.0, "UTC", &rows);
+    assert_eq!(daily[0].ret, -1.0);
+    assert_eq!(daily[1].ret, 0.0);
 }

@@ -215,3 +215,8 @@ def test_the_command_installs_a_dataset_recipe(shelf: Shelf, vendor: Vendor, typ
     done = CliRunner().invoke(app, ["plugins", "install", ITEM, "--json"])
     assert done.exit_code == 0, done.output
     assert _parquet(shelf).exists()
+    assert [r["id"] for r in plugin_datasets.records()] == [ITEM]
+    listed = CliRunner().invoke(app, ["data", "list", "--json"])
+    assert listed.exit_code == 0, listed.output
+    row = next(r for r in json.loads(listed.stdout)["data"]["items"] if r["id"] == DATASET)
+    assert (row["tier"], row["owner"], row["plugin"]) == ("official", "equitysi", ITEM)

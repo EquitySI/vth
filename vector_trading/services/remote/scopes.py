@@ -58,6 +58,8 @@ MOBILE: Mapping[str, Rule] = {
             "--state": "str",
             "--sort": "str",
             "--asc": "flag",
+            "--since": "str",
+            "--until": "str",
             "--page": "int",
             "--page-size": "int",
         },
@@ -267,6 +269,9 @@ REFUSED: frozenset[str] = frozenset(
         "connectors disable",
         "connectors resume",
         "connectors log",
+        # No phone screen yet; `positions` reads every account at its venue.
+        "connectors positions",
+        "connectors venues",
         "connectors remove",
         "connectors submit",
         "connectors cancel",
@@ -318,6 +323,8 @@ REFUSED: frozenset[str] = frozenset(
         "data markets find",
         "runs delete",
         "runs export",
+        # It counts strategies, which never reach the phone (Spec 40 section 10.4).
+        "research summary",
         # Spec 40 section 10.4: no strategy command joins the mobile scope.
         "strategies fit",
         "strategies holdout",

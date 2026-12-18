@@ -83,3 +83,57 @@ export async function notify(title: string, body: string): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("app_notify", { title, body });
 }
+
+/** Saves a file the page made (an export) and returns where it went, or `null` when the person cancelled.
+ *  In the desktop app the app's command `app_save_file` opens the system's save dialog and writes the bytes to the path
+ *  picked there; the page sends the bytes and a suggested name, never a path. In a browser the file is handed to the
+ *  browser as a download of that name (the browser decides where it goes), and the name comes back. */
+export async function saveFile(name: string, contents: string | Uint8Array | Blob, type = "application/octet-stream"): Promise<string | null> {
+  if (isDesktop()) {
+    const bytes =
+      typeof contents === "string" ? new TextEncoder().encode(contents) : contents instanceof Blob ? new Uint8Array(await contents.arrayBuffer()) : contents;
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string | null>("app_save_file", bytes, { headers: { "X-Vt-File-Name": encodeURIComponent(name) } });
+  }
+  const blob = contents instanceof Blob ? contents : new Blob([contents as BlobPart], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return name;
+}
+
+/** The hosts a link of the app may open, over https only: GitHub (the release page of an update, a plugin's support page).
+ *  The desktop app allows the same list twice, in its capability (`opener:allow-open-url`) and in `src/links.rs`. */
+export const EXTERNAL_HOSTS: readonly string[] = ["github.com"];
+
+/** `address` as a URL when a link may open it: https, a host of {@link EXTERNAL_HOSTS}, the default port, no user name. */
+export function externalUrl(address: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  const plain = url.protocol === "https:" && url.port === "" && url.username === "" && url.password === "";
+  return plain && EXTERNAL_HOSTS.includes(url.hostname) ? url : null;
+}
+
+/** Opens a page outside the app: the system browser in the desktop app (the opener plugin), a new tab in a browser.
+ *  Only addresses {@link externalUrl} accepts are opened; for any other it opens nothing and answers `false`. */
+export async function openExternal(address: string): Promise<boolean> {
+  const url = externalUrl(address);
+  if (url === null) return false;
+  if (isDesktop()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("plugin:opener|open_url", { url: url.href });
+    return true;
+  }
+  window.open(url.href, "_blank", "noopener");
+  return true;
+}

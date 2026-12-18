@@ -21,12 +21,17 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The mock runtime of `tauri::test`: the tests build the app and its window without a display.
+[dev-dependencies]
+tauri = { version = "2", features = ["tray-icon", "test"] }
 
 [features]
 # `tauri build` turns this on: the window then loads the bundled web UI instead of the dev server.

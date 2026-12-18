@@ -16,6 +16,7 @@ mod convert;
 mod dataframe;
 mod dataset;
 mod errors;
+mod metrics;
 mod panel_bytes;
 mod rolling;
 mod runtime;
@@ -78,6 +79,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<runtime::PyAlphaEvalContext>()?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(metrics_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(metrics::daily_returns, m)?)?;
     m.add_function(wrap_pyfunction!(backtest::simulate, m)?)?;
     m.add_function(wrap_pyfunction!(book::simulate_book, m)?)?;
     m.add_function(wrap_pyfunction!(book::check_book, m)?)?;

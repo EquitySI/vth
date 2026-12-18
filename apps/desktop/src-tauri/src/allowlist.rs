@@ -86,6 +86,23 @@ mod tests {
     }
 
     #[test]
+    fn the_doc_of_rest_only_plugin_features_names_every_plugin_command() {
+        let doc = include_str!("../../docs/rest-only-plugin-features.md");
+        let listed: Vec<String> = doc
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `plugins "))
+            .filter_map(|rest| rest.split('`').next())
+            .map(|name| format!("plugins {name}"))
+            .collect();
+        let allowed: Vec<String> = commands()
+            .into_iter()
+            .map(|c| c.name)
+            .filter(|name| name.starts_with("plugins "))
+            .collect();
+        assert_eq!(listed, allowed, "update docs/rest-only-plugin-features.md");
+    }
+
+    #[test]
     fn the_page_cannot_set_home_or_output_mode() {
         assert!(check_flags(&args(&["--home", "/etc"])).is_err());
         assert!(check_flags(&args(&["--json"])).is_err());
