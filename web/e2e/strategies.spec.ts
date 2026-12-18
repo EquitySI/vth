@@ -41,6 +41,8 @@ async function stored(request: APIRequestContext) {
 }
 
 test.beforeAll(async ({ request }) => {
+  // Generating the examples runs their backtests: on a busy machine that takes longer than a hook's default minute.
+  test.setTimeout(600_000);
   before = await stored(request);
   // A run of the examples before this file (the dataset spec) leaves its marker and takes the data away: --force makes them again.
   await ok(request, ["examples", "generate", "--force"]);
