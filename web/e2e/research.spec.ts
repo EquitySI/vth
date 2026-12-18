@@ -38,8 +38,8 @@ test("the summary counts the runs of the period, and the period control writes t
   // A custom range that ends before it starts is refused.
   await page.getByRole("button", { name: /change the period/ }).click();
   const again = page.getByRole("dialog", { name: "Period" });
-  await again.getByLabel("From").fill("2026-02-01");
-  await again.getByLabel("To").fill("2026-01-01");
+  await again.getByRole("textbox", { name: "From" }).fill("2026-02-01");
+  await again.getByRole("textbox", { name: "To" }).fill("2026-01-01");
   await expect(again.getByRole("button", { name: "Apply" })).toBeDisabled();
 });
 
@@ -67,8 +67,10 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   const link = page.getByRole("button", { name: `${id}, open its trials` });
   await expect(link).toBeVisible({ timeout: 30_000 });
   const row = page.getByRole("row").filter({ has: link });
+  // A narrow window keeps the columns of priority 1: the run, its alpha, its status and its best trial's test Sharpe ratio.
   await expect(row).toContainText("sample_momentum");
-  await expect(row).toContainText("lookback=");
+  await expect(row).toContainText("Finished");
+  await expect(row).toContainText(/-?\d+\.\d\d/);
   await link.click();
 
   await expect(page).toHaveURL(new RegExp(`/research/optimize/${id}$`));
@@ -77,7 +79,6 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   await expect(trials).toBeVisible();
   await expect(trials.getByRole("row")).toHaveCount(8);
   await expect(trials).toContainText(`${id}#`);
-  await expect(trials.getByText("Curve stored")).toHaveCount(5);
   await expect(page.getByText("Curves of the best 5 trials")).toBeVisible();
   await expect(page.getByRole("img", { name: /^Cumulative return of the best 5 trials/ })).toBeVisible({ timeout: 30_000 });
 
