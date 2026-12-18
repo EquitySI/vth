@@ -9,7 +9,7 @@ What such a call gets in the app today: the page's origin is the app's own bundl
 (`tauri://localhost`, `http://tauri.localhost` on Windows), and the bundle answers an address that
 is no file with `index.html` (see `src-tauri/src/routes.rs`). So `fetch("/api/v1/plugins/...")`
 does not fail with a network error or a 404: it gets `200` and an HTML page. `call` in
-`web/src/api/plugins.ts:198-203` then reads `null` from the failed JSON parse and returns it as
+`web/src/api/plugins.ts:199-204` then reads `null` from the failed JSON parse and returns it as
 the answer; `readJs` (`web/src/api/plugins.ts:403-411`) does the same.
 
 Read on main `1f54fd1`, with `src-tauri/allowlist.json` as committed there.
