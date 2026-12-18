@@ -308,14 +308,12 @@ describe("System menu EN | VI switcher", () => {
     expect(document.documentElement.lang).toBe("vi");
   });
 
-  it("keeps the product names in English in the Vietnamese sidebar", () => {
+  it("keeps the product names in English in the Vietnamese tabs", () => {
     localStorage.setItem(LOCALE_KEY, "vi");
-    renderApp();
-    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
-    fireEvent.click(nav.getByRole("button", { name: "Research" }));
-    fireEvent.click(nav.getByRole("button", { name: "Live trading" }));
-    for (const label of ["Alphas", "Optimize", "Runs", "Profiles", "Paper", "Accounts", "All bots", "Chat"]) {
-      expect(nav.getAllByRole("link", { name: new RegExp(label) }).length, label).toBeGreaterThan(0);
+    renderApp("/research/runs");
+    const tabs = within(screen.getByRole("navigation", { name: /Research/ }));
+    for (const label of ["Alphas", "Optimize", "Runs", "Profiles"]) {
+      expect(tabs.getAllByRole("link", { name: new RegExp(label) }).length, label).toBeGreaterThan(0);
     }
   });
 

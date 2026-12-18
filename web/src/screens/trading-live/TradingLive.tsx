@@ -30,8 +30,8 @@ export function TradingLive({ api, now, navigate, onHalted }: TradingLiveProps) 
         halted={halted}
         onRetry={book.retry}
         onRetryAccount={book.reread}
-        onAccounts={() => navigate("/connectors")}
-        onOpen={(key) => navigate(`/connectors?account=${encodeURIComponent(key)}`)}
+        onAccounts={() => navigate("/live/accounts")}
+        onOpen={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}`)}
         onHaltAsk={setAsking}
         onDismissHalted={() => setHalted(null)}
       />

@@ -25,7 +25,7 @@ const viewOf = (info: ShellUpdate): UpdateInfo => ({
 });
 
 /** Settings and update (S-31, Spec 16 section 18.28): the version, the update, the theme and the language, and the Data
- * section (S-38, 18.35, `/settings?section=data`): what the data cache holds in each process, its budget and the SQL limits.
+ * section (S-38, 18.35, `/settings?tab=data`): what the data cache holds in each process, its budget and the SQL limits.
  * It sends no check when it opens: it shows the answer of the shell's one check per page load (`useUpdateCheck`, without
  * `--force`). */
 export function Settings() {
@@ -87,7 +87,7 @@ export function Settings() {
         shell={shell}
         onRestart={isDesktop() ? () => void appRestart().catch(() => undefined) : undefined}
         address={address}
-        onSection={(section: SectionId) => setQuery(section === "general" ? {} : { section }, { replace: true })}
+        onSection={(section: SectionId) => setQuery(section === "general" ? {} : { tab: section }, { replace: true })}
         onDataset={(id) => navigate(datasetAddress(id))}
       />
     </>

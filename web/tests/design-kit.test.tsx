@@ -148,7 +148,7 @@ const CONTROLS: Record<string, () => ReactElement> = {
       body
     </BottomSheet>
   ),
-  ContextChip: () => <ContextChip address="/runs" onRemove={noop} />,
+  ContextChip: () => <ContextChip address="/research/runs" onRemove={noop} />,
   CopyButton: () => <CopyButton text="x" />,
   DaySeparator: () => <DaySeparator label="Today" />,
   DeviceProvider: () => (

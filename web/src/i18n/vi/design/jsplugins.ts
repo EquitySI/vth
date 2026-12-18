@@ -93,11 +93,9 @@ export const jsplugins: Readonly<Record<string, string>> = {
   "Nothing is installed yet. Install one from the list.": "Chưa cài gì cả. Hãy cài một plugin từ danh sách.",
   "{n} installed, {n} update available": "{} đã cài, {} bản cập nhật",
   "{n} installed, {n} updates available": "{} đã cài, {} bản cập nhật",
-  "{n} is available.": "{} đã có sẵn.",
   "Latest": "Mới nhất",
   "Latest, installed": "Mới nhất, đã cài",
   "Up to date": "Đã mới nhất",
-  "Withdrawn": "Đã thu hồi",
   "Yanked": "Đã thu hồi",
   "Show yanked": "Hiện bản đã thu hồi",
   "No download": "Không cần tải",
@@ -247,8 +245,6 @@ export const jsplugins: Readonly<Record<string, string>> = {
   "The owner is the author's GitHub login, checked when the package was merged. It is not a signature.":
     "Chủ sở hữu là tên đăng nhập GitHub của tác giả, được kiểm tra khi gói được gộp vào. Đây không phải chữ ký.",
   "Place, cancel or change orders; read passwords, keys or tokens": "Đặt, hủy hoặc sửa lệnh; đọc mật khẩu, khóa hoặc token",
-  "Read your connected broker account, read only: positions, open orders, fills and quotes":
-    "Đọc tài khoản môi giới đã kết nối, chỉ để xem: vị thế, lệnh đang mở, khớp lệnh và báo giá",
   "The account is read through vth, read only. The plugin has no way out: connects to nothing.":
     "Tài khoản được đọc qua vth, chỉ để xem. Plugin không có đường ra ngoài: không kết nối tới đâu.",
   "Your DNSE account, read only: positions, open orders, fills and the touch.":

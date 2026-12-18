@@ -244,7 +244,7 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 
 describe("the account center", () => {
   it("lists the ten venues in two groups, stock brokers first, each card Connected or Not connected", async () => {
-    open("/connectors");
+    open("/live/accounts");
     const heads = await screen.findAllByRole("heading", { level: 2 });
     const names = heads.map((head) => head.textContent);
     expect(names.indexOf("Stock brokers")).toBeGreaterThanOrEqual(0);
@@ -264,7 +264,7 @@ describe("the account center", () => {
   });
 
   it("says Sandbox and Live in words on an account, with the account under the connector it sits on", async () => {
-    open("/connectors", { accounts: [FAKE_MAIN, LEGACY, account("okx:desk", "LIVE", { live_enabled: true })] });
+    open("/live/accounts", { accounts: [FAKE_MAIN, LEGACY, account("okx:desk", "LIVE", { live_enabled: true })] });
     await screen.findByRole("heading", { level: 3, name: "OKX" });
     press("Show 1 account OKX");
     const live = screen.getByText("okx:desk").closest("div")?.parentElement as HTMLElement;
@@ -274,7 +274,7 @@ describe("the account center", () => {
   });
 
   it("lists an old sandbox account (bybit:main, SANDBOX) under bybit-sandbox in the Sandbox group, never on the live row", async () => {
-    open("/connectors");
+    open("/live/accounts");
     await screen.findByRole("heading", { level: 3, name: "Bybit" });
     press("Show 1 account Bybit");
     const group = screen.getByText("Sandbox (test money)").parentElement as HTMLElement;
@@ -305,7 +305,7 @@ describe("the account center", () => {
 
   it("draws the venues' loading parts with their names on the first read, and keeps the data on a second one", async () => {
     const gate = gateOf();
-    const view = open("/connectors", { hold: { "connectors list": gate.held } });
+    const view = open("/live/accounts", { hold: { "connectors list": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading stock brokers venue 1" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading crypto exchanges venue 6" })).toBeInTheDocument();
     await act(async () => gate.release());
@@ -315,11 +315,11 @@ describe("the account center", () => {
   });
 
   it("shows the venue cards with no state when only `connectors accounts` fails", async () => {
-    open("/connectors");
+    open("/live/accounts");
     cleanup();
     const failing: Transport = { ...transport, async run(argv, stdin) { return words(argv) === "connectors accounts" ? fail("CONNECTOR_ERROR", "the accounts are not readable") : transport.run(argv, stdin); } };
     setTransport(failing);
-    router = createMemoryRouter([{ element: <Probe />, children: tradingRoutes }], { initialEntries: ["/connectors"] });
+    router = createMemoryRouter([{ element: <Probe />, children: tradingRoutes }], { initialEntries: ["/live/accounts"] });
     render(
       <I18nProvider>
         <I18nBridge>
@@ -334,7 +334,7 @@ describe("the account center", () => {
 
   it("adds an account on the connector's own environment, with the secrets on stdin only, and signs it in", async () => {
     let step = 0;
-    open("/connectors", {
+    open("/live/accounts", {
       auth: (fields) => {
         step += 1;
         return step === 1
@@ -374,7 +374,7 @@ describe("the account center", () => {
 
 describe("an account's detail", () => {
   it("shows the money, positions, open orders, fills, checks and drift as the PC wrote them", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     expect(await screen.findByText("Balances and positions")).toBeInTheDocument();
     // Money is shown as given: only separators are added, no digit is rounded or dropped.
     expect(await screen.findByText("1,234,567.890 USDT")).toBeInTheDocument();
@@ -392,7 +392,7 @@ describe("an account's detail", () => {
 
   it("draws each block's loading part with its name, and a second read keeps the data", async () => {
     const gate = gateOf();
-    open("/connectors?account=fake:main", { hold: { "connectors account": gate.held } });
+    open("/live/accounts?account=fake:main", { hold: { "connectors account": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading the balances and positions" })).toBeInTheDocument();
     expect(await screen.findByText("ui-20261210-0001")).toBeInTheDocument();
     await act(async () => gate.release());
@@ -416,7 +416,7 @@ describe("an account's detail", () => {
 
   it("asks with the halt sheet, sends `connectors halt KEY` once on a double press, and shows halted", async () => {
     const gate = gateOf();
-    open("/connectors?account=fake:main", { hold: { "connectors halt": gate.held } });
+    open("/live/accounts?account=fake:main", { hold: { "connectors halt": gate.held } });
     await screen.findByText("Balances and positions");
     press("Halt account fake:main");
     const sheet = await screen.findByRole("dialog");
@@ -434,7 +434,7 @@ describe("an account's detail", () => {
   });
 
   it("leaves a halt that was cancelled unsent", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByText("Balances and positions");
     press("Halt account fake:main");
     const sheet = await screen.findByRole("dialog");
@@ -464,7 +464,7 @@ describe("an account's detail", () => {
   });
 
   it("asks to sign in on the PC when the account has no session", async () => {
-    open("/connectors?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null })] });
+    open("/live/accounts?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null })] });
     expect(await screen.findByText("Sign in on the PC")).toBeInTheDocument();
   });
 });
@@ -478,7 +478,7 @@ const fields = (ticket: HTMLElement) => ({
 });
 
 async function openTicket(partial: Partial<Pc> = {}) {
-  open("/connectors?account=fake:main&ticket=1", partial);
+  open("/live/accounts?account=fake:main&ticket=1", partial);
   const title = await screen.findByRole("heading", { name: "Order ticket" });
   const ticket = title.closest("section, main, div[role=region]") as HTMLElement;
   return ticket ?? document.body;
@@ -578,7 +578,7 @@ describe("the order ticket", () => {
   });
 
   it("sends and dry-runs nothing for a halted account", async () => {
-    open("/connectors?account=fake:main&ticket=1", { accounts: [account("fake:main", "SANDBOX", { halted: true })] });
+    open("/live/accounts?account=fake:main&ticket=1", { accounts: [account("fake:main", "SANDBOX", { halted: true })] });
     expect(await screen.findByText("fake:main is halted: this ticket sends nothing")).toBeInTheDocument();
     expect(within(document.body).getByRole("button", { name: "Run dry run" })).toBeDisabled();
     expect(within(document.body).getByRole("button", { name: "Submit order" })).toBeDisabled();
@@ -661,7 +661,7 @@ function missing(texts: readonly string[]): string[] {
 }
 
 /** What the fixtures name: data the PC sent (a connector's name, a key), which is shown as it is. */
-const DATA = /^(\/connectors.*|ui-[0-9-]+|c-1|[A-Z]{2}|BTCUSDT|ETHUSDT|DNSE|SSI|Alpaca Markets|Interactive Brokers|Binance|OKX|Bybit|Bitget|Gate\.io|HTX|API key|API secret|main|vector-trading-connectors|vth connectors auth [a-z:-]+|Fake connector.*|Fake connector with a one-time code|.* \(sandbox\)|DNSE OpenAPI|Binance Spot|OKX Spot|Bybit|SSI|Updated \d\d:\d\d:\d\d UTC|[a-z-]+:[a-z-]+)$/;
+const DATA = /^(\/live\/accounts.*|ui-[0-9-]+|c-1|[A-Z]{2}|BTCUSDT|ETHUSDT|DNSE|SSI|Alpaca Markets|Interactive Brokers|Binance|OKX|Bybit|Bitget|Gate\.io|HTX|API key|API secret|main|vector-trading-connectors|vth connectors auth [a-z:-]+|Fake connector.*|Fake connector with a one-time code|.* \(sandbox\)|DNSE OpenAPI|Binance Spot|OKX Spot|Bybit|SSI|Updated \d\d:\d\d:\d\d UTC|[a-z-]+:[a-z-]+)$/;
 
 describe("the Vietnamese words", () => {
   it.each(["Sign in", "Verify", "Signing in...", "The sign-in was not completed", "Test connectors", "No network, no money", "Test (no network, no money)"])("has an entry for %s", (text) => {
@@ -669,7 +669,7 @@ describe("the Vietnamese words", () => {
   });
 
   it("covers every text of the account center, with the card open and the Add account dialog", async () => {
-    open("/connectors");
+    open("/live/accounts");
     await screen.findByRole("heading", { level: 3, name: "DNSE" });
     press("Show 1 account Bybit");
     press("Add account");
@@ -678,7 +678,7 @@ describe("the Vietnamese words", () => {
   });
 
   it("covers every text of an account's detail and of its halt sheet", async () => {
-    open("/connectors?account=fake:main");
+    open("/live/accounts?account=fake:main");
     await screen.findByText("Within range");
     press("Halt account fake:main");
     await screen.findByRole("dialog");
@@ -697,7 +697,7 @@ describe("the Vietnamese words", () => {
   });
 
   it("covers every text of the sign-in", async () => {
-    open("/connectors?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null })], auth: () => ok({ key: "fake:main", authenticated: false, step: OTP_STEP, account: account("fake:main", "SANDBOX") }) });
+    open("/live/accounts?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null })], auth: () => ok({ key: "fake:main", authenticated: false, step: OTP_STEP, account: account("fake:main", "SANDBOX") }) });
     press(await screen.findByRole("button", { name: "Sign in fake:main" }).then((button) => button.getAttribute("aria-label") ?? "Sign in"));
     await screen.findByLabelText("One-time code");
     expect(missing(textsOf(document.body).filter((text) => !DATA.test(text) && !OTP_TEXT.has(text)))).toEqual([]);

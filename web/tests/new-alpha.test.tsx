@@ -92,7 +92,7 @@ function Probe() {
 function open(over: Partial<Pc> = {}) {
   pc = { calls: [], gates: {}, taken: ["ema_cross"], fails: {}, ...over };
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Probe />, children: [...alphasRoutes, { path: "/datasets", element: <p>the datasets</p> }] }], { initialEntries: ["/alphas/new"] });
+  const router = createMemoryRouter([{ element: <Probe />, children: [...alphasRoutes, { path: "/research/datasets", element: <p>the datasets</p> }] }], { initialEntries: ["/research/alphas/new"] });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -130,7 +130,7 @@ describe("what New alpha sends", () => {
     expect(await screen.findByText("2 symbols from 1 dataset: Binance Spot")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: /Trend/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/alphas/gap_fade"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade"));
     const [made] = callsOf("alphas new");
     expect(made?.slice(0, 5)).toEqual(["alphas", "new", "gap_fade", "--template", "trend"]);
     expect(made?.[5]).toBe("--data");
@@ -173,7 +173,7 @@ describe("what New alpha sends", () => {
     expect(await screen.findByText("4 symbols are not downloaded")).toBeInTheDocument();
     // Download opens the dataset in the list, where its Download is.
     fireEvent.click(screen.getByRole("button", { name: "Download bybit_spot_1d" }));
-    await waitFor(() => expect(address()).toBe("/datasets?q=bybit_spot_1d"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?q=bybit_spot_1d"));
   });
 
   it("asks the preview for the name, the template and the data, and shows the file", async () => {
@@ -215,7 +215,7 @@ describe("what New alpha sends", () => {
     fireEvent.click(create);
     await waitFor(() => expect(callsOf("alphas new")).toHaveLength(1));
     release();
-    await waitFor(() => expect(address()).toBe("/alphas/gap_fade"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/gap_fade"));
     expect(callsOf("alphas new")).toHaveLength(1);
   });
 
@@ -228,7 +228,7 @@ describe("what New alpha sends", () => {
     fireEvent.click(create);
     expect(await screen.findByText("The file was not created")).toBeInTheDocument();
     expect(screen.getByText("an include key 'binance_spot:NOPE' is not on the list")).toBeInTheDocument();
-    expect(address()).toBe("/alphas/new");
+    expect(address()).toBe("/research/alphas/new");
   });
 });
 
@@ -320,7 +320,7 @@ describe("New alpha with no network (QA-05 N-02)", () => {
     expect(await screen.findByText("2 symbols from 1 dataset: sample_panel (local dataset)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create alpha" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/alphas/panel_alpha"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/panel_alpha"));
     const [made] = callsOf("alphas new");
     expect(made?.slice(0, 3)).toEqual(["alphas", "new", "panel_alpha"]);
     expect(JSON.parse(made?.[made.indexOf("--data") + 1] ?? "{}")).toEqual({ instruments: ["BTCUSDT", "ETHUSDT"], interval: "60m" });
@@ -331,7 +331,7 @@ describe("New alpha with no network (QA-05 N-02)", () => {
     fireEvent.change(await name(), { target: { value: "spot_alpha" } });
     await tickMarket(/^Binance Spot/);
     fireEvent.click(screen.getByRole("button", { name: "Create alpha" }));
-    await waitFor(() => expect(address()).toBe("/alphas/spot_alpha"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/spot_alpha"));
     const [made] = callsOf("alphas new");
     expect(JSON.parse(made?.[made.indexOf("--data") + 1] ?? "{}")).toEqual({
       universe: { bar: "1d", markets: ["binance_spot"], filter: { search: "", categories: [], top: null, min_value: null }, include: [], exclude: [] },

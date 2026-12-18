@@ -238,7 +238,7 @@ function Where() {
 function openPool(address: string, over: Partial<PoolPc> = {}) {
   poolPc = { calls: [], gate: null, fail: null, ...over };
   setTransport(poolTransport);
-  const list = alphasRoutes.filter((route) => route.path === "/alphas");
+  const list = alphasRoutes.filter((route) => route.path === "/research/alphas");
   poolRouter = createMemoryRouter([{ element: <Where />, children: [...list, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
   return render(
     <I18nProvider>
@@ -261,7 +261,7 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("asks `alphas pool` for the alphas of the address and shows the pool in its own block, with its own names", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     expect(await screen.findByText("Pool Sharpe (252-day year)")).toBeInTheDocument();
     expect(poolCalls()[0]).toEqual(["alphas", "pool", "mom_demo", "rev_demo"]);
     expect(screen.getByText("Pool return")).toBeInTheDocument();
@@ -271,7 +271,7 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("draws the heat map of the correlations, the members and the suggestions from two members", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     const grid = await screen.findByRole("region", { name: "Correlation of the pool" });
     expect(within(grid).getAllByText("-0.22").length).toBeGreaterThan(0);
     expect(screen.getByText("Most against each other: mom_demo and rev_demo, -0.22.")).toBeInTheDocument();
@@ -283,7 +283,7 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("shows the figures of one member and no heat map", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo");
     expect(await screen.findByText("Pool Sharpe (252-day year)")).toBeInTheDocument();
     expect(screen.getByText("One alpha is in the pool")).toBeInTheDocument();
     expect(heat()).toBeNull();
@@ -293,35 +293,35 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("says the pool is empty, with a way to the library, and asks for nothing", async () => {
-    openPool("/alphas?view=pool");
+    openPool("/research/alphas?view=pool");
     expect(await screen.findByText("The pool is empty")).toBeInTheDocument();
     expect(screen.getByText("Tick alphas in the Library to add them.")).toBeInTheDocument();
     expect(poolCalls()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Go to the Library" }));
-    await waitFor(() => expect(where()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(where()).toBe("/research/alphas"), { timeout: 4000 });
     expect(screen.queryByText("The pool is empty")).toBeNull();
   });
 
   it("names a ticked alpha with no backtest and leaves it out", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,none_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,none_demo");
     expect(await screen.findByText("1 ticked alpha has no backtest and is left out")).toBeInTheDocument();
     expect(screen.getByText("none_demo")).toBeInTheDocument();
   });
 
   it("shows the weighted pool under the heat map for two members, over the same names", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     const combiner = await screen.findByTestId("combiner");
     await within(combiner).findByText("Risk: combined and each alpha on its own days");
     expect(poolPc.calls).toContainEqual(weightedPoolArgv(["mom_demo", "rev_demo"], "equal"));
   });
 
   it("adds a suggestion to the pool: the address gains it and the pool is read again with the old one on the page", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     await screen.findByRole("region", { name: "Suggested alphas" });
     let release = (): void => undefined;
     poolPc.gate = () => new Promise<void>((resolve) => (release = resolve));
     fireEvent.click(screen.getByRole("button", { name: "Add carry_demo to the pool" }));
-    await waitFor(() => expect(where()).toBe("/alphas?view=pool&pool=mom_demo,rev_demo,carry_demo"), { timeout: 4000 });
+    await waitFor(() => expect(where()).toBe("/research/alphas?view=pool&pool=mom_demo,rev_demo,carry_demo"), { timeout: 4000 });
     // A second read keeps the figures and says Updating.
     expect(await screen.findByText("Updating", {}, { timeout: 2000 })).toBeInTheDocument();
     expect(screen.getByText("Pool Sharpe (252-day year)")).toBeInTheDocument();
@@ -334,24 +334,24 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("takes a member out of the pool", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     await screen.findByRole("region", { name: "Members of the pool" });
     fireEvent.click(screen.getByRole("button", { name: "Remove rev_demo from the pool" }));
-    await waitFor(() => expect(where()).toBe("/alphas?view=pool&pool=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(where()).toBe("/research/alphas?view=pool&pool=mom_demo"), { timeout: 4000 });
     await waitFor(() => expect(heat()).toBeNull());
   });
 
   it("opens a member as the detail over the pool", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo");
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo");
     await screen.findByRole("region", { name: "Members of the pool" });
     fireEvent.click(screen.getByRole("button", { name: /Open alpha rev_demo/ }));
-    await waitFor(() => expect(where()).toBe("/alphas?view=pool&pool=mom_demo,rev_demo&open=rev_demo"), { timeout: 4000 });
+    await waitFor(() => expect(where()).toBe("/research/alphas?view=pool&pool=mom_demo,rev_demo&open=rev_demo"), { timeout: 4000 });
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("draws the figures, the chart and the members as loading parts with their names on the first read", async () => {
     let release = (): void => undefined;
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo", { gate: () => new Promise<void>((resolve) => (release = resolve)) });
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo", { gate: () => new Promise<void>((resolve) => (release = resolve)) });
     expect(await screen.findByRole("status", { name: "Loading the pool" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the curves" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the members" })).toBeInTheDocument();
@@ -361,7 +361,7 @@ describe("the pool of the ticked alphas", () => {
   });
 
   it("says so, with Try again, when the pool does not load", async () => {
-    openPool("/alphas?view=pool&pool=mom_demo,rev_demo", { fail: bar("the PC says no") });
+    openPool("/research/alphas?view=pool&pool=mom_demo,rev_demo", { fail: bar("the PC says no") });
     expect(await screen.findByText("The pool did not load")).toBeInTheDocument();
     expect(screen.getByText("the PC says no")).toBeInTheDocument();
     poolPc.fail = null;

@@ -34,7 +34,7 @@ const alert = (n: number, severity: Alert["severity"] = "warning", over: Partial
   read_at: null,
   count: 1,
   ref: `r_${n}`,
-  link: `/runs/r_${n}`,
+  link: `/research/runs/r_${n}`,
   details: {},
   ...over,
 });
@@ -230,7 +230,7 @@ describe("a later newest", () => {
 
 describe("a toast", () => {
   it("opens its alert on a click: reads it and goes to its link, and closes", async () => {
-    const state: Pc = { unread: [alert(11, "critical", { link: "/connectors?account=binance:main" }), alert(10, "info")], sent: [], failList: false };
+    const state: Pc = { unread: [alert(11, "critical", { link: "/live/accounts?account=binance:main" }), alert(10, "info")], sent: [], failList: false };
     const navigate = vi.fn();
     const view = mount(state, counts("al_10"), navigate);
     await settle();
@@ -240,7 +240,7 @@ describe("a toast", () => {
     act(() => view.result.current.onOpen(shown));
     await settle();
     expect(state.sent.filter((argv) => argv[1] === "read")).toEqual([["alerts", "read", "al_11"]]);
-    expect(navigate).toHaveBeenCalledWith("/connectors?account=binance:main");
+    expect(navigate).toHaveBeenCalledWith("/live/accounts?account=binance:main");
     expect(view.result.current.alerts).toEqual([]);
   });
 });

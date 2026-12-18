@@ -152,7 +152,7 @@ function open(over: Partial<Pc> = {}, id = "r_book0001") {
   pc = { run: run(id), book: BOOK, calls: [], fails: {}, gate: null, ...over };
   forgetCurrencies();
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Outlet />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [`/runs/${id}`] });
+  const router = createMemoryRouter([{ element: <Outlet />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [`/research/runs/${id}`] });
   return render(
     <I18nProvider>
       <I18nBridge>

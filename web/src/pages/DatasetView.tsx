@@ -7,7 +7,7 @@ import { DatasetDetail } from "../screens/dataset-detail/DatasetDetail";
 const now = () => new Date().toISOString();
 
 /** One dataset (S-13, Spec 16 section 18.13): its venue and bar size, and its rows in three views, Table, Chart and SQL.
- * The view and its inputs are in the address (13.2): `/datasets/<id>?view=sql&sql=...`. A dataset that is not downloaded
+ * The view and its inputs are in the address (13.2): `/research/datasets/<id>?view=sql&sql=...`. A dataset that is not downloaded
  * opens on "Not downloaded yet". */
 export function DatasetView() {
   const { id = "" } = useParams();

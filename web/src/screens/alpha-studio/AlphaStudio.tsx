@@ -31,7 +31,7 @@ export interface AlphaStudioProps {
   universe: Pick<UniverseApi, "markets">;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/alphas", "/runs/r_a91c47e0". */
+  /** Go to an address of this app: "/research/alphas", "/research/runs/r_a91c47e0". */
   onNavigate: (address: string) => void;
   /** The panel the address asks for (?panel=validate); left out, the file decides. */
   panel?: StudioTab | undefined;
@@ -247,7 +247,7 @@ export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPan
       local={local}
       onTab={(tab) => {
         dispatch({ type: "tab", tab });
-        onPanel?.(`/alphas/${encodeURIComponent(name)}?panel=${tab}`);
+        onPanel?.(`/research/alphas/${encodeURIComponent(name)}?panel=${tab}`);
       }}
       onMoreProblems={() => dispatch({ type: "moreProblems" })}
       onChooseLine={(line) => dispatch({ type: "chooseLine", line })}

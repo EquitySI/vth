@@ -112,7 +112,6 @@ export const agents: Readonly<Record<string, string>> = {
   "{n} times": "{} lần",
   "{} is running": "{} đang chạy",
   "Ask {} in chat to run something on a schedule or when something happens.": "Hãy nhờ {} trong chat chạy một việc theo lịch hoặc khi có sự kiện.",
-  "That did not work": "Việc đó không thành",
   "An agent that is off cannot be chatted with, and its schedules do not fire.": "Agent đang tắt không trò chuyện được và lịch chạy của nó không chạy.",
   "An agent that is off cannot be chatted with and its schedules do not fire.": "Agent đang tắt không trò chuyện được và lịch chạy của nó không chạy.",
   "The old Home is kept as \"Home until {d}\".": "Home cũ được giữ lại với tên \"Chat chính đến {}\".",

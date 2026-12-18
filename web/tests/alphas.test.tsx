@@ -194,7 +194,7 @@ function Probe() {
   );
 }
 
-function open(address = "/alphas", over: Partial<Pc> = {}) {
+function open(address = "/research/alphas", over: Partial<Pc> = {}) {
   pc = {
     library: LIBRARY,
     runs: [run("r_67341871"), run("r_5d1c2b3a", { metrics: { ...LINE, sharpe_ratio: 0.5, total_return: -0.04 } }), run("r_failed00", { state: "failed", metrics: null })],
@@ -206,12 +206,12 @@ function open(address = "/alphas", over: Partial<Pc> = {}) {
     ...over,
   };
   setTransport(transport);
-  const list = alphasRoutes.filter((route) => route.path === "/alphas");
+  const list = alphasRoutes.filter((route) => route.path === "/research/alphas");
   router = createMemoryRouter(
     [
       {
         element: <Probe />,
-        children: [...list, { path: "/alphas/:name", element: <p>the studio</p> }, { path: "/runs/:id", element: <p>a run</p> }, { path: "/datasets", element: <p>the datasets</p> }, { path: "*", element: <p>another page</p> }],
+        children: [...list, { path: "/research/alphas/:name", element: <p>the studio</p> }, { path: "/research/runs/:id", element: <p>a run</p> }, { path: "/research/datasets", element: <p>the datasets</p> }, { path: "*", element: <p>another page</p> }],
       },
     ],
     { initialEntries: [address] },
@@ -295,14 +295,14 @@ describe("the library and the metrics of each latest run", () => {
   });
 
   it("says No alphas with a way to New alpha when the library is empty", async () => {
-    open("/alphas", { library: [] });
+    open("/research/alphas", { library: [] });
     expect(await screen.findByText("No alphas")).toBeInTheDocument();
     fireEvent.click(within(screen.getByText("No alphas").closest("div") as HTMLElement).getByRole("button", { name: "New alpha" }));
     expect(await screen.findByText("the studio")).toBeInTheDocument();
   });
 
   it("says so, with Try again, when the library does not load", async () => {
-    open("/alphas", { fails: { "alphas library": fail("STORE_ERROR", "the PC says no") } });
+    open("/research/alphas", { fails: { "alphas library": fail("STORE_ERROR", "the PC says no") } });
     expect(await screen.findByText("The alphas did not load")).toBeInTheDocument();
     expect(screen.getByText("the PC says no")).toBeInTheDocument();
     pc.fails = {};
@@ -316,7 +316,7 @@ describe("search and sort live in the address", () => {
     open();
     await table();
     fireEvent.change(screen.getByRole("textbox", { name: "Search alphas" }), { target: { value: "rev" } });
-    await waitFor(() => expect(address()).toBe("/alphas?q=rev"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?q=rev"), { timeout: 4000 });
     expect(screen.queryByText("mom_demo")).toBeNull();
     expect(screen.getByText("rev_demo")).toBeInTheDocument();
     expect(screen.getByText(/^1 alpha match, of 6, 4 with a backtest\./)).toBeInTheDocument();
@@ -326,17 +326,17 @@ describe("search and sort live in the address", () => {
     open();
     const region = await table();
     fireEvent.click(within(region).getByRole("button", { name: /^Sharpe/ }));
-    await waitFor(() => expect(address()).toBe("/alphas?sort=sharpe_ratio&dir=desc"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?sort=sharpe_ratio&dir=desc"), { timeout: 4000 });
     const names = () => [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("p, span")?.textContent);
     expect(names().slice(0, 2)).toEqual(["mom_demo", "uni_demo"]);
     fireEvent.click(within(region).getByRole("button", { name: /^Sharpe/ }));
-    await waitFor(() => expect(address()).toBe("/alphas?sort=sharpe_ratio"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?sort=sharpe_ratio"), { timeout: 4000 });
     fireEvent.click(within(region).getByRole("button", { name: /^Alpha/ }));
-    await waitFor(() => expect(address()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
   it("opens an address with a search and a sort as it was, and keeps an alpha with no backtest last either way", async () => {
-    open("/alphas?q=demo&sort=total_return&dir=desc");
+    open("/research/alphas?q=demo&sort=total_return&dir=desc");
     const region = await table();
     expect((screen.getByRole("textbox", { name: "Search alphas" }) as HTMLInputElement).value).toBe("demo");
     const names = [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("p, span")?.textContent);
@@ -346,8 +346,8 @@ describe("search and sort live in the address", () => {
   it("reads and writes the view in the address without a mock: the place and the address of the model agree", () => {
     const place = alphasPlaceOf(new URLSearchParams("q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z"));
     expect(place).toEqual({ query: "a", sort: { key: "runs", asc: false }, tab: "pool", open: "z", pool: ["x", "y"] });
-    expect(alphasAddressOf(place)).toBe("/alphas?q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z");
-    expect(alphasAddressOf(initialAlphasModel())).toBe("/alphas");
+    expect(alphasAddressOf(place)).toBe("/research/alphas?q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z");
+    expect(alphasAddressOf(initialAlphasModel())).toBe("/research/alphas");
     const items = LIBRARY.map((r) => libraryRowOf(r as never));
     expect(visibleRows(items, initialAlphasModel({ sort: { key: "sharpe_ratio", asc: true } })).rows.at(-1)?.name).toBe("nulls_demo");
   });
@@ -355,12 +355,12 @@ describe("search and sort live in the address", () => {
 
 describe("the addresses of today", () => {
   it("lands `?tab=pool` on `?view=pool`, keeping the pool", async () => {
-    open("/alphas?tab=pool&pool=mom_demo,rev_demo");
-    await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo,rev_demo&view=pool"));
+    open("/research/alphas?tab=pool&pool=mom_demo,rev_demo");
+    await waitFor(() => expect(address()).toBe("/research/alphas?pool=mom_demo,rev_demo&view=pool"));
   });
 
   it("opens the detail of `?open=<name>` over the library", async () => {
-    open("/alphas?open=mom_demo");
+    open("/research/alphas?open=mom_demo");
     const box = await dialog();
     expect(within(box).getByText("mom_demo")).toBeInTheDocument();
     expect(await within(box).findByText("Latest backtest")).toBeInTheDocument();
@@ -371,10 +371,10 @@ describe("the addresses of today", () => {
     open();
     await table();
     fireEvent.click(screen.getByRole("button", { name: /Open alpha mom_demo/ }));
-    await waitFor(() => expect(address()).toBe("/alphas?open=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
     await dialog();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(address()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 });
 
@@ -384,27 +384,27 @@ describe("ticking alphas for the pool", () => {
     await table();
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha mom_demo for the pool" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha rev_demo for the pool" }));
-    await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo,rev_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?pool=mom_demo,rev_demo"), { timeout: 4000 });
     expect(screen.getByText("2 of 40 ticked for the pool")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear ticks" }));
-    await waitFor(() => expect(address()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
   it("remembers the pool for the next visit, as built", async () => {
-    const first = open("/alphas");
+    const first = open("/research/alphas");
     await table();
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha mom_demo for the pool" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha rev_demo for the pool" }));
     await waitFor(() => expect(localStorage.getItem("vt-pool")).toBe("mom_demo,rev_demo"), { timeout: 4000 });
     first.unmount();
-    open("/alphas");
-    await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo,rev_demo"));
+    open("/research/alphas");
+    await waitFor(() => expect(address()).toBe("/research/alphas?pool=mom_demo,rev_demo"));
   });
 });
 
 describe("the detail of an alpha", () => {
   it("reads its five sources: show, source, the last 20 runs, the equity of the latest run and the currency of its profile", async () => {
-    open("/alphas?open=mom_demo");
+    open("/research/alphas?open=mom_demo");
     const box = await dialog();
     await within(box).findByText("Latest backtest");
     expect(callsOf("alphas show")).toEqual([["alphas", "show", "mom_demo"]]);
@@ -418,14 +418,14 @@ describe("the detail of an alpha", () => {
 
   it("takes the latest backtest, not a newer optimization whose figures are empty", async () => {
     const optimization = run("r_opt00001", { kind: "optimization", metrics: { ...LINE, total_return: null, sharpe_ratio: null, max_drawdown: null } });
-    open("/alphas?open=mom_demo", { runs: [optimization, run("r_67341871")] });
+    open("/research/alphas?open=mom_demo", { runs: [optimization, run("r_67341871")] });
     const box = await dialog();
     expect(await within(box).findByRole("button", { name: "Open run r_67341871" })).toBeInTheDocument();
     expect(callsOf("runs series")).toEqual([["runs", "series", "r_67341871", "--what", "equity", "--max-points", "300"]]);
   });
 
   it("shows the description, the parameters, the source, the latest metrics and the last runs", async () => {
-    open("/alphas?open=mom_demo");
+    open("/research/alphas?open=mom_demo");
     const box = await dialog();
     expect(await within(box).findByText("mom_demo description")).toBeInTheDocument();
     const parameters = within(box).getByRole("region", { name: "Parameters" });
@@ -440,53 +440,53 @@ describe("the detail of an alpha", () => {
   });
 
   it("says No backtest of this alpha yet, with Open in Studio, when it has no run", async () => {
-    open("/alphas?open=fresh_demo", { runs: [] });
+    open("/research/alphas?open=fresh_demo", { runs: [] });
     const box = await dialog();
     expect(await within(box).findByText("No backtest of this alpha yet")).toBeInTheDocument();
     expect(callsOf("runs series")).toEqual([]);
     const empty = within(box).getByText("No backtest of this alpha yet").closest("div") as HTMLElement;
     fireEvent.click(within(empty).getByRole("button", { name: "Open in Studio" }));
-    await waitFor(() => expect(address()).toBe("/alphas/fresh_demo"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/fresh_demo"));
   });
 
   it("puts the alpha in the pool address with Add to pool, and takes it out with Remove from pool", async () => {
-    open("/alphas?open=mom_demo");
+    open("/research/alphas?open=mom_demo");
     const box = await dialog();
     await within(box).findByText("Latest backtest");
     fireEvent.click(within(box).getByRole("button", { name: "Add to pool" }));
-    await waitFor(() => expect(address()).toBe("/alphas?pool=mom_demo&open=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?pool=mom_demo&open=mom_demo"), { timeout: 4000 });
     fireEvent.click(await within(box).findByRole("button", { name: "Remove from pool" }));
-    await waitFor(() => expect(address()).toBe("/alphas?open=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
   });
 
   it("opens a run and the runs of the alpha", async () => {
-    open("/alphas?open=mom_demo");
+    open("/research/alphas?open=mom_demo");
     const box = await dialog();
     fireEvent.click(await within(box).findByRole("button", { name: "Open run r_67341871" }));
-    await waitFor(() => expect(address()).toBe("/runs/r_67341871"));
+    await waitFor(() => expect(address()).toBe("/research/runs/r_67341871"));
   });
 
   it("says there is no such alpha, with a way back", async () => {
-    open("/alphas?open=gone_demo");
+    open("/research/alphas?open=gone_demo");
     const box = await dialog();
     expect(await within(box).findByText("There is no alpha named gone_demo")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "Back to the library" }));
-    await waitFor(() => expect(address()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
   it("names the data of an alpha with a universe and sends a missing dataset to the datasets list", async () => {
-    open("/alphas?open=uni_demo");
+    open("/research/alphas?open=uni_demo");
     const box = await dialog();
     expect(await within(box).findByText("binance_spot_1d, bybit_spot_1d")).toBeInTheDocument();
     expect(callsOf("data markets")).toEqual([["data", "markets", "list"]]);
     // top 2 of each market: BTC, ETH on Binance (held) and BTC, TON on Bybit (the dataset is not downloaded).
     expect(await within(box).findByText("2 symbols are not downloaded")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "Download bybit_spot_1d" }));
-    await waitFor(() => expect(address()).toBe("/datasets?q=bybit_spot_1d"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?q=bybit_spot_1d"));
   });
 
   it("keeps the detail whole when the symbol lists do not load", async () => {
-    open("/alphas?open=uni_demo", { fails: { "data markets": fail("NETWORK_ERROR", "no network") } });
+    open("/research/alphas?open=uni_demo", { fails: { "data markets": fail("NETWORK_ERROR", "no network") } });
     const box = await dialog();
     expect(await within(box).findByText("Latest backtest")).toBeInTheDocument();
     expect(within(box).queryByText(/not downloaded/)).toBeNull();
@@ -496,7 +496,7 @@ describe("the detail of an alpha", () => {
 describe("loading, updating and errors", () => {
   it("draws the loading parts of the library with their names on the first read, then the rows", async () => {
     let release = (): void => undefined;
-    open("/alphas", { gates: { "alphas library": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/alphas", { gates: { "alphas library": () => new Promise<void>((resolve) => (release = resolve)) } });
     expect(await screen.findByRole("status", { name: "Loading the alphas" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the search" })).toBeInTheDocument();
     release();
@@ -506,7 +506,7 @@ describe("loading, updating and errors", () => {
 
   it("draws the detail's figures and chart as loading parts with their names, then the alpha", async () => {
     let release = (): void => undefined;
-    open("/alphas?open=mom_demo", { gates: { "alphas show": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/alphas?open=mom_demo", { gates: { "alphas show": () => new Promise<void>((resolve) => (release = resolve)) } });
     const box = await dialog();
     expect(await within(box).findByRole("status", { name: "Loading mom_demo" })).toBeInTheDocument();
     expect(within(box).getByRole("status", { name: "Loading the chart" })).toBeInTheDocument();
@@ -548,7 +548,7 @@ describe("the adapter", () => {
   });
 
   it("shows the library without the switch when it cannot be read", async () => {
-    open("/alphas", { fails: { "alphas auto-eval": fail("CONFIG_ERROR", "no") } });
+    open("/research/alphas", { fails: { "alphas auto-eval": fail("CONFIG_ERROR", "no") } });
     await table();
     expect((await createAlphasApi().library()).auto_eval).toBe(false);
   });

@@ -98,7 +98,7 @@ export const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "data", label: "Data" },
 ];
 
-/** What the address keeps: the section it jumps to (`/settings?section=data`, Spec 16 section 13.2). */
+/** What the address keeps: the section it jumps to (`/settings?tab=data`, Spec 16 section 13.2; the old `?section=` redirects). */
 export interface SettingsAddress {
   section: SectionId | null;
 }
@@ -110,7 +110,7 @@ export function isSection(value: string | null): value is SectionId {
 }
 
 export function readSettingsAddress(query: URLSearchParams): SettingsAddress {
-  const section = query.get("section");
+  const section = query.get("tab");
   return { section: isSection(section) ? section : null };
 }
 

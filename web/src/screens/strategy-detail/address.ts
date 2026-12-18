@@ -41,5 +41,5 @@ export function detailAddress(name: string, place: Partial<DetailPlace> = {}): s
     // A colon is the way an account's key is written in an address (Spec 16 section 13.2).
     assign && view === "runs" ? `account=${encodeURIComponent(assign.account).replaceAll("%3A", ":")}` : null,
   ].filter((part) => part !== null);
-  return `/strategies/${encodeURIComponent(name)}${parts.length > 0 ? `?${parts.join("&")}` : ""}`;
+  return `/research/strategies/${encodeURIComponent(name)}${parts.length > 0 ? `?${parts.join("&")}` : ""}`;
 }

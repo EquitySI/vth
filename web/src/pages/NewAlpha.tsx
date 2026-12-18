@@ -8,7 +8,7 @@ import { appAddress } from "../screens/runs/links";
 
 const now = () => new Date().toISOString();
 
-/** New alpha (S-07, `/alphas/new`, Spec 16 section 18.7): a name, then which data the alpha reads (a bar size, broker markets and the
+/** New alpha (S-07, `/research/alphas/new`, Spec 16 section 18.7): a name, then which data the alpha reads (a bar size, broker markets and the
  * filter of its universe, with a preview of the symbols it picks), then a template. Create writes `alphas new --data` and opens the
  * alpha in Alpha Studio. */
 export function NewAlpha() {

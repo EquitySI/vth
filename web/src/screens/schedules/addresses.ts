@@ -6,7 +6,7 @@ import type { RunsFilters } from "./RunsView";
 // The addresses of Schedules (Spec 16 section 13.2): the list (`bot`, `status`, and `schedule=<bot>/<id>` for the
 // open one) and the runs board (`range`, `bot`, `status`). A value at its default is left out.
 
-export const SCHEDULES_ADDRESS = "/bots/schedules";
+export const SCHEDULES_ADDRESS = "/agents/schedules";
 
 const STATUSES: SchedulesFilters["status"][] = ["all", "active", "paused", "done", "bot-disabled", "scheduler-paused"];
 

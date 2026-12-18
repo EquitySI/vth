@@ -8,6 +8,7 @@ import type { DatasetRow } from "../src/design/contract/datasets";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
 import { datasetsRoutes } from "../src/routes/datasets";
+import { redirectRoutes } from "../src/routes/redirects";
 import { actionsOf } from "../src/screens/datasets/entries";
 import { countsOf, shown, LIST_DEFAULTS } from "../src/screens/datasets/list";
 import { formatMegabytes, venueLabel } from "../src/screens/datasets/format";
@@ -122,10 +123,10 @@ function Probe() {
   );
 }
 
-function open(address = "/datasets", rows: DatasetRow[] = ALL, gate: Pc["gate"] = null) {
+function open(address = "/research/datasets", rows: DatasetRow[] = ALL, gate: Pc["gate"] = null) {
   pc = { rows, calls: [], streamed: [], finish: [], gate, fails: {} };
   setTransport(transport);
-  router = createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: [address] });
+  router = createMemoryRouter([{ element: <Probe />, children: [...datasetsRoutes, ...redirectRoutes] }], { initialEntries: [address] });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -161,7 +162,7 @@ afterEach(async () => {
 describe("the list's first read", () => {
   it("draws its loading part with its name, then the rows of `data list --all`", async () => {
     let release = (): void => undefined;
-    open("/datasets", ALL, () => new Promise<void>((resolve) => (release = resolve)));
+    open("/research/datasets", ALL, () => new Promise<void>((resolve) => (release = resolve)));
     expect(await screen.findByRole("status", { name: "Loading datasets" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Datasets" })).toBeNull();
     release();
@@ -171,14 +172,14 @@ describe("the list's first read", () => {
   });
 
   it("says so, with Try again, when the list does not load", async () => {
-    open("/datasets", ALL, null);
+    open("/research/datasets", ALL, null);
     cleanup();
     pc.fails = { "data list": "the PC says no" };
     render(
       <I18nProvider>
         <I18nBridge>
           <QueryClientProvider client={new QueryClient()}>
-            <RouterProvider router={createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: ["/datasets"] })} />
+            <RouterProvider router={createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: ["/research/datasets"] })} />
           </QueryClientProvider>
         </I18nBridge>
       </I18nProvider>,
@@ -330,7 +331,7 @@ describe("Open, Delete, Export", () => {
   it("Open goes to /datasets/<id>", async () => {
     open();
     press("Open majors_60m", await rowOf("majors_60m"));
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m"));
   });
 
   it("Delete asks once, then runs `data delete ID` and reads the list again", async () => {
@@ -368,7 +369,7 @@ describe("Open, Delete, Export", () => {
 
 describe("filters and sort are kept in the address", () => {
   it("reads state, venue, interval, kind and q from the address and shows the rows that match", async () => {
-    open("/datasets?state=not_downloaded&venue=okx");
+    open("/research/datasets?state=not_downloaded&venue=okx");
     await table();
     expect(screen.getByText("okx_spot_1d")).toBeInTheDocument();
     expect(screen.queryByText("majors_60m")).toBeNull();
@@ -379,10 +380,10 @@ describe("filters and sort are kept in the address", () => {
     open();
     await table();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search datasets" }), { target: { value: "okx" } });
-    await waitFor(() => expect(address()).toBe("/datasets?q=okx"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?q=okx"));
     expect(screen.queryByText("majors_60m")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search datasets" }), { target: { value: "" } });
-    await waitFor(() => expect(address()).toBe("/datasets"));
+    await waitFor(() => expect(address()).toBe("/research/datasets"));
     expect(screen.getByText("majors_60m")).toBeInTheDocument();
   });
 
@@ -391,7 +392,7 @@ describe("filters and sort are kept in the address", () => {
     await table();
     fireEvent.click(screen.getByRole("combobox", { name: /State/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Failed" }));
-    await waitFor(() => expect(address()).toBe("/datasets?state=failed"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?state=failed"));
     expect(screen.getByText("dnse_stock_1d")).toBeInTheDocument();
     expect(screen.queryByText("okx_spot_1d")).toBeNull();
   });
@@ -401,33 +402,33 @@ describe("filters and sort are kept in the address", () => {
     const names = async () => within(await table()).getAllByRole("rowheader").map((header) => header.textContent?.split(/List not|cannot/)[0]);
     await table();
     fireEvent.click(screen.getByRole("button", { name: "Dataset" }));
-    await waitFor(() => expect(address()).toBe("/datasets?sort=dataset"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?sort=dataset"));
     expect((await names())[0]).toBe("binance_spot_1d");
     fireEvent.click(screen.getByRole("button", { name: "Dataset" }));
-    await waitFor(() => expect(address()).toBe("/datasets?sort=dataset&dir=desc"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?sort=dataset&dir=desc"));
     expect((await names())[0]).toBe("sample_panel");
   });
 
   it("keeps a row in view for ?q=<dataset id>, downloaded or not", async () => {
-    open("/datasets?q=binance_spot_1m");
+    open("/research/datasets?q=binance_spot_1m");
     await table();
     expect(screen.getByText("binance_spot_1m")).toBeInTheDocument();
     expect(screen.queryByText("majors_60m")).toBeNull();
   });
 
   it("opens the whole list for a value it does not know", async () => {
-    open("/datasets?state=bogus&sort=nothing");
+    open("/research/datasets?state=bogus&sort=nothing");
     await table();
     expect(screen.getByText("majors_60m")).toBeInTheDocument();
     expect(screen.getByText("okx_spot_1d")).toBeInTheDocument();
   });
 
   it("says what is empty, with a way back to the whole list", async () => {
-    open("/datasets?q=nothing-like-this");
+    open("/research/datasets?q=nothing-like-this");
     expect(await screen.findByText("No dataset matches these filters.")).toBeInTheDocument();
     press("Show every dataset");
-    await waitFor(() => expect(address()).toBe("/datasets"));
-    open("/datasets?state=downloaded", [SPOT_1M, OKX_1D]);
+    await waitFor(() => expect(address()).toBe("/research/datasets"));
+    open("/research/datasets?state=downloaded", [SPOT_1M, OKX_1D]);
     expect(await screen.findByText("No dataset is downloaded yet. Pick one below and Download it.")).toBeInTheDocument();
   });
 
@@ -454,10 +455,10 @@ describe("the venue label", () => {
 });
 
 describe("`/ohlcv`", () => {
-  it("redirects to /datasets?state=downloaded, which lists only what is downloaded", async () => {
+  it("redirects to /research/datasets?state=downloaded, which lists only what is downloaded", async () => {
     open("/ohlcv");
     await table();
-    expect(address()).toBe("/datasets?state=downloaded");
+    expect(address()).toBe("/research/datasets?state=downloaded");
     expect(screen.getByText("majors_60m")).toBeInTheDocument();
     expect(screen.queryByText("okx_spot_1d")).toBeNull();
   });
@@ -485,7 +486,7 @@ describe("Download new data", () => {
     open();
     await table();
     press("Download new data");
-    await waitFor(() => expect(address()).toMatch(/^\/datasets\/download/));
+    await waitFor(() => expect(address()).toMatch(/^\/research\/datasets\/download/));
   });
 });
 

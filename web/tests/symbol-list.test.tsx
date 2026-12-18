@@ -96,7 +96,7 @@ function Probe() {
   );
 }
 
-function open(address = "/datasets/lists/binance_spot", over: Partial<Pc> = {}) {
+function open(address = "/research/datasets/lists/binance_spot", over: Partial<Pc> = {}) {
   pc = {
     market: MARKET,
     calls: [],
@@ -143,7 +143,7 @@ describe("the header and the rows", () => {
   });
 
   it("says when the list was changed", async () => {
-    open("/datasets/lists/binance_spot", { market: { ...MARKET, changed: "2026-12-08T09:30:00Z" } });
+    open("/research/datasets/lists/binance_spot", { market: { ...MARKET, changed: "2026-12-08T09:30:00Z" } });
     expect(await screen.findByText(/Changed on /)).toBeInTheDocument();
     expect(screen.queryByText(/Default top 100/)).toBeNull();
   });
@@ -171,7 +171,7 @@ describe("the header and the rows", () => {
     expect(screen.getByText("binance_spot_1m: not downloaded")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh binance_spot_1d" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Download binance_spot_1m" }));
-    await waitFor(() => expect(address()).toBe("/datasets?q=binance_spot_1m"));
+    await waitFor(() => expect(address()).toBe("/research/datasets?q=binance_spot_1m"));
   });
 
   it("lists the default's symbols that were taken out, each with Add back", async () => {
@@ -182,7 +182,7 @@ describe("the header and the rows", () => {
   });
 
   it("keeps the search of the list in the address", async () => {
-    open("/datasets/lists/binance_spot?q=eth");
+    open("/research/datasets/lists/binance_spot?q=eth");
     expect(await screen.findByRole("searchbox", { name: "Search the list" })).toHaveValue("eth");
     const rows = within(await table()).getAllByRole("row");
     expect(rows.some((row) => row.textContent?.includes("ETHUSDT"))).toBe(true);
@@ -205,7 +205,7 @@ describe("editing the list", () => {
 
   it("Remove shows that it works and keeps the table until the answer", async () => {
     let release = (): void => undefined;
-    open("/datasets/lists/binance_spot", { gates: { "data markets set": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/datasets/lists/binance_spot", { gates: { "data markets set": () => new Promise<void>((resolve) => (release = resolve)) } });
     await tick("SOLUSDT");
     fireEvent.click(screen.getByRole("button", { name: "Remove 1" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove 1" })).toBeDisabled());
@@ -216,7 +216,7 @@ describe("editing the list", () => {
 
   it("Add searches the broker's symbols and lists at most 50 answers with their traded value", async () => {
     const found = Array.from({ length: 60 }, (_, i) => entry(`COIN${String(i).padStart(2, "0")}USDT`, null, 1_000_000 + i));
-    open("/datasets/lists/binance_spot", { found });
+    open("/research/datasets/lists/binance_spot", { found });
     await table();
     fireEvent.click(screen.getByRole("button", { name: /^Add symbol/ }));
     fireEvent.change(await screen.findByRole("combobox", { name: "Search Add symbol" }), { target: { value: "coin" } });
@@ -231,7 +231,7 @@ describe("editing the list", () => {
   });
 
   it("marks a symbol already on the list in the search, and cannot add it again", async () => {
-    open("/datasets/lists/binance_spot", { found: [entry("BTCUSDT", 1, 9e9)] });
+    open("/research/datasets/lists/binance_spot", { found: [entry("BTCUSDT", 1, 9e9)] });
     await table();
     fireEvent.click(screen.getByRole("button", { name: /^Add symbol/ }));
     fireEvent.change(await screen.findByRole("combobox", { name: "Search Add symbol" }), { target: { value: "btc" } });
@@ -269,7 +269,7 @@ describe("editing the list", () => {
   });
 
   it("shows the refusal of a change in words and keeps the list", async () => {
-    open("/datasets/lists/binance_spot", { fails: { "data markets set": fail("CONFIG_ERROR", "unknown symbol 'NOPE' for binance_spot") } });
+    open("/research/datasets/lists/binance_spot", { fails: { "data markets set": fail("CONFIG_ERROR", "unknown symbol 'NOPE' for binance_spot") } });
     await tick("SOLUSDT");
     fireEvent.click(screen.getByRole("button", { name: "Remove 1" }));
     expect(await screen.findByText("The list was not changed")).toBeInTheDocument();
@@ -279,7 +279,7 @@ describe("editing the list", () => {
 
   it("disables Add at 500 symbols and says why", async () => {
     const many = Array.from({ length: 500 }, (_, i) => entry(`C${i}USDT`, i + 1, 1_000));
-    open("/datasets/lists/binance_spot", { market: { ...MARKET, symbols: many, added: [], removed: [] } });
+    open("/research/datasets/lists/binance_spot", { market: { ...MARKET, symbols: many, added: [], removed: [] } });
     await screen.findByRole("table", { name: "Symbols" });
     expect(screen.getByRole("button", { name: /^Add symbol/ })).toBeDisabled();
     expect(screen.getByText(/The list holds 500 symbols, the most a download takes\./)).toBeInTheDocument();
@@ -289,7 +289,7 @@ describe("editing the list", () => {
 describe("loading, updating and errors", () => {
   it("draws the table's loading part with its name on the first read, then the list", async () => {
     let release = (): void => undefined;
-    open("/datasets/lists/binance_spot", { gates: { "data markets list": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/datasets/lists/binance_spot", { gates: { "data markets list": () => new Promise<void>((resolve) => (release = resolve)) } });
     expect(await screen.findByRole("status", { name: "Loading the symbol list" })).toBeInTheDocument();
     release();
     await table();
@@ -317,14 +317,14 @@ describe("loading, updating and errors", () => {
   });
 
   it("says a market is unknown and offers Try again", async () => {
-    open("/datasets/lists/nope_spot");
+    open("/research/datasets/lists/nope_spot");
     expect(await screen.findByText("The symbol list did not load")).toBeInTheDocument();
     expect(screen.getByText("no market nope_spot")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("reads the state of the datasets from the files when data list --all does not answer", async () => {
-    open("/datasets/lists/binance_spot", { fails: { "data list --all": fail("DATA_ERROR", "no") } });
+    open("/research/datasets/lists/binance_spot", { fails: { "data list --all": fail("DATA_ERROR", "no") } });
     expect(await screen.findByText("binance_spot_1d: downloaded, 2 missing")).toBeInTheDocument();
     expect(screen.getByText("binance_spot_1m: not downloaded")).toBeInTheDocument();
   });

@@ -21,10 +21,8 @@ export const communitylist: Readonly<Record<string, string>> = {
 
   // the filters of the All tab
   "All owners": "Mọi chủ sở hữu",
-  "Installed only": "Chỉ đã cài",
   "Search the catalog": "Tìm trong danh mục",
   "Update available (to {})": "Có bản cập nhật (lên {})",
-  "{n} entries": "{} mục",
   "Kind: {}": "Loại: {}",
   "Owner: {}": "Chủ sở hữu: {}",
   "Search: {}": "Tìm: {}",
@@ -44,9 +42,6 @@ export const communitylist: Readonly<Record<string, string>> = {
   "Cover of {}: a mock picture for the large state": "Ảnh bìa của {}: ảnh giả cho trạng thái lớn",
 
   // the install lines (built from the id, the kind, the version and the commit)
-  "Part of vth. Nothing to install.": "Có sẵn trong vth. Không có gì để cài.",
-  "Copy {} of the community repository at commit {} to {} and run vth plugins list":
-    "Sao chép {} của kho cộng đồng, tại commit {}, vào {} rồi chạy vth plugins list",
   "Copy profile.yaml to your profiles folder as {}, then run {}": "Sao chép profile.yaml vào thư mục hồ sơ của bạn với tên {}, rồi chạy {}",
   "Download the wheel for your platform from {} of the community repository, then run":
     "Tải wheel cho nền tảng của bạn từ {} của kho cộng đồng, rồi chạy",

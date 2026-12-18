@@ -19,7 +19,7 @@ const browserZone = (): string => {
 
 const nowIso = (): string => new Date().toISOString();
 
-/** The schedules (Spec 16 section 18.23, `/bots/schedules`): the design's screen over the calls of `api/schedules.ts`.
+/** The schedules (Spec 16 section 18.23, `/agents/schedules`): the design's screen over the calls of `api/schedules.ts`.
  * The bot and status filters and the open schedule live in the address (section 13.2). */
 export function Schedules() {
   const api = useMemo(() => createSchedulesApi(), []);

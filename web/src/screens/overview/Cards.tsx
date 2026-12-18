@@ -124,7 +124,7 @@ export function LiveCard({ state, onRetry, onOpen, onHalt, says }: CardProps<Liv
       onRetry={onRetry}
       says={says}
       skeleton={{ shape: "rows", rows: 3 }}
-      actions={<Button label="Open" context="Accounts" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/connectors")} />}
+      actions={<Button label="Open" context="Accounts" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/live/accounts")} />}
       empty={<Text tone="muted">No accounts yet. Add one under Accounts to see it here.</Text>}
     >
       {(accounts) => (
@@ -152,7 +152,7 @@ export function LiveCard({ state, onRetry, onOpen, onHalt, says }: CardProps<Liv
                     />
                   </>
                 ),
-                onPress: () => onOpen(`/connectors?account=${encodeURIComponent(account.key)}`),
+                onPress: () => onOpen(`/live/accounts?account=${encodeURIComponent(account.key)}`),
                 openLabel: `Open account ${account.key}`,
                 // Offered for every account not halted; solid only where orders are going out.
                 action: canHalt(account) ? (
@@ -178,18 +178,18 @@ export interface Shortcut {
 
 /** The ways into the other views, then the two things most often started from here (Spec 16 section 18.3). */
 export const SHORTCUTS: readonly Shortcut[] = [
-  { label: "Alphas", icon: "flask", address: "/alphas" },
-  { label: "Strategies", icon: "merge", address: "/strategies" },
-  { label: "Runs", icon: "runs", address: "/runs" },
-  { label: "Data", icon: "database", address: "/datasets" },
-  { label: "Live trading", icon: "zap", address: "/trading" },
+  { label: "Alphas", icon: "flask", address: "/research/alphas" },
+  { label: "Strategies", icon: "merge", address: "/research/strategies" },
+  { label: "Runs", icon: "runs", address: "/research/runs" },
+  { label: "Data", icon: "database", address: "/research/datasets" },
+  { label: "Live trading", icon: "zap", address: "/live" },
   { label: "Orders", icon: "send", address: "/trading/orders" },
   { label: "Positions", icon: "layers", address: "/trading/positions" },
-  { label: "Bots", icon: "bot", address: "/bots" },
+  { label: "Bots", icon: "bot", address: "/agents" },
   { label: "Chat", icon: "message", address: "/chat" },
-  { label: "Schedules", icon: "calendar", address: "/bots/schedules" },
-  { label: "New alpha", icon: "plus", address: "/alphas/new" },
-  { label: "Download data", icon: "download", address: "/datasets/download" },
+  { label: "Schedules", icon: "calendar", address: "/agents/schedules" },
+  { label: "New alpha", icon: "plus", address: "/research/alphas/new" },
+  { label: "Download data", icon: "download", address: "/research/datasets/download" },
 ];
 
 export function ShortcutsCard({

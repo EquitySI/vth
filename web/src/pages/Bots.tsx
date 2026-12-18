@@ -14,9 +14,9 @@ export const BOTS_REREAD_MS = 15_000;
 
 const nowIso = (): string => new Date().toISOString();
 
-/** Bots (S-21, `/bots`): the design's list over `bots list` and `departments list`, by department, with New bot as the
+/** Bots (S-21, `/agents`): the design's list over `bots list` and `departments list`, by department, with New bot as the
  * dialog of Spec 39 section 8.2 (no id is asked). On the PC each bot row has a menu with Delete bot, and each department has
- * one with Edit and Delete, beside New department (Spec 31 section 10.3). `/bots?new=1`, which the sidebar's New bot opens, asks for the dialog
+ * one with Edit and Delete, beside New department (Spec 31 section 10.3). `/agents?new=1`, which the sidebar's New bot opens, asks for the dialog
  * once the list has loaded and drops the key when it is closed. */
 export function Bots() {
   const queryClient = useQueryClient();

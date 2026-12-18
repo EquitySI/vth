@@ -103,7 +103,6 @@ describe("the design screens have a Vietnamese entry for every text", () => {
   it("the shell: sidebar, top bar and System menu", async () => {
     renderShell();
     await waitFor(() => expect(screen.getByRole("button", { name: /^System/ })).toBeInTheDocument());
-    for (const section of ["Research", "Live trading"]) fireEvent.click(screen.getByRole("button", { name: section }));
     fireEvent.click(screen.getByRole("button", { name: /^System/ }));
     await screen.findByRole("menu");
     expect(missing(textsOf(shellOf()))).toEqual([]);

@@ -93,7 +93,7 @@ function Where() {
   return <output data-testid="address">{here.pathname + here.search}</output>;
 }
 
-async function open(partial: Partial<Pc> = {}, address = "/settings?section=data") {
+async function open(partial: Partial<Pc> = {}, address = "/settings?tab=data") {
   pc = {
     calls: [], status: STATUS, hold: null, refuse: null, delay: 0,
     config: { cache_budget_mb: 500, sql_memory_mb: 256, sql_timeout_s: 10 },
@@ -152,7 +152,7 @@ describe("the memory", () => {
   it("jumps to the section named in the address, and keeps a pressed section in it without a new history entry", async () => {
     await open({}, "/settings");
     fireEvent.click(within(screen.getByRole("navigation", { name: "Sections of Settings" })).getByRole("button", { name: "Data" }));
-    expect(screen.getByTestId("address").textContent).toBe("/settings?section=data");
+    expect(screen.getByTestId("address").textContent).toBe("/settings?tab=data");
     fireEvent.click(within(screen.getByRole("navigation", { name: "Sections of Settings" })).getByRole("button", { name: "General" }));
     expect(screen.getByTestId("address").textContent).toBe("/settings");
   });
@@ -178,7 +178,7 @@ describe("the entries", () => {
     expect(within(table).getByText("2,160,000")).toBeInTheDocument();
     expect(within(table).getByText("2026-01-01 to 2026-01-31")).toBeInTheDocument();
     fireEvent.click(within(table).getByRole("button", { name: /Open the dataset majors_1m/ }));
-    expect(screen.getByTestId("address").textContent).toBe("/datasets/majors_1m");
+    expect(screen.getByTestId("address").textContent).toBe("/research/datasets/majors_1m");
   });
 });
 

@@ -84,7 +84,7 @@ function Probe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderBots(initial = "/bots", options: Options = {}, platform: "pc" | "app" = "pc") {
+function renderBots(initial = "/agents", options: Options = {}, platform: "pc" | "app" = "pc") {
   setTransport(transport(options));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
@@ -111,7 +111,7 @@ afterEach(() => {
 
 describe("the Bots page", () => {
   it("draws its loading part with its name on the first read, then the bots", async () => {
-    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(ok(FIXTURE_BOTS_LIST)), 50)) : undefined) });
+    renderBots("/agents", { answer: (argv) => (starts(argv, "bots", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(ok(FIXTURE_BOTS_LIST)), 50)) : undefined) });
 
     const part = screen.getByLabelText("Loading the bots");
     expect(part).toHaveAttribute("role", "status");
@@ -164,25 +164,25 @@ describe("the Bots page", () => {
     renderBots();
     const research = await screen.findByRole("list", { name: "Research bots" });
     fireEvent.click(within(research).getByRole("button", { name: /Open Scout/ }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/bots/scout");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents/scout");
   });
 
   it("names the Schedules page from its button", async () => {
     renderBots();
     await screen.findByRole("heading", { name: "Chief of staff" });
     fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents/schedules");
   });
 
   it("says a PC with only the chief has no bots yet", async () => {
-    renderBots("/bots", { bots: FIXTURE_BOTS_LIST_ONLY_FATHER, departments: FIXTURE_DEPARTMENTS_LIST_EMPTY });
+    renderBots("/agents", { bots: FIXTURE_BOTS_LIST_ONLY_FATHER, departments: FIXTURE_DEPARTMENTS_LIST_EMPTY });
     expect(await screen.findByText("No bots yet")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Chief of staff" })).toBeInTheDocument();
   });
 
   it("shows the refusal with Try again when the list does not load, and loads it again", async () => {
     let failing = true;
-    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") && failing ? fail("INTERNAL", "The bot store is locked.") : undefined) });
+    renderBots("/agents", { answer: (argv) => (starts(argv, "bots", "list") && failing ? fail("INTERNAL", "The bot store is locked.") : undefined) });
     expect(await screen.findByText("The bots did not load")).toBeInTheDocument();
     expect(screen.getByText("The bot store is locked.")).toBeInTheDocument();
 
@@ -192,7 +192,7 @@ describe("the Bots page", () => {
   });
 
   it("draws the app's grouped list on a phone, which creates no bot", async () => {
-    renderBots("/bots", {}, "app");
+    renderBots("/agents", {}, "app");
     expect(await screen.findByRole("list", { name: "Research bots" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New bot" })).not.toBeInTheDocument();
     expect(screen.getByText("Create and edit bots on the PC.")).toBeInTheDocument();
@@ -200,7 +200,7 @@ describe("the Bots page", () => {
 });
 
 describe("New bot", () => {
-  async function openDialog(initial = "/bots") {
+  async function openDialog(initial = "/agents") {
     const view = renderBots(initial);
     await screen.findByRole("heading", { name: "Chief of staff" });
     return view;
@@ -224,7 +224,7 @@ describe("New bot", () => {
     await waitFor(() => expect(callsOf("bots", "create")).toHaveLength(1));
     expect(callsOf("bots", "create")[0]).toEqual(["bots", "create", "--template", "quant-researcher", "--name", "Scout 2"]);
     // The page of the new bot opens, by the id the command made, and the other lists read again.
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/bots/quant-researcher"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/agents/quant-researcher"));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
   });
 
@@ -264,7 +264,7 @@ describe("New bot", () => {
     fireEvent.click(create);
     fireEvent.click(create);
 
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/bots/quant-researcher"));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/agents/quant-researcher"));
     expect(callsOf("bots", "create")).toHaveLength(1);
   });
 
@@ -273,7 +273,7 @@ describe("New bot", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
-          <MemoryRouter initialEntries={["/bots"]}>
+          <MemoryRouter initialEntries={["/agents"]}>
             <Bots />
           </MemoryRouter>
         </DeviceProvider>
@@ -290,11 +290,11 @@ describe("New bot", () => {
   });
 
   it("opens from /bots?new=1, which the sidebar's New bot links to, and drops the key when it closes", async () => {
-    await openDialog("/bots?new=1");
+    await openDialog("/agents?new=1");
     const dialog = await screen.findByRole("dialog", { name: "New bot" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New bot" })).not.toBeInTheDocument());
-    expect(screen.getByTestId("location").textContent).toBe("/bots");
+    expect(screen.getByTestId("location").textContent).toBe("/agents");
   });
 });
 
@@ -302,7 +302,7 @@ describe("loading and reading again", () => {
   it("reads the list again on a timer with no mark and keeps the rows", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let list = FIXTURE_BOTS_LIST;
-    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "list") ? ok(list) : undefined) });
+    renderBots("/agents", { answer: (argv) => (starts(argv, "bots", "list") ? ok(list) : undefined) });
     await screen.findByRole("heading", { name: "Chief of staff" });
     expect(callsOf("bots", "list")).toHaveLength(1);
 
@@ -329,7 +329,7 @@ describe("delete a bot and manage departments (QA-04 BUG-11)", () => {
 
   it("asks first, says what happens, deletes without --purge, and reads the list and the sidebar again", async () => {
     let deleted = false;
-    const { invalidate } = renderBots("/bots", {
+    const { invalidate } = renderBots("/agents", {
       answer: (argv) => {
         if (starts(argv, "bots", "delete")) {
           deleted = true;
@@ -390,7 +390,7 @@ describe("delete a bot and manage departments (QA-04 BUG-11)", () => {
   });
 
   it("cancels without sending, and shows a refusal inside the dialog", async () => {
-    renderBots("/bots", { answer: (argv) => (starts(argv, "bots", "delete") ? fail("BOT_NOT_FOUND", "bot 'scout' was not found.") : undefined) });
+    renderBots("/agents", { answer: (argv) => (starts(argv, "bots", "delete") ? fail("BOT_NOT_FOUND", "bot 'scout' was not found.") : undefined) });
     const research = await screen.findByRole("list", { name: "Research bots" });
     fireEvent.click(within(research).getByRole("button", { name: "Actions for Scout" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Delete bot/ }));
@@ -426,7 +426,7 @@ describe("delete a bot and manage departments (QA-04 BUG-11)", () => {
   });
 
   it("renames a department and changes its head, sending only what changed", async () => {
-    renderBots("/bots", {
+    renderBots("/agents", {
       answer: (argv) =>
         starts(argv, "departments", "show") ? ok({ id: "research", name: "Research", description: "Ideas and backtests.", head: "analyst", members: ["analyst", "scout"], position: 0, created_at: "", updated_at: "" }) : undefined,
     });
@@ -469,7 +469,7 @@ describe("delete a bot and manage departments (QA-04 BUG-11)", () => {
   });
 
   it("offers none of this on a phone", async () => {
-    renderBots("/bots", {}, "app");
+    renderBots("/agents", {}, "app");
     await screen.findByRole("list", { name: "Research bots" });
     expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "New department" })).toBeNull();

@@ -9,7 +9,7 @@ import { I18nProvider } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
 import { createCompareApi, curveOf } from "../src/screens/compare/client";
 
-// Compare (S-10, Spec 16 section 18.10), the dialog of `/runs`, on a fake PC: `runs compare --max-points 600`, the
+// Compare (S-10, Spec 16 section 18.10), the dialog of `/research/runs`, on a fake PC: `runs compare --max-points 600`, the
 // curves of both runs rebased to 1, the metrics table of the engine's answer, a run that is gone, the runs Add run offers,
 // and the loading parts of D-135 (chart and metrics table).
 
@@ -139,7 +139,7 @@ describe("the curve of a run", () => {
 
 describe("Compare as the dialog of Runs", () => {
   it("asks `runs compare` for the ids of the address at 600 points and draws both curves", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Equity, rebased to 1.00");
     expect(compareCalls()).toEqual([["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]]);
@@ -155,7 +155,7 @@ describe("Compare as the dialog of Runs", () => {
   });
 
   it("writes the metrics of the engine's answer in one table, a column for each run", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     const table = await within(dialog).findByRole("region", { name: "Metrics of the compared runs, one column per run" });
     const heads = within(table).getAllByRole("columnheader").map((cell) => text(cell.textContent));
@@ -166,7 +166,7 @@ describe("Compare as the dialog of Runs", () => {
   });
 
   it("names the best of the runs from the figures the engine gave", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     const best = await within(dialog).findByLabelText("The best of these runs");
     expect(text(best.textContent)).toContain("+18.3 %");
@@ -174,15 +174,15 @@ describe("Compare as the dialog of Runs", () => {
   });
 
   it("closes to the list and takes the ids out of the address", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Equity, rebased to 1.00");
     fireEvent.keyDown(dialog, { key: "Escape" });
-    await waitFor(() => expect(address()).toBe("/runs"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 
   it("names a run that is gone and compares the others", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb,r_gone0000");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb,r_gone0000");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Run r_gone0000 no longer exists");
     expect(compareCalls()[0]).toEqual(["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]);
@@ -190,7 +190,7 @@ describe("Compare as the dialog of Runs", () => {
 
   it("says an optimization has no equity curve, leaves it out and compares the backtests", async () => {
     const optimization = run("o_opt00000", { kind: "optimization", metrics: { combinations: 3, in_sample_only: false } });
-    open("/runs?compare=r_aaaaaaaa,o_opt00000,r_bbbbbbbb", [run("r_aaaaaaaa"), optimization, run("r_bbbbbbbb", { alpha: "rev_demo" })]);
+    open("/research/runs?compare=r_aaaaaaaa,o_opt00000,r_bbbbbbbb", [run("r_aaaaaaaa"), optimization, run("r_bbbbbbbb", { alpha: "rev_demo" })]);
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Run o_opt00000 is an optimization");
     expect(within(dialog).getByText(/An optimization has no equity curve/)).toBeInTheDocument();
@@ -205,7 +205,7 @@ describe("Compare as the dialog of Runs", () => {
 
   it("an optimization picked with one backtest says so and asks for a second backtest, with no empty line", async () => {
     const optimization = run("o_opt00000", { kind: "optimization", metrics: { combinations: 3, in_sample_only: false } });
-    open("/runs?compare=r_aaaaaaaa,o_opt00000", [run("r_aaaaaaaa"), optimization]);
+    open("/research/runs?compare=r_aaaaaaaa,o_opt00000", [run("r_aaaaaaaa"), optimization]);
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Run o_opt00000 is an optimization");
     expect(within(dialog).getByText(/An optimization has no equity curve/)).toBeInTheDocument();
@@ -215,22 +215,22 @@ describe("Compare as the dialog of Runs", () => {
   });
 
   it("asks for a second run when only one is left", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_gone0000");
+    open("/research/runs?compare=r_aaaaaaaa,r_gone0000");
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await within(dialog).findByText("Pick two runs to compare");
     expect(compareCalls()).toHaveLength(0);
   });
 
-  it("keeps the old `/runs/compare?ids=` address working", async () => {
-    open("/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb");
+  it("keeps the old `/research/runs/compare?ids=` address working", async () => {
+    open("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb");
     await screen.findByRole("dialog", { name: "Compare runs" });
-    expect(address()).toBe("/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb");
+    expect(address()).toBe("/research/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb");
   });
 });
 
 describe("Add run", () => {
   it("offers the finished backtests that are not in the chart, read with `runs list`", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb", [
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb", [
       run("r_aaaaaaaa"),
       run("r_bbbbbbbb", { alpha: "rev_demo" }),
       run("r_cccccccc"),
@@ -257,7 +257,7 @@ describe("loading (D-135)", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb", undefined, () => held);
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb", undefined, () => held);
     expect(await screen.findByLabelText("Loading the chart")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the metrics")).toBeInTheDocument();
     await act(async () => release());
@@ -266,7 +266,7 @@ describe("loading (D-135)", () => {
   });
 
   it("shows the error of a server that does not answer, and tries again", async () => {
-    open("/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
+    open("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb");
     await screen.findByText("Equity, rebased to 1.00");
     cleanup();
     const failing: Transport = { ...transport, async run(argv) { return key(argv) === "runs show" ? fail("offline", "The server did not answer.") : transport.run(argv); } };

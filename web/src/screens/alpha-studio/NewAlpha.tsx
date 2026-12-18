@@ -23,7 +23,7 @@ export interface NewAlphaProps {
   localMarkets?: (signal: AbortSignal) => Promise<MarketSymbols[]>;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/alphas", "/alphas/gap_fade". */
+  /** Go to an address of this app: "/research/alphas", "/research/alphas/gap_fade". */
   onNavigate: (address: string) => void;
 }
 
@@ -89,7 +89,7 @@ export function NewAlpha({ api, universe, localMarkets: readLocal = readLocalMar
       return;
     }
     api.create({ name: local.name, template: template.id, universe: local.universe }).then(
-      (made) => onNavigate(`/alphas/${encodeURIComponent(made.name)}`),
+      (made) => onNavigate(`/research/alphas/${encodeURIComponent(made.name)}`),
       (error: unknown) => dispatch({ type: "failed", error: toErrorView(error) }),
     );
   };
@@ -105,7 +105,7 @@ export function NewAlpha({ api, universe, localMarkets: readLocal = readLocalMar
       onUniverse={(value) => dispatch({ type: "universe", value: exclusive(value, local.universe) })}
       onAddress={onNavigate}
       onCreate={create}
-      onCancel={() => onNavigate("/alphas")}
+      onCancel={() => onNavigate("/research/alphas")}
       onRetry={resource.retry}
       onRetryMarkets={markets.retry}
     />

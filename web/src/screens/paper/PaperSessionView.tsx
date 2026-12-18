@@ -114,7 +114,7 @@ function NoSession({ onOpen }: { onOpen: (address: string) => void }) {
     <EmptyState
       icon="paper"
       title="No paper session"
-      action={{ label: "Open Alpha Studio", onPress: () => onOpen("/alphas"), variant: "primary" }}
+      action={{ label: "Open Alpha Studio", onPress: () => onOpen("/research/alphas"), variant: "primary" }}
     >
       <Text tone="muted">Start one from Alpha Studio or with vth paper start. Its equity, positions and fills appear here.</Text>
     </EmptyState>
@@ -443,7 +443,7 @@ function MembersCard({ status, onOpen }: { status: PaperView["status"]; onOpen: 
   return (
     <Card
       title="Members"
-      actions={<Button variant="link" label={`Open ${name}`} onPress={() => onOpen(`/strategies/${strategy.name}?version=${strategy.version}`)} />}
+      actions={<Button variant="link" label={`Open ${name}`} onPress={() => onOpen(`/research/strategies/${strategy.name}?version=${strategy.version}`)} />}
     >
       <Stack gap={2}>
         <BlockTable

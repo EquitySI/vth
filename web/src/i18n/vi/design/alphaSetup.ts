@@ -96,7 +96,6 @@ export const alphaSetup: Readonly<Record<string, string>> = {
   "{n} bps (a rebate)": "{n} bps (hoàn phí)",
   "{n} bps per 8 h": "{n} bps mỗi 8 giờ",
   "Add a profile": "Thêm một hồ sơ",
-  "Choose a profile": "Chọn một hồ sơ",
   "No profile is chosen.": "Chưa chọn hồ sơ nào.",
   "Each leg runs under its own profile, chosen in the leg. A profile says what a trade costs.": "Mỗi chân chạy theo hồ sơ riêng, chọn ngay trong chân. Hồ sơ cho biết một giao dịch tốn bao nhiêu.",
   "A profile says what a trade costs: the fee and the slippage applied, the leverage cap, the funding and the close rule. Add or remove one from the list the data allows.":

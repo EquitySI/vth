@@ -267,7 +267,7 @@ describe("Logs", () => {
     expect(document.body.textContent).not.toMatch(/\.jsonl|\.events|\.orders|line \d+/i);
     expect(screen.queryByText("Audit file")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open account" }));
-    expect(screen.getByTestId("address")).toHaveTextContent("/connectors?account=fake%3Aa");
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Aa");
   });
 
   it("shows the reason of a halt in its details, and the strategy of a switch", async () => {
@@ -478,9 +478,9 @@ describe("loading", () => {
 // -- the sidebar ----------------------------------------------------------------------------------------------------------
 
 describe("the route", () => {
-  it("is /trading/logs, in the Live trading section after Positions, with its handle", () => {
+  it("is /trading/logs, in the Live section after Positions, with its handle", () => {
     const route = tradingRoutes.find((entry) => entry.path === "/trading/logs");
-    expect(route?.handle).toEqual({ section: "live", view: "logs", label: "Logs", order: 5 });
+    expect(route?.handle).toEqual({ section: "live", view: "logs", label: "Logs", order: 6 });
   });
 });
 

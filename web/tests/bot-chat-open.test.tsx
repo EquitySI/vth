@@ -80,7 +80,7 @@ function renderAt(initial: string) {
       <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
         <MemoryRouter initialEntries={[initial]}>
           <Routes>
-            <Route path="/bots/:id" element={<BotWorkspace />} />
+            <Route path="/agents/:id" element={<BotWorkspace />} />
             <Route path="/chat" element={<Chat />} />
           </Routes>
           <Probe />
@@ -100,7 +100,7 @@ afterEach(() => {
 
 describe("Chat on a bot page", () => {
   it("opens the Home chat of a bot that has none, starting it, and the composer names that bot", async () => {
-    renderAt("/bots/scout");
+    renderAt("/agents/scout");
     await screen.findByRole("heading", { name: FIXTURE_BOT_SCOUT.name });
     fireEvent.click(await screen.findByRole("button", { name: `Chat with ${FIXTURE_BOT_SCOUT.name}` }));
 
@@ -117,7 +117,7 @@ describe("Chat on a bot page", () => {
   });
 
   it("keeps the page attached when the chat opens from a bot with a Home chat", async () => {
-    renderAt("/chat?bot=analyst&context=%2Fruns");
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_analyst_home&context=%2Fruns"));
+    renderAt("/chat?bot=analyst&context=%2Fresearch%2Fruns");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_analyst_home&context=%2Fresearch%2Fruns"));
   });
 });

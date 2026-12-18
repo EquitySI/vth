@@ -18,7 +18,7 @@ const table: RouteObject[] = [
     ),
     children: [
       { path: "/", element: <h1>Home screen</h1> },
-      { path: "/runs/:id", element: <h1>Run screen</h1> },
+      { path: "/research/runs/:id", element: <h1>Run screen</h1> },
       { path: "/boom", element: <Boom /> },
     ],
   },
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe("the not-found screen", () => {
-  it.each(["/no-such-page", "/orders", "/positions", "/logs", "/jobs", "/settings/data", "/runs/a/b/c"])("answers %s with a link home", (address) => {
+  it.each(["/no-such-page", "/orders", "/positions", "/logs", "/jobs", "/settings/data", "/research/runs/a/b/c"])("answers %s with a link home", (address) => {
     const router = open(address);
     expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeInTheDocument();
     expect(screen.getByText("There is nothing at this address")).toBeInTheDocument();
@@ -53,7 +53,7 @@ describe("the not-found screen", () => {
   });
 
   it("leaves the screens that exist as they are", () => {
-    open("/runs/abc");
+    open("/research/runs/abc");
     expect(screen.getByRole("heading", { name: "Run screen" })).toBeInTheDocument();
     expect(screen.queryByText("Page not found")).not.toBeInTheDocument();
   });

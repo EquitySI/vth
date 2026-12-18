@@ -111,7 +111,7 @@ function Where() {
   return null;
 }
 
-async function open(state: Pc, entry = "/profiles", locale: Locale = "en") {
+async function open(state: Pc, entry = "/research/profiles", locale: Locale = "en") {
   install(state);
   localStorage.setItem(LOCALE_KEY, locale);
   render(
@@ -148,7 +148,7 @@ afterEach(() => {
 
 describe("the address", () => {
   it("is /profiles, with its view in the sidebar's table", () => {
-    const route = profilesRoutes.find((candidate) => candidate.path === "/profiles");
+    const route = profilesRoutes.find((candidate) => candidate.path === "/research/profiles");
     expect(route?.handle).toMatchObject({ section: "research", view: "profiles" });
   });
 });
@@ -193,14 +193,14 @@ describe("the list", () => {
   });
 
   it("opens the first profile's rules beside the table and the one named in the address", async () => {
-    await open(pc(), "/profiles?profile=binance_perp");
+    await open(pc(), "/research/profiles?profile=binance_perp");
     const sheet = screen.getByRole("region", { name: "Rules of binance_perp" });
     expect(within(sheet).getByText("Binance perpetual")).toBeInTheDocument();
     expect(within(sheet).getByText(/Backtest with this profile/)).toBeInTheDocument();
   });
 
   it("shows the problems of a file that does not load, by field", async () => {
-    await open(pc(), "/profiles?profile=my_market");
+    await open(pc(), "/research/profiles?profile=my_market");
     const sheet = screen.getByRole("region", { name: "Rules of my_market" });
     expect(within(sheet).getByText("The file does not load (2 problems)")).toBeInTheDocument();
     expect(within(sheet).getByText("lot_size")).toBeInTheDocument();
@@ -212,18 +212,18 @@ describe("the list", () => {
   it("keeps the view in the address: the open profile, the picks and the kind", async () => {
     await open(pc());
     fireEvent.click(screen.getByRole("button", { name: /Open the rules of vn_stock/ }));
-    expect(where).toBe("/profiles?profile=vn_stock");
+    expect(where).toBe("/research/profiles?profile=vn_stock");
     fireEvent.click(screen.getByRole("checkbox", { name: "Compare binance_spot" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Compare binance_perp" }));
-    expect(decodeURIComponent(where)).toBe("/profiles?compare=binance_spot,binance_perp");
+    expect(decodeURIComponent(where)).toBe("/research/profiles?compare=binance_spot,binance_perp");
     expect(screen.getByText("Differences")).toBeInTheDocument();
   });
 
   it("says that nothing matches and clears the filters", async () => {
-    await open(pc(), "/profiles?q=zzzz");
+    await open(pc(), "/research/profiles?q=zzzz");
     expect(screen.getByText("No profile matches")).toBeInTheDocument();
     press("Clear filters");
-    expect(where).toBe("/profiles");
+    expect(where).toBe("/research/profiles");
     expect(screen.getByRole("table", { name: "Profiles" })).toBeInTheDocument();
   });
 
@@ -337,10 +337,10 @@ describe("English stays the default", () => {
 
 describe("Vietnamese", () => {
   it("the page, the open profile, the differences and the validator have an entry for every text", async () => {
-    await open(pc(), "/profiles?profile=my_market");
+    await open(pc(), "/research/profiles?profile=my_market");
     expect(missing(textsOf(document.body))).toEqual([]);
     cleanup();
-    await open(pc(), "/profiles?profile=vn_stock");
+    await open(pc(), "/research/profiles?profile=vn_stock");
     expect(missing(textsOf(document.body))).toEqual([]);
     press("Check a profile");
     const dialog = screen.getByRole("dialog");
@@ -353,7 +353,7 @@ describe("Vietnamese", () => {
     expect(missing(textsOf(document.body))).toEqual([]);
     cleanup();
     const invalid = pc({ validation: { valid: false, problems: ["lot_size: must be > 0, got 0"], profile: null } });
-    await open(invalid, "/profiles");
+    await open(invalid, "/research/profiles");
     press("Check a profile");
     fireEvent.change(screen.getByRole("textbox", { name: "Profile (YAML)" }), { target: { value: "lot_size: 0" } });
     fireEvent.click(screen.getByRole("button", { name: "Validate" }));
@@ -361,7 +361,7 @@ describe("Vietnamese", () => {
     expect(missing(textsOf(document.body))).toEqual([]);
     cleanup();
     const down = pc();
-    await open(down, "/profiles");
+    await open(down, "/research/profiles");
     press("Check a profile");
     fireEvent.change(screen.getByRole("textbox", { name: "Profile (YAML)" }), { target: { value: "lot_size: 0" } });
     down.failing = "the gateway is down";
@@ -369,12 +369,12 @@ describe("Vietnamese", () => {
     await pass(50);
     expect(missing(textsOf(document.body)).filter((text) => !text.includes("the gateway is down"))).toEqual([]);
     cleanup();
-    await open(pc(), "/profiles?compare=binance_spot,binance_perp");
+    await open(pc(), "/research/profiles?compare=binance_spot,binance_perp");
     expect(missing(textsOf(document.body))).toEqual([]);
   });
 
   it("shows the words in Vietnamese", async () => {
-    await open(pc(), "/profiles", "vi");
+    await open(pc(), "/research/profiles", "vi");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Hồ sơ");
     expect(screen.getByRole("table", { name: "Hồ sơ" })).toBeInTheDocument();
   });

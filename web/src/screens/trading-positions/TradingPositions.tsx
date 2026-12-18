@@ -13,8 +13,8 @@ export function TradingPositions({ api, now, navigate }: { api: TradingApi; now:
       state={book.state}
       onRetry={book.retry}
       onRetryAccount={book.reread}
-      onAccounts={() => navigate("/connectors")}
-      onOpenAccount={(key) => navigate(`/connectors?account=${encodeURIComponent(key)}`)}
+      onAccounts={() => navigate("/live/accounts")}
+      onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}`)}
     />
   );
 }

@@ -168,7 +168,7 @@ export function UniversePicker({ markets, value, onChange, onAddress }: Universe
 }
 
 /** The ticked symbols the datasets do not hold, and where to get them: Download opens the datasets list searched for the
- * dataset's id (`/datasets?q=<id>`), since `/datasets/download` takes no dataset (Spec 16 section 13.2). */
+ * dataset's id (`/research/datasets?q=<id>`), since `/research/datasets/download` takes no dataset (Spec 16 section 13.2). */
 export function Missing({ resolved, onAddress }: { resolved: Resolved; onAddress?: ((address: string) => void) | undefined }) {
   if (resolved.missing === 0) {
     return null;
@@ -181,7 +181,7 @@ export function Missing({ resolved, onAddress }: { resolved: Resolved; onAddress
           <Stack key={part.id} direction="row" gap={2} align="center" wrap>
             <Text size="sm">{`${part.id}: ${part.missing.slice(0, 4).join(", ")}${part.missing.length > 4 ? ` and ${part.missing.length - 4} more` : ""}`}</Text>
             {onAddress ? (
-              <Button label={`Download ${part.id}`} variant="link" size="sm" onPress={() => onAddress(`/datasets?q=${encodeURIComponent(part.id)}`)} />
+              <Button label={`Download ${part.id}`} variant="link" size="sm" onPress={() => onAddress(`/research/datasets?q=${encodeURIComponent(part.id)}`)} />
             ) : null}
           </Stack>
         ))}

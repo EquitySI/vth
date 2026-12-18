@@ -113,7 +113,7 @@ function Probe() {
   );
 }
 
-function open(address = "/runs", rows: Pc["rows"] = [run("r_aaaaaaaa"), run("r_bbbbbbbb", { alpha: "rev_demo" })], gate: Pc["gate"] = null) {
+function open(address = "/research/runs", rows: Pc["rows"] = [run("r_aaaaaaaa"), run("r_bbbbbbbb", { alpha: "rev_demo" })], gate: Pc["gate"] = null) {
   pc = { rows, calls: [], fails: {}, gate, deleted: [] };
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
@@ -162,7 +162,7 @@ describe("the list and its metrics line", () => {
   });
 
   it("shows the five items of the line in the order of the keys, a dash for a null", async () => {
-    open("/runs", [run("r_aaaaaaaa"), run("r_nulls000", { metrics: { ...NO_LINE, trades: 0 } })]);
+    open("/research/runs", [run("r_aaaaaaaa"), run("r_nulls000", { metrics: { ...NO_LINE, trades: 0 } })]);
     const full = await rowOf("r_aaaaaaaa");
     const cells = [...full.querySelectorAll("td")].map((cell) => text(cell.textContent));
     const at = cells.indexOf("+18.3 %");
@@ -175,7 +175,7 @@ describe("the list and its metrics line", () => {
   });
 
   it("names the run of a book run's row as `Book of 2 legs` and keeps its metrics like any run", async () => {
-    open("/runs", [run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } })]);
+    open("/research/runs", [run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } })]);
     const line = await rowOf("r_book0000");
     expect(within(line).getByText("Book")).toBeInTheDocument();
     expect([...line.querySelectorAll("td")].map((cell) => text(cell.textContent))).toContain("+18.3 %");
@@ -183,7 +183,7 @@ describe("the list and its metrics line", () => {
   });
 
   it("shows the error of a failed run in place of its metrics", async () => {
-    open("/runs", [run("r_failed00", { state: "failed", metrics: null, error: "AlphaError: lookback must be positive" })]);
+    open("/research/runs", [run("r_failed00", { state: "failed", metrics: null, error: "AlphaError: lookback must be positive" })]);
     const line = await rowOf("r_failed00");
     expect(within(line).getByText("AlphaError: lookback must be positive")).toBeInTheDocument();
     expect(within(line).getByText("Failed")).toBeInTheDocument();
@@ -191,7 +191,7 @@ describe("the list and its metrics line", () => {
   });
 
   it("says why an optimization is not a result on the line, and counts its steps", async () => {
-    open("/runs", [run("o_12345678", { kind: "optimization", metrics: { combinations: 60, in_sample_only: false } })]);
+    open("/research/runs", [run("o_12345678", { kind: "optimization", metrics: { combinations: 60, in_sample_only: false } })]);
     const line = await rowOf("o_12345678");
     expect(within(line).getByText("Optimization, 60 steps")).toBeInTheDocument();
   });
@@ -202,7 +202,7 @@ describe("sort, filters and page live in the address", () => {
     open();
     await table();
     press(/^Alpha/, screen.getByRole("region", { name: "Runs" }));
-    await waitFor(() => expect(address()).toBe("/runs?sort=alpha"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs?sort=alpha"), { timeout: 4000 });
     await waitFor(() => expect(listCalls().some((argv) => argv.includes("alpha") && argv.includes("--asc"))).toBe(true));
     expect(listCalls().at(-1)).toEqual(["runs", "list", "--sort", "alpha", "--asc", "--page", "1", "--page-size", "20"]);
   });
@@ -218,7 +218,7 @@ describe("sort, filters and page live in the address", () => {
   });
 
   it("opens an address of today as it was: alpha, dataset, state and page", async () => {
-    open("/runs?alpha=mom_demo&dataset=sample_panel&state=succeeded&page=2", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
+    open("/research/runs?alpha=mom_demo&dataset=sample_panel&state=succeeded&page=2", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
     expect(listCalls()[0]).toEqual(["runs", "list", "--alpha", "mom_demo", "--dataset", "sample_panel", "--state", "succeeded", "--sort", "created", "--page", "2", "--page-size", "20"]);
     expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
@@ -226,23 +226,23 @@ describe("sort, filters and page live in the address", () => {
   });
 
   it("writes a filter and the page to the address and leaves a value at its default out", async () => {
-    open("/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
+    open("/research/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
     press(/^Next/);
-    await waitFor(() => expect(address()).toBe("/runs?page=2"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs?page=2"), { timeout: 4000 });
     choose("Status", "Failed");
-    await waitFor(() => expect(address()).toBe("/runs?state=failed"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs?state=failed"), { timeout: 4000 });
     choose("Status", "All statuses");
-    await waitFor(() => expect(address()).toBe("/runs"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 
   it("round-trips the address of a view", () => {
     const place = runsPlaceOf(new URLSearchParams("alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=3&kind=optimization"));
-    expect(runsAddressOf(place)).toBe("/runs?alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3");
-    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=total_return")))).toBe("/runs");
-    expect(pathOf("/runs?a=1")).toBe("/runs");
-    expect(queryOf("/runs?compare=a,b").get("compare")).toBe("a,b");
-    expect(appAddress("/alphas?alpha=mom_demo")).toBe("/alphas?open=mom_demo");
+    expect(runsAddressOf(place)).toBe("/research/runs?alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3");
+    expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=total_return")))).toBe("/research/runs");
+    expect(pathOf("/research/runs?a=1")).toBe("/research/runs");
+    expect(queryOf("/research/runs?compare=a,b").get("compare")).toBe("a,b");
+    expect(appAddress("/research/alphas?alpha=mom_demo")).toBe("/research/alphas?open=mom_demo");
   });
 });
 
@@ -250,7 +250,7 @@ describe("picking runs for Compare", () => {
   const seven = Array.from({ length: 7 }, (_, i) => run(`r_0000000${i}`));
 
   it("enables Compare from 2 runs and stops at 6", async () => {
-    open("/runs", seven);
+    open("/research/runs", seven);
     await table();
     const pick = (id: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select run ${id} for Compare` }));
     pick("r_00000000");
@@ -269,13 +269,13 @@ describe("picking runs for Compare", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_bbbbbbbb for Compare" }));
     press(/Compare/);
-    await waitFor(() => expect(address()).toBe("/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb"), { timeout: 4000 });
     const dialog = await screen.findByRole("dialog", { name: "Compare runs" });
     await waitFor(() => expect(pc.calls.some((argv) => key(argv) === "runs compare")).toBe(true));
     expect(pc.calls.find((argv) => key(argv) === "runs compare")).toEqual(["runs", "compare", "r_aaaaaaaa", "r_bbbbbbbb", "--max-points", "600"]);
     expect(await within(dialog).findByText(/equity rebased to 1.00/)).toBeInTheDocument();
     press("Close", dialog.querySelector<HTMLElement>("[class*=dialogActions]") ?? dialog);
-    await waitFor(() => expect(address()).toBe("/runs"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 
   it("knows which runs Compare takes: a finished backtest with a result", () => {
@@ -320,18 +320,18 @@ describe("delete", () => {
 
 describe("the empty texts", () => {
   it("says No runs yet with a way to Alpha Studio when there are none", async () => {
-    open("/runs", []);
+    open("/research/runs", []);
     expect(await screen.findByText("No runs yet")).toBeInTheDocument();
     expect(screen.getByText(/Start a backtest from Alpha Studio/)).toBeInTheDocument();
     press("Open Alpha Studio");
-    await waitFor(() => expect(address()).toBe("/alphas"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
   it("says No runs match these filters when a filter leaves none", async () => {
-    open("/runs?state=cancelled");
+    open("/research/runs?state=cancelled");
     expect(await screen.findByText("No runs match these filters")).toBeInTheDocument();
     fireEvent.click(within(screen.getByText("No runs match these filters").closest("div") as HTMLElement).getByRole("button", { name: "Clear filters" }));
-    await waitFor(() => expect(address()).toBe("/runs"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 });
 
@@ -340,7 +340,7 @@ describe("a running row", () => {
 
   it("shows its progress and is read again every 10 s until it ends", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/runs", [going(40)]);
+    open("/research/runs", [going(40)]);
     const line = await rowOf("r_going000");
     expect(within(line).getByRole("progressbar", { name: "Progress of run r_going000" })).toBeInTheDocument();
     expect(within(line).getByText("40 %")).toBeInTheDocument();
@@ -367,7 +367,7 @@ describe("a running row", () => {
 describe("loading, updating and errors", () => {
   it("draws the loading parts with their names on the first read, then the rows", async () => {
     let release = (): void => undefined;
-    open("/runs", [run("r_aaaaaaaa")], () => new Promise<void>((resolve) => (release = resolve)));
+    open("/research/runs", [run("r_aaaaaaaa")], () => new Promise<void>((resolve) => (release = resolve)));
     expect(await screen.findByRole("status", { name: "Loading the runs" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the filters" })).toBeInTheDocument();
     release();
@@ -376,7 +376,7 @@ describe("loading, updating and errors", () => {
   });
 
   it("keeps the data on a second read and says Updating, then clears the mark", async () => {
-    open("/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
+    open("/research/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
     let release = (): void => undefined;
     pc.gate = () => new Promise<void>((resolve) => (release = resolve));
@@ -394,7 +394,7 @@ describe("loading, updating and errors", () => {
     open();
     cleanup();
     pc.fails = { "runs list": fail("STORE_ERROR", "the PC says no") };
-    router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: ["/runs"] });
+    router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: ["/research/runs"] });
     render(
       <I18nProvider>
         <I18nBridge>

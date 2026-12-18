@@ -150,7 +150,6 @@ export const home: Readonly<Record<string, string>> = {
   "Its session ended. Sign in again at the PC.": "Phiên đăng nhập đã hết. Hãy đăng nhập lại tại PC.",
   "New orders are refused until it is resumed at the PC.": "Lệnh mới bị từ chối cho đến khi được mở lại tại PC.",
   "Last turn {n} h ago": "Lượt gần nhất {} giờ trước",
-  "Generate examples makes demo alphas, simulated data, runs and bots on this PC, so there is something to open. Nothing leaves this PC.": "Tạo ví dụ sẽ tạo alpha demo, dữ liệu mô phỏng, lượt chạy và bot trên PC này, để có thứ mà mở. Không có gì rời khỏi PC này.",
   "The agents could not be listed. The agent store is busy. Try again in a moment.": "Không liệt kê được các agent. Kho agent đang bận. Hãy thử lại sau giây lát.",
   "The data folder could not be read. The folder is being written by a download. Try again in a moment.": "Không đọc được thư mục dữ liệu. Thư mục đang được một lượt tải ghi. Hãy thử lại sau giây lát.",
   "of {n} agents": "trên {} agent",

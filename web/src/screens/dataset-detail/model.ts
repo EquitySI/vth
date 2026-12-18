@@ -70,7 +70,7 @@ export function editorText(model: Pick<ExploreModel, "typed">, ran: string, star
 }
 
 // ---------------------------------------------------------------------------------------------
-// What the address `/datasets/<id>` opens: `data show` and the download or refresh that runs for it in this window, or,
+// What the address `/research/datasets/<id>` opens: `data show` and the download or refresh that runs for it in this window, or,
 // for a row that has no file, "Not downloaded yet".
 
 export type DatasetPage =

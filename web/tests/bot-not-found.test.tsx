@@ -29,8 +29,8 @@ function renderAt(initial: string, answer: (argv: string[]) => Envelope) {
       <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
         <MemoryRouter initialEntries={[initial]}>
           <Routes>
-            <Route path="/bots/:id" element={<BotWorkspace />} />
-            <Route path="/bots" element={<span>the bots list</span>} />
+            <Route path="/agents/:id" element={<BotWorkspace />} />
+            <Route path="/agents" element={<span>the bots list</span>} />
           </Routes>
           <Probe />
         </MemoryRouter>
@@ -46,19 +46,19 @@ afterEach(() => {
 
 describe("a bot page that does not exist", () => {
   it("says the bot does not exist, offers no retry, and the button goes back to the bots", async () => {
-    renderAt("/bots/nope", () => fail("BOT_NOT_FOUND", "bot 'nope' not found"));
+    renderAt("/agents/nope", () => fail("BOT_NOT_FOUND", "bot 'nope' not found"));
     expect(await screen.findByRole("heading", { name: "This bot does not exist" })).toBeInTheDocument();
     expect(screen.getByText("bot 'nope' not found")).toBeInTheDocument();
     expect(screen.queryByText("The bot did not load")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open Bots" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/bots");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents");
     expect(await screen.findByText("the bots list")).toBeInTheDocument();
   });
 
   it("still offers Try again for a bot that failed to load for another reason", async () => {
-    renderAt("/bots/analyst", () => fail("CONFIG_ERROR", "the config is unreadable"));
+    renderAt("/agents/analyst", () => fail("CONFIG_ERROR", "the config is unreadable"));
     expect(await screen.findByText("The bot did not load")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.queryByText("This bot does not exist")).not.toBeInTheDocument();

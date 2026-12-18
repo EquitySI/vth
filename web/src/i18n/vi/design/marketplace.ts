@@ -32,7 +32,6 @@ export const marketplace: Readonly<Record<string, string>> = {
   "Hide yanked": "Ẩn bản đã thu hồi",
   "Community, by kimnt93": "Cộng đồng, bởi kimnt93",
   Nothing: "Không có gì",
-  profile: "hồ sơ",
   equitysi: "equitysi",
   // a board's tab
   "This board crashed": "Board này đã bị treo",

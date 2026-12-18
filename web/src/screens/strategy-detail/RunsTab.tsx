@@ -43,7 +43,7 @@ function Accounts({ show, onSwitch, onNavigate }: RunsTabProps) {
       primary: true,
       keep: true,
       cell: (row) => (
-        <Button label={row.account} context="open the account" variant="link" onPress={() => onNavigate(`/connectors?account=${row.account}`)} />
+        <Button label={row.account} context="open the account" variant="link" onPress={() => onNavigate(`/live/accounts?account=${row.account}`)} />
       ),
     },
     { key: "mode", header: "Mode", cell: (row) => <ModeBadge environment={row.environment} /> },
