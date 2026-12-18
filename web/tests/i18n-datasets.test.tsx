@@ -35,15 +35,28 @@ const ITEMS = [
   { ...BASE, ...HELD, id: "sample_panel", kind: "sample", source: null, market: null, venues: [], symbols: ["ALPHA"], state: "downloaded", memory_bytes: 112_000, cached: false },
   { ...BASE, ...NOT_HELD, ...MARKET, id: "okx_spot_1d", state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
   { ...BASE, ...NOT_HELD, ...MARKET, id: "okx_spot_1m", interval: "1m", state: "failed", error: "cannot reach okx.com: timed out", refreshable: false, memory_bytes: null, cached: false },
+  { ...BASE, ...HELD, id: "acme.vn_1d", kind: "venue", symbols: ["FPT"], state: "downloaded", memory_bytes: 1_000, cached: false, tier: "community", owner: "acme", plugin: "acme/vn" },
   { ...BASE, ...NOT_HELD, id: "dnse_stock_1d", kind: "market", source: "dnse", market: null, venues: [{ source: "dnse", market: "hose" }], market_id: "dnse_stock", broker: "dnse", broker_name: "DNSE", type: "stock", listed: [], state: "not_downloaded", refreshable: false, memory_bytes: null, cached: false },
 ];
 const SOURCES = [
   { id: "dnse", name: "DNSE", description: "", notes: [], markets: [{ id: "hose", name: "HOSE stocks", intervals: ["1d"], default_scale: null, description: "HOSE", currency: "VND", domestic: true, kind: "stock", profile: null, suffix: "", timezone: "Asia/Ho_Chi_Minh", tradable: true }] },
 ];
 
+const CACHE = {
+  budget_bytes: 500_000_000, budget_from: "default", machine_bytes: 17_179_869_184, total_bytes: 146_000_000,
+  processes: [{
+    pid: 41822, kind: "server", answering: true, started: "2026-12-07T07:58:02Z", updated: "2026-12-07T07:58:02Z",
+    budget_bytes: 500_000_000, used_bytes: 146_000_000, hits: 12, misses: 3, evictions: 0, too_large: 1, load_ms: 40,
+    entries: [{ dataset: "btc_1d", bytes: 146_000_000 }],
+  }],
+};
+const CONFIG = { cache_budget_mb: 500, sql_memory_mb: 256, sql_timeout_s: 10, from: { cache_budget_mb: "default", sql_memory_mb: "env", sql_timeout_s: "default" } };
+
 const transport: Transport = {
   async run(argv) {
     if (argv[0] === "data" && argv[1] === "list") return ok({ items: ITEMS });
+    if (argv.join(" ") === "data cache status") return ok(CACHE);
+    if (argv.join(" ") === "config show") return ok(CONFIG);
     if (argv[0] === "sources" && argv[1] === "list") return ok({ items: SOURCES });
     if (argv[0] === "sources" && argv[1] === "groups") return ok({ items: [] });
     if (argv[0] === "sources" && argv[1] === "symbols") return ok({ items: [{ symbol: "FPT", name: "FPT Corp", exchange: "HOSE", kind: "stock", tradable: true }] });
@@ -109,7 +122,8 @@ function missing(texts: readonly string[], data: readonly string[]): string[] {
   return texts.filter((text) => !exempt(text) && !data.some((item) => text.includes(item)) && translate(text, "vi") === text).sort();
 }
 
-const DATA = ["1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sample_panel", "okx_spot_1d", "okx_spot_1m", "dnse_stock_1d", "okx spot-usdt", "binance spot-usdt", "dnse hose", "cannot reach okx.com", "FPT", "HOSE", "BTC-USDT", "OKX", "Binance"];
+// "Panel" and "Server {n} MB" read the same in Vietnamese: their entries keep the word.
+const DATA = ["Panel", "Server 146 MB", "dnse", "okx", "acme.vn_1d", "acme", "41822", "1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sample_panel", "okx_spot_1d", "okx_spot_1m", "dnse_stock_1d", "okx spot-usdt", "binance spot-usdt", "dnse hose", "cannot reach okx.com", "FPT", "HOSE", "BTC-USDT", "OKX", "Binance"];
 
 describe("English stays the default", () => {
   it("Datasets", async () => {
@@ -180,6 +194,20 @@ describe("every text of the screens has a Vietnamese entry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
     await screen.findByRole("dialog");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Import" }));
+    texts.push(...textsOf(document.body));
+    expect(missing(texts, DATA)).toEqual([]);
+  });
+
+  it("the list's Filter menu, a community dataset and the Storage panel with its Clear question", async () => {
+    renderAt("en", "/research/datasets?panel=storage");
+    await screen.findByText("acme.vn_1d");
+    await screen.findByText(/^Data in memory/);
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    await screen.findByRole("menu");
+    const texts = textsOf(document.body);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await screen.findByRole("dialog", { name: "Clear the cache?" });
     texts.push(...textsOf(document.body));
     expect(missing(texts, DATA)).toEqual([]);
   });

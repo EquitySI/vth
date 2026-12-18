@@ -6,34 +6,50 @@ import { heldText, missingOf, sourcesOf, venueLabel } from "./format";
 
 export const ALL = "all";
 
-/** The view of the list as its address has it: a key at its default is left out. */
+/** The view of the list as its address has it: a key at its default is left out. A filter holds the values picked
+ * (`state=downloaded,failed`); none picked shows every row. `panel=storage` opens the Storage panel. */
 export type ListView = {
-  state: string;
-  venue: string;
-  interval: string;
-  kind: string;
+  state: string[];
+  venue: string[];
+  interval: string[];
+  kind: string[];
+  source: string[];
   q: string;
   sort: string;
   dir: string;
+  panel: string;
 };
 
-export const LIST_DEFAULTS: ListView = { state: ALL, venue: ALL, interval: ALL, kind: ALL, q: "", sort: "", dir: "asc" };
+export const LIST_DEFAULTS: ListView = { state: [], venue: [], interval: [], kind: [], source: [], q: "", sort: "", dir: "asc", panel: "" };
 
 export const STATES: readonly DatasetState[] = ["downloaded", "not_downloaded", "downloading", "failed"];
 export const KINDS: readonly DatasetKind[] = ["market", "venue", "panel", "import", "sample"];
+
+/** Where a dataset comes from (`tier` of its row, from the plugin that installed it): official, or community. */
+export type SourceTier = "official" | "community";
+export const TIERS: readonly SourceTier[] = ["official", "community"];
+
+/** The `tier`, `owner` and `plugin` of a row of `data list` (`services/dataset_tier.py`); an older server leaves them out. */
+export type Sourced = { tier?: SourceTier | null; owner?: string | null; plugin?: string | null };
+
+export const tierOf = (row: DatasetRow & Sourced): SourceTier => (row.tier === "community" ? "community" : "official");
 
 /** The columns a sort can name (`sort=<column>`). */
 export const SORT_COLUMNS = ["dataset", "venue", "bar", "symbols", "end", "size", "memory", "state"] as const;
 export type SortColumn = (typeof SORT_COLUMNS)[number];
 
-/** A value of the address that the list does not know counts as its default: a broken link opens the whole list. */
+const known = (values: readonly string[], allowed: readonly string[]): string[] => values.filter((value) => allowed.includes(value));
+
+/** A value of the address that the list does not know is dropped: a broken link opens the whole list. */
 export function cleanView(view: ListView): ListView {
   return {
     ...view,
-    state: view.state === ALL || (STATES as readonly string[]).includes(view.state) ? view.state : ALL,
-    kind: view.kind === ALL || (KINDS as readonly string[]).includes(view.kind) ? view.kind : ALL,
+    state: known(view.state, STATES),
+    kind: known(view.kind, KINDS),
+    source: known(view.source, TIERS),
     sort: isSortColumn(view.sort) ? view.sort : "",
     dir: view.dir === "desc" ? "desc" : "asc",
+    panel: view.panel === "storage" ? "storage" : "",
   };
 }
 
@@ -47,16 +63,19 @@ function searchable(row: DatasetRow): string {
 }
 
 export function matches(row: DatasetRow, view: ListView): boolean {
-  if (view.state !== ALL && row.state !== view.state) {
+  if (view.state.length > 0 && !view.state.includes(row.state)) {
     return false;
   }
-  if (view.kind !== ALL && row.kind !== view.kind) {
+  if (view.kind.length > 0 && !view.kind.includes(row.kind)) {
     return false;
   }
-  if (view.interval !== ALL && row.interval !== view.interval) {
+  if (view.interval.length > 0 && !view.interval.includes(row.interval)) {
     return false;
   }
-  if (view.venue !== ALL && !sourcesOf(row).includes(view.venue)) {
+  if (view.venue.length > 0 && !sourcesOf(row).some((source) => view.venue.includes(source))) {
+    return false;
+  }
+  if (view.source.length > 0 && !view.source.includes(tierOf(row))) {
     return false;
   }
   const query = view.q.trim().toLowerCase();
@@ -108,7 +127,10 @@ export const shown = (rows: readonly DatasetRow[], view: ListView): DatasetRow[]
 
 /** Whether any filter is on (a sort is not one). */
 export const filtered = (view: ListView): boolean =>
-  view.state !== ALL || view.venue !== ALL || view.interval !== ALL || view.kind !== ALL || view.q.trim() !== "";
+  view.state.length + view.venue.length + view.interval.length + view.kind.length + view.source.length > 0 || view.q.trim() !== "";
+
+/** Every filter off, the search empty: the sort and the panel stay. */
+export const NO_FILTERS: Partial<ListView> = { state: [], venue: [], interval: [], kind: [], source: [], q: "" };
 
 export interface Counts {
   downloaded: number;
@@ -151,7 +173,7 @@ export const symbolsText = (row: DatasetRow): string => (row.kind === "market" ?
 
 /** The empty text of a filtered list: "Downloaded" has its own (Spec 16 section 18.12). */
 export function emptyText(view: ListView): string {
-  return view.state === "downloaded" && view.venue === ALL && view.interval === ALL && view.kind === ALL && view.q.trim() === ""
+  return view.state.length === 1 && view.state[0] === "downloaded" && !filtered({ ...view, state: [] })
     ? "No dataset is downloaded yet. Pick one below and Download it."
     : "No dataset matches these filters.";
 }
