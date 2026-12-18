@@ -4,7 +4,7 @@ import type { StrategiesView as StrategiesContent } from "../../design/contract/
 import { useAddressSync } from "../shared/addressSync";
 import { useResource } from "../shared/resource";
 import { changedRows, listAddressOf, listPlaceOf, type ListPlace, type RowMark } from "./model";
-import { PAGE, StrategiesView } from "./StrategiesView";
+import { PAGE, StrategiesView, type StrategiesViewProps } from "./StrategiesView";
 
 // S-39 as a container: `strategies list`, read again every 30 s while the page is open.
 
@@ -17,9 +17,11 @@ export interface StrategiesProps {
   /** `replace` for a filter: it is not a place to go back to. */
   navigate: (address: string, options?: { replace?: boolean | undefined }) => void;
   refreshMs?: number | undefined;
+  /** The period of the address (Research's period filter), drawn in the header. */
+  periodFilter?: StrategiesViewProps["periodFilter"];
 }
 
-export function Strategies({ api, now, query, navigate, refreshMs = REFRESH_MS }: StrategiesProps) {
+export function Strategies({ api, now, query, navigate, refreshMs = REFRESH_MS, periodFilter }: StrategiesProps) {
   const [place, setPlace] = useState<ListPlace>(() => listPlaceOf(query));
   const [limit, setLimit] = useState(PAGE);
   const [fresh, setFresh] = useState<Record<string, RowMark>>({});
@@ -54,6 +56,7 @@ export function Strategies({ api, now, query, navigate, refreshMs = REFRESH_MS }
   return (
     <StrategiesView
       state={resource.state}
+      periodFilter={periodFilter}
       place={place}
       fresh={fresh}
       limit={limit}

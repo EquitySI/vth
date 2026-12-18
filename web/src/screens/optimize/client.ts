@@ -96,7 +96,7 @@ export function bodyOf(request: OptimizeRequest, dataset: string | null): Optimi
   };
 }
 
-const splitOf = (request: Record<string, unknown>): Split => {
+export const splitOf = (request: Record<string, unknown>): Split => {
   if (request.no_split === true) {
     return { mode: "off", value: null };
   }
@@ -107,7 +107,7 @@ const splitOf = (request: Record<string, unknown>): Split => {
   return { mode: "fraction", value: Math.round((1 - frac) * 1e4) / 1e4 };
 };
 
-const numberOrNull = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+export const numberOrNull = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
 /** The overfitting indicators of a finished optimization, as `runs show` stores them in its metrics. */
 export function summaryOf(metrics: Record<string, unknown> | null): OverfitSummary | null {

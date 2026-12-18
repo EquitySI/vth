@@ -22,6 +22,7 @@ import {
   type Column,
   type Device,
 } from "../../design/primitives";
+import { storeTotalOf, type PeriodFilter } from "../research-home/periodLists";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount, formatDuration, plural } from "../shared/format";
 import { AppRuns } from "./AppRuns";
@@ -35,6 +36,8 @@ import { COMPARE_LIMIT, MIN_COMPARE, hasFilters, pageCount } from "./runsModel";
 
 export interface RunsViewProps {
   state: ScreenState<RunsContent>;
+  /** The period of the address: its control in the header, and what an empty period says. */
+  periodFilter?: PeriodFilter | undefined;
   /** Runs that changed while the list was open: marked New or Updated. */
   fresh?: Readonly<Record<string, RunsMark>>;
   /** The runs picked for Compare. */
@@ -146,8 +149,20 @@ function RunsList(props: RunsViewProps) {
   const counted = page.total === 0 ? "No runs match" : `${plural(page.total, "run")}${filtered ? " match" : ""}`;
   const paged = page.total > 0 ? `, page ${formatCount(page.page)} of ${formatCount(pages)}` : "";
   const subtitle = state.status === "empty" ? undefined : `${counted}${paged}. Updated ${formatAgo(state.fetched_at, now)}.`;
-  const aside = state.stale && !state.error ? <Spinner label="Updating the runs" /> : null;
+  const aside = (
+    <>
+      {state.stale && !state.error ? <Spinner label="Updating the runs" /> : null}
+      {props.periodFilter?.control}
+    </>
+  );
 
+  if (state.status === "empty" && props.periodFilter?.narrowing && storeTotalOf(page) !== 0) {
+    return (
+      <Screen title="Runs" aside={aside}>
+        {props.periodFilter.empty}
+      </Screen>
+    );
+  }
   if (state.status === "empty") {
     return (
       <Screen title="Runs" aside={aside}>

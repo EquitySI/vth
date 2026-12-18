@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunDetailView as RunDetailContent, RunsApi, RunsEvent } from "../../design/contract/runs";
+import { guard } from "../runs/client";
+import { runReturns } from "../../api/research";
 import { useResource } from "../shared/resource";
 import { RunDetailView } from "./RunDetailView";
 import {
@@ -11,9 +13,10 @@ import {
   withTrades,
   type RunDetailModel,
 } from "./runDetailModel";
+import { useRunReturns, type ReadReturns } from "./useRunReturns";
 
-// S-09 as a container: loads one run, reads it again every 10 s while it runs, pages the trades and deletes the run.
-// All the looks are in RunDetailView.
+// S-09 as a container: loads one run, reads it again every 10 s while it runs, reads its daily returns once it has a
+// result (the three curves), pages the trades and deletes the run. All the looks are in RunDetailView.
 
 export interface RunDetailProps {
   api: RunsApi;
@@ -22,12 +25,20 @@ export interface RunDetailProps {
   now: () => string;
   /** Go to an address of this app. */
   onNavigate: (address: string) => void;
+  /** Reads the daily returns of a run (`runs series --what returns`); tests give their own. */
+  readReturns?: ReadReturns | undefined;
 }
+
+const READ_RETURNS: ReadReturns = (id, signal) =>
+  guard(async () => {
+    signal.throwIfAborted();
+    return runReturns(id);
+  }, "runs series");
 
 /** A running run is read again this often, with no mark (Spec 16 sections 17.6 and 18.8). */
 export const RUNNING_REREAD_MS = 10_000;
 
-export function RunDetail({ api, id, now, onNavigate }: RunDetailProps) {
+export function RunDetail({ api, id, now, onNavigate, readReturns = READ_RETURNS }: RunDetailProps) {
   const [local, dispatch] = useReducer(runDetailReducer, initialLocal);
   const finishedWhileOpen = useRef(false);
   const [going, setGoing] = useState(false);
@@ -84,6 +95,9 @@ export function RunDetail({ api, id, now, onNavigate }: RunDetailProps) {
     );
   };
 
+  const shown = resource.state.data?.detail.run;
+  const returns = useRunReturns(readReturns, id, shown?.state === "succeeded" && shown.kind !== "optimization", now);
+
   const state: ScreenState<RunDetailContent> = { ...resource.state, data: resource.state.data?.detail ?? null };
   const alpha = resource.state.data?.detail.run.alpha;
   return (
@@ -96,6 +110,8 @@ export function RunDetail({ api, id, now, onNavigate }: RunDetailProps) {
       confirmDelete={local.confirmDelete}
       deleting={local.deleting}
       onRetry={resource.retry}
+      returns={returns.state}
+      onRetryReturns={returns.retry}
       onTradesPage={loadTrades}
       onRunAgain={() => onNavigate(`/research/alphas/${alpha ?? ""}?from=${id}`)}
       onAskDelete={() => dispatch({ type: "askDelete" })}

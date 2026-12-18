@@ -134,6 +134,9 @@ const transport: Transport = {
     }
     if (key(argv) === "runs series") {
       const leg = flag(argv, "--leg");
+      if (flag(argv, "--what") === "returns") {
+        return ok({ timezone: "Asia/Ho_Chi_Minh", currency: "VND", initial_cash: 1000, days: 4, date: TIMES.map((time) => time.slice(0, 10)), equity: [1000, 1040, 990, 1183.4], return: [0, 0.04, -0.0481, 0.1954] });
+      }
       if (flag(argv, "--what") === "equity") {
         const scale = leg === "stocks" ? 800 : leg === "hedge" ? 200 : 1000;
         return ok({ datetime: TIMES, equity: [1, 1.04, 0.99, 1.1834].map((v) => v * scale), drawdown: [0, 0, -0.0481, 0], cash: [1, 1, 1, 1] });
@@ -188,8 +191,9 @@ describe("a book run", () => {
     expect(text(strip.textContent)).toContain("1.42");
     expect(text(strip.textContent)).toContain("CAGR");
     expect(text(strip.textContent)).toContain("480, 250 a year, in VND");
-    expect(await screen.findByRole("slider", { name: "Values of Book equity" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Values of Book drawdown" })).toBeInTheDocument();
+    // The book's three curves on one axis, from its daily returns (`runs series --what returns`).
+    expect(await screen.findByRole("slider", { name: "Values of Run r_book0001" })).toBeInTheDocument();
+    expect(screen.getByText("Book performance")).toBeInTheDocument();
     const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
     expect(headings.indexOf("Book")).toBeGreaterThan(-1);
     expect(headings.indexOf("Book")).toBeLessThan(headings.indexOf("Legs"));
@@ -197,10 +201,11 @@ describe("a book run", () => {
     expect(headings.indexOf("Leg stocks")).toBeLessThan(headings.indexOf("Leg hedge"));
     expect(screen.getByText("2 legs, each with its own profile, account and currency")).toBeInTheDocument();
     expect(screen.getByText("Book events")).toBeInTheDocument();
-    expect(screen.getByText("Hedge sizing rounds half away from zero.")).toBeInTheDocument();
+    // The run page has no assumptions panel (UX-08e): the book's assumptions are not drawn.
+    expect(screen.queryByText("Hedge sizing rounds half away from zero.")).toBeNull();
   });
 
-  it("reads each leg's curve with --leg and --max-points 600, and the book's own curve", async () => {
+  it("reads each leg's curve with --leg and --max-points 600, and the book's daily returns", async () => {
     open();
     await screen.findByRole("group", { name: "Result of leg hedge" });
     const series = calls("runs series").map((argv) => argv.slice(2));
@@ -209,6 +214,7 @@ describe("a book run", () => {
         ["r_book0001", "--what", "equity", "--max-points", "600"],
         ["r_book0001", "--what", "equity", "--leg", "stocks", "--max-points", "600"],
         ["r_book0001", "--what", "equity", "--leg", "hedge", "--max-points", "600"],
+        ["r_book0001", "--what", "returns"],
       ]),
     );
     expect(await screen.findByRole("slider", { name: "Values of Leg stocks equity" })).toBeInTheDocument();
@@ -261,12 +267,11 @@ describe("a book run", () => {
     expect(await within(hedge).findByText("The curve of leg hedge did not load")).toBeInTheDocument();
     expect(within(hedge).getByText(/the series equity@hedge is not stored/)).toBeInTheDocument();
     expect(within(hedge).getByText(/The book and the other leg are not affected/)).toBeInTheDocument();
-    // The book, its curve, the other leg and this leg's metrics stay.
+    // The book, its curves, the other leg and this leg's metrics stay.
     expect(screen.getByRole("group", { name: "Result of the book of r_book0001" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Values of Book equity" })).toBeInTheDocument();
+    expect(await screen.findByRole("slider", { name: "Values of Run r_book0001" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Values of Leg stocks equity" })).toBeInTheDocument();
     expect(within(hedge).getByRole("group", { name: "Result of leg hedge" })).toBeInTheDocument();
-    expect(screen.getByText(/The curve of hedge is missing here: see its card below/)).toBeInTheDocument();
   });
 
   it("draws the loading parts of the run with their names on the first read, then the book", async () => {
