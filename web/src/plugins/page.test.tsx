@@ -80,11 +80,12 @@ describe("a JS plugin tab on the PC", () => {
     view(<JsPluginPage />);
     expect(await screen.findByText(/boom/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Retry now" })).toBeInTheDocument();
-    expect(screen.getByText("equitysi/demo 1.0.0")).toBeInTheDocument();
+    expect(screen.getByText("v1.0.0")).toBeInTheDocument();
+    expect(screen.getByText("Crashed")).toBeInTheDocument();
   });
   it("opens only the plugin of the owner in the address", async () => {
     view(<JsPluginPage />, "/plugins/someone/demo");
-    expect(await screen.findByText("No JS plugin someone/demo is installed")).toBeInTheDocument();
+    expect(await screen.findByText("someone/demo is not installed")).toBeInTheDocument();
   });
   it("lists the installed plugins the catalog does not list, by id, with Open", async () => {
     items = [ITEM, row("kimnt93/local")];

@@ -2,30 +2,22 @@ import { useState } from "react";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../api/cli";
 import { jsPluginAddress, type JsPluginItem } from "../api/plugins";
-import { Badge, Notice, Screen, Skeleton, Stack, Text } from "../design/primitives";
+import { Notice, PluginFrame } from "../design/primitives";
 import type { Run, RunState } from "./host";
 import { JsPluginFrame } from "./JsPluginFrame";
+import { captionOf, ChromeBroken, ChromeFailed, ChromeLoading, ChromeNotInstalled, RemoveCommand, Status, TabBar, TabScreen } from "./TabChrome";
 import { useJsPlugins } from "./useJsPlugins";
 import { runtimeOf } from "./worker/runtime";
 import { WorkerPluginFrame } from "./worker/WorkerPluginFrame";
 
-const LABEL: Record<RunState, string> = {
-  loading: "Loading",
-  running: "Running",
+const TITLE: Partial<Record<RunState, string>> = {
   disconnected: "Disconnected",
-  blocked: "Blocked by policy",
-  crashed: "Stopped",
-};
-const TONE: Record<RunState, "info" | "success" | "warning" | "danger"> = {
-  loading: "info",
-  running: "success",
-  disconnected: "warning",
-  blocked: "danger",
-  crashed: "danger",
+  blocked: "Blocked host",
+  crashed: "The plugin crashed",
 };
 const HELP: Partial<Record<RunState, string>> = {
-  disconnected: "The plugin says its connection is down; it tries again by itself.",
-  blocked: "The plugin tried to reach a place its manifest does not list, and the sandbox stopped it.",
+  disconnected: "The plugin says its connection is down; it tries again by itself. What it drew stays, in grey.",
+  blocked: "The plugin tried to reach a place its manifest does not list, and the sandbox stopped it. Nothing was sent.",
   crashed: "The plugin threw an error, sent a message the host dropped, or sent nothing for 30 seconds.",
 };
 
@@ -50,11 +42,7 @@ export function JsPluginRedirect() {
   const { search } = useLocation();
   const plugins = useJsPlugins();
   if (plugins.isPending) {
-    return (
-      <Screen title="Plugin">
-        <Skeleton label="Loading the plugin" shape="rows" rows={3} />
-      </Screen>
-    );
+    return <ChromeLoading id={name} />;
   }
   return <Navigate to={`${jsPluginAddress(legacyTarget(plugins.data ?? [], name))}${search}`} replace />;
 }
@@ -80,48 +68,20 @@ export function JsPluginPage() {
   const item = plugins.data?.find((row) => row.id === id);
 
   if (plugins.isPending) {
-    return (
-      <Screen title="Plugin">
-        <Skeleton label="Loading the plugin" shape="rows" rows={3} />
-      </Screen>
-    );
+    return <ChromeLoading id={id} />;
   }
   if (plugins.isError) {
-    return (
-      <Screen title="Plugin">
-        <Notice tone="danger" title="The JS plugins did not load" action={{ label: "Try again", onPress: () => void plugins.refetch() }}>
-          {errorText(plugins.error)}
-        </Notice>
-      </Screen>
-    );
+    return <ChromeFailed id={id} error={errorText(plugins.error)} onRetry={() => void plugins.refetch()} />;
   }
   if (!item) {
-    return (
-      <Screen title="Plugin">
-        <Notice tone="warning" title={`No JS plugin ${id} is installed`}>
-          Install one with a command in a terminal; the Plugins page, tab JS plugins, shows the command.
-        </Notice>
-      </Screen>
-    );
+    return <ChromeNotInstalled id={id} />;
   }
   if (item.status !== "ok") {
-    return (
-      <Screen title={item.title}>
-        <Notice tone="danger" title="This plugin does not load">
-          {item.error ?? "Its manifest or files are not valid."}
-        </Notice>
-      </Screen>
-    );
+    return <ChromeBroken item={item} error={item.error ?? "Its manifest or files are not valid."} onReload={() => void plugins.refetch()} />;
   }
   const runtime = runtimeOf(item.entry);
   if (runtime === null) {
-    return (
-      <Screen title={item.title}>
-        <Notice tone="danger" title="This plugin does not load">
-          Its entry is neither a page (.html) nor a script (.js).
-        </Notice>
-      </Screen>
-    );
+    return <ChromeBroken item={item} error="Its entry is neither a page (.html) nor a script (.js)." onReload={() => void plugins.refetch()} />;
   }
   const restart = run.state === "crashed" || run.state === "blocked";
   const startAgain = () => {
@@ -136,35 +96,22 @@ export function JsPluginPage() {
   // A worker's frame says itself why it stopped, with its own Retry.
   const help = runtime === "worker" && run.state === "crashed" ? undefined : HELP[run.state];
   const key = `${item.id}@${item.version}@${item.commit ?? ""}@${frameKey}`;
+  const crashed = run.state === "crashed";
   return (
-    <Screen
-      title={title ?? item.title}
-      subtitle={`${item.id} ${item.version}`}
-      aside={
-        <Stack direction="row" gap={2} align="center" wrap>
-          <Badge label={LABEL[run.state]} tone={TONE[run.state]} dot announce />
-          <Badge quiet label={item.connect.length === 0 ? "No network" : `Connects to ${item.connect.join(", ")}`} icon="lock" />
-        </Stack>
-      }
-    >
-      <Stack gap={3}>
-        <Text size="sm" tone="muted">
-          {item.sends}
-        </Text>
-        {live ? (
-          <Notice tone="warning" icon="lock" title="LIVE account, read only">
-            This plugin shows a LIVE broker account. It can read the account and cannot place, change or cancel an order.
-          </Notice>
-        ) : null}
-        {help ? (
-          <Notice
-            tone={TONE[run.state] === "danger" ? "danger" : "warning"}
-            title={LABEL[run.state]}
-            action={{ label: "Retry now", onPress: retry }}
-          >
-            {run.detail ? `${help} ${run.detail}` : help}
-          </Notice>
-        ) : null}
+    <TabScreen title={title ?? item.title}>
+      <TabBar item={item} status={<Status state={run.state} />} urgent={crashed} busy={run.state === "loading" && frameKey > 0} onReload={startAgain} />
+      {live ? (
+        <Notice tone="warning" icon="lock" title="LIVE account, read only">
+          This plugin shows a LIVE broker account. It can read the account and cannot place, change or cancel an order.
+        </Notice>
+      ) : null}
+      {help ? (
+        <Notice tone={run.state === "disconnected" ? "warning" : "danger"} title={TITLE[run.state] ?? ""} action={{ label: "Retry now", onPress: retry }}>
+          {run.detail ? `${help} ${run.detail}` : help}
+        </Notice>
+      ) : null}
+      {crashed ? <RemoveCommand id={item.id} /> : null}
+      <PluginFrame label="Plugin frame" caption={captionOf(item, runtime === "worker")} dimmed={run.state === "disconnected"} busy={run.state === "loading"}>
         {runtime === "worker" ? (
           <WorkerPluginFrame
             key={key}
@@ -178,7 +125,7 @@ export function JsPluginPage() {
             onLive={() => setLive(true)}
           />
         ) : (
-          <div style={{ height: "calc(100vh - 260px)", minHeight: 480 }}>
+          <div style={{ height: "calc(100vh - 300px)", minHeight: 480 }}>
             <JsPluginFrame
               key={key}
               item={item}
@@ -191,7 +138,7 @@ export function JsPluginPage() {
             />
           </div>
         )}
-      </Stack>
-    </Screen>
+      </PluginFrame>
+    </TabScreen>
   );
 }
