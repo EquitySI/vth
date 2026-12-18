@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -372,6 +373,27 @@ def test_a_version_1_store_is_migrated_and_keeps_its_devices(tmp_path: Path) -> 
     assert {"devices", "pair_codes", "nodes"} <= tables
     RemoteStore(db_path)  # opening again changes nothing
     assert len(store.devices()) == 1
+
+
+def test_a_fresh_store_opened_by_four_threads_at_once_is_created_once(tmp_path: Path) -> None:
+    # A page reads several commands at once on a fresh home: each first open runs the schema
+    # steps, and a late one must not set the version back and run the migration twice.
+    for attempt in range(5):
+        db_path = tmp_path / f"home{attempt}" / "remote.sqlite3"
+        start = threading.Barrier(4)
+
+        def open_store(path: Path = db_path, barrier: threading.Barrier = start) -> None:
+            barrier.wait()
+            RemoteStore(path)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            opened = [executor.submit(open_store) for _ in range(4)]
+            for one in opened:
+                one.result()
+        store = RemoteStore(db_path)
+        assert store.devices() == []
+        with sqlite3.connect(db_path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_a_code_redeems_only_for_the_platforms_of_its_scope(tmp_path: Path) -> None:
