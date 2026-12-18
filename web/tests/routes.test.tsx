@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
 import { Alerts } from "../src/pages/Alerts";
 import { Alphas } from "../src/pages/Alphas";
+import { AlphaPageRoute } from "../src/screens/alpha-detail/AlphaPageRoute";
 import { BookForm } from "../src/pages/BookForm";
 import { Bots } from "../src/pages/Bots";
 import { BotWorkspace } from "../src/pages/BotWorkspace";
@@ -32,7 +33,6 @@ import { Setup } from "../src/pages/Setup";
 import { Strategies } from "../src/pages/Strategies";
 import { StrategyBuilder } from "../src/pages/StrategyBuilder";
 import { StrategyDetail } from "../src/pages/StrategyDetail";
-import { Studio } from "../src/pages/Studio";
 import { Trading } from "../src/pages/Trading";
 import { TradingLogs } from "../src/pages/TradingLogs";
 import { TradingOrders } from "../src/pages/TradingOrders";
@@ -69,7 +69,7 @@ const TREE: [string, string, ComponentType][] = [
   ["/research/summary", "/research/summary", ResearchSummary],
   ["/research/alphas", "/research/alphas", Alphas],
   ["/research/alphas/new", "/research/alphas/new", NewAlpha],
-  ["/research/alphas/ema_cross", "/research/alphas/:name", Studio],
+  ["/research/alphas/ema_cross", "/research/alphas/:name", AlphaPageRoute],
   ["/research/runs", "/research/runs", Runs],
   ["/research/runs/book", "/research/runs/book", BookForm],
   ["/research/runs/r_1", "/research/runs/:id", RunDetail],

@@ -43,9 +43,11 @@ export interface AlphaStudioProps {
   restore?: ((id: string, signal: AbortSignal) => Promise<MetricMap | null>) | undefined;
   /** A backtest finished: the address names its run. */
   onRun?: ((id: string) => void) | undefined;
+  /** Drawn in the Code tab of the alpha page, under the page's title. */
+  embedded?: boolean | undefined;
 }
 
-export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPanel, runId, restore, onRun }: AlphaStudioProps) {
+export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPanel, runId, restore, onRun, embedded }: AlphaStudioProps) {
   const [local, dispatch] = useReducer(studioReducer, undefined, () => initialStudioLocal());
   const generation = useRef(0);
   const resource = useResource<StudioModel>(
@@ -242,6 +244,7 @@ export function AlphaStudio({ api, name, universe, now, onNavigate, panel, onPan
 
   return (
     <StudioView
+      embedded={embedded}
       name={name}
       state={resource.state}
       local={local}
