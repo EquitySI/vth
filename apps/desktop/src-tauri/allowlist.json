@@ -604,6 +604,22 @@
     "stream": false
   },
   {
+    "name": "jobs cancel",
+    "stream": false
+  },
+  {
+    "name": "jobs list",
+    "stream": false
+  },
+  {
+    "name": "jobs retry",
+    "stream": true
+  },
+  {
+    "name": "jobs show",
+    "stream": false
+  },
+  {
     "name": "live drift",
     "stream": false
   },

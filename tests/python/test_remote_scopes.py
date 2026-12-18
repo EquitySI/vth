@@ -797,3 +797,32 @@ def test_the_phone_is_refused_the_desktop_worker() -> None:
         with pytest.raises(CommandForbidden) as phone:
             check(argv)
         assert phone.value.reason == "command"
+
+
+# -- distributed mode: the job registry (Spec 28 section 3.1) ------------------------------------
+
+_DISTRIBUTED = (
+    ["jobs", "list"],
+    ["jobs", "show", "jb_0123456789ab"],
+    ["jobs", "cancel", "jb_0123456789ab"],
+    ["jobs", "retry", "jb_0123456789ab"],
+)
+
+
+@pytest.mark.parametrize("argv", _DISTRIBUTED, ids=lambda argv: " ".join(argv[:2]))
+def test_jobs_are_refused_to_the_phone(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:2])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED and path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"
+
+
+def test_the_bots_read_jobs_ask_to_cancel_and_never_retry() -> None:
+    from vector_trading.services.bots.scopes import FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY
+
+    assert {"jobs list", "jobs show"} <= FATHER_ALLOWED
+    assert "jobs cancel" in FATHER_CONFIRM
+    assert "jobs retry" in FATHER_DENY

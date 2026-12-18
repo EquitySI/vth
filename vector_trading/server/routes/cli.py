@@ -26,7 +26,9 @@ from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
+from vector_trading.server.routes import cli_jobs
 from vector_trading.server.running import RunningCalls
+from vector_trading.services.job_registry import JOB_ID_RE, REQUEST_ID_RE
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
@@ -37,15 +39,18 @@ router = APIRouter(prefix="/cli", tags=["cli"])
 _CALLS: dict[str, Any] = {}
 
 
+_REQUEST_ID = Field(None, pattern=REQUEST_ID_RE.pattern, description="Replays a repeated call.")
+
+
 class CliCall(BaseModel):
     argv: list[str] = Field(description="The arguments after `vth`, for example ['runs', 'list'].")
     stdin: str | None = Field(None, description="Text a command reads from standard input.")
+    request_id: str | None = _REQUEST_ID
 
 
 CALL_ID_RE = re.compile(r"^c_[0-9a-f]{10}$")
 DETACHABLE = "chat send"
 GONE_POLL_SECONDS = 0.25
-CALL_NOT_FOUND_MSG = "this reply is no longer on the PC; reload the chat"
 
 
 class StreamCall(BaseModel):
@@ -54,8 +59,10 @@ class StreamCall(BaseModel):
     argv: list[str] | None = Field(None, description="The arguments after `vth`.")
     stdin: str | None = Field(None, description="Text a command reads from standard input.")
     detach: bool = Field(False, description="Keep the call running when the client goes away.")
-    attach: str | None = Field(None, description="The id of a detached call to attach to.")
+    attach: str | None = Field(None, description="The id of a detached call or a job to attach to.")
     after: int | None = Field(None, ge=0, description="Replay the events after this number.")
+    durable: bool = Field(False, description="Keep the job and its events past the client.")
+    request_id: str | None = _REQUEST_ID
 
     @model_validator(mode="after")
     def _one_form(self) -> StreamCall:
@@ -65,9 +72,9 @@ class StreamCall(BaseModel):
             if self.after is not None:
                 raise ValueError("after needs attach")
             return self
-        if self.argv is not None or self.stdin is not None or self.detach:
-            raise ValueError("attach takes no argv, stdin or detach")
-        if not CALL_ID_RE.fullmatch(self.attach):
+        if self.argv is not None or self.stdin is not None or self.detach or self.durable:
+            raise ValueError("attach takes no argv, stdin, detach or durable")
+        if not (CALL_ID_RE.fullmatch(self.attach) or JOB_ID_RE.fullmatch(self.attach)):
             raise ValueError("attach must be a call id")
         return self
 
@@ -95,7 +102,7 @@ def _shared(request: Request) -> runner.Shared:
         ctx.settings,
         ctx.store,
         ctx.http_factory,
-        extra={"jobs": ctx.jobs, "origin": origin},
+        extra={"jobs": ctx.jobs, "origin": origin, "job_registry": cli_jobs.registry_of(request)},
     )
 
 
@@ -117,18 +124,7 @@ def commands(request: Request) -> list[dict[str, Any]]:
     if is_remote and remote_state is not None:
         device = getattr(request.state, "device", None)
         client = request.client.host if request.client else "127.0.0.1"
-        dur = int((time.monotonic() - t0) * 1000)
-        remote_state.audit_log.write(
-            device_id=device.id if device else None,
-            route="commands",
-            command=None,
-            status=200,
-            ok=True,
-            code=None,
-            reason=None,
-            duration_ms=dur,
-            client=client,
-        )
+        _audit(remote_state, "commands", device.id if device else None, client, t0=t0)
 
     return rows
 
@@ -158,18 +154,17 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
     if is_remote:
         # Refuse request stdin (Spec 30 §3.9)
         if body.stdin is not None:
-            dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="cli",
-                    command=None,
+                _audit(
+                    remote_state,
+                    "cli",
+                    device_id,
+                    client_ip,
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",
                     reason="stdin",
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             raise CommandForbidden(command="", reason="stdin")
 
@@ -177,49 +172,64 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
         try:
             cmd_path = scopes.check(body.argv)
         except CommandForbidden as exc:
-            dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="cli",
+                _audit(
+                    remote_state,
+                    "cli",
+                    device_id,
+                    client_ip,
                     command=exc.command or None,
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",
                     reason=exc.reason,
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             raise
 
-    envelope = runner.run_in_process(
-        _root(),
-        body.argv,
-        shared=_shared(request),
-        stdin=stdin_val,
-        gone=gone,
-        actor=_actor(device_id),
+    job = cli_jobs.track(
+        request, body.argv, stdin_val, stream=False, request_id=body.request_id, device_id=device_id
     )
-    dur = int((time.monotonic() - t0) * 1000)
+    envelope = (
+        job.replay(gone)
+        if job.existing is not None
+        else job.run(
+            lambda token: runner.run_in_process(
+                _root(),
+                body.argv,
+                shared=_shared(request),
+                cancel=token,
+                stdin=stdin_val,
+                gone=gone,
+                actor=_actor(device_id),
+            )
+        )
+    )
 
     if is_remote and remote_state is not None:
         ok = bool(envelope.get("ok", False))
         err_code = None
         if not ok and isinstance(envelope.get("error"), dict):
             err_code = envelope["error"].get("code")
-        remote_state.audit_log.write(
-            device_id=device_id,
-            route="cli",
-            command=cmd_path,
-            status=200,
-            ok=ok,
-            code=err_code,
-            reason=None,
-            duration_ms=dur,
-            client=client_ip,
+        _audit(
+            remote_state, "cli", device_id, client_ip, command=cmd_path, ok=ok, code=err_code, t0=t0
         )
 
     return JSONResponse(content=_plain(envelope))
+
+
+def _audit(
+    state: RemoteState | None, route: str, device_id: str | None, client: str, **fields: Any
+) -> None:
+    """One line of the remote audit log (Spec 30 section 3.10); nothing in normal mode."""
+    if state is None:
+        return
+    t0 = fields.pop("t0")
+    line = {"command": None, "status": 200, "ok": True, "code": None, "reason": None, **fields}
+    duration = int((time.monotonic() - t0) * 1000)
+    state.audit_log.write(
+        device_id=device_id, route=route, duration_ms=duration, client=client, **line
+    )
 
 
 def _actor(device_id: str | None) -> str | None:
@@ -244,6 +254,12 @@ def stream(body: StreamCall, request: Request) -> Any:
     client_ip = request.client.host if request.client else "127.0.0.1"
     device_id = device.id if device is not None else None
 
+    if body.attach is not None and JOB_ID_RE.fullmatch(body.attach):
+        return cli_jobs.attach_response(request, body.attach, body.after or 0, is_remote)
+    if is_remote and body.durable:
+        return error_response(
+            kind="ConfigError", message="durable jobs exist only in normal mode", status_code=422
+        )
     if not is_remote and (body.detach or body.attach is not None):
         return error_response(
             kind="ConfigError",
@@ -251,7 +267,9 @@ def stream(body: StreamCall, request: Request) -> Any:
             status_code=422,
         )
     if body.attach is not None and remote_state is not None and device is not None:
-        return _attach(remote_state, device.id, body.attach, body.after or 0, client_ip, t0)
+        return cli_jobs.attach_call(
+            remote_state, device.id, body.attach, body.after or 0, client_ip, t0
+        )
     if body.argv is None:  # the validator guarantees it; keeps the type checker honest
         return error_response(kind="ConfigError", message="argv is required", status_code=422)
     argv: list[str] = body.argv
@@ -262,18 +280,17 @@ def stream(body: StreamCall, request: Request) -> Any:
     if is_remote:
         # 1. Refuse request stdin (Spec 30 §3.9)
         if body.stdin is not None:
-            dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="stream",
-                    command=None,
+                _audit(
+                    remote_state,
+                    "stream",
+                    device_id,
+                    client_ip,
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",
                     reason="stdin",
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             raise CommandForbidden(command="", reason="stdin")
 
@@ -283,35 +300,35 @@ def stream(body: StreamCall, request: Request) -> Any:
         try:
             cmd_path = scopes.check(argv)
         except CommandForbidden as exc:
-            dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="stream",
+                _audit(
+                    remote_state,
+                    "stream",
+                    device_id,
+                    client_ip,
                     command=exc.command or None,
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",
                     reason=exc.reason,
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             raise
 
         # Only a chat turn may outlive its client (Spec 30 §11.2).
         if body.detach and cmd_path != DETACHABLE:
-            dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="stream",
+                _audit(
+                    remote_state,
+                    "stream",
+                    device_id,
+                    client_ip,
                     command=cmd_path,
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",
                     reason="detach",
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             raise CommandForbidden(command=cmd_path or "", reason="detach")
 
@@ -320,17 +337,16 @@ def stream(body: StreamCall, request: Request) -> Any:
             with remote_state.lock:
                 active = remote_state.active_device_streams.get(device.id, set())
                 if len(active) >= 4:
-                    dur = int((time.monotonic() - t0) * 1000)
-                    remote_state.audit_log.write(
-                        device_id=device_id,
-                        route="stream",
+                    _audit(
+                        remote_state,
+                        "stream",
+                        device_id,
+                        client_ip,
                         command=cmd_path,
                         status=429,
                         ok=False,
                         code="TOO_MANY_CALLS",
-                        reason=None,
-                        duration_ms=dur,
-                        client=client_ip,
+                        t0=t0,
                     )
                     return error_response(
                         kind="TOO_MANY_CALLS",
@@ -339,9 +355,20 @@ def stream(body: StreamCall, request: Request) -> Any:
                         details={"limit": "4"},
                     )
 
+    job = cli_jobs.track(
+        request,
+        argv,
+        stdin_val,
+        stream=True,
+        request_id=body.request_id,
+        device_id=device_id,
+        durable=body.durable,
+    )
+    if job.existing is not None:
+        return cli_jobs.replay_response(request, job)
     shared = _shared(request)
     # A chat turn belongs to the server: a client that goes away does not stop it (Spec 29 §6).
-    outlives_client = " ".join(argv[:2]) == DETACHABLE
+    outlives_client = " ".join(argv[:2]) == DETACHABLE or body.durable
     running_calls: RunningCalls | None = getattr(request.app.state, "running_calls", None)
     call_id = "c_" + secrets.token_hex(5)
     token = _core.CancelToken()
@@ -351,17 +378,17 @@ def stream(body: StreamCall, request: Request) -> Any:
         try:
             remote_state.detached.register(call_id, device.id, cmd_path or "", token)
         except CallLimitReached as exc:
-            dur = int((time.monotonic() - t0) * 1000)
-            remote_state.audit_log.write(
-                device_id=device_id,
-                route="stream",
+            job.abandon("TOO_MANY_CALLS", str(exc))
+            _audit(
+                remote_state,
+                "stream",
+                device_id,
+                client_ip,
                 command=cmd_path,
                 status=429,
                 ok=False,
                 code="TOO_MANY_CALLS",
-                reason=None,
-                duration_ms=dur,
-                client=client_ip,
+                t0=t0,
             )
             return error_response(
                 kind="TOO_MANY_CALLS",
@@ -382,6 +409,7 @@ def stream(body: StreamCall, request: Request) -> Any:
     emit: Callable[[dict[str, Any]], None] = events.put
     if detached and remote_state is not None:
         emit = functools.partial(remote_state.detached.emit, call_id)
+    emit = job.wrap(emit)
 
     stop_watcher = threading.Event()
     gone = threading.Event()
@@ -417,33 +445,38 @@ def stream(body: StreamCall, request: Request) -> Any:
             }
             if detached:
                 first["detached"] = True
+            if job.job_id is not None and not is_remote:
+                first["job_id"] = job.job_id
             emit(first)
-            envelope = runner.run_in_process(
-                _root(),
-                argv,
-                shared=shared,
-                emit=emit,
-                cancel=token,
-                stdin=stdin_val,
-                gone=gone.is_set,
-                actor=_actor(device_id),
+            envelope = job.run(
+                lambda tok: runner.run_in_process(
+                    _root(),
+                    argv,
+                    shared=shared,
+                    emit=emit,
+                    cancel=tok,
+                    stdin=stdin_val,
+                    gone=gone.is_set,
+                    actor=_actor(device_id),
+                ),
+                token,
+                defer=True,
             )
-            dur = int((time.monotonic() - t0) * 1000)
             if is_remote and remote_state is not None:
                 ok = bool(envelope.get("ok", False))
                 err_code = None
                 if not ok and isinstance(envelope.get("error"), dict):
                     err_code = envelope["error"].get("code")
-                remote_state.audit_log.write(
-                    device_id=device_id,
-                    route="stream",
+                _audit(
+                    remote_state,
+                    "stream",
+                    device_id,
+                    client_ip,
                     command=cmd_path,
-                    status=200,
                     ok=ok,
                     code=err_code,
                     reason=remote_state.detached.reason(call_id) if detached else None,
-                    duration_ms=dur,
-                    client=client_ip,
+                    t0=t0,
                 )
             if (
                 not envelope.get("ok", False)
@@ -452,6 +485,7 @@ def stream(body: StreamCall, request: Request) -> Any:
                 emit({"event": "cancelled", "message": envelope["error"]["message"]})
             emit({"event": "result" if envelope.get("ok") else "error", **envelope})
         finally:
+            job.close()
             stop_watcher.set()
             if detached and remote_state is not None:
                 remote_state.detached.finish(call_id)
@@ -517,42 +551,6 @@ def stream(body: StreamCall, request: Request) -> Any:
     return StreamingResponse(watched(), media_type="application/x-ndjson")
 
 
-def _attach(
-    state: RemoteState, device_id: str, call_id: str, after: int, client_ip: str, t0: float
-) -> Any:
-    """Attach to a detached call of this device and replay after ``after`` (Spec 30 §11.5)."""
-
-    def audit(status: int, code: str | None, command: str | None) -> None:
-        state.audit_log.write(
-            device_id=device_id,
-            route="attach",
-            command=command,
-            status=status,
-            ok=status < 400,
-            code=code,
-            reason=None,
-            duration_ms=int((time.monotonic() - t0) * 1000),
-            client=client_ip,
-        )
-
-    try:
-        found = state.detached.attach(call_id, device_id, after)
-    except ValueError as exc:
-        audit(422, "ConfigError", None)
-        return error_response(kind="ConfigError", message=str(exc), status_code=422)
-    if found is None:
-        audit(404, "CALL_NOT_FOUND", None)
-        return error_response(kind="CALL_NOT_FOUND", message=CALL_NOT_FOUND_MSG, status_code=404)
-
-    def lines() -> Iterator[str]:
-        try:
-            yield from state.detached.lines(call_id, after, header=True)
-        finally:
-            audit(200, None, found.command)
-
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
-
-
 @router.post("/{call_id}/cancel")
 def cancel(call_id: str, request: Request) -> dict[str, Any]:
     """Cancel a streaming call (Spec 30 §3.9)."""
@@ -575,18 +573,7 @@ def cancel(call_id: str, request: Request) -> dict[str, Any]:
                 tok.cancel()
                 cancelled = True
 
-        dur = int((time.monotonic() - t0) * 1000)
-        remote_state.audit_log.write(
-            device_id=device_id,
-            route="cancel",
-            command=None,
-            status=200,
-            ok=True,
-            code=None,
-            reason=None,
-            duration_ms=dur,
-            client=client_ip,
-        )
+        _audit(remote_state, "cancel", device_id, client_ip, t0=t0)
     else:
         tok = _CALLS.get(call_id)
         if tok is not None:

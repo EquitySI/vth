@@ -524,6 +524,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "remote devices",
         "remote revoke",
         "remote status",
+        "jobs retry",
         "export keys create",
         "export keys list",
         "export keys show",
@@ -609,6 +610,7 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "update install",
         "bots shared-skills set",
         "bots shared-skills delete",
+        "jobs cancel",
     }
 )
 
@@ -616,6 +618,8 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
 FATHER_ALLOWED: frozenset[str] = frozenset(
     {
         "update check",
+        "jobs list",
+        "jobs show",
         "connectors list",
         "connectors show",
         "connectors log",

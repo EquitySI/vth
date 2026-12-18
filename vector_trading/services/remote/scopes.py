@@ -8,6 +8,7 @@ from typing import Literal
 
 from vector_trading.cli import runner
 from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.remote.scopes_refused import DISTRIBUTED_REFUSED
 
 OptionKind = Literal["flag", "int", "str"]
 
@@ -373,6 +374,7 @@ REFUSED: frozenset[str] = frozenset(
         "remote devices",
         "remote revoke",
         "remote status",
+        *DISTRIBUTED_REFUSED,
         "export keys create",
         "export keys list",
         "export keys show",

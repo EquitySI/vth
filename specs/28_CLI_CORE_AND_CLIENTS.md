@@ -84,6 +84,54 @@
 - The old REST routes of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) stay until every web page is
   migrated (section 6), are marked deprecated in the OpenAPI document and are then deleted.
 
+### 3.1 Job registry (distributed mode, DIST-01)
+
+The main keeps a durable row per gateway job in `<data>/jobs.sqlite3` (table `jobs`), apart from
+`vt.sqlite`: opening it marks nothing as interrupted. Code: `services/job_registry.py`,
+`services/job_events.py`, `server/routes/cli_jobs.py`.
+
+- **Which calls.** Every `POST /api/v1/cli/stream` call, and every `POST /api/v1/cli` call that
+  carries `request_id`. Plain calls without one (the many reads a page makes) write no row. The
+  `jobs` commands themselves write none.
+- **Row.** `id` (`jb_` and 12 hex), `request_id`, `caller` (`local` or `device:<id>`), `origin`,
+  `command` (the command path), `argv` and `stdin` (local calls only), `kind` (`call` or
+  `stream`), `target` (`main`), `worker_id`, `placement` (the reason, `main: gateway call` until
+  dispatch exists), `state` (`queued`, `placed`, `running`, `succeeded`, `failed`, `lost`,
+  `cancelled`), `attempts`, `retry_of`, `durable`, `created`, `started`, `finished`, `heartbeat`,
+  the owner (`owner_pid`, `owner_id`), `cancel_requested`, the error code and message, the kept
+  envelope (at most 1 MiB, local calls only), `result_ref` (the `run_id` or `id` of the result) and
+  the number of events. The newest 2000 finished rows are kept.
+- **Remote calls** keep only the command path, the state and the times: never the argv, the
+  standard input, the envelope or the error message ([Spec 30](30_MOBILE_REMOTE.md) section 3.11).
+  Their envelope is kept in memory (64 jobs) for a replay of their request id.
+- **Standard input** is kept (at most 1 MiB) only for a local call of a retryable command:
+  `connectors add --fields-file -` reads secrets from it, so no other row keeps it.
+- **Request id.** `request_id` (8 to 128 of `A-Z a-z 0-9 . _ : -`) is unique per caller. The same
+  id again replays the first job: `/cli` waits while it runs and returns its envelope; `/cli/stream`
+  answers with the first job's events, as an attach does, with `"replayed": true` in the
+  `attached` line. The command never runs twice. The same id with another command (or, locally,
+  other arguments) is `REQUEST_ID_REUSED` (an envelope for `/cli`, HTTP 409 for `/cli/stream`).
+- **Heartbeat and lost.** The process that runs a job writes its heartbeat every 10 s and passes
+  on a cancel asked by another process within 1 s. A reader that finds a running job whose
+  heartbeat is older than 30 s settles it `lost` when the owner process is gone, and else shows
+  `health: unverifiable`: a silent owner is never taken as stopped.
+- **Durable jobs.** In normal mode `/cli/stream` takes `"durable": true`: the job keeps running
+  when the client goes away, its events carry `seq` from 1 and go to `<data>/jobs/<id>.ndjson`
+  (4096 events or 2 MiB, then only the final event; a reader sees a `gap`). The first event names
+  the job: `{"event": "start", "call_id": ..., "job_id": "jb_..."}`, in normal mode for every job.
+  `{"attach": "jb_...", "after": N}` replays from that file and follows the job to its end (it
+  works from any process and after the client was gone): an `attached` line (`job_id`,
+  `command`, `running`), then the events after `N`, then the final event; a job with no event file
+  gives its kept envelope. An unknown job is 404 `JOB_NOT_FOUND`. In remote mode `durable` is a
+  422 `ConfigError` and `attach` takes only the call ids of section 11 of Spec 30, which is
+  unchanged.
+- **Commands.** `jobs list` (`--state`, `--command`, `--limit` 1..500), `jobs show ID`
+  (`--result` adds the kept envelope), `jobs cancel ID` (asks the job to stop; a job whose owner is
+  gone is `lost`), `jobs retry ID` (a `failed`, `cancelled` or `lost` job of `backtest`,
+  `compare`, `check`, `optimize` or `data download`, from a local call, runs again in this process
+  as a new job with `retry_of` and `attempts + 1`; no command that can touch an account is
+  retried).
+
 ## 4. Command inventory and checklist
 
 `G` = callable through the gateway. `S` = supports `--ndjson` streaming. Tick when the command
@@ -148,6 +196,8 @@ exists, has its text and JSON form and a test.
 | remote | `remote revoke` (`vt.remote.revoke.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
+| jobs | `jobs list` (`vt.jobs.list.v1`), `jobs show` (`vt.jobs.show.v1`), `jobs cancel` (`vt.jobs.cancel.v1`): the job registry of section 3.1; not in the `mobile` scope | G | | [x] |
+| jobs | `jobs retry` (`vt.jobs.retry.v1`): runs a failed, cancelled or lost compute job again (section 3.1); not in the `mobile` scope, never a bot's | G | S | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots soul show`, `set`, `reset`; `bots profile show`; `bots templates list`, `show`; `bots skills list`, `show`, `set`, `delete`; `bots shared-skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | bots | `bots skills list` items gain `overridden: null`, and `hidden` lists the shared and built-in skills a higher source hides (own, then shared, then built in), each with `overridden` set to the winning source; deleting a shared skill is `bots shared-skills delete`, which the Father asks the person to run | G | | [x] |
 | bots | `bots migrate` ([Spec 39](39_BOT_DOCK.md) section 5; not a gateway command) | | | [x] |

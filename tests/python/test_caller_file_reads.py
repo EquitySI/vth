@@ -271,8 +271,12 @@ def _state(home: Path) -> dict[str, bytes]:
         str(p.relative_to(home)): p.read_bytes()
         for top in keep
         for p in sorted((home / top).rglob("*"))
-        if p.is_file() and not p.name.startswith("vt.sqlite")  # the server opens its store
+        if p.is_file() and not p.name.startswith(_BOOKKEEPING)
     }
+
+
+#: The server opens its store, and the job registry records every gateway stream (Spec 28 3.1).
+_BOOKKEEPING = ("vt.sqlite", "jobs.sqlite3")
 
 
 def _copies(home: Path) -> list[str]:
