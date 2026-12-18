@@ -154,6 +154,8 @@ def _is_table_route(method: str, path: str) -> bool:
         return True
     if method == "POST" and path == "/api/v1/cli/stream":
         return True
+    if path.startswith("/api/v1/node/"):  # served by vth serve --node; a paired main only
+        return True
     return bool(method == "POST" and path.startswith("/api/v1/cli/") and path.endswith("/cancel"))
 
 

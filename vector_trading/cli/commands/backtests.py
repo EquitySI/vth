@@ -7,6 +7,7 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.commands import experiment as x
+from vector_trading.cli.commands.dispatch_on import On, run_on
 from vector_trading.cli.runner import EXIT_CHECK, EXIT_USER, Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -358,10 +359,13 @@ def add(app: typer.Typer) -> None:
                 "--validate", help="With a book: check it and compute nothing; list its problems."
             ),
         ] = False,
+        on: On = None,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
 
+        if on is not None:
+            return run_on(env, "backtest", on, locals())
         flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
         if book is not None or book_json is not None or validate:
             return _book_backtest(
@@ -871,8 +875,11 @@ def add(app: typer.Typer) -> None:
         max_drawdown: c.MaxDd = None,
         rerun: Rerun = False,
         unsafe_imports: c.UnsafeImports = False,
+        on: On = None,
     ) -> Result:
         """Sweep alpha parameters with a train/test split or walk-forward folds."""
+        if on is not None:
+            return run_on(env, "optimize", on, locals())
         from vector_trading.services import backtest as backtest_service
         from vector_trading.services import optimize as optimize_service
         from vector_trading.services.store import new_run_id

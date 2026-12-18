@@ -34,7 +34,9 @@ def _public(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def ready_report(env: Env) -> dict[str, Any]:
-    """This home as a worker: identity, protocol and whether it holds any venue credential."""
+    """This home as a worker: identity, protocol, whether it holds any venue credential, and
+    its datasets (with fingerprints), plugin versions and the jobs it runs (DIST-05)."""
+    from vector_trading.services.dispatch import readiness
     from vector_trading.services.remote import nodes
     from vector_trading.version import __version__
 
@@ -50,6 +52,7 @@ def ready_report(env: Env) -> dict[str, Any]:
         "holds_credentials": credentials,
         "ready": not credentials,
         "reasons": reasons,
+        **readiness.report(env.settings),
     }
 
 

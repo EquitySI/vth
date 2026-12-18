@@ -168,17 +168,92 @@ and talk only to it. Code: `services/remote/nodes.py`, `node_client.py`, `scopes
   stopped; `verified` moves only on a good answer), `nodes revoke ID` (unpairs at the worker when
   it answers, `worker_confirmed`; forgets the token; cancels the jobs placed on it that did not
   start) and `nodes ready ID` at the main.
-- **Scopes.** `worker`: `version` and `nodes ready` (dispatch adds compute commands). `operator`
-  (a laptop or desktop): the `mobile` rules plus `backtest`, `compare`, `check`, `optimize`,
-  `data download`, `paper start|status|pause|resume|stop|table`, the `bots schedules` commands a
-  person uses, `connectors halt` and `jobs list|show|cancel`, each with the command's own options
-  but `--home` and the options that name a file on the main; never `live run`, `exec run`, keys,
-  account setup, pairing, devices or `jobs retry`. The `jobs` and `nodes` commands are refused to
+- **Scopes.** `worker`: `version` and `nodes ready` (dispatched jobs use the node routes of
+  section 3.3). `operator` (a laptop or desktop): the `mobile` rules plus `backtest`, `compare`,
+  `check`, `optimize`, `data download`, `paper start|status|pause|resume|stop|table`, the
+  `bots schedules` commands a person uses, `connectors halt` and `jobs list|show|cancel`, each with
+  the command's own options but `--home` and the options that name a file on the main; never
+  `live run`, `exec run`, keys, account setup, pairing, devices or `jobs retry`. The `jobs` and `nodes` commands are refused to
   the `mobile` scope; bots may read `jobs list|show`, must ask for `jobs cancel` and never run
   `jobs retry` or a `nodes` command.
 - **Audit.** The worker writes its `pair` line as for a phone (409 `VERSION_MISMATCH` too); the
   main writes `node_add`, `node_cli` and `node_revoke` lines to its own `audit.log` (`device_id` is
   the worker's node id, `client` its host; never the token or the code).
+
+### 3.3 Dispatch, result import and readiness (distributed mode, DIST-04, DIST-05)
+
+The main sends compute jobs to its workers and takes the results back into its own home. Code:
+`services/dispatch/` (`rules`, `placement`, `readiness`, `client`, `dispatcher`, `importer`,
+`node_server`, `job_child`), `services/data_fingerprint.py`, `server/node_routes.py`,
+`cli/commands/dispatch_on.py`.
+
+- **`vth serve --node`.** Remote mode (`--remote`, with `--tls` for another machine) plus the node
+  routes `/api/v1/node/*`, which only a device of scope `worker` (a paired main) reaches. It
+  starts no scheduler, makes no phone code (`--pair` is refused) and refuses a home that holds a
+  connectors key, an account file or `VT_CONNECTORS_KEY`. Banner line `worker`.
+- **Allow-list.** `backtest`, `optimize` and `data download`, each named on its own; everything
+  else runs on the main only. The argv is rebuilt from the parsed options, less `--json`,
+  `--ndjson`, `--quiet`, `--home`, `--on` and the options that name a file or text on the main, a
+  saved strategy or the import check (`backtest`: `--source --book --book-json --validate
+  --strategy --instruments --unsafe-imports`; `optimize`: `--source --experiment --instruments
+  --unsafe-imports`). A value `@FILE` or `-` never travels; `--config --risk --sectors --legs`
+  travel as inline JSON only. A download travels only from a core source with no login (`binance
+  dnse synthetic tradingview yahoo`); a broker market's dataset (`<market>_<bar>`) downloads on the
+  main with its symbol list. The worker checks the same rules again.
+- **`--on WORKER` on `backtest`, `optimize`, `data download`.** `WORKER` is a node id or name,
+  `auto` or `main`. A named worker wins and is never swapped: when it cannot take the job the call
+  is refused with the reason per worker (`details.reasons`). `auto` takes the only ready worker, the
+  main when none is ready, and asks to name one when several are. A worker that does not answer is
+  `unverifiable`: not checked, so nothing is said to be missing there. Without `--on` nothing is
+  placed on a worker. A backtest or optimization on a worker needs `--dataset` and `--alpha` or
+  `--combine`.
+- **Job.** The main writes a job row (`command`, `argv`, `target` and `worker_id`, `placement`: the
+  reason, such as `named by you: box`, `only ready worker: box`, `main: no worker ready (...)`),
+  states `queued → placed → running → succeeded | failed | cancelled | lost`. Each answer of the
+  worker writes the heartbeat and progress; a worker that stops answering leaves the job `running`
+  with health `unverifiable`, and only after 90 s without an answer and a failed stop request is it
+  `lost`. `vth jobs cancel` in another process reaches the worker. The result is the command's own
+  envelope data plus `dispatch` (`job_id`, `where`, `worker_id`, `placement`, `imported`); text
+  ends with `ran on WORKER (PLACEMENT), job ID`.
+- **Job spec.** `kind`, `argv`, the alpha files of `--alpha`/`--combine` (flat files of the alphas
+  folder, at most 16 of 1 MiB), the datasets read (id, `vt1:` fingerprint, size) and the plugin
+  distributions the alpha files import, with versions. Never a credential, a token or a path on
+  the main.
+- **At the worker.** One job at a time (`BUSY`), each in a child process
+  (`python -m vector_trading.services.dispatch.job_child`) with the worker's environment less every
+  `VT_` variable, `VT_HOME` the worker's home and `VT_ALPHAS_DIR` the job's alpha files, a data
+  limit of 4096 MiB (`RLIMIT_DATA`, Linux) and 6 h (SIGTERM, then a kill 10 s later: `TIME_LIMIT`).
+  A job belongs to the main that sent it. The spool `<home>/node/spool/<job id>/` keeps the result
+  until the main acknowledges it or 7 days pass; while 32 results or 4 GiB wait, a new job is
+  refused (507 `SPOOL_FULL`). A job running when the worker stops is `lost` on its next start.
+- **Result bundle.** An uncompressed tar: `manifest.json` (`format` 1, `kind`) and either
+  `run.json` (the run's rows of `runs`, `run_series`, `run_steps`, `run_artifacts` and its
+  `alpha_sources` row; bytes as base64) or `dataset/<file>` with `dataset/meta.json`. The job's own
+  process writes it from the store it holds. The main downloads it in pieces of 8 MiB (a cut
+  download resumes), checks the SHA-256 and size the worker announced, reads only the expected
+  members and writes them into its own store or data folder; it never opens the worker's store.
+  A run already imported with the same rows is not imported again (`imported: false`); other rows
+  under the same id are refused. A downloaded dataset replaces the main's only when the main's
+  fingerprint is still the one it had when the job was placed. Then the main acknowledges and the
+  worker frees the spool; a bundle that fails the check is not imported and stays in the spool.
+- **Readiness.** `nodes ready` adds `datasets` (id, file, size, `fingerprint`: the `vt1:` hash of
+  Spec 14 section 5, from the sidecar when it is current), `plugins` (each installed distribution
+  that registers a plugin group: name, version, kind), `accepts` (the allow-list under
+  `serve --node`, else empty) and `max_dataset_bytes`. Before placing, the main compares them with
+  the spec: a dataset missing or with another fingerprint is sent, unless it is over 4 GiB; a
+  plugin missing or at another version refuses the worker with the reason (plugins are installed
+  at the worker's own console).
+- **Dataset transfer.** `GET /api/v1/node/datasets/ID?sha256&size` gives the bytes already there,
+  `PUT ...?sha256&size&offset` adds a piece of at most 8 MiB at exactly that offset, and
+  `POST .../commit` keeps the file only when its SHA-256 (of every byte) and size match, moving it
+  into the data folder under the dataset's writer lock with its sidecar.
+- **Node routes.** `POST /jobs`, `GET /jobs/ID`, `POST /jobs/ID/cancel`,
+  `GET /jobs/ID/result?offset&limit`, `DELETE /jobs/ID` and the dataset routes above. Each writes
+  one line to the worker's `audit.log`; the main writes `node_job`, `node_cancel`, `node_result`
+  and `node_ack` lines to its own. Errors are the Spec 30 error body.
+- **Outbound.** The main dials only the worker URLs a person added (`https` pinned, plain `http`
+  to loopback only, proxies ignored); datasets and results travel on that link. A worker downloads
+  from the same public sources the main would.
 
 ## 4. Command inventory and checklist
 

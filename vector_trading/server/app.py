@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from vector_trading.connectors.service import ConnectorService, utc_now
 from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
-from vector_trading.server import errors
+from vector_trading.server import errors, node_routes
 from vector_trading.server.access_log import install_access_log_filter
 from vector_trading.server.context import Context
 from vector_trading.server.export_auth import KEY_FILE, ExportAuth, ExportCorsMiddleware
@@ -60,6 +60,7 @@ from vector_trading.services import completion
 from vector_trading.services.alert_check import AlertCheckThread, connector_alerts
 from vector_trading.services.alerts import AlertStore
 from vector_trading.services.bots.scheduler import SchedulerThread
+from vector_trading.services.dispatch.node_server import NodeJobs
 from vector_trading.services.export import Feed
 from vector_trading.services.export.sources import default_sources
 from vector_trading.services.export_keys import export_dir
@@ -140,6 +141,7 @@ def create_app(
     remote: RemoteConfig | None = None,
     scheduler: bool | None = None,
     *,
+    node: bool | None = None,
     allowed_hosts: str | None = None,
     allowed_origins: str | None = None,
 ) -> FastAPI:
@@ -147,6 +149,9 @@ def create_app(
 
     ``scheduler`` starts the scheduler loop of Spec 32 section 8.2: ``True`` always, ``False``
     never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``vth serve`` does).
+
+    ``node`` (remote mode only; ``None`` reads ``VT_NODE=1``) serves the worker's node routes of
+    distributed mode (``vth serve --node``).
 
     ``allowed_hosts`` and ``allowed_origins`` are comma lists of extra host names and origins for
     local mode (Spec 26 section 4.7); ``None`` reads ``VT_ALLOWED_HOSTS`` and
@@ -185,6 +190,12 @@ def create_app(
             home_label=cfg.home.name,
         )
 
+    node_jobs: NodeJobs | None = None
+    if node is None:
+        node = os.environ.get("VT_NODE") == "1"
+    if node and remote_state is not None:
+        node_jobs = NodeJobs(cfg.home)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs), http_factory)
@@ -221,6 +232,8 @@ def create_app(
             feed.stop()
             if alert_check is not None:
                 alert_check.stop()
+            if node_jobs is not None:
+                node_jobs.shutdown()
             if scheduler_thread is not None:
                 scheduler_thread.stop()
             ctx.jobs.shutdown()
@@ -245,6 +258,7 @@ def create_app(
         },
     )
     app.state.remote = remote_state
+    app.state.node_jobs = node_jobs
     app.state.export_auth = export_auth
     app.state.get_key_store = export_auth.get_key_store
     app.state.export_streams = export.StreamLimits()
@@ -268,6 +282,8 @@ def create_app(
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)  # gateway /api/v1/cli/*
         v1.include_router(remote_router)  # /api/v1/remote/*
+        if node_jobs is not None:
+            v1.include_router(node_routes.router)  # /api/v1/node/*, a paired main only
         v1.include_router(export.router)  # /api/v1/export/*, key holders only
         v1.include_router(mcp.router)  # /api/v1/export/mcp, key holders only
         v1.include_router(export.catch_all)  # after every other export route

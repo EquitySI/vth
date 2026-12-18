@@ -113,6 +113,25 @@ def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[s
     return merged_hosts, merged_origins
 
 
+NODE_LINE = (
+    "  worker     runs backtest, optimize and data download for its paired main; pair it "
+    "with: vth nodes pair-code"
+)
+
+
+def _check_node_home(env: Env, pair: bool) -> None:
+    """A worker's home holds no venue credential, and pairs with a main, not a phone."""
+    from vector_trading.services.remote.nodes import holds_credentials
+
+    if pair:
+        raise ConfigError("--pair makes a phone's code; at a worker run: vth nodes pair-code")
+    if holds_credentials(env.settings.home, dict(os.environ)):
+        raise ConfigError(
+            "this home holds venue credentials (a connectors key, an account file or "
+            "VT_CONNECTORS_KEY); a worker keeps none: serve the worker from another home"
+        )
+
+
 TLS_NETWORK_LINE = (
     "TLS with a self-signed certificate: traffic is encrypted; "
     "the phone app trusts only the fingerprint below"
@@ -237,6 +256,13 @@ def add(app: typer.Typer) -> None:
                 help="Do not start the scheduler loop that fires due schedules.",
             ),
         ] = False,
+        node: Annotated[
+            bool,
+            typer.Option(
+                "--node",
+                help="Serve as a compute worker of a paired main (remote mode, no scheduler).",
+            ),
+        ] = False,
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
@@ -251,6 +277,12 @@ def add(app: typer.Typer) -> None:
         )
         from vector_trading.services.remote.store import PairCode, RemoteStore
 
+        if node:
+            _check_node_home(env, pair)
+            remote = no_scheduler = True
+            os.environ["VT_NODE"] = "1"
+        else:
+            os.environ.pop("VT_NODE", None)
         # The app factory starts the scheduler from this variable (Spec 32 section 8.2); the
         # explicit flag wins over an inherited value.
         if no_scheduler:
@@ -392,7 +424,7 @@ def add(app: typer.Typer) -> None:
         store = RemoteStore(r_dir / "remote.sqlite3")
         active_devs = [d for d in store.devices() if d.revoked == 0]
         pair_code: PairCode | None = None
-        if pair or not active_devs:
+        if not node and (pair or not active_devs):
             pair_code = store.create_code(ttl_seconds=300, label=None)
 
         # Step 6: Print banner
@@ -407,6 +439,8 @@ def add(app: typer.Typer) -> None:
             fingerprint=tls_cert.fingerprint if tls_cert is not None else None,
         )
         typer.echo(banner_text, err=True)
+        if node:
+            typer.echo(NODE_LINE, err=True)
         scheme = "https" if tls_cert is not None else "http"
         typer.echo(_export_line(scheme, advertised_host, final_port), err=True)
         typer.echo(
