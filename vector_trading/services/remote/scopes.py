@@ -290,6 +290,8 @@ REFUSED: frozenset[str] = frozenset(
         "alphas validate",
         "alphas suggest-name",
         "alphas pool",
+        # No phone screen; `--run` runs a matrix of backtests.
+        "alphas setup",
         "alphas evals",
         "alphas auto-eval",
         "alphas eval-run",

@@ -465,6 +465,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "alphas validate": (("sample_momentum",), None),
     "alphas library": ((), None),
     "alphas pool": (("sample_momentum",), None),
+    "alphas setup": (("sample_momentum", "-d", "sample_panel"), None),
     "alphas suggest-name": ((), None),
     "editor complete": (("-", "--line", "2", "--column", "3"), "from vector_trading import ta\nta.\n"),
     "editor hover": (("-", "--line", "2", "--column", "5"), EDITOR_CODE),

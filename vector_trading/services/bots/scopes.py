@@ -631,6 +631,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "alphas new",
         "alphas pool",
         "alphas save",
+        "alphas setup",
         "alphas show",
         "alphas source",
         "alphas suggest-name",
