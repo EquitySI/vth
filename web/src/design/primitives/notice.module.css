@@ -1,0 +1,32 @@
+.line {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 0;
+  min-width: 0;
+  text-align: center;
+}
+
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.commandChip {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: 0 var(--space-2);
+}
+
+.commandText {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+}

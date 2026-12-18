@@ -1,0 +1,32 @@
+.chips {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chip {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  flex: 0 1 auto;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  line-height: 18px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--space-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-sm);
+}
+
+.none {
+  color: var(--color-text-muted);
+}

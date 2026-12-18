@@ -1,0 +1,173 @@
+.bar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+.identity {
+  align-items: center;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.icon {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+}
+
+.version {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.origins {
+  align-items: center;
+  display: flex;
+  flex: 1 1 280px;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.lead,
+.none {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.origin {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-half) var(--space-2);
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.sends {
+  align-items: baseline;
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.sendsText {
+  color: var(--color-text-default);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A narrow screen: the name and state, then the origins, then the buttons, each on its line. */
+@container (max-width: 599px) {
+  .origins {
+    flex-basis: 100%;
+  }
+
+  .actions {
+    margin-inline-start: 0;
+  }
+}
+
+.frame {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.caption {
+  align-items: flex-start;
+  background: var(--color-bg-raised);
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-2);
+  line-height: var(--line-height-normal);
+  padding: var(--space-1) var(--space-3);
+}
+
+.caption svg {
+  flex: none;
+  margin-block-start: 1px;
+}
+
+.captionText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.content {
+  min-width: 0;
+  padding: var(--space-3);
+}
+
+/* Grey, not faded: the picture keeps its contrast, and the words next to it say it is not live. */
+.content[data-dimmed] {
+  filter: grayscale(1);
+}
+
+.live {
+  align-items: center;
+  color: var(--color-status-success);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+}
+
+.pulse {
+  background: currentcolor;
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: var(--space-3);
+  width: var(--space-3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live:not([data-still]) .pulse {
+    animation: blink 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}

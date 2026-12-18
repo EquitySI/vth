@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as kit from "../src/design/primitives";
+import { COPIED } from "./design-copied";
 import {
   Adaptive,
   ActionBar,
@@ -37,8 +38,7 @@ import {
   Section,
   SplitPanel,
   UserMessage,
-  WideButton,
-  WindowFrame,
+  WideButton, WindowFrame,
   Badge,
   BareField,
   BlockTable,
@@ -156,7 +156,7 @@ const CONTROLS: Record<string, () => ReactElement> = {
       <Button label="Save" onPress={noop} />
     </DeviceProvider>
   ),
-  Disclosure: () => <Disclosure summary="More">hidden</Disclosure>,
+  Disclosure: () => <Disclosure label="More">hidden</Disclosure>,
   DockCard: () => <DockCard label="Card">text</DockCard>,
   Dot: () => <Dot tone="success" label="Ready" />,
   Facts: () => <Facts groups={[{ title: "Group", rows: [{ label: "Name", value: "x" }] }]} />,
@@ -336,7 +336,7 @@ afterEach(() => {
 
 describe("the controls of the design", () => {
   it("name every export of the kit: a control is drawn here or is a part of the shell", () => {
-    const named = new Set([...Object.keys(CONTROLS), ...PARTS, ...INSIDE]);
+    const named = new Set([...Object.keys(CONTROLS), ...PARTS, ...INSIDE, ...COPIED]);
     expect(exported.filter((name) => !named.has(name))).toEqual([]);
     expect(Object.keys(CONTROLS).filter((name) => !exported.includes(name))).toEqual([]);
     expect(Object.keys(CONTROLS).length).toBeGreaterThanOrEqual(60);

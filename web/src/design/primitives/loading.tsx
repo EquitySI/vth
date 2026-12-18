@@ -241,8 +241,3 @@ export function FigureBar() {
     </>
   );
 }
-
-/** A small spinner with a label for screen readers: a control is waiting for its answer. */
-export function Spinner({ label }: { label: string }) {
-  return <span className={css.spinner} role="status" aria-label={label} />;
-}

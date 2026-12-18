@@ -4,8 +4,8 @@ import { isAppAddress, parseReply, spansOf } from "./richparse";
 describe("an address of the app", () => {
   it("is a path with its query string", () => {
     expect(isAppAddress("/")).toBe(true);
-    expect(isAppAddress("/runs?alpha=mom_demo&sort=max_drawdown")).toBe(true);
-    expect(isAppAddress("/datasets/sample_panel?view=sql&sql=select%20*%20from%20t")).toBe(true);
+    expect(isAppAddress("/research/runs?alpha=mom_demo&sort=max_drawdown")).toBe(true);
+    expect(isAppAddress("/research/datasets/sample_panel?view=sql&sql=select%20*%20from%20t")).toBe(true);
   });
 
   it("may be 8,000 characters long, and no longer", () => {
@@ -22,9 +22,9 @@ describe("an address of the app", () => {
 
 describe("a reply", () => {
   it("reads links, code and bold inside a line", () => {
-    expect(spansOf("See [r_1](/runs/r_1), then `vth runs list` **now**.")).toEqual([
+    expect(spansOf("See [r_1](/research/runs/r_1), then `vth runs list` **now**.")).toEqual([
       { kind: "text", text: "See " },
-      { kind: "link", text: "r_1", address: "/runs/r_1" },
+      { kind: "link", text: "r_1", address: "/research/runs/r_1" },
       { kind: "text", text: ", then " },
       { kind: "code", text: "vth runs list" },
       { kind: "text", text: " " },

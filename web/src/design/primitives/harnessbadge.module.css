@@ -1,0 +1,104 @@
+/* The mark of a harness: a rounded square with its initials on a tint of its own hue (tokens.ts, harness). The text is
+   the ordinary text color, so the initials read at 4.5:1 on every tint in both themes (tokens.test.ts). */
+.badge {
+  align-items: center;
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  height: 20px;
+  justify-content: center;
+  letter-spacing: 0;
+  line-height: 1;
+  width: 20px;
+}
+
+.badge::before {
+  content: attr(data-initials);
+}
+
+.badge[data-size="24"] {
+  font-size: var(--font-size-sm);
+  height: 24px;
+  width: 24px;
+}
+
+.badge[data-size="16"] {
+  border-radius: var(--radius-sm);
+  font-size: 9px;
+  height: 16px;
+  width: 16px;
+}
+
+.badge[data-harness="agy"] {
+  background: color-mix(in srgb, var(--color-harness-agy) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-agy) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="claude"] {
+  background: color-mix(in srgb, var(--color-harness-claude) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-claude) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="codex"] {
+  background: color-mix(in srgb, var(--color-harness-codex) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-codex) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="devin"] {
+  background: color-mix(in srgb, var(--color-harness-devin) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-devin) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="grok"] {
+  background: color-mix(in srgb, var(--color-harness-grok) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-grok) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="omp"] {
+  background: color-mix(in srgb, var(--color-harness-omp) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-omp) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="opencode"] {
+  background: color-mix(in srgb, var(--color-harness-opencode) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-opencode) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="pi"] {
+  background: color-mix(in srgb, var(--color-harness-pi) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-pi) 60%, var(--color-bg-surface));
+}
+
+.badge[data-harness="qwen"] {
+  background: color-mix(in srgb, var(--color-harness-qwen) 20%, var(--color-bg-surface));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--color-harness-qwen) 60%, var(--color-bg-surface));
+}
+
+.sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sample {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-default);
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.badge[data-harness="none"] {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+}

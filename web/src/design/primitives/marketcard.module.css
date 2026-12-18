@@ -1,0 +1,152 @@
+.grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cell {
+  display: flex;
+  min-width: 0;
+}
+
+.card {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  position: relative;
+}
+
+.card:hover {
+  background: var(--color-bg-hover);
+}
+
+.card:focus-within {
+  border-color: var(--color-border-strong);
+}
+
+.card[data-fresh] {
+  border-color: var(--color-border-focus);
+}
+
+.head {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+  min-width: 0;
+}
+
+/* The link covers the card: its ::after is the card's whole box. The button sits above it. */
+.open {
+  color: var(--color-text-default);
+  text-decoration: none;
+}
+
+.open::after {
+  content: "";
+  inset: 0;
+  position: absolute;
+}
+
+.open:hover .name,
+.open:focus-visible .name {
+  text-decoration: underline;
+}
+
+.open:focus-visible {
+  outline: none;
+}
+
+.open:focus-visible::after {
+  border-radius: var(--radius-md);
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.id {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.summary {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-text-default);
+  display: -webkit-box;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  margin: 0;
+  min-height: calc(2 * var(--line-height-normal) * 1em);
+  overflow: hidden;
+}
+
+.adds {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.foot {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  margin-top: auto;
+  min-width: 0;
+  padding-top: var(--space-1);
+}
+
+.status {
+  flex: 1;
+  font-size: var(--font-size-sm);
+  min-width: 0;
+}
+
+.action {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  position: relative;
+  z-index: var(--z-raised);
+}

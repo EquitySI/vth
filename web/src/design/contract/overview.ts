@@ -260,3 +260,13 @@ export interface BookApi {
   /** `backtest --book-json JSON` as a job. */
   start(book: BookConfig, signal?: AbortSignal): Promise<BookStarted>;
 }
+
+/** The research of the week, for Home's Research pulse and the Research summary's strip. */
+export interface ResearchPulse {
+  /** The best Sharpe among the runs of the last 7 days; null when none succeeded. */
+  best: { alpha: string; run: string; sharpe: number } | null;
+  week: { runs: number; succeeded: number; failed: number; running: number };
+  /** Datasets whose newest bar is old, or whose last download failed. */
+  stale: { id: string; last_bar: IsoTime | null; reason: "old" | "failed" }[];
+  datasets: number;
+}

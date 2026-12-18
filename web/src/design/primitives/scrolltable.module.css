@@ -29,7 +29,7 @@
   background: var(--color-bg-raised);
   inset-block-start: 0;
   position: sticky;
-  z-index: 1;
+  z-index: var(--z-sticky);
   border-block-end: var(--border-width-thin) solid var(--color-border-default);
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
@@ -68,7 +68,7 @@
 }
 
 .head[data-sticky] {
-  z-index: 2;
+  z-index: var(--z-raised);
 }
 
 .cell[data-sticky] {

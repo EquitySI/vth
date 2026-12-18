@@ -15,10 +15,12 @@ export interface FilterChipsProps {
   chips: readonly Chip[];
   onRemove: (id: string) => void;
   onClear: () => void;
+  /** The button that takes every filter off; "Clear" when left out. */
+  clearLabel?: string | undefined;
 }
 
 /** The filters that are on: each one a chip that takes itself off, and one button that takes all off. */
-export function FilterChips({ label, chips, onRemove, onClear }: FilterChipsProps) {
+export function FilterChips({ label, chips, onRemove, onClear, clearLabel = "Clear" }: FilterChipsProps) {
   const { platform } = useDevice();
   return (
     <div className={css.chips} role="group" aria-label={label}>
@@ -38,7 +40,7 @@ export function FilterChips({ label, chips, onRemove, onClear }: FilterChipsProp
           </li>
         ))}
       </ul>
-      <Button variant="link" label="Clear" onPress={onClear} />
+      <Button variant="link" label={clearLabel} onPress={onClear} />
     </div>
   );
 }

@@ -1,0 +1,77 @@
+.mark {
+  block-size: 10px;
+  flex: none;
+  inline-size: 20px;
+  overflow: visible;
+}
+
+.markLine {
+  stroke-width: 2;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.legendItem {
+  min-width: 0;
+}
+
+.legendButton {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  max-inline-size: 16em;
+  min-block-size: var(--target-min);
+  padding: 0 var(--space-1);
+}
+
+.legendButton:hover {
+  background: var(--color-bg-hover);
+}
+
+.legendButton:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.legendButton[data-hidden] {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.legendButton[data-hidden] .mark {
+  opacity: 0.45;
+}
+
+.legendName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.statLabel {
+  color: var(--color-text-muted);
+}
+
+.statValue {
+  color: var(--color-text-default);
+  font-variant-numeric: tabular-nums;
+}

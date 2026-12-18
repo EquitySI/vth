@@ -1,0 +1,144 @@
+/* The parts of the Orders and Positions rows: a side and a type chip, a number with its fill bar, and the button that
+ * opens or closes a group of rows. Colour is never alone: each chip has its word and an arrow. */
+
+.chip {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  height: 20px;
+  line-height: 1;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  white-space: nowrap;
+}
+
+.chip[data-side="BUY"] {
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success);
+}
+
+.chip[data-side="SELL"] {
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger);
+}
+
+.chip[data-type] {
+  padding-inline-start: var(--space-2);
+}
+
+/* A type the app does not send yet: dashed, and its title says so. */
+.chip[data-example] {
+  background: transparent;
+  border-color: var(--color-border-strong);
+  border-style: dashed;
+}
+
+.example {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* A number with a thin bar under it: how much of the target has filled. The bar adds nothing the number does not say. */
+.fill {
+  display: block;
+  min-width: 0;
+  position: relative;
+}
+
+.figure {
+  display: block;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track {
+  background: var(--color-border-default);
+  border-radius: var(--radius-pill);
+  display: block;
+  height: 2px;
+  inset-block-end: -5px;
+  inset-inline: 0;
+  overflow: hidden;
+  position: absolute;
+}
+
+.bar {
+  background: var(--color-status-info-fill);
+  display: block;
+  height: 100%;
+}
+
+.bar[data-whole] {
+  background: var(--color-status-success-fill);
+}
+
+/* The button of a group row or of the accounts of a symbol. */
+.toggle {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0 var(--space-1);
+}
+
+.toggle[data-plain] {
+  font-weight: var(--font-weight-regular);
+}
+
+.toggle:hover {
+  background: var(--color-bg-hover);
+}
+
+.toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.toggle svg {
+  flex: none;
+}
+
+.indentLine {
+  align-items: center;
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-1);
+}
+
+.toggleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.indent {
+  display: inline-block;
+  flex: none;
+  width: var(--space-4);
+}
+
+/* The note under a table: what an example value is. */
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}

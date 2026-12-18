@@ -16,7 +16,7 @@ export const TERMS: readonly string[] = [
   "email", "telegram", "webhook", "cron", "log", "logs", "ok", "ctrl", "cmd", "esc", "enter", "tab", "shift",
   "linux", "macos", "windows", "android", "ios", "iphone", "claude", "codex", "vector trading", "vth", "mcp",
   // names of programs and algorithms
-  "english", "agy", "devin", "grok", "omp", "omp-fast", "opencode", "qwen", "sonnet", "iceberg", "sniper", "stealth",
+  "english", "agy", "devin", "grok", "omp", "omp-fast", "opencode", "pi", "qwen", "sonnet", "iceberg", "sniper", "stealth",
   "opportunistic",
   // units
   "utc", "usd", "usdt", "usdc", "btc", "eth", "vnd", "kb", "mb", "gb", "ms", "px", "min", "h", "d", "s", "m",

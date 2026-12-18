@@ -1,13 +1,33 @@
+import { agents } from "./design/agents";
+import { alpha } from "./design/alpha";
+import { alphaSetup } from "./design/alphaSetup";
 import { bots } from "./design/bots";
+import { catalogdetail } from "./design/catalogdetail";
+import { chat } from "./design/chat";
+import { codemethod } from "./design/codemethod";
 import { common } from "./design/common";
+import { communitylist } from "./design/communitylist";
+import { connectors } from "./design/connectors";
 import { data } from "./design/data";
+import { dnse } from "./design/dnse";
+import { essentials } from "./design/essentials";
 import { home } from "./design/home";
+import { jsplugins } from "./design/jsplugins";
+import { marketplace } from "./design/marketplace";
+import { optimize } from "./design/optimize";
+import { plugintab } from "./design/plugintab";
+import { pluginview } from "./design/pluginview";
+import { pluginviewdata } from "./design/pluginviewdata";
 import { research } from "./design/research";
+import { runs } from "./design/runs";
+import { runslot } from "./design/runslot";
 import { schedules } from "./design/schedules";
 import { shell } from "./design/shell";
 import { strategies } from "./design/strategies";
+import { strategiesf } from "./design/strategiesf";
 import { system } from "./design/system";
 import { trading } from "./design/trading";
+import { tutorial } from "./design/tutorial";
 import { alerts as pageAlerts } from "./alerts";
 import { alphas as pageAlphas } from "./alphas";
 import { books as pageBooks } from "./books";
@@ -26,8 +46,13 @@ import { strategies as pageStrategies } from "./strategies";
 import { trading as pageTrading } from "./trading";
 import { workspace as pageWorkspace } from "./workspace";
 
-/** The design's catalogs, one file per area, as the design wrote them (`vi/design/`). */
-export const designAreas = { common, shell, home, trading, research, data, strategies, bots, schedules, system } as const;
+/** The design's catalogs, one file per area, as the design wrote them (`vi/design/`). The areas the app took over
+ * first come last, so where two areas word one text differently the words the app has shown so far stay. */
+export const designAreas = {
+  agents, alpha, alphaSetup, catalogdetail, chat, codemethod, communitylist, connectors, dnse, essentials, jsplugins, marketplace, optimize,
+  plugintab, pluginview, pluginviewdata, runs, runslot, strategiesf, tutorial,
+  common, shell, home, trading, research, data, strategies, bots, schedules, system,
+} as const;
 
 /** One file per area of the screens still to be taken over, so that packages of one wave never edit the same
  * file: each adds the words the design lacks to its own. They start empty. */

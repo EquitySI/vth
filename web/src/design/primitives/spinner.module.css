@@ -1,0 +1,51 @@
+/* The one spinner of the app: a ring of `currentcolor`, a quarter open, turning. It has no colour of its own, so it takes
+   the colour of the control it sits in. Under reduced motion it does not turn: the open ring stays, and the words
+   "Working" can sit beside it. */
+.spinner {
+  align-items: center;
+  color: inherit;
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  vertical-align: middle;
+}
+
+.ring {
+  animation: spin 800ms linear infinite;
+  border: 2px solid currentcolor;
+  border-block-start-color: transparent;
+  border-radius: var(--radius-pill);
+  box-sizing: border-box;
+  display: inline-block;
+  flex: none;
+  height: 14px;
+  width: 14px;
+}
+
+.spinner[data-size="sm"] .ring {
+  height: 12px;
+  width: 12px;
+}
+
+.words {
+  font-size: var(--font-size-sm);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* A still spinner (reduced motion, or a drawing of one): the same ring, not turning. */
+.spinner[data-still] .ring {
+  animation: none;
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+    transform: rotate(45deg);
+  }
+}

@@ -15,6 +15,13 @@ const PAGE_AREAS = [
   "schedules", "settings", "strategies", "trading", "workspace",
 ];
 
+// The design's catalogs (vi/design/), one per area of the design (UX-08c added the twenty the app did not have).
+const DESIGN_AREAS = [
+  "agents", "alpha", "alphaSetup", "bots", "catalogdetail", "chat", "codemethod", "common", "communitylist", "connectors", "data", "dnse",
+  "essentials", "home", "jsplugins", "marketplace", "optimize", "plugintab", "pluginview", "pluginviewdata", "research", "runs", "runslot",
+  "schedules", "shell", "strategies", "strategiesf", "system", "trading", "tutorial",
+];
+
 function renderIn(locale: Locale, ui: ReactElement) {
   localStorage.setItem(LOCALE_KEY, locale);
   return render(
@@ -52,7 +59,7 @@ describe("the catalogs", () => {
     for (const name of filled) {
       expect(Object.keys(pageAreas[name as keyof typeof pageAreas]).length, name).toBeGreaterThan(0);
     }
-    expect(Object.keys(designAreas).sort()).toEqual(["bots", "common", "data", "home", "research", "schedules", "shell", "strategies", "system", "trading"]);
+    expect(Object.keys(designAreas).sort()).toEqual([...DESIGN_AREAS].sort());
     expect(Object.keys(areas).length).toBe(Object.keys(designAreas).length + PAGE_AREAS.length);
     expect(Object.keys(catalog).length).toBeGreaterThan(2000);
     expect(catalog["Cancel"]).toBe("Hủy");
