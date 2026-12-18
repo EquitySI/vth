@@ -1,0 +1,205 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// A laptop on the main (DIST-03). One temporary home runs two servers: the main's own UI (`vth serve`, local, the
+// console where pairing is managed) and `vth serve --remote`, which serves the same web UI to a paired laptop only.
+// The main's Devices screen makes an operator code; a second browser context (the laptop, its own cookie jar) opens
+// the remote address, gets the sign-in page, types the code and gets the workspace. The token lives in an HttpOnly
+// cookie no script reads; every gateway call carries X-Requested-By; the operator scope refuses live trading and
+// device management; without the cookie every route family is 401; revoking on the main sends the laptop back to
+// the sign-in page. Both servers' web requests go to a closed port, so nothing leaves this computer.
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "..", "..");
+const python = [join(root, ".venv", "bin", "python3"), "python3"].find((path) => path === "python3" || existsSync(path)) ?? "python3";
+const NO_NETWORK = "http://127.0.0.1:9";
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+    });
+  });
+}
+
+function env(): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...process.env, PYTHONPATH: root };
+  for (const name of ["VT_HOME", "VT_ALPHAS_DIR", "VT_CONNECTORS", "VT_REMOTE", "VT_SCHEDULER"]) delete out[name];
+  for (const name of ["http_proxy", "https_proxy", "all_proxy"]) out[name] = out[name.toUpperCase()] = NO_NETWORK;
+  out.no_proxy = out.NO_PROXY = "127.0.0.1,localhost";
+  return out;
+}
+
+let home = "";
+const servers: ChildProcess[] = [];
+let main = "";
+let remote = "";
+
+/** `vth <args> --home <home> --json`: the data of the envelope. */
+function vth(...args: string[]): any {
+  const done = spawnSync(python, ["-m", "vector_trading.cli.main", ...args, "--home", home, "--json"], { cwd: root, env: env(), encoding: "utf8" });
+  const last = done.stdout.trim().split("\n").pop() ?? "";
+  const envelope = JSON.parse(last) as { ok: boolean; data: any };
+  if (!envelope.ok) throw new Error(`vth ${args.join(" ")} failed: ${last}`);
+  return envelope.data;
+}
+
+async function serve(args: string[]): Promise<string> {
+  const port = await freePort();
+  const child = spawn(python, ["-m", "vector_trading.cli.main", "serve", "--no-scheduler", "--host", "127.0.0.1", "--port", String(port), "--home", home, ...args], {
+    cwd: root,
+    env: env(),
+    stdio: "ignore",
+  });
+  servers.push(child);
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return `http://127.0.0.1:${port}`;
+    } catch {
+      // not up yet
+    }
+    await new Promise((wait) => setTimeout(wait, 100));
+  }
+  throw new Error(`vth serve ${args.join(" ")} did not answer /healthz`);
+}
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  home = mkdtempSync(join(tmpdir(), "vth-remote-laptop-"));
+  if (!existsSync(join(root, "web", "dist", "index.html"))) {
+    const built = spawnSync("npm", ["run", "build"], { cwd: join(root, "web"), encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`npm run build failed: ${built.stderr}`);
+  }
+  remote = await serve(["--remote", "--name", "e2e-main"]);
+  main = await serve([]);
+});
+
+test.afterAll(async () => {
+  for (const server of servers) {
+    if (server.exitCode !== null) continue;
+    const gone = new Promise((done) => server.once("exit", done));
+    server.kill("SIGTERM");
+    await Promise.race([gone, new Promise((wait) => setTimeout(wait, 5_000))]);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+  if (home) rmSync(home, { recursive: true, force: true });
+});
+
+/** One built file of the UI, as index.html names it. */
+function anAsset(): string {
+  const index = readFileSync(join(root, "web", "dist", "index.html"), "utf8");
+  const found = /\/assets\/[^"']+\.js/.exec(index);
+  if (!found) throw new Error("index.html names no script");
+  return found[0];
+}
+
+/** The gateway call a page makes, with the headers it chooses. */
+const call = (page: Page, argv: string[], headers: Record<string, string> = { "X-Requested-By": "vth-web" }) =>
+  page.evaluate(
+    async ({ argv, headers }) => {
+      const response = await fetch("/api/v1/cli", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ argv }) });
+      const body = (await response.json()) as { ok?: boolean; error?: { kind?: string } };
+      return { status: response.status, ok: body.ok ?? null, kind: body.error?.kind ?? null };
+    },
+    { argv, headers },
+  );
+
+async function refusedWithoutToken(request: APIRequestContext) {
+  const asset = anAsset();
+  for (const path of ["/", "/runs", asset]) {
+    const page = await request.get(`${remote}${path}`, { headers: { Accept: "text/html" } });
+    expect(page.status(), path).toBe(401);
+    expect(await page.text()).toContain("Pair this browser with e2e-main");
+    const other = await request.get(`${remote}${path}`);
+    expect(other.status(), path).toBe(401);
+    expect(((await other.json()) as { error: { kind: string } }).error.kind).toBe("UNAUTHORIZED");
+  }
+  for (const path of ["/api/v1/cli", "/api/v1/cli/stream", "/api/v1/remote/unpair"]) {
+    const response = await request.post(`${remote}${path}`, { data: { argv: ["version"] }, headers: { "X-Requested-By": "vth-web" } });
+    expect(response.status(), path).toBe(401);
+    expect(((await response.json()) as { error: { kind: string } }).error.kind).toBe("UNAUTHORIZED");
+  }
+  expect((await request.get(`${remote}/api/v1/remote/me`)).status()).toBe(401);
+}
+
+test("without a token every route family of the remote server is refused", async ({ playwright }) => {
+  const request = await playwright.request.newContext();
+  await refusedWithoutToken(request);
+  await request.dispose();
+});
+
+test("the main pairs a laptop on Devices; the laptop types the code and gets the workspace as an operator", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const desk = await browser.newPage();
+  await desk.goto(`${main}/devices`);
+  await expect(desk.getByRole("heading", { name: "Pair a laptop" })).toBeVisible({ timeout: 60_000 });
+  await desk.getByRole("button", { name: "Pair a laptop" }).click();
+  const card = desk.locator("div[data-tone=raised]").filter({ has: desk.getByRole("heading", { name: "Pair a laptop" }) });
+  await expect(card.getByText(remote, { exact: true })).toBeVisible({ timeout: 30_000 });
+  const code = (await card.getByText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/).textContent())?.trim() ?? "";
+  expect(code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+  const laptop = await browser.newContext();
+  const page = await laptop.newPage();
+  const sent: { url: string; headers: Record<string, string> }[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/")) sent.push({ url: request.url(), headers: request.headers() });
+  });
+  const first = await page.goto(remote);
+  expect(first?.status()).toBe(401);
+  await expect(page.getByRole("heading", { name: "Pair this browser with e2e-main" })).toBeVisible();
+  await page.getByLabel("Pairing code").fill(code.toLowerCase().replace("-", ""));
+  await page.getByLabel("Name of this laptop").fill("E2E laptop");
+  await page.getByRole("button", { name: "Pair" }).click();
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible({ timeout: 60_000 });
+  expect(new URL(page.url()).pathname).toBe("/");
+
+  // The token is in an HttpOnly, SameSite=Strict cookie: no script on the page can read it.
+  expect(await page.evaluate(() => document.cookie)).toBe("");
+  const cookies = await laptop.cookies(remote);
+  expect(cookies.map((cookie) => [cookie.name, cookie.httpOnly, cookie.sameSite])).toEqual([["vth_operator", true, "Strict"]]);
+
+  // The operator scope: reads and halts, never live trading or device management.
+  expect(await call(page, ["version"])).toEqual({ status: 200, ok: true, kind: null });
+  expect(await call(page, ["live", "run", "x"])).toMatchObject({ status: 403, kind: "FORBIDDEN_COMMAND" });
+  expect(await call(page, ["remote", "devices"])).toMatchObject({ status: 403, kind: "FORBIDDEN_COMMAND" });
+  // A call on the cookie without the UI's header is refused: a page of another site cannot add it.
+  expect(await call(page, ["version"], {})).toMatchObject({ status: 403, kind: "CROSS_SITE_REQUEST" });
+
+  // The UI's own gateway calls carried the header and no token a script holds.
+  const gateway = sent.filter((one) => new URL(one.url).pathname.startsWith("/api/v1/cli"));
+  expect(gateway.length).toBeGreaterThan(0);
+  for (const one of gateway) {
+    expect(one.headers["x-requested-by"]).toBe("vth-web");
+    expect(one.headers.authorization).toBeUndefined();
+    expect(one.url).not.toContain(cookies[0]?.value ?? "-");
+  }
+
+  // The main sees the laptop pair; revoking it there sends the laptop back to the sign-in page.
+  await expect(desk.getByText("Paired: E2E laptop")).toBeVisible({ timeout: 30_000 });
+  const devices = vth("remote", "devices") as { items: { id: string; name: string; platform: string; scope: string }[] };
+  const row = devices.items.find((item) => item.name === "E2E laptop");
+  expect(row).toMatchObject({ platform: "laptop", scope: "operator" });
+  vth("remote", "revoke", row?.id ?? "");
+  const again = await page.reload();
+  expect(again?.status()).toBe(401);
+  await expect(page.getByRole("heading", { name: "Pair this browser with e2e-main" })).toBeVisible();
+  expect(await call(page, ["version"])).toMatchObject({ status: 401, kind: "UNAUTHORIZED" });
+
+  // A wrong code pairs nothing.
+  await page.getByLabel("Pairing code").fill("AAAA-AAAA");
+  await page.getByRole("button", { name: "Pair" }).click();
+  await expect(page.getByRole("alert")).toContainText("the pairing code is wrong, used or expired");
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+  await laptop.close();
+  await desk.close();
+});
