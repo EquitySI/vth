@@ -1,0 +1,182 @@
+"""The main's side of one dispatched job: send, submit, follow, take the result (DIST-04).
+
+After placement the main sends the datasets the worker lacks, submits the spec and follows the job:
+each answer of the worker writes the job's heartbeat and progress in the main's registry. A worker
+that stops answering leaves the job ``running`` with health ``unverifiable``; only after
+:data:`LOST_SECONDS` without an answer and a stop request that also fails is it settled ``lost``
+(a compute job is deterministic and free of side effects, so a person may retry it). A cancel, from
+this call or from ``vth jobs cancel`` in another process, is passed on to the worker.
+
+When the job succeeded the main downloads the bundle (resuming a cut download), checks its SHA-256
+and size, imports it into its own store or data folder and then tells the worker to free its spool.
+A bundle that fails the check is not imported and stays in the worker's spool.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import ConfigError
+from vector_trading.services import data_fingerprint
+from vector_trading.services.dispatch import client, importer
+from vector_trading.services.job_registry import JobRegistry
+from vector_trading.services.remote import node_client
+
+POLL_SECONDS = 1.0
+LOST_SECONDS = 90.0
+TERMINAL = frozenset({"succeeded", "failed", "cancelled", "lost"})
+
+
+class WorkerJobFailed(ConfigError):  # type: ignore[misc]
+    """The job ended on the worker without a result; ``details`` carry its code and job id."""
+
+    def __init__(self, message: str, code: str, job_id: str) -> None:
+        super().__init__(message)
+        self.details = {"worker_code": code, "job_id": job_id}
+
+
+class JobLost(ConfigError):  # type: ignore[misc]
+    """The worker stopped answering and could not be asked to stop: the job is lost."""
+
+
+@dataclass
+class Hooks:
+    """What the caller gives the dispatcher: its cancel token and where progress goes."""
+
+    cancel: Any = None
+    notice: Callable[[str], None] = lambda _message: None
+    progress: Callable[[str, float, str], None] = lambda _stage, _percent, _label: None
+    clock: Callable[[], float] = time.monotonic
+    poll: float = POLL_SECONDS
+    lost_after: float = LOST_SECONDS
+
+    def cancelled(self) -> bool:
+        return bool(self.cancel is not None and self.cancel.cancelled)
+
+    def sleep(self, seconds: float) -> None:
+        if self.cancel is not None:
+            self.cancel.wait(seconds)
+        else:
+            time.sleep(seconds)
+
+
+def _cancel_asked(registry: JobRegistry, job_id: str) -> bool:
+    job = registry.get(job_id)
+    return bool(job and job["cancel_requested"])
+
+
+def follow(
+    home: Path, node: dict[str, Any], registry: JobRegistry, job_id: str, hooks: Hooks
+) -> dict[str, Any]:
+    """Poll the worker until the job ends; returns the worker's last view of it."""
+    answered = hooks.clock()
+    asked_stop = False
+    while True:
+        if not asked_stop and (hooks.cancelled() or _cancel_asked(registry, job_id)):
+            with contextlib.suppress(node_client.NodeUnreachable):
+                client.cancel(home, node, job_id)
+                asked_stop = True
+        try:
+            view = client.status(home, node, job_id)
+        except node_client.NodeRevoked:
+            registry.settle(job_id, "failed", "WORKER_REVOKED", "the worker revoked this main")
+            raise
+        except node_client.NodeUnreachable:
+            if hooks.clock() - answered > hooks.lost_after:
+                _stop_check(home, node, registry, job_id, hooks)
+            hooks.sleep(hooks.poll)
+            continue
+        answered = hooks.clock()
+        state = str(view.get("state"))
+        registry.remote_beat(job_id, state == "running", view.get("progress"))
+        percent = view.get("progress")
+        if isinstance(percent, int | float) and state == "running":
+            hooks.progress("worker", float(percent), f"on {node['name']}")
+        if state in TERMINAL:
+            return view
+        hooks.sleep(hooks.poll)
+
+
+def _stop_check(
+    home: Path, node: dict[str, Any], registry: JobRegistry, job_id: str, hooks: Hooks
+) -> None:
+    """The last try before a job is lost: ask the worker to stop it."""
+    try:
+        client.cancel(home, node, job_id)
+    except node_client.NodeUnreachable:
+        message = (
+            f"worker {node['id']} did not answer for {int(hooks.lost_after)} s and could not be "
+            "asked to stop the job; whether it still runs there is unverifiable"
+        )
+        registry.settle(job_id, "lost", "LOST", message)
+        raise JobLost(message) from None
+
+
+def expected_fingerprint(settings: Any, kind: str, argv: list[str]) -> str | None:
+    """The main's fingerprint now of the dataset a download writes (None: it has none)."""
+    if kind != "data download":
+        return None
+    path = data_fingerprint.dataset_file(settings, argv[argv.index("--id") + 1])
+    return data_fingerprint.fingerprint(path) if path is not None else None
+
+
+def take_result(
+    home: Path,
+    settings: Any,
+    store: Any,
+    node: dict[str, Any],
+    job_id: str,
+    spec: dict[str, Any],
+    view: dict[str, Any],
+    expected: str | None,
+    hooks: Hooks,
+) -> dict[str, Any] | None:
+    """Download, check and import the job's bundle, then free the worker's spool."""
+    bundle = view.get("bundle")
+    imported: dict[str, Any] | None = None
+    if isinstance(bundle, dict):
+        size = int(bundle["size"])
+        part = settings.data_dir / "dispatch" / f"{job_id}.tar.part"
+
+        def shown(have: int, total: int) -> None:
+            hooks.progress("result", 99.0 * have / max(total, 1), "taking the result")
+
+        client.fetch_result(home, node, job_id, part, size, shown)
+        if part.stat().st_size != size or data_fingerprint.content_sha256(part) != bundle["sha256"]:
+            part.unlink()
+            raise ConfigError(
+                f"the result of job {job_id} does not match the hash the worker announced; it was "
+                "not imported and stays in the worker's spool"
+            )
+        whole = part.with_suffix("")
+        os.replace(part, whole)
+        try:
+            if spec["kind"] == "data download":
+                argv = spec["argv"]
+                dataset_id = argv[argv.index("--id") + 1]
+                imported = importer.import_dataset(settings, whole, dataset_id, expected)
+            else:
+                imported = importer.import_run(store, whole)
+        finally:
+            whole.unlink()
+    with contextlib.suppress(node_client.NodeUnreachable):
+        client.acknowledge(home, node, job_id)
+    return imported
+
+
+__all__ = [
+    "LOST_SECONDS",
+    "POLL_SECONDS",
+    "Hooks",
+    "JobLost",
+    "WorkerJobFailed",
+    "expected_fingerprint",
+    "follow",
+    "take_result",
+]

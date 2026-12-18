@@ -1,0 +1,228 @@
+"""What may travel to a worker, and where a job is placed (DIST-04)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector_trading.errors import ConfigError
+from vector_trading.services.dispatch import placement, rules
+from vector_trading.services.dispatch.placement import Candidate, PlacementRefused
+from vector_trading.services.settings import load_settings
+
+ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
+
+
+def _given(**values: Any) -> dict[str, Any]:
+    return values
+
+
+# -- the allow-list and the argv ------------------------------------------------------------------
+
+
+def test_only_the_named_compute_commands_are_dispatchable() -> None:
+    assert set(rules.DISPATCHABLE) == {"backtest", "optimize", "data download"}
+    for kind in ("live run", "connectors submit", "paper start", "bots schedules add", "check"):
+        with pytest.raises(ConfigError, match=r"main only|not a dispatchable"):
+            rules.options(kind)
+        with pytest.raises(ConfigError):
+            rules.parse_argv(kind, kind.split())
+
+
+def test_an_argv_is_rebuilt_from_the_parsed_options() -> None:
+    argv = rules.build_argv(
+        "backtest",
+        _given(alpha="mom", dataset="d1", param=["lookback=10", "k=2"], no_check=True, on="w1"),
+    )
+    assert argv[0] == "backtest"
+    pairs = list(zip(argv[1::2], argv[2::2], strict=False))
+    assert ("--alpha", "mom") in pairs and ("--dataset", "d1") in pairs
+    assert argv.count("--param") == 2 and "--no-check" in argv
+    assert "--on" not in argv and "--json" not in argv and "--home" not in argv
+    assert rules.parse_argv("backtest", argv)["--param"] == ["lookback=10", "k=2"]
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ({"source": "alpha.py"}, "--source cannot be used with --on"),
+        ({"strategy": "s@1"}, "--strategy cannot be used with --on"),
+        ({"book": "book.yaml"}, "--book cannot be used with --on"),
+        ({"instruments": "i.csv"}, "--instruments cannot be used"),
+        ({"unsafe_imports": True}, "--unsafe-imports cannot be used"),
+        ({"config": "@cfg.json"}, "reads a file or standard input"),
+        ({"config": "-"}, "reads a file or standard input"),
+        ({"risk": "risk.yaml"}, "names a file on the main"),
+        ({"sectors": "@s.json"}, "reads a file"),
+    ],
+)
+def test_what_names_a_file_or_the_main_never_travels(given: dict[str, Any], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        rules.build_argv("backtest", {"alpha": "a", "dataset": "d", **given})
+
+
+def test_inline_json_travels() -> None:
+    argv = rules.build_argv("backtest", {"alpha": "a", "dataset": "d", "config": '{"fee": 1}'})
+    assert argv[-2:] == ["--config", '{"fee": 1}']
+
+
+def test_a_worker_refuses_an_option_outside_the_allow_list() -> None:
+    for argv in (
+        ["backtest", "--alpha", "a", "--source", "x.py"],
+        ["backtest", "--alpha", "a", "--home", "/elsewhere"],
+        ["backtest", "--alpha", "a", "--alpha", "b"],
+        ["backtest", "--alpha"],
+        ["optimize", "--experiment", "-"],
+        ["data", "download", "--id", "x", "--legs", "@legs.json"],
+    ):
+        kind = "data download" if argv[0] == "data" else argv[0]
+        with pytest.raises(ConfigError):
+            rules.check_argv(kind, argv)
+
+
+def test_a_download_travels_only_from_a_source_with_no_login() -> None:
+    ok = ["data", "download", "--id", "btc", "--source", "binance", "--market", "spot"]
+    assert rules.check_argv("data download", ok)["--source"] == ["binance"]
+    with pytest.raises(ConfigError, match="may need a login"):
+        rules.check_argv("data download", [*ok[:5], "my_broker_plugin"])
+    legs = json.dumps([{"source": "yahoo"}, {"source": "secret_vendor"}])
+    with pytest.raises(ConfigError, match="secret_vendor"):
+        rules.check_argv("data download", ["data", "download", "--id", "x", "--legs", legs])
+    with pytest.raises(ConfigError, match="broker market"):
+        rules.check_argv("data download", ["data", "download", "--id", "binance_spot_1d"])
+
+
+# -- the job spec ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    home = tmp_path / "main"
+    (home / "alphas").mkdir(parents=True)
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    (home / "data").mkdir()
+    (home / "data" / "d1.csv").write_text("datetime,symbol,close\n")
+    return home
+
+
+def test_a_spec_holds_the_alpha_file_the_dataset_fingerprint_and_no_credential(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    (home / "connectors").mkdir()
+    (home / "connectors" / "key").write_text("SECRET-KEY-BYTES")
+    (home / "connectors" / "acme-main.enc").write_text("SECRET-ACCOUNT")
+    argv = ["backtest", "--alpha", "sample_momentum", "--dataset", "d1"]
+    spec = rules.job_spec(settings, "backtest", argv)
+    assert list(spec["files"]) == ["sample_momentum.py"]
+    assert (
+        spec["files"]["sample_momentum.py"] == (home / "alphas" / "sample_momentum.py").read_text()
+    )
+    (dataset,) = spec["datasets"]
+    assert dataset["id"] == "d1" and dataset["fingerprint"].startswith("vt1:")
+    text = json.dumps(spec)
+    assert "SECRET" not in text and "connectors" not in text
+    assert rules.check_spec(spec)["argv"] == argv
+
+
+def test_a_spec_needs_a_named_dataset_and_alpha(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    with pytest.raises(ConfigError, match="name a dataset with --dataset"):
+        rules.job_spec(settings, "backtest", ["backtest", "--alpha", "sample_momentum"])
+    with pytest.raises(ConfigError, match="not on the main"):
+        rules.job_spec(
+            settings, "backtest", ["backtest", "--alpha", "sample_momentum", "--dataset", "nope"]
+        )
+
+
+def test_the_plugins_an_alpha_imports_are_named_with_their_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vector_trading.services.dispatch import readiness
+
+    monkeypatch.setattr(
+        readiness,
+        "installed_plugins",
+        lambda: [{"name": "vth-ta-extra", "version": "1.2.0", "kind": "source"}],
+    )
+    monkeypatch.setattr(
+        rules.metadata,
+        "packages_distributions",
+        lambda: {"vth_ta_extra": ["vth-ta-extra"], "polars": ["polars"]},
+    )
+    source = "import polars\nfrom vth_ta_extra.ops import fast\nfrom . import local\n"
+    assert rules.plugin_versions([source]) == [{"name": "vth-ta-extra", "version": "1.2.0"}]
+    assert rules.plugin_versions(["import polars\n"]) == []
+
+
+def test_a_worker_checks_the_spec_it_gets() -> None:
+    good = {"kind": "backtest", "argv": ["backtest", "--alpha", "a"], "files": {}}
+    assert rules.check_spec(good)["kind"] == "backtest"
+    for bad in (
+        {**good, "kind": "live run", "argv": ["live", "run"]},
+        {**good, "files": {"../evil.py": "x"}},
+        {**good, "files": {"a.py": "x" * (rules.MAX_FILE_BYTES + 1)}},
+        {**good, "argv": "backtest --alpha a"},
+    ):
+        with pytest.raises(ConfigError):
+            rules.check_spec(bad)
+
+
+# -- placement ------------------------------------------------------------------------------------
+
+
+def _node(node_id: str, name: str, revoked: bool = False) -> dict[str, Any]:
+    return {"id": node_id, "name": name, "revoked": revoked}
+
+
+def _ready(node: dict[str, Any]) -> Candidate:
+    return Candidate(node, "connected", None, {"ok": True, "send": [], "reasons": []})
+
+
+def _missing(node: dict[str, Any]) -> Candidate:
+    verdict = {"ok": False, "send": [], "reasons": ["plugin p 1.0 is not installed"]}
+    return Candidate(node, "connected", None, verdict)
+
+
+def _silent(node: dict[str, Any]) -> Candidate:
+    return Candidate(node, "unverifiable", "did not answer")
+
+
+def test_a_named_worker_wins_and_is_never_swapped() -> None:
+    a, b = _node("n_a", "alpha"), _node("n_b", "beta")
+    chosen = placement.place("backtest", "beta", [a, b], _ready)
+    assert (chosen.target, chosen.reason) == ("n_b", "named by you: beta")
+    with pytest.raises(PlacementRefused, match=r"plugin p 1\.0 is not installed") as refused:
+        placement.place("backtest", "n_b", [a, b], lambda n: _ready(n) if n is a else _missing(n))
+    assert refused.value.details["reasons"] == {"n_b": "plugin p 1.0 is not installed"}
+
+
+def test_an_unanswering_worker_is_unchecked_not_missing() -> None:
+    with pytest.raises(PlacementRefused, match="unverifiable: did not answer; it was not checked"):
+        placement.place("backtest", "alpha", [_node("n_a", "alpha")], _silent)
+
+
+def test_auto_takes_the_only_ready_worker_else_the_main_and_asks_with_several() -> None:
+    a, b = _node("n_a", "alpha"), _node("n_b", "beta")
+    only = placement.place(
+        "optimize", "auto", [a, b], lambda n: _ready(n) if n is b else _silent(n)
+    )
+    assert (only.target, only.reason) == ("n_b", "only ready worker: beta")
+    main = placement.place("optimize", "auto", [a, b], _missing)
+    assert main.target == "main" and main.reason.startswith("main: no worker ready (n_a: plugin")
+    with pytest.raises(PlacementRefused, match=r"several workers are ready.*name one with --on"):
+        placement.place("optimize", "auto", [a, b], _ready)
+    assert placement.place("optimize", "auto", [], _ready).reason == "main: no worker added"
+    assert placement.place("optimize", "main", [a], _ready).target == "main"
+
+
+def test_unknown_revoked_and_ambiguous_names_are_refused() -> None:
+    a, b = _node("n_a", "box"), _node("n_b", "box")
+    with pytest.raises(PlacementRefused, match="no worker 'ghost'"):
+        placement.place("backtest", "ghost", [a], _ready)
+    with pytest.raises(PlacementRefused, match="several workers are named 'box'"):
+        placement.place("backtest", "box", [a, b], _ready)
+    with pytest.raises(PlacementRefused, match="revoked"):
+        placement.place("backtest", "n_c", [_node("n_c", "c", revoked=True)], _ready)

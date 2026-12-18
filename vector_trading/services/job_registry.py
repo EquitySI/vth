@@ -338,6 +338,40 @@ class JobRegistry:
                 (self.now(), worker_id),
             ).rowcount
 
+    def place(self, job_id: str, worker_id: str | None, reason: str) -> None:
+        """Keep where a job runs: on a worker (state ``placed``) or, with no worker, the main."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET placement = ?, target = COALESCE(?, target), worker_id = ?, "
+                "state = CASE WHEN ? IS NULL THEN state ELSE 'placed' END "
+                "WHERE id = ? AND state = 'queued'",
+                (reason, worker_id, worker_id, worker_id, job_id),
+            )
+
+    def remote_beat(self, job_id: str, running: bool, progress: Any) -> None:
+        """A dispatched job's worker answered: write the heartbeat, its progress and its start."""
+        now = self.now()
+        value = float(progress) if isinstance(progress, int | float) else 0.0
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET heartbeat = ?, progress = MAX(progress, ?), "
+                "state = CASE WHEN ? THEN 'running' ELSE state END, "
+                "started = CASE WHEN ? THEN COALESCE(started, ?) ELSE started END "
+                "WHERE id = ? AND state IN ('placed', 'running')",
+                (now, max(0.0, min(value, 100.0)), running, running, now, job_id),
+            )
+
+    def settle(self, job_id: str, state: str, code: str, message: str) -> None:
+        """End a job the dispatcher can no longer follow (``lost``) or that failed before it ran."""
+        if state not in TERMINAL:
+            raise ConfigError(f"'{state}' is not a final state")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET state = ?, finished = ?, error_code = ?, error_message = ? "
+                "WHERE id = ? AND state NOT IN ('succeeded', 'failed', 'lost', 'cancelled')",
+                (state, self.now(), code, message[:500], job_id),
+            )
+
     def prune(self, keep: int = KEEP_JOBS) -> int:
         """Delete the oldest finished jobs past ``keep`` rows, with their event files."""
         with self._lock, self._connect() as conn:

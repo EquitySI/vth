@@ -9,6 +9,7 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
+from vector_trading.cli.commands.dispatch_on import On, run_on
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError, DataError
 
@@ -631,9 +632,12 @@ def add(app: typer.Typer) -> None:
                 '"scale":..}] as JSON, @file or - (stdin).'
             ),
         ] = None,
+        on: On = None,
     ) -> Result:
         """Download history into a dataset (and the bar store). The id of a broker market's
         dataset (<market>_<bar>, such as binance_spot_1d) alone downloads its symbol list."""
+        if on is not None:
+            return run_on(env, "data download", on, locals())
         from vector_trading.services import downloads, markets
 
         period = {"start": start, "end": end, "dataset_id": dataset_id, "mode": mode}
