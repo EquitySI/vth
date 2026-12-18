@@ -2,7 +2,10 @@ import type { BotFilesView, BotProfile, BotView, MemoryText, ProfileFileName } f
 import type { ScreenState } from "../../design/contract/common";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
 import type { ReactNode } from "react";
-import { Badge, Button, Code, EmptyState, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
+import { Badge, Button, Card, Code, EmptyState, HarnessBadge, Notice, Screen, Skeleton, Stack, Tabs, Text, useDevice, WideButton, type TabOption } from "../../design/primitives";
+import type { HarnessRow } from "../chat/providers";
+import { AdvancedNav, HarnessCard, SchedulesTab, SessionsTab } from "./AgentTabs";
+import { SkillsSection } from "./SkillsSection";
 import { botStatus } from "../bots/format";
 import { BotSettings, type BotSettingsProps } from "./BotSettings";
 import { FilesTab } from "./FilesTab";
@@ -10,12 +13,12 @@ import { MemoryTab } from "./MemoryTab";
 import { AppBot } from "./AppBot";
 import { Overview } from "./Overview";
 import { ProfileTab } from "./ProfileTab";
-import { SkillsTab } from "./SkillsTab";
-import { type BotDetailUi, type BotTab, type Listing, type SettingsTab } from "./botDetail";
+import { mainTabOf, type BotDetailUi, type BotTab, type Listing, type SettingsTab } from "./botDetail";
 import { subtitleOf } from "./format";
 
-// S-22: a bot's page (Spec 16 section 18.22). On the PC: Overview, Profile, Skills, Memory and Files in tabs, and the
-// settings popup that edits the profile (Spec 39 section 8). In the app: the bot read-only, as cards, with Chat.
+// S-22: an agent's page (Spec 16 section 18.22, UX-08j design agent-page). On the PC: Home, Sessions, Schedules, Skills
+// and Settings in tabs, Settings with its Advanced parts (Profile, Memory, Files), and the settings popup that edits the
+// profile (Spec 39 section 8). In the app: the agent read-only, as cards, with Chat.
 
 /** A chat that was added to this bot while the page was open. */
 export interface BotChange {
@@ -64,6 +67,15 @@ export interface BotDetailViewProps {
   settings: Pick<BotSettingsProps, "onTab" | "onGeneral" | "onDraft" | "onSave" | "onClose" | "onReload" | "onOverwrite">;
   /** The host's settings dialog while it is open (it replaces the popup of this screen). */
   hosted?: ReactNode;
+  /** The rows of `chat harnesses list`: the providers of New session and of the Harness card. */
+  rows?: readonly HarnessRow[] | undefined;
+  onNewSession?: ((harness: string) => unknown) | undefined;
+  onUseHarness?: ((harness: string) => unknown) | undefined;
+  onAllSchedules?: (() => void) | undefined;
+  /** The agent's chat with a prompt in the composer (the Skills tab's Install box). */
+  onAskNow?: ((prompt: string) => void) | undefined;
+  /** What New session or Use was refused, word for word. */
+  refusal?: { what: "session" | "harness"; message: string } | null | undefined;
 }
 
 export function BotDetailView(props: BotDetailViewProps) {
@@ -105,6 +117,7 @@ export function BotDetailView(props: BotDetailViewProps) {
   const status = botStatus(bot);
   const aside = pc ? (
     <>
+      {bot.harness.name ? <HarnessBadge harness={bot.harness.name} size={24} label={`Answers with ${bot.harness.name}`} /> : null}
       <Badge label={status.label} tone={status.tone} />
       <Button icon="message" variant="primary" label="Chat" context={`with ${bot.name}`} disabled={!bot.enabled} onPress={props.onChat} />
       <Button icon="settings" variant="secondary" label="Settings" popup="dialog" disabled={profile.data === null} onPress={() => props.onSettings()} />
@@ -122,27 +135,49 @@ export function BotDetailView(props: BotDetailViewProps) {
     onRetry: props.onRetryRuns,
     onAllRuns: props.onAllRuns,
   };
-  const skillCount = profile.data?.skills.length;
+  const rows = props.rows ?? [];
   const tabs: TabOption[] = [
-    { id: "overview", label: "Overview" },
-    { id: "profile", label: "Profile" },
-    { id: "skills", label: "Skills", ...(skillCount === undefined ? {} : { count: skillCount }) },
-    { id: "memory", label: "Memory", count: view.memory.length },
-    { id: "files", label: "Files", count: view.stats.files },
+    { id: "home", label: "Home" },
+    { id: "sessions", label: "Sessions", count: view.sessions.length },
+    { id: "schedules", label: "Schedules" },
+    { id: "skills", label: "Skills" },
+    { id: "settings", label: "Settings" },
   ];
   const openMemory = ui.memoryFile ?? view.memory[0]?.name ?? null;
+  const advanced = (part: ReactNode) => (
+    <Stack gap={3}>
+      <AdvancedNav tab={ui.tab} onTab={props.onTab} />
+      {part}
+    </Stack>
+  );
   const body = (() => {
     switch (ui.tab) {
-      case "overview":
+      case "home":
         return <Overview {...overview} schedules={props.schedules} now={props.now} />;
-      case "profile":
-        return <ProfileTab profile={profile} onRetry={props.onRetryProfile} onEdit={(file: ProfileFileName) => props.onSettings(file)} />;
+      case "sessions":
+        return <SessionsTab {...overview} rows={rows} onNewSession={(harness) => props.onNewSession?.(harness)} refusal={props.refusal?.what === "session" ? props.refusal.message : null} />;
+      case "schedules":
+        return <SchedulesTab bot={view} schedules={props.schedules} now={props.now} onOpenSession={props.onOpenSession} onAllRuns={props.onAllRuns} onAllSchedules={() => props.onAllSchedules?.()} />;
       case "skills":
-        return <SkillsTab profile={profile} ui={ui} onRetry={props.onRetryProfile} onMore={() => props.onMore("skills")} />;
+        return <SkillsSection agent={bot.id} name={bot.name} now={props.now} onAskNow={(prompt) => props.onAskNow?.(prompt)} />;
+      case "settings":
+        return advanced(
+          <>
+            <HarnessCard bot={bot} rows={rows} onUse={(harness) => props.onUseHarness?.(harness)} disabled={bot.kind === "father"} refusal={props.refusal?.what === "harness" ? props.refusal.message : null} />
+            <Card title="Name, description and model" headingLevel={2}>
+              <Stack gap={2} align="start">
+                <Text tone="muted">The name, the description, the model and the effort are edited in the settings dialog, with the profile files and the skills.</Text>
+                <Button variant="secondary" icon="settings" label="Edit settings" popup="dialog" disabled={profile.data === null} onPress={() => props.onSettings()} />
+              </Stack>
+            </Card>
+          </>,
+        );
+      case "profile":
+        return advanced(<ProfileTab profile={profile} onRetry={props.onRetryProfile} onEdit={(file: ProfileFileName) => props.onSettings(file)} />);
       case "memory":
-        return <MemoryTab bot={view} ui={ui} text={props.memory} open={openMemory} onOpen={props.onOpenMemory} onMore={() => props.onMore("memory")} onRetry={props.onRetryMemory} />;
+        return advanced(<MemoryTab bot={view} ui={ui} text={props.memory} open={openMemory} onOpen={props.onOpenMemory} onMore={() => props.onMore("memory")} onRetry={props.onRetryMemory} />);
       case "files":
-        return <FilesTab state={props.files} ui={ui} folder={ui.folder} onOpenFolder={props.onOpenFolder} onMore={() => props.onMore("files")} onRetry={props.onRetryFiles} />;
+        return advanced(<FilesTab state={props.files} ui={ui} folder={ui.folder} onOpenFolder={props.onOpenFolder} onMore={() => props.onMore("files")} onRetry={props.onRetryFiles} />);
     }
   })();
   return (
@@ -178,7 +213,7 @@ export function BotDetailView(props: BotDetailViewProps) {
           </Notice>
         ) : null}
         {pc ? (
-          <Tabs label="Bot" tabs={tabs} active={ui.tab} onSelect={(id) => props.onTab(id as BotTab)}>
+          <Tabs label="Agent" tabs={tabs} active={mainTabOf(ui.tab)} onSelect={(id) => props.onTab(id as BotTab)}>
             {body}
           </Tabs>
         ) : (

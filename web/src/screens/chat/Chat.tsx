@@ -8,8 +8,9 @@ import type { ConversationProps } from "./Conversation";
 import { ChatView, type ChatHandlers } from "./ChatView";
 import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
-import { failedReply } from "./format";
-import { engineOf } from "./pickers";
+import { authorName, failedReply } from "./format";
+import { engineOf, engineValue } from "./pickers";
+import { ranText, type SlashName } from "./slash";
 import {
   SEARCH_DELAY_MS,
   chatReducer,
@@ -228,7 +229,38 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     }
   };
 
+  // An app command of the `/` menu: the line it says goes under the composer, then it does what it names.
+  const command = (name: SlashName, arg: string) => {
+    if (!active) {
+      return;
+    }
+    const id = active.session.id;
+    const bot = active.session.bot_id;
+    const engine = engineOf(active.session, ui.engines);
+    dispatch({ type: "ran", session: id, text: ranText(name, arg, authorName(data?.bots ?? [], active.session)) });
+    if (name === "harness") {
+      dispatch({ type: "engine", session: id, value: engineValue({ harness: arg, model: "default" }) });
+    } else if (name === "model") {
+      dispatch({ type: "engine", session: id, value: engineValue({ harness: engine.harness, model: arg }) });
+    } else if (name === "effort") {
+      dispatch({ type: "reasoning", session: id, value: arg });
+    } else if (name === "clear") {
+      dispatch({ type: "clear", session: id, count: active.messages.length });
+    } else if (name === "skills" && bot !== null) {
+      navigate(`/agents/${encodeURIComponent(bot)}?tab=skills`);
+    } else if (name === "new") {
+      api.newSession({ bot_id: bot, harness: bot === null ? engine.harness : null }).then(
+        (session: ChatSession) => {
+          patch((view) => withSession(view, session));
+          navigate(chatAddress(session.id, context));
+        },
+        (error: unknown) => dispatch({ type: "ran", session: id, text: refusalText(toErrorView(error)) }),
+      );
+    }
+  };
+
   const handlers: ChatHandlers = {
+    onCommand: command,
     onRetry: list.retry,
     onSearch: (value) => dispatch({ type: "query", value }),
     onNew: openNew,

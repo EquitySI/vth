@@ -28,6 +28,7 @@ import { strategiesf } from "./design/strategiesf";
 import { system } from "./design/system";
 import { trading } from "./design/trading";
 import { tutorial } from "./design/tutorial";
+import { agents as pageAgents } from "./agents";
 import { alerts as pageAlerts } from "./alerts";
 import { alphas as pageAlphas } from "./alphas";
 import { books as pageBooks } from "./books";
@@ -59,6 +60,7 @@ export const designAreas = {
 /** One file per area of the screens still to be taken over, so that packages of one wave never edit the same
  * file: each adds the words the design lacks to its own. They start empty. */
 export const pageAreas = {
+  agents: pageAgents,
   alerts: pageAlerts,
   alphas: pageAlphas,
   books: pageBooks,

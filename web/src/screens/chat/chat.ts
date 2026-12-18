@@ -79,9 +79,13 @@ export interface ChatUi {
   /** What the turns this window streamed took, by the reply's id. Nothing stores them. */
   receipts: Record<string, TurnReceipt>;
   dialog: ChatDialog | null;
+  /** `/clear`: how many messages of a chat are hidden here, by session id; the history is kept. */
+  cleared: Record<string, number>;
+  /** What the last app command said in a chat ("Harness switched to codex"), by session id. */
+  ran: Record<string, string>;
 }
 
-export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, dialog: null };
+export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, dialog: null, cleared: {}, ran: {} };
 
 /** What outlives the page: going to look at the attached page and back keeps what was typed and picked. */
 export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts"> & Partial<Pick<ChatUi, "reasonings">>;
@@ -113,7 +117,9 @@ export type ChatAction =
   | { type: "openDelete"; id: string; title: string; messages: number }
   | { type: "dialogSending" }
   | { type: "dialogRefused"; message: string }
-  | { type: "closeDialog" };
+  | { type: "closeDialog" }
+  | { type: "clear"; session: string; count: number }
+  | { type: "ran"; session: string; text: string | null };
 
 /** A search is wanted once the query has SEARCH_MIN characters that are not spaces. */
 export function searchWanted(query: string): boolean {
@@ -169,6 +175,13 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
       return action.query === ui.query.trim() ? { ...ui, search: { status: "error", query: action.query, message: action.message } } : ui;
     case "draft":
       return { ...ui, drafts: { ...ui.drafts, [action.session]: action.value } };
+    case "clear":
+      return { ...ui, cleared: { ...ui.cleared, [action.session]: action.count } };
+    case "ran": {
+      const { [action.session]: _old, ...rest } = ui.ran;
+      void _old;
+      return { ...ui, ran: action.text === null ? rest : { ...rest, [action.session]: action.text } };
+    }
     case "engine": {
       if (ui.engines[action.session] === action.value) {
         return ui;
