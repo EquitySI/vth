@@ -21,8 +21,6 @@ export const research: Readonly<Record<string, string>> = {
   "{n} trading days in {}, from a start of {n}": "{} ngày giao dịch theo giờ {}, vốn ban đầu {}",
   "This run spans one trading day: there is no curve to draw.": "Lượt chạy này chỉ có một ngày giao dịch: không có đường cong để vẽ.",
   "The curves did not load": "Không tải được các đường cong",
-  "Loading the curves": "Đang tải các đường cong",
-  "The book is the sum of its legs.": "Book là tổng các leg của nó.",
 
   // the Optimize list
   "Best objective, test": "Mục tiêu tốt nhất, test",
@@ -54,13 +52,8 @@ export const research: Readonly<Record<string, string>> = {
   "{n} at rank 1 to {n} at rank {n}": "{} ở hạng 1 đến {} ở hạng {}",
 
   // one optimization: its trials and the curves of the best five
-  "Best of {n} trials": "Tốt nhất trong {} trial",
-  "Best of {n} trials so far": "Tốt nhất trong {} trial đến giờ",
-  "Result of the best of {n} trials": "Kết quả tốt nhất trong {} trial",
-  "Measured on bars the search did not see (test)": "Đo trên các bar mà lượt tìm chưa thấy (test)",
   "Measured on the bars the search used (train)": "Đo trên các bar mà lượt tìm đã dùng (train)",
   "Trials ranked": "Trial được xếp hạng",
-  "of {n} tried, the ones with enough trades": "trên {} đã thử, những trial đủ số giao dịch",
   "Each point is one of the {n} ranked trials, best on train first. When the test line does not follow the train one, the ranking does not hold.":
     "Mỗi điểm là một trong {} trial được xếp hạng, tốt nhất trên train trước. Khi đường test không theo đường train, thứ hạng không giữ được.",
   "Each point is one of the {n} ranked trials, best first. With no split there is no test line to check it against.":
@@ -95,15 +88,7 @@ export const research: Readonly<Record<string, string>> = {
   "{}, train": "{}, train",
   "{}, test": "{}, test",
   "The optimization was not stopped": "Lượt tối ưu chưa được dừng",
-  "Stopped at {n} of {n} trials": "Đã dừng ở {} trên {} trial",
-  "{n} of {n} trials": "{} trên {} trial",
-  "Nothing was saved: the {n} trials tried are not kept, and there is no result. Start again keeps these settings.":
-    "Không có gì được lưu: {} trial đã thử không được giữ và không có kết quả. Chạy lại giữ các thiết lập này.",
-  "The {n} trials done so far are not kept. Nothing is saved and there is no result; to try again you start it from the beginning.":
-    "{} trial đã xong không được giữ. Không có gì được lưu và không có kết quả; muốn thử lại thì chạy lại từ đầu.",
   "All optimizations of {}": "Mọi lượt tối ưu của {}",
-  "The ranking appears when every trial has been tried. Stop ends the search and keeps nothing.":
-    "Thứ hạng hiện ra khi mọi trial đã được thử. Dừng sẽ kết thúc lượt tìm và không giữ gì.",
 
   // the summary's cards when they hold nothing
   "No alpha has a backtest yet. Create an alpha and run its first backtest.": "Chưa alpha nào có backtest. Hãy tạo một alpha và chạy backtest đầu tiên của nó.",
@@ -112,22 +97,17 @@ export const research: Readonly<Record<string, string>> = {
   "No runs yet. Start a backtest from an alpha.": "Chưa có lượt chạy. Chạy backtest từ một alpha.",
   "No strategy yet. Combine alphas into one under Strategies.": "Chưa có chiến lược. Kết hợp các alpha thành một trong Strategies.",
   "Nothing is running. Backtests and optimizations show here while they work.": "Không có gì đang chạy. Backtest và lượt tối ưu hiện ở đây khi đang chạy.",
-  "{n} stale": "{} cũ",
   "No optimizations match": "Không có lượt tối ưu nào khớp",
 
   // the period of Runs, Strategies and Optimize
-  "No runs in the {}": "Không có lượt chạy nào trong {}",
   "No optimizations in the {}": "Không có lượt tối ưu nào trong {}",
-  "No fits in the {}": "Không có mục nào khớp trong {}",
   "Widen the period to see the runs made before it.": "Mở rộng giai đoạn để xem các lượt chạy trước đó.",
   "Widen the period to see the strategies made before it.": "Mở rộng giai đoạn để xem các chiến lược trước đó.",
   "Widen the period to see the optimizations made before it.": "Mở rộng giai đoạn để xem các lượt tối ưu trước đó.",
-  "Widen to {}": "Mở rộng tới {}",
   "last 7 days": "7 ngày qua",
   "last 30 days": "30 ngày qua",
   "last 90 days": "90 ngày qua",
   "last 180 days": "180 ngày qua",
-  "all time": "mọi thời gian",
   "range {}": "khoảng {}",
   "Filters strategies by when a version was saved. The metrics are those of the newest version.":
     "Lọc chiến lược theo thời điểm lưu phiên bản. Các chỉ số là của phiên bản mới nhất.",
