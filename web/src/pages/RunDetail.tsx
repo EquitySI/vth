@@ -20,13 +20,13 @@ function useClock(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Run detail (S-09, `/runs/:id`): the design's screen over `runs show`, `runs series`, `runs steps` and the trades; a book run's legs are read with `runs series --leg`. */
+/** Run detail (S-09, `/research/runs/:id`): the design's screen over `runs show`, `runs series`, `runs steps` and the trades; a book run's legs are read with `runs series --leg`. */
 export function RunDetail() {
   const { id = "" } = useParams();
   const api = useMemo(() => withBook(createRunsApi()), []);
   const navigate = useNavigate();
   const now = useClock();
-  // `/runs/compare?ids=a,b` is the address Compare had as a page: it opens the dialog of Runs.
+  // `/research/runs/compare?ids=a,b` is the address Compare had as a page: it opens the dialog of Runs.
   if (id === "compare") {
     return <CompareRedirect />;
   }

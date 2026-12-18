@@ -10,7 +10,7 @@ import { appAddress } from "../screens/runs/links";
 
 const now = () => new Date().toISOString();
 
-/** Alpha Studio (S-07, `/alphas/<name>`, Spec 16 section 18.7): the file of one alpha in an editor, Lint, Validate, Save and the
+/** Alpha Studio (S-07, `/research/alphas/<name>`, Spec 16 section 18.7): the file of one alpha in an editor, Lint, Validate, Save and the
  * streamed backtest, the run setup, and the data of the alpha (its universe, with Change data). The run shown in Result is the
  * address's `?run=`, and the panel under the editor is `?panel=`, so a reload and a copied link bring the same view. */
 export function Studio() {

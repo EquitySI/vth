@@ -146,7 +146,7 @@ async function textUnder(page: Page, box: Box): Promise<string[]> {
 }
 
 // The phone pages with text at the bottom right under the old floating button: it is not drawn there (the top bar has the Bot Dock button).
-for (const [name, address] of [["New alpha", "/alphas/new"], ["Settings", "/settings"], ["Download data", "/datasets/download"]] as const) {
+for (const [name, address] of [["New alpha", "/research/alphas/new"], ["Settings", "/settings"], ["Download data", "/research/datasets/download"]] as const) {
   test(`phone width: ${name} has no Open Bot Dock button over its text, and the top bar button opens the dock`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
     await page.setViewportSize({ width: 390, height: 844 });

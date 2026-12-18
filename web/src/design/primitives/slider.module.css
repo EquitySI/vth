@@ -1,0 +1,81 @@
+/* The input is as high as a control so the whole of it is a target; the line drawn under it is thin. The filled part
+   is the share of the range up to the value, so the value is also in the shape and not in the colour alone. */
+.slider {
+  align-items: center;
+  display: inline-flex;
+  min-height: var(--target-control);
+  min-width: 96px;
+  position: relative;
+  width: 100%;
+}
+
+.track,
+.fill {
+  border-radius: var(--radius-pill);
+  height: var(--space-2);
+  inset-inline-start: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.track {
+  background: var(--color-bg-hover);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  width: 100%;
+}
+
+.fill {
+  background: var(--color-action-primary);
+}
+
+.range {
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: var(--target-min);
+  margin: 0;
+  position: relative;
+  width: 100%;
+}
+
+.range::-webkit-slider-runnable-track {
+  background: transparent;
+  height: var(--space-2);
+}
+
+.range::-moz-range-track {
+  background: transparent;
+  height: var(--space-2);
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--color-bg-surface);
+  border: 2px solid var(--color-action-primary);
+  border-radius: 50%;
+  box-sizing: border-box;
+  height: 16px;
+  margin-top: -4px;
+  width: 16px;
+}
+
+.range::-moz-range-thumb {
+  background: var(--color-bg-surface);
+  border: 2px solid var(--color-action-primary);
+  border-radius: 50%;
+  box-sizing: border-box;
+  height: 16px;
+  width: 16px;
+}
+
+.range:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.range:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

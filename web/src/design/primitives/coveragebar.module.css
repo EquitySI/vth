@@ -33,7 +33,7 @@
   position: absolute;
   width: max-content;
   max-width: calc(var(--layout-menu) * 1.5);
-  z-index: 3;
+  z-index: var(--z-overlap);
 }
 
 .track {

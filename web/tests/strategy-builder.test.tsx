@@ -257,9 +257,9 @@ function Probe() {
   );
 }
 
-const ADDRESS = (step: string, candidates = "mom_demo,rev_demo") => `/strategies/new?step=${step}&dataset=majors_1d&profile=binance_spot&candidates=${candidates}`;
+const ADDRESS = (step: string, candidates = "mom_demo,rev_demo") => `/research/strategies/new?step=${step}&dataset=majors_1d&profile=binance_spot&candidates=${candidates}`;
 
-function open(address = "/strategies/new", over: Partial<Pc> = {}) {
+function open(address = "/research/strategies/new", over: Partial<Pc> = {}) {
   pc = { calls: [], names: ["crypto_core"], fits: new Map(), hold: false, release: null, fitFails: null, gate: null, saveFails: null, showGate: null, ...over };
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...strategiesRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
@@ -310,11 +310,11 @@ describe("each step opens from its address", () => {
 
   it("Candidates: a tick is in the address a moment later", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/strategies/new");
+    open("/research/strategies/new");
     fireEvent.click(await screen.findByRole("checkbox", { name: "Tick mom_demo" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick carry_demo" }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
-    expect(address()).toBe("/strategies/new?step=candidates&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,carry_demo");
+    expect(address()).toBe("/research/strategies/new?step=candidates&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,carry_demo");
   });
 
   it("Correlation: runs the check for the candidates of the address and draws its matrix and outcomes", async () => {
@@ -413,7 +413,7 @@ describe("Correlation and Combine start one job each", () => {
     expect(request.walk_forward).toEqual({ mode: "rolling", window_days: 252, step_days: 63, embargo_days: 0 });
     expect(request.holdout_months).toBe(6);
     await act(async () => pc.release?.());
-    await waitFor(() => expect(address()).toBe("/strategies/new?step=results&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,rev_demo&fit=r_fit00001"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/new?step=results&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,rev_demo&fit=r_fit00001"));
     expect(await screen.findByText("Not looked at")).toBeInTheDocument();
   });
 
@@ -489,7 +489,7 @@ describe("Save", () => {
     const save = within(dialog).getByRole("button", { name: "Save" });
     fireEvent.click(save);
     fireEvent.click(save);
-    await waitFor(() => expect(address()).toBe("/strategies/my_blend?version=1"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/my_blend?version=1"));
     expect(argvs("strategies", "save")).toEqual([["strategies", "save", "r_fit00001", "--name", "my_blend", "--note", "first blend"]]);
   });
 
@@ -499,7 +499,7 @@ describe("Save", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "my_blend" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("The fit is not a whole fit.")).toBeInTheDocument();
-    expect(address()).toContain("/strategies/new");
+    expect(address()).toContain("/research/strategies/new");
     // Pressing Save again is a new call.
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(argvs("strategies", "save")).toHaveLength(2));
@@ -546,8 +546,8 @@ describe("the address, the request and the series", () => {
   it("writes the address of a place and reads it back", () => {
     const place = placeOf(new URLSearchParams("step=results&dataset=majors_1d&profile=binance_spot&candidates=a,b,a&fit=r_1"));
     expect(place).toEqual({ step: "results", dataset: "majors_1d", profile: "binance_spot", candidates: ["a", "b"], fit: "r_1" });
-    expect(addressOf(place)).toBe("/strategies/new?step=results&dataset=majors_1d&profile=binance_spot&candidates=a,b&fit=r_1");
-    expect(addressOf({ step: null, dataset: null, profile: null, candidates: [], fit: null })).toBe("/strategies/new");
+    expect(addressOf(place)).toBe("/research/strategies/new?step=results&dataset=majors_1d&profile=binance_spot&candidates=a,b&fit=r_1");
+    expect(addressOf({ step: null, dataset: null, profile: null, candidates: [], fit: null })).toBe("/research/strategies/new");
     expect(placeOf(new URLSearchParams("step=elsewhere")).step).toBeNull();
   });
 

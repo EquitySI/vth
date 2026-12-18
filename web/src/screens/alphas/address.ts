@@ -43,5 +43,5 @@ export function alphasAddressOf({ query, sort, tab, open, pool }: AlphasPlace): 
     params.set("alpha", open);
   }
   const text = params.toString().replaceAll("%2C", ",");
-  return text ? `/alphas?${text}` : "/alphas";
+  return text ? `/research/alphas?${text}` : "/research/alphas";
 }

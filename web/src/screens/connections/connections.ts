@@ -313,14 +313,14 @@ export interface ConnectionsUi {
   denying: readonly string[];
 }
 
-/** The open tab in the address: /connections?tab=acting. */
+/** The open tab in the address: /live/connectors?view=export&tab=acting. */
 export function connectionsTabOf(query: URLSearchParams): ConnectionsUi["tab"] {
   const asked = query.get("tab");
   return asked === "acting" || asked === "activity" ? asked : "keys";
 }
 
 export function connectionsAddressOf(tab: ConnectionsUi["tab"]): string {
-  return tab === "keys" ? "/connections" : `/connections?tab=${tab}`;
+  return tab === "keys" ? "/live/connectors?view=export" : `/live/connectors?view=export&tab=${tab}`;
 }
 
 export const initialConnectionsUi: ConnectionsUi = {

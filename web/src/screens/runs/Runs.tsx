@@ -29,9 +29,9 @@ export interface RunsProps {
   api: RunsApi;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/runs/r_67341871", "/alphas". */
+  /** Go to an address of this app: "/research/runs/r_67341871", "/research/alphas". */
   onNavigate: (address: string) => void;
-  /** The filters, sort and page of the address (`/runs?alpha=mom_demo&page=2`). A change of them (Back, a link)
+  /** The filters, sort and page of the address (`/research/runs?alpha=mom_demo&page=2`). A change of them (Back, a link)
    * moves the list; a change made in the list is written back through `onNavigate`. */
   place?: RunsPlace;
   /** How often the list is read again while the app is picking runs, so a picked run that was deleted
@@ -155,14 +155,14 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
     if (platform === "app") {
       dispatch({ type: "endSelect" });
     }
-    onNavigate(`/runs?compare=${ids.join(",")}`);
+    onNavigate(`/research/runs?compare=${ids.join(",")}`);
   };
 
   const open = (id: string) => {
     if (platform === "app" && widthClass !== "phone") {
       dispatch({ type: "open", id });
     } else {
-      onNavigate(`/runs/${id}`);
+      onNavigate(`/research/runs/${id}`);
     }
   };
 

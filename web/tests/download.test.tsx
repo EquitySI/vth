@@ -85,7 +85,7 @@ function Probe() {
   );
 }
 
-function open(address = "/datasets/download", over: Partial<Pc> = {}) {
+function open(address = "/research/datasets/download", over: Partial<Pc> = {}) {
   pc = { streamed: [], calls: [], cancelled: [], sources: null, symbols: null, ends: [], ...over };
   setTransport(transport);
   const router = createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: [address] });
@@ -129,7 +129,7 @@ describe("the form's first read", () => {
   it("draws loading parts with their names while the sources and the symbols load", async () => {
     let releaseSources = (): void => undefined;
     let releaseSymbols = (): void => undefined;
-    open("/datasets/download", {
+    open("/research/datasets/download", {
       sources: () => new Promise<void>((resolve) => (releaseSources = resolve)),
       symbols: () => new Promise<void>((resolve) => (releaseSymbols = resolve)),
     });
@@ -153,7 +153,7 @@ describe("the form's first read", () => {
       <I18nProvider>
         <I18nBridge>
           <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-            <RouterProvider router={createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: ["/datasets/download"] })} />
+            <RouterProvider router={createMemoryRouter([{ element: <Probe />, children: datasetsRoutes }], { initialEntries: ["/research/datasets/download"] })} />
           </QueryClientProvider>
         </I18nBridge>
       </I18nProvider>,
@@ -165,27 +165,27 @@ describe("the form's first read", () => {
 
 describe("the form's address", () => {
   it("starts from `source`, `market` and `interval`, and keeps the form's choices in the address", async () => {
-    open("/datasets/download?source=okx&market=spot-usdt&interval=1m");
+    open("/research/datasets/download?source=okx&market=spot-usdt&interval=1m");
     expect(await symbolBox("BTC-USDT")).toBeInTheDocument();
     expect(screen.getByLabelText("Interval")).toHaveValue("1m");
     expect(screen.getByLabelText("Dataset name")).toHaveValue("okx_spot-usdt_1m");
-    expect(address()).toBe("/datasets/download?source=okx&market=spot-usdt&interval=1m");
+    expect(address()).toBe("/research/datasets/download?source=okx&market=spot-usdt&interval=1m");
     fireEvent.click(screen.getByRole("button", { name: /Binance/ }));
     await symbolBox("BTCUSDT");
-    await waitFor(() => expect(address()).toBe("/datasets/download?source=binance&market=spot"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/download?source=binance&market=spot"));
   });
 
   it("leaves a value at the form's start out of the address", async () => {
     open();
     await symbolBox("FPT");
-    expect(address()).toBe("/datasets/download");
+    expect(address()).toBe("/research/datasets/download");
   });
 
   it("goes back to the list of datasets", async () => {
     open();
     await symbolBox("FPT");
     fireEvent.click(screen.getByRole("button", { name: "Datasets" }));
-    await waitFor(() => expect(address()).toBe("/datasets"));
+    await waitFor(() => expect(address()).toBe("/research/datasets"));
   });
 });
 
@@ -201,13 +201,13 @@ describe("typed tickers", () => {
   };
 
   it("keeps the case of a DEX pool id: a base58 address is case-sensitive", async () => {
-    open("/datasets/download?source=dex&market=pools&interval=1d");
+    open("/research/datasets/download?source=dex&market=pools&interval=1d");
     const pool = "solana:58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2";
     expect(await typed(` ${pool} `)).toBe(pool);
   });
 
   it("upper-cases a ticker typed for any other source", async () => {
-    open("/datasets/download?source=okx&market=spot-usdt&interval=1d");
+    open("/research/datasets/download?source=okx&market=spot-usdt&interval=1d");
     expect(await typed("btc-usdt")).toBe("BTC-USDT");
   });
 });
@@ -224,7 +224,7 @@ describe("validates before it sends", () => {
   });
 
   it("sends one `data download` with the source, market, symbols and name it shows", async () => {
-    open("/datasets/download?source=okx&market=spot-usdt&interval=1d");
+    open("/research/datasets/download?source=okx&market=spot-usdt&interval=1d");
     fireEvent.click(await symbolBox("ETH-USDT"));
     fireEvent.click(screen.getByRole("checkbox", { name: /Keep it live/ }));
     fireEvent.click(submit());

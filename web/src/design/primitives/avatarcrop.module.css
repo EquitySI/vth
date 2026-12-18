@@ -1,0 +1,70 @@
+.crop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.file {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stage {
+  aspect-ratio: 1;
+  background: var(--color-bg-highlight);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  margin-inline: auto;
+  overflow: hidden;
+  position: relative;
+  width: 168px;
+}
+
+.stage > svg {
+  height: 100%;
+  width: 100%;
+}
+
+/* The frame is the square that stays; what is outside it is dimmed by the shadow. */
+.frame {
+  background: transparent;
+  border: var(--border-width-focus) solid var(--color-bg-surface);
+  border-radius: 25%;
+  box-shadow: 0 0 0 100vmax var(--elevation-scrim);
+  box-sizing: border-box;
+  cursor: grab;
+  position: absolute;
+  touch-action: none;
+}
+
+.frame:active {
+  cursor: grabbing;
+}
+
+.frame:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.zoom {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-3);
+}
+
+.slider {
+  accent-color: var(--color-action-primary);
+  flex: 1;
+  min-height: 24px;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}

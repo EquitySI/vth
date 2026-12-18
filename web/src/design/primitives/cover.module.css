@@ -1,0 +1,193 @@
+/* One picture, always 16:9. The width is the size's, or the width of the box it stands in (hero). */
+.cover {
+  align-items: center;
+  aspect-ratio: 16 / 9;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-sizing: border-box;
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--space-1);
+  text-align: center;
+}
+
+.cover[data-size="row"] {
+  border-radius: var(--radius-sm);
+  width: 96px;
+}
+
+.cover[data-size="tile"] {
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  padding: 0;
+  width: 40px;
+}
+
+.cover[data-size="shot"] {
+  gap: var(--space-1);
+  width: 128px;
+}
+
+.cover[data-size="hero"] {
+  gap: var(--space-4);
+  padding: var(--space-5);
+  width: 100%;
+}
+
+/* The six tones: a tint of one chart colour over the surface, and the same colour for the icon. Written out per tone: a custom
+   property of this file would be no token. */
+.cover[data-state="ok"][data-tone="0"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s1) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s1) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s1) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="0"] svg {
+  color: var(--color-chart-s1);
+}
+
+.cover[data-state="ok"][data-tone="1"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s2) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s2) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s2) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="1"] svg {
+  color: var(--color-chart-s2);
+}
+
+.cover[data-state="ok"][data-tone="2"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s3) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s3) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s3) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="2"] svg {
+  color: var(--color-chart-s3);
+}
+
+.cover[data-state="ok"][data-tone="3"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s4) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s4) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s4) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="3"] svg {
+  color: var(--color-chart-s4);
+}
+
+.cover[data-state="ok"][data-tone="4"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s5) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s5) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s5) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="4"] svg {
+  color: var(--color-chart-s5);
+}
+
+.cover[data-state="ok"][data-tone="5"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-chart-s6) 26%, var(--color-bg-surface)), color-mix(in srgb, var(--color-chart-s6) 8%, var(--color-bg-surface)));
+  border-color: color-mix(in srgb, var(--color-chart-s6) 45%, var(--color-border-default));
+}
+
+.cover[data-state="ok"][data-tone="5"] svg {
+  color: var(--color-chart-s6);
+}
+
+.cover[data-state="ok"] svg {
+  flex: none;
+}
+
+.title::before {
+  content: attr(data-title);
+}
+
+.title {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.cover[data-size="hero"] .title {
+  font-size: var(--font-size-xxl);
+}
+
+/* Loading: a quiet block with a soft light that passes over it, still under reduced motion. */
+.cover[data-state="loading"] {
+  animation: shimmer 1.8s ease-in-out infinite;
+  background-color: var(--color-bg-hover);
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-text-default) 6%, transparent), transparent);
+  background-repeat: no-repeat;
+  background-size: 40% 100%;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -70% 0;
+  }
+
+  to {
+    background-position: 170% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover[data-state="loading"] {
+    animation: none;
+    background-image: none;
+  }
+}
+
+/* Failed: a box with a shape, the reason in words and the alt text. */
+.cover[data-state="failed"] {
+  background: var(--color-status-danger-bg);
+  border-color: var(--color-status-danger-fill);
+  color: var(--color-status-danger);
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.reason {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+}
+
+.alt {
+  color: var(--color-text-default);
+  display: -webkit-box;
+  font-size: var(--font-size-xs);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.cover[data-size="row"] {
+  gap: 0;
+}
+
+.cover[data-size="row"] .reason {
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+}
+
+.cover[data-size="hero"] .reason {
+  font-size: var(--font-size-md);
+}
+
+.cover[data-size="hero"] .alt {
+  font-size: var(--font-size-md);
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}

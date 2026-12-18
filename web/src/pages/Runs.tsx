@@ -25,7 +25,7 @@ function useMinute(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Runs (S-08, `/runs`): the design's list over `runs list`. The filters, the sort and the page, and the runs of the
+/** Runs (S-08, `/research/runs`): the design's list over `runs list`. The filters, the sort and the page, and the runs of the
  * Compare dialog (`?compare=a,b`), live in the address, so reload, Back and a copied link bring the same view. */
 export function Runs() {
   const api = useMemo(() => createRunsApi(), []);
@@ -40,7 +40,7 @@ export function Runs() {
     (to: string) => {
       const path = pathOf(to);
       const query = queryOf(to);
-      if (path === "/runs") {
+      if (path === "/research/runs") {
         const compare = query.get("compare");
         if (compare !== null) {
           set({ compare }, { replace: false });
@@ -52,7 +52,7 @@ export function Runs() {
         });
         return;
       }
-      if (path === "/runs/compare") {
+      if (path === "/research/runs/compare") {
         set({ compare: query.get("ids") ?? "" }, { replace: true });
         return;
       }
@@ -82,9 +82,9 @@ export function Runs() {
   );
 }
 
-/** The address Compare had before it became the dialog of Runs: `/runs/compare?ids=a,b` goes to `/runs?compare=a,b`. */
+/** The address Compare had before it became the dialog of Runs: `/research/runs/compare?ids=a,b` goes to `/research/runs?compare=a,b`. */
 export function CompareRedirect() {
   const [params] = useSearchParams();
   const ids = params.get("ids") ?? "";
-  return <Navigate to={ids === "" ? "/runs" : `/runs?${new URLSearchParams({ compare: ids }).toString()}`} replace />;
+  return <Navigate to={ids === "" ? "/research/runs" : `/research/runs?${new URLSearchParams({ compare: ids }).toString()}`} replace />;
 }

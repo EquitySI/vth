@@ -8,7 +8,7 @@ import { normalized, tutorialReducer } from "./tutorial";
 
 export interface TutorialProps {
   api: TutorialApi;
-  /** Open this address: "/datasets/download". */
+  /** Open this address: "/research/datasets/download". */
   navigate: (address: string) => void;
 }
 

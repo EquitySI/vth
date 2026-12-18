@@ -28,11 +28,11 @@ function sidebar(width: number) {
 beforeEach(() => window.dispatchEvent(new Event("resize")));
 afterEach(() => vi.unstubAllGlobals());
 
-describe("the sidebar's Plugins item", () => {
-  it("is drawn at 1280 px", async () => {
+describe("the left bar's plugin entries", () => {
+  it("are drawn at 1280 px, one per installed JS plugin, opening its own page", async () => {
     sidebar(1280);
-    expect(await screen.findByRole("group", { name: "Plugins" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "equitysi/yahoo-chart" })).toHaveAttribute("href", "/plugins/equitysi/yahoo-chart");
+    expect(await screen.findByRole("link", { name: "equitysi/yahoo-chart" })).toHaveAttribute("href", "/plugins/equitysi/yahoo-chart");
+    expect(screen.queryByRole("group", { name: "Plugins" })).toBeNull();
   });
 
   for (const [label, width] of [["phone", 390], ["tablet", 820]] as const) {
@@ -63,7 +63,7 @@ describe("the route table without Plugins", () => {
     const labels = screenEntries(withoutPlugins(table)).map((item) => item.label);
     expect(labels).not.toContain("Plugins");
     expect(screenEntries(withoutPlugins(table)).map((item) => item.address)).not.toContain("/plugins");
-    expect(labels).toEqual(expect.arrayContaining(["Settings", "Devices", "Connections", "Tutorial"]));
+    expect(labels).toEqual(expect.arrayContaining(["Settings", "Devices", "Tutorial", "Connectors"]));
   });
 
   it("gives the system menu no Plugins item", () => {

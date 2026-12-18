@@ -8,7 +8,7 @@
 
 // The look is dense and neutral: small type, 28 px controls, 30 px rows, little padding, gray surfaces with
 // hairline borders, one blue for links and focus, and a near-white (dark) or near-black (light) primary button.
-export const space = { 0: 0, 1: 4, 2: 6, 3: 8, 4: 12, 5: 16, 6: 24, 7: 32, 8: 48 } as const;
+export const space = { 0: 0, half: 2, 1: 4, 2: 6, 3: 8, 4: 12, 5: 16, 6: 24, 7: 32, 8: 48 } as const;
 export const radius = { sm: 4, md: 6, lg: 8, xl: 12, pill: 999 } as const;
 export const borderWidth = { thin: 1, focus: 2 } as const;
 export const fontSize = { xs: 11, sm: 12, md: 13, lg: 14, xl: 16, xxl: 22 } as const;
@@ -48,9 +48,17 @@ export const layout = {
   statusBar: 24,
   tabBar: 56,
   appBar: 44,
-  dockMin: 320,
-  dockDefault: 380,
-  dockMax: 640,
+  // The chat panel of the PC (Agent Dock): 560 by default, 360 to 960 by its left edge. The page beside it keeps
+  // `dockPageMin`; a window below 900 px draws the dock as a sheet.
+  dockMin: 360,
+  dockDefault: 560,
+  dockMax: 960,
+  dockStep: 16,
+  dockStepBig: 64,
+  dockPageMin: 640,
+  // Narrow side parts of a page: a column beside a list, and the width of a popover.
+  paneMin: 320,
+  popoverWidth: 380,
   panelDefault: 220,
   sheet: 560,
   dialog: 520,
@@ -77,6 +85,26 @@ export const app = {
   grabWidth: 36,
   grabHeight: 5,
   dockBottom: 0,
+} as const;
+// The stacking order, lowest first; the only place a layer number is written (CSS reads --z-*). The numbers are the
+// ones the design has always used, now with names. The first four order things inside a view (a sticky header over
+// its cells, a column pinned over the rows, a corner over both, a sticky action bar); `tabs` is the phone's tab bar;
+// then the layers that cover the page, each above the one before: a toast, the dock sheet below 900 px, the sidebar
+// opened over the page (its scrim is one below), a dialog, a menu or popover (its scrim; the popup is one above),
+// and the hint of a control on top of everything.
+export const zIndex = {
+  sticky: 1,
+  raised: 2,
+  overlap: 3,
+  bar: 5,
+  floating: 8,
+  tabs: 10,
+  toast: 30,
+  dock: 35,
+  sidebar: 40,
+  dialog: 50,
+  popover: 60,
+  tooltip: 70,
 } as const;
 export const elevation = {
   popover: "0 8px 24px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2)",
@@ -160,6 +188,25 @@ const palette = {
   l_s4: "#8a43d6",
   l_s5: "#cc4f22",
   l_s6: "#0b7f92",
+  // the nine harness marks: one hue each, a fill the badge tints over the surface (the initials stay in the text color)
+  d_h_agy: "#6b9bff",
+  d_h_claude: "#ff8f6b",
+  d_h_codex: "#34c47c",
+  d_h_devin: "#4fd0e0",
+  d_h_grok: "#b4bcc8",
+  d_h_omp: "#c58bff",
+  d_h_opencode: "#e9b350",
+  d_h_pi: "#f58cbf",
+  d_h_qwen: "#b5d84b",
+  l_h_agy: "#2e62d8",
+  l_h_claude: "#cc4f22",
+  l_h_codex: "#0e9a58",
+  l_h_devin: "#0b7f92",
+  l_h_grok: "#5b6470",
+  l_h_omp: "#8a43d6",
+  l_h_opencode: "#b9780b",
+  l_h_pi: "#c0357a",
+  l_h_qwen: "#68880e",
 } as const;
 
 export interface ColorTheme {
@@ -189,6 +236,8 @@ export interface ColorTheme {
     infoBg: string;
   };
   chart: { s1: string; s2: string; s3: string; s4: string; s5: string; s6: string; grid: string };
+  /** The hue of each harness's badge (HarnessBadge): a rounded square with the initials on a tint of it. */
+  harness: { agy: string; claude: string; codex: string; devin: string; grok: string; omp: string; opencode: string; pi: string; qwen: string };
   /** The phone and tablet: the page, the cards on it, the soft fill of round buttons and fields, the hairlines. */
   app: { page: string; card: string; fill: string; line: string };
 }
@@ -243,6 +292,17 @@ export const themes = {
       s6: palette.l_s6,
       grid: palette.l_border,
     },
+    harness: {
+      agy: palette.l_h_agy,
+      claude: palette.l_h_claude,
+      codex: palette.l_h_codex,
+      devin: palette.l_h_devin,
+      grok: palette.l_h_grok,
+      omp: palette.l_h_omp,
+      opencode: palette.l_h_opencode,
+      pi: palette.l_h_pi,
+      qwen: palette.l_h_qwen,
+    },
     app: { page: palette.l_appPage, card: palette.l_appCard, fill: palette.l_appFill, line: palette.l_appLine },
   },
   dark: {
@@ -292,6 +352,17 @@ export const themes = {
       s5: palette.d_s5,
       s6: palette.d_s6,
       grid: palette.d_border,
+    },
+    harness: {
+      agy: palette.d_h_agy,
+      claude: palette.d_h_claude,
+      codex: palette.d_h_codex,
+      devin: palette.d_h_devin,
+      grok: palette.d_h_grok,
+      omp: palette.d_h_omp,
+      opencode: palette.d_h_opencode,
+      pi: palette.d_h_pi,
+      qwen: palette.d_h_qwen,
     },
     app: { page: palette.d_appPage, card: palette.d_appCard, fill: palette.d_appFill, line: palette.d_appLine },
   },

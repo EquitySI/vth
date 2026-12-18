@@ -216,7 +216,7 @@ const tile = (label: string) => screen.getByText(label).parentElement as HTMLEle
 describe("Live", () => {
   it("draws the loading part with its name on the first read, then every account with its figures", async () => {
     const gate = gateOf();
-    open("/trading", { hold: { "connectors accounts": gate.held } });
+    open("/live", { hold: { "connectors accounts": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading live" })).toBeInTheDocument();
     gate.release();
     await screen.findByRole("rowheader", headerOf("fake:a"));
@@ -229,14 +229,14 @@ describe("Live", () => {
   });
 
   it("shows one Real money figure for each currency, summed exactly over the live accounts: 0.1 and 0.2 are 0.3", async () => {
-    open("/trading");
+    open("/live");
     await waitFor(() => expect(within(tile("Real money")).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument());
     // The sandbox account (999 USD) is test money: it is not in the sum.
     expect(within(tile("Real money")).queryByText(/999/)).toBeNull();
   });
 
   it("has no profit figure and no total across currencies", async () => {
-    open("/trading");
+    open("/live");
     await screen.findByRole("rowheader", headerOf("fake:a"));
     expect(screen.queryByText("Real profit today")).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Today" })).toBeNull();
@@ -244,7 +244,7 @@ describe("Live", () => {
   });
 
   it("never reads an account in status needs_auth, and says to sign in on the PC", async () => {
-    open("/trading");
+    open("/live");
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     expect(callsOn("fake-otp:desk")).toEqual([]);
     expect(within(rowOf("fake-otp:desk")).getByText("Sign in on the PC")).toBeInTheDocument();
@@ -254,7 +254,7 @@ describe("Live", () => {
   });
 
   it("empties only the row of an account whose read failed, with its error and a Retry that reads only it", async () => {
-    open("/trading", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "the venue did not answer") } });
+    open("/live", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "the venue did not answer") } });
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     const row = rowOf("fake:b");
     await waitFor(() => expect(within(row).getByText("the venue did not answer")).toBeInTheDocument());
@@ -270,7 +270,7 @@ describe("Live", () => {
   });
 
   it("offers Halt only on an account that is not halted, and says where an account is resumed", async () => {
-    open("/trading");
+    open("/live");
     await screen.findByRole("rowheader", headerOf("fake:a"));
     for (const key of ["fake:a", "fake:b", "fake:c", "fake:sb", "fake-otp:desk"]) {
       expect(within(rowOf(key)).getByRole("button", { name: `Halt ${key}` })).toBeInTheDocument();
@@ -281,7 +281,7 @@ describe("Live", () => {
 
   it("asks first, sends one `connectors halt` per confirmation, shows Halting..., and then shows the row halted", async () => {
     const gate = gateOf();
-    open("/trading", { hold: { "connectors halt": gate.held } });
+    open("/live", { hold: { "connectors halt": gate.held } });
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     press("Halt fake:a");
     expect(await screen.findByText("Halt fake:a?")).toBeInTheDocument();
@@ -304,12 +304,12 @@ describe("Live", () => {
   });
 
   it("opens an account from its row, and says when there is no account yet", async () => {
-    open("/trading");
+    open("/live");
     await screen.findByRole("rowheader", headerOf("fake:a"));
     fireEvent.click(within(rowOf("fake:a")).getAllByRole("button", { name: /Open fake:a/ })[0] as HTMLElement);
-    expect(screen.getByTestId("address")).toHaveTextContent("/connectors?account=fake%3Aa");
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Aa");
     cleanup();
-    open("/trading", { accounts: [] });
+    open("/live", { accounts: [] });
     expect(await screen.findByText("No account yet")).toBeInTheDocument();
   });
 });
@@ -436,7 +436,7 @@ describe("Orders", () => {
     await screen.findByText("open-1");
     press("New order");
     fireEvent.click(await screen.findByRole("menuitem", { name: /fake:sb/ }));
-    expect(screen.getByTestId("address")).toHaveTextContent("/connectors?account=fake%3Asb&ticket=1");
+    expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Asb&ticket=1");
   });
 
   it("keys an order by its account as well as its client order id", () => {
@@ -494,7 +494,7 @@ describe("a timed re-read", () => {
   it("reads the accounts again every 30 seconds and shows no Updating", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      open("/trading");
+      open("/live");
       await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
       const gate = gateOf();
       pc.hold["connectors accounts"] = gate.held;
@@ -521,7 +521,7 @@ const withHandles: RouteObject[] = areaRoutes.filter((route) => route.path !== u
 function openShell(partial: Partial<Pc> = {}) {
   pc = freshPc(partial);
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Layout />, children: withHandles }], { initialEntries: ["/trading"] });
+  const router = createMemoryRouter([{ element: <Layout />, children: withHandles }], { initialEntries: ["/live"] });
   return render(shell(<RouterProvider router={router} />));
 }
 
@@ -673,7 +673,7 @@ describe("every text of Live, Orders and Positions has a Vietnamese entry", () =
   const own = (texts: string[]) => texts.filter((text) => !/^(fake|fake-otp)[:-]|^[A-Z]{2,}(USDT?)?$|^(open|past|dry|bulk)-|^\//.test(text));
 
   it("Live, with a failed read and a halted account", async () => {
-    open("/trading", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "the venue did not answer") } });
+    open("/live", { snapshots: { ...freshPc().snapshots, "fake:b": () => fail("CONNECTOR_UNAVAILABLE", "the venue did not answer") } });
     await screen.findByText("the venue did not answer");
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     expect(own(missing(textsOf(document.body))).filter((text) => text !== "the venue did not answer")).toEqual([]);

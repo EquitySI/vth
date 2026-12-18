@@ -1,0 +1,181 @@
+.card {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-sizing: border-box;
+  color: var(--color-text-default);
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  position: relative;
+  text-align: start;
+  width: 100%;
+}
+
+button.card {
+  cursor: pointer;
+}
+
+button.card:hover {
+  background: var(--color-bg-hover);
+}
+
+button.card:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.card[data-selected] {
+  background: var(--color-bg-highlight);
+  border-color: var(--color-text-default);
+}
+
+.card[data-unavailable] {
+  background: var(--color-bg-canvas);
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+/* The text keeps its full muted colour (it must reach 4.5:1); only the picture steps back. */
+.card[data-unavailable] .top > :first-child {
+  opacity: 0.7;
+}
+
+.top {
+  align-items: center;
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.titles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dept {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.mark {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-on-action);
+  display: inline-flex;
+  flex: none;
+  height: 18px;
+  justify-content: center;
+  width: 18px;
+}
+
+.mark[data-on] {
+  background: var(--color-action-primary);
+  border-color: var(--color-action-primary);
+}
+
+.job {
+  color: var(--color-text-muted);
+  display: -webkit-box;
+  font-size: var(--font-size-md);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.engine {
+  align-items: center;
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chip {
+  background: var(--color-bg-highlight);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-default);
+  font-size: var(--font-size-xs);
+  padding: 1px var(--space-2);
+}
+
+.chip[data-more] {
+  color: var(--color-text-muted);
+}
+
+.reason {
+  align-items: flex-start;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+}
+
+.soon {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+/* A row in a list: the pick, the mark, the name over one line of the job, the harness at the end. */
+.card[data-look="row"] {
+  align-items: center;
+  flex-direction: row;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.card[data-look="row"] .name {
+  font-size: var(--font-size-md);
+}
+
+.card[data-look="row"] .job {
+  -webkit-line-clamp: 1;
+  font-size: var(--font-size-sm);
+  line-clamp: 1;
+}
+
+.card[data-look="row"] .engine {
+  flex: none;
+}
+
+.mark[data-radio] {
+  border-radius: 50%;
+}
+
+.note {
+  background: var(--color-status-info-bg);
+  border-radius: var(--radius-sm);
+  color: var(--color-status-info);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: 1px var(--space-2);
+}

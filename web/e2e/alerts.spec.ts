@@ -33,9 +33,8 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
 
   // Add a `fake` account as the accounts spec does, from the sidebar so that the window, and its mark, stay.
   const nav = page.getByRole("navigation", { name: /Main navigation|Điều hướng chính/ });
-  const section = nav.getByRole("button", { name: "Live trading", exact: true });
-  if ((await section.getAttribute("aria-expanded")) !== "true") await section.click();
-  await nav.getByRole("link", { name: "Accounts", exact: true }).click();
+  await nav.getByRole("link", { name: "Live", exact: true }).click();
+  await page.getByRole("navigation", { name: "Live views" }).getByRole("link", { name: "Accounts", exact: true }).click();
   await page.getByRole("button", { name: "Add account" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("combobox", { name: "Venue" }).click();
@@ -81,7 +80,7 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
 
   // Open reads it, the bell clears and the account opens.
   await row.getByRole("button", { name: `Open ${ACCOUNT} halted` }).click();
-  await expect(page).toHaveURL(/\/connectors\?account=fake(%3A|:)e2e-alerts/);
+  await expect(page).toHaveURL(/\/live\/accounts\?account=fake(%3A|:)e2e-alerts/);
   await expect(bell(page, "Alerts, none unread")).toBeVisible({ timeout: 20_000 });
   // The account center opens the account that the address names.
   await expect(page.getByText("Balances and positions")).toBeVisible();

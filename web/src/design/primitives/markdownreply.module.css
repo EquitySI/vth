@@ -1,0 +1,187 @@
+.rich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rich[data-muted] {
+  color: var(--color-text-muted);
+}
+
+.paragraph {
+  margin: 0;
+}
+
+/* A heading in a message is only a little larger than the text: a message is not a page. */
+.heading {
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: var(--space-1) 0 0;
+}
+
+.heading[data-level="1"] {
+  font-size: var(--font-size-xl);
+}
+
+.heading[data-level="2"] {
+  font-size: var(--font-size-lg);
+}
+
+.heading[data-level="3"] {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-md);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-6);
+}
+
+.quote {
+  border-inline-start: var(--border-width-focus) solid var(--color-border-strong);
+  color: var(--color-text-muted);
+  margin: 0;
+  padding-inline-start: var(--space-3);
+}
+
+.code {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  padding: 0 var(--space-1);
+}
+
+.linkWrap {
+  align-items: center;
+  display: inline-flex;
+  position: relative;
+  vertical-align: middle;
+}
+
+.link {
+  align-items: center;
+  color: var(--color-text-link);
+  display: inline-flex;
+  gap: var(--space-1);
+  text-decoration: none;
+}
+
+.link:hover,
+.linkWrap[data-hover] .link {
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* The address a link goes to, shown under it: a link is never a surprise. */
+.tip {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elevation-popover);
+  color: var(--color-text-default);
+  display: none;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  margin-block-start: var(--space-half);
+  max-width: 20rem;
+  overflow: hidden;
+  padding: var(--space-half) var(--space-2);
+  pointer-events: none;
+  position: absolute;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: var(--z-tooltip);
+}
+
+/* A table's box clips what sticks out of it: a link in a cell tells its address by its title. */
+.linkWrap:hover .tip,
+.linkWrap:focus-within .tip,
+.linkWrap[data-hover] .tip {
+  display: block;
+}
+
+.rich td .tip {
+  display: none;
+}
+
+.linkRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.linkLabel {
+  color: var(--color-text-muted);
+}
+
+.moreLinks {
+  background: transparent;
+  border: 0;
+  color: var(--color-text-link);
+  cursor: pointer;
+  font: inherit;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+}
+
+.moreLinks:hover {
+  text-decoration: underline;
+}
+
+.moreLinks:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.codeBox {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.codeHead {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  justify-content: space-between;
+  padding: 0 var(--space-1) 0 var(--space-3);
+}
+
+.lang {
+  font-family: var(--font-family-mono);
+}
+
+.codeScroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.codeScroll:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-inset);
+}
+
+.pre {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-sm);
+  margin: 0;
+  padding: var(--space-3);
+}

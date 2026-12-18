@@ -251,4 +251,18 @@ export const schedules: Readonly<Record<string, string>> = {
   "the time of this one-time schedule has passed; set a new one with: {}": "thời điểm của lịch chạy một lần này đã qua; đặt thời điểm mới bằng: {}",
   "The harness exited with code {n}.": "Harness thoát với mã {}.",
   "The run took longer than {n} minutes and was stopped.": "Lượt chạy quá {} phút nên đã bị dừng.",
+
+  // The design's words this file did not have yet (UX-08c).
+  "Agent disabled": "Agent đang tắt",
+  "Change the agent or the state.": "Đổi agent hoặc trạng thái.",
+  "Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.": "Lịch chạy củan agent không được kích hoạt cho đến khi bật agent. Lượt bị lỡ theo quy tắc bên dưới.",
+  "The agent's own": "Theo agent",
+  "Pick an agent": "Chọn agent",
+  "Each run opens a new chat with the agent and sends this.": "Mỗi lượt mở một chat mới với agent và gửi nội dung này.",
+  "Pick the agent that runs it.": "Chọn agent sẽ chạy.",
+  "Write what the agent should do.": "Viết việc agent cần làm.",
+  "schedule '{}' of agent '{}' not found": "không tìm thấy lịch chạy '{}' củan agent '{}'",
+  "agent '{}' is already running a scheduled turn": "agent '{}' đang chạy một lượt theo lịch",
+  "the prompt is empty; write what the agent should do": "prompt đang trống; viết việc agent cần làm",
+  "Agent: {}": "Agent: {}",
 };

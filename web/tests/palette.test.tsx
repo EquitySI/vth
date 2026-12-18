@@ -67,7 +67,7 @@ describe("the entries", () => {
   it("has a view for each route handle, with its section and address", () => {
     const views = screenEntries(table).filter((entry) => entry.id.startsWith("screen:"));
     const alphas = views.find((entry) => entry.id === "screen:alphas");
-    expect(alphas).toMatchObject({ label: "Alphas", address: "/alphas", kind: "screen", detail: "Research" });
+    expect(alphas).toMatchObject({ label: "Alphas", address: "/research/alphas", kind: "screen", detail: "Research" });
     for (const view of table.views) expect(views.some((entry) => entry.address === view.address), view.view).toBe(true);
   });
 
@@ -92,7 +92,7 @@ describe("the entries", () => {
     client.setQueryData(["datasets"], [{ id: "btc-1d", venue: "binance" }]);
     client.setQueryData(["bots"], { items: [{ id: "analyst", name: "Analyst", enabled: false }] });
     const found = cachedEntries(client);
-    expect(found.map((entry) => entry.address)).toEqual(["/alphas/momentum", "/runs/run-42", "/datasets/btc-1d", "/bots/analyst"]);
+    expect(found.map((entry) => entry.address)).toEqual(["/research/alphas/momentum", "/research/runs/run-42", "/research/datasets/btc-1d", "/agents/analyst"]);
     expect(found[0]?.detail).toBe("Sharpe 1.23");
     expect(found[3]?.detail).toBe("Analyst, off");
   });
@@ -133,7 +133,7 @@ describe("the palette in the shell", () => {
     fireEvent.change(field, { target: { value: "optimiz" } });
     const option = await within(dialog).findByRole("option", { name: /Optimize/ });
     fireEvent.click(option);
-    await waitFor(() => expect(router.state.location.pathname).toBe("/optimize"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/research/optimize"));
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 
@@ -144,7 +144,7 @@ describe("the palette in the shell", () => {
     let dialog = await openPalette();
     fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "run-42" } });
     fireEvent.click(await within(dialog).findByRole("option", { name: /run-42/ }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/runs/run-42"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/research/runs/run-42"));
     expect(JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? "{}")).toEqual({ version: 3, recent: ["run:run-42"] });
 
     dialog = await openPalette();

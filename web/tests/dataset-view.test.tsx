@@ -237,19 +237,19 @@ afterEach(async () => {
 
 describe("the header", () => {
   it("names the venue and the bar size", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await heading("majors_60m");
     expect(screen.getByText(/^binance spot-usdt, 60m ·/)).toBeInTheDocument();
   });
 
   it("says Unknown venue for an import made without one", async () => {
-    open("/datasets/my_import");
+    open("/research/datasets/my_import");
     await heading("my_import");
     expect(screen.getByText(/^Unknown venue, 1d ·/)).toBeInTheDocument();
   });
 
   it("says Panel for a download of several venues, and lists every venue and instrument", async () => {
-    open("/datasets/mixed");
+    open("/research/datasets/mixed");
     await heading("mixed");
     expect(screen.getByText(/^Panel: binance spot-usdt, bybit spot-usdt, 1d ·/)).toBeInTheDocument();
     expect(screen.getByText("A panel of 2 venues: binance spot-usdt, bybit spot-usdt.")).toBeInTheDocument();
@@ -259,7 +259,7 @@ describe("the header", () => {
   });
 
   it("shows the instruments of a venue: name, venue, vendor symbol, unit and scale", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await heading("majors_60m");
     const venue = screen.getByRole("table", { name: "Instruments" });
     expect(within(venue).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Name", "Venue", "Vendor symbol", "Unit", "Scale"]);
@@ -267,7 +267,7 @@ describe("the header", () => {
   });
 
   it("shows how it was made from the recipe's origin, with each leg's symbol names", async () => {
-    open("/datasets/mixed");
+    open("/research/datasets/mixed");
     await heading("mixed");
     const table = screen.getByRole("table", { name: "Sources and symbol names" });
     expect(within(table).getAllByRole("row").map((row) => row.textContent).slice(1)).toEqual([
@@ -278,13 +278,13 @@ describe("the header", () => {
   });
 
   it("says a file without a recipe has none", async () => {
-    open("/datasets/my_import");
+    open("/research/datasets/my_import");
     await heading("my_import");
     expect(screen.getByText(/This file has no recipe/)).toBeInTheDocument();
   });
 
   it("shows the problems of an invalid dataset above the rows", async () => {
-    open("/datasets/broken");
+    open("/research/datasets/broken");
     await heading("broken");
     expect(await screen.findByText("This dataset is invalid: 2 problems found")).toBeInTheDocument();
     expect(screen.getByText("2 rows have high below low")).toBeInTheDocument();
@@ -292,13 +292,13 @@ describe("the header", () => {
   });
 
   it("says a dataset that is gone no longer exists, with the server's words", async () => {
-    open("/datasets/nothing_here");
+    open("/research/datasets/nothing_here");
     expect(await screen.findByText("This dataset no longer exists")).toBeInTheDocument();
     expect(screen.getByText("dataset 'nothing_here' not found")).toBeInTheDocument();
   });
 
   it("opens a dataset with no file on Not downloaded yet, with no views", async () => {
-    open("/datasets/okx_spot_1d");
+    open("/research/datasets/okx_spot_1d");
     expect(await screen.findByText("Not downloaded yet")).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Table" })).toBeNull();
     press("Download");
@@ -309,14 +309,14 @@ describe("the header", () => {
 
 describe("Table", () => {
   it("asks `data query` for the first 50 rows, and says where it is", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     expect(await screen.findByText("Rows 1 to 50 of 8,736.")).toBeInTheDocument();
     expect(sent("data query")[0]).toEqual(["data", "query", "majors_60m", "--offset", "0", "--limit", "50"]);
     expect(screen.getByRole("table", { name: "Rows of the dataset" })).toBeInTheDocument();
   });
 
   it("reads the columns, symbols, period, filter, sort and page from its address", async () => {
-    open("/datasets/majors_60m?symbols=BTCUSDT&from=2024-03-01&to=2024-03-31&columns=datetime,close&filter=close:gt:40000&sort=volume&dir=desc&page=2");
+    open("/research/datasets/majors_60m?symbols=BTCUSDT&from=2024-03-01&to=2024-03-31&columns=datetime,close&filter=close:gt:40000&sort=volume&dir=desc&page=2");
     await screen.findByText(/Rows 51 to 100 of 8,736 matching/);
     expect(sent("data query")[0]).toEqual([
       "data", "query", "majors_60m", "--columns", "datetime,close", "--symbols", "BTCUSDT", "--from", "2024-03-01", "--to", "2024-03-31",
@@ -325,11 +325,11 @@ describe("Table", () => {
   });
 
   it("turns a filter into `--filters` and keeps it in the address", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await screen.findByText("Rows 1 to 50 of 8,736.");
     fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "40000" } });
     press("Add filter");
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?filter=close:gt:40000"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?filter=close:gt:40000"));
     await waitFor(() => expect(sent("data query")).toHaveLength(2));
     const second = sent("data query")[1] ?? [];
     expect(second[second.indexOf("--filters") + 1]).toBe('[{"column":"close","op":"gt","value":"40000"}]');
@@ -337,36 +337,36 @@ describe("Table", () => {
   });
 
   it("refuses a filter whose value is not a number, under the field", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await screen.findByText("Rows 1 to 50 of 8,736.");
     fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "abc" } });
     press("Add filter");
     expect(await screen.findByText("Write a number, such as 40000.")).toBeInTheDocument();
-    expect(address()).toBe("/datasets/majors_60m");
+    expect(address()).toBe("/research/datasets/majors_60m");
   });
 
   it("sorts by a header and turns the pages, from the first page again after a change", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await screen.findByText("Rows 1 to 50 of 8,736.");
     press("Next page");
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?page=2"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?page=2"));
     fireEvent.click(await screen.findByRole("button", { name: /^close/ }));
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?sort=close"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?sort=close"));
   });
 
   it("says No rows for a symbol that has none", async () => {
-    open("/datasets/majors_60m?symbols=SOLUSDT", { total: () => 0 });
+    open("/research/datasets/majors_60m?symbols=SOLUSDT", { total: () => 0 });
     expect(await screen.findByText("No rows for SOLUSDT")).toBeInTheDocument();
     expect(screen.getByText("0 matching rows. The dataset holds 8,736.")).toBeInTheDocument();
   });
 
   it("says No rows match these filters when the filters are what empties it", async () => {
-    open("/datasets/majors_60m?filter=close:gt:90000000", { total: () => 0 });
+    open("/research/datasets/majors_60m?filter=close:gt:90000000", { total: () => 0 });
     expect(await screen.findByText("No rows match these filters.")).toBeInTheDocument();
   });
 
   it("shows the message of a failed read under the filters, which keep what was written, and tries again", async () => {
-    open("/datasets/majors_60m?filter=nope:gt:1", { failQuery: "column 'nope' is not in the dataset" });
+    open("/research/datasets/majors_60m?filter=nope:gt:1", { failQuery: "column 'nope' is not in the dataset" });
     expect(await screen.findByText("The rows did not load")).toBeInTheDocument();
     expect(screen.getByText("column 'nope' is not in the dataset")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add filter" })).toBeInTheDocument();
@@ -379,7 +379,7 @@ describe("Table", () => {
 
 describe("Chart", () => {
   it("asks `data bars` for the symbol and the period, and draws the candles", async () => {
-    open("/datasets/majors_60m?view=chart&symbol=ETHUSDT&from=2024-03-01&to=2024-03-31");
+    open("/research/datasets/majors_60m?view=chart&symbol=ETHUSDT&from=2024-03-01&to=2024-03-31");
     expect(await screen.findByRole("img", { name: /^ETHUSDT price and volume from/ })).toBeInTheDocument();
     expect(sent("data bars")[0]).toEqual([
       "data", "bars", "majors_60m", "--symbol", "ETHUSDT", "--from", "2024-03-01", "--to", "2024-03-31", "--max-points", "160",
@@ -389,49 +389,49 @@ describe("Chart", () => {
   });
 
   it("starts on the dataset's first symbol", async () => {
-    open("/datasets/majors_60m?view=chart");
+    open("/research/datasets/majors_60m?view=chart");
     expect(await screen.findByRole("img", { name: /^BTCUSDT price and volume from/ })).toBeInTheDocument();
     expect(sent("data bars")[0]).toContain("BTCUSDT");
   });
 
   it("says No rows for a symbol the dataset does not hold", async () => {
-    open("/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: () => 0 });
+    open("/research/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: () => 0 });
     expect(await screen.findByText("No rows for XRPUSDT")).toBeInTheDocument();
   });
 
   it("keeps Table and Chart as they were when a view is chosen, and writes the view in the address", async () => {
-    open("/datasets/majors_60m?filter=close:gt:40000");
+    open("/research/datasets/majors_60m?filter=close:gt:40000");
     await screen.findByText(/Rows 1 to 50 of 8,736 matching/);
     fireEvent.click(screen.getByRole("radio", { name: "Chart" }));
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?view=chart"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=chart"));
     fireEvent.click(screen.getByRole("radio", { name: "Table" }));
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?filter=close:gt:40000"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?filter=close:gt:40000"));
   });
 });
 
 describe("SQL", () => {
   it("shows the box's limits from the settings and its starter query, and runs nothing until Run", async () => {
-    open("/datasets/majors_60m?view=sql");
+    open("/research/datasets/majors_60m?view=sql");
     expect(await screen.findByText("Read-only. One SELECT over the table data, this dataset only. Up to 10 s and 256 MB.")).toBeInTheDocument();
     expect(sent("config show")).toHaveLength(1);
     expect(pc.streamed).toHaveLength(0);
   });
 
   it("puts the text in the address when it runs, not at each key", async () => {
-    open("/datasets/majors_60m?view=sql");
+    open("/research/datasets/majors_60m?view=sql");
     const editor = await screen.findByRole("textbox", { name: "Query" });
     fireEvent.change(editor, { target: { value: "SELECT count(*) AS bars FROM data" } });
-    expect(address()).toBe("/datasets/majors_60m?view=sql");
+    expect(address()).toBe("/research/datasets/majors_60m?view=sql");
     expect(pc.streamed).toHaveLength(0);
     press("Run");
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?view=sql&sql=SELECT+count%28*%29+AS+bars+FROM+data"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=sql&sql=SELECT+count%28*%29+AS+bars+FROM+data"));
     expect(await screen.findByText("1 row in 18 ms.")).toBeInTheDocument();
     expect(pc.streamed).toEqual([["data", "sql", "majors_60m", "SELECT count(*) AS bars FROM data", "--offset", "0", "--limit", "100"]]);
     expect(screen.getByRole("table", { name: "Result of the query" })).toBeInTheDocument();
   });
 
   it("runs with Ctrl+Enter", async () => {
-    open("/datasets/majors_60m?view=sql");
+    open("/research/datasets/majors_60m?view=sql");
     const editor = await screen.findByRole("textbox", { name: "Query" });
     fireEvent.change(editor, { target: { value: "SELECT 1" } });
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
@@ -439,14 +439,14 @@ describe("SQL", () => {
   });
 
   it("runs the query of the address when it opens, and keeps it after a reload of the same address", async () => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%20count(*)%20AS%20bars%20FROM%20data");
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%20count(*)%20AS%20bars%20FROM%20data");
     expect(await screen.findByText("1 row in 18 ms.")).toBeInTheDocument();
     expect((screen.getByRole("textbox", { name: "Query" }) as HTMLTextAreaElement).value).toBe("SELECT count(*) AS bars FROM data");
   });
 
   it("sends one `data sql` for a double press on Run", async () => {
     let finish: (envelope: Envelope) => void = () => undefined;
-    open("/datasets/majors_60m?view=sql", { sql: () => new Promise((resolve) => (finish = resolve)) });
+    open("/research/datasets/majors_60m?view=sql", { sql: () => new Promise((resolve) => (finish = resolve)) });
     const editor = await screen.findByRole("textbox", { name: "Query" });
     fireEvent.change(editor, { target: { value: "SELECT 1" } });
     const run = screen.getByRole("button", { name: "Run" });
@@ -458,7 +458,7 @@ describe("SQL", () => {
   });
 
   it("shows Running with Cancel while it runs, and Cancel cancels the running call", async () => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: () => new Promise(() => undefined) });
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: () => new Promise(() => undefined) });
     expect(await screen.findByText("Running...")).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Running the query" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
@@ -477,14 +477,14 @@ describe("SQL", () => {
     ["too_long", "The query is longer than 2,000 characters.", "Not run: the query is too long"],
     ["unsupported", "SQL is not available on this system yet.", "Not run: SQL is not available here"],
   ])("shows the refusal `%s` with the engine's words, and keeps the text", async (reason, message, title) => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%20oops", { sql: async () => fail("SQL_ERROR", message, { reason, dataset: "majors_60m" }) });
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%20oops", { sql: async () => fail("SQL_ERROR", message, { reason, dataset: "majors_60m" }) });
     expect(await screen.findByText(title)).toBeInTheDocument();
     expect(screen.getByText(message)).toBeInTheDocument();
     expect((screen.getByRole("textbox", { name: "Query" }) as HTMLTextAreaElement).value).toBe("SELECT oops");
   });
 
   it("disables Run on a system where SQL is unsupported, and leaves Table and Chart as they were", async () => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: async () => fail("SQL_ERROR", "SQL is not available on this system yet.", { reason: "unsupported" }) });
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: async () => fail("SQL_ERROR", "SQL is not available on this system yet.", { reason: "unsupported" }) });
     expect(await screen.findByText("SQL is not available on this system yet.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Query" }), { key: "Enter", ctrlKey: true });
@@ -496,10 +496,10 @@ describe("SQL", () => {
   });
 
   it("pages a result by 100 rows", async () => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: async () => ok({ ...SQL_ANSWER, more: true }) });
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: async () => ok({ ...SQL_ANSWER, more: true }) });
     await screen.findByText(/^Rows 1 to 1 in 18 ms/);
     press("Next page");
-    await waitFor(() => expect(address()).toBe("/datasets/majors_60m?view=sql&sql=SELECT+1&page=2"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=sql&sql=SELECT+1&page=2"));
     await waitFor(() => expect(pc.streamed).toHaveLength(2));
     expect(pc.streamed[1]).toEqual(["data", "sql", "majors_60m", "SELECT 1", "--offset", "100", "--limit", "100"]);
   });
@@ -508,7 +508,7 @@ describe("SQL", () => {
 describe("loading", () => {
   it("draws the dataset as a detail and its rows as a table, with their names, then the page", async () => {
     let release = (): void => undefined;
-    open("/datasets/majors_60m", { gate: () => new Promise<void>((resolve) => (release = resolve)) });
+    open("/research/datasets/majors_60m", { gate: () => new Promise<void>((resolve) => (release = resolve)) });
     expect(screen.getByRole("status", { name: "Loading the dataset" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the rows" })).toBeInTheDocument();
     await asked("data list");
@@ -519,7 +519,7 @@ describe("loading", () => {
 
   it("draws the rows as a table while they load, under the filters that are already there", async () => {
     let release = (): void => undefined;
-    open("/datasets/majors_60m", { hold: { "data query": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/datasets/majors_60m", { hold: { "data query": () => new Promise<void>((resolve) => (release = resolve)) } });
     // The page is there, with its filters, and only the rows are still on their way.
     expect(await screen.findByRole("button", { name: "Add filter" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the rows" })).toBeInTheDocument();
@@ -531,7 +531,7 @@ describe("loading", () => {
 
   it("draws the chart while its bars load", async () => {
     let release = (): void => undefined;
-    open("/datasets/majors_60m?view=chart", { hold: { "data bars": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/datasets/majors_60m?view=chart", { hold: { "data bars": () => new Promise<void>((resolve) => (release = resolve)) } });
     expect(await screen.findByRole("status", { name: "Loading the bars" })).toBeInTheDocument();
     await asked("data bars");
     await act(async () => release());
@@ -539,12 +539,12 @@ describe("loading", () => {
   });
 
   it("draws the query's result as a table while it runs", async () => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: () => new Promise(() => undefined) });
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%201", { sql: () => new Promise(() => undefined) });
     expect(await screen.findByRole("status", { name: "Running the query" })).toBeInTheDocument();
   });
 
   it("keeps the rows on the page and says Updating while a filter's answer is on the way", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await screen.findByText("Rows 1 to 50 of 8,736.");
     let release = (): void => undefined;
     pc.hold["data query"] = () => new Promise<void>((resolve) => (release = resolve));
@@ -560,7 +560,7 @@ describe("loading", () => {
 
   it("keeps the dataset on the page and says Updating when an update of it ends and it is read again", async () => {
     let end: (envelope: Envelope) => void = () => undefined;
-    open("/datasets/majors_60m", { refresh: () => new Promise((resolve) => (end = resolve)) });
+    open("/research/datasets/majors_60m", { refresh: () => new Promise((resolve) => (end = resolve)) });
     await screen.findByText("Rows 1 to 50 of 8,736.");
     press("Update majors_60m");
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
@@ -580,7 +580,7 @@ describe("loading", () => {
 
 describe("a live feed", () => {
   it("marks the dataset Live while the feed of it runs, and not another's", async () => {
-    open("/datasets/majors_60m");
+    open("/research/datasets/majors_60m");
     await heading("majors_60m");
     expect(screen.queryByText("Live", { exact: true })).toBeNull();
     await act(async () => void startLive("another_dataset"));
@@ -595,8 +595,8 @@ describe("the pure parts", () => {
     const query = new URLSearchParams("view=sql&sql=SELECT%201&page=3&facts=hidden");
     const view = parseExploreAddress(query);
     expect(view).toMatchObject({ view: "sql", sql: "SELECT 1", page: 3, factsHidden: true });
-    expect(exploreAddress("a b", view)).toBe("/datasets/a%20b?view=sql&sql=SELECT+1&page=3&facts=hidden");
-    expect(exploreAddress("x", parseExploreAddress(new URLSearchParams()))).toBe("/datasets/x");
+    expect(exploreAddress("a b", view)).toBe("/research/datasets/a%20b?view=sql&sql=SELECT+1&page=3&facts=hidden");
+    expect(exploreAddress("x", parseExploreAddress(new URLSearchParams()))).toBe("/research/datasets/x");
     expect(parseExploreAddress(new URLSearchParams("filter=close:gt:4:5&filter=bad&sort=close&dir=desc")).filters).toEqual([{ column: "close", op: "gt", value: "4:5" }]);
   });
 
@@ -672,19 +672,19 @@ function untranslated(root: ParentNode): string[] {
   }
   const exempt = (text: string) => !/\p{L}/u.test(PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text));
   // Data is shown as it is: ids, symbols, columns, the file and its fingerprint, the venue and the address of the probe.
-  const data = /^(\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
+  const data = /^(\/research\/datasets\/|majors_60m|mixed|broken|my_import|okx_spot_1d|vt1:|[A-Z]+USDT|symbol [A-Z]+USDT|(Panel: )?(binance|bybit|okx)\b|(binance|bybit) \/ |(open|high|low|close|volume|datetime|symbol)$|Float64$|String$|SELECT |\d+ rows have |datetime is not |(File|Fingerprint|Max|Query|Datetime \(ns, UTC\))$|\d+[mhdKM]?$)/;
   return [...found].filter((text) => !exempt(text) && !data.test(text) && translate(text, "vi") === text).sort();
 }
 
 describe("Vietnamese", () => {
   it.each([
-    ["Table", "/datasets/majors_60m"],
-    ["Chart", "/datasets/majors_60m?view=chart"],
-    ["SQL", "/datasets/majors_60m?view=sql"],
-    ["a panel", "/datasets/mixed"],
-    ["an import", "/datasets/my_import"],
-    ["a file with problems", "/datasets/broken"],
-    ["a market not downloaded", "/datasets/okx_spot_1d"],
+    ["Table", "/research/datasets/majors_60m"],
+    ["Chart", "/research/datasets/majors_60m?view=chart"],
+    ["SQL", "/research/datasets/majors_60m?view=sql"],
+    ["a panel", "/research/datasets/mixed"],
+    ["an import", "/research/datasets/my_import"],
+    ["a file with problems", "/research/datasets/broken"],
+    ["a market not downloaded", "/research/datasets/okx_spot_1d"],
   ])("has an entry for every text of the page: %s", async (_name, at) => {
     open(at);
     await waitFor(() => expect(screen.queryByRole("status", { name: /^Loading/ })).toBeNull());
@@ -707,14 +707,14 @@ describe("Vietnamese", () => {
     ["too_long", "Not run: the query is too long"],
     ["unsupported", "Not run: SQL is not available here"],
   ])("has an entry for the title of the refusal `%s`", async (reason, title) => {
-    open("/datasets/majors_60m?view=sql&sql=SELECT%20oops", refused(reason));
+    open("/research/datasets/majors_60m?view=sql&sql=SELECT%20oops", refused(reason));
     await screen.findByText(title);
     expect(untranslated(document.body).filter((text) => text !== "A message of the engine.")).toEqual([]);
   });
 
   it.each([
-    ["no rows for a symbol", "/datasets/majors_60m?symbols=SOLUSDT", { total: (): number => 0 }, "No rows for SOLUSDT"],
-    ["no rows on the chart", "/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: (): number => 0 }, "No rows for XRPUSDT"],
+    ["no rows for a symbol", "/research/datasets/majors_60m?symbols=SOLUSDT", { total: (): number => 0 }, "No rows for SOLUSDT"],
+    ["no rows on the chart", "/research/datasets/majors_60m?view=chart&symbol=XRPUSDT", { bars: { datetime: [], open: [], high: [], low: [], close: [], volume: [] }, total: (): number => 0 }, "No rows for XRPUSDT"],
   ])("has an entry for every text of the page with %s", async (_name, at, partial, text) => {
     open(at, partial as Partial<Pc>);
     await screen.findByText(text);

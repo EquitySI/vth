@@ -68,7 +68,7 @@ test("renew Home: the old Home goes to History, Home cannot be deleted", async (
 
 test("ask from an alpha page: the page goes as context, the typed text stays as typed", async ({ page, request }) => {
   const run = await latestRun(request);
-  const url = `/alphas/sample_momentum?run=${run}`;
+  const url = `/research/alphas/sample_momentum?run=${run}`;
   await page.goto(url);
   // Studio reads the run from the address
   await expect(page).toHaveURL(url);
@@ -103,7 +103,7 @@ test("ask from an alpha page: the page goes as context, the typed text stays as 
 });
 
 test("the switch sends no page context", async ({ page, request }) => {
-  await page.goto("/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum");
   const dock = await openBot(page);
   await dock.getByRole("button", { name: /^Remove \// }).click();
   await expect(dock.getByRole("link", { name: /^Sends the page/ })).toHaveCount(0);

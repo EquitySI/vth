@@ -20,7 +20,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ page }) => {
-  await page.goto("/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum");
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await expect(page.getByText(/alphas\/sample_momentum\.py/)).toBeVisible();
   // an alpha with no universe reads a dataset, the one it was last run on
@@ -34,7 +34,7 @@ test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ 
 });
 
 test("Change data: an alpha over a universe shows its data line, drops a symbol, and saves it at once", async ({ page, request }) => {
-  await page.goto(`/alphas/${UNI}`);
+  await page.goto(`/research/alphas/${UNI}`);
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
   await expect(page.getByText(/^3 symbols\./)).toBeVisible();
@@ -59,7 +59,7 @@ test("Change data: an alpha over a universe shows its data line, drops a symbol,
 });
 
 test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", async ({ page }) => {
-  await page.goto("/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum");
   const editor = page.locator(".monaco-editor").first();
   await expect(editor).toBeVisible();
   // the file arrives after the editor; text typed before it would be replaced
@@ -80,16 +80,16 @@ test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", as
 });
 
 test("data and runs pages render", async ({ page }) => {
-  await page.goto("/datasets");
+  await page.goto("/research/datasets");
   await expect(page.getByText("sample_panel").first()).toBeVisible();
-  await page.goto("/runs");
+  await page.goto("/research/runs");
   await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
-  await page.goto("/profiles");
+  await page.goto("/research/profiles");
   await expect(page.getByText("binance_spot").first()).toBeVisible();
 });
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
-  await page.goto("/optimize?alpha=sample_momentum");
+  await page.goto("/research/optimize?alpha=sample_momentum");
   const start = page.getByRole("button", { name: /Start optimization/ });
   await expect(start).toBeVisible({ timeout: 30_000 });
   // lookback: 5..15 step 5, ema_span: 20 and 40

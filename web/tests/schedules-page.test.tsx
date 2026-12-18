@@ -96,7 +96,7 @@ function Probe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderPage(initial = "/bots/schedules", options: Options = {}) {
+function renderPage(initial = "/agents/schedules", options: Options = {}) {
   listCount = 0;
   setTransport(transport(options));
   return render(
@@ -122,7 +122,7 @@ afterEach(() => {
 
 describe("the schedules page", () => {
   it("draws its loading parts with their names on the first read, then the rows", async () => {
-    renderPage("/bots/schedules", { answer: (argv) => (starts(argv, "bots", "schedules", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
+    renderPage("/agents/schedules", { answer: (argv) => (starts(argv, "bots", "schedules", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
 
     const part = screen.getByLabelText("Loading the schedules");
     expect(part).toHaveAttribute("role", "status");
@@ -148,29 +148,29 @@ describe("the schedules page", () => {
     renderPage();
     await screen.findByRole("table", { name: "Schedules" });
     expect(listCalls()).toEqual([["bots", "schedules", "list"]]);
-    expect(screen.getByTestId("location")).toHaveTextContent("/bots/schedules");
-    expect(screen.getByTestId("location").textContent).toBe("/bots/schedules");
+    expect(screen.getByTestId("location")).toHaveTextContent("/agents/schedules");
+    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules");
 
     pickValue("Bot", "scout");
     await waitFor(() => expect(listCalls().at(-1)).toEqual(["bots", "schedules", "list", "--", "scout"]));
-    expect(screen.getByTestId("location").textContent).toBe("/bots/schedules?bot=scout");
+    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout");
 
     pickValue("State", "paused");
     await waitFor(() => expect(listCalls().at(-1)).toEqual(["bots", "schedules", "list", "--status", "paused", "--", "scout"]));
-    expect(screen.getByTestId("location").textContent).toBe("/bots/schedules?bot=scout&status=paused");
+    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout&status=paused");
 
     pickValue("State", "all");
-    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/schedules?bot=scout"));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout"));
   });
 
   it("reads the filters from the address", async () => {
-    renderPage("/bots/schedules?bot=scout&status=paused");
+    renderPage("/agents/schedules?bot=scout&status=paused");
     await screen.findByRole("table", { name: "Schedules" });
     expect(listCalls()[0]).toEqual(["bots", "schedules", "list", "--status", "paused", "--", "scout"]);
   });
 
   it("keeps the rows on a second read and says Updating when it is slow; a quick one says nothing", async () => {
-    renderPage("/bots/schedules", { slowList: 700 });
+    renderPage("/agents/schedules", { slowList: 700 });
     await screen.findByRole("table", { name: "Schedules" });
 
     pickValue("Bot", "analyst");
@@ -219,7 +219,7 @@ describe("the schedules page", () => {
     await waitFor(() => expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "pause", "--all"]));
     view.unmount();
 
-    renderPage("/bots/schedules", { scheduler: { enabled: false, running: true } });
+    renderPage("/agents/schedules", { scheduler: { enabled: false, running: true } });
     expect(await screen.findByText("All schedules are paused.")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Resume all" })[0]!);
     const confirm = await screen.findByRole("dialog", { name: "Resume all schedules?" });
@@ -229,18 +229,18 @@ describe("the schedules page", () => {
   });
 
   it("says when no scheduler is running", async () => {
-    renderPage("/bots/schedules", { scheduler: { enabled: true, running: false } });
+    renderPage("/agents/schedules", { scheduler: { enabled: true, running: false } });
     expect(await screen.findByText("No scheduler is running, so schedules do not fire.")).toBeInTheDocument();
     expect(screen.getByText("Start vth serve or run vth bots schedules daemon on this computer.")).toBeInTheDocument();
   });
 
   it("shows the empty text, and an error with Try again", async () => {
-    renderPage("/bots/schedules", { items: [] });
+    renderPage("/agents/schedules", { items: [] });
     expect(await screen.findByText("No schedules yet")).toBeInTheDocument();
     cleanup();
 
     let failing = true;
-    renderPage("/bots/schedules", {
+    renderPage("/agents/schedules", {
       answer: (argv) => {
         if (starts(argv, "bots", "schedules", "list") && failing) {
           failing = false;
@@ -255,7 +255,7 @@ describe("the schedules page", () => {
   });
 
   it("opens one schedule from its address: the words, the next runs, the runs with their chat", async () => {
-    renderPage("/bots/schedules?schedule=scout/hourly-scan");
+    renderPage("/agents/schedules?schedule=scout/hourly-scan");
     expect(screen.getByLabelText("Loading the schedule")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { level: 1, name: "Hourly scan" })).toBeInTheDocument();
     expect(callsOf("bots", "schedules", "show").map((call) => call.argv)).toContainEqual(["bots", "schedules", "show", "--", "scout", "hourly-scan"]);
@@ -266,28 +266,28 @@ describe("the schedules page", () => {
   });
 
   it("says the time zone once when the words of the trigger already carry it", async () => {
-    renderPage("/bots/schedules?schedule=analyst/weekly-digest");
+    renderPage("/agents/schedules?schedule=analyst/weekly-digest");
     await screen.findByRole("heading", { level: 1, name: "Weekly digest" });
     expect(await screen.findAllByText("Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)")).not.toHaveLength(0);
     expect(screen.queryByText(/\(Asia\/Ho_Chi_Minh\) \(Asia\/Ho_Chi_Minh\)/)).not.toBeInTheDocument();
   });
 
   it("opens the chat of a run at /chat?session=<id>", async () => {
-    renderPage("/bots/schedules?schedule=scout/hourly-scan");
+    renderPage("/agents/schedules?schedule=scout/hourly-scan");
     const open = (await screen.findAllByRole("button", { name: /Open chat/ }))[0]!;
     fireEvent.click(open);
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/chat?session=s_1b2c3d4e"));
   });
 
   it("deletes a schedule after the question, and goes back to the list", async () => {
-    renderPage("/bots/schedules?schedule=scout/hourly-scan");
+    renderPage("/agents/schedules?schedule=scout/hourly-scan");
     await screen.findByRole("heading", { level: 1, name: "Hourly scan" });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete schedule Hourly scan?" });
     expect(within(dialog).getByText("Its run history stays.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete schedule" }));
     await waitFor(() => expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "delete", "--", "scout", "hourly-scan"]));
-    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/bots/schedules"));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/agents/schedules"));
   });
 });
 
@@ -352,7 +352,7 @@ describe("the schedule form", () => {
   });
 
   it("shows a refused trigger under the picker and keeps Create off", async () => {
-    renderPage("/bots/schedules", {
+    renderPage("/agents/schedules", {
       answer: (argv) => (starts(argv, "bots", "schedules", "preview") ? fail("SCHEDULE_INVALID", "the day of the month is not in every month") : undefined),
     });
     await screen.findByRole("table", { name: "Schedules" });

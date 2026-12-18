@@ -77,7 +77,7 @@ describe("the walk-forward summary of a run", () => {
 
 describe("run detail of a walk-forward optimization", () => {
   it("shows the folds with both figures, the stability and the positive folds", async () => {
-    const router = createMemoryRouter(runsRoutes, { initialEntries: ["/runs/o_12345678"] });
+    const router = createMemoryRouter(runsRoutes, { initialEntries: ["/research/runs/o_12345678"] });
     render(
       <I18nProvider>
         <I18nBridge>

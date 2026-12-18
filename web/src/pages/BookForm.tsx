@@ -7,7 +7,7 @@ import { appAddress } from "../screens/runs/links";
 
 const nowIso = () => new Date().toISOString();
 
-/** Book backtest (S-36, `/runs/book`): the design's form over `backtest --book-json`. "Backtest with this profile" of
+/** Book backtest (S-36, `/research/runs/book`): the design's form over `backtest --book-json`. "Backtest with this profile" of
  * Profiles opens it with `?profile=ID`, which becomes the first leg's profile. */
 export function BookForm() {
   const api = useMemo(() => createBookApi(), []);

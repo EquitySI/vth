@@ -82,9 +82,9 @@ async function openFromPage() {
   render(
     <QueryClientProvider client={client()}>
       <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
-        <MemoryRouter initialEntries={["/bots/analyst"]}>
+        <MemoryRouter initialEntries={["/agents/analyst"]}>
           <Routes>
-            <Route path="/bots/:id" element={<BotWorkspace />} />
+            <Route path="/agents/:id" element={<BotWorkspace />} />
           </Routes>
         </MemoryRouter>
       </DeviceProvider>

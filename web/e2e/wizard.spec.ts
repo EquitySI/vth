@@ -16,7 +16,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test("new alpha: pick a market, tick a symbol off, choose a template, create it, and the alpha holds that universe", async ({ page, request }) => {
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await page.getByRole("button", { name: "New alpha" }).click();
   await expect(page).toHaveURL(/\/alphas\/new/);
 
@@ -46,7 +46,7 @@ test("new alpha: pick a market, tick a symbol off, choose a template, create it,
   await page.getByRole("button", { name: "Create alpha" }).click();
 
   // Studio opens on the new alpha, with its data line
-  await expect(page).toHaveURL(new RegExp(`/alphas/${NAME}$`));
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${NAME}$`));
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
   await expect(page.getByText(/^2 symbols\./)).toBeVisible();
@@ -62,6 +62,6 @@ test("new alpha: pick a market, tick a symbol off, choose a template, create it,
   });
 
   // the library lists it by its name
-  await page.goto("/alphas");
+  await page.goto("/research/alphas");
   await expect(page.getByRole("button", { name: new RegExp(`Open alpha ${NAME}`) })).toBeVisible();
 });

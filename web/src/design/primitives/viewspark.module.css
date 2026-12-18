@@ -1,0 +1,94 @@
+.spark {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.line {
+  align-items: baseline;
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.label {
+  color: var(--color-text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.plot {
+  block-size: 36px;
+  min-width: 0;
+  position: relative;
+}
+
+.svg {
+  block-size: 100%;
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+}
+
+.path {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The lowest and the highest value, as a ring and a filled dot, so they differ by shape. */
+.end {
+  background: var(--color-bg-surface);
+  border: 2px solid currentcolor;
+  border-radius: var(--radius-pill);
+  block-size: 7px;
+  inline-size: 7px;
+  margin-block-start: -3px;
+  margin-inline-start: -3px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.end[data-kind="high"] {
+  background: currentcolor;
+}
+
+.crosshair {
+  border-inline-start: var(--border-width-thin) solid var(--color-border-strong);
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+}
+
+.marker {
+  border: 2px solid var(--color-bg-surface);
+  border-radius: var(--radius-pill);
+  block-size: 10px;
+  inline-size: 10px;
+  margin-block-start: -5px;
+  margin-inline-start: -5px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}

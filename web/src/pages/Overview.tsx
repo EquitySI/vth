@@ -55,7 +55,7 @@ export function Overview() {
         onGenerate={() => navigate("/examples")}
         onHalted={announceHalted}
         jobs={counted}
-        liveAddress={hasScreen(table, "/trading") ? "/trading" : "/connectors"}
+        liveAddress={hasScreen(table, "/live") ? "/live" : "/live/accounts"}
         exists={(address) => hasScreen(table, address)}
       />
     </NowProvider>

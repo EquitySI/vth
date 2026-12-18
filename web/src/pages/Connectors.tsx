@@ -42,7 +42,7 @@ function OrderTicketRoute({ accountKey, navigate }: { accountKey: string; naviga
 }
 
 /** Accounts (S-18), an account's detail with Halt (S-19), the order ticket (S-20) and the switch dialog (S-42). They are one
- * address: `/connectors` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
+ * address: `/live/accounts` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
  * `&ticket=1` puts the order ticket beside the account, and `&assign=crypto_core%403`, `assign=rollback` or `assign=none` opens
  * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing. */
 export function Connectors() {
@@ -72,9 +72,9 @@ export function Connectors() {
       strategies={strategies}
       assign={query.get("assign")}
       onAssign={(target) =>
-        target === null ? go(`/connectors?account=${key}`, { replace: true }) : go(`/connectors?account=${key}&assign=${encodeURIComponent(target)}`)
+        target === null ? go(`/live/accounts?account=${key}`, { replace: true }) : go(`/live/accounts?account=${key}&assign=${encodeURIComponent(target)}`)
       }
-      onOpenStrategy={(name, version) => go(`/strategies/${encodeURIComponent(name)}?version=${version}`)}
+      onOpenStrategy={(name, version) => go(`/research/strategies/${encodeURIComponent(name)}?version=${version}`)}
     />
   );
 
@@ -86,14 +86,14 @@ export function Connectors() {
     body = (
       <SideBySide
         main={ticket ? "second" : "first"}
-        first={detail(account, () => go("/connectors"), () => go(`/connectors?account=${account}&ticket=1`))}
+        first={detail(account, () => go("/live/accounts"), () => go(`/live/accounts?account=${account}&ticket=1`))}
         second={ticket ? <OrderTicketRoute accountKey={account} navigate={go} /> : undefined}
       />
     );
   } else if (query.get("ticket") === "1") {
     body = <OrderTicketRoute accountKey={account} navigate={go} />;
   } else if (widthClass === "phone") {
-    body = detail(account, () => go("/connectors"));
+    body = detail(account, () => go("/live/accounts"));
   } else {
     body = (
       <ListDetail

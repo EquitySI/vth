@@ -19,7 +19,7 @@ export function HomeRunsCard({ state, onRetry, onOpen }: { state: ScreenState<Re
       state={state}
       onRetry={onRetry}
       skeleton={{ shape: "rows", rows: 4 }}
-      actions={<Button label="All runs" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/runs")} />}
+      actions={<Button label="All runs" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/research/runs")} />}
       empty={<Text tone="muted">No runs yet. Start a backtest from Alpha Studio.</Text>}
     >
       {(runs) => (
@@ -34,7 +34,7 @@ export function HomeRunsCard({ state, onRetry, onOpen }: { state: ScreenState<Re
               </Stack>
             ),
             secondary: `${run.alpha}, ${formatAgo(run.created, now)}`,
-            onPress: () => onOpen(`/runs/${encodeURIComponent(run.id)}`),
+            onPress: () => onOpen(`/research/runs/${encodeURIComponent(run.id)}`),
             openLabel: `Open run ${run.id}`,
             below: run.total_return === null && run.state !== "succeeded" ? undefined : <ResultLine label={`Result of ${run.id}`} metrics={{ ...run }} />,
           }))}

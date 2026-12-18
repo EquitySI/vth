@@ -5,12 +5,12 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type 
 
 /** Where a key moves the picked point. `null` puts the readout away; `undefined` is a key that is not ours, so
  * Escape with nothing picked still closes the dialog around the chart. */
-export function stepPoint(key: string, index: number | null, count: number): number | null | undefined {
+export function stepPoint(key: string, index: number | null, count: number, pageSize?: number): number | null | undefined {
   if (count <= 0) {
     return undefined;
   }
   const last = count - 1;
-  const page = Math.max(1, Math.round(count / 10));
+  const page = pageSize ?? Math.max(1, Math.round(count / 10));
   const clamp = (value: number) => Math.min(last, Math.max(0, value));
   switch (key) {
     case "ArrowLeft":
@@ -162,7 +162,14 @@ export interface Scrub {
 
 /** The picked point of a chart of `count` points: a mouse hovers, a finger presses and holds, the arrow keys
  * step. `indexAt` turns a share of the width into a point. */
-export function useScrub(count: number, indexAt: (share: number) => number, defaultShare?: number): Scrub {
+export interface ScrubOptions {
+  /** How many points PageUp and PageDown move; a tenth of the points when not given. */
+  page?: number | undefined;
+  /** A tap places the readout and it stays until a press elsewhere, instead of a press and hold that lingers. */
+  tap?: boolean | undefined;
+}
+
+export function useScrub(count: number, indexAt: (share: number) => number, defaultShare?: number, options: ScrubOptions = {}): Scrub {
   const [picked, setPicked] = useState<number | null>(() => (defaultShare === undefined || count === 0 ? null : indexAt(defaultShare)));
   const index = picked === null || count === 0 ? null : Math.min(picked, count - 1);
   const touch = useRef<Touch | null>(null);
@@ -275,6 +282,11 @@ export function useScrub(count: number, indexAt: (share: number) => number, defa
       },
       onPointerUp: (event) => {
         if (event.pointerType === "touch") {
+          const held = touch.current;
+          // A finger that lifts without moving or holding is a tap.
+          if (options.tap === true && held && !held.holding) {
+            pickAt(held.element, event.clientX);
+          }
           lift();
         }
       },
@@ -296,7 +308,7 @@ export function useScrub(count: number, indexAt: (share: number) => number, defa
         }
       },
       onKeyDown: (event) => {
-        const next = stepPoint(event.key, index, count);
+        const next = stepPoint(event.key, index, count, options.page);
         if (next !== undefined) {
           event.preventDefault();
           event.stopPropagation();

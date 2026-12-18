@@ -77,7 +77,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
 
   // Nothing is saved yet: the list says so.
   expect(((await ok(request, ["strategies", "list"])).items as unknown[]).length).toBe(0);
-  await page.goto("/strategies");
+  await page.goto("/research/strategies");
   await expect(page.getByText("No strategies yet")).toBeVisible();
   await shot(page, "strategies-list-empty");
   await page.getByRole("button", { name: "New strategy" }).click();
@@ -134,7 +134,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await dialog.getByRole("textbox", { name: "Note" }).fill("two demo alphas");
   await shot(page, "strategy-builder-save");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL(new RegExp(`/strategies/${NAME}\\?version=1$`), { timeout: 60_000 });
+  await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}\\?version=1$`), { timeout: 60_000 });
   await expect(page.getByRole("heading", { name: `${NAME}@1` })).toBeVisible();
 
   // The server has it as version 1 of the fit that was shown.
@@ -144,7 +144,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   expect((saved.version as { note: string }).note).toBe("two demo alphas");
 
   // /strategies lists it.
-  await page.goto("/strategies");
+  await page.goto("/research/strategies");
   await expect(page.getByRole("button", { name: new RegExp(`^${NAME}`) })).toBeVisible();
   await expect(page.getByText(`@1: 2 members, equal weight, ${DATASET} 1d, ${PROFILE}`)).toBeVisible();
   await expect(page.getByText("No account, no paper session")).toBeVisible();
@@ -154,7 +154,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
 
   // Its detail shows version 1 with its members, in each of the four views.
   await page.getByRole("button", { name: new RegExp(`^${NAME}`) }).click();
-  await expect(page).toHaveURL(new RegExp(`/strategies/${NAME}$`));
+  await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}$`));
   await expect(page.getByRole("heading", { name: `${NAME}@1` })).toBeVisible();
   await expect(page.getByRole("table", { name: "Metrics of the holdout" })).toBeVisible({ timeout: 60_000 });
   await shot(page, "strategy-detail-results");
@@ -175,7 +175,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
 
 test("a second version: Refit opens the builder's results with a fit of the version, and Reproduce runs one job", async ({ page, request }) => {
   test.setTimeout(300_000);
-  await page.goto(`/strategies/${NAME}?view=versions`);
+  await page.goto(`/research/strategies/${NAME}?view=versions`);
   await expect(page.getByRole("heading", { name: `${NAME}@1` })).toBeVisible({ timeout: 60_000 });
 
   await page.getByRole("button", { name: /^Reproduce/ }).click();

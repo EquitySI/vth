@@ -44,12 +44,12 @@ const HALTED = alert(1046, {
   subject: "binance:main halted",
   message: "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
   ref: "binance:main",
-  link: "/connectors?account=binance:main",
+  link: "/live/accounts?account=binance:main",
   details: { account: "binance:main", environment: "LIVE", reason: "halted from work phone" },
 });
 const STOPPED = alert(1047, { subject: "Paper session p_406287ca stopped", message: "Stopped by its controls (cli) after 1204 bars; equity 8578.57." });
-const SIGN_IN = alert(1045, { kind: "needs_sign_in", severity: "warning", subject: "okx:alt needs a sign-in", message: "Sign in again.", ref: "okx:alt", link: "/connectors?account=okx:alt", read: true, read_at: "2026-12-06T09:30:00Z", details: { account: "okx:alt", cause: "expired" } });
-const RUN = alert(1044, { kind: "run_finished", subject: "Run r_67341871 finished", message: "Backtest of mom_demo.", ref: "r_67341871", link: "/runs/r_67341871", details: { run_kind: "backtest" } });
+const SIGN_IN = alert(1045, { kind: "needs_sign_in", severity: "warning", subject: "okx:alt needs a sign-in", message: "Sign in again.", ref: "okx:alt", link: "/live/accounts?account=okx:alt", read: true, read_at: "2026-12-06T09:30:00Z", details: { account: "okx:alt", cause: "expired" } });
+const RUN = alert(1044, { kind: "run_finished", subject: "Run r_67341871 finished", message: "Backtest of mom_demo.", ref: "r_67341871", link: "/research/runs/r_67341871", details: { run_kind: "backtest" } });
 
 /** The PC as the screens see it: the alerts it holds, the commands it was sent and how long each answer takes. */
 interface Pc {
@@ -247,7 +247,7 @@ describe("Open", () => {
     fireEvent.click(within(rowOf("binance:main halted")).getByRole("button", { name: "Open binance:main halted" }));
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
-    expect(where()).toBe("/connectors?account=binance:main");
+    expect(where()).toBe("/live/accounts?account=binance:main");
   });
 
   it("opens the link even when the read is refused, and says it was refused", async () => {
@@ -255,7 +255,7 @@ describe("Open", () => {
     await openAlerts(state);
     fireEvent.click(within(rowOf("Run r_67341871 finished")).getByRole("button", { name: "Open Run r_67341871 finished" }));
     await pass(50);
-    expect(where()).toBe("/runs/r_67341871");
+    expect(where()).toBe("/research/runs/r_67341871");
   });
 
   it("opens the link even when a newer alert replaced the alert (ALERT_NOT_FOUND)", async () => {
@@ -265,7 +265,7 @@ describe("Open", () => {
     fireEvent.click(within(rowOf("binance:main halted")).getByRole("button", { name: "Open binance:main halted" }));
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
-    expect(where()).toBe("/connectors?account=binance:main");
+    expect(where()).toBe("/live/accounts?account=binance:main");
   });
 
   it("shows the replaced note and reads the list again when a selected alert was replaced (ALERT_NOT_FOUND)", async () => {
@@ -357,7 +357,7 @@ describe("the detail beside the list", () => {
     fireEvent.click(opens[1] as HTMLElement);
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
-    expect(where()).toBe("/connectors?account=binance:main");
+    expect(where()).toBe("/live/accounts?account=binance:main");
   });
 });
 
@@ -582,7 +582,7 @@ describe("where an alert's link goes", () => {
   it("opens the PC's own addresses only", async () => {
     const { addressOf } = await import("../src/screens/alerts/addresses");
     expect(addressOf("/paper", "pc")).toBe("/paper");
-    expect(addressOf("/connectors?account=binance:main", "pc")).toBe("/connectors?account=binance:main");
+    expect(addressOf("/live/accounts?account=binance:main", "pc")).toBe("/live/accounts?account=binance:main");
     expect(addressOf("https://example.test/x", "pc")).toBeNull();
     expect(addressOf("//example.test/x", "pc")).toBeNull();
     expect(addressOf("", "pc")).toBeNull();

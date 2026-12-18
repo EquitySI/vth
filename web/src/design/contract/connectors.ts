@@ -278,3 +278,17 @@ export interface AccountDetailApi {
   /** Live changes while the page is open: an order fills, the status changes. Returns the stop. */
   subscribe: (key: string, onEvent: (event: AccountEvent) => void) => () => void;
 }
+
+export interface ChallengeWay {
+  value: string;
+  label: string;
+}
+
+/** A code the venue asked for: the way it was sent, how many digits, when it ends. */
+export interface Challenge {
+  id: string;
+  way: string;
+  ways: ChallengeWay[];
+  digits: number;
+  expires_at: IsoTime;
+}

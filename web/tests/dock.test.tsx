@@ -144,7 +144,7 @@ function renderApp(initial: string) {
   const router = createMemoryRouter(
     [{
       element: <Layout />,
-      children: ["/alphas/:name", "/runs/:id", "/setup", "/chat", "/"].map((path) => ({ path, element: <div>page {path}<Where /></div> })),
+      children: ["/research/alphas/:name", "/research/runs/:id", "/setup", "/chat", "/"].map((path) => ({ path, element: <div>page {path}<Where /></div> })),
     }],
     { initialEntries: [initial] },
   );
@@ -190,12 +190,12 @@ const ready = async () => {
 
 describe("Bot Dock on every page", () => {
   it("shows on an alpha page and a run page, and not on /setup", async () => {
-    const view = renderApp("/alphas/x");
+    const view = renderApp("/research/alphas/x");
     expect(await dock()).toBeInTheDocument();
     view.unmount();
-    renderApp("/runs/y");
+    renderApp("/research/runs/y");
     expect(await dock()).toBeInTheDocument();
-    expect(await screen.findByText("/runs/y", { selector: "[class*=chip] *" })).toBeInTheDocument();
+    expect(await screen.findByText("/research/runs/y", { selector: "[class*=chip] *" })).toBeInTheDocument();
   });
 
   it("is hidden on /setup", async () => {
@@ -206,7 +206,7 @@ describe("Bot Dock on every page", () => {
   });
 
   it("opens on the Home of the chief, created by the dock", async () => {
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     await dock();
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "home", "--bot", "father"]));
     await waitFor(() => expect(selectControl("Session")).toHaveTextContent("Home"));
@@ -214,8 +214,8 @@ describe("Bot Dock on every page", () => {
 
   it("never opens by itself: a closed dock is the button, and a click opens it", async () => {
     localStorage.setItem(DOCK_KEY, JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true }));
-    renderApp("/alphas/x");
-    await screen.findByText("page /alphas/:name");
+    renderApp("/research/alphas/x");
+    await screen.findByText("page /research/alphas/:name");
     expect(screen.queryByTestId("bot-dock")).toBeNull();
     expect(runs.some((argv) => argv[0] === "chat" && ["home", "show"].includes(argv[2] ?? ""))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Open Bot Dock" }));
@@ -238,7 +238,7 @@ describe("Bot Dock on every page", () => {
         return inner.run(argv, stdin);
       },
     });
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     await dock();
     expect(await screen.findByLabelText("Loading messages")).toBeInTheDocument();
     release();
@@ -268,12 +268,12 @@ describe("Bot Dock on every page", () => {
   });
 
   it("sends the page as context, and nothing once its chip is removed", async () => {
-    renderApp("/alphas/x?run=r");
+    renderApp("/research/alphas/x?run=r");
     await ready();
     type("Why is Sharpe negative?");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
-    expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/alphas/x?run=r", "--", "home-father", "Why is Sharpe negative?"]);
+    expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/research/alphas/x?run=r", "--", "home-father", "Why is Sharpe negative?"]);
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: /Remove/ }));
@@ -286,18 +286,18 @@ describe("Bot Dock on every page", () => {
   });
 
   it("shows the address of the main view as its context line, without the account key", async () => {
-    renderApp("/alphas/x?run=r&account=binance%3Amain");
+    renderApp("/research/alphas/x?run=r&account=binance%3Amain");
     await ready();
-    expect(screen.getByText("/alphas/x?run=r", { selector: "[class*=chip] *" })).toBeInTheDocument();
+    expect(screen.getByText("/research/alphas/x?run=r", { selector: "[class*=chip] *" })).toBeInTheDocument();
     expect((await dock()).textContent).not.toContain("binance");
     type("hi");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
-    expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/alphas/x?run=r", "--", "home-father", "hi"]);
+    expect(sendArgv()).toEqual(["chat", "send", "--context-url", "/research/alphas/x?run=r", "--", "home-father", "hi"]);
   });
 
   it("names the server and the harness under the composer", async () => {
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     await ready();
     expect(await screen.findByText(/workstation/)).toHaveTextContent("claude");
   });
@@ -551,7 +551,7 @@ describe("Bot Dock on every page", () => {
     messages["home-father"] = [
       { id: "m1", session_id: "home-father", role: "user", content: "What does this do?", created_at: NOW, harness: "claude", context: contextRecord },
     ];
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     fireEvent.click(await screen.findByText("What was sent"));
     expect(screen.getByText("alpha: x · lookback 20")).toBeInTheDocument();
     expect(screen.getByText("run: r · sharpe 1.2")).toBeInTheDocument();
@@ -559,14 +559,14 @@ describe("Bot Dock on every page", () => {
   });
 
   it("Open in Chat opens the session with the page attached", async () => {
-    renderApp("/alphas/x?run=r");
+    renderApp("/research/alphas/x?run=r");
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Open in Chat" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=home-father&context=%2Falphas%2Fx%3Frun%3Dr"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=home-father&context=%2Fresearch%2Falphas%2Fx%3Frun%3Dr"));
   });
 
   it("Ctrl+Shift+D hides the dock and shows it again", async () => {
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     await ready();
     fireEvent.keyDown(document.body, { code: "KeyD", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(screen.queryByTestId("bot-dock")).toBeNull());
@@ -577,7 +577,7 @@ describe("Bot Dock on every page", () => {
 
   it("marks the Bot Dock button while a turn runs in a hidden dock", async () => {
     hold = true;
-    renderApp("/alphas/x");
+    renderApp("/research/alphas/x");
     await ready();
     type("hello");
     sendClick();
@@ -592,7 +592,7 @@ describe("Bot Dock on every page", () => {
 });
 
 const contextRecord: DockContextRecord = {
-  url: "/alphas/x?run=r",
+  url: "/research/alphas/x?run=r",
   kind: "alpha",
   summary: ["alpha: x · lookback 20", "run: r · sharpe 1.2"],
   bytes: 321,
@@ -638,15 +638,15 @@ describe("dock state", () => {
 
 describe("page context URL", () => {
   it("keeps the path and the run or session key, encoded to what --context-url accepts", () => {
-    expect(contextUrlOf("/alphas/x", "?run=r")).toBe("/alphas/x?run=r");
+    expect(contextUrlOf("/research/alphas/x", "?run=r")).toBe("/research/alphas/x?run=r");
     expect(contextUrlOf("/paper", "?session=s1&tab=a")).toBe("/paper?session=s1&tab=a");
-    expect(contextUrlOf("/alphas/x", "?pool=a,b&sort=sharpe")).toBe("/alphas/x?pool=a%2Cb&sort=sharpe");
-    expect(contextUrlOf("/alphas/a b", "")).toBe("/alphas/a%20b");
-    expect(contextUrlOf("/alphas/x", "?run=a%2Bb!")).toBe("/alphas/x?run=a%2Bb%21");
+    expect(contextUrlOf("/research/alphas/x", "?pool=a,b&sort=sharpe")).toBe("/research/alphas/x?pool=a%2Cb&sort=sharpe");
+    expect(contextUrlOf("/research/alphas/a b", "")).toBe("/research/alphas/a%20b");
+    expect(contextUrlOf("/research/alphas/x", "?run=a%2Bb!")).toBe("/research/alphas/x?run=a%2Bb%21");
   });
 
   it("sends nothing for a page it cannot name", () => {
-    expect(contextUrlOf("/alphas/%2e%2e/x", "")).toBeNull();
+    expect(contextUrlOf("/research/alphas/%2e%2e/x", "")).toBeNull();
     expect(contextUrlOf("/a//b", "")).toBeNull();
     expect(contextUrlOf(`/${"a".repeat(8100)}`, "")).toBeNull();
   });

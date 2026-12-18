@@ -135,7 +135,7 @@ export function DockView(props: DockViewProps) {
             icon="settings"
             iconOnly
             label="Bot settings"
-            onPress={props.onSettings ?? (() => onNavigate(`/bots/${encodeURIComponent(data.bot.id)}`))}
+            onPress={props.onSettings ?? (() => onNavigate(`/agents/${encodeURIComponent(data.bot.id)}`))}
           />
         </>
       ) : null}

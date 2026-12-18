@@ -113,8 +113,8 @@ export function StudioView(props: StudioViewProps) {
         <Notice
           tone={missing ? "warning" : "danger"}
           title={missing ? `There is no file for ${name}` : `${name} did not open`}
-          action={missing ? { label: "Back to the library", onPress: () => props.onAddress("/alphas") } : { label: "Try again", onPress: onRetry }}
-          secondaryAction={missing ? { label: "New alpha", onPress: () => props.onAddress("/alphas/new"), variant: "secondary" } : undefined}
+          action={missing ? { label: "Back to the library", onPress: () => props.onAddress("/research/alphas") } : { label: "Try again", onPress: onRetry }}
+          secondaryAction={missing ? { label: "New alpha", onPress: () => props.onAddress("/research/alphas/new"), variant: "secondary" } : undefined}
         >
           <ErrorText error={state.error} />
         </Notice>
@@ -261,7 +261,7 @@ function FetchCommand({ command, onAddress }: { command: string; onAddress: (add
   return (
     <Stack direction="row" gap={2} align="center" wrap>
       <Text variant="mono" size="sm" tone="muted">{`Command: vth ${command}`}</Text>
-      <Button label={`${word} ${id}`} variant="link" size="sm" onPress={() => onAddress(`/datasets?q=${encodeURIComponent(id)}`)} />
+      <Button label={`${word} ${id}`} variant="link" size="sm" onPress={() => onAddress(`/research/datasets?q=${encodeURIComponent(id)}`)} />
     </Stack>
   );
 }
@@ -446,7 +446,7 @@ function Result({ run, onAddress }: { run: StudioRun; onAddress: (address: strin
           {run.run_id ? (
             <Stack direction="row" gap={2} align="center" wrap>
               <Text size="sm" tone="muted">{`Saved as run ${run.run_id}.`}</Text>
-              <Button label={`Open run ${run.run_id}`} variant="link" size="sm" onPress={() => onAddress(`/runs/${run.run_id}`)} />
+              <Button label={`Open run ${run.run_id}`} variant="link" size="sm" onPress={() => onAddress(`/research/runs/${run.run_id}`)} />
             </Stack>
           ) : null}
         </Stack>

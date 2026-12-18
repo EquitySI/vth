@@ -113,7 +113,7 @@ const DATA = ["1d", "1m", "binance", "spot-usdt", "YYYY-MM-DD", "btc_1d", "sampl
 
 describe("English stays the default", () => {
   it("Datasets", async () => {
-    renderAt("en", "/datasets");
+    renderAt("en", "/research/datasets");
     expect(await screen.findByRole("button", { name: "Download new data" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sample data" })).toBeTruthy();
     expect(await screen.findByText("btc_1d")).toBeTruthy();
@@ -121,7 +121,7 @@ describe("English stays the default", () => {
   });
 
   it("the download form", async () => {
-    renderAt("en", "/datasets/download");
+    renderAt("en", "/research/datasets/download");
     expect(await screen.findByRole("heading", { level: 1, name: "Download new data" })).toBeTruthy();
     expect(await screen.findByText("FPT")).toBeTruthy();
   });
@@ -129,7 +129,7 @@ describe("English stays the default", () => {
 
 describe("Vietnamese", () => {
   it("Datasets: the title, the actions, the columns and the row states", async () => {
-    renderAt("vi", "/datasets");
+    renderAt("vi", "/research/datasets");
     expect(await screen.findByRole("button", { name: "Tải dữ liệu mới" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dữ liệu mẫu" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Nhập tệp" })).toBeTruthy();
@@ -143,7 +143,7 @@ describe("Vietnamese", () => {
   });
 
   it("the start dialog and the import form", async () => {
-    renderAt("vi", "/datasets");
+    renderAt("vi", "/research/datasets");
     fireEvent.click(await screen.findByRole("button", { name: "Tải xuống okx_spot_1d" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("textbox", { name: "Từ" })).toBeTruthy();
@@ -156,7 +156,7 @@ describe("Vietnamese", () => {
   });
 
   it("the download form", async () => {
-    renderAt("vi", "/datasets/download");
+    renderAt("vi", "/research/datasets/download");
     expect(await screen.findByRole("heading", { level: 1, name: "Tải dữ liệu mới" })).toBeTruthy();
     expect(await screen.findByText("FPT")).toBeTruthy();
   });
@@ -164,7 +164,7 @@ describe("Vietnamese", () => {
 
 describe("every text of the screens has a Vietnamese entry", () => {
   it("the list, with its dialogs", async () => {
-    renderAt("en", "/datasets");
+    renderAt("en", "/research/datasets");
     await screen.findByText("btc_1d");
     const texts = textsOf(document.body);
     fireEvent.click(screen.getByRole("button", { name: "Download okx_spot_1d" }));
@@ -185,7 +185,7 @@ describe("every text of the screens has a Vietnamese entry", () => {
   });
 
   it("the download form", async () => {
-    renderAt("en", "/datasets/download");
+    renderAt("en", "/research/datasets/download");
     await screen.findByText("FPT");
     // The form's other texts are the pages' `t()` catalog (web/src/locales); the screen's own words are the design's.
     const own = textsOf(document.body).filter((text) => ["Download new data", "Datasets", "Loading the sources", "Loading the symbols", "Updating"].includes(text));

@@ -202,7 +202,7 @@ export function StrategyDetail(props: StrategyDetailProps) {
   const changed = () => setChanges((count) => count + 1);
   const job = useDetailJob(props.api, (kind, ref, fit: StrategyFit) => {
     if (kind === "refit") {
-      props.navigate(`/strategies/new?step=results&fit=${fit.run}`);
+      props.navigate(`/research/strategies/new?step=results&fit=${fit.run}`);
       return;
     }
     if (fit.reproduced?.ok) {

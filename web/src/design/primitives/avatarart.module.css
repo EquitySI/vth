@@ -1,0 +1,53 @@
+.mark {
+  height: 72%;
+  width: 72%;
+}
+
+.picture {
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+/* A mock picture is drawn in the tint of its name: the sky is the tint, the hills and the sun are the same colour in
+   their strengths, so it reads in both themes. */
+.picture[data-tint="0"] {
+  color: var(--color-chart-s1);
+}
+
+.picture[data-tint="1"] {
+  color: var(--color-chart-s2);
+}
+
+.picture[data-tint="2"] {
+  color: var(--color-chart-s3);
+}
+
+.picture[data-tint="3"] {
+  color: var(--color-chart-s4);
+}
+
+.picture[data-tint="4"] {
+  color: var(--color-chart-s5);
+}
+
+.picture[data-tint="5"] {
+  color: var(--color-chart-s6);
+}
+
+.sky {
+  fill: color-mix(in srgb, currentColor 18%, var(--color-bg-surface));
+}
+
+.sun {
+  fill: color-mix(in srgb, currentColor 55%, var(--color-bg-surface));
+}
+
+.far {
+  fill: color-mix(in srgb, currentColor 45%, var(--color-bg-surface));
+}
+
+.near {
+  fill: color-mix(in srgb, currentColor 80%, var(--color-text-default));
+}

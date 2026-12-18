@@ -17,7 +17,7 @@ export const BOT_REREAD_MS = 15_000;
 
 const nowIso = (): string => new Date().toISOString();
 
-/** The bot workspace (S-22, `/bots/:id`): the design's page over `bots show`, `bots profile show`, the memory and files
+/** The bot workspace (S-22, `/agents/:id`): the design's page over `bots show`, `bots profile show`, the memory and files
  * commands and the bot's runs (`bots schedules board --bot ID --range 7d`). The tab, the open memory file and the open
  * folder live in the address (`?tab=`, `&file=`, `&folder=`). A chat of the bot opens in Chat, `/chat?session=<id>`, and a bot
  * with no chat yet in `/chat?bot=<id>`. Settings is the dock's dialog (one dialog for both). */

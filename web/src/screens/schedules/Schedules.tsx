@@ -17,7 +17,7 @@ import { SchedulesView, type ScheduleChange } from "./SchedulesView";
 import { NO_PREVIEW, emptyForm, formOf, formProblems, initialSchedulesUi, inputOfForm, isFiltered, previewOk, schedulesReducer, triggerOfForm } from "./schedules";
 import { runsAddress, scheduleAddress, splitSchedule, SCHEDULES_ADDRESS as LIST } from "./addresses";
 
-// The container of S-23: the schedules (`/bots/schedules`, filters in the query), their runs (`/bots/schedules/runs`)
+// The container of S-23: the schedules (`/agents/schedules`, filters in the query), their runs (`/agents/schedules/runs`)
 // and one schedule (`?schedule=<bot>/<id>`, Spec 16 section 13.2). It loads what the view needs, applies the runs the scheduler reports while the page is open,
 // and runs Pause, Resume, Run now, Pause all and the New and Edit form. It gets the API and the clock as props, so
 // it never imports a mock.

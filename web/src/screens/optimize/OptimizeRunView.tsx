@@ -84,7 +84,7 @@ export function OptimizeRunView(props: OptimizeRunViewProps) {
           <EmptyState
             icon="search"
             title="This optimization does not exist"
-            action={{ label: "Open Optimize", onPress: () => onOpen("/optimize"), variant: "secondary" }}
+            action={{ label: "Open Optimize", onPress: () => onOpen("/research/optimize"), variant: "secondary" }}
           >
             <Text tone="muted">{`${id} was deleted, or it never existed on this computer. Open Optimize to start one.`}</Text>
           </EmptyState>
@@ -254,7 +254,7 @@ function Result(props: OptimizeRunViewProps & { view: OptimizeView }) {
           <Stack direction="row" gap={2} align="center" wrap>
             {updated ? <Badge label="Updated" tone="info" announce /> : null}
             {summary?.in_sample_only ? <Badge label="In-sample only" tone="warning" quiet /> : null}
-            <Button label="Open the run" icon="chart" size="sm" variant="secondary" onPress={() => onOpen(`/runs/${view.result?.run_id ?? view.id}`)} />
+            <Button label="Open the run" icon="chart" size="sm" variant="secondary" onPress={() => onOpen(`/research/runs/${view.result?.run_id ?? view.id}`)} />
             <Button label="Start again" icon="refresh" size="sm" variant="ghost" onPress={onChangeSettings} />
           </Stack>
         }

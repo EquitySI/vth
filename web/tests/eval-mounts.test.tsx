@@ -130,7 +130,7 @@ describe("Eval Delta card mounts", () => {
       }
       return undefined;
     });
-    renderAt(<Alphas />, "/alphas");
+    renderAt(<Alphas />, "/research/alphas");
     const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
     await waitFor(() => expect(box).toBeEnabled());
     expect(box).not.toBeChecked();
@@ -149,7 +149,7 @@ describe("Eval Delta card mounts", () => {
       if (argv[0] === "alphas" && argv[1] === "auto-eval") return ok({ enabled: false });
       return undefined;
     });
-    renderAt(<Alphas />, "/alphas");
+    renderAt(<Alphas />, "/research/alphas");
     const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
     await waitFor(() => expect(box).toBeEnabled());
     fireEvent.click(box);

@@ -13,6 +13,8 @@ const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(web, "src");
 const entry = join(src, "main.tsx");
 
+const PAPER = "the Paper screen: /paper redirects to /research/alphas (plan decision 3) and the screen stays for the research lists that fold the paper session in (tests/paper.test.tsx draws it)";
+
 /** Files that stay although the program does not reach them, each with the reason. Keys are paths below `web/src/`. */
 const KEPT: Record<string, string> = {
   "design/primitives/testing.ts": "test helper: the tests of the primitives, the dock and the chat import it; the app never does",
@@ -20,6 +22,28 @@ const KEPT: Record<string, string> = {
   "design/tokens/css.ts": "test oracle: tokensCss() is the token sheet that tokens.test.ts and design-kit.test.tsx check the stylesheets against",
   "i18n/terms.ts": "test data: the quant and trading words that the completeness tests of every screen leave in English",
   "plugins/view/specimens.ts": "test data: the view specimens and leak trees the renderer tests and the worker e2e harness share; the app never imports it",
+  "design/contract/alphaPage.ts": "design contract copied with the design system (UX-08c): UX-08h (the alpha page) builds the screen that reads it",
+  "design/contract/alphaSetup.ts": "design contract copied with the design system (UX-08c): UX-08h (the Setup tab) builds the screen that reads it",
+  "design/contract/brokerRead.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin host API) builds the screen that reads it",
+  "design/contract/communityChange.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin catalog) builds the screen that reads it",
+  "design/contract/communityList.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin catalog) builds the screen that reads it",
+  "design/contract/connectorVenues.ts": "design contract copied with the design system (UX-08c): UX-08f (the venues) builds the screen that reads it",
+  "design/contract/dnseData.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin host API) builds the screen that reads it",
+  "design/contract/downloads.ts": "design contract copied with the design system (UX-08c): UX-08f (Download data) builds the screen that reads it",
+  "design/contract/liveHome.ts": "design contract copied with the design system (UX-08c): UX-08f (the Live summary) builds the screen that reads it",
+  "design/contract/orderIntent.ts": "design contract copied with the design system (UX-08c): UX-08m (a design sketch held for the owner) builds the screen that reads it",
+  "design/contract/pluginData.ts": "design contract copied with the design system (UX-08c): UX-08m (the plugin host API) builds the screen that reads it",
+  "design/contract/pluginIds.ts": "design contract copied with the design system (UX-08c): UX-08m (plugin ids) builds the screen that reads it",
+  "design/contract/runSlot.ts": "design contract copied with the design system (UX-08c): UX-08l (the Run slot) builds the screen that reads it",
+  "design/contract/viewTree.ts": "design contract copied with the design system (UX-08c): UX-08m (the worker plugin view) builds the screen that reads it",
+  "components/paper/DriftCard.tsx": PAPER,
+  "design/contract/paper.ts": PAPER,
+  "pages/Paper.tsx": PAPER,
+  "screens/paper/Paper.tsx": PAPER,
+  "screens/paper/PaperSessionView.tsx": PAPER,
+  "screens/paper/client.ts": PAPER,
+  "screens/paper/format.ts": PAPER,
+  "screens/paper/screen.ts": PAPER,
   "i18n/jsx-dev-runtime.ts": "the development JSX runtime: Vite and Vitest load `@lang/jsx-dev-runtime` by name (jsxImportSource in vite.config.ts), which no import shows",
 };
 

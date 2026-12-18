@@ -58,7 +58,7 @@
   bottom: 0;
   padding-block-end: env(safe-area-inset-bottom);
   position: sticky;
-  z-index: 10;
+  z-index: var(--z-tabs);
 }
 
 .navList {
@@ -201,7 +201,7 @@
   position: sticky;
   scrollbar-width: none;
   top: 0;
-  z-index: 9;
+  z-index: calc(var(--z-tabs) - 1);
 }
 
 .views[data-under] {

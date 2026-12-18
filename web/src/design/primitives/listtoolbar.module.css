@@ -1,0 +1,62 @@
+.root {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.bar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 40px;
+  min-width: 0;
+}
+
+.bar[data-selection] {
+  background: var(--color-bg-highlight);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-3);
+}
+
+.search {
+  flex: 0 1 280px;
+  min-width: 160px;
+}
+
+.spacer {
+  flex: 1 1 0;
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.picked {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.chips {
+  padding-block-end: var(--space-2);
+}
+
+/* The column headers sort the list; below about 1280 px of window (1030 of this card) a Sort menu says so too. */
+.sort {
+  display: none;
+}
+
+@container (max-width: 1030px) {
+  .sort {
+    display: inline-flex;
+  }
+}

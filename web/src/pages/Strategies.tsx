@@ -18,7 +18,7 @@ function useMinute(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Strategies (S-39, `/strategies`): the design's list over `strategies list`, read again every 30 s while it is open.
+/** Strategies (S-39, `/research/strategies`): the design's list over `strategies list`, read again every 30 s while it is open.
  * The search and the sort are in the address (Spec 16 section 13.2). */
 export function Strategies() {
   const api = useMemo(() => createStrategiesApi(), []);
@@ -31,7 +31,7 @@ export function Strategies() {
     (to: string, options?: { replace?: boolean | undefined }) => {
       const at = to.indexOf("?");
       const path = at === -1 ? to : to.slice(0, at);
-      if (path === "/strategies") {
+      if (path === "/research/strategies") {
         const next = new URLSearchParams(at === -1 ? "" : to.slice(at + 1));
         set({ q: next.get("q") ?? "", sort: next.get("sort") ?? "newest" }, { replace: options?.replace ?? false });
         return;

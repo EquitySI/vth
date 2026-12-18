@@ -123,7 +123,7 @@ function Workspace() {
 
   const act = (action: PaletteAction) => {
     if (action === "new_alpha") {
-      open("/alphas/new");
+      open("/research/alphas/new");
     } else if (action === "pair_phone") {
       open("/devices");
     } else if (action === "toggle_theme") {

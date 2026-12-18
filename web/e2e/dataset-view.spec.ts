@@ -62,7 +62,7 @@ test("an example dataset: its Table shows rows, its Chart one symbol, and SQL co
   const outside = watchOutside(page);
   await examples(request);
 
-  await page.goto(`/datasets/${EXAMPLE}`);
+  await page.goto(`/research/datasets/${EXAMPLE}`);
   await expect(page.getByRole("heading", { level: 1, name: EXAMPLE })).toBeVisible();
   // the header names the venue and the bar size
   await expect(page.getByText(/^synthetic factor-sim, 1d ·/)).toBeVisible();
@@ -111,14 +111,14 @@ test("an address names the view and its inputs: a filter and a symbol", async ({
   expect(symbols.length).toBeGreaterThan(1);
   const [first, second] = symbols;
 
-  await page.goto(`/datasets/${EXAMPLE}?symbols=${first}`);
+  await page.goto(`/research/datasets/${EXAMPLE}?symbols=${first}`);
   await expect(page.getByText(/^Rows 1 to \d+ of [\d,]+ matching\.?/)).toBeVisible();
-  await page.goto(`/datasets/${EXAMPLE}?view=chart&symbol=${second}`);
+  await page.goto(`/research/datasets/${EXAMPLE}?view=chart&symbol=${second}`);
   await expect(page.getByRole("img", { name: new RegExp(`^${second} price and volume from`) })).toBeVisible();
 });
 
 test("a dataset that is not there says so", async ({ page }) => {
-  await page.goto("/datasets/no_such_dataset");
+  await page.goto("/research/datasets/no_such_dataset");
   await expect(page.getByText(/no_such_dataset/).first()).toBeVisible();
   await expect(page.getByRole("table", { name: "Rows of the dataset" })).toHaveCount(0);
 });
@@ -129,7 +129,7 @@ test("Settings: the Data section shows the memory line and saves a budget that `
   expect(before.ok()).toBeTruthy();
   const was = (await before.json()).data.cache_budget_mb as number;
 
-  await page.goto("/settings?section=data");
+  await page.goto("/settings?tab=data");
   await expect(page.getByRole("heading", { level: 2, name: "Data" })).toBeVisible();
   await expect(page.getByText(/^Data in memory: [\d,]+ MB of [\d,]+ MB per process$/)).toBeVisible();
   await shot(page, "settings-data");

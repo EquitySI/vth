@@ -12,7 +12,7 @@ import { forgetCurrencies } from "../src/screens/runs/client";
 
 // Optimize (S-11, Spec 16 section 18.11) on a fake PC: the form over `alphas library`, `profiles list`, `metrics list` and
 // `data list`; the combination count from `optimize --preview` (a FigureBar while it loads); the streamed `optimize` job;
-// the run page at `/optimize/:id` with its steps from `runs steps`; Start keeps its width and takes no second press.
+// the run page at `/research/optimize/:id` with its steps from `runs steps`; Start keeps its width and takes no second press.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -139,7 +139,7 @@ function Probe() {
   );
 }
 
-function open(address = "/optimize", over: Partial<Pc> = {}) {
+function open(address = "/research/optimize", over: Partial<Pc> = {}) {
   pc = {
     calls: [],
     started: [],
@@ -237,7 +237,7 @@ describe("the form", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    open("/optimize", { gates: { "alphas library": () => held } });
+    open("/research/optimize", { gates: { "alphas library": () => held } });
     expect(await screen.findByLabelText("Loading the alphas and profiles")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the parameters")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the start")).toBeInTheDocument();
@@ -267,7 +267,7 @@ describe("the form", () => {
   });
 
   it("refuses a grid the server refuses, with its message, and keeps Start off", async () => {
-    open("/optimize", { preview: () => ok({ alpha: "ema_cross", combinations: 0, problem: "the grid has 9000 combinations; the limit is 500", sample: [] }) });
+    open("/research/optimize", { preview: () => ok({ alpha: "ema_cross", combinations: 0, problem: "the grid has 9000 combinations; the limit is 500", sample: [] }) });
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await screen.findByText(/the grid has 9000 combinations/i);
@@ -277,7 +277,7 @@ describe("the form", () => {
 
 describe("starting", () => {
   it("starts the streamed `optimize`, takes no second press and opens the run where it started", async () => {
-    open("/optimize", { held: [] });
+    open("/research/optimize", { held: [] });
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await waitFor(() => expect(startButton()).toBeEnabled());
@@ -294,7 +294,7 @@ describe("starting", () => {
     const row = optimization({ state: "running", metrics: null, duration_ms: null });
     pc.held = [row];
     pc.run = row;
-    await waitFor(() => expect(address()).toBe("/optimize/o_12345678"), { timeout: 3000 });
+    await waitFor(() => expect(address()).toBe("/research/optimize/o_12345678"), { timeout: 3000 });
     expect(pc.started).toHaveLength(1);
   });
 
@@ -316,7 +316,7 @@ describe("starting", () => {
 describe("the optimization page", () => {
   it("follows the job's progress, then shows the result with its steps from `runs steps`", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/optimize", {});
+    open("/research/optimize", {});
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await waitFor(() => expect(startButton()).toBeEnabled());
@@ -326,7 +326,7 @@ describe("the optimization page", () => {
     pc.held = [row];
     pc.run = row;
     await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
-    await waitFor(() => expect(address()).toBe("/optimize/o_12345678"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/optimize/o_12345678"), { timeout: 4000 });
     await act(async () => pc.emit?.({ event: "progress", stage: "optimize", label: "1/2 {'fast': 8}", percent: 50 }));
     const bar = await screen.findByRole("progressbar", { name: "Combinations tried" });
     expect(bar).toBeInTheDocument();
@@ -344,24 +344,24 @@ describe("the optimization page", () => {
   });
 
   it("shows a finished optimization of another window: the steps, the split and a way to start again", async () => {
-    open("/optimize/o_12345678", { run: optimization() });
+    open("/research/optimize/o_12345678", { run: optimization() });
     await screen.findByText("Best parameters");
     expect(screen.getByRole("region", { name: "Optimization steps" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start again" }));
-    await waitFor(() => expect(address()).toBe("/optimize?from=o_12345678"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/optimize?from=o_12345678"), { timeout: 4000 });
     await screen.findByRole("button", { name: /Start optimization/ });
     expect(screen.getByText("Settings of o_12345678")).toBeInTheDocument();
   });
 
   it("says `in-sample only` for an optimization without a split", async () => {
-    open("/optimize/o_12345678", { run: optimization({}, { in_sample_only: true, best_test: null, rank_correlation: null, split_time: null }) });
+    open("/research/optimize/o_12345678", { run: optimization({}, { in_sample_only: true, best_test: null, rank_correlation: null, split_time: null }) });
     await screen.findByText("Best parameters");
     expect(screen.getAllByText("In-sample only").length).toBeGreaterThan(0);
   });
 
   it("reads a running optimization of another window again every 10 s and keeps its row", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null }) });
+    open("/research/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null }) });
     await screen.findByRole("progressbar", { name: "Combinations tried" });
     await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
     const shown = () => pc.calls.filter((argv) => key(argv) === "runs show").length;
@@ -377,16 +377,16 @@ describe("the optimization page", () => {
   });
 
   it("says every bar was used when the request names no period", async () => {
-    open("/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null, request: { alpha: "ema_cross", grid: { fast: "[8,10]" }, objective: "sharpe_ratio" } }) });
+    open("/research/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null, request: { alpha: "ema_cross", grid: { fast: "[8,10]" }, objective: "sharpe_ratio" } }) });
     await screen.findByRole("progressbar", { name: "Combinations tried" });
     expect(screen.getByText("Every bar of the dataset")).toBeInTheDocument();
   });
 
   it("says a missing optimization does not exist, and shows a failed one with its error", async () => {
-    open("/optimize/o_gone0000");
+    open("/research/optimize/o_gone0000");
     await screen.findByText("This optimization does not exist");
     cleanup();
-    open("/optimize/o_12345678", { run: optimization({ state: "failed", metrics: null, error: "AlphaError: bad grid" }) });
+    open("/research/optimize/o_12345678", { run: optimization({ state: "failed", metrics: null, error: "AlphaError: bad grid" }) });
     await screen.findByText("The optimization failed");
     expect(screen.getByText("AlphaError: bad grid")).toBeInTheDocument();
   });
@@ -396,7 +396,7 @@ describe("the optimization page", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    open("/optimize/o_12345678", { run: optimization(), gates: { "runs show": () => held } });
+    open("/research/optimize/o_12345678", { run: optimization(), gates: { "runs show": () => held } });
     expect(await screen.findByLabelText("Loading the progress")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the steps")).toBeInTheDocument();
     await act(async () => release());

@@ -25,6 +25,8 @@ const paths = {
   search: "m20 20-4.2-4.2M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z",
   close: "m6 6 12 12M18 6 6 18",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
+  fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   chevronRight: "m9 6 6 6-6 6",
   chevronLeft: "m15 6-6 6 6 6",
   chevronDown: "m6 9 6 6 6-6",
@@ -77,15 +79,25 @@ const paths = {
   merge: "M7 4v6a5 5 0 0 0 5 5h5m0 0-3-3m3 3-3 3M7 4v16",
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-9-9h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   server: "M5 4h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm0 9h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Zm3-6.5v.5m0 8v.5",
+  eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Zm9.5 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  eyeOff: "M3 3l18 18M10.6 6a9.6 9.6 0 0 1 1.4-.1c6 0 9.5 6.1 9.5 6.1a16 16 0 0 1-2.7 3.4M6.5 7.4A16 16 0 0 0 2.5 12S6 18.1 12 18.1a9 9 0 0 0 3.6-.8M9.9 9.9a3 3 0 0 0 4.2 4.2",
   circle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
   skip: "M4 5v14l9-7-9-7Zm12 0v14",
   edit: "M4 20h4L19 9l-4-4L4 16v4Zm9.5-13.5 4 4",
   bell: "M12 3v2m6 11v-5a6 6 0 0 0-12 0v5l-2 3h16l-2-3ZM10 21a2 2 0 0 0 4 0",
+  maximize: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  minimize: "M9 4v5H4m16 0h-5V4M4 15h5v5m11-5h-5v5",
   panelLeft: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm4 0v16",
+  image: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 12 5.5-5.5 4 4 3-3L21 17M9 9.5v.01",
   more: "M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm7 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm7 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z",
 } as const;
 
 export type IconName = keyof typeof paths;
+
+/** Whether a name is one of this set: a manifest names its icon in a string. */
+export function isIconName(name: string): name is IconName {
+  return Object.hasOwn(paths, name);
+}
 
 export interface IconProps {
   name: IconName;

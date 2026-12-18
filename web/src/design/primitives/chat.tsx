@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import css from "./chat.module.css";
 import { useDevice } from "./device";
 import { Icon } from "./icons";
@@ -200,33 +200,6 @@ export function ReplyMessage({ label, children, time, copy }: ReplyMessageProps)
         </div>
       ) : null}
     </article>
-  );
-}
-
-/** One muted line that opens to its details: what was sent with a message. */
-export function Disclosure({ summary, children, defaultOpen }: { summary: string; children: ReactNode; defaultOpen?: boolean | undefined }) {
-  const { platform } = useDevice();
-  const [open, setOpen] = useState(Boolean(defaultOpen));
-  const id = useId();
-  return (
-    <div className={css.disclosure}>
-      <button
-        type="button"
-        className={css.summary}
-        data-touch={platform === "app" || undefined}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        <span>{summary}</span>
-        <Icon name={open ? "chevronDown" : "chevronRight"} size={14} />
-      </button>
-      {open ? (
-        <div id={id} className={css.details}>
-          {children}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

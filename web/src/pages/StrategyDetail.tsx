@@ -17,7 +17,7 @@ function useMinute(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Strategy detail (S-41, `/strategies/:name`): one version in four views, with Compare, Reproduce and Refit. The version,
+/** Strategy detail (S-41, `/research/strategies/:name`): one version in four views, with Compare, Reproduce and Refit. The version,
  * the view and Compare are in the address (Spec 16 section 13.2). */
 export function StrategyDetail() {
   const { name = "" } = useParams();

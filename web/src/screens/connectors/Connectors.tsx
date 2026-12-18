@@ -25,7 +25,7 @@ export interface ConnectorsProps {
 }
 
 export function accountAddress(key: string): string {
-  return `/connectors?account=${encodeURIComponent(key).replaceAll("%3A", ":")}`;
+  return `/live/accounts?account=${encodeURIComponent(key).replaceAll("%3A", ":")}`;
 }
 
 export function Connectors({ api, now, navigate, selected, compact, initialOpen, signIn }: ConnectorsProps) {

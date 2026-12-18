@@ -92,7 +92,7 @@ export type CompareAction =
 
 /** The runs of a comparison as its address: /runs/compare?ids=a,b,c. */
 export function compareAddressOf(ids: readonly string[]): string {
-  return `/runs/compare?ids=${ids.map(encodeURIComponent).join(",")}`;
+  return `/research/runs/compare?ids=${ids.map(encodeURIComponent).join(",")}`;
 }
 
 export function compareReducer(local: CompareLocal, action: CompareAction): CompareLocal {

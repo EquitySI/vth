@@ -49,7 +49,7 @@ export function StrategiesView(props: StrategiesViewProps) {
   const { state, place, onRetry, onNavigate } = props;
   const now = useNow();
   const data = state.data;
-  const create = () => onNavigate("/strategies/new");
+  const create = () => onNavigate("/research/strategies/new");
 
   if (state.status === "loading") {
     return (
@@ -136,7 +136,7 @@ export function StrategiesView(props: StrategiesViewProps) {
 
 function StrategyItem({ row, mark, onNavigate }: { row: StrategyRow; mark: RowMark | undefined; onNavigate: (address: string) => void }) {
   const { newest } = row;
-  const address = `/strategies/${encodeURIComponent(row.name)}`;
+  const address = `/research/strategies/${encodeURIComponent(row.name)}`;
   return (
     <Card padding={2}>
       <Stack gap={1}>
@@ -188,7 +188,7 @@ function RunsOn({ row, onNavigate }: { row: StrategyRow; onNavigate: (address: s
           label={`${formatCount(left)} more`}
           context={`places ${row.name} runs on`}
           variant="link"
-          onPress={() => onNavigate(`/strategies/${encodeURIComponent(row.name)}?view=runs`)}
+          onPress={() => onNavigate(`/research/strategies/${encodeURIComponent(row.name)}?view=runs`)}
         />
       ) : null}
       {row.accounts.length + row.paper.length === 0 ? <Text size="sm" tone="muted">No account, no paper session</Text> : null}

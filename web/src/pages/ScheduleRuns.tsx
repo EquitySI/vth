@@ -9,7 +9,7 @@ import { useClock } from "../screens/schedules/useClock";
 
 const nowIso = (): string => new Date().toISOString();
 
-/** The runs board (Spec 16 section 18.23, `/bots/schedules/runs`): the range, the bot and the run status are the
+/** The runs board (Spec 16 section 18.23, `/agents/schedules/runs`): the range, the bot and the run status are the
  * address's (`range`, `bot`, `status`; section 13.2). */
 export function ScheduleRuns() {
   const api = useMemo(() => createSchedulesApi(), []);

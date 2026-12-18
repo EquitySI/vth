@@ -1,0 +1,138 @@
+/* What the person wrote, and what the agent answered. */
+.user {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.bubble {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  max-width: min(85%, 100%);
+  overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-4);
+  white-space: pre-wrap;
+}
+
+.bubble[data-queued] {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+  color: var(--color-text-muted);
+}
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  justify-content: flex-end;
+  max-width: 85%;
+}
+
+.file {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  max-width: 100%;
+  min-height: var(--target-min);
+  padding: 0 var(--space-3) 0 var(--space-2);
+}
+
+.fileName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileSize {
+  color: var(--color-text-muted);
+  flex: none;
+}
+
+.queued {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-1);
+}
+
+.output {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.body {
+  min-width: 0;
+}
+
+/* A caret at the end of the text while it streams; still when motion is reduced. */
+.output[data-streaming] .body::after {
+  animation: blink 1s steps(2, start) infinite;
+  background: var(--color-text-muted);
+  content: "";
+  display: inline-block;
+  height: 1em;
+  margin-inline-start: var(--space-1);
+  vertical-align: text-bottom;
+  width: var(--space-1);
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .output[data-streaming] .body::after {
+    animation: none;
+  }
+}
+
+/* The meta line shows on hover and on focus; on a touch screen it is always there. */
+.foot {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: flex;
+  font-size: var(--font-size-xs);
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  opacity: 0;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.output:hover .foot,
+.output:focus-within .foot,
+.foot[data-always] {
+  opacity: 1;
+}
+
+:global([data-platform="app"]) .foot {
+  opacity: 1;
+}
+
+.meta {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

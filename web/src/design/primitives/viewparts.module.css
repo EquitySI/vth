@@ -1,0 +1,29 @@
+/* The parts of a worker plugin's view that no other primitive is: the root that leaves the plugin's words alone, the region that
+   scrolls on its own, and the state of a control after it was pressed. */
+
+.verbatim { display: contents; }
+
+.scroll {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  max-width: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-3);
+}
+
+.scroll:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+.status {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.status[data-state="noanswer"] { color: var(--color-status-warning); }
+
+

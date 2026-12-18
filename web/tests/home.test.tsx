@@ -115,12 +115,12 @@ describe("the figures", () => {
   });
 
   it("opens Live, Paper and the jobs list from the figures", async () => {
-    const { open, jobs } = renderHome(fakeApi(), { liveAddress: "/trading" });
+    const { open, jobs } = renderHome(fakeApi(), { liveAddress: "/live" });
     await waitFor(() => expect(figures().getByRole("button", { name: /^Jobs running/ })).toHaveTextContent("2"));
     fireEvent.click(figures().getByRole("button", { name: /^Live accounts/ }));
     fireEvent.click(figures().getByRole("button", { name: /^Paper/ }));
     fireEvent.click(figures().getByRole("button", { name: /^Jobs running/ }));
-    expect(open).toHaveBeenNthCalledWith(1, "/trading");
+    expect(open).toHaveBeenNthCalledWith(1, "/live");
     expect(open).toHaveBeenNthCalledWith(2, "/paper");
     expect(jobs).toHaveBeenCalledTimes(1);
   });
@@ -189,8 +189,8 @@ describe("the accounts and the latest runs", () => {
     const list = await screen.findByRole("list", { name: "Latest runs" });
     fireEvent.click(within(list).getByRole("button", { name: /Open run r_67341871/ }));
     fireEvent.click(screen.getByRole("button", { name: /^All runs/ }));
-    expect(open).toHaveBeenNthCalledWith(1, "/runs/r_67341871");
-    expect(open).toHaveBeenNthCalledWith(2, "/runs");
+    expect(open).toHaveBeenNthCalledWith(1, "/research/runs/r_67341871");
+    expect(open).toHaveBeenNthCalledWith(2, "/research/runs");
   });
 
   it("lists no more than five runs, whatever the source gave", async () => {
@@ -298,14 +298,14 @@ describe("the empty home", () => {
 
 describe("the ways into the other views", () => {
   it("lists the shortcuts of the screens that exist, and Generate examples while nothing was generated", async () => {
-    const { open, generate } = renderHome(fakeApi(), { exists: (address) => ["/alphas", "/runs", "/datasets"].includes(address) });
+    const { open, generate } = renderHome(fakeApi(), { exists: (address) => ["/research/alphas", "/research/runs", "/research/datasets"].includes(address) });
     const card = within((await screen.findByText("Go to")).closest("section, div")!.parentElement!);
     expect(card.getByRole("button", { name: "Alphas" })).toBeInTheDocument();
     expect(card.getByRole("button", { name: "Runs" })).toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Strategies" })).toBeNull();
     expect(card.queryByRole("button", { name: "Live trading" })).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Data" }));
-    expect(open).toHaveBeenCalledWith("/datasets");
+    expect(open).toHaveBeenCalledWith("/research/datasets");
     fireEvent.click(card.getByRole("button", { name: "Generate examples" }));
     expect(generate).toHaveBeenCalledTimes(1);
   });

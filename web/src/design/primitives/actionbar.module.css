@@ -8,7 +8,7 @@
   margin-inline: calc(-1 * var(--space-4));
   padding: var(--space-2) var(--space-4);
   position: sticky;
-  z-index: 5;
+  z-index: var(--z-bar);
 }
 
 /* The phone's tab bar is sticky too: the bar sits on top of it. */
