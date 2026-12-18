@@ -1,8 +1,8 @@
 import type { ProfileFields, ProfileRow } from "../../design/contract/profiles";
-import { Badge, DenseTable, Text, type DenseColumn } from "../../design/primitives";
+import { Badge, DenseTable, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
 import { EMPTY } from "../shared/format";
 import { formatPlain } from "./format";
-import { COMPARE_LIMIT, KIND_WORDS, type ProfilesAddress } from "./model";
+import { COMPARE_LIMIT, KIND_WORDS, sourceOf, type ProfilesAddress } from "./model";
 import { settlementText } from "./rules";
 
 // Every profile as one line of the rules that change a backtest's result. A row opens its rules; up to three can
@@ -10,6 +10,28 @@ import { settlementText } from "./rules";
 
 /** A cell of the rules: "-" for a file that does not load. */
 const rule = (value: (p: ProfileFields) => string) => (row: ProfileRow) => (row.profile && row.valid ? value(row.profile) : EMPTY);
+
+/** Official, or Community with the owner of the plugin that installed the file. */
+function Source({ row }: { row: ProfileRow }) {
+  const source = sourceOf(row);
+  if (source.tier === "official") {
+    return <Badge label="Official" tone="info" quiet />;
+  }
+  return (
+    <Stack direction="row" gap={1} align="center" wrap>
+      <Badge label="Community" tone="default" icon="user" />
+      {source.owner ? (
+        <StatusChip
+          label={source.owner}
+          tone="muted"
+          icon="info"
+          reason={source.plugin ? `Installed from the plugin ${source.plugin}.` : "Installed from a plugin."}
+          reasonTitle="Where this profile comes from"
+        />
+      ) : null}
+    </Stack>
+  );
+}
 
 const COLUMNS: DenseColumn<ProfileRow>[] = [
   {
@@ -58,6 +80,7 @@ const COLUMNS: DenseColumn<ProfileRow>[] = [
     sortable: true,
     cell: (row) => (row.builtin ? "Built-in" : "Custom"),
   },
+  { key: "source", header: "Source", drop: 2, cell: (row) => <Source row={row} /> },
   {
     key: "valid",
     header: "Valid",

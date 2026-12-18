@@ -45,6 +45,8 @@ export interface FilterPaneProps {
   onSort: (column: string) => void;
   onPage: (page: number) => void;
   onRetry: () => void;
+  /** The toolbar above holds the symbols and the period (PC): only the columns are picked here. */
+  bar?: boolean | undefined;
 }
 
 const SORT_CHIP = "sort";
@@ -178,6 +180,9 @@ function Scope(props: FilterPaneProps) {
       onPick={toggle}
     />
   );
+  if (props.bar) {
+    return menu;
+  }
   // On a phone the two days share a line, under what picks the symbols and the columns.
   return platform === "app" && widthClass === "phone" ? (
     <Stack gap={2}>

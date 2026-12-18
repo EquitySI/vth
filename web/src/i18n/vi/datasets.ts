@@ -94,4 +94,13 @@ export const datasets: Readonly<Record<string, string>> = {
   "Reading the list. A market with no list is ranked first, which takes a few seconds.": "Đang đọc danh sách. Thị trường chưa có danh sách phải xếp hạng trước, mất vài giây.",
   "Taken off the default list": "Đã bỏ khỏi danh sách mặc định",
   "The default is ranked again from the broker's public market data.": "Danh sách mặc định được xếp hạng lại từ dữ liệu thị trường công khai của broker.",
+  // The Storage panel of the list (`?panel=storage`)
+  "{} drops {}, {}. Other processes keep theirs.": "{} bỏ {}, {}. Các tiến trình khác giữ phần của chúng.",
+  "The data in memory could not be read again": "Không đọc lại được dữ liệu trong RAM",
+  "The cache was not cleared": "Bộ nhớ đệm chưa được xóa",
+  "The limits of the SQL box are saved.": "Đã lưu giới hạn của ô SQL.",
+  "Installed from the plugin {}.": "Được cài từ plugin {}.",
+  "Installed from a plugin.": "Được cài từ một plugin.",
+  "Where this dataset comes from": "Dataset này đến từ đâu",
+  "Search name, venue or symbol": "Tìm theo tên, sàn hoặc mã",
 };

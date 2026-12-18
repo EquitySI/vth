@@ -1,13 +1,23 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
+import { TRIAL_CAP, optimizationTrials, trialCurve, type RawTrials } from "../../api/research";
 import type { ScreenState } from "../../design/contract/common";
 import type { OptimizeApi, OptimizeEvent, OptimizeView } from "../../design/contract/optimize";
+import { guard } from "../runs/client";
 import { toErrorView, useResource } from "../shared/resource";
+import { newOptimizeAddress } from "./address";
 import { OptimizeRunView } from "./OptimizeRunView";
-import { applyEvent, initialLocal, modelOf, nextStepsPage, runReducer, withSteps, type RunModel } from "./run";
+import { applyEvent, initialLocal, modelOf, runReducer, type RunModel } from "./run";
+import type { CurveReader } from "./TrialCurves";
+import { initialTrialsQuery, trialOf, trialsReducer, type TrialsQuery } from "./trials";
 
-// S-11 at /optimize/:id as a container: loads one optimization, follows its progress while it runs, loads
-// it again when it finishes (marked Updated), pages the ranking and cancels after the question. All the
-// looks are in OptimizeRunView.
+// S-11 at /research/optimize/:id as a container: loads one optimization and its trials (the best TRIAL_CAP of
+// `runs steps --sort rank`), follows its progress while it runs, loads it again when it finishes (marked Updated) and
+// stops it after the question. All the looks are in OptimizeRunView.
+
+export type TrialsReader = (id: string) => Promise<RawTrials>;
+
+const READ_TRIALS: TrialsReader = (id) => guard(() => optimizationTrials(id, TRIAL_CAP), "runs steps");
+const READ_CURVE: CurveReader = (id, rank, variant) => guard(() => trialCurve(id, rank, variant), "runs export");
 
 export interface OptimizeRunProps {
   api: OptimizeApi;
@@ -16,22 +26,31 @@ export interface OptimizeRunProps {
   now: () => string;
   /** Go to an address of the app. */
   onNavigate: (address: string) => void;
+  /** Reads the trials; a test gives its own. */
+  readTrials?: TrialsReader | undefined;
+  /** Reads the curve of a best trial; a test gives its own. */
+  readCurve?: CurveReader | undefined;
 }
 
 /** A running optimization is read again this often, with no mark: a run started in another window shows its end here. */
 export const RUNNING_REREAD_MS = 10_000;
 
-export function OptimizeRun({ api, id, now, onNavigate }: OptimizeRunProps) {
+export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS, readCurve = READ_CURVE }: OptimizeRunProps) {
   const [local, dispatch] = useReducer(runReducer, initialLocal);
+  const [query, setQuery] = useState<TrialsQuery>(initialTrialsQuery);
   const finishedWhileOpen = useRef(false);
   const [going, setGoing] = useState(false);
   const resource = useResource<RunModel>(
-    (signal) =>
-      api.show(id, signal).then((view) => {
-        const updated = finishedWhileOpen.current || (going && view.state !== "running");
-        finishedWhileOpen.current = false;
-        return modelOf(view, updated);
-      }),
+    async (signal) => {
+      const view = await api.show(id, signal);
+      const updated = finishedWhileOpen.current || (going && view.state !== "running");
+      finishedWhileOpen.current = false;
+      if (view.state !== "succeeded") {
+        return modelOf(view, [], updated);
+      }
+      const answer = await readTrials(id);
+      return modelOf(view, answer.steps.map((raw) => trialOf(raw, id)), updated, answer.total);
+    },
     { now, ...(going ? { refreshMs: RUNNING_REREAD_MS } : {}) },
   );
   const { patch, refresh } = resource;
@@ -49,20 +68,6 @@ export function OptimizeRun({ api, id, now, onNavigate }: OptimizeRunProps) {
   useEffect(() => setGoing(running), [running]);
   useEffect(() => (running ? api.subscribe(id, (event) => onEvent(event)) : undefined), [api, id, running]);
 
-  const loadSteps = () => {
-    if (!model) {
-      return;
-    }
-    dispatch({ type: "stepsStarted" });
-    api.steps(id, nextStepsPage(model)).then(
-      (page) => {
-        patch((current) => withSteps(current, page));
-        dispatch({ type: "stepsDone" });
-      },
-      () => dispatch({ type: "stepsFailed" }),
-    );
-  };
-
   const confirmCancel = () => {
     dispatch({ type: "cancelling" });
     api.cancel(id).then(
@@ -79,15 +84,18 @@ export function OptimizeRun({ api, id, now, onNavigate }: OptimizeRunProps) {
     <OptimizeRunView
       id={id}
       state={state}
-      steps={model?.steps ?? []}
+      trials={model?.trials ?? []}
+      more={model?.more ?? 0}
       updated={model?.updated ?? false}
       local={local}
+      query={query}
+      onQuery={(change) => setQuery((current) => trialsReducer(current, change))}
+      readCurve={readCurve}
       onRetry={resource.retry}
       onAskCancel={() => dispatch({ type: "askCancel" })}
       onKeepRunning={() => dispatch({ type: "keepRunning" })}
       onConfirmCancel={confirmCancel}
-      onMoreSteps={loadSteps}
-      onChangeSettings={() => onNavigate(`/research/optimize?from=${id}`)}
+      onChangeSettings={() => onNavigate(newOptimizeAddress(model?.view.alpha ?? null, id))}
       onOpen={onNavigate}
     />
   );

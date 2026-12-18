@@ -28,6 +28,7 @@ import { formatDefault, fileName, formatReturn, formatSharpe, signTone } from ".
 import { ErrorText, MetricStats, stateBadge } from "../alphas/parts";
 import { Missing } from "../universe-shared/UniversePicker";
 import { datasetsLine, filterWords, resolveUniverse } from "../universe-shared/resolve";
+import { pageAddress } from "./pageModel";
 
 // S-05: one alpha (Spec 16 section 18.5): its latest backtest, parameters, source and runs. On the PC it is a
 // dialog over the library (`/research/alphas?alpha=<name>`), on a phone its own screen (`/research/alphas/<name>`), on a tablet
@@ -70,7 +71,7 @@ export function AlphaDetailView(props: AlphaDetailViewProps) {
               onPress={props.onTogglePool}
               disabled={state.status === "error" && !state.data}
             />
-            <Button label="Open in Studio" icon="terminal" onPress={() => props.onAddress(`/research/alphas/${encodeURIComponent(name)}`)} />
+            <Button label="Open in Studio" icon="terminal" onPress={() => props.onAddress(pageAddress(name, "code"))} />
           </>
         }
       >
@@ -216,7 +217,7 @@ function Latest(props: AlphaDetailViewProps & { data: AlphaContent; level: 2 | 3
           icon="chart"
           title={data.runs.length === 0 ? "No backtest of this alpha yet" : "No backtest of this alpha has succeeded yet"}
           headingLevel={3}
-          {...(platform === "pc" ? { action: { label: "Open in Studio", onPress: () => props.onAddress(`/research/alphas/${encodeURIComponent(data.name)}`) } } : {})}
+          {...(platform === "pc" ? { action: { label: "Open in Studio", onPress: () => props.onAddress(pageAddress(data.name, "code")) } } : {})}
         >
           <Text tone="muted">
             {platform === "pc" ? "Run one in Studio. Its metrics and equity curve show here." : "Run one on the PC. Its metrics and equity curve show here."}

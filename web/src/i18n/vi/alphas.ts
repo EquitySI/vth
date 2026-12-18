@@ -23,4 +23,35 @@ export const alphas: Readonly<Record<string, string>> = {
   "Blank": "Trống",
   "Trend": "Xu hướng",
   "Cross-section": "Cắt ngang",
+
+  // The alpha page (UX-08h): Results, Setup and Optimize. The design's catalogs have the rest.
+  "The backtest is running. Its numbers and curves show here when it ends.": "Backtest đang chạy. Các con số và đường cong của nó hiện ở đây khi chạy xong.",
+  "A run is refused while a check stands above. A grid asks first above {n} trials and is refused above {n}. Every backtest checks for look-ahead before it runs.":
+    "Lần chạy bị từ chối khi còn một kiểm tra ở trên chưa qua. Lưới hỏi trước khi vượt {1} lượt thử và bị từ chối khi vượt {2}. Mọi backtest đều kiểm tra look-ahead trước khi chạy.",
+  "Each profile is a column of the run matrix: its fees differ, so every profile is read on its own. Funding is never counted as zero: a profile that does not model it says so.":
+    "Mỗi profile là một cột của ma trận chạy: phí của chúng khác nhau nên mỗi profile được đọc riêng. Funding không bao giờ được tính là 0: profile nào không mô hình hóa nó sẽ nói rõ.",
+  "Every run stores the resolved setup, the code version and the data it read.": "Mỗi lần chạy lưu cấu hình đã xác định, phiên bản mã và dữ liệu nó đã đọc.",
+  "One run for each symbol under each profile. The params are shared by every run, and each result is read under its own symbol and profile.":
+    "Một lần chạy cho mỗi mã dưới mỗi profile. Các tham số dùng chung cho mọi lần chạy, và mỗi kết quả được đọc theo mã và profile riêng của nó.",
+  "The code declares the data it reads: the symbols, the bar and the days. Each value is stamped and read at the close of its bar.":
+    "Mã khai báo dữ liệu nó đọc: các mã, khung nến và các ngày. Mỗi giá trị được đóng dấu và đọc lúc đóng nến của nó.",
+  "The code declares what it trades, apart from the data it reads: the venue, the instrument and the symbol.":
+    "Mã khai báo thứ nó giao dịch, tách khỏi dữ liệu nó đọc: sàn, công cụ và mã.",
+  "{n} run of this alpha, newest first.": "{n} lượt chạy của alpha này, mới nhất trước.",
+  "Best objective": "Mục tiêu tốt nhất",
+  "What the alpha's code declares: its type, its default and the bounds it may move in": "Điều mã của alpha khai báo: kiểu, giá trị mặc định và giới hạn được di chuyển",
+  "{}, default {}, {n} to {n} step {n}": "{}, mặc định {}, {} đến {} bước {}",
+  "{}, default {}, {n} to {n}": "{}, mặc định {}, {} đến {}",
+  "{}, default {}, no bounds": "{}, mặc định {}, không có giới hạn",
+  "The backtest did not start": "Backtest chưa bắt đầu",
+  "It runs on this computer. Stop ends it after the trial that is running.": "Chạy trên máy này. Dừng sẽ kết thúc sau lượt thử đang chạy.",
+  "The grid makes {n} trials, above the cap of {n} that runs without asking.": "Lưới tạo ra {1} lượt thử, vượt mức {2} được chạy mà không hỏi.",
+  "Narrow a range, or add a constraint, to try fewer. Every trial is stored, and the best five keep their curves.":
+    "Thu hẹp một khoảng, hoặc thêm một ràng buộc, để thử ít hơn. Mọi lượt thử đều được lưu, và năm lượt tốt nhất giữ đường cong của chúng.",
+  "{n} of {n} runs done.": "Đã xong {1} trên {2} lần chạy.",
+  "The run is done: {n} backtest stored.": "Lần chạy đã xong: đã lưu {n} backtest.",
+  "The run is done: {n} backtests stored.": "Lần chạy đã xong: đã lưu {n} backtest.",
+  "This alpha cannot be optimized": "Alpha này không tối ưu được",
+  "{} does not load, or it is not in the library. Open its code to fix it.": "{} không tải được, hoặc không có trong thư viện. Mở mã của nó để sửa.",
+  "Every symbol": "Mọi mã",
 };

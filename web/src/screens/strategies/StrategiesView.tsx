@@ -1,3 +1,4 @@
+import type { PeriodFilter } from "../research-home/periodLists";
 import type { ScreenState } from "../../design/contract/common";
 import type { StrategiesView as StrategiesContent, StrategyRow } from "../../design/contract/strategies";
 import {
@@ -33,6 +34,8 @@ export const RUNS_NAMED = 3;
 
 export interface StrategiesViewProps {
   state: ScreenState<StrategiesContent>;
+  /** The period of the address: its control in the header, and what an empty period says. */
+  periodFilter?: PeriodFilter | undefined;
   place: ListPlace;
   /** Rows a refresh added or changed. */
   fresh?: Readonly<Record<string, RowMark>> | undefined;
@@ -67,9 +70,18 @@ export function StrategiesView(props: StrategiesViewProps) {
       </Screen>
     );
   }
+  const period = props.periodFilter;
+  // Every strategy is kept; when none has a version saved inside the period, the period says so and offers a wider one.
+  if (data.items.length > 0 && period?.narrowing && !data.items.some(period.holds)) {
+    return (
+      <Screen title="Strategies" aside={period.control}>
+        {period.empty}
+      </Screen>
+    );
+  }
   if (data.items.length === 0) {
     return (
-      <Screen title="Strategies">
+      <Screen title="Strategies" aside={period?.control}>
         <EmptyState icon="merge" title="No strategies yet" action={{ label: "New strategy", onPress: create }}>
           <Text tone="muted">Combine alphas into one with New strategy.</Text>
         </EmptyState>
@@ -90,6 +102,7 @@ export function StrategiesView(props: StrategiesViewProps) {
         <>
           {state.stale && !state.error ? <Spinner label="Updating the strategies" /> : null}
           <Button label="New strategy" icon="plus" onPress={create} />
+          {period?.control}
         </>
       }
     >

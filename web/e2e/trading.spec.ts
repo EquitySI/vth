@@ -61,11 +61,11 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await page.screenshot({ path: `${SHOTS}/live-dark.png` });
   await page.emulateMedia({ colorScheme: "light" });
 
-  // The sidebar lists the views of Live trading in the order of Spec 16 section 13.1.
-  const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(nav.getByRole("link", { name: "Live", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Orders" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Positions" })).toBeVisible();
+  // The left bar has Live; its views are the tabs of the section.
+  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Live", exact: true })).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Live views" });
+  await expect(views.getByRole("link", { name: "Orders", exact: true })).toBeVisible();
+  await expect(views.getByRole("link", { name: "Positions", exact: true })).toBeVisible();
 
   // An order from the ticket: a dry run first, then Send; nothing leaves the PC (the fake connector).
   await page.goto(`/live/accounts?account=${KEY}&ticket=1`);
@@ -82,26 +82,31 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   // request in flight, and Orders reads once on opening, so it could open before the order was recorded.
   await expect(page.getByText("Test order sent")).toBeVisible();
 
-  // Orders shows that order's row, with its account and a state.
+  // Orders shows that order's row, with its account, and Filled and Target as numbers (Type drops first on a narrow table).
   await page.goto("/trading/orders");
   await expect(page.getByRole("heading", { level: 1, name: "Orders" })).toBeVisible();
-  const orders = page.getByRole("region", { name: "Orders" });
+  const orders = page.getByRole("table", { name: "Orders" });
+  for (const header of ["Filled", "Target"]) await expect(orders.getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeVisible();
   const order = orders.getByRole("row").filter({ hasText: KEY }).first();
   await expect(order).toBeVisible();
   await expect(order).toContainText("BTCUSDT");
   await expect(order).toContainText("Buy");
   await page.screenshot({ path: `${SHOTS}/orders.png` });
   // The filters live in the address.
-  await page.getByRole("radio", { name: "Filled" }).click();
+  await page.getByRole("button", { name: /^Filter( \d+)?$/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /^Filled/ }).click();
   await expect(page).toHaveURL(/state=filled/);
-  await page.getByRole("radio", { name: "All" }).click();
+  await page.keyboard.press("Escape");
 
-  // Positions loads: the account's block, with its positions or a line that it holds none.
+  // Positions by account: the account's row, with its positions or none; by symbol from `connectors positions --by symbol`.
   await page.goto("/trading/positions");
   await expect(page.getByRole("heading", { level: 1, name: "Positions" })).toBeVisible();
-  await expect(page.getByRole("button", { name: KEY, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`^${KEY}, `) })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Profit" })).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/positions.png` });
+  await page.getByRole("radio", { name: "By symbol" }).click();
+  await expect(page.getByRole("table", { name: "Positions by symbol" })).toBeVisible();
+  await page.screenshot({ path: `${SHOTS}/positions-by-symbol.png` });
 
   // Halt from the top bar: it asks first, then the PC halts the account and Live shows it.
   await page.goto("/live");

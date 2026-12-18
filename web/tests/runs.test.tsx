@@ -139,7 +139,11 @@ const choose = (label: string, option: string) => {
   fireEvent.click(screen.getByRole("combobox", { name: new RegExp(label) }));
   fireEvent.click(screen.getByRole("option", { name: option }));
 };
-const listCalls = () => pc.calls.filter((argv) => key(argv) === "runs list");
+// The list's own reads, without the period's bounds (a test of the period is in research-period.test.tsx) and without the
+// period control's read of the first run's day.
+const unbounded = (argv: string[]) => argv.filter((part, at) => !["--since", "--until"].includes(part) && !["--since", "--until"].includes(argv[at - 1] ?? ""));
+const listCalls = () =>
+  pc.calls.filter((argv) => key(argv) === "runs list" && argv.join(" ") !== "runs list --asc --page-size 1").map(unbounded);
 
 beforeEach(() => {
   localStorage.clear();

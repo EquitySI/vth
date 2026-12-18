@@ -74,6 +74,18 @@ const BYBIT_1D = row({
 const IMPORTED = row({ id: "mine", kind: "import", source: null, market: null, venues: [], refreshable: false });
 
 const ALL = [SAMPLE, MAJORS, SPOT_1D, BYBIT_1D, SPOT_1M, OKX_1D, DNSE_1D, IMPORTED];
+/** A dataset a community plugin installed: its row carries the tier, the owner and the plugin (`services/dataset_tier.py`). */
+const COMMUNITY = { ...row({ id: "acme.vn_stock_1d", interval: "1d" }), tier: "community", owner: "acme", plugin: "acme/vn-stock" } as DatasetRow;
+
+const CACHE = {
+  budget_bytes: 500_000_000, budget_from: "default", machine_bytes: 17_179_869_184, total_bytes: 146_000_000,
+  processes: [{
+    pid: 41822, kind: "server", answering: true, started: "2026-12-07T07:58:02Z", updated: "2026-12-07T07:58:02Z",
+    budget_bytes: 500_000_000, used_bytes: 146_000_000, hits: 12, misses: 3, evictions: 0, too_large: 0, load_ms: 40,
+    entries: [{ dataset: "majors_60m", bytes: 146_000_000, loaded: "2026-12-07T08:00:00Z", used: "2026-12-07T08:10:00Z", hits: 12 }],
+  }],
+};
+const CONFIG = { cache_budget_mb: 500, sql_memory_mb: 256, sql_timeout_s: 10, from: { cache_budget_mb: "default", sql_memory_mb: "default", sql_timeout_s: "default" } };
 
 interface Pc {
   rows: DatasetRow[];
@@ -98,6 +110,10 @@ const transport: Transport = {
       return ok({ items: pc.rows });
     }
     if (argv[0] === "data" && argv[1] === "delete") return ok({ deleted: argv[2] });
+    if (argv.join(" ") === "data cache status") return ok(CACHE);
+    if (argv.join(" ") === "config show") return ok(CONFIG);
+    if (argv.join(" ") === "data cache clear") return ok({ cleared: 1 });
+    if (argv.slice(0, 3).join(" ") === "data cache set") return ok({ saved: true });
     if (argv[0] === "data" && argv[1] === "sample") return ok({ id: "sample_panel" });
     if (argv[0] === "data" && argv[1] === "import") return ok({ id: argv[argv.indexOf("--id") + 1] });
     if (argv[0] === "data" && argv[1] === "export") {
@@ -141,6 +157,7 @@ function open(address = "/research/datasets", rows: DatasetRow[] = ALL, gate: Pc
 const address = () => screen.getByTestId("address").textContent;
 const table = () => screen.findByRole("region", { name: "Datasets" });
 const rowOf = async (id: string) => within(await table()).getByText(id, { selector: "span, p, div" }).closest("tr") as HTMLElement;
+const rowOfIn = (list: HTMLElement, id: string) => within(list).getByText(id, { selector: "span, p, div" }).closest("tr") as HTMLElement;
 const press = (name: string | RegExp, scope: HTMLElement = document.body) => fireEvent.click(within(scope).getByRole("button", { name }));
 
 beforeEach(() => {
@@ -387,14 +404,49 @@ describe("filters and sort are kept in the address", () => {
     expect(screen.getByText("majors_60m")).toBeInTheDocument();
   });
 
-  it("picks a state from its control and keeps it in the address", async () => {
+  it("picks states from the Filter menu, more than one, and keeps them in the address", async () => {
     open();
     await table();
-    fireEvent.click(screen.getByRole("combobox", { name: /State/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "Failed" }));
+    press(/^Filter( \d+)?$/);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Failed" }));
     await waitFor(() => expect(address()).toBe("/research/datasets?state=failed"));
     expect(screen.getByText("dnse_stock_1d")).toBeInTheDocument();
     expect(screen.queryByText("okx_spot_1d")).toBeNull();
+    press(/^Filter( \d+)?$/);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Not downloaded" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets?state=failed%2Cnot_downloaded"));
+    expect(screen.getByText("okx_spot_1d")).toBeInTheDocument();
+    expect(screen.queryByText("majors_60m")).toBeNull();
+  });
+
+  it("says where a dataset comes from by its tier, and filters by it", async () => {
+    open("/research/datasets", [MAJORS, COMMUNITY, SAMPLE]);
+    const list = await table();
+    expect(within(rowOfIn(list, "majors_60m")).getByText("Official")).toBeInTheDocument();
+    expect(within(rowOfIn(list, "acme.vn_stock_1d")).getByText("Community")).toBeInTheDocument();
+    expect(within(rowOfIn(list, "acme.vn_stock_1d")).getByRole("button", { name: /^acme/ })).toBeInTheDocument();
+    expect(within(rowOfIn(list, "sample_panel")).getByText("Generated")).toBeInTheDocument();
+    cleanup();
+    open("/research/datasets?source=community", [MAJORS, COMMUNITY, SAMPLE]);
+    await table();
+    expect(screen.getByText("acme.vn_stock_1d")).toBeInTheDocument();
+    expect(screen.queryByText("majors_60m")).toBeNull();
+  });
+
+  it("opens the Storage panel in place from the address, with the cache in memory, and closes it", async () => {
+    open("/research/datasets?panel=storage");
+    expect(await screen.findByText("Data in memory: 146 MB of 500 MB per process")).toBeInTheDocument();
+    expect(pc.calls).toContainEqual(["data", "cache", "status"]);
+    expect(pc.calls).toContainEqual(["config", "show"]);
+    press("Clear");
+    const dialog = await screen.findByRole("dialog", { name: "Clear the cache?" });
+    press("Clear the cache", dialog);
+    await waitFor(() => expect(pc.calls).toContainEqual(["data", "cache", "clear"]));
+    press("Close Storage");
+    await waitFor(() => expect(address()).toBe("/research/datasets"));
+    expect(screen.queryByText(/^Data in memory/)).toBeNull();
+    press("Storage");
+    await waitFor(() => expect(address()).toBe("/research/datasets?panel=storage"));
   });
 
   it("sorts by a column, smallest first, and `dir=desc` turns it", async () => {
@@ -434,8 +486,9 @@ describe("filters and sort are kept in the address", () => {
 
   it("filters and sorts as pure functions", () => {
     const view = { ...LIST_DEFAULTS };
-    expect(shown(ALL, { ...view, kind: "market" }).map((entry) => entry.id)).toEqual(["binance_spot_1d", "bybit_spot_1d", "binance_spot_1m", "okx_spot_1d", "dnse_stock_1d"]);
-    expect(shown(ALL, { ...view, interval: "1m" }).map((entry) => entry.id)).toEqual(["binance_spot_1m"]);
+    expect(shown(ALL, { ...view, kind: ["market"] }).map((entry) => entry.id)).toEqual(["binance_spot_1d", "bybit_spot_1d", "binance_spot_1m", "okx_spot_1d", "dnse_stock_1d"]);
+    expect(shown(ALL, { ...view, interval: ["1m"] }).map((entry) => entry.id)).toEqual(["binance_spot_1m"]);
+    expect(shown(ALL, { ...view, interval: ["1m", "60m"] }).map((entry) => entry.id)).toEqual(["sample_panel", "majors_60m", "binance_spot_1m", "mine"]);
     expect(shown(ALL, { ...view, sort: "memory", dir: "desc" }).map((entry) => entry.id).slice(0, 2)).toEqual(["binance_spot_1d", "majors_60m"]);
     // a row without a value goes last either way
     expect(shown(ALL, { ...view, sort: "size" }).at(-1)?.size_bytes).toBeNull();

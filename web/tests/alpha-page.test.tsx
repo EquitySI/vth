@@ -1,0 +1,202 @@
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { setTransport } from "../src/api/transport";
+import { address, callsOf, fail, flagsOf, ok, openPage, pc, runRow } from "./fixtures/alphaPage";
+
+// The alpha page (`/research/alphas/:name`) on a fake PC: Results is the default tab, with the numbers and the three
+// curves of the latest backtest and the runs of the alpha; Run starts `alphas setup NAME --run --mode one` and follows
+// it, a refusal says why; the Code tab stays hidden until the address or the menu opens it.
+
+vi.mock("@monaco-editor/react", () => ({ default: () => <div data-testid="editor" /> }));
+vi.mock("../src/editor/monaco", () => ({ monaco: { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2, Enter: 3 } } }));
+vi.mock("../src/editor/providers", () => ({ registerProviders: vi.fn(), setMarkers: vi.fn() }));
+vi.mock("../src/api/desktop", () => ({
+  isDesktop: () => false,
+  appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
+  appSetConfig: vi.fn(async () => undefined),
+  pickFile: vi.fn(async () => null),
+  pickFolder: vi.fn(async () => null),
+}));
+
+// The machine the tests share is slow at times: a find waits longer than the default second.
+vi.setConfig({ testTimeout: 30_000 });
+beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
+
+afterEach(() => {
+  cleanup();
+  setTransport(null);
+});
+
+/** The page is up: its tabs are drawn (the heading is drawn while it loads too). */
+const ready = async () => {
+  await screen.findByRole("tablist");
+  return screen.getByRole("heading", { name: "setup_mom" });
+};
+const tabNames = () => within(screen.getByRole("tablist")).getAllByRole("tab").map((tab) => tab.textContent);
+
+describe("the page and its tabs", () => {
+  it("opens on Results, with Setup and Optimize beside it and no Code tab", async () => {
+    openPage();
+    expect(await ready()).toBeInTheDocument();
+    expect(tabNames()).toEqual(["Results", "Setup", "Optimize"]);
+    expect(screen.getByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Backtested")).toBeInTheDocument();
+    expect(screen.getByText(/Last run r_latest00, .*, alphas\/setup_mom\.py/)).toBeInTheDocument();
+  });
+
+  it("writes the tab in the address without a new entry, and Results is the bare address", async () => {
+    openPage();
+    await screen.findByRole("tab", { name: "Setup" });
+    fireEvent.click(screen.getByRole("tab", { name: "Setup" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=setup"));
+    fireEvent.click(screen.getByRole("tab", { name: "Results" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom"));
+  });
+
+  it("Optimize in the header goes to the Optimize tab", async () => {
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Optimize" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=optimize"));
+  });
+
+  it("shows the Code tab only when the address asks for it, and the menu opens it", async () => {
+    openPage("/research/alphas/setup_mom?tab=code");
+    expect(await screen.findByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("editor")).toBeInTheDocument();
+    cleanup();
+    openPage();
+    await ready();
+    expect(screen.queryByRole("tab", { name: "Code" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Show the code" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=code"));
+    expect(await screen.findByRole("tab", { name: "Code" })).toBeInTheDocument();
+  });
+
+  it("an address the Studio wrote (`?run=`) still opens the code", async () => {
+    openPage("/research/alphas/setup_mom?run=r_latest00");
+    expect(await screen.findByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("says there is no such alpha, with the way back", async () => {
+    openPage("/research/alphas/gone", { fails: { "alphas show": fail("ALPHA_NOT_FOUND", "no alpha named 'gone'") } });
+    expect(await screen.findByText("There is no alpha named gone")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the library" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas"));
+  });
+
+  it("says the alpha did not load on another error, and tries again", async () => {
+    openPage("/research/alphas/setup_mom", { fails: { "alphas show": fail("STORE_ERROR", "the store is locked") } });
+    expect(await screen.findByText("setup_mom did not load")).toBeInTheDocument();
+    delete pc.fails["alphas show"];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await ready()).toBeInTheDocument();
+  });
+
+  it("shows the loading parts while the alpha is read", async () => {
+    let release = (): void => undefined;
+    openPage("/research/alphas/setup_mom", { gates: { "alphas show": () => new Promise<void>((resolve) => (release = resolve)) } });
+    expect(await screen.findByLabelText("Loading the chart")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading the runs")).toBeInTheDocument();
+    await act(async () => release());
+    expect(await ready()).toBeInTheDocument();
+  });
+});
+
+describe("Results", () => {
+  it("shows the numbers and the three curves of the latest backtest, read with `runs series --what returns`", async () => {
+    openPage();
+    expect(await screen.findByRole("group", { name: "Latest result of setup_mom" })).toBeInTheDocument();
+    await screen.findByRole("img", { name: /Cumulative return from .* ends at \+18\.3\s%/ });
+    expect(screen.getByRole("img", { name: /Drawdown at each day's close/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /one bar for each trading day in UTC/ })).toBeInTheDocument();
+    expect(callsOf("runs series")).toEqual([["runs", "series", "r_latest00", "--what", "returns"]]);
+    expect(screen.getByText(/Latest backtest: run r_latest00, 2024-01-01 to 2024-06-30, profile binance_spot, data sample_panel\./)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Open run r_latest00" })[0] as HTMLElement);
+    await waitFor(() => expect(address()).toBe("/research/runs/r_latest00"));
+  });
+
+  it("lists the runs of the alpha with their parameters, newest first, and an optimization without numbers", async () => {
+    openPage("/research/alphas/setup_mom", {
+      runs: [runRow("r_latest00"), runRow("o_opt00000", { kind: "optimization", metrics: { objective: "sharpe_ratio" } }), runRow("r_older000", { request: { params: { window: 30 } } })],
+    });
+    const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
+    const opened = within(table).getAllByRole("button", { name: /^Open run / }).map((link) => link.getAttribute("aria-label"));
+    expect(opened).toEqual(["Open run r_latest00", "Open run o_opt00000", "Open run r_older000"]);
+    expect(within(table).getByText("window=30")).toBeInTheDocument();
+    expect(within(table).getByText("Optimization")).toBeInTheDocument();
+  });
+
+  it("an alpha that has not run says so, with Run and Open Setup", async () => {
+    openPage("/research/alphas/setup_mom", { runs: [] });
+    expect(await screen.findByText("This alpha has not run yet")).toBeInTheDocument();
+    expect(screen.getByText("Not run")).toBeInTheDocument();
+    expect(callsOf("runs series")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Setup" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=setup"));
+  });
+
+  it("a failed newest backtest shows why, above the last one that succeeded", async () => {
+    openPage("/research/alphas/setup_mom", { runs: [runRow("r_failed00", { state: "failed", error: "the panel has no close", metrics: null }), runRow("r_latest00")] });
+    expect(await screen.findByText("The backtest failed (run r_failed00)")).toBeInTheDocument();
+    expect(screen.getByText("the panel has no close")).toBeInTheDocument();
+    expect(screen.getByText("Last run failed")).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Latest result of setup_mom" })).toBeInTheDocument();
+  });
+
+  it("says the curves did not load, and reads them again", async () => {
+    openPage("/research/alphas/setup_mom", { returns: fail("STORE_ERROR", "run 'r_latest00' has no 'equity' table.") });
+    expect(await screen.findByText("The curves did not load")).toBeInTheDocument();
+    pc.returns = ok({ timezone: "UTC", currency: "USDT", initial_cash: 10000, days: 1, date: ["2024-01-02"], equity: [10100], return: [0.01] });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("The curves did not load")).toBeNull());
+  });
+});
+
+describe("Run", () => {
+  it("starts one backtest with the code's setup, shows its progress, then marks the new run", async () => {
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(pc.streamed[0]).toEqual(["alphas", "setup", "setup_mom", "--mode", "one", "--run"]);
+    await act(async () => pc.emit?.({ event: "progress", percent: 40, label: "bars" }));
+    expect(await screen.findByRole("progressbar", { name: "Progress of the backtest of setup_mom" })).toBeInTheDocument();
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    pc.runs = [runRow("r_new00000", { created: "2026-12-07T00:00:00Z" }), runRow("r_latest00")];
+    await act(async () => pc.finish?.(ok({ run: { runs: ["r_new00000"] } })));
+    const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
+    await waitFor(() => expect(within(table).getByText("r_new00000")).toBeInTheDocument());
+    expect(within(table).getByText("New")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: /Progress of the backtest/ })).toBeNull();
+  });
+
+  it("says why a refused run did not start, with the checks, and Open Setup", async () => {
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    const checks = [{ id: "dates", kind: "dates", severity: "refused", text: "The end is before the start." }];
+    await act(async () => pc.finish?.(fail("CONFIG_ERROR", "The setup is refused.", { checks, trials: 1, needs_confirm: false })));
+    expect(await screen.findByText("The backtest did not start")).toBeInTheDocument();
+    expect(screen.getByText("The setup is refused.")).toBeInTheDocument();
+    expect(screen.getByText("The end is before the start.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText("The backtest did not start")).toBeNull());
+  });
+
+  it("an alpha with no data of its own runs on the dataset its newest run read; one with data sends none", async () => {
+    openPage("/research/alphas/setup_mom", { shown: { data: null, universe: null }, runs: [runRow("r_latest00", { dataset: "btc_1d" })] });
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(flagsOf(pc.streamed[0], "--dataset")).toEqual(["btc_1d"]);
+    cleanup();
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(flagsOf(pc.streamed[0], "--dataset")).toEqual([]);
+  });
+});

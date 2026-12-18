@@ -20,21 +20,21 @@ test.afterAll(async ({ request }) => {
 });
 
 test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ page }) => {
-  await page.goto("/research/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum?tab=code");
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
-  await expect(page.getByText(/alphas\/sample_momentum\.py/)).toBeVisible();
+  await expect(page.getByText(/alphas\/sample_momentum\.py, version/)).toBeVisible();
   // an alpha with no universe reads a dataset, the one it was last run on
   await expect(page.getByRole("combobox", { name: "Dataset" })).toContainText("sample_panel");
   await page.getByRole("button", { name: /Run backtest/ }).click();
   await expect(page.getByText("Sharpe", { exact: true })).toBeVisible({ timeout: 40_000 });
   // the run stays in the address
-  await expect(page).toHaveURL(/\/alphas\/sample_momentum\?run=[0-9a-f]+/);
+  await expect(page).toHaveURL(/\/alphas\/sample_momentum\?tab=code&run=[0-9a-f]+/);
   await expect(page.getByRole("button", { name: /^Open run [0-9a-f]+/ })).toBeVisible();
   await shot(page, "studio-result");
 });
 
 test("Change data: an alpha over a universe shows its data line, drops a symbol, and saves it at once", async ({ page, request }) => {
-  await page.goto(`/research/alphas/${UNI}`);
+  await page.goto(`/research/alphas/${UNI}?tab=code`);
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
   await expect(page.getByText(/^3 symbols\./)).toBeVisible();
@@ -59,7 +59,7 @@ test("Change data: an alpha over a universe shows its data line, drops a symbol,
 });
 
 test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", async ({ page }) => {
-  await page.goto("/research/alphas/sample_momentum");
+  await page.goto("/research/alphas/sample_momentum?tab=code");
   const editor = page.locator(".monaco-editor").first();
   await expect(editor).toBeVisible();
   // the file arrives after the editor; text typed before it would be replaced
@@ -89,7 +89,7 @@ test("data and runs pages render", async ({ page }) => {
 });
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
-  await page.goto("/research/optimize?alpha=sample_momentum");
+  await page.goto("/research/optimize/new?alpha=sample_momentum");
   const start = page.getByRole("button", { name: /Start optimization/ });
   await expect(start).toBeVisible({ timeout: 30_000 });
   // lookback: 5..15 step 5, ema_span: 20 and 40
@@ -104,6 +104,6 @@ test("flow 3: optimize two parameters and read the ranked, held-out results", as
   await start.click();
   await expect(page).toHaveURL(/\/optimize\/[0-9a-f]{8,}/, { timeout: 30_000 });
   await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("region", { name: "Optimization steps" }).locator("tbody tr")).toHaveCount(6);
+  await expect(page.getByRole("table", { name: "Trials" }).locator("tbody tr")).toHaveCount(6);
   await shot(page, "optimize-result");
 });

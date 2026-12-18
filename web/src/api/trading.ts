@@ -325,6 +325,38 @@ export const tradingApi: TradingApi = {
   onHalted: onHaltedAnswer,
 };
 
+// -- positions by symbol (`connectors positions --by symbol`) -----------------------------------------------------------
+
+/** One symbol held in one currency: the quantity summed over the accounts that hold it. Two currencies are never added:
+ * a symbol held in two is two rows. A figure a venue did not give makes the sum null, never a partial sum. */
+export interface SymbolPosition {
+  symbol: string;
+  currency: string | null;
+  qty: string;
+  avg_price: string | null;
+  market_value: string | null;
+  accounts: string[];
+}
+
+/** An account the venue could not answer for: its positions are not in the sums. */
+export interface UnreadAccount {
+  key: string;
+  code: string;
+  message: string;
+}
+
+export interface PositionsBySymbol {
+  positions: SymbolPosition[];
+  errors: UnreadAccount[];
+}
+
+/** `connectors positions --by symbol`: every account's snapshot read by the server, summed by symbol and currency. */
+export const positionsBySymbol = (): Promise<PositionsBySymbol> =>
+  viewed(async () => {
+    const data = await run<{ positions: SymbolPosition[]; errors?: UnreadAccount[] }>(["connectors", "positions", "--by", "symbol"]);
+    return { positions: data.positions, errors: data.errors ?? [] };
+  }, "connectors positions");
+
 // -- the account log (Logs, Spec 16 section 18.43) ----------------------------------------------------------------------
 
 /** Show 100 more raises the limit by this much, up to `LOG_MAX`; the first read takes this many. */

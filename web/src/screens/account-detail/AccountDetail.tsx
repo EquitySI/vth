@@ -1,8 +1,9 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { HaltSheet } from "../../components/halt/HaltSheet";
 import type { AccountDetailApi } from "../../design/contract/connectors";
 import type { AssignTarget } from "../../design/contract/strategies";
 import { useDevice } from "../../design/primitives";
+import { connectApi, type ConnectApi, type ConnectOutcome } from "../connectors/connect";
 import { toErrorView, useResource } from "../shared/resource";
 import { versionName } from "../strategy-shared/words";
 import type { SwitchClient } from "../switch-version/client";
@@ -44,9 +45,16 @@ export interface AccountDetailProps {
   /** Opens the switch dialog for a target, or closes it with null: the address changes. */
   onAssign: (target: AssignTarget | null) => void;
   onOpenStrategy?: ((name: string, version: number) => void) | undefined;
+  /** Connect and its code: `connectors auth KEY` with the stored credentials. */
+  connect?: ConnectApi | undefined;
+  /** The address asks to start Connect or a health check as the page opens (`&start=`): it runs once, on the PC. */
+  start?: "connect" | "health" | null | undefined;
+  /** The start was run: the address drops it, so a reload does not run it again. */
+  onStarted?: (() => void) | undefined;
 }
 
-export function AccountDetail({ api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy }: AccountDetailProps) {
+export function AccountDetail(props: AccountDetailProps) {
+  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted } = props;
   const { platform } = useDevice();
   const [ui, dispatch] = useReducer(accountReducer, platform === "app" ? APP_FILLS_PAGE : FILLS_PAGE, initialAccountUi);
   const [live, setLive] = useState(NO_LIVE);
@@ -86,6 +94,7 @@ export function AccountDetail({ api, accountKey, now, onBack, onNewOrder, onSign
   const { patch: patchFills } = fills;
   const { patch: patchDrift } = drift;
   const { refresh: refreshDoctor } = doctor;
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
 
   useEffect(
     () =>
@@ -109,9 +118,76 @@ export function AccountDetail({ api, accountKey, now, onBack, onNewOrder, onSign
     snapshot: snapshot.state,
     orders: orders.state,
     fills: fills.state,
-    doctor: doctor.state,
+    doctor: checkedAt === null ? doctor.state : { ...doctor.state, fetched_at: checkedAt },
     drift: drift.state,
   };
+
+  /** Signed in: the account and what hangs on its session are read again. */
+  const connected = () => {
+    dispatch({ type: "connected" });
+    head.refresh();
+    snapshot.retry();
+    orders.retry();
+    fills.retry();
+    drift.retry();
+    refreshDoctor();
+  };
+  const settle = (outcome: ConnectOutcome) => (outcome.kind === "connected" ? connected() : dispatch({ type: "asked", challenge: outcome.challenge }));
+  const startConnect = () => {
+    if (ui.connect?.phase === "connecting" || ui.connect?.phase === "code") {
+      return;
+    }
+    dispatch({ type: "connecting" });
+    connect.connect(accountKey).then(settle, (error: unknown) => dispatch({ type: "connectFailed", error: toErrorView(error) }));
+  };
+  const entry = ui.connect?.phase === "code" ? ui.connect.entry : null;
+  const verify = () => {
+    if (entry === null || entry.busy !== null) {
+      return;
+    }
+    dispatch({ type: "code", action: { type: "verifying" } });
+    connect.verify(accountKey, entry).then(settle, (error: unknown) => dispatch({ type: "code", action: { type: "refused", error: toErrorView(error) } }));
+  };
+  const resend = () => {
+    if (entry === null || entry.busy !== null) {
+      return;
+    }
+    dispatch({ type: "code", action: { type: "resending" } });
+    connect.resend(accountKey, entry).then(
+      (challenge) => dispatch({ type: "code", action: { type: "sent", challenge } }),
+      (error: unknown) => dispatch({ type: "code", action: { type: "refused", error: toErrorView(error) } }),
+    );
+  };
+  const runHealth = () => {
+    if (ui.health.phase === "checking") {
+      return;
+    }
+    dispatch({ type: "healthStart" });
+    api.doctor(accountKey).then(
+      (checks) => {
+        doctor.patch(() => checks);
+        setCheckedAt(now());
+        dispatch({ type: "healthDone" });
+      },
+      (error: unknown) => dispatch({ type: "healthFailed", error: toErrorView(error) }),
+    );
+  };
+
+  // `&start=connect` or `&start=health` from the list's row: run once the account has answered, then drop it.
+  const started = useRef(false);
+  const loaded = head.state.data !== null;
+  useEffect(() => {
+    if (!pc || !start || !loaded || started.current) {
+      return;
+    }
+    started.current = true;
+    if (start === "connect") {
+      startConnect();
+    } else {
+      runHealth();
+    }
+    onStarted?.();
+  });
 
   const retry = (block: BlockName | "head") => {
     switch (block) {
@@ -178,6 +254,13 @@ export function AccountDetail({ api, accountKey, now, onBack, onNewOrder, onSign
       onConfirm={send}
       onNewOrder={onNewOrder}
       onSignIn={pc ? onSignIn : undefined}
+      onConnect={pc ? startConnect : undefined}
+      onWay={(way) => dispatch({ type: "code", action: { type: "way", way } })}
+      onCode={(value) => dispatch({ type: "code", action: { type: "code", value } })}
+      onResend={resend}
+      onVerify={verify}
+      onCloseConnect={() => dispatch({ type: "closeConnect" })}
+      onRunHealth={pc ? runHealth : undefined}
       versions={{ history: history.state, members: members.state, choices: choices.state }}
       onSwitch={pc ? onAssign : undefined}
       onOpenStrategy={pc ? onOpenStrategy : undefined}

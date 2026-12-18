@@ -1,6 +1,5 @@
 import type {
   AccountRow,
-  Capability,
   ConnectorInfo,
   ConnectorSlot,
   ConnectorsView,
@@ -153,52 +152,4 @@ export function buildAccountCenter(view: ConnectorsView): PlacedCenter {
     groups.push({ group: "test_connectors", label: GROUP_LABEL.test_connectors, connected: venues.filter((card) => card.state === "connected").length, venues });
   }
   return { groups, accounts: view.accounts.length };
-}
-
-const CAPABILITY_WORD: Record<keyof VenueRow["capabilities"], string> = {
-  spot: "Spot",
-  perpetual: "Perpetuals",
-  margin: "Margin",
-  short: "Short",
-};
-
-/** "Spot, Perpetuals later": a `yes` is the word, a `later` adds "later", a `no` is left out. */
-export function capabilityWords(capabilities: VenueRow["capabilities"], group: GroupKey): string[] {
-  const words: string[] = [];
-  for (const key of ["spot", "perpetual", "margin", "short"] as const) {
-    const value: Capability = capabilities[key];
-    if (value === "no") {
-      continue;
-    }
-    const word = key === "spot" && group === "stock_brokers" ? "Stocks" : CAPABILITY_WORD[key];
-    words.push(value === "later" ? `${word} later` : word);
-  }
-  return words;
-}
-
-export function marketDataLine(card: Pick<VenueCard, "market_data">): string {
-  return card.market_data.source === null ? "No public market data in vth" : `Market data: ${card.market_data.source}`;
-}
-
-const MARKS: Record<string, string> = {
-  dnse: "DN",
-  ssi: "SS",
-  alpaca: "AL",
-  ibkr: "IB",
-  binance: "BN",
-  okx: "OK",
-  bybit: "BY",
-  bitget: "BG",
-  gate: "GT",
-  htx: "HT",
-};
-
-/** The two-letter mark of a venue: its initials in a neutral tile, never a logo. */
-export function markOf(venue: Pick<VenueCard, "venue" | "name">): string {
-  const known = MARKS[venue.venue];
-  if (known) {
-    return known;
-  }
-  const words = venue.name.split(/[\s.]+/).filter(Boolean);
-  return (words.length > 1 ? words.map((word) => word.charAt(0)).join("") : venue.name).slice(0, 2).toUpperCase();
 }

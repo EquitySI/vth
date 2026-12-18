@@ -3,7 +3,7 @@ import { cli } from "./cli";
 
 /**
  * The accounts screens against a real server and the bundled `fake` connector (no network, no money): the account
- * center, adding an account, the account detail, the order ticket and the halt sheet.
+ * center, adding an account from the venue form, the account detail, the order ticket and the halt sheet.
  * Start it as the other specs do: `VT_HOME=$(mktemp -d) vth serve --port 8123`.
  * Screenshots go to `test-results/connectors/`.
  */
@@ -33,22 +33,24 @@ test("the app names itself Vector Trading Harness and its command vth", async ({
 
 test("accounts: add one, open it, dry run an order, go back from the confirmation, halt it", async ({ page, request }) => {
   await page.goto("/live/accounts");
-  await expect(page.getByRole("heading", { level: 3, name: "DNSE" })).toBeVisible();
-  for (const venue of ["SSI", "Alpaca Markets", "Interactive Brokers", "Binance", "OKX", "Bybit", "Bitget", "Gate.io", "HTX"]) {
-    await expect(page.getByRole("heading", { level: 3, name: venue })).toBeVisible();
+  const venues = page.getByRole("table", { name: "Venues" });
+  for (const venue of ["DNSE", "SSI", "Alpaca Markets", "Interactive Brokers", "Binance", "OKX", "Bybit", "Bitget", "Gate.io", "HTX"]) {
+    await expect(venues.getByText(venue, { exact: true })).toBeVisible();
   }
   await page.screenshot({ path: `${SHOTS}/account-center.png` });
 
-  // Add the bundled fake connector: its fields go to the service on stdin, never into the address.
-  await page.getByRole("button", { name: "Add account" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: "Venue" }).click();
-  await page.getByRole("option", { name: /^Fake connector, test connector/ }).click();
+  // Add account opens the venue form of /live/connectors. The fields go to the service on stdin, never into the address.
+  await page.getByRole("button", { name: "Add account", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/live\/connectors\?add=$/);
+  await expect(page.getByRole("dialog", { name: "Add connection" })).toBeVisible();
+  // The venue picker is tested in venues.spec.ts; the form of one venue has its address.
+  await page.goto("/live/connectors?add=fake");
+  const dialog = page.getByRole("dialog", { name: "Add a connection to Fake connector" });
   await dialog.getByLabel("Account name").fill("e2e-one");
   await dialog.getByLabel("API key").fill("fake-value");
   await dialog.getByLabel("API secret").fill("fake-value");
-  await dialog.getByRole("button", { name: "Add account" }).click();
-  await expect(page.getByText(`${KEY} is signed in`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog", { name: "Connection added" }).getByText(`${KEY} is connected`)).toBeVisible();
   expect(page.url()).not.toContain("fake-value");
   await page.keyboard.press("Escape");
 

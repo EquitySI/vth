@@ -6,12 +6,12 @@ import {
   Button,
   DenseTable,
   EmptyState,
+  ListToolbar,
   Notice,
   ProgressBar,
   Screen,
-  SearchField,
-  Select,
   Skeleton,
+  StatusChip,
   Stack,
   StateDot,
   Text,
@@ -20,7 +20,7 @@ import {
 import { formatCount } from "../shared/format";
 import { actionLabel, actionsOf, STATUS_TONE, statusText, type RowAction } from "./entries";
 import { formatBytes, formatMegabytes, formatRange, missingOf, venueFull, venueLabel } from "./format";
-import { ALL, countsOf, emptyText, filtered, KINDS, optionsOf, shown, STATES, symbolsText, type ListView, type SortColumn } from "./list";
+import { countsOf, emptyText, filtered, KINDS, NO_FILTERS, optionsOf, shown, STATES, symbolsText, tierOf, TIERS, type ListView, type SortColumn, type Sourced, type SourceTier } from "./list";
 import type { DatasetsData, ListModel } from "./model";
 
 // S-12: one list of every dataset file and every broker market at 1m and 1d, downloaded or not (D-122, D-131), with its
@@ -42,6 +42,8 @@ export interface DatasetsViewProps extends DatasetsHandlers {
   view: ListView;
   /** What is working: "<action> <id>" of a row whose button is busy. */
   busy: readonly string[];
+  /** The Storage panel (`?panel=storage`), drawn above the table while it is open. */
+  storage?: ReactNode;
   /** The dialog or the row action that sits over the list. */
   children?: ReactNode;
 }
@@ -75,6 +77,28 @@ function State({ row, fresh }: { row: DatasetRow; fresh: boolean }) {
         {fresh ? <Badge label="New" tone="info" quiet /> : null}
       </Stack>
       {row.state === "downloading" ? <ProgressBar label={`Download of ${row.id}`} value={(row.job?.percent ?? 0) / 100} /> : null}
+    </Stack>
+  );
+}
+
+export const TIER_WORD: Record<SourceTier, string> = { official: "Official", community: "Community" };
+
+/** Where a dataset comes from: Official, or Community with the plugin's owner that installed it. A sample is generated. */
+function Source({ row }: { row: DatasetRow & Sourced }) {
+  if (row.kind === "sample") {
+    return (
+      <Text size="sm" tone="muted" nowrap>
+        Generated
+      </Text>
+    );
+  }
+  if (tierOf(row) === "official") {
+    return <Badge label="Official" tone="info" quiet />;
+  }
+  return (
+    <Stack direction="row" gap={1} align="center" wrap>
+      <Badge label="Community" tone="default" icon="user" />
+      {row.owner ? <StatusChip label={row.owner} tone="muted" icon="info" reason={row.plugin ? `Installed from the plugin ${row.plugin}.` : "Installed from a plugin."} reasonTitle="Where this dataset comes from" /> : null}
     </Stack>
   );
 }
@@ -132,7 +156,7 @@ function Table({ rows, props }: { rows: DatasetRow[]; props: DatasetsViewProps }
     {
       key: "dataset",
       header: "Dataset",
-      share: 17,
+      share: 16,
       primary: true,
       sortable: true,
       cell: (row) => (
@@ -153,10 +177,11 @@ function Table({ rows, props }: { rows: DatasetRow[]; props: DatasetsViewProps }
         </Stack>
       ),
     },
+    { key: "source", header: "Source", share: 10, drop: 2, cell: (row) => <Source row={row} /> },
     {
       key: "venue",
       header: "Venue",
-      share: 15,
+      share: 13,
       sortable: true,
       cell: (row) => (
         <span title={venueFull(row)}>
@@ -168,7 +193,7 @@ function Table({ rows, props }: { rows: DatasetRow[]; props: DatasetsViewProps }
     },
     { key: "bar", header: "Bar", share: 5, sortable: true, cell: (row) => text(row.interval) },
     { key: "symbols", header: "Symbols", share: 11, sortable: true, cell: (row) => <Symbols row={row} /> },
-    { key: "end", header: "Range", share: 14, sortable: true, drop: 1, cell: (row) => text(formatRange(row.start, row.end)) },
+    { key: "end", header: "Range", share: 12, sortable: true, drop: 1, cell: (row) => text(formatRange(row.start, row.end)) },
     { key: "size", header: "Size", share: 6, align: "end", sortable: true, drop: 2, cell: (row) => text(dash(row.size_bytes === null ? null : formatBytes(row.size_bytes)), true) },
     { key: "memory", header: "Memory", share: 8, align: "end", sortable: true, drop: 2, cell: (row) => <Memory row={row} /> },
     { key: "state", header: "State", share: 11, sortable: true, cell: (row) => <State row={row} fresh={props.model.fresh.includes(row.id)} /> },
@@ -189,35 +214,39 @@ function Table({ rows, props }: { rows: DatasetRow[]; props: DatasetsViewProps }
   );
 }
 
-const labelOf = (value: string, words: Record<string, string>) => words[value] ?? value;
-
 const STATE_WORDS: Record<string, string> = { downloaded: "Downloaded", not_downloaded: "Not downloaded", downloading: "Downloading", failed: "Failed" };
 const KIND_WORDS: Record<string, string> = { market: "Broker market", venue: "One venue", panel: "Panel", import: "Import", sample: "Sample" };
 
-function Filters({ items, props }: { items: DatasetRow[]; props: DatasetsViewProps }) {
+const FIELDS = ["state", "venue", "interval", "kind", "source"] as const;
+type FieldName = (typeof FIELDS)[number];
+
+function Toolbar({ items, shownCount, props }: { items: DatasetRow[]; shownCount: number; props: DatasetsViewProps }) {
   const { view, onView } = props;
   const { venues, intervals } = optionsOf(items);
-  const pick = (name: keyof ListView) => (value: string) => onView({ [name]: value });
+  const tiers = (tier: SourceTier) => items.filter((row) => row.kind !== "sample" && tierOf(row) === tier).length;
+  const storage = view.panel === "storage";
   return (
-    <Stack direction="row" gap={2} align="center" wrap>
-      <SearchField label="Search datasets" value={view.q} onChange={(q) => onView({ q }, { replace: true })} />
-      <Select
-        inline
-        label="State"
-        value={view.state}
-        options={[{ value: ALL, label: "All" }, ...STATES.map((value) => ({ value, label: labelOf(value, STATE_WORDS) }))]}
-        onChange={pick("state")}
-      />
-      <Select inline label="Venue" value={view.venue} options={[{ value: ALL, label: "All" }, ...venues.map((value) => ({ value, label: value }))]} onChange={pick("venue")} />
-      <Select inline label="Bar" value={view.interval} options={[{ value: ALL, label: "All" }, ...intervals.map((value) => ({ value, label: value }))]} onChange={pick("interval")} />
-      <Select
-        inline
-        label="Kind"
-        value={view.kind}
-        options={[{ value: ALL, label: "All" }, ...KINDS.map((value) => ({ value, label: labelOf(value, KIND_WORDS) }))]}
-        onChange={pick("kind")}
-      />
-    </Stack>
+    <ListToolbar
+      label="Search and filter the datasets"
+      search={{ label: "Search datasets", placeholder: "Search name, venue or symbol", value: view.q, onChange: (q) => onView({ q }, { replace: true }) }}
+      filters={{
+        fields: [
+          { id: "state", label: "State", multi: true, options: STATES.map((value) => ({ value, label: STATE_WORDS[value] ?? value })), values: view.state },
+          { id: "venue", label: "Venue", multi: true, options: venues.map((value) => ({ value, label: value })), values: view.venue },
+          { id: "interval", label: "Bar", multi: true, options: intervals.map((value) => ({ value, label: value })), values: view.interval },
+          { id: "kind", label: "Kind", multi: true, options: KINDS.map((value) => ({ value, label: KIND_WORDS[value] ?? value })), values: view.kind },
+          { id: "source", label: "Source", multi: true, options: TIERS.map((tier) => ({ value: tier, label: `${TIER_WORD[tier]} (${tiers(tier)})` })), values: view.source },
+        ],
+        onChange: (field, values) => {
+          if ((FIELDS as readonly string[]).includes(field)) {
+            onView({ [field as FieldName]: values });
+          }
+        },
+        onClear: () => onView(NO_FILTERS),
+      }}
+      count={filtered(view) ? `${formatCount(shownCount)} of ${formatCount(items.length)}` : `${formatCount(items.length)} datasets`}
+      end={<Button size="sm" variant="ghost" icon="database" label="Storage" pressed={storage} onPress={() => onView({ panel: storage ? "" : "storage" })} />}
+    />
   );
 }
 
@@ -274,14 +303,15 @@ export function DatasetsView(props: DatasetsViewProps) {
               </Notice>
             ))
           : null}
-        <Filters items={items} props={props} />
+        {view.panel === "storage" ? props.storage : null}
+        <Toolbar items={items} shownCount={rows.length} props={props} />
         {rows.length === 0 ? (
           <EmptyState
             title={items.length === 0 ? "No datasets" : emptyText(view)}
             {...(items.length === 0
               ? { action: { label: "Download new data", onPress: props.onDownloadNew } }
               : filtered(view)
-                ? { action: { label: "Show every dataset", onPress: () => props.onView({ state: ALL, venue: ALL, interval: ALL, kind: ALL, q: "" }) } }
+                ? { action: { label: "Show every dataset", onPress: () => props.onView(NO_FILTERS) } }
                 : {})}
           >
             {items.length === 0 ? "Download data or run `vth data sample`." : undefined}

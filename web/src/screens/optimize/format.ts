@@ -64,7 +64,7 @@ export function formatSplit(split: Split): string {
 
 /** "22 of 60 combinations". */
 export function formatProgress(done: number, total: number): string {
-  return `${formatCount(done)} of ${plural(total, "combination")}`;
+  return `${formatCount(done)} of ${plural(total, "trial")}`;
 }
 
 /** How much lower (or higher) the out-of-sample number is than the in-sample one: "-67 %". */
