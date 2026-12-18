@@ -179,6 +179,8 @@ export interface Pc {
   /** What `alphas setup` answers for an argv. */
   setup: (argv: string[]) => Envelope;
   returns: Envelope;
+  /** What `optimize --preview` counts. */
+  combinations: number;
   fails: Record<string, Envelope>;
   gates: Record<string, () => Promise<void>>;
   emit: ((event: Record<string, unknown>) => void) | null;
@@ -207,7 +209,7 @@ const transport: Transport = {
       case "alphas source":
         return ok({ name: argv[2], source: "@register_alpha()\ndef setup_mom(df):\n    return df.close\n", path: "alphas/setup_mom.py", etag: "e1" });
       case "runs list": {
-        const kind = argv.includes("--kind") ? argv[argv.indexOf("--kind") + 1] : null;
+        const kind = argv.includes("--kind") ? (argv[argv.indexOf("--kind") + 1] ?? "") : null;
         const items = pc.runs.filter((row) => kind === null || String(row.kind).startsWith(kind.slice(0, 5)));
         return ok({ total: items.length, page: 1, page_size: 200, items });
       }
@@ -227,7 +229,7 @@ const transport: Transport = {
         return ok({ items: [] });
       default:
         if (argv[0] === "optimize" && argv.includes("--preview")) {
-          return ok({ alpha: "setup_mom", combinations: 3, problem: null, sample: [] });
+          return ok({ alpha: "setup_mom", combinations: pc.combinations, problem: null, sample: [] });
         }
         return fail("DATA_ERROR", `not served: ${argv.join(" ")}`);
     }
@@ -260,6 +262,7 @@ export function openPage(address = "/research/alphas/setup_mom", over: Partial<P
     shown: {},
     setup: () => ok(setupAnswer()),
     returns: ok(RETURNS),
+    combinations: 3,
     fails: {},
     gates: {},
     emit: null,

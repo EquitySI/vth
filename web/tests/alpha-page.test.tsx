@@ -177,7 +177,7 @@ describe("Run", () => {
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
-    const checks = [{ id: "dates", kind: "time", severity: "refused", text: "The end is before the start." }];
+    const checks = [{ id: "dates", kind: "dates", severity: "refused", text: "The end is before the start." }];
     await act(async () => pc.finish?.(fail("CONFIG_ERROR", "The setup is refused.", { checks, trials: 1, needs_confirm: false })));
     expect(await screen.findByText("The backtest did not start")).toBeInTheDocument();
     expect(screen.getByText("The setup is refused.")).toBeInTheDocument();
