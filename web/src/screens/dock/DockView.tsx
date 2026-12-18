@@ -5,8 +5,8 @@ import type { DockView as DockData } from "../../design/contract/workspace";
 import {
   BotAvatar,
   Button,
-  Composer,
   ContextChip,
+  HarnessBadge,
   DockFrame,
   Menu,
   Notice,
@@ -28,6 +28,9 @@ import { chatAddress } from "../chat/context";
 import { FailedReplyNotice } from "../chat/FailedReplyNotice";
 import { elapsedText, failedReply, footnoteText, type TurnReceipt } from "../chat/format";
 import { useNow } from "../shared/clock";
+import { SlashComposer } from "../chat/SlashComposer";
+import { ranText, type SlashName } from "../chat/slash";
+import { useSlashContext } from "../chat/useSlash";
 
 // The Bot Dock (Spec 39 section 9, S-25): a bot's chat beside the page, with the same transcript, composer and
 // context chips as the Chat page. On the PC the page's address, with its query string, goes along with each message
@@ -68,6 +71,9 @@ export interface DockViewProps {
   /** The seconds of the turn that streams, and of the turns this window streamed, by the reply's id. */
   seconds?: number | undefined;
   receipts?: Readonly<Record<string, TurnReceipt>> | undefined;
+  /** The dock fills the body beside the sidebar; Restore gives the page back. Without `onMaximize` there is no button (a sheet). */
+  maximized?: boolean | undefined;
+  onMaximize?: (() => void) | undefined;
 }
 
 export function DockView(props: DockViewProps) {
@@ -95,6 +101,38 @@ export function DockView(props: DockViewProps) {
   const off = data !== null && !data.bot.enabled;
   // After a reload a turn that failed is only its stored marker: it is shown as the failure it was, the way the Chat page shows it.
   const ended = data ? failedReply(data.messages) : null;
+  // The `/` menu: what the last command said, and how many rows `/clear` hid in this session (the history is kept).
+  const [ran, setRan] = useState<string | null>(null);
+  const [cleared, setCleared] = useState<{ session: string | null; count: number } | null>(null);
+  const hidden = data && cleared && cleared.session === data.active_session ? Math.min(cleared.count, data.messages.length) : 0;
+  const messages = data ? data.messages.slice(hidden) : [];
+  const slash = useSlashContext({
+    harness: engine.harness,
+    model: engine.model,
+    effort: level,
+    models: choices.find((entry) => entry.name === engine.harness)?.models ?? ["default"],
+    hasAgent: data !== null,
+    enabled: pc && data !== null,
+  });
+  const command = (name: SlashName, arg: string) => {
+    if (!data) {
+      return;
+    }
+    setRan(ranText(name, arg, data.bot.name));
+    if (name === "harness") {
+      setPicked(`${arg}:default`);
+    } else if (name === "model") {
+      setPicked(`${engine.harness}:${arg}`);
+    } else if (name === "effort") {
+      setLevel(arg);
+    } else if (name === "clear") {
+      setCleared({ session: data.active_session, count: data.messages.length });
+    } else if (name === "skills") {
+      onNavigate?.(`/agents/${encodeURIComponent(data.bot.id)}?tab=skills`);
+    } else if (name === "new") {
+      props.onNewSession?.();
+    }
+  };
   const header = (
     <>
       <BotAvatar name={data?.bot.name ?? "Bot"} busy={busy} />
@@ -139,6 +177,9 @@ export function DockView(props: DockViewProps) {
           />
         </>
       ) : null}
+      {props.onMaximize ? (
+        <Button size="sm" variant="ghost" icon={props.maximized ? "minimize" : "maximize"} iconOnly label={props.maximized ? "Restore" : "Maximize"} onPress={props.onMaximize} />
+      ) : null}
       <Button size="sm" variant="ghost" icon="close" iconOnly label="Close the dock" onPress={props.onClose} />
     </>
   );
@@ -147,12 +188,21 @@ export function DockView(props: DockViewProps) {
       {busy && data ? (
         <ReplyBar elapsed={props.seconds === undefined ? undefined : elapsedText(props.seconds)}>{`${data.bot.name} is replying…`}</ReplyBar>
       ) : null}
-      <Composer
+      <SlashComposer
         value={draft}
         onChange={props.onDraft}
         onSend={props.onSend}
         running={busy}
         onStop={props.onStop}
+        slash={slash}
+        onCommand={command}
+        note={
+          ran ? (
+            <Text size="sm" tone="muted" announce>
+              {ran}
+            </Text>
+          ) : null
+        }
         placeholder={data ? `Ask ${data.bot.name}` : "Ask"}
         disabled={!data || off || !data.harness_ready}
         chips={attached ? <ContextChip address={attached} prefix="Sends the page" onOpen={onNavigate} onRemove={() => props.onSendContext(false)} /> : null}
@@ -170,6 +220,7 @@ export function DockView(props: DockViewProps) {
                 onPick={() => props.onSendContext(true)}
                 disabled={!data || off || page === null}
               />
+              {data && engine.harness ? <HarnessBadge harness={engine.harness} size={20} /> : null}
               {data ? <EngineSelect harnesses={choices} engine={engine} onChange={setPicked} disabled={off || busy} /> : null}
               {data ? <ReasoningSelect harness={engine.harness} model={engine.model} value={level} onChange={setLevel} disabled={off || busy} /> : null}
             </>
@@ -196,7 +247,12 @@ export function DockView(props: DockViewProps) {
         </Notice>
       ) : null}
       {data && data.messages.length === 0 && !busy ? <Text tone="muted" align="center">{`Ready to chat with ${data.bot.name}`}</Text> : null}
-      {data ? <Transcript messages={ended ? data.messages.slice(0, -1) : data.messages} author={data.bot.name} now={now} onNavigate={onNavigate} receipts={props.receipts} /> : null}
+      {hidden > 0 ? (
+        <Text size="sm" tone="muted" align="center">
+          {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
+        </Text>
+      ) : null}
+      {data ? <Transcript messages={ended ? messages.slice(0, -1) : messages} author={data.bot.name} now={now} onNavigate={onNavigate} receipts={props.receipts} /> : null}
       {data?.turn && (data.turn.state === "failed" || data.turn.state === "cancelled") ? (
         <>
           {data.turn.text === "" ? null : (

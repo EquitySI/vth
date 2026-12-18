@@ -83,11 +83,12 @@ test("bots: New bot asks no id, the workspace edits the profile and a memory fil
   expect(profile.files["AGENTS.md"].text).toContain("Rule: answer in one paragraph.");
   expect(profile.files["MEMORY.md"].text).toContain("the owner reads short answers");
 
-  // The Profile and Memory tabs read the same text back, and the tab is in the address.
-  await page.getByRole("tab", { name: "Profile" }).click();
+  // Settings' Profile and Memory parts read the same text back, and the part is in the address.
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Profile" }).click();
   await expect(page).toHaveURL(/tab=profile/);
   await expect(page.getByText("Rule: answer in one paragraph.")).toBeVisible();
-  await page.getByRole("tab", { name: /^Memory/ }).click();
+  await page.getByRole("radio", { name: "Memory" }).click();
   await expect(page).toHaveURL(/tab=memory/);
   await expect(page.getByText("the owner reads short answers")).toBeVisible();
 

@@ -351,8 +351,8 @@ describe("operations pages", () => {
       "/agents/helper",
       true,
     );
-    expect(await screen.findByRole("tab", { name: "Tổng quan" })).toBeTruthy();
-    for (const name of [/^Hồ sơ/, /^Kỹ năng/, /^Bộ nhớ/, /^File/]) expect(screen.getByRole("tab", { name }), String(name)).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "Trang chủ" })).toBeTruthy();
+    for (const name of [/^Phiên/, /^Lịch chạy/, /^Kỹ năng/, /^Cài đặt/]) expect(screen.getByRole("tab", { name }), String(name)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cài đặt" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bật Helper" })).toBeTruthy();
     expect(body()).toContain("Helper đang tắt");

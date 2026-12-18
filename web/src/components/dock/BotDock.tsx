@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { useLayer } from "../../design/primitives/layers";
 import { useLocation, useNavigate } from "react-router-dom";
 import { botsList } from "../../api/bots";
 import type { DockState } from "../../api/dock-types";
@@ -11,7 +12,9 @@ import { useDock } from "../../screens/dock/useDock";
 import { useClock } from "../../screens/schedules/useClock";
 import { NowProvider } from "../../screens/shared/clock";
 import { BotConfigDialog } from "../bots/BotConfigDialog";
-import { DOCK_MAX_WIDTH, DOCK_MIN_WIDTH } from "./useDockState";
+import { clampDock, dockMode } from "../../screens/dock/size";
+import { DockEdge, useDockRoom } from "./DockEdge";
+import { onDockAsk } from "./dockAsk";
 import type { PageContext } from "./usePageContext";
 
 export interface BotDockProps {
@@ -48,24 +51,28 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
     },
     nowIso,
   );
-  const { busyBot } = dock;
+  const { busyBot, setDraft } = dock;
+  // "Ask now" of a page: the dock opens on that agent with the prompt in its composer.
+  useEffect(
+    () =>
+      onDockAsk(({ bot, draft }) => {
+        patch({ open: true, bot });
+        setDraft(draft);
+      }),
+    [patch, setDraft],
+  );
   useEffect(() => onBusyChange(busyBot), [busyBot, onBusyChange]);
   // The settings popup edits the bot it was opened for; the list is read only when it opens.
   const bots = useQuery({ queryKey: ["bots"], queryFn: () => botsList(), staleTime: 30_000, enabled: configOpen });
   const configured = bots.data?.items.find((bot) => bot.id === dock.bot) ?? null;
 
-  const startResize = (down: React.PointerEvent) => {
-    down.preventDefault();
-    const startX = down.clientX;
-    const startWidth = state.width;
-    const move = (e: PointerEvent) => patch({ width: startWidth + (startX - e.clientX) });
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
+  // The width the person chose is kept; what is drawn leaves the page its least width. Maximize fills the body beside the
+  // sidebar and Escape gives the page back; below 900 px the dock is a sheet over the page, with no edge.
+  const { windowWidth, room } = useDockRoom();
+  const [maximized, setMaximized] = useState(false);
+  const mode = dockMode(windowWidth, maximized);
+  useLayer(state.open && mode === "maximized", { onEscape: () => setMaximized(false) });
+  const shown = clampDock(state.width, room);
 
   if (!state.open) {
     const open = () => patch({ open: true });
@@ -92,19 +99,11 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
     <NowProvider now={clock}>
       <div
         data-testid="bot-dock"
-        style={{ ["--dock-w" as string]: `${state.width}px` }}
+        data-mode={mode}
+        style={{ ["--dock-w" as string]: mode === "maximized" ? `${room}px` : `${shown}px` }}
         className="relative flex h-full w-[var(--dock-w)] shrink-0 flex-col border-l border-line max-[899px]:fixed max-[899px]:inset-0 max-[899px]:z-40 max-[899px]:!w-full"
       >
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-valuemin={DOCK_MIN_WIDTH}
-          aria-valuemax={DOCK_MAX_WIDTH}
-          aria-valuenow={state.width}
-          aria-label={t("dock.resize")}
-          onPointerDown={startResize}
-          className="absolute left-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-accent/40 max-[899px]:hidden"
-        />
+        {mode === "beside" ? <DockEdge width={shown} room={room} onWidth={(width) => patch({ width })} /> : null}
         <UpdatingMark />
         <DockView
           state={dock.state}
@@ -113,7 +112,12 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
           onSend={dock.send}
           onSendAgain={dock.sendAgain}
           onStop={dock.stop}
-          onClose={() => patch({ open: false })}
+          onClose={() => {
+            setMaximized(false);
+            patch({ open: false });
+          }}
+          maximized={mode === "maximized"}
+          onMaximize={mode === "sheet" ? undefined : () => setMaximized((was) => !was)}
           onSendContext={(on) => patch({ sendContext: on })}
           onSession={dock.chooseSession}
           onNewSession={dock.newSession}

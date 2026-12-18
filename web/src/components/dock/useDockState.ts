@@ -1,15 +1,16 @@
 import { useCallback, useState } from "react";
 import type { DockState } from "../../api/dock-types";
+import { DOCK_DEFAULT, DOCK_MAX, DOCK_MIN, DOCK_SHEET_BELOW } from "../../screens/dock/size";
 
-/** The browser key of the dock state; the rail keeps its own (`vt-rail`). */
+/** The browser key of the dock state, the shell's store of the dock: open, width, agent, sessions, page context. */
 export const DOCK_KEY = "vt-dock";
-export const DOCK_MIN_WIDTH = 320;
-export const DOCK_MAX_WIDTH = 640;
-export const DOCK_DEFAULT_WIDTH = 380;
-/** Below this width the dock is a full-width sheet. */
-export const DOCK_SHEET_BELOW = 900;
+export const DOCK_MIN_WIDTH = DOCK_MIN;
+export const DOCK_MAX_WIDTH = DOCK_MAX;
+export const DOCK_DEFAULT_WIDTH = DOCK_DEFAULT;
+export { DOCK_SHEET_BELOW };
 export const CHIEF_ID = "father";
 
+/** The stored width within the dock's own bounds; the room beside the page narrows what is drawn, not what is kept. */
 const clampWidth = (n: number) => Math.min(DOCK_MAX_WIDTH, Math.max(DOCK_MIN_WIDTH, Math.round(n)));
 
 function defaults(): DockState {

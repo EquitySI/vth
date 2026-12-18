@@ -292,10 +292,12 @@ describe("the addresses of today", () => {
   });
 
   it.each([
-    ["/agents/analyst?tab=chat", "/agents/analyst"],
+    ["/agents/analyst?tab=chat", "/agents/analyst?tab=sessions"],
+    ["/agents/analyst?tab=overview", "/agents/analyst"],
     ["/agents/analyst?tab=instructions", "/agents/analyst?tab=profile"],
-    ["/agents/analyst?tab=settings", "/agents/analyst?tab=profile"],
-    ["/agents/analyst?tab=schedules", "/agents/analyst"],
+    ["/agents/analyst?tab=settings", "/agents/analyst?tab=settings"],
+    ["/agents/analyst?tab=schedules", "/agents/analyst?tab=schedules"],
+    ["/agents/analyst?tab=sessions", "/agents/analyst?tab=sessions"],
     ["/agents/analyst?tab=activity", "/agents/analyst"],
     ["/agents/analyst?tab=skills", "/agents/analyst?tab=skills"],
     ["/agents/analyst?tab=memory", "/agents/analyst?tab=memory"],
@@ -324,15 +326,14 @@ describe("the profile, skills, memory and files tabs", () => {
     expect(screen.getByText("Dry and exact.")).toBeInTheDocument();
   });
 
-  it("lists the skills with where each comes from, and the one that does not parse with its problem", async () => {
+  it("lists the skills of `bots skills list` with where each comes from, and the one that does not parse with its problem", async () => {
     renderWorkspace("/agents/analyst?tab=skills");
     const list = await screen.findByRole("list", { name: "Skills" });
     expect(within(list).getByText("weekly-report")).toBeInTheDocument();
-    expect(within(list).getByText("Built in")).toBeInTheDocument();
     expect(within(list).getAllByText("Own")).toHaveLength(2);
-    expect(within(list).getByText("Invalid")).toBeInTheDocument();
-    expect(within(list).getByText("Not used: name is missing")).toBeInTheDocument();
-    expect(screen.getByText("One skill is not valid")).toBeInTheDocument();
+    expect(within(list).getByText("Cannot be read")).toBeInTheDocument();
+    expect(within(list).getByText("name is missing")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Own 2" })).toBeInTheDocument();
   });
 
   it("reads a memory file when it is picked, and keeps the picked one in the address", async () => {
