@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
-import type { DevicesData, RemoteDevice } from "../../design/contract/devices";
+import type { DevicesData, PairKind, } from "../../design/contract/devices";
 import {
   Badge,
   Button,
   Card,
+  ChoiceGroups,
   Code,
   CodeDisplay,
-  Dialog,
   EmptyState,
   Grid,
   KeyValue,
@@ -17,44 +17,62 @@ import {
   Skeleton,
   Spinner,
   Stack,
-  Table,
   Text,
 } from "../../design/primitives";
+import { groupedFingerprint } from "../workers/addWorker";
+import { AllowList, Fingerprint } from "../workers/parts";
+import { Question } from "./DeviceDialogs";
+import { DeviceTable } from "./DeviceTable";
 import { useNow } from "../shared/clock";
-import { formatAgo, formatCountdown, formatDate, plural } from "../shared/format";
+import { formatCountdown, plural } from "../shared/format";
 import {
+  IDLE_LIMIT_DAYS,
+  KIND_WORDS,
+  LAST_SECONDS,
+  ONLY_AT_MAIN,
+  PAIR_KINDS,
   POLL_MS,
+  SCOPE_WORDS,
+  activeDevices,
   codeExpired,
+  codePhase,
   counts,
-  idleDays,
-  idleDaysLeft,
+  lockLeft,
+  readOnly,
+  revokedDevices,
   secondsLeft,
   type DevicesUi,
+  kindOfPlatform,
 } from "./devices";
 import { NOT_ENCRYPTED, NOT_ENCRYPTED_ADVICE, networkBadge } from "./network";
 
 // S-29: Devices (Spec 30 section 12.7, PC only): the remote server, a short link and a typed code to
 // pair a phone, and the list of paired devices with Revoke on each active row. A pure view of the
 // screen's data and of what is open; the container reads the commands and runs the controls.
-
 export interface DevicesViewProps {
   state: ScreenState<DevicesData>;
   ui: DevicesUi;
-  /** Pair a phone, and New code: make a code. */
+  /** Pair a new device: open the choice of the kind. */
   onPair: () => void;
+  /** Make a code for the kind chosen, and New code: make another for the kind shown. */
+  onMakeCode: () => void;
+  onKind: (kind: PairKind) => void;
+  /** Put the choice of the kind away. */
+  onCancelPair: () => void;
+  /** Open a row: what the device is and what it may do. */
+  onAskDetail: (id: string) => void;
   onCopyLink: () => void;
   onAskRevoke: (id: string) => void;
+  /** Left out while no command renames a device: no Rename in the row's menu. */
+  onAskRename?: ((id: string) => void) | undefined;
+  onEditName: (name: string) => void;
   /** The question that is open is answered Yes. */
   onConfirm: () => void;
   onClose: () => void;
   onRetry: () => void;
-  /** Pair a laptop (DIST-03), drawn under the server card while the server runs. */
-  laptop?: ReactNode;
+  /** Drawn first: the desktop app's own pairing with a main (DIST-07). */
+  top?: ReactNode;
 }
-
-const PLATFORM: Record<string, string> = { ios: "iOS", android: "Android", laptop: "Laptop", desktop: "Desktop app", worker: "Worker" };
-/** The last minute of a code is drawn as a warning. */
-const LAST_SECONDS = 60;
 
 export function DevicesView(props: DevicesViewProps) {
   const { state, ui } = props;
@@ -65,19 +83,18 @@ export function DevicesView(props: DevicesViewProps) {
     : data.server.running
       ? `${plural(total?.active ?? 0, "active device")}, ${plural(total?.revoked ?? 0, "revoked device")}`
       : "Remote mode is off";
-  const canPair = Boolean(data?.server.running);
-  const showAside = canPair && !data?.code && !data?.just_paired && (data?.devices.length ?? 0) > 0;
+  const remote = data ? readOnly(data) : false;
+  const canPair = Boolean(data?.server.running) && !remote;
+  const showAside = canPair && !ui.choosing && !data?.code && !data?.just_paired && (data?.devices.length ?? 0) > 0;
   return (
     <Screen
       title="Devices"
       subtitle={subtitle}
-      aside={
-        showAside ? (
-          <Button icon="phone" label="Pair a phone" busy={ui.busy === "code"} onPress={props.onPair} />
-        ) : null
-      }
+      aside={showAside ? <Button icon="plus" label="Pair a new device" onPress={props.onPair} /> : null}
     >
       <Stack gap={4}>
+        {props.top}
+        {remote && data ? <RemoteNotice data={data} /> : null}
         {state.stale && state.error && data ? (
           <Notice
             tone="warning"
@@ -124,50 +141,146 @@ function Body(props: DevicesViewProps) {
   return <Loaded {...props} data={data} />;
 }
 
+function RemoteNotice({ data }: { data: DevicesData }) {
+  const who = data.viewed?.remote_name ?? "a remote";
+  const main = data.server.name ?? "the main";
+  return (
+    <Notice tone="info" icon="lock" title={ONLY_AT_MAIN}>
+      {`Seen from ${who}: this list is read only. Pairing, renaming and revoking devices is done in the main's web UI on ${main} itself, never from a remote.`}
+    </Notice>
+  );
+}
+
 function Loaded(props: DevicesViewProps & { data: DevicesData }) {
   const { data, ui } = props;
   const now = useNow();
   const codeShown = data.code !== null;
+  const remote = readOnly(data);
+  const active = activeDevices(data);
+  const revoked = revokedDevices(data);
+  const justPaired = data.just_paired ? data.devices.find((device) => device.id === data.just_paired?.id) : undefined;
+  const pairedKind = justPaired ? KIND_WORDS[kindOfPlatform(justPaired.platform)] : KIND_WORDS.phone;
   return (
     <Stack gap={4}>
       <ServerCard data={data} codeShown={codeShown} />
-      {data.server.running ? props.laptop : null}
-      {data.server.running && data.code ? <PairCard {...props} code={data.code} now={now} /> : null}
+      {data.server.running && !remote && ui.choosing ? <KindCard {...props} data={data} now={now} /> : null}
+      {data.server.running && !remote && data.code && !ui.choosing ? <PairCard {...props} code={data.code} now={now} /> : null}
       {data.just_paired ? (
         <Notice
           tone="success"
           title={`Paired: ${data.just_paired.name} from ${data.just_paired.last_ip}`}
           action={{ label: "Revoke", onPress: () => props.onAskRevoke(data.just_paired?.id ?? ""), variant: "danger" }}
-          secondaryAction={{ label: "Pair another phone", onPress: props.onPair }}
+          secondaryAction={{ label: "Pair another device", onPress: props.onPair }}
         >
-          It can use the app now. If this was not you, revoke it here: it stops working at once.
+          {pairedKind.scope === "mobile"
+            ? "It can use the app now. If this was not you, revoke it here: it stops working at once."
+            : `The code is used. The ${pairedKind.noun} works as a remote of ${data.server.name ?? "this main"} now, with the scope operator. If this was not you, revoke it here: it stops working at once.`}
         </Notice>
       ) : null}
       {data.devices.length === 0 ? (
-        data.server.running && !codeShown && !data.just_paired ? (
+        data.server.running && !codeShown && !data.just_paired && !ui.choosing ? (
           <EmptyState
             icon="phone"
-            title="No paired devices"
-            action={{ label: "Pair a phone", onPress: props.onPair }}
+            title="No devices paired"
+            action={remote ? undefined : { label: "Pair a new device", onPress: props.onPair }}
           >
             <Text tone="muted">
-              Pair a phone to watch runs and paper trading away from this PC. The PC shows a short link and a
-              code; you open the link on the phone and type the code.
+              {remote
+                ? `${ONLY_AT_MAIN} No laptop, phone or desktop app is paired with ${data.server.name ?? "the main"} yet.`
+                : "Pair a laptop to run research from it, a phone to watch runs and paper trading, or the desktop app on another PC. This main shows a code; the new device types it."}
             </Text>
           </EmptyState>
         ) : null
       ) : (
-        <Card
-          title="Paired devices"
-          actions={<Text tone="muted" size="sm">{plural(data.devices.length, "device")}</Text>}
-        >
-          <DeviceTable {...props} now={now} fresh={ui.fresh} />
-          <Text size="sm" tone="muted">
-            A device that is not used for 90 days is revoked on its next request.
-          </Text>
-        </Card>
+        <>
+          {active.length > 0 ? (
+            <Card title="Paired devices">
+              <DeviceTable {...props} label="Paired devices" rows={active} now={now} fresh={ui.fresh} remote={remote} />
+              <Text size="sm" tone="muted">
+                {`A device that is not used for ${IDLE_LIMIT_DAYS} days is revoked on its next request.`}
+              </Text>
+            </Card>
+          ) : null}
+          {revoked.length > 0 ? (
+            <Card title="Revoked">
+              <DeviceTable {...props} label="Revoked devices" rows={revoked} now={now} fresh={[]} remote={remote} />
+              <Text size="sm" tone="muted">
+                A revoked device keeps nothing: to use it again, pair it with a new code.
+              </Text>
+            </Card>
+          ) : null}
+        </>
       )}
     </Stack>
+  );
+}
+
+/** Pair a new device, first step: which kind. The kind picks the scope the code grants. */
+function KindCard(props: DevicesViewProps & { data: DevicesData; now: Date }) {
+  const { ui, now } = props;
+  const chosen = KIND_WORDS[ui.kind];
+  const scope = SCOPE_WORDS[chosen.scope];
+  const locked = lockLeft(ui.locked_until, now);
+  return (
+    <Card title="Pair a new device" tone="raised">
+      <Stack gap={4}>
+        <ChoiceGroups
+          label="What will you pair?"
+          value={ui.kind}
+          onChange={(value) => {
+            const kind = PAIR_KINDS.find((candidate) => candidate === value);
+            if (kind) {
+              props.onKind(kind);
+            }
+          }}
+          groups={[
+            {
+              label: "Kind of device",
+              hint: "The kind decides what the device may do. It cannot be widened later.",
+              options: PAIR_KINDS.map((kind) => ({
+                value: kind,
+                label: `${KIND_WORDS[kind].label}, scope ${KIND_WORDS[kind].scope}`,
+                detail: KIND_WORDS[kind].how,
+              })),
+            },
+          ]}
+        />
+        <ScopeLists scope={chosen.scope} name={`A ${chosen.noun}`} summary={scope.summary} />
+        {locked > 0 ? <LockNotice seconds={locked} /> : null}
+        <Stack direction="row" gap={2} wrap>
+          <Button label="Make a code" icon="key" busy={ui.busy === "code"} disabled={locked > 0} onPress={props.onMakeCode} />
+          <Button variant="secondary" label="Cancel" onPress={props.onCancelPair} />
+        </Stack>
+      </Stack>
+    </Card>
+  );
+}
+
+function ScopeLists({ scope, name, summary }: { scope: keyof typeof SCOPE_WORDS; name: string; summary: string }) {
+  const words = SCOPE_WORDS[scope];
+  return (
+    <Stack gap={2}>
+      <Stack direction="row" gap={2} align="center" wrap>
+        <Text weight="medium">Scope it gets</Text>
+        <Badge label={scope} tone="info" icon="shield" />
+        <Text tone="muted" size="sm">
+          {summary}
+        </Text>
+      </Stack>
+      <Grid min={240} gap={3}>
+        <AllowList label={`${name} may`} items={words.may} />
+        <AllowList label="Never" items={words.never} refused />
+      </Grid>
+    </Stack>
+  );
+}
+
+function LockNotice({ seconds }: { seconds: number }) {
+  return (
+    <Notice tone="warning" icon="clock" title={`Too many tries: wait ${seconds} s`}>
+      Wrong codes were typed on a device, or codes were made too often. The main takes no new code until the wait is over;
+      then make a new code.
+    </Notice>
   );
 }
 
@@ -228,22 +341,45 @@ function NotEncrypted() {
 
 type PairCode = NonNullable<DevicesData["code"]>;
 
+/** How the device of each kind uses the code: the link a phone opens, the page a laptop opens in its browser, the
+ * address the desktop app is given. */
+function howWords(kind: PairKind, main: string): { intro: string; linkLabel: string } {
+  if (kind === "laptop") {
+    return {
+      intro: `On the laptop, open this address in its browser. ${main} shows its pairing page there: compare the fingerprint, then type the code.`,
+      linkLabel: "Address to open on the laptop",
+    };
+  }
+  if (kind === "desktop") {
+    return {
+      intro: `In the desktop app on the other PC, choose Pair with a main, type this address, compare the fingerprint, then type the code.`,
+      linkLabel: "Address to type in the desktop app",
+    };
+  }
+  return {
+    intro: "On the phone, open the link, or open the app and tap Pair with a PC and type the address. Then type the code.",
+    linkLabel: "Link",
+  };
+}
+
 function PairCard(props: DevicesViewProps & { data: DevicesData; code: PairCode; now: Date }) {
   const { data, code, now, ui } = props;
   const left = secondsLeft(code, now);
   const expired = codeExpired(code, now);
+  const phase = codePhase(code, now);
   const network = data.server.network ? networkBadge(data.server.network) : null;
+  const kind = KIND_WORDS[code.kind];
+  const main = data.server.name ?? "this main";
+  const how = howWords(code.kind, main);
+  const locked = lockLeft(ui.locked_until, now);
   return (
-    <Card title="Pair a phone" tone="raised">
+    <Card title={`Pair a ${kind.noun}`} tone="raised">
       <Stack gap={4}>
-        <Text>
-          On the phone, open the link, or open the app and tap Pair with a PC and type the address. Then type
-          the code.
-        </Text>
+        <Text>{how.intro}</Text>
         <Grid min={280} gap={4}>
           <Stack gap={2}>
             <Text size="sm" tone="muted">
-              Link
+              {how.linkLabel}
             </Text>
             <Text variant="mono" weight="medium">
               {code.link}
@@ -252,39 +388,47 @@ function PairCard(props: DevicesViewProps & { data: DevicesData; code: PairCode;
               <Button
                 variant="secondary"
                 icon={ui.copied ? "check" : "copy"}
-                label={ui.copied ? "Link copied" : "Copy link"}
+                label={ui.copied ? (code.kind === "desktop" ? "Address copied" : "Link copied") : code.kind === "desktop" ? "Copy the address" : "Copy link"}
                 onPress={props.onCopyLink}
               />
-              {expired ? null : (
-                <Button variant="secondary" icon="refresh" label="New code" busy={ui.busy === "code"} onPress={props.onPair} />
+              {expired || locked > 0 ? null : (
+                <Button variant="secondary" icon="refresh" label="New code" busy={ui.busy === "code"} onPress={props.onMakeCode} />
               )}
+              <Button variant="ghost" label="Change kind" onPress={props.onPair} />
             </Stack>
             {ui.copied ? (
               <Text announce size="sm" tone="success">
-                The link is on the clipboard. The code is never copied: read it out or type it.
+                {code.kind === "desktop"
+                  ? "The address is on the clipboard. The code is never copied: read it out or type it."
+                  : "The link is on the clipboard. The code is never copied: read it out or type it."}
               </Text>
             ) : null}
             {network?.open ? <NotEncrypted /> : null}
           </Stack>
-          {expired ? (
+          {locked > 0 ? (
+            <LockNotice seconds={locked} />
+          ) : expired ? (
             <Notice
               tone="warning"
               title="This code expired"
-              action={{ label: "New code", onPress: props.onPair, variant: "primary" }}
+              action={{ label: "Make a new code", onPress: props.onMakeCode, variant: "primary" }}
             >
-              A code works once and for 5 minutes. The link stays the same; make a new code and type that one.
+              {`A code works once and for ${Math.round(code.ttl_seconds / 60)} minutes. The ${code.kind === "phone" ? "link" : "address"} stays the same; make a new code and type that one.`}
             </Notice>
           ) : (
             <Stack gap={2}>
-              <CodeDisplay label="Code, typed on the phone" value={code.code} />
+              <CodeDisplay label={`Code, typed on the ${kind.noun}`} value={code.code} />
               <ProgressBar
                 label="Time left for this code"
                 value={Math.min(1, left / Math.max(1, code.ttl_seconds))}
-                tone={left <= LAST_SECONDS ? "warning" : "accent"}
+                tone={phase === "last-minute" ? "warning" : "accent"}
               />
-              <Text size="sm" tone={left <= LAST_SECONDS ? "warning" : "muted"} variant="number">
-                {`Expires in ${formatCountdown(left)}`}
-              </Text>
+              <Stack direction="row" gap={2} align="center" wrap>
+                <Text size="sm" tone={left <= LAST_SECONDS ? "warning" : "muted"} variant="number">
+                  {`Expires in ${formatCountdown(left)}`}
+                </Text>
+                {phase === "last-minute" ? <Badge label="Less than a minute left" tone="warning" icon="clock" /> : null}
+              </Stack>
               {code.replaced > 0 ? (
                 <Text size="sm" tone="muted">
                   The earlier code no longer works.
@@ -293,167 +437,32 @@ function PairCard(props: DevicesViewProps & { data: DevicesData; code: PairCode;
             </Stack>
           )}
         </Grid>
-        {expired ? null : (
+        <Grid min={280} gap={4}>
+          <Stack gap={2}>
+            {data.server.fp ? (
+              <>
+                <Fingerprint label={`Fingerprint of ${main}'s certificate`} value={groupedFingerprint(data.server.fp)} />
+                <Text size="sm" tone="muted">
+                  {`Compare this on the new device: its pairing screen shows the fingerprint it reached. Pair only if every group is the same.`}
+                </Text>
+              </>
+            ) : (
+              <Text size="sm" tone="muted">
+                No certificate fingerprint to compare: this address is plain HTTP. Use a VPN address.
+              </Text>
+            )}
+          </Stack>
+          <ScopeLists scope={kind.scope} name={`This ${kind.noun}`} summary={SCOPE_WORDS[kind.scope].summary} />
+        </Grid>
+        {expired || locked > 0 ? null : (
           <Stack direction="row" gap={2} align="center">
-            <Spinner label="Waiting for the phone" />
+            <Spinner label={`Waiting for the ${kind.noun}`} />
             <Text size="sm" tone="muted">
-              {`Waiting for the phone. The list below refreshes every ${POLL_MS / 1000} s.`}
+              {`Waiting for the ${kind.noun}. The list below refreshes every ${POLL_MS / 1000} s.`}
             </Text>
           </Stack>
         )}
       </Stack>
     </Card>
-  );
-}
-
-function DeviceTable(props: DevicesViewProps & { data: DevicesData; now: Date; fresh: readonly string[] }) {
-  const { data, now, fresh } = props;
-  return (
-    <Table
-      label="Paired devices"
-      dense
-      rows={data.devices}
-      rowKey={(device) => device.id}
-      highlight={(device) => fresh.includes(device.id)}
-      muted={(device) => device.revoked}
-      columns={[
-        {
-          key: "name",
-          header: "Device",
-          primary: true,
-          cell: (device) => (
-            <Stack gap={0}>
-              <Text weight="medium" lines={2}>
-                {device.name}
-              </Text>
-              {device.label ? (
-                <Text size="sm" tone="muted" lines={1}>
-                  {device.label}
-                </Text>
-              ) : null}
-            </Stack>
-          ),
-        },
-        {
-          key: "platform",
-          header: "Platform",
-          optional: true,
-          cell: (device) => <Text size="sm">{PLATFORM[device.platform] ?? device.platform}</Text>,
-        },
-        {
-          key: "seen",
-          header: "Last seen",
-          cell: (device) => (
-            <Text size="sm" tone={device.revoked ? "muted" : "default"} nowrap>
-              {formatAgo(device.last_seen, now)}
-            </Text>
-          ),
-        },
-        {
-          key: "ip",
-          header: "Last address",
-          optional: true,
-          cell: (device) => (
-            <Text variant="mono" tone="muted" nowrap>
-              {device.last_ip}
-            </Text>
-          ),
-        },
-        {
-          key: "created",
-          header: "Paired",
-          optional: true,
-          cell: (device) => (
-            <Text size="sm" tone="muted" variant="number">
-              {formatDate(device.created)}
-            </Text>
-          ),
-        },
-        {
-          key: "state",
-          header: "State",
-          cell: (device) => <DeviceState device={device} now={now} fresh={fresh.includes(device.id)} />,
-        },
-        {
-          key: "actions",
-          header: "Actions",
-          align: "end",
-          cell: (device) =>
-            device.revoked ? null : (
-              <Stack direction="row" gap={1}>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Revoke"
-                  context={device.name}
-                  onPress={() => props.onAskRevoke(device.id)}
-                />
-              </Stack>
-            ),
-        },
-      ]}
-    />
-  );
-}
-
-function DeviceState({ device, now, fresh }: { device: RemoteDevice; now: Date; fresh: boolean }) {
-  if (device.revoked) {
-    return (
-      <Stack gap={1} align="start">
-        <Badge label="Revoked" tone="muted" icon="close" />
-        <Text size="sm" tone="muted" nowrap>
-          {device.revoked_at ? formatAgo(device.revoked_at, now) : ""}
-        </Text>
-      </Stack>
-    );
-  }
-  const left = idleDaysLeft(device, now);
-  return (
-    <Stack gap={1} align="start">
-      {left === null ? (
-        <Badge label="Active" tone="success" dot />
-      ) : (
-        <Badge label={`Idle ${plural(idleDays(device, now), "day")}`} tone="warning" icon="clock" />
-      )}
-      {left === null ? null : (
-        <Text size="sm" tone="warning" nowrap>
-          {left === 0 ? "Revoked on its next request" : `Revoked in ${plural(left, "day")}`}
-        </Text>
-      )}
-      {fresh ? <Badge label="Just paired" tone="info" icon="sparkles" /> : null}
-    </Stack>
-  );
-}
-
-/** The question that is open: revoke a device. */
-function Question(props: DevicesViewProps) {
-  const { state, ui } = props;
-  const dialog = ui.dialog;
-  if (!dialog || !state.data) {
-    return null;
-  }
-  const device = state.data.devices.find((candidate) => candidate.id === dialog.id);
-  const name = device?.name ?? "this device";
-  return (
-    <Dialog
-      title={`Revoke ${name}?`}
-      tone="danger"
-      icon="alert"
-      onClose={props.onClose}
-      actions={
-        <>
-          <Button variant="secondary" label="Keep it" onPress={props.onClose} />
-          <Button variant="danger" label="Revoke device" busy={ui.busy === "revoke"} onPress={props.onConfirm} />
-        </>
-      }
-    >
-      <Stack gap={2}>
-        <Text>
-          It is signed out on its next request, and anything it is running stops within 2 s. This cannot be
-          undone.
-        </Text>
-        <Text tone="muted">To use the phone again, pair it with a new code.</Text>
-      </Stack>
-    </Dialog>
   );
 }

@@ -1,0 +1,175 @@
+import type { CliEvent } from "../../src/api/cli";
+import type { JobRow, NodeRow, ReadyReport } from "../../src/api/nodes-types";
+import { type Envelope, type Transport, setTransport } from "../../src/api/transport";
+
+// A main with its workers and jobs, as `vth nodes` and `vth jobs` answer (DIST-01, DIST-04, DIST-05): the fixtures of
+// the workers and jobs tests, and a fake transport that answers those commands and records what it was sent.
+
+export const NOW = new Date("2026-12-19T10:00:00Z");
+export const MAIN_ID = "n_main00000001";
+export const FP = "4f3a91c07b2ed4189a65f03cb147e28d0c1d2e3f405162738495a6b7c8d9eaf0";
+export const OTHER_FP = "9".repeat(64);
+
+const at = (seconds: number) => new Date(NOW.getTime() - seconds * 1000).toISOString();
+
+export const GPU: NodeRow = {
+  id: "n_gpu0000000001",
+  name: "gpu-box",
+  url: "https://100.101.102.140:8765",
+  fingerprint: FP,
+  device_id: "d_aa11bb22cc",
+  version: "0.9.4",
+  protocol: 1,
+  added: at(86_400 * 3),
+  checked: at(20),
+  verified: at(20),
+  state: "connected",
+  reason: null,
+  revoked: false,
+  revoked_at: null,
+};
+export const LAPTOP: NodeRow = { ...GPU, id: "n_lap0000000002", name: "old-laptop", url: "https://100.101.102.141:8765", state: "unverifiable", reason: "did not answer", checked: at(600), verified: at(3_600) };
+export const GONE: NodeRow = { ...GPU, id: "n_gone000000003", name: "spare", url: "https://100.101.102.142:8765", state: "revoked", revoked: true, revoked_at: at(86_400) };
+
+export const DATASET = { id: "vnx-1d", file: "vnx-1d.parquet", size_bytes: 2_400_000, fingerprint: "ab".repeat(32) };
+
+export const MAIN_REPORT: ReadyReport = {
+  node_id: MAIN_ID,
+  name: "workstation",
+  version: "0.9.4",
+  protocol: 1,
+  protocol_range: [1, 1],
+  holds_credentials: true,
+  ready: true,
+  reasons: [],
+  datasets: [DATASET, { id: "btc-1h", size_bytes: 9_000_000, fingerprint: "cd".repeat(32) }],
+  plugins: [{ name: "vth-ta-extra", version: "1.2.0", kind: "ta" }],
+  accepts: ["backtest", "optimize", "data download"],
+};
+
+export const GPU_REPORT: ReadyReport = {
+  ...MAIN_REPORT,
+  node_id: GPU.id,
+  name: "gpu-box",
+  holds_credentials: false,
+  datasets: [DATASET],
+  plugins: [{ name: "vth-ta-extra", version: "1.1.0", kind: "ta" }],
+  state: "connected",
+};
+
+export function jobRow(partial: Partial<JobRow> & Pick<JobRow, "id">): JobRow {
+  return {
+    request_id: `r_${partial.id}`,
+    command: "backtest",
+    argv: ["backtest", "--alpha", "momentum", "--dataset", "vnx-1d"],
+    kind: "stream",
+    origin: "local",
+    caller: "local",
+    target: GPU.id,
+    worker_id: GPU.id,
+    placement: "only ready worker: gpu-box",
+    state: "running",
+    health: "ok",
+    attempts: 1,
+    retry_of: null,
+    durable: true,
+    created: at(120),
+    started: at(110),
+    finished: null,
+    heartbeat: at(5),
+    cancel_requested: false,
+    error: null,
+    result_ref: null,
+    result_kept: false,
+    events: 12,
+    progress: 40,
+    ...partial,
+  };
+}
+
+export const RUNNING_JOB = jobRow({ id: "job_run0000001" });
+export const DONE_JOB = jobRow({ id: "job_done000002", state: "succeeded", finished: at(30), heartbeat: at(30), result_ref: "r_7f3a", progress: 100 });
+export const FAILED_JOB = jobRow({ id: "job_fail000003", state: "failed", finished: at(60), error: { code: "DATA_ERROR", message: "dataset vnx-1d has no bars in the range" } });
+export const MAIN_JOB = jobRow({ id: "job_main000004", target: "main", worker_id: null, placement: "main: no worker ready (n_lap0000000002: unverifiable)", state: "succeeded", finished: at(300), result_ref: "r_11aa" });
+
+export interface Main {
+  nodes: NodeRow[];
+  jobs: JobRow[];
+  reports: Record<string, ReadyReport>;
+  /** Every argv sent, in order. */
+  sent: string[][];
+  /** A command that fails: its first two words, and the CLI's message. */
+  failing: Record<string, string>;
+}
+
+export function main(partial: Partial<Main> = {}): Main {
+  return { nodes: [GPU, LAPTOP, GONE], jobs: [RUNNING_JOB, DONE_JOB, FAILED_JOB, MAIN_JOB], reports: { [GPU.id]: GPU_REPORT }, sent: [], failing: {}, ...partial };
+}
+
+const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
+const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+
+function answer(state: Main, argv: string[]): Envelope {
+  const key = argv.slice(0, 2).join(" ");
+  const failing = state.failing[key];
+  if (failing) {
+    return fail("ERROR", failing);
+  }
+  const id = argv[2];
+  switch (key) {
+    case "nodes list":
+      return ok({ node_id: MAIN_ID, items: state.nodes });
+    case "nodes status":
+      return ok({ items: state.nodes.filter((node) => node.id === id || node.name === id) });
+    case "nodes ready": {
+      if (id === undefined) {
+        return ok(MAIN_REPORT);
+      }
+      const report = state.reports[id];
+      return report ? ok(report) : ok({ node_id: id, ready: false, reasons: ["did not answer"], state: "unverifiable" });
+    }
+    case "nodes add": {
+      const added: NodeRow = { ...GPU, id: "n_new0000000009", name: "render-node", url: String(id), fingerprint: argv[argv.indexOf("--fp") + 1] ?? null };
+      state.nodes = [...state.nodes, added];
+      return ok(added);
+    }
+    case "nodes revoke":
+      state.nodes = state.nodes.map((node) => (node.id === id ? { ...node, revoked: true, state: "revoked", revoked_at: NOW.toISOString() } : node));
+      return ok({ node_id: id, revoked: true, worker_confirmed: true, jobs_cancelled: 0 });
+    case "jobs list":
+      return ok({ items: state.jobs });
+    case "jobs show": {
+      const row = state.jobs.find((job) => job.id === id);
+      return row ? ok(row) : fail("NOT_FOUND", `job '${id}' not found`);
+    }
+    case "jobs cancel":
+      state.jobs = state.jobs.map((job) => (job.id === id ? { ...job, state: "cancelled", cancel_requested: true, finished: NOW.toISOString() } : job));
+      return ok({ job_id: id, cancel_requested: true, state: "cancelled" });
+    default:
+      return fail("ERROR", `unexpected ${argv.join(" ")}`);
+  }
+}
+
+/** Answers `nodes` and `jobs` from `state`; `jobs retry` opens a new job that retries the one named. */
+export function installMain(state: Main): void {
+  const transport: Transport = {
+    async run(argv) {
+      const words = argv.map(String);
+      state.sent.push(words);
+      return answer(state, words);
+    },
+    stream(argv, onEvent: (event: CliEvent) => void) {
+      const words = argv.map(String);
+      state.sent.push(words);
+      if (words[0] === "jobs" && words[1] === "retry") {
+        const of = words[2] ?? "";
+        state.jobs = [jobRow({ id: "job_retry00005", retry_of: of, state: "running" }), ...state.jobs];
+      }
+      onEvent({ event: "start" } as CliEvent);
+      return { cancel() {}, done: new Promise<Envelope>(() => undefined) };
+    },
+  };
+  setTransport(transport);
+}
+
+export const sentOf = (state: Main, words: string) => state.sent.filter((argv) => argv.join(" ").startsWith(words));

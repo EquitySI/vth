@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 // A laptop on the main (DIST-03). One temporary home runs two servers: the main's own UI (`vth serve`, local, the
 // console where pairing is managed) and `vth serve --remote`, which serves the same web UI to a paired laptop only.
-// The main's Devices screen makes an operator code; a second browser context (the laptop, its own cookie jar) opens
+// The main's Devices screen makes an operator code (Pair a new device, the kind Laptop); a second browser context (the laptop, its own cookie jar) opens
 // the remote address, gets the sign-in page, types the code and gets the workspace. The token lives in an HttpOnly
 // cookie no script reads; every gateway call carries X-Requested-By; the operator scope refuses live trading and
 // device management; without the cookie every route family is 401; revoking on the main sends the laptop back to
@@ -141,10 +141,11 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   test.setTimeout(180_000);
   const desk = await browser.newPage();
   await desk.goto(`${main}/devices`);
-  await expect(desk.getByRole("heading", { name: "Pair a laptop" })).toBeVisible({ timeout: 60_000 });
-  await desk.getByRole("button", { name: "Pair a laptop" }).click();
-  const card = desk.locator("div[data-tone=raised]").filter({ has: desk.getByRole("heading", { name: "Pair a laptop" }) });
-  await expect(card.getByText(remote, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await desk.getByRole("button", { name: "Pair a new device" }).click({ timeout: 60_000 });
+  await desk.getByRole("radio", { name: /^Laptop, scope/ }).check();
+  await desk.getByRole("button", { name: "Make a code" }).click();
+  const card = desk.locator("div[data-tone]").filter({ has: desk.getByRole("heading", { name: "Pair a laptop" }) }).last();
+  await expect(card.getByText(`${remote}/`, { exact: true })).toBeVisible({ timeout: 30_000 });
   const code = (await card.getByText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/).textContent())?.trim() ?? "";
   expect(code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
 

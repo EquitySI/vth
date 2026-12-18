@@ -1,0 +1,61 @@
+/* At the start of the top bar: small, in the bar's own type, with a dot and a hairline border. */
+.chip {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-2);
+  min-height: var(--target-min);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  background: var(--color-bg-hover);
+}
+
+.chip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.dot {
+  background: var(--color-status-success);
+  border-radius: var(--radius-pill);
+  flex: none;
+  height: var(--space-2);
+  width: var(--space-2);
+}
+
+.dot[data-tone="info"] {
+  background: var(--color-status-info);
+}
+
+.dot[data-tone="warning"] {
+  background: var(--color-status-warning);
+}
+
+.long {
+  display: none;
+}
+
+.sep {
+  color: var(--color-text-muted);
+  margin: 0 var(--space-1);
+}
+
+/* A bar with room (a wide window, the sidebar open or not) says which main and how many workers. */
+@container (min-width: 1150px) {
+  .short {
+    display: none;
+  }
+
+  .long {
+    display: inline;
+  }
+}

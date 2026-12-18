@@ -1,0 +1,19 @@
+.note {
+  align-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  display: inline-flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  padding-inline: var(--space-1);
+  white-space: nowrap;
+}
+
+.note:hover {
+  color: var(--color-text-default);
+}
+
+.note:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

@@ -38,6 +38,7 @@ import { Trading } from "../src/pages/Trading";
 import { TradingLogs } from "../src/pages/TradingLogs";
 import { TradingOrders } from "../src/pages/TradingOrders";
 import { TradingPositions } from "../src/pages/TradingPositions";
+import { AddWorkerPage, JobPage, JobsPage, WorkerPage, WorkersPage } from "../src/pages/Workers";
 import { Tutorial } from "../src/pages/Tutorial";
 import { alertsRoutes } from "../src/routes/alerts";
 import { alphasRoutes } from "../src/routes/alphas";
@@ -103,6 +104,11 @@ const TREE: [string, string, ComponentType][] = [
   ["/devices", "/devices", Devices],
   // The pair page of a phone's link opens Devices (Spec 30 section 12.6).
   ["/pair", "/pair", Navigate as ComponentType],
+  ["/workers", "/workers", WorkersPage],
+  ["/workers/add", "/workers/add", AddWorkerPage],
+  ["/workers/n_1", "/workers/:id", WorkerPage],
+  ["/jobs", "/jobs", JobsPage],
+  ["/jobs/job_1", "/jobs/:id", JobPage],
 ];
 
 // Every old address, and where it is served now (the design's redirect table, address.ts:51-130).

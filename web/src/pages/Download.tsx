@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { UpdatingMark } from "../design/primitives";
 import { DownloadData } from "../screens/download-data/DownloadData";
+import { placementWiring } from "../screens/workers/placement/wiring";
 
 export { type BatchRow, batchLegs, batchProblems, batchRequest, panelName, templateName } from "../screens/download-data/batch";
 
@@ -12,7 +13,7 @@ export function Download() {
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <DownloadData navigate={(to) => navigate(to)} />
+      <DownloadData navigate={(to) => navigate(to)} placement={placementWiring(navigate)} />
     </>
   );
 }

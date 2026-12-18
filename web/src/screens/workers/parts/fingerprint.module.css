@@ -1,0 +1,60 @@
+.box {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  position: relative;
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.row {
+  align-items: baseline;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.index {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  min-width: var(--space-4);
+}
+
+.group {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xxl);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  line-height: var(--line-height-tight);
+  user-select: all;
+}
+
+.box[data-struck] .group {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+/* The whole fingerprint for a screen reader; the groups are for the eye. */
+.whole {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}

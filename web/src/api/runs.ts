@@ -27,6 +27,7 @@ function runArgv(command: string, b: RunBody): (string | number | false | null |
     ...(nonEmpty(b.config) ? ["--config", json(b.config)] : []),
     ...(nonEmpty(b.risk) ? ["--risk", json(b.risk)] : []),
     ...flag("no-save", b.save === false),
+    ...(b.on ?? []),
   ];
 }
 

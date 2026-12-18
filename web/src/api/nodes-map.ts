@@ -1,0 +1,265 @@
+/** What the workers and jobs screens draw (design/contract/workers.ts), made from the JSON of `vth nodes` and `vth jobs`.
+ * Pure. A field no command gives yet is null and the screens write it as "not available" or "unverifiable". */
+import type {
+  Attempt,
+  Job,
+  JobDetail,
+  JobKind,
+  JobState,
+  MainNode,
+  Placement,
+  PlacementRule,
+  PluginMatch,
+  ReadyDataset,
+  ReadyPlugin,
+  ViewedFrom,
+  Worker,
+  WorkerReady,
+  WorkerState,
+} from "../design/contract/workers";
+import { JOB_STATES, MAIN_TARGET, NOT_AVAILABLE } from "../design/contract/workers";
+import type { JobRow, NodeRow, ReadyReport } from "./nodes-types";
+
+export { NOT_AVAILABLE };
+
+/** The commands `jobs retry` runs again (`RETRYABLE` of the job registry): they change no account. */
+export const RETRYABLE: ReadonlySet<string> = new Set(["backtest", "compare", "check", "optimize", "data download"]);
+
+/** Seconds without a heartbeat before a job is checked: a dispatched job (`LOST_SECONDS`), a job of the main itself
+ * (`STALE_SECONDS`). */
+export const LOST_SECONDS = 90;
+export const STALE_SECONDS = 30;
+
+/** A fingerprint in colon groups of two upper-case hex digits, as a person compares it. */
+export function colonGroups(hex: string | null): string {
+  if (!hex) {
+    return NOT_AVAILABLE;
+  }
+  const plain = hex.replace(/[^0-9a-fA-F]/g, "").toUpperCase();
+  return (plain.match(/.{1,2}/g) ?? []).join(":");
+}
+
+/** The main's states, in the design's words. A worker that did not answer is offline: unverifiable, never missing. */
+export function workerState(node: Pick<NodeRow, "state" | "revoked">): WorkerState {
+  if (node.revoked || node.state === "revoked") {
+    return "revoked";
+  }
+  switch (node.state) {
+    case "connected":
+      return "connected";
+    case "incompatible":
+      return "incompatible";
+    case "unverifiable":
+      return "offline";
+    default:
+      return "checking";
+  }
+}
+
+const STATE_REASON: Readonly<Record<WorkerState, string>> = {
+  connected: "answered at the last check",
+  checking: "not checked yet",
+  reconnecting: "reconnecting",
+  offline: "did not answer at the last check: unverifiable",
+  incompatible: "the versions do not overlap",
+  revoked: "revoked at the main's own console",
+};
+
+export function jobKindOf(command: string): JobKind {
+  switch (command) {
+    case "backtest":
+      return "backtest";
+    case "optimize":
+      return "optimize";
+    case "data download":
+      return "data_download";
+    case "check":
+      return "alpha_check";
+    default:
+      return "other";
+  }
+}
+
+const OPEN_STATES: readonly string[] = ["placed", "running"];
+
+/** One worker of `nodes list` (or `nodes status`), with what its jobs and its last report say. */
+export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyReport | null = null): Worker {
+  const state = workerState(node);
+  const answered = report ?? node.report ?? null;
+  return {
+    id: node.id,
+    name: node.name,
+    url: node.url.replace(/^https?:\/\//, ""),
+    state,
+    reason: node.reason ?? STATE_REASON[state],
+    last_verified: node.verified,
+    facts: {
+      version: node.version,
+      protocol: node.protocol > 0 ? { min: node.protocol, max: node.protocol } : null,
+      os: null,
+      datasets: answered?.datasets ? answered.datasets.length : null,
+      plugins: answered?.plugins ? answered.plugins.length : null,
+    },
+    facts_current: state === "connected",
+    load: state === "connected" ? { running: jobs.filter((job) => job.worker_id === node.id && OPEN_STATES.includes(job.state)).length, capacity: null } : null,
+    scope: "worker",
+    fingerprint: colonGroups(node.fingerprint),
+    paired_at: node.added,
+    paired_by: null,
+    revoked_at: node.revoked_at,
+    revoked_by: null,
+    skew: null,
+    spool: null,
+  };
+}
+
+/** This machine, from `nodes list` (its node id) and `nodes ready` without a node (its own report). */
+export function mainOf(nodeId: string, report: ReadyReport | null, jobs: readonly JobRow[], url: string): MainNode {
+  const range = report?.protocol_range ?? [report?.protocol ?? 0, report?.protocol ?? 0];
+  return {
+    id: nodeId,
+    name: report?.name ?? "This main",
+    url,
+    version: report?.version ?? NOT_AVAILABLE,
+    protocol: { min: range[0], max: range[1] },
+    os: NOT_AVAILABLE,
+    accepts: { min: String(range[0]), max: String(range[1]) },
+    datasets: report?.datasets?.length ?? 0,
+    plugins: report?.plugins?.length ?? 0,
+    load: { running: jobs.filter((job) => job.target === MAIN_TARGET && job.state === "running").length, capacity: null },
+  };
+}
+
+/** -1, 0 or 1: dotted versions by their numbers, then as text. */
+export function compareVersions(a: string, b: string): number {
+  const left = a.split(/[.+-]/);
+  const right = b.split(/[.+-]/);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const x = left[index] ?? "0";
+    const y = right[index] ?? "0";
+    const nx = Number(x);
+    const ny = Number(y);
+    const order = Number.isNaN(nx) || Number.isNaN(ny) ? x.localeCompare(y) : nx - ny;
+    if (order !== 0) {
+      return order < 0 ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** The command a person runs at the worker's own console: a main never installs a plugin on a worker. */
+export function installCommand(name: string): string {
+  return `vth plugins install ${name}`;
+}
+
+/** What a worker has ready, compared with the main, the source of truth. `current` false: the worker did not answer and
+ * this is what it last said. */
+export function readyOf(workerId: string, worker: ReadyReport | null, main: ReadyReport | null, checkedAt: string, current: boolean): WorkerReady {
+  const have = new Map((worker?.datasets ?? []).map((one) => [one.id, one]));
+  const datasets: ReadyDataset[] = (main?.datasets ?? []).map((one) => {
+    const found = have.get(one.id);
+    return {
+      id: one.id,
+      hash: found ? found.fingerprint : null,
+      main_hash: one.fingerprint,
+      size_bytes: one.size_bytes,
+      match: !found ? "missing" : found.fingerprint === one.fingerprint ? "matches" : "differs",
+    };
+  });
+  const installed = new Map((worker?.plugins ?? []).map((one) => [one.name.toLowerCase(), one]));
+  const plugins: ReadyPlugin[] = (main?.plugins ?? []).map((one) => {
+    const found = installed.get(one.name.toLowerCase());
+    const order = found ? compareVersions(found.version, one.version) : 0;
+    const match: PluginMatch = !found ? "missing" : order === 0 ? "matches" : order < 0 ? "older" : "newer";
+    return { id: one.name, version: found?.version ?? null, main_version: one.version, match, install: match === "matches" ? null : installCommand(one.name) };
+  });
+  return { worker_id: workerId, checked_at: checkedAt, current, datasets, plugins };
+}
+
+const isJobState = (value: string): value is JobState => (JOB_STATES as readonly string[]).includes(value);
+
+/** The rule a placement reason names (`services/dispatch/placement.py`). */
+export function ruleOf(reason: string): PlacementRule {
+  if (reason.startsWith("named by you") || reason === "main: named by you") {
+    return "named";
+  }
+  if (reason.startsWith("only ready worker")) {
+    return "only_ready";
+  }
+  return "main_fallback";
+}
+
+export function placementOf(row: Pick<JobRow, "placement" | "target" | "worker_id">): Placement {
+  const rule = ruleOf(row.placement);
+  const target = row.worker_id ?? row.target ?? MAIN_TARGET;
+  return { asked: rule === "named" ? target : "auto", rule, target, reason: row.placement };
+}
+
+/** The retries of a job, oldest first, ending with `row`: each retry is its own job that names the one before. */
+export function chainOf(row: JobRow, all: readonly JobRow[]): JobRow[] {
+  const byId = new Map(all.map((one) => [one.id, one]));
+  const chain = [row];
+  let at = row.retry_of ? byId.get(row.retry_of) : undefined;
+  while (at && chain.length < 50 && !chain.includes(at)) {
+    chain.unshift(at);
+    at = at.retry_of ? byId.get(at.retry_of) : undefined;
+  }
+  return chain;
+}
+
+function attemptOf(row: JobRow, n: number): Attempt {
+  return {
+    n,
+    worker_id: row.worker_id ?? (row.target || MAIN_TARGET),
+    started_at: row.started ?? row.created,
+    ended_at: row.finished,
+    state: isJobState(row.state) ? row.state : "failed",
+    reason: row.error ? (row.error.message ?? row.error.code) : null,
+  };
+}
+
+/** One job of the registry. A stop that was asked for and not yet seen is `stop_unknown`. */
+export function jobOf(row: JobRow, chain: readonly JobRow[] = [row]): Job {
+  const state: JobState = isJobState(row.state) ? row.state : "failed";
+  const first = Math.max(1, row.attempts - chain.length + 1);
+  return {
+    id: row.id,
+    command: row.argv ? row.argv.join(" ") : row.command,
+    kind: jobKindOf(row.command),
+    worker_id: state === "queued" ? row.worker_id : (row.worker_id ?? (row.target || MAIN_TARGET)),
+    state,
+    stop: row.cancel_requested && state === "running" ? "stop_unknown" : null,
+    placement: placementOf(row),
+    request_id: row.request_id ?? NOT_AVAILABLE,
+    attempts: chain.map((one, index) => attemptOf(one, first + index)),
+    result_ref: row.result_ref,
+    created_at: row.created,
+    started_at: row.started,
+    ended_at: row.finished,
+  };
+}
+
+/** The page of one job. The log tail, the result's hash and the import time are not in `jobs show` yet. */
+export function detailOf(
+  row: JobRow,
+  chain: readonly JobRow[],
+  worker: Worker | null,
+  mainName: string,
+  viewed: ViewedFrom,
+  names: Record<string, string>,
+): JobDetail {
+  const job = jobOf(row, chain);
+  return {
+    job,
+    worker,
+    main_name: mainName,
+    attempt_names: names,
+    heartbeat_at: row.heartbeat,
+    heartbeat_window_s: row.worker_id ? LOST_SECONDS : STALE_SECONDS,
+    result: row.result_ref ? { run_id: row.result_ref, hash: NOT_AVAILABLE, hash_ok: true, imported_at: row.finished ?? row.created } : null,
+    error: row.error ? { message: row.error.message ? `${row.error.code}: ${row.error.message}` : row.error.code, last_lines: [] } : null,
+    log: [],
+    retryable: viewed.from === "main" && RETRYABLE.has(row.command) && row.argv !== null,
+    viewed_from: viewed,
+  };
+}

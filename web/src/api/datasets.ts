@@ -101,7 +101,7 @@ export function downloadArgv(b: DownloadBody) {
   return [
     "data", "download", ...what, "--id", b.dataset_id,
     ...opt("interval", b.interval), ...opt("start", b.start), ...opt("end", b.end), ...opt("mode", b.mode),
-    ...(b.legs ? [] : opt("scale", b.scale)), ...named,
+    ...(b.legs ? [] : opt("scale", b.scale)), ...named, ...(b.on ?? []),
   ];
 }
 

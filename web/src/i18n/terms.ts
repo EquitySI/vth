@@ -11,7 +11,7 @@ export const TERMS: readonly string[] = [
   "long", "short", "maker", "taker", "bid", "ask", "spread", "tick", "bar", "bars", "ohlcv", "token", "broker",
   "symbol", "bps", "halt",
   // the product and the machine
-  "bot", "bots", "bot dock", "chat", "agent", "plugin", "plugins", "prompt", "model", "engine", "sql", "csv",
+  "bot", "bots", "bot dock", "chat", "agent", "plugin", "plugins", "prompt", "model", "engine", "sql", "csv", "worker", "workers",
   "json", "parquet", "python", "api", "url", "id", "ids", "pc", "token", "qr", "tailscale", "wi-fi", "internet",
   "email", "telegram", "webhook", "cron", "log", "logs", "ok", "ctrl", "cmd", "esc", "enter", "tab", "shift",
   "linux", "macos", "windows", "android", "ios", "iphone", "claude", "codex", "vector trading", "vth", "mcp",

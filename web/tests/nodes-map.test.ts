@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { NOT_AVAILABLE, chainOf, colonGroups, compareVersions, detailOf, jobKindOf, jobOf, mainOf, readyOf, ruleOf, workerOf, workerState } from "../src/api/nodes-map";
+import { DONE_JOB, FP, GONE, GPU, GPU_REPORT, LAPTOP, MAIN_ID, MAIN_JOB, MAIN_REPORT, RUNNING_JOB, jobRow } from "./fixtures/workers";
+
+// The answers of `vth nodes` and `vth jobs` in the words of the Workers and Jobs screens (DIST-06): the main is the
+// source of truth, a worker that did not answer is unverifiable (never "missing"), and a field no command gives yet is
+// drawn as not available.
+
+const MAIN = { from: "main" as const, remote_name: null, linked: true, as_of: null };
+const REMOTE = { from: "remote" as const, remote_name: "this browser", linked: true, as_of: null };
+
+describe("a worker", () => {
+  it("maps the main's states: unverifiable is offline, an unknown state is checking, revoked wins", () => {
+    expect(workerState(GPU)).toBe("connected");
+    expect(workerState(LAPTOP)).toBe("offline");
+    expect(workerState({ state: "incompatible", revoked: false })).toBe("incompatible");
+    expect(workerState({ state: "connected", revoked: true })).toBe("revoked");
+    expect(workerState({ state: "new", revoked: false })).toBe("checking");
+  });
+
+  it("counts its running jobs, shows the fingerprint in groups, and leaves the GAP fields empty", () => {
+    const worker = workerOf(GPU, [RUNNING_JOB, DONE_JOB], GPU_REPORT);
+    expect(worker).toMatchObject({ id: GPU.id, name: "gpu-box", url: "100.101.102.140:8765", state: "connected", facts_current: true });
+    expect(worker.load).toEqual({ running: 1, capacity: null });
+    expect(worker.fingerprint).toBe((FP.toUpperCase().match(/../g) ?? []).join(":"));
+    expect(worker.facts).toMatchObject({ version: "0.9.4", protocol: { min: 1, max: 1 }, os: null, datasets: 1, plugins: 1 });
+    expect(worker).toMatchObject({ paired_by: null, revoked_by: null, skew: null, spool: null });
+  });
+
+  it("an offline worker has no load and says why in the main's words", () => {
+    const worker = workerOf(LAPTOP, [RUNNING_JOB]);
+    expect(worker.load).toBeNull();
+    expect(worker.reason).toBe("did not answer");
+    expect(workerOf(GONE, []).state).toBe("revoked");
+  });
+
+  it("a fingerprint the main does not have is not available", () => {
+    expect(colonGroups(null)).toBe(NOT_AVAILABLE);
+    expect(colonGroups("ab:cd")).toBe("AB:CD");
+  });
+});
+
+describe("the main", () => {
+  it("is named by its own report, with its protocol range and counts", () => {
+    const node = mainOf(MAIN_ID, MAIN_REPORT, [MAIN_JOB], "127.0.0.1:8765");
+    expect(node).toMatchObject({ id: MAIN_ID, name: "workstation", version: "0.9.4", protocol: { min: 1, max: 1 }, os: NOT_AVAILABLE, datasets: 2, plugins: 1 });
+    expect(node.accepts).toEqual({ min: "1", max: "1" });
+  });
+});
+
+describe("readiness", () => {
+  it("compares the worker with the main: a missing dataset, an older plugin and its install command", () => {
+    const ready = readyOf(GPU.id, GPU_REPORT, MAIN_REPORT, "2026-12-19T10:00:00Z", true);
+    expect(ready.datasets.map((one) => [one.id, one.match])).toEqual([
+      ["vnx-1d", "matches"],
+      ["btc-1h", "missing"],
+    ]);
+    expect(ready.plugins).toEqual([{ id: "vth-ta-extra", version: "1.1.0", main_version: "1.2.0", match: "older", install: "vth plugins install vth-ta-extra" }]);
+  });
+
+  it("orders versions by their numbers", () => {
+    expect(compareVersions("0.10.0", "0.9.4")).toBe(1);
+    expect(compareVersions("1.2", "1.2.0")).toBe(0);
+    expect(compareVersions("1.1.9", "1.2.0")).toBe(-1);
+  });
+});
+
+describe("a job", () => {
+  it("reads the placement rule from the reason the main kept", () => {
+    expect(ruleOf("only ready worker: gpu-box")).toBe("only_ready");
+    expect(ruleOf("named by you: gpu-box")).toBe("named");
+    expect(ruleOf("main: named by you")).toBe("named");
+    expect(ruleOf("main: no worker ready (n_lap: unverifiable)")).toBe("main_fallback");
+    expect(jobOf(MAIN_JOB).placement).toMatchObject({ asked: "auto", rule: "main_fallback", target: "main" });
+  });
+
+  it("names the kind of each command; others are other", () => {
+    expect(["backtest", "optimize", "data download", "check", "paper start"].map(jobKindOf)).toEqual(["backtest", "optimize", "data_download", "alpha_check", "other"]);
+  });
+
+  it("a cancel asked and not yet seen is stop unknown", () => {
+    expect(jobOf(jobRow({ id: "j1", cancel_requested: true })).stop).toBe("stop_unknown");
+    expect(jobOf(jobRow({ id: "j2", cancel_requested: true, state: "cancelled" })).stop).toBeNull();
+  });
+
+  it("follows retries back to the first attempt", () => {
+    const first = jobRow({ id: "j_a", state: "failed", attempts: 1 });
+    const second = jobRow({ id: "j_b", retry_of: "j_a", state: "failed", attempts: 2 });
+    const third = jobRow({ id: "j_c", retry_of: "j_b", attempts: 3 });
+    const chain = chainOf(third, [third, second, first]);
+    expect(chain.map((one) => one.id)).toEqual(["j_a", "j_b", "j_c"]);
+    expect(jobOf(third, chain).attempts.map((one) => one.n)).toEqual([1, 2, 3]);
+  });
+
+  it("the page: no log tail and no result hash yet, and only the main's console retries", () => {
+    const detail = detailOf(DONE_JOB, [DONE_JOB], null, "workstation", MAIN, {});
+    expect(detail.log).toEqual([]);
+    expect(detail.result).toMatchObject({ run_id: "r_7f3a", hash: NOT_AVAILABLE });
+    expect(detail.retryable).toBe(true);
+    expect(detail.heartbeat_window_s).toBe(90);
+    expect(detailOf(DONE_JOB, [DONE_JOB], null, "workstation", REMOTE, {}).retryable).toBe(false);
+    expect(detailOf(jobRow({ id: "p", command: "paper start" }), [], null, "workstation", MAIN, {}).retryable).toBe(false);
+  });
+});

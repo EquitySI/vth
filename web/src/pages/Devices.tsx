@@ -1,35 +1,48 @@
-import { devicesApi } from "../api/devices";
-import { UpdatingMark } from "../design/primitives";
+import { useEffect, useState } from "react";
+import { NOT_PAIRED, desktopRemote, devicesApi, type DesktopRemote } from "../api/devices";
+import { isDesktop } from "../api/desktop";
+import { Notice, Screen, Stack, UpdatingMark } from "../design/primitives";
+import { DesktopRemoteCard } from "../screens/devices/DesktopRemote";
 import { Devices as DevicesScreen } from "../screens/devices/Devices";
+import { copyText } from "../screens/workers/clipboard";
 
 const now = () => new Date().toISOString();
 
-/** Puts `text` on the system clipboard. A page served without TLS from another machine has no clipboard API, so the
- * old way is the fallback. */
-function copyText(text: string): void {
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).catch(() => undefined);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  area.remove();
-}
-
-/** Devices (S-29, Spec 30 section 12.7): the remote server, a short link and a typed code to pair a phone, and the
- * paired devices with Revoke. It reads `remote status` and `remote devices`, and runs `remote pair` and `remote revoke`. */
+/** Devices (S-29, Spec 30 section 12.7): the remote server, a short link and a typed code to pair a laptop, a phone or
+ * the desktop app, and the paired devices with Revoke. It reads `remote status` and `remote devices`, and runs `remote
+ * pair` and `remote revoke`. In the desktop app it starts with this app's own pairing with a main (DIST-07); paired,
+ * the app is a remote of that main, whose devices are managed at its own console. */
 export function Devices() {
+  const desktop = isDesktop();
+  const [remote, setRemote] = useState<DesktopRemote | null>(null);
+  useEffect(() => {
+    if (desktop) {
+      desktopRemote.status().then(setRemote, () => setRemote(NOT_PAIRED));
+    }
+  }, [desktop]);
+  // Paired or unpaired, every command now goes elsewhere: the app starts again on its new side.
+  const card = remote ? <DesktopRemoteCard api={desktopRemote} state={remote} onChanged={() => window.location.reload()} /> : null;
+  if (desktop && remote === null) {
+    // The app's pairing decides where the commands go: nothing is read before it is known.
+    return <Screen title="Devices">{null}</Screen>;
+  }
+  if (remote?.paired) {
+    return (
+      <Screen title="Devices" subtitle={`This app is a remote of ${remote.main_name ?? "a main"}`}>
+        <Stack gap={4}>
+          {card}
+          <Notice tone="info" title="Devices are managed at the main's own console">
+            {`Pairing and revoking laptops, phones and desktop apps is done at ${remote.main_name ?? "the main"} itself, never from a remote.`}
+          </Notice>
+        </Stack>
+      </Screen>
+    );
+  }
   return (
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <DevicesScreen api={devicesApi} now={now} copy={copyText} />
+      <DevicesScreen api={devicesApi} now={now} copy={copyText} top={card} />
     </>
   );
 }

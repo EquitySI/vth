@@ -1,0 +1,55 @@
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.line {
+  align-items: center;
+  color: var(--color-text-default);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.line svg {
+  color: var(--color-status-info);
+  flex: 0 0 auto;
+}
+
+.reason[data-tone="success"] .line svg {
+  color: var(--color-status-success);
+}
+
+.reason[data-tone="warning"] .line svg {
+  color: var(--color-status-warning);
+}
+
+.reason[data-tone="danger"] .line {
+  color: var(--color-status-danger);
+}
+
+.reason[data-tone="danger"] .line svg {
+  color: var(--color-status-danger);
+}
+
+.reason[data-tone="muted"] .line,
+.reason[data-tone="muted"] .line svg {
+  color: var(--color-text-muted);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.aside {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin: 0;
+  overflow-wrap: anywhere;
+}

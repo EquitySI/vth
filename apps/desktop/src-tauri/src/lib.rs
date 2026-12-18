@@ -3,12 +3,14 @@
 //! The window never touches the core. It calls three commands of this app (`pbt_run`,
 //! `pbt_stream`, `pbt_cancel`), which send arguments from an allow-list to the app's one
 //! long-lived `vth worker --stdio` and hand back its JSON (Spec 28, section 5.3, APP-08). When
-//! no worker can start, each command is one spawned `vth`, as before the worker.
+//! no worker can start, each command is one spawned `vth`, as before the worker. Paired with a
+//! main (`remote`, DIST-07), the app sends them to that main instead and runs no `vth` itself.
 
 mod allowlist;
 mod config;
 mod links;
 mod notify;
+mod remote;
 mod routes;
 mod runner;
 mod save;
@@ -40,10 +42,11 @@ pub struct AppState {
     counter: AtomicU64,
     pub(crate) updater: UpdaterState,
     worker: Worker,
+    pub(crate) remote: remote::RemoteState,
 }
 
 /// Where the app keeps its settings, and the default data directory.
-fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
@@ -157,8 +160,27 @@ async fn pbt_run(
 ) -> Result<Value, String> {
     allowlist::resolve(&argv)?;
     allowlist::check_flags(&argv)?;
-    let (cli, home) = target(&app, &state)?;
     let id = next_id(&state);
+    if let Some(paired) = state.remote.current() {
+        let handle = app.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let Some(state) = handle.try_state::<AppState>() else {
+                return Err("the app is closing".to_owned());
+            };
+            remote::call(
+                &state.remote,
+                &paired,
+                &id,
+                &argv,
+                stdin,
+                false,
+                &mut |_| {},
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    let (cli, home) = target(&app, &state)?;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(state) = handle.try_state::<AppState>() else {
@@ -196,8 +218,12 @@ async fn pbt_stream(
         return Err(format!("'{}' does not stream.", spec.name));
     }
     allowlist::check_flags(&argv)?;
-    let (cli, home) = target(&app, &state)?;
     let id = next_id(&state);
+    let paired = state.remote.current();
+    let local = match paired {
+        Some(_) => None,
+        None => Some(target(&app, &state)?),
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(state) = handle.try_state::<AppState>() else {
@@ -210,6 +236,12 @@ async fn pbt_stream(
                 event["call_id"] = json!(call_id);
             }
             let _ = on_event.send(event);
+        };
+        if let Some(paired) = paired {
+            return remote::call(&state.remote, &paired, &id, &argv, stdin, true, &mut send);
+        }
+        let Some((cli, home)) = local else {
+            return Err(NOT_FOUND.to_owned());
         };
         run_call(
             &state.worker,
@@ -238,7 +270,10 @@ fn pbt_cancel(state: State<'_, AppState>, call_id: String) {
 }
 
 fn cancel_call(state: &AppState, call_id: &str) {
-    if state.worker.cancel(call_id) || worker::is_worker_key(call_id) {
+    if state.remote.cancel(call_id)
+        || state.worker.cancel(call_id)
+        || worker::is_worker_key(call_id)
+    {
         return;
     }
     runner::request_cancel(&state.calls, call_id);
@@ -342,6 +377,7 @@ pub fn run() {
                 if let Ok(mut config) = state.config.lock() {
                     *config = saved;
                 }
+                state.remote.set(remote::load(&config_dir(&handle)?));
             }
             window::create_main(&handle)?;
             build_tray(&handle)?;
@@ -353,6 +389,9 @@ pub fn run() {
             pbt_cancel,
             app_status,
             app_set_config,
+            remote::commands::remote_status,
+            remote::commands::remote_pair,
+            remote::commands::remote_unpair,
             notify::app_notify,
             save::app_save_file,
             updater::app_check_update,

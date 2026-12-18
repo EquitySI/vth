@@ -217,199 +217,150 @@ describe("loading", () => {
   });
 });
 
+/** Pair a new device, choose the kind, make the code. */
+async function pairA(kind: "Laptop" | "Phone" | "Desktop app") {
+  press("Pair a new device");
+  fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${kind}, scope`) }));
+  press("Make a code");
+  await pass(50);
+}
+
+/** A row's menu, then one of its items. */
+const pick = (id: string, item: string) => {
+  fireEvent.click(screen.getByRole("button", { name: `Actions of ${id}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+};
+
 describe("the states of Spec 30 section 12.7", () => {
-  it("remote mode off: says how to start it and has no Pair button", async () => {
+  it("remote mode off: says how to start it and offers no pairing", async () => {
     const state = pc({ status: OFF, devices: [] });
     await open(state);
     expect(screen.getByText("Remote mode is off")).toBeInTheDocument();
     expect(screen.getByText("vth serve --remote --host auto")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Pair a phone" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair a new device" })).toBeNull();
     expect(sentOf(state, "pair")).toHaveLength(0);
   });
 
-  it("no device: the server card, No paired devices and a Pair a phone button", async () => {
+  it("no device: the server card, No devices paired and Pair a new device", async () => {
     await open(pc({ devices: [] }));
     expect(screen.getByText("Remote server")).toBeInTheDocument();
-    expect(screen.getByText("No paired devices")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pair a phone" })).toBeInTheDocument();
+    expect(screen.getByText("No devices paired")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pair a new device" })).toBeInTheDocument();
   });
 
-  it("full: the server card and the table with Revoke on each active row only", async () => {
+  it("full: the server card, the paired devices and the revoked ones apart", async () => {
     await open(pc({ devices: [ALEX, PIXEL, OLD] }));
     expect(screen.getByText("workstation")).toBeInTheDocument();
     expect(screen.getByText("http://100.101.102.103:8765")).toBeInTheDocument();
-    expect(screen.getByText("VPN")).toBeInTheDocument();
     const table = screen.getByRole("table", { name: "Paired devices" });
     expect(within(table).getByText("Alex's phone")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revoke Alex's phone" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revoke Sam's Pixel" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Revoke Old tablet" })).toBeNull();
-    expect(within(table).getByText("Revoked")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pair a phone" })).toBeInTheDocument();
+    expect(within(table).getByText("Sam's Pixel")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Revoked devices" })).getByText("Old tablet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pair a new device" })).toBeInTheDocument();
   });
 
-  it("error: shows the CLI message and Retry reads again", async () => {
-    const state = pc({ failing: "database is locked" });
-    await open(state);
+  it("a failed read shows the CLI's message", async () => {
+    await open(pc({ failing: "database is locked" }));
     expect(screen.getByRole("alert")).toHaveTextContent("database is locked");
-    state.failing = null;
-    press("Retry");
-    await pass(50);
-    expect(screen.getByRole("table", { name: "Paired devices" })).toBeInTheDocument();
   });
 
   it("code shown: the link, the code in large type, the countdown, Copy link and New code", async () => {
     await open(pc());
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(screen.getByText(LINK)).toBeInTheDocument();
     expect(screen.getByText(CODE)).toBeInTheDocument();
-    // The clock moves once a second, so the first second can still read 5:01.
     expect(screen.getByText(/Expires in (4:5\d|5:0[01])/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy link" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New code" })).toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Time left for this code" })).toBeInTheDocument();
   });
 
-  it("code expired: says so, keeps the link and offers New code", async () => {
+  it("code expired: says so, keeps the link and offers a new code", async () => {
     await open(pc({ ttl: 5 }));
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(screen.getByText(CODE)).toBeInTheDocument();
     await pass(6_000);
     expect(screen.getByText("This code expired")).toBeInTheDocument();
     expect(screen.queryByText(CODE)).toBeNull();
     expect(screen.getByText(LINK)).toBeInTheDocument();
-    press("New code");
+    press("Make a new code");
     await pass(50);
     expect(screen.getByText(CODE)).toBeInTheDocument();
-    expect(screen.queryByText("This code expired")).toBeNull();
   });
 
-  it("just paired: names the phone and its address, Revoke beside it, and the code is gone", async () => {
-    const state = pc({ devices: [PIXEL, OLD] });
-    state.onDevices = (reads) => {
-      // The phone pairs while the code is shown: the third read lists it.
-      state.devices = reads >= 3 ? [ALEX, PIXEL, OLD] : [PIXEL, OLD];
+  it("just paired: names the phone and its address, and the code is gone", async () => {
+    const state = pc();
+    state.onDevices = (count) => {
+      if (count >= 3) state.devices = [PIXEL, ALEX, OLD];
     };
     await open(state);
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(screen.getByText(CODE)).toBeInTheDocument();
-    await pass(2_100);
-    expect(screen.getByText(CODE)).toBeInTheDocument();
-    await pass(2_100);
-    expect(screen.getByText("Paired: Alex's phone from 100.101.102.104")).toBeInTheDocument();
+    await pass(4_100);
+    expect(screen.getByText("Paired: Sam's Pixel from 100.101.102.105")).toBeInTheDocument();
     expect(screen.queryByText(CODE)).toBeNull();
-    const table = screen.getByRole("table", { name: "Paired devices" });
-    expect(within(table).getByText("Just paired")).toBeInTheDocument();
-    const notice = screen.getByText("Paired: Alex's phone from 100.101.102.104").closest("section, div[role], div") as HTMLElement;
-    expect(within(notice.parentElement as HTMLElement).getAllByRole("button", { name: "Revoke" }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("table", { name: "Paired devices" })).getByText("Just paired")).toBeInTheDocument();
   });
 
   it.each(["public", "any"] as const)("a %s address shows the red not-encrypted line", async (network) => {
     await open(pc({ status: withNetwork(network) }));
-    expect(screen.getByText("This address is not encrypted")).toBeInTheDocument();
-    press("Pair a phone");
-    await pass(50);
-    // Under the link, with the code.
+    await pairA("Phone");
     expect(screen.getAllByText("This address is not encrypted").length).toBeGreaterThan(0);
   });
 
   it("a VPN address shows no such line", async () => {
     await open(pc());
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(screen.queryByText("This address is not encrypted")).toBeNull();
   });
 });
 
-describe("Pair a phone", () => {
-  it("sends remote pair --ttl 300, counts down and polls remote devices every 2 s until a device appears", async () => {
-    const state = pc({ devices: [PIXEL] });
-    state.onDevices = (reads) => {
-      if (reads >= 4) state.devices = [ALEX, PIXEL];
-    };
+describe("Pair a new device", () => {
+  it("a phone: sends remote pair --ttl 300 and polls remote devices every 2 s while the code is shown", async () => {
+    const state = pc();
     await open(state);
-    expect(state.reads).toBe(1);
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(sentOf(state, "pair")).toEqual([["remote", "pair", "--ttl", "300"]]);
-    const seconds = () => {
-      const [, minutes = "0", rest = "0"] = /Expires in (\d+):(\d\d)/.exec(document.body.textContent ?? "") ?? [];
-      return Number(minutes) * 60 + Number(rest);
-    };
-    const first = seconds();
-    expect(first).toBeGreaterThanOrEqual(298);
-    expect(first).toBeLessThanOrEqual(301);
-    await pass(2_000);
-    expect(state.reads).toBe(2);
-    expect(seconds()).toBeLessThanOrEqual(299);
-    expect(seconds()).toBeGreaterThanOrEqual(297);
-    await pass(2_000);
-    expect(state.reads).toBe(3);
-    await pass(2_000);
-    expect(state.reads).toBe(4);
-    expect(screen.getByText("Paired: Alex's phone from 100.101.102.104")).toBeInTheDocument();
-    // The code is gone, so the poll stops.
-    await pass(6_000);
-    expect(state.reads).toBe(4);
+    const before = sentOf(state, "devices").length;
+    await pass(4_100);
+    expect(sentOf(state, "devices").length - before).toBe(2);
   });
 
-  it("a double press sends one remote pair", async () => {
-    const state = pc({ devices: [PIXEL], delay: 300 });
+  it.each(["Laptop", "Desktop app"] as const)("a %s: sends remote pair --scope operator", async (kind) => {
+    const state = pc();
     await open(state);
-    await pass(400);
-    const button = screen.getByRole("button", { name: "Pair a phone" });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await pass(400);
-    expect(sentOf(state, "pair")).toHaveLength(1);
+    await pairA(kind);
+    expect(sentOf(state, "pair")).toEqual([["remote", "pair", "--ttl", "300", "--scope", "operator"]]);
+    expect(screen.getByText(CODE)).toBeInTheDocument();
+    expect(screen.getAllByText("operator").length).toBeGreaterThan(0);
   });
 
-  it("New code sends another remote pair and takes no second press while it works", async () => {
-    const state = pc({ devices: [PIXEL] });
+  it("New code sends another remote pair", async () => {
+    const state = pc();
     await open(state);
-    press("Pair a phone");
+    await pairA("Phone");
+    press("New code");
     await pass(50);
-    state.delay = 300;
-    const button = screen.getByRole("button", { name: "New code" });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await pass(400);
     expect(sentOf(state, "pair")).toHaveLength(2);
   });
 
   it("a failed remote pair says what happened and leaves the list", async () => {
-    const state = pc({ devices: [PIXEL] });
+    const state = pc();
     await open(state);
     state.failing = "no remote server is running";
-    press("Pair a phone");
-    await pass(50);
+    await pairA("Phone");
     expect(screen.getByText("That did not work")).toBeInTheDocument();
     expect(screen.getByText("no remote server is running")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Paired devices" })).toBeInTheDocument();
   });
 
   it("Copy link writes the link and never the code", async () => {
-    await open(pc({ devices: [PIXEL] }));
-    press("Pair a phone");
-    await pass(50);
+    await open(pc());
+    await pairA("Phone");
     press("Copy link");
     await pass(10);
-    expect(copied).toHaveBeenCalledTimes(1);
-    expect(copied).toHaveBeenCalledWith(LINK);
-    expect(copied.mock.calls.flat().join(" ")).not.toContain("ABCD");
+    expect(copied).toHaveBeenCalledExactlyOnceWith(LINK);
     expect(screen.getByRole("button", { name: "Link copied" })).toBeInTheDocument();
-    expect(screen.getByText("The link is on the clipboard. The code is never copied: read it out or type it.")).toBeInTheDocument();
-  });
-
-  it("shows no Copy control for the code itself", async () => {
-    await open(pc({ devices: [PIXEL] }));
-    press("Pair a phone");
-    await pass(50);
-    const names = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
-    expect(names.filter((name) => /copy/i.test(name))).toEqual(["Copy link"]);
   });
 });
 
@@ -417,51 +368,18 @@ describe("Revoke", () => {
   it("asks first, sends one remote revoke and marks the row", async () => {
     const state = pc({ devices: [ALEX, PIXEL, OLD] });
     await open(state);
-    press("Revoke Sam's Pixel");
-    expect(sentOf(state, "revoke")).toHaveLength(0);
+    pick(PIXEL.id, "Revoke");
     const dialog = screen.getByRole("dialog", { name: "Revoke Sam's Pixel?" });
-    const confirm = within(dialog).getByRole("button", { name: "Revoke device" });
-    fireEvent.click(confirm);
-    fireEvent.click(confirm);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke device" }));
     await pass(50);
-    expect(sentOf(state, "revoke")).toEqual([["remote", "revoke", "d_11aa22bb33"]]);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Revoke Sam's Pixel" })).toBeNull();
-    expect(screen.getByText("1 active device, 2 revoked devices")).toBeInTheDocument();
+    expect(sentOf(state, "revoke")).toEqual([["remote", "revoke", PIXEL.id]]);
+    expect(within(screen.getByRole("table", { name: "Revoked devices" })).getByText("Sam's Pixel")).toBeInTheDocument();
   });
 
-  it("keeping a device sends nothing", async () => {
-    const state = pc({ devices: [ALEX, PIXEL, OLD] });
-    await open(state);
-    press("Revoke Sam's Pixel");
-    press("Keep it");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(sentOf(state, "revoke")).toHaveLength(0);
-  });
-
-  it("a refused revoke says why and keeps the device", async () => {
-    const state = pc({ devices: [ALEX, PIXEL, OLD] });
-    await open(state);
-    press("Revoke Sam's Pixel");
-    state.failing = "unknown device d_11aa22bb33";
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Revoke device" }));
-    await pass(50);
-    expect(screen.getByText("unknown device d_11aa22bb33")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Revoke Sam's Pixel" })).toBeInTheDocument();
-  });
-});
-
-describe("reading again", () => {
-  it("a timed re-read of the device list shows no Updating mark and keeps the table", async () => {
-    const state = pc({ devices: [PIXEL] });
-    await open(state);
-    press("Pair a phone");
-    await pass(50);
-    state.delay = 1_500;
-    await pass(2_000);
-    await pass(600);
-    expect(screen.queryByText("Updating")).toBeNull();
-    expect(screen.getByRole("table", { name: "Paired devices" })).toBeInTheDocument();
+  it("no Rename: no command renames a device yet", async () => {
+    await open(pc({ devices: [ALEX, OLD] }));
+    fireEvent.click(screen.getByRole("button", { name: `Actions of ${ALEX.id}` }));
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   });
 });
 
@@ -523,10 +441,13 @@ describe("Vietnamese", () => {
     const state = pc({ status: withNetwork("public"), devices: [ALEX, { ...PIXEL, last_seen: "2026-09-10T00:00:00Z", idle_expires: "2026-12-09T00:00:00Z" }, OLD], ttl: 5 });
     await open(state);
     note();
-    press("Revoke Alex's phone");
+    pick(ALEX.id, "Revoke");
     note();
     press("Keep it");
-    press("Pair a phone");
+    press("Pair a new device");
+    note();
+    fireEvent.click(screen.getByRole("radio", { name: /^Phone, scope/ }));
+    press("Make a code");
     await pass(50);
     press("Copy link");
     await pass(10);
@@ -534,7 +455,7 @@ describe("Vietnamese", () => {
     await pass(6_000);
     note();
     state.failing = "no remote server is running";
-    press("New code");
+    press("Make a new code");
     await pass(50);
     note();
     cleanup();

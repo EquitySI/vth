@@ -218,6 +218,8 @@ export interface RunBody {
   risk?: Obj;
   config?: Obj;
   save?: boolean;
+  /** Where a backtest or an optimization runs (DIST-04): `["--on", "auto" | "main" | NODE_ID]`, or none. */
+  on?: readonly string[];
 }
 
 /** Off by default: an identical stored run is reused (`result.reused`); on, `--rerun` runs it again. */

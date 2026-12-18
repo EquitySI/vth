@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do: call the app's own commands (among them app_save_file, which opens the save dialog itself and writes only to the path picked in it), open a file or folder dialog, and open https pages of the hosts the app links to in the system browser.",
+  "description": "What the main window may do: call the app's own commands (among them app_save_file, which opens the save dialog itself and writes only to the path picked in it, and remote_status, remote_pair and remote_unpair, which pair this app with one main over a connection pinned to the fingerprint the person typed and never give the page the token), open a file or folder dialog, and open https pages of the hosts the app links to in the system browser.",
   "windows": [
     "main"
   ],

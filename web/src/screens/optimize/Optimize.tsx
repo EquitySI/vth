@@ -1,7 +1,9 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { OptimizeApi, OptimizeOptions, OptimizeRequest } from "../../design/contract/optimize";
 import { useResource, toErrorView } from "../shared/resource";
+import { PlacedLine, PlacementBlock } from "../workers/placement/PlacementBlock";
+import { usePlacement, type PlacementWiring } from "../workers/placement/usePlacement";
 import { OptimizeFormView } from "./OptimizeFormView";
 import { draftFromRequest, formReducer, initialDraft, initialModel, requestOf, requestOfView, startState, type FormModel } from "./form";
 
@@ -25,6 +27,8 @@ export interface OptimizeProps {
   settings?: OptimizeRequest | null | undefined;
   /** Go to an address of the app. */
   onNavigate: (address: string) => void;
+  /** "Run on": where the optimization runs (DIST-06); none draws no control and runs it here. */
+  placement?: PlacementWiring | undefined;
 }
 
 interface Loaded {
@@ -36,7 +40,7 @@ interface Loaded {
 const NO_OPTIONS: OptimizeOptions = { alphas: [], profiles: [], objectives: [] };
 const BLANK: FormModel = initialModel(initialDraft(NO_OPTIONS));
 
-export function Optimize({ api, now, from, alpha, settings, onNavigate }: OptimizeProps) {
+export function Optimize({ api, now, from, alpha, settings, onNavigate, placement }: OptimizeProps) {
   const resource = useResource<Loaded>(
     async (signal) => {
       const options = await api.options(signal);
@@ -49,7 +53,7 @@ export function Optimize({ api, now, from, alpha, settings, onNavigate }: Optimi
   const options: ScreenState<OptimizeOptions> = { ...state, data: state.data?.options ?? null };
   if (state.data && state.data.options.alphas.length > 0) {
     return (
-      <Ready api={api} loaded={state.data} from={from} alpha={alpha ?? null} settings={settings ?? null} state={options} onNavigate={onNavigate} onRetry={retry} />
+      <Ready api={api} loaded={state.data} from={from} alpha={alpha ?? null} settings={settings ?? null} state={options} onNavigate={onNavigate} onRetry={retry} placement={placement} />
     );
   }
   return (
@@ -81,9 +85,10 @@ interface ReadyProps {
   state: ScreenState<OptimizeOptions>;
   onNavigate: (address: string) => void;
   onRetry: () => void;
+  placement?: PlacementWiring | undefined;
 }
 
-function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry }: ReadyProps) {
+function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry, placement }: ReadyProps) {
   const { options, prefill } = loaded;
   const [model, dispatch] = useReducer(formReducer, undefined, () => {
     const filled = prefill ?? settings;
@@ -91,6 +96,9 @@ function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry 
   });
   const starting = useRef<AbortController | null>(null);
   useEffect(() => () => starting.current?.abort(), []);
+  const dataset = options.alphas.find((one) => one.name === model.draft.alpha)?.data.datasets[0];
+  const ask = useMemo(() => ({ kind: "optimize" as const, datasets: dataset ? [dataset] : [], source: null }), [dataset]);
+  const place = usePlacement(placement, ask);
 
   // After a change the server counts the combinations the grid and the constraint leave, or refuses them.
   const { draft } = model;
@@ -132,7 +140,7 @@ function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry 
     const controller = new AbortController();
     starting.current = controller;
     dispatch({ type: "starting" });
-    api.start(request, controller.signal).then(
+    api.start(request, controller.signal, place ? { on: place.args, onNotice: place.placed } : undefined).then(
       (started) => onNavigate(`/research/optimize/${started.id}`),
       (error: unknown) => {
         if (!controller.signal.aborted) {
@@ -159,6 +167,14 @@ function Ready({ api, loaded, from, alpha, settings, state, onNavigate, onRetry 
       onStart={onStart}
       onRetry={onRetry}
       onOpen={onNavigate}
+      placement={
+        place ? (
+          <>
+            <PlacementBlock model={place.model} view={place.view} on={place.on} />
+            <PlacedLine model={place.model} on={place.on} />
+          </>
+        ) : undefined
+      }
     />
   );
 }

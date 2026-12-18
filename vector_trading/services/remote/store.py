@@ -9,6 +9,7 @@ import os
 import secrets
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -107,6 +108,19 @@ PLATFORM_SCOPE = {
 }
 
 
+def _wal(conn: sqlite3.Connection, tries: int = 50) -> None:
+    """Switch a store to WAL. The first switch of a fresh file needs it unlocked, and SQLite
+    does not wait for that, so another first open is waited for here, up to about 5 seconds."""
+    for attempt in range(tries):
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            return
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error) or attempt == tries - 1:
+                raise
+            time.sleep(0.1)
+
+
 @dataclass(frozen=True)
 class PairCode:
     """Pairing code representation; code exists only in memory (Spec 30 §3.12)."""
@@ -181,29 +195,26 @@ class RemoteStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=5.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
+        _wal(conn)
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
-            cur = conn.execute("PRAGMA user_version;")
-            row = cur.fetchone()
+            # The version is read and both steps run in one write transaction: another first
+            # open of the same file waits here, then reads the version this one wrote.
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute("PRAGMA user_version;").fetchone()
             user_ver = int(row[0]) if row else 0
-            if user_ver == 0:
-                conn.executescript(SCHEMA)
-                conn.execute("PRAGMA user_version = 1;")
-                user_ver = 1
-            if user_ver == 1:
-                conn.isolation_level = None
-                conn.execute("BEGIN IMMEDIATE;")
-                again = conn.execute("PRAGMA user_version;").fetchone()
-                if again is not None and int(again[0]) == 1:  # another process may have done it
-                    for statement in MIGRATION_2.split(";"):
-                        if statement.strip():
-                            conn.execute(statement)
-                    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
-                conn.execute("COMMIT;")
+            steps = {0: (SCHEMA, MIGRATION_2), 1: (MIGRATION_2,)}.get(user_ver, ())
+            for script in steps:
+                for statement in script.split(";"):
+                    if statement.strip():
+                        conn.execute(statement)
+            if steps:
+                conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
+            conn.execute("COMMIT;")
         if os.name == "posix" and self.path.is_file():
             with contextlib.suppress(OSError):
                 self.path.chmod(0o600)

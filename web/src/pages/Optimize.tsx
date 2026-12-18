@@ -11,6 +11,7 @@ import { OptimizeRun } from "../screens/optimize/OptimizeRun";
 import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { periodFilterOf } from "../screens/research-home/periodLists";
 import { NowProvider } from "../screens/shared/clock";
+import { placementWiring } from "../screens/workers/placement/wiring";
 
 function useClock(): Date {
   const [now, setNow] = useState(() => new Date());
@@ -38,7 +39,7 @@ export function Optimize() {
   const from = params.get("from");
   let page;
   if (id === "new") {
-    page = <OptimizeForm key={`${from ?? ""}:${params.get("alpha") ?? ""}`} api={api} now={nowIso} from={from} alpha={params.get("alpha")} onNavigate={navigate} />;
+    page = <OptimizeForm key={`${from ?? ""}:${params.get("alpha") ?? ""}`} api={api} now={nowIso} from={from} alpha={params.get("alpha")} onNavigate={navigate} placement={placementWiring(navigate)} />;
   } else if (id) {
     page = <OptimizeRun key={id} api={api} id={id} now={nowIso} onNavigate={navigate} />;
   } else if (from !== null && params.get("period") !== "custom") {

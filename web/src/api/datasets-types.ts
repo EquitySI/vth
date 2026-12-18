@@ -652,6 +652,8 @@ export interface DownloadBody extends Partial<DownloadLeg> {
   end?: string | null;
   mode?: string;
   live?: boolean;
+  /** Where the download runs (DIST-04): `["--on", "auto" | "main" | NODE_ID]`, or none. */
+  on?: readonly string[];
 }
 
 /** The commands of the datasets list (S-12). A download and a refresh are jobs of this window: the call starts one and

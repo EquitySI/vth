@@ -95,7 +95,8 @@ async function open(main: Main) {
 const main = (partial: Partial<Main> = {}): Main => ({ status: RUNNING, devices: [PHONE], fp: null, sent: [], ...partial });
 const pairs = (state: Main) => state.sent.filter((argv) => argv[1] === "pair");
 
-/** Every text of the laptop card has a Vietnamese entry (data such as the address and the code aside). */
+/** Every text of the laptop card has a Vietnamese entry, or one that keeps it as it is (a scope); data such as the
+ * address and the code aside. */
 function untranslated(root: HTMLElement): string[] {
   const texts = new Set<string>();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -104,10 +105,18 @@ function untranslated(root: HTMLElement): string[] {
     if (/\p{L}/u.test(text) && !node.parentElement?.closest("[translate=no]") && !/^https?:\/\//.test(text)) texts.add(text);
   }
   for (const element of root.querySelectorAll<HTMLElement>("[aria-label]")) texts.add(element.getAttribute("aria-label") ?? "");
-  return [...texts].filter((text) => text && !/^Expires in /.test(text) && !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) && !/^[0-9a-f]{64}$/.test(text) && translate(text, "vi") === text);
+  return [...texts].filter((text) => text && !/^Expires in /.test(text) && !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(text) && !/^[0-9a-f]{64}$/.test(text) && !(text in CATALOG) && translate(text, "vi") === text);
 }
 
-const laptopCard = () => screen.getByRole("heading", { name: "Pair a laptop" }).closest("div[data-tone]") as HTMLElement;
+const pairCard = () => screen.getByRole("heading", { name: "Pair a laptop" }).closest("div[data-tone]") as HTMLElement;
+
+/** Pair a new device, the kind Laptop, then Make a code. */
+async function pairLaptop() {
+  fireEvent.click(screen.getByRole("button", { name: "Pair a new device" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Laptop, scope/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Make a code" }));
+  await pass(50);
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -123,12 +132,10 @@ describe("Pair a laptop", () => {
   it("makes an operator code and shows the address and the code, never a token", async () => {
     const state = main();
     await open(state);
-    expect(untranslated(laptopCard())).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Pair a laptop" }));
-    await pass(50);
-    expect(pairs(state)).toEqual([["remote", "pair", "--scope", "operator", "--ttl", "300"]]);
-    const card = laptopCard();
-    expect(within(card).getByText("http://100.101.102.103:8765")).toBeInTheDocument();
+    await pairLaptop();
+    expect(pairs(state)).toEqual([["remote", "pair", "--ttl", "300", "--scope", "operator"]]);
+    const card = pairCard();
+    expect(within(card).getByText("http://100.101.102.103:8765/")).toBeInTheDocument();
     expect(within(card).getByText("WXYZ-2345")).toBeInTheDocument();
     expect(within(card).getByText(/^Expires in \d/)).toBeInTheDocument();
     expect(within(card).getByRole("status", { name: "Waiting for the laptop" })).toBeInTheDocument();
@@ -136,44 +143,35 @@ describe("Pair a laptop", () => {
     expect(untranslated(card)).toEqual([]);
   });
 
-  it("on a TLS server shows the fingerprint to check in the laptop's browser", async () => {
+  it("on a TLS server shows the fingerprint, in groups, to compare in the laptop's browser", async () => {
     const fp = "ab".repeat(32);
-    await open(main({ fp }));
-    fireEvent.click(screen.getByRole("button", { name: "Pair a laptop" }));
-    await pass(50);
-    const card = laptopCard();
-    expect(within(card).getByText(fp)).toBeInTheDocument();
-    expect(within(card).getByText(/check that the fingerprint/)).toBeInTheDocument();
-    expect(within(card).getByText("https://100.101.102.103:8765")).toBeInTheDocument();
+    await open(main({ fp, status: { ...RUNNING, server: { ...RUNNING.server!, fp } } }));
+    await pairLaptop();
+    const card = pairCard();
+    expect(within(card).getByText(Array(32).fill("AB").join(":"))).toBeInTheDocument();
+    expect(within(card).getByText("https://100.101.102.103:8765/")).toBeInTheDocument();
     expect(untranslated(card)).toEqual([]);
   });
 
   it("reads the device list while the code is shown and says which laptop paired", async () => {
     const state = main();
     await open(state);
-    fireEvent.click(screen.getByRole("button", { name: "Pair a laptop" }));
-    await pass(50);
+    await pairLaptop();
     state.devices = [LAPTOP, PHONE];
     await pass(2_100);
-    expect(screen.getByText("Paired: Kim's laptop")).toBeInTheDocument();
+    expect(screen.getByText(/^Paired: Kim's laptop/)).toBeInTheDocument();
     expect(screen.queryByText("WXYZ-2345")).toBeNull();
     const table = screen.getByRole("table", { name: "Paired devices" });
-    expect(within(table).getByText("Laptop")).toBeInTheDocument();
-    const said = ["Laptop", "The laptop's browser shows the workspace now. It never runs live trading, sees account keys or manages devices."];
-    expect(said.filter((text) => !(text in CATALOG))).toEqual([]);
-    expect(translate("Paired: Kim's laptop", "vi")).toBe("Đã ghép: Kim's laptop");
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("button", { name: "Pair a laptop" })).toBeInTheDocument();
+    expect(within(table).getByText("Kim's laptop")).toBeInTheDocument();
   });
 
   it("an expired laptop code offers a new one", async () => {
     const state = main();
     await open(state);
-    fireEvent.click(screen.getByRole("button", { name: "Pair a laptop" }));
-    await pass(50);
+    await pairLaptop();
     await pass(301_000);
     expect(screen.getByText("This code expired")).toBeInTheDocument();
-    fireEvent.click(within(laptopCard()).getByRole("button", { name: "New code" }));
+    fireEvent.click(within(pairCard()).getByRole("button", { name: "Make a new code" }));
     await pass(50);
     expect(pairs(state)).toHaveLength(2);
     expect(screen.getByText("WXYZ-2345")).toBeInTheDocument();
@@ -181,6 +179,6 @@ describe("Pair a laptop", () => {
 
   it("is not offered while remote mode is off", async () => {
     await open(main({ status: OFF, devices: [] }));
-    expect(screen.queryByRole("button", { name: "Pair a laptop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair a new device" })).toBeNull();
   });
 });

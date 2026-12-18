@@ -1,5 +1,6 @@
-import { useEffect, useEffectEvent, useReducer, useState } from "react";
-import type { DevicesApi, DevicesData, PairCodeResult } from "../../design/contract/devices";
+import { useEffect, useEffectEvent, useReducer, type ReactNode } from "react";
+import { PairCodeLimited, type DevicesData, type DevicesApi, type PairKind } from "../../design/contract/devices";
+import type { ViewedFrom } from "../../design/contract/workers";
 import { NowProvider } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
 import { DevicesView } from "./DevicesView";
@@ -12,54 +13,44 @@ import {
   initialUi,
   isEmptyData,
   newDeviceIds,
+  nameProblem,
   polled,
-  secondsLeft,
   withCode,
+  withRenamed,
   withRevoked,
 } from "./devices";
-import { LaptopPairCard } from "./LaptopPairCard";
-import { laptopPair, pairedLaptop } from "./laptop";
 import { useTicker } from "./useTicker";
 
 // S-29: Devices. Reads `remote status` and `remote devices`, makes a code, reads the device list every 2 s
-// while a code is shown, and revokes a device after the question. The view draws it all.
+// while a code is shown, and revokes or renames a device after the question. The view draws it all.
 
-/** The four commands of Spec 30 section 12.5: no command renames a device. */
-export type DevicesCalls = Pick<DevicesApi, "status" | "devices" | "createCode" | "revoke">;
+/** The commands the screen runs. Rename is left out while no command renames a device: the row has no Rename. */
+export type DevicesScreenApi = Omit<DevicesApi, "rename"> & Partial<Pick<DevicesApi, "rename">>;
 
 export interface DevicesProps {
-  api: DevicesCalls;
-  /** The clock, as an ISO time. */
+  api: DevicesScreenApi;
+  /** The mock clock, as an ISO time. */
   now: () => string;
-  /** Put text on the clipboard: the page does it; a screen never touches the browser. */
+  /** Put text on the clipboard. The app does it; a screen never touches the browser. */
   copy: (text: string) => void;
-  /** Makes a laptop code (`remote pair --scope operator`); the real command unless a test gives another. */
-  laptopCode?: () => Promise<PairCodeResult>;
+  /** Who looks (UX-10): a remote sees the list read only. Left out: the main at its own console. */
+  viewed?: ViewedFrom | undefined;
+  /** Drawn first: the desktop app's own pairing with a main (DIST-07). */
+  top?: ReactNode;
 }
 
-interface LaptopState {
-  code: PairCodeResult | null;
-  busy: boolean;
-  /** The name of the laptop that used the code. */
-  paired: string | null;
-}
-
-const NO_LAPTOP: LaptopState = { code: null, busy: false, paired: null };
-
-export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProps) {
+export function Devices({ api, now, copy, viewed, top }: DevicesProps) {
   const resource = useResource<DevicesData>(
     async (signal) => {
       const [status, devices] = await Promise.all([api.status(signal), api.devices(signal)]);
-      return dataOf(status, devices);
+      return dataOf(status, devices, viewed);
     },
     { now, isEmpty: isEmptyData },
   );
   const [ui, dispatch] = useReducer(devicesUi, undefined, () => initialUi());
   const clock = useTicker(now);
   const data = resource.state.data;
-  const [laptop, setLaptop] = useState<LaptopState>(NO_LAPTOP);
-  const laptopWaits = laptop.code != null && secondsLeft(laptop.code, clock) > 0;
-  const polling = (data?.code != null && !codeExpired(data.code, clock)) || laptopWaits;
+  const polling = data?.code != null && !codeExpired(data.code, clock);
 
   const poll = useEffectEvent(async (signal: AbortSignal) => {
     const next = await api.devices(signal);
@@ -67,10 +58,6 @@ export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProp
     resource.patch((view) => polled(view, next));
     if (added.length > 0) {
       dispatch({ type: "fresh", ids: added });
-    }
-    const joined = laptop.code ? pairedLaptop(added, next) : undefined;
-    if (joined) {
-      setLaptop({ code: null, busy: false, paired: joined.name });
     }
   });
   useEffect(() => {
@@ -89,24 +76,18 @@ export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProp
 
   const failed = (error: unknown) => dispatch({ type: "failed", message: toErrorView(error).message });
 
-  const makeCode = () => {
-    setLaptop(NO_LAPTOP); // a new code ends the laptop's unused one
+  const makeCode = (kind: PairKind) => {
     dispatch({ type: "busy", what: "code" });
-    api.createCode().then((result) => {
-      resource.patch((view) => withCode(view, codeOf(result, new Date(now()))));
-      dispatch({ type: "code-started" });
-    }, failed);
-  };
-
-  const makeLaptopCode = () => {
-    setLaptop({ ...NO_LAPTOP, busy: true });
-    laptopCode().then(
-      (code) => {
-        resource.patch((view) => ({ ...view, code: null })); // the phone's unused code ended too
-        setLaptop({ code, busy: false, paired: null });
+    return api.createCode(kind).then(
+      (result) => {
+        resource.patch((view) => withCode(view, codeOf(result, new Date(now()))));
+        dispatch({ type: "code-started" });
       },
       (error: unknown) => {
-        setLaptop(NO_LAPTOP);
+        if (error instanceof PairCodeLimited) {
+          dispatch({ type: "limited", until: new Date(new Date(now()).getTime() + error.retryAfter * 1000).toISOString() });
+          return;
+        }
         failed(error);
       },
     );
@@ -117,9 +98,29 @@ export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProp
     if (!dialog) {
       return;
     }
-    dispatch({ type: "busy", what: "revoke" });
-    api.revoke(dialog.id).then(() => {
-      resource.patch((view) => withRevoked(view, dialog.id, now()));
+    if (dialog.kind === "detail") {
+      return;
+    }
+    if (dialog.kind === "revoke") {
+      dispatch({ type: "busy", what: "revoke" });
+      return api.revoke(dialog.id).then(() => {
+        resource.patch((view) => withRevoked(view, dialog.id, now()));
+        dispatch({ type: "done" });
+      }, failed);
+      return;
+    }
+    const problem = nameProblem(dialog.name);
+    if (problem) {
+      dispatch({ type: "failed", message: problem });
+      return;
+    }
+    const rename = api.rename;
+    if (!rename) {
+      return;
+    }
+    dispatch({ type: "busy", what: "rename" });
+    return rename(dialog.id, dialog.name.trim()).then((device) => {
+      resource.patch((view) => withRenamed(view, device));
       dispatch({ type: "done" });
     }, failed);
   };
@@ -129,7 +130,11 @@ export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProp
       <DevicesView
         state={resource.state}
         ui={ui}
-        onPair={makeCode}
+        onPair={() => dispatch({ type: "choose" })}
+        onMakeCode={() => makeCode(data?.code ? data.code.kind : ui.kind)}
+        onKind={(kind) => dispatch({ type: "choose-kind", kind })}
+        onCancelPair={() => dispatch({ type: "choose-cancel" })}
+        onAskDetail={(id) => dispatch({ type: "ask-detail", id })}
         onCopyLink={() => {
           if (data?.code) {
             copy(data.code.link);
@@ -137,18 +142,19 @@ export function Devices({ api, now, copy, laptopCode = laptopPair }: DevicesProp
           }
         }}
         onAskRevoke={(id) => dispatch({ type: "ask-revoke", id })}
+        onAskRename={
+          api.rename
+            ? (id) => {
+                const device = data?.devices.find((candidate) => candidate.id === id);
+                dispatch({ type: "ask-rename", id, name: device?.name ?? "" });
+              }
+            : undefined
+        }
+        onEditName={(name) => dispatch({ type: "edit-name", name })}
         onConfirm={confirm}
         onClose={() => dispatch({ type: "close" })}
         onRetry={resource.retry}
-        laptop={
-          <LaptopPairCard
-            code={laptop.code}
-            busy={laptop.busy}
-            paired={laptop.paired}
-            onPair={makeLaptopCode}
-            onDone={() => setLaptop(NO_LAPTOP)}
-          />
-        }
+        top={top}
       />
     </NowProvider>
   );

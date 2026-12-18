@@ -10,6 +10,8 @@ import { useJobStream } from "../../api/sse";
 import { useAddressState } from "../../components/workspace/useAddressState";
 import { Button, Notice, ProgressBar, Screen, Skeleton } from "../../design/primitives";
 import { useI18n } from "../../lib/i18n";
+import { PlacedLine, PlacementBlock } from "../workers/placement/PlacementBlock";
+import { usePlacement, type PlacementWiring } from "../workers/placement/usePlacement";
 import { batchProblems, batchRequest, panelName, templateName, type BatchRow } from "./batch";
 
 // S-14: the download form of a venue that is no broker market (Spec 16 section 18.14, Spec 27 section 14.1): pick a source
@@ -37,9 +39,11 @@ export const FORM_DEFAULTS = { source: "dnse", market: "hose", interval: "1d" };
 export interface DownloadDataProps {
   /** Go to an address of the app. */
   navigate: (address: string) => void;
+  /** "Run on": where the download runs (DIST-06); none draws no control and runs it here. */
+  placement?: PlacementWiring | undefined;
 }
 
-export function DownloadData({ navigate }: DownloadDataProps) {
+export function DownloadData({ navigate, placement }: DownloadDataProps) {
   const { t } = useI18n();
   const sources = useSources();
   const [address, setAddress] = useAddressState(FORM_DEFAULTS);
@@ -109,6 +113,15 @@ export function DownloadData({ navigate }: DownloadDataProps) {
 
   const job = useJobStream(jobId);
   const running = job.state === "queued" || job.state === "running";
+  const fromSources = [...new Set(batch.length ? batch.map((r) => r.source) : [sourceId])].join(",");
+  const ask = useMemo(() => ({ kind: "data_download" as const, datasets: [], source: fromSources }), [fromSources]);
+  const place = usePlacement(placement, ask);
+  const placed = place?.placed;
+  const notice = job.log.find((line) => line.startsWith("placement: "));
+  const dispatched = (job.result as { dispatch?: unknown } | null)?.dispatch;
+  useEffect(() => {
+    placed?.(dispatched ?? notice);
+  }, [placed, dispatched, notice]);
   const result = job.result as { dataset_id?: string; rows?: number; symbols?: string[]; start?: string; end?: string; skipped?: string[]; size_bytes?: number; live?: boolean; live_job_id?: string } | null;
 
   const toggle = (s: string) => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : [...p, s]));
@@ -151,7 +164,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
     try {
       setJobId(
         startDownload(
-          { ...what, interval, start: start || null, end: end || null, dataset_id: name, mode, live },
+          { ...what, interval, start: start || null, end: end || null, dataset_id: name, mode, live, on: place?.args },
           `download ${name}`,
           (job) => {
             if (job.state === "succeeded" && live) startLive(name); // keep the dataset current
@@ -321,6 +334,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
             </label>
             {profile && <div className="rounded-md bg-panel2 px-3 py-2 text-xs text-muted">{t("download.profileNote")} <b className="text-fg">{profile}</b>.</div>}
             {problemCount > 0 && <div className="text-xs text-bad">{t("download.batchProblems", { n: problemCount })}</div>}
+            {place && <PlacementBlock model={place.model} view={place.view} on={place.on} />}
             <Button
               fill
               icon="download"
@@ -330,6 +344,7 @@ export function DownloadData({ navigate }: DownloadDataProps) {
               onPress={() => submit()}
             />
             {error && <Notice tone="danger" title="The download did not start">{error}</Notice>}
+            {place && <PlacedLine model={place.model} on={place.on} />}
           </div>
 
           {job.state !== "idle" && (
