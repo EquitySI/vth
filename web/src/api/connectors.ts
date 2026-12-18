@@ -165,7 +165,7 @@ export const keys = {
 };
 
 /** Fields as the JSON object a `--fields-file -` reads; empty values are left out. */
-const fieldsBody = (fields: Record<string, string> | undefined): string | undefined => {
+export const fieldsBody = (fields: Record<string, string> | undefined): string | undefined => {
   const given = Object.fromEntries(Object.entries(fields ?? {}).filter(([, v]) => v !== ""));
   return Object.keys(given).length ? JSON.stringify(given) : undefined;
 };
@@ -281,7 +281,7 @@ function divisible(a: Dec, b: Dec): boolean {
 // `resume`, `instruments`, `submit` and `cancel`, and `live drift`. Money stays the string the command wrote.
 
 /** A failed command as a screen reads it. The `problems` of a refusal keep their `field` (Spec 33 D8). */
-async function commandCall<T>(argv: string[], stdin?: string): Promise<T> {
+export async function commandCall<T>(argv: string[], stdin?: string): Promise<T> {
   let envelope: Envelope<T>;
   try {
     envelope = (await (await transport()).run(argv, stdin)) as Envelope<T>;

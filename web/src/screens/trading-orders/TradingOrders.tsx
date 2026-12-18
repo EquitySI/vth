@@ -3,7 +3,8 @@ import type { ErrorView } from "../../design/contract/common";
 import type { TradingApi } from "../../design/contract/trading";
 import { toErrorView } from "../shared/resource";
 import { useBook } from "../trading-shared/useBook";
-import { ORDER_PAGE, TradingOrdersView, orderKey, type OrderFilters } from "./TradingOrdersView";
+import { orderKey, type OrderFilters } from "./model";
+import { TradingOrdersView } from "./TradingOrdersView";
 
 // Orders reads the open orders and the first page of fills of each account (Spec 16 section 18.41). Cancel asks first, sends
 // one `connectors cancel` for the order's client order id, and keeps the row with "The order was not cancelled" when it fails.
@@ -20,7 +21,6 @@ const PARTS = { snapshot: false, orders: true, fills: true };
 
 export function TradingOrders({ api, now, navigate, filters, onFilters }: TradingOrdersProps) {
   const book = useBook(api, now, PARTS);
-  const [rows, setRows] = useState(ORDER_PAGE);
   const [asking, setAsking] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [failure, setFailure] = useState<ErrorView | null>(null);
@@ -52,12 +52,10 @@ export function TradingOrders({ api, now, navigate, filters, onFilters }: Tradin
     <TradingOrdersView
       state={book.state}
       filters={filters}
-      rows={rows}
       asking={asking}
       cancelling={cancelling}
       failure={failure}
       onFilters={onFilters}
-      onMore={() => setRows((shown) => shown + ORDER_PAGE)}
       onRetry={book.retry}
       onRetryAccount={book.reread}
       onAccounts={() => navigate("/live/accounts")}

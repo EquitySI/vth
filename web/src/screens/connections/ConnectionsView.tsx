@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { ConnectionsView as ConnectionsData } from "../../design/contract/connections";
 import { Button, Notice, Screen, Skeleton, Stack, Tabs } from "../../design/primitives";
@@ -17,10 +18,12 @@ export interface ConnectionsViewProps {
   state: ScreenState<ConnectionsData>;
   ui: ConnectionsUi;
   actions: ConnectionsActions;
+  /** The switch to the other part of /live/connectors, drawn first in the page's actions. */
+  switcher?: ReactNode;
 }
 
 export function ConnectionsView(props: ConnectionsViewProps) {
-  const { state, ui, actions } = props;
+  const { state, ui, actions, switcher } = props;
   const data = state.data;
   const counts = data ? keyCounts(data.keys) : null;
   const subtitle = data
@@ -31,10 +34,15 @@ export function ConnectionsView(props: ConnectionsViewProps) {
       title="Connections"
       subtitle={subtitle}
       aside={
-        data ? (
+        data || switcher ? (
           <Stack direction="row" gap={2} align="center" wrap>
-            <Button variant="secondary" icon="refresh" label="Refresh" busy={state.stale && !state.error} onPress={actions.onRefresh} />
-            <Button variant="primary" icon="plus" label="Create export key" popup="dialog" onPress={actions.onOpenCreate} />
+            {switcher}
+            {data ? (
+              <>
+                <Button variant="secondary" icon="refresh" label="Refresh" busy={state.stale && !state.error} onPress={actions.onRefresh} />
+                <Button variant="primary" icon="plus" label="Create export key" popup="dialog" onPress={actions.onOpenCreate} />
+              </>
+            ) : null}
           </Stack>
         ) : null
       }

@@ -85,7 +85,7 @@ const transport: Transport = {
 const sent = (...prefix: string[]) => seen.filter((argv) => prefix.every((part, i) => argv[i] === part));
 const writes = vi.fn(async (_text: string) => undefined);
 
-function setup(locale: "en" | "vi" = "en", at = "/connections?tab=acting") {
+function setup(locale: "en" | "vi" = "en", at = "/connections?view=export&tab=acting") {
   localStorage.setItem(LOCALE_KEY, locale);
   const router = createMemoryRouter([{ path: "/connections", element: <Connections /> }], { initialEntries: [at] });
   const view = render(
@@ -454,10 +454,10 @@ describe("the Acting tab", () => {
   });
 
   it("tells the person on the keys tab that a proposal waits, and Open Acting opens the tab", async () => {
-    const { router } = setup("en", "/connections");
+    const { router } = setup("en", "/connections?view=export");
     expect(await screen.findByText("2 proposals are waiting for you")).toBeInTheDocument();
     press("Open Acting");
-    await waitFor(() => expect(router.state.location.search).toBe("?tab=acting"));
+    await waitFor(() => expect(router.state.location.search).toBe("?view=export&tab=acting"));
     expect(await screen.findByText("A client only proposes. You confirm in a terminal.")).toBeInTheDocument();
     expect(screen.queryByText("2 proposals are waiting for you")).toBeNull();
   });
@@ -514,7 +514,7 @@ describe("the Acting tab", () => {
 
 describe("the Activity tab", () => {
   it("lists the acting calls, newest first, refusals too, and reads the log with export actions log", async () => {
-    setup("en", "/connections?tab=activity");
+    setup("en", "/connections?view=export&tab=activity");
     const table = within(await screen.findByRole("table", { name: "Acting log" }));
     expect(table.getAllByText("propose_order")).toHaveLength(1);
     expect(table.getByText("list_accounts")).toBeInTheDocument();
@@ -526,12 +526,12 @@ describe("the Activity tab", () => {
 
   it("says so when nothing was called", async () => {
     log = [];
-    setup("en", "/connections?tab=activity");
+    setup("en", "/connections?view=export&tab=activity");
     expect(await screen.findByText("No acting calls yet")).toBeInTheDocument();
   });
 
   it("marks the calls that arrived in a later read", async () => {
-    setup("en", "/connections?tab=activity");
+    setup("en", "/connections?view=export&tab=activity");
     await screen.findByRole("table", { name: "Acting log" });
     log = [call(3, { tool: "propose_order" }), ...log];
     press("Refresh");

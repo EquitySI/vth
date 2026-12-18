@@ -9,9 +9,11 @@ import type {
   OpenOrder,
 } from "../../design/contract/connectors";
 import type { AssignmentRow, StrategyRow, VersionMember } from "../../design/contract/strategies";
+import { codeReducer, startCode, type Challenge, type CodeAction, type CodeEntry } from "../connectors/otp";
 
 // What Account detail holds besides its data: the six blocks (each its own ScreenState, because each
-// loads and fails on its own), the halt flow (ask, confirm, send, fail) and what arrived live.
+// loads and fails on its own), the halt flow (ask, confirm, send, fail), Connect with its code, the health check and what
+// arrived live.
 
 export type BlockName = "snapshot" | "orders" | "fills" | "doctor" | "drift" | "history" | "members" | "choices";
 
@@ -47,6 +49,12 @@ export type AccountAction = "halt" | "resume";
 export const FILLS_PAGE = 100;
 export const APP_FILLS_PAGE = 25;
 
+/** Logging in with the stored credentials: on its way, waiting for a code the venue asked for, or refused. */
+export type ConnectUi = { phase: "connecting" } | { phase: "code"; entry: CodeEntry } | { phase: "failed"; error: ErrorView };
+
+/** A health check (`connectors doctor KEY`): idle, running, or failed as a whole. */
+export type HealthUi = { phase: "idle" } | { phase: "checking" } | { phase: "failed"; error: ErrorView };
+
 export interface AccountUi {
   /** The sheet that asks before an action. */
   confirming: AccountAction | null;
@@ -56,6 +64,10 @@ export interface AccountUi {
   /** How many rows "Show more" adds, and how many fills are asked for (`--limit`). */
   page: number;
   fillRows: number;
+  connect: ConnectUi | null;
+  /** The account just connected: said in words until the next Connect. */
+  connected: boolean;
+  health: HealthUi;
 }
 
 export type AccountUiAction =
@@ -64,10 +76,19 @@ export type AccountUiAction =
   | { type: "send" }
   | { type: "sent" }
   | { type: "failed"; error: ErrorView }
-  | { type: "moreFills" };
+  | { type: "moreFills" }
+  | { type: "connecting" }
+  | { type: "asked"; challenge: Challenge }
+  | { type: "code"; action: CodeAction }
+  | { type: "connected" }
+  | { type: "connectFailed"; error: ErrorView }
+  | { type: "closeConnect" }
+  | { type: "healthStart" }
+  | { type: "healthDone" }
+  | { type: "healthFailed"; error: ErrorView };
 
 export function initialAccountUi(page = FILLS_PAGE): AccountUi {
-  return { confirming: null, sending: null, failure: null, page, fillRows: page };
+  return { confirming: null, sending: null, failure: null, page, fillRows: page, connect: null, connected: false, health: { phase: "idle" } };
 }
 
 export function accountReducer(ui: AccountUi, action: AccountUiAction): AccountUi {
@@ -85,7 +106,32 @@ export function accountReducer(ui: AccountUi, action: AccountUiAction): AccountU
       return ui.sending ? { ...ui, sending: null, failure: { action: ui.sending, error: action.error } } : ui;
     case "moreFills":
       return { ...ui, fillRows: ui.fillRows + ui.page };
+    case "connecting":
+      return ui.connect?.phase === "connecting" ? ui : { ...ui, connect: { phase: "connecting" }, connected: false };
+    case "asked":
+      return { ...ui, connect: { phase: "code", entry: startCode(action.challenge) } };
+    case "code":
+      return ui.connect?.phase === "code" ? { ...ui, connect: { phase: "code", entry: codeReducer(ui.connect.entry, action.action) } } : ui;
+    case "connected":
+      return { ...ui, connect: null, connected: true };
+    case "connectFailed":
+      return { ...ui, connect: { phase: "failed", error: action.error } };
+    case "closeConnect":
+      // A code on its way cannot be taken back: the dialog stays until the venue answers.
+      return ui.connect?.phase === "code" && ui.connect.entry.busy ? ui : { ...ui, connect: null };
+    case "healthStart":
+      return { ...ui, health: { phase: "checking" } };
+    case "healthDone":
+      return { ...ui, health: { phase: "idle" } };
+    case "healthFailed":
+      return { ...ui, health: { phase: "failed", error: action.error } };
   }
+}
+
+/** Whether the account needs Connect: it has no session, or the session ended. */
+export function needsConnect(head: Pick<AccountHead, "session">, now: Date): boolean {
+  const { present, expires_at: ends } = head.session;
+  return !present || (ends !== null && Date.parse(ends) <= now.getTime());
 }
 
 /** What arrived while the page was open: the fills to mark New, and a line in words for each order that filled. */

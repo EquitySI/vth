@@ -8,7 +8,7 @@ import { TradingOrders } from "../pages/TradingOrders";
 import { TradingPositions } from "../pages/TradingPositions";
 
 // Live, in the order of its tabs: Summary, Accounts, Connectors, Orders, Positions, Logs; Alerts is in its own route file.
-// Connectors shows the connections the PC exports (`?view=export`) until the venues list lands there.
+// Connectors lists the venues; the connections the PC exports are at `?view=export`.
 export const tradingRoutes: RouteObject[] = [
   { path: "/live", element: <Trading />, handle: { section: "live", view: "live", label: "Summary", order: 1 } satisfies ViewHandle },
   { path: "/live/accounts", element: <Connectors />, handle: { section: "live", view: "accounts", label: "Accounts", order: 2 } satisfies ViewHandle },

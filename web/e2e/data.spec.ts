@@ -52,7 +52,7 @@ test("jobs tray shows a running download on another page", async ({ page }) => {
   await page.locator('input[type="date"]').first().fill("2024-01-01");
   await page.locator('input[type="date"]').nth(1).fill("2024-03-01");
   await page.getByRole("button", { name: /^Download \d+ symbols/ }).click();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Runs" }).click();
+  await page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Runs", exact: true }).click();
   // The jobs of the browser are in the top bar's Jobs list.
   await page.getByRole("button", { name: /^Jobs/ }).click();
   await expect(page.getByText(/download synthetic/).first()).toBeVisible();
@@ -106,7 +106,7 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await expect(page.getByRole("dialog", { name: /jobs/i }).getByText(/live/i).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await shot(page, "live-running");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Data" }).click();
+  await page.getByRole("navigation", { name: "Research views" }).getByRole("link", { name: "Datasets", exact: true }).click();
   await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Open synthetic_random-walk_1d" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "synthetic_random-walk_1d" })).toBeVisible();
@@ -232,4 +232,42 @@ test("download source cards fill one column at 390 px, each at least 220 px wide
   for (const width of widths) expect(width).toBeGreaterThanOrEqual(220);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await shot(page, "download-cards-390");
+});
+
+test("the list's source and filters, the Storage panel, and a dataset's explore bar with its candles", async ({ page, request }) => {
+  await download(request, "e2e_explore", ["ALPHA", "BRAVO"]);
+
+  // The filters are in the address; a vth dataset is Official.
+  await page.goto("/research/datasets?state=downloaded");
+  const list = page.getByRole("region", { name: "Datasets" });
+  const row = list.getByRole("row").filter({ hasText: "e2e_explore" });
+  await expect(row.getByText("Official", { exact: true })).toBeVisible();
+  await expect(list.getByText("binance_spot_1d")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Filter 1$/ })).toBeVisible();
+  await shot(page, "datasets-filtered");
+
+  // The Storage panel opens in place, from `data cache status` and `config show`.
+  await page.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(page).toHaveURL(/panel=storage/);
+  await expect(page.getByText("Budget per process", { exact: true })).toBeVisible();
+  await shot(page, "datasets-storage");
+  await page.getByRole("button", { name: "Close Storage" }).click();
+  await expect(page).not.toHaveURL(/panel=storage/);
+
+  // The explore bar: the symbols picked are the chart's tabs, and the bar counts the bars.
+  await page.goto("/research/datasets/e2e_explore?view=chart&symbols=ALPHA,BRAVO");
+  await expect(page.getByRole("img", { name: /^ALPHA price and volume from/ })).toBeVisible();
+  await expect(page.getByText(/^\d[\d,]* bars$/)).toBeVisible();
+  await expect(page.getByText("Bar 1d", { exact: true })).toBeVisible();
+  await shot(page, "dataset-chart");
+  await page.getByRole("tab", { name: "BRAVO" }).click();
+  await expect(page.getByRole("img", { name: /^BRAVO price and volume from/ })).toBeVisible();
+  // Table keeps the two symbols the bar picked.
+  await page.getByRole("radio", { name: "Table" }).click();
+  await expect(page).toHaveURL(/symbols=ALPHA(,|%2C)BRAVO/);
+  await expect(page.getByText(/^Rows 1 to 50 of \d[\d,]* matching/)).toBeVisible();
+  await page.getByRole("radio", { name: "SQL" }).click();
+  await expect(page.getByText("A query reads the whole dataset: name the symbols and the days in its WHERE.")).toBeVisible();
+  await shot(page, "dataset-sql");
+  await cli(request, ["data", "delete", "e2e_explore"]);
 });
