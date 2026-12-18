@@ -1,0 +1,341 @@
+"""Laptop operator access to ``vth serve --remote`` (DIST-03): the web UI behind the paired token.
+
+Every route family needs a token, the web UI's files and websockets included; a laptop pairs on
+the sign-in page and holds its token in an HttpOnly, SameSite=Strict cookie that counts only for
+scope ``operator`` and, on ``/api/``, only with ``X-Requested-By``; a missing, wrong, revoked or
+idle token never reaches the UI or a command.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from vector_trading.server.app import create_app
+from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.server.remote_access import COOKIE_NAME, MARK_MSG
+from vector_trading.services.remote import remote_dir
+from vector_trading.services.settings import load_settings
+
+INDEX = "<!doctype html><title>vth web ui</title>"
+MARK = {"X-Requested-By": "vth-web"}
+PAGE = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}  # a browser loading a page
+
+
+def _app(tmp_path: Path) -> Any:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(INDEX)
+    (dist / "assets" / "app.js").write_text("console.log('ui')")
+    settings = load_settings({"VT_HOME": str(tmp_path / "home")}).ensure()
+    remote = RemoteConfig(name="main", host="127.0.0.1", port=8765)
+    return create_app(settings, web_dist=dist, remote=remote)
+
+
+def _state(app: Any) -> RemoteState:
+    state: RemoteState = app.state.remote
+    return state
+
+
+def _pair_laptop(client: TestClient, app: Any, name: str = "Kim's laptop") -> tuple[str, Any]:
+    """Pairs on the sign-in form; returns the cookie's token and the 303 answer."""
+    code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
+    resp = client.post(
+        "/pair/laptop", data={"code": code.code, "device_name": name}, follow_redirects=False
+    )
+    assert resp.status_code == 303, resp.text
+    client.cookies.clear()  # every test names the cookie it sends
+    cookie = resp.headers["set-cookie"]
+    token = cookie.split(";", 1)[0].removeprefix(f"{COOKIE_NAME}=")
+    return token, resp
+
+
+def _pair_phone(client: TestClient, app: Any) -> str:
+    code = _state(app).store.create_code(ttl_seconds=300)
+    resp = client.post(
+        "/api/v1/remote/pair",
+        json={"code": code.code, "device_name": "Alex's phone", "platform": "ios"},
+    )
+    assert resp.status_code == 200, resp.text
+    return str(resp.json()["token"])
+
+
+def _cookie(token: str) -> dict[str, str]:
+    return {"Cookie": f"{COOKIE_NAME}={token}"}
+
+
+def _audit_text(tmp_path: Path) -> str:
+    path = remote_dir(tmp_path / "home") / "audit.log"
+    return path.read_text() if path.is_file() else ""
+
+
+HTTP_FAMILIES = [
+    ("GET", "/"),
+    ("GET", "/index.html"),
+    ("GET", "/assets/app.js"),
+    ("GET", "/runs/r_123"),
+    ("GET", "/docs"),
+    ("GET", "/api/v1/cli/commands"),
+    ("POST", "/api/v1/cli"),
+    ("POST", "/api/v1/cli/stream"),
+    ("POST", "/api/v1/cli/c_1234567890/cancel"),
+    ("GET", "/api/v1/remote/me"),
+    ("POST", "/api/v1/remote/unpair"),
+    ("GET", "/api/v1/jobs"),
+    ("GET", "/api/v1/alphas"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), HTTP_FAMILIES)
+@pytest.mark.parametrize("credential", ["none", "wrong_cookie", "two_cookies", "bad_bearer"])
+def test_every_route_family_needs_a_token(
+    tmp_path: Path, method: str, path: str, credential: str
+) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        headers = {
+            "none": {},
+            "wrong_cookie": _cookie("x" * 43),
+            "two_cookies": {"Cookie": f"{COOKIE_NAME}={token}; {COOKIE_NAME}={token}"},
+            "bad_bearer": {"Authorization": "Bearer nope", **_cookie(token)},
+        }[credential]
+        for accept in ({}, PAGE):
+            resp = client.request(method, path, headers={**headers, **MARK, **accept})
+            assert resp.status_code == 401, (method, path, resp.status_code)
+            assert resp.headers["www-authenticate"] == "Bearer"
+            assert INDEX not in resp.text
+            assert "console.log" not in resp.text
+            assert token not in resp.text
+            if accept and method == "GET" and not path.startswith("/api/"):
+                # A browser loading the web UI gets the sign-in page instead.
+                assert resp.headers["content-type"].startswith("text/html")
+                assert 'action="/pair/laptop"' in resp.text
+            else:
+                assert resp.json()["error"]["kind"] == "UNAUTHORIZED"
+
+
+@pytest.mark.parametrize("path", ["/", "/api/v1/cli", "/api/v1/cli/stream", "/ws"])
+def test_a_websocket_is_refused_with_or_without_a_token(tmp_path: Path, path: str) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        for headers in ({}, _cookie(token)):
+            with (
+                pytest.raises(WebSocketDisconnect) as closed,
+                client.websocket_connect(path, headers=headers),
+            ):
+                pass
+            assert closed.value.code == 1008
+
+
+def test_the_export_family_needs_its_own_key(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        for headers in ({}, _cookie(token), {"Authorization": f"Bearer {token}"}):
+            resp = client.get("/api/v1/export/events", headers=headers)
+            assert resp.status_code in (401, 403), resp.status_code
+
+
+def test_a_laptop_pairs_on_the_sign_in_page_and_gets_the_ui(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        page = client.get("/", headers=PAGE)
+        assert page.status_code == 401
+        assert "Pair this browser with main" in page.text
+        assert "default-src 'none'" in page.headers["content-security-policy"]
+        assert "<script" not in page.text
+
+        token, resp = _pair_laptop(client, app)
+        assert resp.headers["location"] == "/"
+        assert resp.content == b""
+        attributes = [part.strip() for part in resp.headers["set-cookie"].split(";")]
+        assert attributes[0] == f"{COOKIE_NAME}={token}"
+        assert {"HttpOnly", "SameSite=Strict", "Path=/"} <= set(attributes)
+        assert "Secure" not in attributes  # plain http here; a TLS server adds it
+        assert token not in resp.headers["location"]
+
+        assert client.get("/", headers=_cookie(token)).text == INDEX
+        assert client.get("/runs/r_1", headers=_cookie(token)).text == INDEX
+        assert client.get("/assets/app.js", headers=_cookie(token)).text == "console.log('ui')"
+
+        me = client.get("/api/v1/remote/me", headers={**_cookie(token), **MARK})
+        assert me.status_code == 200, me.text
+        assert (me.json()["platform"], me.json()["scope"]) == ("laptop", "operator")
+        version = client.post(
+            "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(token), **MARK}
+        )
+        assert version.status_code == 200, version.text
+        assert version.json()["ok"] is True
+
+
+def test_an_operator_bearer_reads_the_ui_and_a_phone_does_not(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        laptop, _ = _pair_laptop(client, app)
+        phone = _pair_phone(client, app)
+        assert client.get("/", headers={"Authorization": f"Bearer {laptop}"}).text == INDEX
+        assert client.get("/", headers={"Authorization": f"Bearer {phone}"}).status_code == 404
+        # The cookie is a laptop's only: a phone's token there is no token at all.
+        resp = client.post(
+            "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(phone), **MARK}
+        )
+        assert resp.status_code == 401
+
+
+def test_a_call_on_the_cookie_needs_the_mark(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        for method, path in (("POST", "/api/v1/cli"), ("GET", "/api/v1/remote/me")):
+            resp = client.request(method, path, json={"argv": ["version"]}, headers=_cookie(token))
+            assert resp.status_code == 403
+            assert resp.json()["error"] == {
+                **resp.json()["error"],
+                "kind": "CROSS_SITE_REQUEST",
+                "message": MARK_MSG,
+            }
+
+
+def test_a_page_of_another_site_is_refused(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
+        evil = {"Origin": "http://evil.example"}
+        pair = client.post(
+            "/pair/laptop",
+            data={"code": code.code, "device_name": "x"},
+            headers=evil,
+            follow_redirects=False,
+        )
+        assert pair.status_code == 403
+        assert "set-cookie" not in pair.headers
+        call = client.post(
+            "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(token), **MARK, **evil}
+        )
+        assert call.status_code == 403
+        own = client.post(
+            "/api/v1/cli",
+            json={"argv": ["version"]},
+            headers={**_cookie(token), **MARK, "Origin": str(client.base_url).rstrip("/")},
+        )
+        assert own.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("argv", "allowed"),
+    [
+        (["live", "run", "x"], False),
+        (["remote", "devices"], False),
+        (["remote", "pair"], False),
+        (["nodes", "list"], False),
+        (["connectors", "add", "x"], False),
+        (["jobs", "retry", "j_1"], False),
+        (["connectors", "halt", "fake-main"], True),
+        (["jobs", "list"], True),
+    ],
+)
+def test_the_operator_scope_holds(tmp_path: Path, argv: list[str], allowed: bool) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        resp = client.post("/api/v1/cli", json={"argv": argv}, headers={**_cookie(token), **MARK})
+        forbidden = resp.status_code == 403
+        assert forbidden is not allowed, (argv, resp.status_code, resp.text)
+        if forbidden:
+            assert resp.json()["error"]["kind"] == "FORBIDDEN_COMMAND"
+
+
+def test_a_revoked_or_idle_laptop_gets_the_sign_in_page_again(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        revoked, _ = _pair_laptop(client, app, "first")
+        idle, _ = _pair_laptop(client, app, "second")
+        store = _state(app).store
+        first = next(device for device in store.devices() if device.name == "first")
+        store.revoke(first.id)
+        with sqlite3.connect(store.path) as conn:
+            conn.execute(
+                "UPDATE devices SET last_seen = ? WHERE name = ?",
+                ("2020-01-01T00:00:00Z", "second"),
+            )
+        for token in (revoked, idle):
+            page = client.get("/", headers={**_cookie(token), **PAGE})
+            assert page.status_code == 401
+            assert "Pair this browser with main" in page.text
+            assert INDEX not in page.text
+            call = client.post(
+                "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(token), **MARK}
+            )
+            assert call.status_code == 401
+
+
+def test_a_wrong_or_phone_code_pairs_nothing_and_is_rate_limited(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        phone_code = _state(app).store.create_code(ttl_seconds=300)  # scope mobile
+        resp = client.post(
+            "/pair/laptop",
+            data={"code": phone_code.code, "device_name": "x"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 401
+        assert "set-cookie" not in resp.headers
+        assert "the pairing code is wrong, used or expired" in resp.text
+        statuses = [
+            client.post(
+                "/pair/laptop",
+                data={"code": "AAAA-AAAA", "device_name": "x"},
+                follow_redirects=False,
+            ).status_code
+            for _ in range(6)
+        ]
+        assert statuses[-1] == 429
+        assert _state(app).store.devices() == []
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ("code=ABCD-EFGH&device_name=", "application/x-www-form-urlencoded"),
+        ("code=ABCD-EFGH&device_name=%07bell", "application/x-www-form-urlencoded"),
+        ('{"code": "ABCD-EFGH", "device_name": "x"}', "application/json"),
+        ("code=" + "A" * 5000 + "&device_name=x", "application/x-www-form-urlencoded"),
+    ],
+)
+def test_a_bad_form_is_400(tmp_path: Path, body: str, kind: str) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        resp = client.post(
+            "/pair/laptop", content=body, headers={"Content-Type": kind}, follow_redirects=False
+        )
+        assert resp.status_code == 400
+        assert "set-cookie" not in resp.headers
+
+
+def test_no_token_or_code_reaches_the_audit_log(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
+        resp = client.post(
+            "/pair/laptop", data={"code": code.code, "device_name": "x"}, follow_redirects=False
+        )
+        token = resp.headers["set-cookie"].split(";", 1)[0].removeprefix(f"{COOKIE_NAME}=")
+        client.cookies.clear()
+        client.get("/", headers=_cookie(token))
+        client.get("/", headers=_cookie("y" * 43))
+    text = _audit_text(tmp_path)
+    lines = [json.loads(line) for line in text.splitlines()]
+    assert {"route": "pair", "status": 303, "ok": True}.items() <= lines[0].items()
+    assert lines[-1]["status"] == 401
+    assert token not in text
+    assert code.code not in text
+    assert code.code.replace("-", "") not in text

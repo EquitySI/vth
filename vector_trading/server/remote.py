@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import threading
 import time
@@ -21,14 +20,13 @@ from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vector_trading.cli.runner import dumps
-from vector_trading.server import remote_nodes
+from vector_trading.server import remote_access, remote_nodes
+from vector_trading.server.laptop_page import LAPTOP_PAIR_PATH
 from vector_trading.server.pair_page import PAIR_PAGE_HEADERS, render_pair_page
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
 from vector_trading.services.remote import audit, pairing, server_json, store
 from vector_trading.services.remote.calls import DetachedCalls
 from vector_trading.version import __version__
-
-TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 UNAUTH_MSG = "a valid device token is required; pair this phone again with: vth remote pair"
 PAIR_INVALID_MSG = (
@@ -159,12 +157,6 @@ def _is_table_route(method: str, path: str) -> bool:
     return bool(method == "POST" and path.startswith("/api/v1/cli/") and path.endswith("/cancel"))
 
 
-UNAUTH_MSG = "a valid device token is required; pair this phone again with: vth remote pair"
-PAIR_INVALID_MSG = (
-    "the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair"
-)
-
-
 class RemoteAuthMiddleware:
     """Enforces M-4 in remote mode: strict Bearer token authentication (Spec 30 §3.2)."""
 
@@ -173,19 +165,26 @@ class RemoteAuthMiddleware:
         self.state = remote_state
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
+        kind = scope["type"]
+        if kind not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
 
-        method = scope.get("method", "GET")
+        # A websocket is checked like a request; no route of remote mode takes one.
+        method = scope.get("method", "GET") if kind == "http" else "WEBSOCKET"
         path = scope.get("path", "")
+        route = get_route_path(scope)
         client_tuple = scope.get("client")
         client_ip = client_tuple[0] if client_tuple else "127.0.0.1"
         t0 = time.monotonic()
 
         # The pair page takes no token and reads nothing from the request (Spec 30 §12.6).
-        if method == "GET" and get_route_path(scope) == "/pair":
+        if method == "GET" and route == "/pair":
             await self._pair_page(send, client_ip, t0)
+            return
+        # A laptop's sign-in form: an operator code for the cookie (remote_access).
+        if method == "POST" and route == LAPTOP_PAIR_PATH:
+            await remote_access.laptop_pair(self.state, scope, receive, send, client_ip, t0)
             return
 
         # 1. Public route check
@@ -194,92 +193,40 @@ class RemoteAuthMiddleware:
             return
 
         # Export and discovery paths take no device token and write no device audit line.
-        if _is_export_route(get_route_path(scope)):
+        if kind == "http" and _is_export_route(route):
             await self.app(scope, receive, send)
             return
 
-        # 2. The header is exactly "Bearer <token>": scheme without case, one space, and the whole
-        # rest is the token. Nothing is stripped beyond what the HTTP parser already removed.
-        headers = dict(scope.get("headers", []))
-        auth_raw = headers.get(b"authorization", b"").decode("latin-1")
-
-        token: str | None = None
-        scheme, sep, rest = auth_raw.partition(" ")
-        if sep == " " and scheme.lower() == "bearer" and TOKEN_RE.fullmatch(rest):
-            token = rest
-
-        # No token or malformed token: 401 UNAUTHORIZED
-        if token is None:
-            await self._reject(
-                send,
-                status=401,
-                kind="UNAUTHORIZED",
-                message=UNAUTH_MSG,
-                headers=[(b"www-authenticate", b"Bearer")],
-            )
-            dur = int((time.monotonic() - t0) * 1000)
-            self.state.audit_log.write(
-                device_id=None,
-                route="other",
-                command=None,
-                status=401,
-                ok=False,
-                code="UNAUTHORIZED",
-                reason=None,
-                duration_ms=dur,
-                client=client_ip,
-            )
-            return
-
-        # Lookup device in store
-        device = self.state.store.device_for_token(token)
+        # 2. ``Authorization: Bearer <token>`` exactly, or the laptop's cookie (remote_access).
+        headers: list[tuple[bytes, bytes]] = list(scope.get("headers", []))
+        cred = remote_access.credential(headers)
+        device = self.state.store.device_for_token(cred.token) if cred is not None else None
         reason: str | None = None
         if device is not None and self.state.store.revoke_idle(device):
             # Not seen for 90 days: this request revokes it (Spec 30 §3.9).
             self.state.cancel_device_calls(device.id)
             device, reason = None, "idle"
+        on_cookie = cred is not None and cred.source == "cookie"
+        if device is not None and on_cookie and device.scope != remote_access.OPERATOR_SCOPE:
+            device, reason = None, "cookie_scope"  # the cookie is a laptop's, never a phone's
         if device is None or device.revoked:
-            await self._reject(
-                send,
-                status=401,
-                kind="UNAUTHORIZED",
-                message=UNAUTH_MSG,
-                headers=[(b"www-authenticate", b"Bearer")],
-            )
-            dur = int((time.monotonic() - t0) * 1000)
-            self.state.audit_log.write(
-                device_id=None,
-                route="other",
-                command=None,
-                status=401,
-                ok=False,
-                code="UNAUTHORIZED",
-                reason=reason,
-                duration_ms=dur,
-                client=client_ip,
-            )
+            await self._unauthorized(scope, send, method, route, client_ip, t0, reason)
             return
 
-        # 3. Authenticated request to a route outside Table 3.2 gets 404 NOT_FOUND
-        if not _is_table_route(method, path):
-            await self._reject(
-                send,
-                status=404,
-                kind="NOT_FOUND",
-                message="not found",
-            )
-            dur = int((time.monotonic() - t0) * 1000)
-            self.state.audit_log.write(
-                device_id=device.id,
-                route="other",
-                command=None,
-                status=404,
-                ok=False,
-                code="NOT_FOUND",
-                reason=None,
-                duration_ms=dur,
-                client=client_ip,
-            )
+        # A call of /api/ on the cookie carries a header no other site's form or link can add.
+        if on_cookie and remote_access.is_api(route) and not remote_access.marked(headers):
+            await self._reject(scope, send, 403, "CROSS_SITE_REQUEST", remote_access.MARK_MSG)
+            self._audit(device.id, 403, "CROSS_SITE_REQUEST", "no_mark", client_ip, t0)
+            return
+
+        # 3. Authenticated request to a route outside Table 3.2 gets 404 NOT_FOUND; an operator
+        # also reads the web UI.
+        web = device.scope == remote_access.OPERATOR_SCOPE and remote_access.is_web_route(
+            method, route
+        )
+        if not (web or _is_table_route(method, path)):
+            await self._reject(scope, send, 404, "NOT_FOUND", "not found")
+            self._audit(device.id, 404, "NOT_FOUND", None, client_ip, t0)
             return
 
         # 4. Touch device & attach to request state
@@ -287,6 +234,47 @@ class RemoteAuthMiddleware:
         scope.setdefault("state", {})["device"] = device
 
         await self.app(scope, receive, send)
+
+    async def _unauthorized(
+        self,
+        scope: Scope,
+        send: Send,
+        method: str,
+        route: str,
+        client_ip: str,
+        t0: float,
+        reason: str | None,
+    ) -> None:
+        """401: the sign-in page for a browser loading the web UI, else the error body."""
+        headers = list(scope.get("headers", []))
+        page = remote_access.is_web_route(method, route) and remote_access.wants_page(headers)
+        if scope["type"] == "http" and page:
+            await remote_access.send_sign_in(send, self.state.config.name)
+        else:
+            bearer = [(b"www-authenticate", b"Bearer")]
+            await self._reject(scope, send, 401, "UNAUTHORIZED", UNAUTH_MSG, headers=bearer)
+        self._audit(None, 401, "UNAUTHORIZED", reason, client_ip, t0)
+
+    def _audit(
+        self,
+        device_id: str | None,
+        status: int,
+        code: str,
+        reason: str | None,
+        client_ip: str,
+        t0: float,
+    ) -> None:
+        self.state.audit_log.write(
+            device_id=device_id,
+            route="other",
+            command=None,
+            status=status,
+            ok=False,
+            code=code,
+            reason=reason,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            client=client_ip,
+        )
 
     async def _pair_page(self, send: Send, client_ip: str, t0: float) -> None:
         cfg = self.state.config
@@ -309,28 +297,23 @@ class RemoteAuthMiddleware:
 
     async def _reject(
         self,
+        scope: Scope,
         send: Send,
         status: int,
         kind: str,
         message: str,
-        details: dict[str, str] | None = None,
         headers: list[tuple[bytes, bytes]] | None = None,
     ) -> None:
-        body_dict = make_error_body(kind, message, details)
-        payload = json.dumps(body_dict).encode("utf-8")
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        payload = json.dumps(make_error_body(kind, message)).encode("utf-8")
         out_headers: list[tuple[bytes, bytes]] = [
             (b"content-type", b"application/json"),
             (b"content-length", str(len(payload)).encode("ascii")),
         ]
-        if headers:
-            out_headers.extend(headers)
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": out_headers,
-            }
-        )
+        out_headers.extend(headers or [])
+        await send({"type": "http.response.start", "status": status, "headers": out_headers})
         await send({"type": "http.response.body", "body": payload})
 
 
