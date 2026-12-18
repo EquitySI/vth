@@ -54,4 +54,5 @@ export const alphas: Readonly<Record<string, string>> = {
   "The run is done: {n} backtests stored.": "Lần chạy đã xong: đã lưu {n} backtest.",
   "This alpha cannot be optimized": "Alpha này không tối ưu được",
   "{} does not load, or it is not in the library. Open its code to fix it.": "{} không tải được, hoặc không có trong thư viện. Mở mã của nó để sửa.",
+  "Every symbol": "Mọi mã",
 };

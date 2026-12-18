@@ -46,7 +46,7 @@ test("new alpha: pick a market, tick a symbol off, choose a template, create it,
   await page.getByRole("button", { name: "Create alpha" }).click();
 
   // Studio opens on the new alpha, with its data line
-  await expect(page).toHaveURL(new RegExp(`/research/alphas/${NAME}$`));
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${NAME}\\?tab=code$`));
   await expect(page.locator(".monaco-editor").first()).toBeVisible();
   await expect(page.getByText("binance_spot_1d", { exact: true })).toBeVisible();
   await expect(page.getByText(/^2 symbols\./)).toBeVisible();
