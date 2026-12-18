@@ -14,10 +14,27 @@ React UI (web/)  --invoke-->  Tauri commands (src-tauri/src/lib.rs)  --spawn--> 
 | `pbt_stream(argv, stdin, on_event)` | Runs a streaming command with `--ndjson`; events arrive on the channel, the final envelope is returned |
 | `pbt_cancel(call_id)` | `SIGTERM` to the command (the CLI cancels and exits 4) |
 | `app_status`, `app_set_config` | Where `vth` is (the field `cli`), the data directory (the Setup page) |
+| `app_save_file(bytes)` | Opens the system's save dialog and writes the bytes to the path picked there (`saveFile` in `web/src/api/desktop.ts`); the page never sends a path |
 
 `argv` must start with a command in `src-tauri/allowlist.json`, which is generated from the CLI
 registry (`python scripts/export_cli_commands.py`; a test keeps it in sync). `serve`, `ui` and `tui`
 are not in it, and `--home`, `--json`, `--ndjson` are set by the app only.
+
+## The window
+
+`tauri.conf.json` describes the main window with `"create": false`; `src/window.rs` builds it from
+that description with two handlers the config cannot hold:
+
+- a page address such as `/research/alphas/x?tab=setup` is answered with `index.html` by Tauri on a
+  reload or a deep link; `src/routes.rs` keeps that answer typed `text/html` when the last part of
+  the address ends like a file (`/research/datasets/prices.csv`);
+- a link that leaves the app opens in the system browser when it is an https page of a host in
+  `src/links.rs` (`HOSTS`: `github.com`), the same list as the capability's `opener:allow-open-url`
+  scope and `EXTERNAL_HOSTS` in `web/src/api/desktop.ts`; any other is refused, and the window
+  stays on the app.
+
+Plugin features that call the REST API of `vth serve` have no backend here:
+[docs/rest-only-plugin-features.md](docs/rest-only-plugin-features.md).
 
 ## How `vth` is found
 
@@ -49,7 +66,7 @@ bundled `web/dist` instead of the dev server (run `npm run build` in `web/` firs
 ## Checks
 
 ```bash
-cd src-tauri && cargo test --lib           # allow-list, settings, process runner (a fake vth)
+cd src-tauri && cargo test --lib           # allow-list, settings, process runner (a fake vth), window, links, save
 python ../../scripts/desktop_screenshot.py :99 out.png   # headless check: Xvfb + the binary, then look at the window
 ```
 

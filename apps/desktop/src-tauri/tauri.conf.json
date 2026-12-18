@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Vector Trading Harness",
         "width": 1400,
         "height": 900,
