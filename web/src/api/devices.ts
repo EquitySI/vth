@@ -1,5 +1,5 @@
 /** The four `vth remote` commands the Devices screen uses (Spec 30 section 12.5): the gateway runs them in local mode only. */
-import type { DevicesApi, PairCodeResult, RemoteDevice, RemoteStatus, RevokeResult } from "../design/contract/devices";
+import type { DevicesApi, PairCodeResult, PairKind, RemoteDevice, RemoteStatus, RevokeResult } from "../design/contract/devices";
 import { run } from "./cli";
 import { isDesktop } from "./desktop";
 import { viewed } from "./settings";
@@ -13,8 +13,13 @@ export const remoteStatus = () => run<RemoteStatus>(["remote", "status"]);
 /** `vth remote devices` (vt.remote.devices.v1): every device, newest first. */
 export const remoteDevices = async (): Promise<RemoteDevice[]> => (await run<{ items: RemoteDevice[] }>(["remote", "devices"])).items;
 
-/** `vth remote pair --ttl 300` (vt.remote.pair.v2): a new code; it ends every earlier unused one. */
-export const remotePair = () => run<PairCodeResult>(["remote", "pair", "--ttl", PAIR_TTL_SECONDS]);
+/** `vth remote pair --ttl 300` (vt.remote.pair.v2): a new code; it ends every earlier unused one. A laptop's browser
+ * and the desktop app get a code of the scope `operator` (`--scope operator`); a phone one of the scope `mobile`. */
+export const remotePair = async (kind: PairKind = "phone"): Promise<PairCodeResult> => {
+  const scope = kind === "phone" ? [] : ["--scope", "operator"];
+  const result = await run<PairCodeResult>(["remote", "pair", "--ttl", PAIR_TTL_SECONDS, ...scope]);
+  return { ...result, kind, scope: kind === "phone" ? "mobile" : "operator" };
+};
 
 /** `vth remote revoke ID` (vt.remote.revoke.v1). */
 export const remoteRevoke = (id: string) => run<RevokeResult>(["remote", "revoke", id]);
@@ -24,7 +29,7 @@ export const remoteRevoke = (id: string) => run<RevokeResult>(["remote", "revoke
 export const devicesApi: Pick<DevicesApi, "status" | "devices" | "createCode" | "revoke"> = {
   status: () => viewed(remoteStatus, "remote status"),
   devices: () => viewed(remoteDevices, "remote devices"),
-  createCode: () => viewed(remotePair, "remote pair"),
+  createCode: (kind) => viewed(() => remotePair(kind), "remote pair"),
   revoke: (id) => viewed(() => remoteRevoke(id), "remote revoke"),
 };
 
@@ -59,7 +64,7 @@ export interface DesktopPairRequest {
   deviceName: string;
 }
 
-const NOT_PAIRED: DesktopRemote = {
+export const NOT_PAIRED: DesktopRemote = {
   paired: false,
   url: null,
   fingerprint: null,

@@ -1,4 +1,5 @@
 import type { IsoTime } from "./common";
+import type { ViewedFrom } from "./workers";
 
 // The data of the Devices screen (S-29, Spec 30 section 12.7) and the Pair screen (S-30, section 12.8).
 // Field names and types are the schemas': vt.remote.status.v1, vt.remote.devices.v1 (with idle_expires),
@@ -27,11 +28,24 @@ export interface RemoteStatus {
   pending_codes: number;
 }
 
+/** Where a paired device runs. `laptop` and `desktop` come with the DIST-02 migration of `remote.sqlite3` (today the
+ * store's CHECK allows ios and android only). */
+export type DevicePlatform = "ios" | "android" | "laptop" | "desktop";
+
+/** What a paired device may do: `mobile` (a phone, today's only scope) or `operator` (a laptop or the desktop app,
+ * DIST-02). The scope `worker` is a worker link, listed under Workers, never here. */
+export type RemoteScope = "mobile" | "operator";
+
+/** The kind of device a new code is made for: it picks the scope the code grants and how the device uses it. */
+export type PairKind = "laptop" | "phone" | "desktop";
+
 /** One row of `vth remote devices` (vt.remote.devices.v1). */
 export interface RemoteDevice {
   id: string;
   name: string;
-  platform: "ios" | "android";
+  platform: DevicePlatform;
+  /** Left out by a store from before DIST-02, where every device is a phone with the scope mobile. */
+  scope?: RemoteScope | undefined;
   label: string | null;
   created: IsoTime;
   last_seen: IsoTime;
@@ -62,6 +76,21 @@ export interface PairCodeResult {
   server_running: boolean;
   /** Earlier unused codes this call ended. */
   replaced: number;
+  /** The kind the code is for, and the scope it grants. GAP: `remote pair` has no kind today; DIST-02/DIST-03 need
+   * ["remote", "pair", "--ttl", "300", "--kind", "laptop"]. Left out: a phone, scope mobile. */
+  kind?: PairKind | undefined;
+  scope?: RemoteScope | undefined;
+}
+
+/** `remote pair` refused to make a code: wrong codes were typed too often, or codes were made too often (429 with
+ * details.retry_after). The device side's lock of Spec 30 section 3.5, shown on the main while it lasts. */
+export class PairCodeLimited extends Error {
+  readonly retryAfter: number;
+  constructor(message: string, retryAfter: number) {
+    super(message);
+    this.name = "PairCodeLimited";
+    this.retryAfter = retryAfter;
+  }
 }
 
 /** `vth remote revoke ID` (vt.remote.revoke.v1). */
@@ -89,10 +118,13 @@ export interface DevicesData {
     // of the code's life for the countdown bar, and how many earlier codes no longer work.
     ttl_seconds: number;
     replaced: number;
+    kind: PairKind;
   } | null;
   devices: RemoteDevice[];
   /** Paired while the code was shown. */
   just_paired: { id: string; name: string; last_ip: string } | null;
+  /** Who looks: the main at its own console, or a remote that sees the list read only (UX-10). Left out: the main. */
+  viewed?: ViewedFrom | undefined;
 }
 
 export interface DevicesApi {
@@ -100,8 +132,9 @@ export interface DevicesApi {
   status(signal?: AbortSignal): Promise<RemoteStatus>;
   /** ["remote", "devices"]; read every 2 s while a code is shown. */
   devices(signal?: AbortSignal): Promise<RemoteDevice[]>;
-  /** ["remote", "pair", "--ttl", "300"]; ends every earlier unused code. */
-  createCode(signal?: AbortSignal): Promise<PairCodeResult>;
+  /** ["remote", "pair", "--ttl", "300", "--kind", KIND]; ends every earlier unused code. Refused with
+   * `PairCodeLimited` while the pairing is locked. Left out, the kind is a phone. */
+  createCode(kind?: PairKind, signal?: AbortSignal): Promise<PairCodeResult>;
   /** ["remote", "revoke", ID] */
   revoke(id: string, signal?: AbortSignal): Promise<RevokeResult>;
   // GAP: no command renames a device. Spec 30 section 5.6 has remote pair, devices, revoke and status
@@ -138,7 +171,7 @@ export interface PairRequest {
   target: PairTarget;
   code: string;
   device_name: string;
-  platform: "ios" | "android";
+  platform: DevicePlatform;
 }
 
 /** The 200 answer of POST /api/v1/remote/pair. The token is stored by the app and never shown. */

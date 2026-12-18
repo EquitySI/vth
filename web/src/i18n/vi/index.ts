@@ -47,6 +47,7 @@ import { schedules as pageSchedules } from "./schedules";
 import { settings as pageSettings } from "./settings";
 import { strategies as pageStrategies } from "./strategies";
 import { trading as pageTrading } from "./trading";
+import { workers as pageWorkers } from "./workers";
 import { workspace as pageWorkspace } from "./workspace";
 
 /** The design's catalogs, one file per area, as the design wrote them (`vi/design/`). The areas the app took over
@@ -79,6 +80,7 @@ export const pageAreas = {
   settings: pageSettings,
   strategies: pageStrategies,
   trading: pageTrading,
+  workers: pageWorkers,
   workspace: pageWorkspace,
 } as const;
 
