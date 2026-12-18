@@ -200,7 +200,7 @@ class Incoming:
         from vector_trading.services import data as data_service
         from vector_trading.services import dataset_meta
 
-        if not data_service.ID_RE.match(dataset_id):
+        if not data_service.ID_RE.fullmatch(dataset_id):
             raise ConfigError(f"'{dataset_id}' is not a dataset id")
         suffix = Path(file_name).suffix
         if file_name != f"{dataset_id}{suffix}" or suffix not in data_fingerprint.SUFFIXES:

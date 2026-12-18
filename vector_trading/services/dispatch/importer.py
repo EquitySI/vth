@@ -181,6 +181,8 @@ def import_dataset(
     from vector_trading.services import data as data_service
     from vector_trading.services import data_fingerprint, dataset_meta
 
+    if not data_service.ID_RE.fullmatch(dataset_id):
+        raise ConfigError(f"'{dataset_id}' is not a dataset id")
     found = manifest(bundle)
     file_name = str(found.get("file") or "")
     suffix = Path(file_name).suffix
