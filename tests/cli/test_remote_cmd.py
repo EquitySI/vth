@@ -218,6 +218,33 @@ def test_remote_pair_validation(pbt: Callable[..., Out]) -> None:
     assert "--label must be at most 64" in (res_label.stderr + res_label.stdout)
 
 
+def test_remote_pair_scope_operator_makes_a_laptop_code(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    """``--scope operator``: the code redeems only on the laptop sign-in page (DIST-03)."""
+    text = pbt("remote", "pair", "--scope", "operator", "--host", "127.0.0.1", "--port", "8765")
+    assert text.code == 0, text.stderr
+    assert "On the laptop: open the link in a browser and type the code." in text.stdout
+    assert "http://127.0.0.1:8765/" in text.stdout
+    assert "/pair" not in text.stdout
+
+    base = ("remote", "pair", "--host", "127.0.0.1", "--port", "8765", "--json")
+    data = ok(pbt(*base, "--scope", "operator"))
+    assert data["link"] == "http://127.0.0.1:8765/"
+    assert "code=" not in data["link"]
+    store = RemoteStore(remote_dir(home) / "remote.sqlite3")
+    code = data["code"]
+    assert store.redeem(code=code, device_name="p", platform="ios", client="127.0.0.1") is None
+    redeemed = store.redeem(code=code, device_name="l", platform="laptop", client="127.0.0.1")
+    assert redeemed is not None
+    assert (redeemed[0].platform, redeemed[0].scope) == ("laptop", "operator")
+
+    for scope in ("worker", "admin"):
+        refused = pbt("remote", "pair", "--scope", scope, "--host", "127.0.0.1", "--port", "8765")
+        assert refused.code == 1
+        assert "--scope must be mobile or operator" in refused.stderr + refused.stdout
+
+
 # -- pbt remote devices ---------------------------------------------------------------------------
 
 

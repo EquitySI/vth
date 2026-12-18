@@ -21,12 +21,23 @@ if TYPE_CHECKING:
     from vector_trading.services.remote.store import PairCode
 
 
+LAPTOP_HINT = (
+    "for a laptop, start vth serve --remote and pair its browser with: "
+    "vth remote pair --scope operator"
+)
+
+
 def _local(host: str, allow_remote: bool) -> None:
-    if host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return
+    if not allow_remote:
         raise ConfigError(
             f"'{host}' is not a local address. The server runs your alpha code without a login; "
-            "pass --allow-remote only on a network you trust."
+            f"pass --allow-remote only on a network you trust ({LAPTOP_HINT})."
         )
+    typer.echo(
+        f"warning: --allow-remote serves every command with no login; {LAPTOP_HINT}", err=True
+    )
 
 
 def _check_port(port: int) -> None:
@@ -398,6 +409,11 @@ def add(app: typer.Typer) -> None:
         typer.echo(banner_text, err=True)
         scheme = "https" if tls_cert is not None else "http"
         typer.echo(_export_line(scheme, advertised_host, final_port), err=True)
+        typer.echo(
+            "  laptop: open the address above in a browser and type a code from: "
+            "vth remote pair --scope operator",
+            err=True,
+        )
 
         # Step 7: Run uvicorn
         try:

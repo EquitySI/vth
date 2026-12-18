@@ -13,6 +13,9 @@ remote_app = typer.Typer(help="Manage remote companion devices and pairing.", no
 
 __all__ = ["add"]
 
+#: The scopes ``remote pair`` makes codes for; ``worker`` codes come from ``vth nodes pair-code``.
+PAIR_SCOPES = ("mobile", "operator")
+
 
 def add(app: typer.Typer) -> None:
     app.add_typer(remote_app, name="remote")
@@ -30,8 +33,12 @@ def add(app: typer.Typer) -> None:
         port: Annotated[
             int | None, typer.Option(help="Advertised port if server not running.")
         ] = None,
+        scope: Annotated[
+            str,
+            typer.Option(help="mobile: a phone (the default); operator: a laptop's browser."),
+        ] = "mobile",
     ) -> Result:
-        """Create a pairing code and show the link a phone opens."""
+        """Create a pairing code and show the link a phone or a laptop opens."""
         from vector_trading.services.remote import pairing, remote_dir
         from vector_trading.services.remote.address import classify
         from vector_trading.services.remote.link import build_link, build_short_link
@@ -39,6 +46,8 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.remote.store import RemoteStore, check_code_ttl
 
         check_code_ttl(ttl)
+        if scope not in PAIR_SCOPES:
+            raise ConfigError("--scope must be mobile or operator")
         if label is not None and len(label) > 64:
             raise ConfigError("--label must be at most 64 characters")
 
@@ -83,13 +92,15 @@ def add(app: typer.Typer) -> None:
         # Build both links first: a bad address must not end the code on show.
         try:
             link = build_short_link(scheme, adv_host, adv_port)
+            if scope == "operator":  # a laptop opens the web UI, which asks for the code
+                link = link.removesuffix("/pair") + "/"
             app_link = build_link(adv_host, adv_port, name, fp=fp)
         except ValueError as exc:
             raise ConfigError(str(exc)) from None
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
-        code_rec = store.create_code(ttl_seconds=ttl, label=label)
+        code_rec = store.create_code(ttl_seconds=ttl, label=label, scope=scope)
         code_display = pairing.format_code(code_rec.code)
 
         data = {
@@ -115,14 +126,16 @@ def add(app: typer.Typer) -> None:
                 ("Link", link),
                 ("Code", code_display),
                 ("Expires", f"{code_rec.expires} (in {ttl // 60} min)"),
-                ("Server", f"{name} ({link.removesuffix('/pair')})"),
+                ("Server", f"{name} ({link.removesuffix('/pair').removesuffix('/')})"),
             ]
         )
-        body_parts = [
-            rec_text,
-            'On the phone: open the link, or open the app and tap "Pair with a PC".'
-            " Then type the code.",
-        ]
+        where = (
+            "On the laptop: open the link in a browser and type the code."
+            if scope == "operator"
+            else 'On the phone: open the link, or open the app and tap "Pair with a PC".'
+            " Then type the code."
+        )
+        body_parts = [rec_text, where]
         if not server_running:
             body_parts.insert(0, render.warning("no remote server is running for this home yet"))
         text_out = "\n\n".join(body_parts)
