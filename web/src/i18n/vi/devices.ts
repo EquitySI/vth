@@ -15,7 +15,6 @@ export const devices: Readonly<Record<string, string>> = {
   "Code, typed in the laptop's browser":
     "Mã, nhập trong trình duyệt của laptop",
   "On the laptop, open the address in a browser. It shows a sign-in page: type the code there.": "Trên laptop, mở địa chỉ trong trình duyệt. Trang đăng nhập hiện ra: nhập mã ở đó.",
-  "Desktop app": "Ứng dụng máy tính",
   "Laptop": "Laptop",
   "Pair a laptop": "Ghép laptop",
   "Paired: {}": "Đã ghép: {}",
