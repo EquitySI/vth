@@ -139,6 +139,7 @@ exists, has its text and JSON form and a test.
 | paper | `paper start` | G | S | [x] |
 | paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
 | chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [x] |
+| chat | `chat harnesses` rows gain `provider_id`, `state` (`ready`, `needs-login` after a turn failed for its sign-in, `not-installed`), `hint`, `models` (the driver's fixed list, or the list `chat models` cached; `models_source` `static`, `cache` or `none`; no harness program is started), `efforts`, `default_effort` and `color` (the token `harness.<id>`); `chat harnesses set --effort` sets the effort a new session starts with (checked against the known efforts; empty removes it). A chat's `/model` and `/effort` are `chat sessions harness ID --model --reasoning` | G | | [x] |
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2) | G | | [x] |
 | chat | `chat search` | G | | [x] |
 | chat | `chat send` | G | S | [x] |
@@ -148,6 +149,7 @@ exists, has its text and JSON form and a test.
 | remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots soul show`, `set`, `reset`; `bots profile show`; `bots templates list`, `show`; `bots skills list`, `show`, `set`, `delete`; `bots shared-skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
+| bots | `bots skills list` items gain `overridden: null`, and `hidden` lists the shared and built-in skills a higher source hides (own, then shared, then built in), each with `overridden` set to the winning source; deleting a shared skill is `bots shared-skills delete`, which the Father asks the person to run | G | | [x] |
 | bots | `bots migrate` ([Spec 39](39_BOT_DOCK.md) section 5; not a gateway command) | | | [x] |
 | departments | `departments list`, `show`, `create`, `edit`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.4) | G | | [x] |
 | bots schedules | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `preview`, `status`, `config` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10) | G | | [x] |

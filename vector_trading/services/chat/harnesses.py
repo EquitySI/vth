@@ -259,6 +259,8 @@ class HarnessConfig:
     extra_args: list[str] = field(default_factory=list)
     #: The folder the harness is installed in or keeps its settings in (Spec 29 section 3 rule 6).
     home: str | None = None
+    #: The effort (reasoning level) a new chat session starts with; empty: the harness's own.
+    default_effort: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -267,6 +269,8 @@ class HarnessConfig:
             "default_model": self.default_model,
             "extra_args": self.extra_args,
         }
+        if self.default_effort:
+            data["default_effort"] = self.default_effort
         if self.home is not None:
             data["home"] = self.home
         return data
@@ -279,6 +283,7 @@ class HarnessConfig:
             default_model=str(data.get("default_model", "")),
             extra_args=list(data.get("extra_args") or []),
             home=str(data["home"]) if data.get("home") else None,
+            default_effort=str(data.get("default_effort") or ""),
         )
 
 
@@ -309,6 +314,7 @@ class HarnessInfo:
     extra_args: list[str]
     login_hint: str | None = None
     last_turn: dict[str, Any] | None = None
+    meta: dict[str, Any] = field(default_factory=dict)  # harness_meta.meta
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -323,6 +329,7 @@ class HarnessInfo:
             "extra_args": self.extra_args,
             "login_hint": self.login_hint,
             "last_turn": self.last_turn,
+            **self.meta,
         }
 
 
@@ -448,11 +455,12 @@ def get_driver(name: str) -> Driver:
 
 
 def list_harnesses(
-    config: ChatConfig, turns: dict[str, dict[str, Any]] | None = None
+    config: ChatConfig, turns: dict[str, dict[str, Any]] | None = None, home: Path | None = None
 ) -> list[HarnessInfo]:
     """List all known harnesses with detection and configuration status.
 
     ``turns`` (from ``load_turns``) fills each row's ``last_turn``; without it every one is null.
+    ``home`` adds the fields of ``harness_meta`` (models from its cache).
     """
     turns = turns or {}
     result: list[HarnessInfo] = []
@@ -492,9 +500,16 @@ def list_harnesses(
                 extra_args=extra_args,
                 login_hint=LOGIN_HINTS.get(name),
                 last_turn=turns.get(name),
+                meta=_meta(driver, status, path, version, turns.get(name), h_cfg, home),
             )
         )
     return result
+
+
+def _meta(*args: Any) -> dict[str, Any]:
+    from vector_trading.services.chat import harness_meta  # it imports this module
+
+    return harness_meta.row_meta(*args)
 
 
 def check_argv_value(value: str | None, label: str) -> None:
@@ -518,11 +533,13 @@ def update_harness_config(
     enabled: bool | None = None,
     extra_args: list[str] | None = None,
     home: str | None = None,
+    effort: str | None = None,
 ) -> HarnessInfo:
     """Update settings for a harness and persist to harnesses.json.
 
-    An empty ``home`` removes the setting."""
+    An empty ``home`` or ``effort`` removes the setting."""
     check_argv_value(model, "--model")
+    check_argv_value(effort, "--effort")
     driver = get_driver(name)
     cfg = load_config(config_path)
     h_cfg = cfg.harnesses.get(name, HarnessConfig())
@@ -537,6 +554,8 @@ def update_harness_config(
         h_cfg.extra_args = extra_args
     if home is not None:
         h_cfg.home = home.strip() or None
+    if effort is not None:
+        h_cfg.default_effort = effort.strip()
 
     cfg.harnesses[name] = h_cfg
     save_config(config_path, cfg)
@@ -571,5 +590,6 @@ def update_harness_config(
         ),
         extra_args=h_cfg.extra_args,
         login_hint=LOGIN_HINTS.get(name),
-        last_turn=_read_turns(config_path.with_name(STATUS_FILE)).get(name),
+        last_turn=(turn := _read_turns(config_path.with_name(STATUS_FILE)).get(name)),
+        meta=_meta(driver, status, resolved_path, version, turn, h_cfg, config_path.parent.parent),
     )

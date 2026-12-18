@@ -32,7 +32,7 @@ def _harnesses_list_impl(env: Env) -> Result:
 
     home = env.settings.home
     cfg = load_config(get_config_path(home))
-    rows = [h.to_dict() for h in list_harnesses(cfg, load_turns(home))]
+    rows = [h.to_dict() for h in list_harnesses(cfg, load_turns(home), home)]
     cols = [
         ("name", "Name", "l"),
         ("display_name", "Display Name", "l"),
@@ -40,6 +40,7 @@ def _harnesses_list_impl(env: Env) -> Result:
         ("version", "Version", "l"),
         ("path", "Path", "l"),
         ("default_model", "Default Model", "l"),
+        ("state", "State", "l"),
         ("enabled", "Enabled", "l"),
     ]
     return Result("vt.chat.harnesses.v1", {"items": rows}, render.table(rows, cols))
@@ -118,6 +119,8 @@ def _resolve_new_session_params(
     selected_reasoning = (
         reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
     )
+    if selected_reasoning is None and h_cfg is not None and h_cfg.default_effort:
+        selected_reasoning = h_cfg.default_effort
     _check_stored(selected_model, selected_reasoning)
     return h_name, driver, h_cfg, selected_model, selected_reasoning
 
@@ -292,6 +295,10 @@ def add(app: typer.Typer) -> None:
         model: Annotated[
             str | None, typer.Option("--model", "-m", help="Default model ID.")
         ] = None,
+        effort: Annotated[
+            str | None,
+            typer.Option("--effort", help="Default effort of a new session (empty removes it)."),
+        ] = None,
         enable: Annotated[
             bool | None,
             typer.Option("--enable/--disable", help="Enable or disable this harness."),
@@ -326,6 +333,10 @@ def add(app: typer.Typer) -> None:
             local_program_setting("chat harnesses set", "--arg", "-a", arg, fix)
 
         config_path = get_config_path(env.settings.home)
+        if effort and effort.strip():
+            from vector_trading.services.chat.harness_meta import check_effort
+
+            check_effort(env.settings.home, name, effort.strip())
         info = update_harness_config(
             config_path,
             name=name,
@@ -334,6 +345,7 @@ def add(app: typer.Typer) -> None:
             enabled=enable,
             extra_args=arg,
             home=harness_home,
+            effort=effort,
         )
         record = render.record(list(info.to_dict().items()))
         return Result("vt.chat.harness_set.v1", info.to_dict(), record)
