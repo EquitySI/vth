@@ -230,6 +230,5 @@ export const devices: Readonly<Record<string, string>> = {
     "https://HOST:PORT, ví dụ https://100.101.102.103:8765.",
   "Write a name: the main lists this computer by it.": "Nhập tên: máy chính liệt kê máy này theo tên đó.",
   "At most 64 characters.": "Tối đa 64 ký tự.",
-  "Device id": "Mã thiết bị",
   "Main": "Máy chính",
 };
