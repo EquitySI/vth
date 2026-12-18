@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTransport, type Envelope, type Transport } from "../src/api/transport";
 import { I18nProvider } from "../src/lib/i18n";
 import { Paper } from "../src/pages/Paper";
-import { Studio } from "../src/pages/Studio";
+import { AlphaPageRoute } from "../src/screens/alpha-detail/AlphaPageRoute";
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -66,7 +66,7 @@ function mount(path: string, initial: string) {
   const router = createMemoryRouter(
     [{ path, element: (
       <>
-        {path.startsWith("/research/alphas") ? <Studio /> : <Paper />}
+        {path.startsWith("/research/alphas") ? <AlphaPageRoute /> : <Paper />}
         <Probe />
       </>
     ) }],
@@ -89,14 +89,14 @@ beforeEach(() => {
 });
 afterEach(() => setTransport(null));
 
-describe("Studio keeps the run in the address", () => {
+describe("The Code tab of the alpha page keeps the run in the address", () => {
   it("writes ?run= when a backtest finishes", async () => {
-    mount("/research/alphas/:name", "/research/alphas/sample");
+    mount("/research/alphas/:name", "/research/alphas/sample?tab=code");
     const run = await screen.findByRole("button", { name: "Run backtest" });
     await waitFor(() => expect(run).toBeEnabled());
-    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample");
+    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?tab=code");
     fireEvent.click(run);
-    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?run=run-new"));
+    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?tab=code&run=run-new"));
     expect(streamed).toHaveLength(1);
   });
 

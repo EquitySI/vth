@@ -367,11 +367,16 @@ describe("the addresses of today", () => {
     await table();
   });
 
-  it("writes the alpha that a row opens as `open=` and takes it away when the dialog closes", async () => {
+  it("opens the page of the alpha a row opens, on the PC", async () => {
     open();
     await table();
     fireEvent.click(screen.getByRole("button", { name: /Open alpha mom_demo/ }));
-    await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_demo"), { timeout: 4000 });
+    expect(await screen.findByText("the studio")).toBeInTheDocument();
+  });
+
+  it("takes `open=` away when the dialog of an old link closes", async () => {
+    open("/research/alphas?open=mom_demo");
     await dialog();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
@@ -446,7 +451,7 @@ describe("the detail of an alpha", () => {
     expect(callsOf("runs series")).toEqual([]);
     const empty = within(box).getByText("No backtest of this alpha yet").closest("div") as HTMLElement;
     fireEvent.click(within(empty).getByRole("button", { name: "Open in Studio" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/fresh_demo"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/fresh_demo?tab=code"));
   });
 
   it("puts the alpha in the pool address with Add to pool, and takes it out with Remove from pool", async () => {

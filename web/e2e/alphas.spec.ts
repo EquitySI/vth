@@ -24,6 +24,25 @@ const SEEDED = [
   { name: REVERSION, template: "mean_reversion" },
 ];
 
+const DECLARED = "e2e_setup";
+const DECLARED_SOURCE = `"""A momentum alpha with a run setup."""
+
+from vector_trading import DataFrame, Series, register_alpha, ta
+
+
+@register_alpha(
+    name="${DECLARED}",
+    lookback=20,
+    ranges={
+        "window": {"min": 5, "max": 40, "step": 5, "grid": [10, 20]},
+        "scale": {"min": 0.5, "max": 2.0, "step": 0.5},
+    },
+)
+def ${DECLARED}(df: DataFrame, window: int = 10, scale: float = 1.0) -> Series:
+    """Buys when the close is above its moving average."""
+    return (df["close"] > ta.ts_sma(df["close"], window)) * scale
+`;
+
 let before: { alphas: string[]; runs: string[] } | null = null;
 
 test.beforeAll(async ({ request }) => {
@@ -34,6 +53,10 @@ test.beforeAll(async ({ request }) => {
     expect((await cli(request, ["backtest", "--alpha", name, "--dataset", "sample_panel"])).ok()).toBeTruthy();
   }
   expect((await cli(request, ["alphas", "new", "e2e_universe", "--template", "cross_sectional", "--data", JSON.stringify(UNIVERSE)])).ok()).toBeTruthy();
+  // An alpha that declares its ranges, with one backtest on the sample dataset (the dataset its Setup then reads).
+  const saved = await request.post("/api/v1/cli", { data: { argv: ["alphas", "save", DECLARED, "-"], stdin: DECLARED_SOURCE } });
+  expect((await saved.json()).ok).toBeTruthy();
+  expect((await cli(request, ["backtest", "--alpha", DECLARED, "--dataset", "sample_panel"])).ok()).toBeTruthy();
 });
 
 // The alphas and runs this file made go when it is done, so the other specs find the home as it was.
@@ -97,9 +120,8 @@ test("search and sort stay in the address, and the addresses of today still work
 
 test("the detail shows the description, the latest run with its curve, the parameters, the source and the runs", async ({ page }) => {
   const outside = watchOutside(page);
-  await page.goto("/research/alphas");
-  await page.getByRole("button", { name: /Open alpha e2e_momentum/ }).click();
-  await expect(page).toHaveURL(/\/alphas\?open=e2e_momentum$/);
+  // On the PC a row opens the alpha's page; the detail is the dialog of an `?open=` link.
+  await page.goto("/research/alphas?open=e2e_momentum");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Latest backtest")).toBeVisible();
   await expect(dialog.getByRole("img", { name: /Equity/ })).toBeVisible();
@@ -250,7 +272,7 @@ test("new alpha with no network: a local dataset is listed, a symbol is chosen a
   await expect(create).toBeEnabled();
   await shot(page, "new-alpha-offline-picked");
   await create.click();
-  await expect(page).toHaveURL(/\/alphas\/offline_panel$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/alphas\/offline_panel\?tab=code$/, { timeout: 30_000 });
 
   // The alpha exists, and carries the symbols picked as the instruments it reads
   const shown = (await (await cli(request, ["alphas", "show", "offline_panel"])).json()).data as { data: { instruments: string[]; interval: string } };
@@ -284,4 +306,103 @@ test("the theme switch sets light and dark and the sidebar hides", async ({ page
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
   await page.getByRole("button", { name: "Show sidebar" }).click();
+});
+
+// -- the alpha page (`/research/alphas/:name`): Results, Setup and Optimize; Code hidden ---------------------------------
+
+const tabs = (page: Page) => page.getByRole("tablist");
+
+test("a library row opens the alpha's page on Results: the latest backtest with its three curves, and its runs", async ({ page }) => {
+  const outside = watchOutside(page);
+  await page.goto("/research/alphas");
+  await page.getByRole("button", { name: /Open alpha e2e_momentum/ }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_momentum$/);
+  await expect(page.getByRole("heading", { level: 1, name: "e2e_momentum" })).toBeVisible();
+  await expect(tabs(page).getByRole("tab")).toHaveText(["Results", "Setup", "Optimize"]);
+  await expect(page.getByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Latest result of e2e_momentum" })).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Cumulative return/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("img", { name: /^Drawdown/ })).toBeVisible();
+  await expect(page.getByRole("img", { name: /one bar for each trading day/ })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Runs of e2e_momentum" })).toBeVisible();
+  // the tab's body is the page: it does not scroll on its own
+  expect(await page.getByRole("tabpanel").evaluate((panel) => getComputedStyle(panel).overflowY)).not.toMatch(/auto|scroll/);
+  await shot(page, "page-results");
+  await page.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first().click();
+  await expect(page).toHaveURL(/\/research\/runs\/[0-9a-f]{16}$/);
+  expect(outside).toEqual([]);
+});
+
+test("the code stays hidden until the menu opens it", async ({ page }) => {
+  await page.goto("/research/alphas/e2e_momentum");
+  await expect(tabs(page)).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Code" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More about this alpha" }).click();
+  await page.getByRole("menuitem", { name: "Show the code" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/e2e_momentum\?tab=code$/);
+  await expect(page.getByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 30_000 });
+});
+
+test("Setup reads the declaration, refuses a period that ends before it starts, and runs the matrix", async ({ page }) => {
+  const outside = watchOutside(page);
+  await page.goto(`/research/alphas/${DECLARED}?tab=setup`);
+  const params = page.getByRole("table", { name: "Params" });
+  await expect(params).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("checkbox", { name: "Grid of window" })).toBeChecked();
+  await expect(page.getByLabel("Grid of window, from")).toHaveValue("10");
+  await expect(page.getByLabel("Grid of window, to")).toHaveValue("20");
+  await expect(page.getByText("3 combinations")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Run matrix" })).toContainText("Every symbol");
+  await expect(page.getByText("Passed")).toBeVisible();
+  await shot(page, "page-setup");
+  // the engine refuses a period that ends before it starts: Run is off until it is put back
+  const end = page.getByRole("textbox", { name: "End", exact: true });
+  const kept = await end.inputValue();
+  await end.fill("2024-01-01");
+  await expect(page.getByText("Refused").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Run grid" })).toBeDisabled();
+  await shot(page, "page-setup-refused");
+  await end.fill(kept);
+  await expect(page.getByText("Passed")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Run grid" }).click();
+  const matrix = page.getByRole("table", { name: "Run matrix" });
+  await expect(matrix.getByText("Best of 3 trials")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("The run is done: 3 backtests stored.")).toBeVisible();
+  await shot(page, "page-setup-matrix");
+  // the runs it stored are on Results
+  await page.getByRole("tab", { name: "Results" }).click();
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}$`));
+  await expect(page.getByRole("table", { name: `Runs of ${DECLARED}` }).getByText("New").first()).toBeVisible({ timeout: 30_000 });
+  expect(outside).toEqual([]);
+});
+
+test("Optimize fills the form from the declared ranges, asks first above the cap, and starts", async ({ page }) => {
+  const outside = watchOutside(page);
+  await page.goto(`/research/alphas/${DECLARED}?tab=optimize`);
+  await expect(page.getByRole("table", { name: "Parameters to search" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByLabel("window from")).toHaveValue("10");
+  await expect(page.getByLabel("window to")).toHaveValue("20");
+  await expect(page.getByLabel("window step")).toHaveValue("5");
+  await expect(page.getByLabel("Value of scale")).toHaveValue("1");
+  await expect(page.getByText("int, default 10, 5 to 40 step 5")).toBeVisible();
+  const start = page.getByRole("button", { name: "Start" });
+  await expect(start).toBeEnabled({ timeout: 30_000 });
+  await shot(page, "page-optimize");
+  // a grid above the cap asks first; Change the grid closes the question and starts nothing
+  await page.getByLabel("window step").fill("1");
+  await page.getByLabel("window to").fill("400");
+  await expect(page.getByText("391 combinations", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await start.click();
+  const dialog = page.getByRole("dialog", { name: "Run 391 trials?" });
+  await expect(dialog).toBeVisible();
+  await shot(page, "page-optimize-cap");
+  await dialog.getByRole("button", { name: "Change the grid" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByLabel("window to").fill("20");
+  await page.getByLabel("window step").fill("5");
+  await expect(start).toBeEnabled({ timeout: 30_000 });
+  await start.click();
+  await expect(page).toHaveURL(/\/research\/optimize\/[0-9a-f]{16}$/, { timeout: 60_000 });
+  expect(outside).toEqual([]);
 });

@@ -144,7 +144,7 @@ function Probe() {
   );
 }
 
-function open(address = "/research/alphas/momo", over: Partial<Pc> = {}) {
+function open(address = "/research/alphas/momo?tab=code", over: Partial<Pc> = {}) {
   editor.props.length = 0;
   pc = {
     universe: UNIVERSE,
@@ -206,13 +206,13 @@ describe("opening the file", () => {
   });
 
   it("says there is no file for an alpha that does not exist", async () => {
-    open("/research/alphas/gone", { fails: { "alphas show": fail("ALPHA_NOT_FOUND", "no alpha named 'gone'") } });
-    expect(await screen.findByText("There is no file for gone")).toBeInTheDocument();
+    open("/research/alphas/gone?tab=code", { fails: { "alphas show": fail("ALPHA_NOT_FOUND", "no alpha named 'gone'") } });
+    expect(await screen.findByText("There is no alpha named gone")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New alpha" })).toBeInTheDocument();
   });
 
   it("an alpha with no universe reads a dataset it is given, and sends it with --dataset", async () => {
-    open("/research/alphas/momo", { universe: null });
+    open("/research/alphas/momo?tab=code", { universe: null });
     await ready();
     expect(await screen.findByText(/no data of its own/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change data" })).toBeNull();
@@ -254,7 +254,7 @@ describe("the editor keeps what is typed (#623)", () => {
 
   it("saves once on a double press", async () => {
     let release = (): void => undefined;
-    open("/research/alphas/momo", { gates: { "alphas save": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/alphas/momo?tab=code", { gates: { "alphas save": () => new Promise<void>((resolve) => (release = resolve)) } });
     await ready();
     await screen.findByRole("heading", { name: "momo" });
     await type("typed text");
@@ -268,7 +268,7 @@ describe("the editor keeps what is typed (#623)", () => {
   });
 
   it("says the file changed on disk when the save is refused, and reads it again on Reload the file", async () => {
-    open("/research/alphas/momo", { fails: { "alphas save": fail("CONFIG_ERROR", "momo.py changed on disk since you opened it. Reload it before saving.") } });
+    open("/research/alphas/momo?tab=code", { fails: { "alphas save": fail("CONFIG_ERROR", "momo.py changed on disk since you opened it. Reload it before saving.") } });
     await ready();
     await screen.findByRole("heading", { name: "momo" });
     await type("typed text");
@@ -305,7 +305,7 @@ describe("Change data", () => {
   });
 
   it("offers no profile while the markets are of two currencies, and Run says why", async () => {
-    open("/research/alphas/momo", { answer: { profiles: [], currency: null }, markets: [market("binance_spot", "Binance"), market("dnse_stock", "DNSE", { type: "stock", currency: "VND" })] });
+    open("/research/alphas/momo?tab=code", { answer: { profiles: [], currency: null }, markets: [market("binance_spot", "Binance"), market("dnse_stock", "DNSE", { type: "stock", currency: "VND" })] });
     await ready();
     press("Change data");
     const dialog = await screen.findByRole("dialog", { name: "Data of momo" });
@@ -317,7 +317,7 @@ describe("Change data", () => {
 
   it("keeps the dialog's Use this data from sending twice", async () => {
     let release = (): void => undefined;
-    open("/research/alphas/momo", { gates: { "alphas save --data": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/alphas/momo?tab=code", { gates: { "alphas save --data": () => new Promise<void>((resolve) => (release = resolve)) } });
     await ready();
     press("Change data");
     const dialog = await screen.findByRole("dialog", { name: "Data of momo" });
@@ -375,7 +375,7 @@ describe("risk controls", () => {
     expect(argv).not.toContain("--dataset");
     expect(stdin).toBe("typed text");
     expect(JSON.parse(argv[argv.indexOf("--risk") + 1] ?? "{}")).toEqual({ stop_loss_pct: 0.03 });
-    expect(address()).toBe("/research/alphas/momo");
+    expect(address()).toBe("/research/alphas/momo?tab=code");
   });
 
   it("takes no second press while the comparison is out", async () => {
@@ -411,9 +411,9 @@ describe("running", () => {
     open();
     await ready();
     await screen.findByRole("heading", { name: "momo" });
-    expect(address()).toBe("/research/alphas/momo");
+    expect(address()).toBe("/research/alphas/momo?tab=code");
     press("Run backtest");
-    await waitFor(() => expect(address()).toBe("/research/alphas/momo?run=r_new"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/momo?tab=code&run=r_new"));
     expect(await screen.findByText("Saved as run r_new.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open run r_new" })).toBeInTheDocument();
   });
@@ -432,11 +432,11 @@ describe("running", () => {
     await ready();
     await screen.findByRole("heading", { name: "momo" });
     fireEvent.click(screen.getByRole("tab", { name: "Output" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/momo?panel=output"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/momo?tab=code&panel=output"));
   });
 
   it("blocks Run while Lint finds an error, and says which", async () => {
-    open("/research/alphas/momo", { lint: [{ line: 3, column: 4, severity: "error", code: "banned-import", message: "import os is banned" }] });
+    open("/research/alphas/momo?tab=code", { lint: [{ line: 3, column: 4, severity: "error", code: "banned-import", message: "import os is banned" }] });
     await ready();
     expect(await screen.findByText(/Run backtest is off\. Fix the error under Problems first\./, undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run backtest" })).toBeDisabled();
@@ -446,7 +446,7 @@ describe("running", () => {
   });
 
   it("offers the command that fetches a symbol the run needs, when the run is refused for it", async () => {
-    open("/research/alphas/momo", { runEnds: { ok: false, message: "bybit_spot_1d lacks BTCUSDT. Run: vth data refresh bybit_spot_1d" } });
+    open("/research/alphas/momo?tab=code", { runEnds: { ok: false, message: "bybit_spot_1d lacks BTCUSDT. Run: vth data refresh bybit_spot_1d" } });
     await ready();
     await screen.findByRole("heading", { name: "momo" });
     press("Run backtest");
@@ -456,7 +456,7 @@ describe("running", () => {
   });
 
   it("lists the chosen symbols a dataset does not hold, with the dataset to download", async () => {
-    open("/research/alphas/momo", { markets: [market("binance_spot", "Binance"), market("bybit_spot", "Bybit", { downloaded: { "1d": [], "1m": [] } })] });
+    open("/research/alphas/momo?tab=code", { markets: [market("binance_spot", "Binance"), market("bybit_spot", "Bybit", { downloaded: { "1d": [], "1m": [] } })] });
     await ready();
     expect(await screen.findByText("2 symbols are not downloaded")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Download bybit_spot_1d" }));
@@ -477,7 +477,7 @@ describe("running", () => {
 describe("loading and updating", () => {
   it("draws the editor, the checks and the run setup as loading parts with their names on the first read", async () => {
     let release = (): void => undefined;
-    open("/research/alphas/momo", { gates: { "alphas source": () => new Promise<void>((resolve) => (release = resolve)) } });
+    open("/research/alphas/momo?tab=code", { gates: { "alphas source": () => new Promise<void>((resolve) => (release = resolve)) } });
     expect(await screen.findByRole("status", { name: "Opening the editor" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the checks" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the run setup" })).toBeInTheDocument();
@@ -487,7 +487,7 @@ describe("loading and updating", () => {
   });
 
   it("keeps the editor and the data on a second read and says Updating after 250 ms", async () => {
-    open("/research/alphas/momo", { fails: { "alphas save": fail("CONFIG_ERROR", "momo.py changed on disk since you opened it. Reload it before saving.") } });
+    open("/research/alphas/momo?tab=code", { fails: { "alphas save": fail("CONFIG_ERROR", "momo.py changed on disk since you opened it. Reload it before saving.") } });
     await ready();
     await screen.findByRole("heading", { name: "momo" });
     await type("typed text");
