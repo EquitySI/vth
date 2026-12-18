@@ -340,12 +340,15 @@ def _typed_on_a_terminal(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> No
 
 
 @pytest.fixture
-def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cli:
+def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cli]:
     """A copy of the sample home, so that no command sees another's changes."""
+    from vector_trading.host import registry
+
     home = tmp_path / "home"
     shutil.copytree(sample["home"], home)
     monkeypatch.setenv("VT_HOME", str(home))
-    return Cli(home)
+    yield Cli(home)
+    registry.clear()  # an alpha a command registered must not reach a later test's home
 
 
 def _seed_market_lists(home: Path) -> None:

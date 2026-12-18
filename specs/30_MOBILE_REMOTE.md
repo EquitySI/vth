@@ -6,6 +6,7 @@
 | **Milestone** | M4 (remote server and app), M5 (TLS, release) |
 | **Decisions** | [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (mobile app as a remote), M-1 to M-9 below, [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
+| **Addendum** | [Spec 42](42_DISTRIBUTED_MODE.md) (distributed mode, [D-140](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the platforms `laptop`, `desktop` and `worker` and the scopes `operator` and `worker` in `remote.sqlite3` version 2 (replaces the `CHECK`s of section 3.8), `vth remote pair --scope` `mobile` or `operator` (section 5.6), the web UI and the sign-in page `POST /pair/laptop` for a laptop (sections 3.2 and 3.9), the desktop app as a remote, and `vth serve --node`. Where this spec and Spec 42 differ, Spec 42 holds. |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
 | **Planned** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14 is built on the PC for the alerts store, its two commands and the run and paper alerts ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its live, sign-in and examples alerts and the app's screens are still planned. The rest of this row is not built; the sections they replace stay true until a build card lands them. |
 
@@ -836,7 +837,10 @@ the `mobile` scope (4.2) and every bot scope refuse them. They take the runner's
 `--json`, `--home` and `--quiet`, and reject `--ndjson` like every non-streaming command. Errors are
 `ConfigError`.
 
-**`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]`** (`vt.remote.pair.v2`)
+**`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N] [--scope mobile|operator]`** (`vt.remote.pair.v2`)
+
+`--scope` (default `mobile`) is the addendum of [Spec 42](42_DISTRIBUTED_MODE.md) section 3.2: `operator` makes a code
+for a laptop's browser or the desktop app, and its `link` is the server's root.
 
 - `--ttl` default 300, range 60 to 900. `--label` at most 64 characters (stored with the code and
   copied to the device).

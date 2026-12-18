@@ -4,6 +4,7 @@
 |---|---|---|
 | [`MIGRATING_TO_VTH.md`](MIGRATING_TO_VTH.md) | Existing users, after the rename | What to change for the new names: the `vth` command, links, bots, the terminal UI and desktop app, Docker Compose and repository URLs |
 | [`server_access.md`](server_access.md) | Users and operators of `vth serve` | Who can reach the server, how to allow a host name or an origin, proxies, refused reads of `/api/`, the stated gaps, and upgrading older installs |
+| [`distributed_mode.md`](distributed_mode.md) | Operators of a main with compute workers, laptops or the desktop app | Add a worker, run a job on it with `--on`, pair a laptop or the desktop app, recover a lost worker, remove one |
 | [`live_export.md`](live_export.md) | Users who connect other apps or AI clients to `vth serve` | Export keys, the live stream for web pages and scripts, MCP, another machine, revoking and usage, and every field that leaves the app |
 | [`database.md`](database.md) | UI and backend developers | The snapshot database schema, how to apply it, and the synthetic smoke data |
 | [`cli/`](cli/README.md) | Developers and AI agents who **implement** or **drive** the `vth` command line | Every command, flag, input, output (text and JSON), exit code, schema and build rule |
