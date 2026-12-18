@@ -20,7 +20,6 @@ export const agents: Readonly<Record<string, string>> = {
   "The session was not started": "Chưa bắt đầu được phiên",
   "Use": "Dùng",
   // the Skills tab
-  "{n} of {n} shown": "Đang hiện {1} trên {2}",
   "{n} of {n} skill in use.": "Đang dùng {1} trên {2} kỹ năng.",
   "{n} of {n} skills in use.": "Đang dùng {1} trên {2} kỹ năng.",
   "Shared {n} of {n}.": "Dùng chung {1} trên {2}.",
