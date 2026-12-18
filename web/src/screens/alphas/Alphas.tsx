@@ -66,13 +66,16 @@ export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: o
     );
   };
 
-  const open = (name: string) => {
-    if (platform === "pc" || widthClass === "tablet") {
+  // From the library the PC opens the alpha's own page (`/research/alphas/:name`) and a tablet shows it beside the
+  // list. A member of the pool opens over the pool on the PC, so the pool stays in view.
+  const openIn = (overPc: boolean) => (name: string) => {
+    if (platform === "pc" ? overPc : widthClass === "tablet") {
       dispatch({ type: "open", name });
     } else {
       onNavigate(`/research/alphas/${encodeURIComponent(name)}`);
     }
   };
+  const open = openIn(false);
 
   useAddressSync(
     alphasAddressOf(model),
@@ -115,7 +118,7 @@ export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: o
                 now={now}
                 onAdd={(name) => act({ type: "addToPool", name })}
                 onRemove={(name) => act({ type: "removeFromPool", name })}
-                onOpenAlpha={open}
+                onOpenAlpha={openIn(true)}
                 onLibrary={() => act({ type: "tab", tab: "library" })}
                 {...(weighted ? { extra: weighted } : {})}
               />

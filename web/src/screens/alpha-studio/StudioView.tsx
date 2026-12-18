@@ -12,7 +12,6 @@ import {
   KeyValue,
   Notice,
   ProgressBar,
-  Screen,
   Select,
   Skeleton,
   Spinner,
@@ -33,6 +32,7 @@ import { formatCount, plural } from "../shared/format";
 import { Missing, UniversePicker } from "../universe-shared/UniversePicker";
 import { datasetsLine, filterWords, resolveUniverse } from "../universe-shared/resolve";
 import { StudioEditor } from "./StudioEditor";
+import { Frame } from "./StudioFrame";
 import {
   PROBLEM_PAGE,
   errorCount,
@@ -85,6 +85,8 @@ export interface StudioViewProps {
   onRetry: () => void;
   /** Go to an address of this app: the library, the run, New alpha. */
   onAddress: (address: string) => void;
+  /** The Code tab of the alpha page: the page holds the title, so the Studio draws its content only. */
+  embedded?: boolean | undefined;
 }
 
 export function StudioView(props: StudioViewProps) {
@@ -92,7 +94,7 @@ export function StudioView(props: StudioViewProps) {
   const data = state.data;
   if (state.status === "loading") {
     return (
-      <Screen title={name} subtitle="Opening the file">
+      <Frame embedded={props.embedded} title={name} subtitle="Opening the file">
         <Columns
           ratio="2:1"
           main={
@@ -103,13 +105,13 @@ export function StudioView(props: StudioViewProps) {
           }
           side={<Skeleton label="Loading the run setup" shape="rows" rows={5} />}
         />
-      </Screen>
+      </Frame>
     );
   }
   if ((state.status === "error" && !data) || !data) {
     const missing = state.error?.code === "ALPHA_NOT_FOUND";
     return (
-      <Screen title={name}>
+      <Frame embedded={props.embedded} title={name}>
         <Notice
           tone={missing ? "warning" : "danger"}
           title={missing ? `There is no file for ${name}` : `${name} did not open`}
@@ -118,7 +120,7 @@ export function StudioView(props: StudioViewProps) {
         >
           <ErrorText error={state.error} />
         </Notice>
-      </Screen>
+      </Frame>
     );
   }
   // Unsaved: what was typed differs from the file as it is on disk. The editor holds the text; this only compares it.
@@ -131,7 +133,8 @@ function Studio(props: StudioViewProps & { model: StudioModel; refreshing: boole
   const { model, local } = props;
   const { view } = model;
   return (
-    <Screen
+    <Frame
+      embedded={props.embedded}
       title={view.alpha}
       subtitle={`alphas/${view.alpha}.py${view.source_hash ? `, version ${view.source_hash}` : ""}`}
       aside={
@@ -160,7 +163,7 @@ function Studio(props: StudioViewProps & { model: StudioModel; refreshing: boole
           <Text>The code goes back to the file as it is on disk. What you changed here is lost. It cannot be undone.</Text>
         </Dialog>
       ) : null}
-    </Screen>
+    </Frame>
   );
 }
 

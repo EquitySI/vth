@@ -3,6 +3,7 @@ import type { StudioApi } from "../../design/contract/alphas";
 import type { ScreenState } from "../../design/contract/common";
 import type { MarketSymbols, UniverseApi } from "../../design/contract/universe";
 import { startUpdating } from "../../design/primitives/updating";
+import { pageAddress } from "../alpha-detail/pageModel";
 import { toErrorView, useResource } from "../shared/resource";
 import { readLocalMarkets } from "./client";
 import { exclusive, mergeMarkets } from "./localData";
@@ -23,7 +24,7 @@ export interface NewAlphaProps {
   localMarkets?: (signal: AbortSignal) => Promise<MarketSymbols[]>;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/research/alphas", "/research/alphas/gap_fade". */
+  /** Go to an address of this app: "/research/alphas", "/research/alphas/gap_fade?tab=code". */
   onNavigate: (address: string) => void;
 }
 
@@ -89,7 +90,7 @@ export function NewAlpha({ api, universe, localMarkets: readLocal = readLocalMar
       return;
     }
     api.create({ name: local.name, template: template.id, universe: local.universe }).then(
-      (made) => onNavigate(`/research/alphas/${encodeURIComponent(made.name)}`),
+      (made) => onNavigate(pageAddress(made.name, "code")),
       (error: unknown) => dispatch({ type: "failed", error: toErrorView(error) }),
     );
   };
