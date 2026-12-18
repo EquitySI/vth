@@ -12,7 +12,8 @@ import { forgetCurrencies } from "../src/screens/runs/client";
 
 // Optimize (S-11, Spec 16 section 18.11) on a fake PC: the form over `alphas library`, `profiles list`, `metrics list` and
 // `data list`; the combination count from `optimize --preview` (a FigureBar while it loads); the streamed `optimize` job;
-// the run page at `/research/optimize/:id` with its steps from `runs steps`; Start keeps its width and takes no second press.
+// the run page at `/research/optimize/:id` with its trials from `runs steps` and the curves of the best ones from
+// `runs export --step`; Start keeps its width and takes no second press. The form is at `/research/optimize/new`.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -64,6 +65,8 @@ const optimization = (over: Record<string, unknown> = {}, metrics: Record<string
 });
 
 const step = (index: number) => ({
+  id: `o_12345678#${index}`,
+  curve_run: index <= 5 ? "o_12345678" : null,
   index,
   params: { fast: 6 + 2 * index, slow: 21 },
   train: 1.6 - index * 0.2,
@@ -114,7 +117,12 @@ const transport: Transport = {
     if (key(argv) === "runs show") {
       return pc.run && pc.run.id === argv[2] ? ok({ run: pc.run, book: null }) : fail("STORE_ERROR", `run '${argv[2]}' was not found. List them with: vth runs list.`);
     }
-    if (key(argv) === "runs steps") return ok({ total: 2, page: 1, page_size: 25, objective: "sharpe_ratio", steps: [step(1), step(2)] });
+    if (key(argv) === "runs steps") return ok({ total: 2, page: 1, page_size: 200, objective: "sharpe_ratio", steps: [step(1), step(2)] });
+    if (key(argv) === "runs export") {
+      const rank = Number(argv[argv.indexOf("--step") + 1]);
+      const content = { datetime: ["2023-01-02T00:00:00Z", "2023-06-01T00:00:00Z", "2023-12-31T00:00:00Z"], equity: [10000, 10000 + 300 * rank, 10000 + 500 * rank] };
+      return ok({ what: "equity", content: JSON.stringify(content) });
+    }
     return fail("offline", "not served");
   },
   stream(argv, onEvent) {
@@ -139,7 +147,7 @@ function Probe() {
   );
 }
 
-function open(address = "/research/optimize", over: Partial<Pc> = {}) {
+function open(address = "/research/optimize/new", over: Partial<Pc> = {}) {
   pc = {
     calls: [],
     started: [],
@@ -237,7 +245,7 @@ describe("the form", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    open("/research/optimize", { gates: { "alphas library": () => held } });
+    open("/research/optimize/new", { gates: { "alphas library": () => held } });
     expect(await screen.findByLabelText("Loading the alphas and profiles")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the parameters")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the start")).toBeInTheDocument();
@@ -267,7 +275,7 @@ describe("the form", () => {
   });
 
   it("refuses a grid the server refuses, with its message, and keeps Start off", async () => {
-    open("/research/optimize", { preview: () => ok({ alpha: "ema_cross", combinations: 0, problem: "the grid has 9000 combinations; the limit is 500", sample: [] }) });
+    open("/research/optimize/new", { preview: () => ok({ alpha: "ema_cross", combinations: 0, problem: "the grid has 9000 combinations; the limit is 500", sample: [] }) });
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await screen.findByText(/the grid has 9000 combinations/i);
@@ -277,7 +285,7 @@ describe("the form", () => {
 
 describe("starting", () => {
   it("starts the streamed `optimize`, takes no second press and opens the run where it started", async () => {
-    open("/research/optimize", { held: [] });
+    open("/research/optimize/new", { held: [] });
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await waitFor(() => expect(startButton()).toBeEnabled());
@@ -314,9 +322,9 @@ describe("starting", () => {
 });
 
 describe("the optimization page", () => {
-  it("follows the job's progress, then shows the result with its steps from `runs steps`", async () => {
+  it("follows the job's progress, then shows the result with its trials from `runs steps`", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
-    open("/research/optimize", {});
+    open("/research/optimize/new", {});
     await screen.findByRole("button", { name: /Start optimization/ });
     await listFast();
     await waitFor(() => expect(startButton()).toBeEnabled());
@@ -328,7 +336,7 @@ describe("the optimization page", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
     await waitFor(() => expect(address()).toBe("/research/optimize/o_12345678"), { timeout: 4000 });
     await act(async () => pc.emit?.({ event: "progress", stage: "optimize", label: "1/2 {'fast': 8}", percent: 50 }));
-    const bar = await screen.findByRole("progressbar", { name: "Combinations tried" });
+    const bar = await screen.findByRole("progressbar", { name: "Trials tried" });
     expect(bar).toBeInTheDocument();
     expect(screen.getByText(/1 of 2/)).toBeInTheDocument();
     // It ends: the page reads the result again and says it is Updated.
@@ -336,33 +344,34 @@ describe("the optimization page", () => {
     pc.run = done;
     pc.held = [];
     await act(async () => pc.finish?.(ok({ run_id: "o_12345678" })));
-    await screen.findByText("Best parameters");
+    await screen.findByText("Best of 2 trials");
     expect(pc.calls.some((argv) => key(argv) === "runs steps")).toBe(true);
-    const steps = await screen.findByRole("region", { name: "Optimization steps" });
-    expect(within(steps).getAllByText("Out-of-sample")).toHaveLength(2);
+    expect(pc.calls.map((argv) => argv.join(" "))).toContain("runs steps o_12345678 --sort rank --page 1 --page-size 200");
+    expect(await screen.findByText("o_12345678#1")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Test Sharpe ratio/ })).toBeInTheDocument();
     expect(await screen.findByText("Updated")).toBeInTheDocument();
   });
 
-  it("shows a finished optimization of another window: the steps, the split and a way to start again", async () => {
+  it("shows a finished optimization of another window: the trials, the split and a way to start again", async () => {
     open("/research/optimize/o_12345678", { run: optimization() });
-    await screen.findByText("Best parameters");
-    expect(screen.getByRole("region", { name: "Optimization steps" })).toBeInTheDocument();
+    await screen.findByText("Best of 2 trials");
+    expect(await screen.findByText("o_12345678#2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start again" }));
-    await waitFor(() => expect(address()).toBe("/research/optimize?from=o_12345678"), { timeout: 4000 });
+    await waitFor(() => expect(address()).toBe("/research/optimize/new?alpha=ema_cross&from=o_12345678"), { timeout: 4000 });
     await screen.findByRole("button", { name: /Start optimization/ });
     expect(screen.getByText("Settings of o_12345678")).toBeInTheDocument();
   });
 
   it("says `in-sample only` for an optimization without a split", async () => {
     open("/research/optimize/o_12345678", { run: optimization({}, { in_sample_only: true, best_test: null, rank_correlation: null, split_time: null }) });
-    await screen.findByText("Best parameters");
+    await screen.findByText("Best of 2 trials");
     expect(screen.getAllByText("In-sample only").length).toBeGreaterThan(0);
   });
 
   it("reads a running optimization of another window again every 10 s and keeps its row", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
     open("/research/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null }) });
-    await screen.findByRole("progressbar", { name: "Combinations tried" });
+    await screen.findByRole("progressbar", { name: "Trials tried" });
     await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
     const shown = () => pc.calls.filter((argv) => key(argv) === "runs show").length;
     const first = shown();
@@ -370,7 +379,7 @@ describe("the optimization page", () => {
     await waitFor(() => expect(shown()).toBe(first + 1));
     pc.run = optimization();
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
-    await screen.findByText("Best parameters");
+    await screen.findByText("Best of 2 trials");
     const done = shown();
     await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)));
     expect(shown()).toBe(done);
@@ -378,7 +387,7 @@ describe("the optimization page", () => {
 
   it("says every bar was used when the request names no period", async () => {
     open("/research/optimize/o_12345678", { run: optimization({ state: "running", metrics: null, duration_ms: null, request: { alpha: "ema_cross", grid: { fast: "[8,10]" }, objective: "sharpe_ratio" } }) });
-    await screen.findByRole("progressbar", { name: "Combinations tried" });
+    await screen.findByRole("progressbar", { name: "Trials tried" });
     expect(screen.getByText("Every bar of the dataset")).toBeInTheDocument();
   });
 
@@ -398,8 +407,8 @@ describe("the optimization page", () => {
     });
     open("/research/optimize/o_12345678", { run: optimization(), gates: { "runs show": () => held } });
     expect(await screen.findByLabelText("Loading the progress")).toBeInTheDocument();
-    expect(screen.getByLabelText("Loading the steps")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading the trials")).toBeInTheDocument();
     await act(async () => release());
-    await screen.findByText("Best parameters");
+    await screen.findByText("Best of 2 trials");
   });
 });
