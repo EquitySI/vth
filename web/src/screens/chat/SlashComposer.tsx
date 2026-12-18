@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ComposerBox, type MentionProps } from "../../design/primitives";
+import css from "./SlashComposer.module.css";
 import { completionOf, pickOf, slashMenu, type SlashContext, type SlashName } from "./slash";
 
 // The composer of Chat and of the Agent Dock with the `/` menu (UX-08j, design chat-composer): the design's composer box,
@@ -79,20 +80,22 @@ export function SlashComposer(props: SlashComposerProps) {
   const stoppable = props.running && props.onStop !== undefined;
   const ready = !disabled && !props.sendDisabled && !props.running && value.trim() !== "";
   return (
-    <ComposerBox
-      value={value}
-      onChange={setDraft}
-      onSend={props.onSend}
-      running={stoppable}
-      canSend={ready}
-      onStop={props.onStop ?? NOTHING}
-      placeholder={props.placeholder}
-      disabled={disabled}
-      queue={props.note ?? undefined}
-      tiles={props.chips ?? undefined}
-      toolsStart={props.tools ?? undefined}
-      mention={mention}
-      footnote={props.footnote}
-    />
+    <div className={css.slash}>
+      <ComposerBox
+        value={value}
+        onChange={setDraft}
+        onSend={props.onSend}
+        running={stoppable}
+        canSend={ready}
+        onStop={props.onStop ?? NOTHING}
+        placeholder={props.placeholder}
+        disabled={disabled}
+        queue={props.note ?? undefined}
+        tiles={props.chips ?? undefined}
+        toolsStart={props.tools ?? undefined}
+        mention={mention}
+        footnote={props.footnote}
+      />
+    </div>
   );
 }
