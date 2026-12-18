@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LiveSlot } from "../src/api/liveSlot";
 import { assignArgv, assignConfirmArgv } from "../src/api/strategies";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { AccountStrategy, AssignPreview, AssignmentRow, Gate, StrategyRow } from "../src/design/contract/strategies";
@@ -176,6 +177,29 @@ function previewOf(argv: string[], id: string, confirmed: boolean): AssignPrevie
   };
 }
 
+/** `live slot` of an account, from what the fake PC says it runs: the Run section of the account detail reads it. */
+function slotOf(account: string): LiveSlot {
+  const live = pc.accounts.find((row) => row.key === account)?.environment === "LIVE";
+  const active = pc.strategy[account]?.active ?? null;
+  const pending = pc.strategy[account]?.pending ?? null;
+  return {
+    account,
+    environment: live ? "LIVE" : "SANDBOX",
+    halted: false,
+    slot: active
+      ? {
+          account, source: "strategy", name: active.name, strategy: `${active.name}@${active.version}`, version: active.version, members: 2, member_names: ["mom_demo", "rev_demo"],
+          symbols: [], mode: live ? "live" : "paper", since: active.since, last_signal: null, record: null, gates: [], can_roll_back: (pc.history[account] ?? []).length > 1, later: false,
+        }
+      : null,
+    pending: pending ? { strategy: pending.name, version: pending.version, effective_from: pending.effective_from } : null,
+    sources: [],
+    source: null,
+    choices: [],
+    change: { assign: "strategies assign", stop: "strategies unassign", no_gates: false },
+  };
+}
+
 const transport: Transport = {
   async run(argv) {
     pc.calls.push(argv);
@@ -194,6 +218,8 @@ const transport: Transport = {
         return ok({ key: argv[2], ok: true, checks: [{ name: "auth", ok: true, detail: "session valid", fix: "" }] });
       case "live drift":
         return ok({ audit_found: false, alert: { state: "ok" }, summary: { orders: 0, sent: 0 }, fills: { fill_rate: null, reasons: {} }, notes: [] });
+      case "live slot":
+        return ok(slotOf(argv[2] ?? ""));
       case "strategies list":
         return ok({ items: [CORE] });
       case "strategies history": {
@@ -590,7 +616,7 @@ describe("Confirm", () => {
     press(/^Confirm/, inside);
     expect(await inside.findByText("Switch recorded")).toBeInTheDocument();
     press("Done", inside);
-    await waitFor(() => expect(screen.getAllByText("@3 from 12 Dec 07:00").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText(/^Next: crypto_core@3, from the bar that closes at /).length).toBeGreaterThan(0));
     expect(screen.getAllByText(OLD).length).toBeGreaterThan(0);
   });
 
@@ -697,31 +723,41 @@ describe("Confirm", () => {
 // ------------------------------------------------------------------------------------------------ the account detail
 
 describe("the account detail", () => {
-  it("shows the version line, its members and its last changes, and no dialog until the address asks", async () => {
+  /** The Run section once `live slot` answered: what the account runs, Change, Roll back and Stop. */
+  const runCard = async () => {
+    await screen.findByRole("button", { name: /^Change/ });
+    return screen.getByRole("heading", { name: "Run" }).closest("section") ?? document.body;
+  };
+
+  it("shows what runs, its members and the last changes in the Run section, and no dialog until the address asks", async () => {
     open("/live/accounts?account=fake:main");
-    expect(await screen.findByRole("heading", { name: "Strategy" })).toBeInTheDocument();
-    expect(await screen.findByText("Runs since 4 Oct 2026.")).toBeInTheDocument();
-    expect(await screen.findByRole("table", { name: "Members and weights" })).toBeInTheDocument();
+    const card = within(await runCard());
+    expect(card.getByText(OLD)).toBeInTheDocument();
+    expect(card.getByText("mom_demo, rev_demo")).toBeInTheDocument();
     expect(await screen.findByRole("table", { name: "Version history, newest first" })).toBeInTheDocument();
+    // The Run section takes the Strategy block's place: what runs is said once.
+    expect(screen.queryByRole("heading", { name: "Strategy" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(callsOf("strategies history")[0]).toEqual(["strategies", "history", "fake:main", "--limit", "10"]);
+    expect(callsOf("live slot")[0]).toEqual(["live", "slot", "fake:main"]);
     expect(previews()).toHaveLength(0);
   });
 
-  it("shows no version for an account that never ran one, and the line of a change that waits", async () => {
+  it("shows nothing running for an account that never ran a version, and the line of a change that waits", async () => {
     open("/live/accounts?account=fake:main", { strategy: { "fake:main": null } });
-    expect(await screen.findByText("The account runs no version. Take one with Switch version; a single alpha is a strategy of one member.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing runs on this account")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose what to run" })).toBeEnabled();
     cleanup();
     open("/live/accounts?account=fake:main", { strategy: { "fake:main": strategyOf(2, { name: "crypto_core", version: 3, effective_from: "2026-12-12T00:00:00Z" }) } });
-    expect(await screen.findByText("@3 from 12 Dec 07:00")).toBeInTheDocument();
-    expect(await screen.findByText(/^Waiting: @3, at the bar that closes at \d\d Dec 2026 \d\d:\d\d .+ \/ (?:\d\d Dec 2026 )?00:00 UTC\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Next: crypto_core@3, from the bar that closes at /)).toBeInTheDocument();
     // Roll back is off while a change waits for its bar.
     expect(screen.getByRole("button", { name: /^Roll back/ })).toBeDisabled();
+    expect(screen.getByText("Roll back is off while a change waits for its bar.")).toBeInTheDocument();
   });
 
-  it("opens Roll back and Unassign in the address, and each previews with its own argv and confirms with that preview's id", async () => {
+  it("opens Roll back in the address, and the stop of the address previews with its own argv and confirms with that preview's id", async () => {
     open("/live/accounts?account=fake:main");
-    await screen.findByRole("table", { name: "Version history, newest first" });
+    await runCard();
     press(/^Roll back/);
     expect(address()).toBe("/live/accounts?account=fake:main&assign=rollback");
     let inside = await previewed();
@@ -731,12 +767,11 @@ describe("the account detail", () => {
     expect(confirms()).toEqual([["strategies", "assign", "fake:main", "--rollback", "--confirm", "ap_0000000000000001"]]);
     press("Done", inside);
     expect(address()).toBe("/live/accounts?account=fake:main");
+    // The Run section reads `live slot` again after the switch and shows the version it rolled back to.
+    await waitFor(() => expect(within(screen.getByRole("heading", { name: "Run" }).closest("section") ?? document.body).getByText("crypto_core@1")).toBeInTheDocument());
     cleanup();
 
-    open("/live/accounts?account=fake:main");
-    await screen.findByRole("table", { name: "Version history, newest first" });
-    press(/^Unassign/);
-    expect(address()).toBe("/live/accounts?account=fake:main&assign=none");
+    open("/live/accounts?account=fake:main&assign=none");
     inside = await previewed();
     expect(inside.getByRole("heading", { name: "Unassign fake:main" })).toBeInTheDocument();
     expect(previews()).toEqual([["strategies", "unassign", "fake:main"]]);
@@ -748,15 +783,17 @@ describe("the account detail", () => {
     }
   });
 
-  it("turns Roll back off when there is no earlier version, and Unassign off when no version runs", async () => {
+  it("turns Roll back off when there is no earlier version, and offers no Stop when nothing runs", async () => {
     open("/live/accounts?account=binance:alt");
-    await screen.findByRole("table", { name: "Version history, newest first" });
+    await runCard();
     expect(screen.getByRole("button", { name: /^Roll back/ })).toBeDisabled();
-    expect(screen.getByText(/No earlier version to roll back to\./)).toBeInTheDocument();
+    expect(screen.getByText("No earlier version to roll back to.")).toBeInTheDocument();
     cleanup();
     open("/live/accounts?account=fake:main", { strategy: { "fake:main": null }, history: { "fake:main": [] } });
     await screen.findByText("No change yet. A confirmed switch, roll back or unassign is listed here.");
-    expect(screen.getByRole("button", { name: /^Unassign/ })).toBeDisabled();
+    await screen.findByText("Nothing runs on this account");
+    expect(screen.queryByRole("button", { name: /^Stop/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Roll back/ })).toBeNull();
   });
 
   it("keeps the dialog's `assign` in the address: a reload opens it again and confirms nothing", async () => {
@@ -776,16 +813,13 @@ describe("the account detail", () => {
     expect(confirms()).toHaveLength(0);
   });
 
-  it("offers Switch version in the account's page and puts the chosen version in the address", async () => {
+  it("offers Change in the Run section and puts the change flow in the address", async () => {
     open("/live/accounts?account=fake:main");
-    await screen.findByRole("table", { name: "Version history, newest first" });
-    const choose = await screen.findByRole("button", { name: /Switch version/ });
-    await waitFor(() => expect(choose).toBeEnabled());
-    fireEvent.click(choose);
-    const option = await screen.findByRole("option", { name: /crypto_core@3/ });
-    fireEvent.click(option);
-    expect(address()).toBe("/live/accounts?account=fake:main&assign=crypto_core%403");
-    await previewed();
+    await runCard();
+    press(/^Change/);
+    expect(address()).toBe("/live/accounts?account=fake:main&run=change");
+    expect(await screen.findByRole("heading", { name: "Change what runs on fake:main" })).toBeInTheDocument();
+    expect(previews()).toHaveLength(0);
   });
 
   it("keeps the first read's loading part, then the data on a second read with Updating", async () => {
@@ -809,10 +843,11 @@ describe("the account detail", () => {
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
   });
 
-  it("reads a loading part with its name for the strategies and the members too", async () => {
+  it("reads a loading part with its name for what runs, then the members", async () => {
     open("/live/accounts?account=fake:main");
-    await screen.findByRole("table", { name: "Members and weights" });
-    expect(screen.queryByRole("status", { name: "Loading the members" })).toBeNull();
+    expect(await screen.findByRole("status", { name: "Loading what runs" })).toBeInTheDocument();
+    await screen.findByText("mom_demo, rev_demo");
+    expect(screen.queryByRole("status", { name: "Loading what runs" })).toBeNull();
   });
 });
 

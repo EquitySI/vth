@@ -7,8 +7,10 @@ import { connectApi, type ConnectApi, type ConnectOutcome } from "../connectors/
 import { toErrorView, useResource } from "../shared/resource";
 import { versionName } from "../strategy-shared/words";
 import type { SwitchClient } from "../switch-version/client";
+import type { RunSlotClient } from "../switch-version/runClient";
 import { SwitchDialog } from "../switch-version/SwitchDialog";
 import { AccountDetailView } from "./AccountDetailView";
+import { RunCardSection } from "./RunCardSection";
 import {
   APP_FILLS_PAGE,
   FILLS_PAGE,
@@ -51,13 +53,20 @@ export interface AccountDetailProps {
   start?: "connect" | "health" | null | undefined;
   /** The start was run: the address drops it, so a reload does not run it again. */
   onStarted?: (() => void) | undefined;
+  /** What the account runs (the Run slot, `live slot`); left out, the Strategy block is drawn instead. PC only. */
+  runApi?: RunSlotClient | undefined;
+  /** The `run=change` of the address: the change flow is open over the account. */
+  changing?: boolean | undefined;
+  onChanging?: ((open: boolean) => void) | undefined;
 }
 
 export function AccountDetail(props: AccountDetailProps) {
-  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted } = props;
+  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted, runApi, changing = false, onChanging } = props;
   const { platform } = useDevice();
   const [ui, dispatch] = useReducer(accountReducer, platform === "app" ? APP_FILLS_PAGE : FILLS_PAGE, initialAccountUi);
   const [live, setLive] = useState(NO_LIVE);
+  /** Counts the switches the switch dialog recorded: the Run card reads its slot again on each. */
+  const [switched, setSwitched] = useState(0);
 
   const head = useResource((signal) => api.head(accountKey, signal), { now });
   const snapshot = useResource((signal) => api.snapshot(accountKey, signal), { now });
@@ -265,6 +274,24 @@ export function AccountDetail(props: AccountDetailProps) {
       onSwitch={pc ? onAssign : undefined}
       onOpenStrategy={pc ? onOpenStrategy : undefined}
       switchElsewhere={!pc && Boolean(assign)}
+      run={
+        pc && runApi && head.state.data ? (
+          <RunCardSection
+            api={runApi}
+            head={head.state.data}
+            snapshot={snapshot.state.data}
+            now={now}
+            changing={changing}
+            onChanging={(open) => onChanging?.(open)}
+            onRollBack={() => onAssign("rollback")}
+            switched={switched}
+            onChanged={() => {
+              head.refresh();
+              history.refresh();
+            }}
+          />
+        ) : undefined
+      }
       dialog={
         pc && assign ? (
           <SwitchDialog
@@ -276,6 +303,7 @@ export function AccountDetail(props: AccountDetailProps) {
             onSwitched={() => {
               head.refresh();
               history.refresh();
+              setSwitched((count) => count + 1);
             }}
           />
         ) : ui.confirming === "halt" ? (
