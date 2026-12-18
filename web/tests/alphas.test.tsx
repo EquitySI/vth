@@ -451,7 +451,7 @@ describe("the detail of an alpha", () => {
     expect(callsOf("runs series")).toEqual([]);
     const empty = within(box).getByText("No backtest of this alpha yet").closest("div") as HTMLElement;
     fireEvent.click(within(empty).getByRole("button", { name: "Open in Studio" }));
-    await waitFor(() => expect(address()).toBe("/research/alphas/fresh_demo"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/fresh_demo?tab=code"));
   });
 
   it("puts the alpha in the pool address with Add to pool, and takes it out with Remove from pool", async () => {
