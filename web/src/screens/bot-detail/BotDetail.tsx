@@ -2,6 +2,10 @@ import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode
 import type { BotFilesView, BotProfile, BotsApi, BotsEvent, BotView, MemoryText } from "../../design/contract/bots";
 import { useDevice } from "../../design/primitives";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
+import { chatSessionNew } from "../../api/chat";
+import { askInDock } from "../../components/dock/dockAsk";
+import { useHarnessRows } from "../chat/useSlash";
+import { guard } from "../runs/client";
 import { runsAddress } from "../schedules/addresses";
 import { useAddressSync } from "../shared/addressSync";
 import { toErrorView, useResource } from "../shared/resource";
@@ -66,6 +70,9 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   const files = useResource<BotFilesView | null>((signal) => (folder === null ? Promise.resolve(null) : api.files(id, folder, signal)), { now });
   const [changes, setChanges] = useState<BotChange[]>([]);
   const [enableFailed, setEnableFailed] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ what: "session" | "harness"; message: string } | null>(null);
+  // The providers of New session and of Settings' Harness card: the PC's only (the app has neither).
+  const rows = useHarnessRows(pc);
   const { patch } = show;
 
   // A memory file or a folder was picked: ask for it, keeping what is shown until it arrives.
@@ -203,6 +210,28 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
         onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
       }}
       hosted={renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
+      rows={rows}
+      refusal={refusal}
+      onNewSession={(harness) => {
+        setRefusal(null);
+        return guard(() => chatSessionNew({ bot: id, harness }), "chat sessions new").then(
+          (session) => navigate(`/chat?session=${encodeURIComponent(session.id)}`),
+          (error: unknown) => setRefusal({ what: "session", message: toErrorView(error).message }),
+        );
+      }}
+      onUseHarness={(harness) => {
+        setRefusal(null);
+        // Another harness has its own models: the model the agent had is cleared with it.
+        return api.saveProfile(id, { general: { harness, model: null } }).then(
+          () => {
+            show.refresh();
+            profile.refresh();
+          },
+          (error: unknown) => setRefusal({ what: "harness", message: toErrorView(error).message }),
+        );
+      }}
+      onAllSchedules={() => navigate("/agents/schedules")}
+      onAskNow={(prompt) => askInDock({ bot: id, draft: prompt })}
     />
   );
 }

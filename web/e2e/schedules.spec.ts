@@ -71,6 +71,9 @@ test.afterAll(async ({ request }) => {
 test("schedules: add a repeating schedule, run it now, open its session, see it on the board and on the bot page", async ({
   page,
 }) => {
+  // The Agent Dock stays closed: open at its 560 px beside a 1280 px window, it leaves the page the 640 px at which the
+  // list hides the strip of latest runs that this test reads.
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
   await page.goto("/agents/schedules");
   await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
 
