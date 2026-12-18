@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MethodCheck, MethodProblem, ReturnsView } from "../src/api/strategies";
@@ -9,6 +9,8 @@ import { I18nProvider } from "../src/lib/i18n";
 import { missing, textsOf } from "./i18n-words";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { addressOf, placeOf } from "../src/screens/strategy-builder/address";
+import type { CodeMethodApi, CodeTemplate } from "../src/screens/strategy-builder/codemethod/client";
+import { CodeMethod } from "../src/screens/strategy-builder/codemethod/CodeMethod";
 import { PROBLEM_PAGE } from "../src/screens/strategy-builder/codemethod/model";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
 import { REFUSAL, RETURNS_REASONS, returnsBlocked, type ReturnsReason } from "../src/screens/strategy-builder/returns";
@@ -382,6 +384,28 @@ describe("the code method in Combine", () => {
   it("opens the builder from the address of the earlier code method page", async () => {
     open("/research/strategies/method");
     await waitFor(() => expect(address()).toBe("/research/strategies/new"));
+  });
+
+  it("keeps Check busy while the check runs, and says it is still working after 10 seconds", async () => {
+    const api: CodeMethodApi = { templates: async () => TEMPLATES as CodeTemplate[], check: () => new Promise<MethodCheck>(() => undefined) };
+    render(
+      <I18nProvider>
+        <CodeMethod api={api} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("textbox", { name: "Code of the method" })).toHaveValue(TEMPLATE);
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Check" }));
+      expect(screen.getByRole("button", { name: "Check" })).toHaveAttribute("aria-busy", "true");
+      expect(screen.getByText("Checking the code")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(9_999));
+      expect(screen.queryByText("Still working...")).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByText("Still working...")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
