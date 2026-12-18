@@ -13,6 +13,13 @@ import { changedRows, listAddressOf, listPlaceOf, shownRows } from "../src/scree
 // its versions run, the search and the sort in the address, the read every 30 s while the list is open, the empty text,
 // the loading parts and the error. Switching an account's version is not here: no call starts with `strategies assign`.
 
+// The list here is all time: the period of Research (`?period=`, 7 days by default) has its own tests in
+// research-period.test.tsx, and these fixtures are dated before it.
+vi.mock("../src/screens/research-home/PeriodControl", async (original) => ({
+  ...(await original<typeof import("../src/screens/research-home/PeriodControl")>()),
+  usePeriod: () => ({ kind: "quick", id: "all" }),
+}));
+
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
   appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
