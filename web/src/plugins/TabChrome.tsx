@@ -13,6 +13,11 @@ import type { RunState } from "./host";
 
 const CLI = "vth";
 
+/** An id a JS plugin can have: `<owner>/<name>`, lower-case letters, digits and dashes. The address is typed or followed
+ * from a link, so a command is shown only for an id of this shape: never one with a space, `;` or `$(` in it. */
+const JS_ID = /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9-]{0,47}$/;
+export const isJsId = (id: string): boolean => JS_ID.test(id);
+
 /** What `vth plugins js-install` checks for a plugin by its id from the catalog: it installs nothing. */
 export const installCheckCommand = (id: string): string => `${CLI} plugins js-install ${id} --dry-run`;
 export const removeCommand = (id: string): string => `${CLI} plugins js-remove ${id}`;
@@ -126,11 +131,17 @@ export function ChromeNotInstalled({ id }: { id: string }) {
     <TabScreen title={id}>
       <EmptyState icon="puzzle" title={`${id} is not installed`} headingLevel={2}>
         <Stack gap={3}>
-          <Text tone="muted">
-            No plugin of that id is installed on this PC. A plugin is installed from a terminal or the marketplace, never from its tab. This command checks
-            it first and installs nothing.
-          </Text>
-          <Command label="Install check command" value={installCheckCommand(id)} />
+          {isJsId(id) ? (
+            <>
+              <Text tone="muted">
+                No plugin of that id is installed on this PC. A plugin is installed from a terminal or the marketplace, never from its tab. This command
+                checks it first and installs nothing.
+              </Text>
+              <Command label="Install check command" value={installCheckCommand(id)} />
+            </>
+          ) : (
+            <Text tone="muted">This address names no plugin: an id is an owner and a name, in lower-case letters, digits and dashes.</Text>
+          )}
           <Stack direction="row" gap={2}>
             <Button variant="secondary" icon="puzzle" label="Open Plugins" onPress={() => void navigate("/plugins")} />
             <Button variant="secondary" label="Open the marketplace" onPress={() => void navigate("/plugins/marketplace")} />

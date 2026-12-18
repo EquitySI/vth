@@ -109,6 +109,12 @@ type CardProps = Omit<MarketBodyProps, "items"> & { item: CatalogItem };
 function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }: CardProps) {
   const job = context.jobs[item.id];
   const detail = marketAddress({ ...address, change: null, item: item.id, version: null });
+  // A kind that does not change by click here: its command, on the card's whole width (the button column is narrow).
+  const line = !isBuiltIn(item) && !isClickable(context.offerOf(item)) ? cliLine(item, item.latest) : null;
+  const adds = [
+    item.kind === "js" ? <Text key="tab" size="sm" tone="muted">Adds its own tab to the left bar</Text> : null,
+    line ? <CopyCode key="line" label={`Install command for ${item.title}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} /> : null,
+  ].filter((part) => part !== null);
   return (
     <MarketCard
       tile={<Cover url={item.cover?.url ?? null} alt={item.cover?.alt || `The cover of ${item.title}`} size="row" />}
@@ -125,7 +131,7 @@ function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }:
         </>
       }
       summary={item.summary}
-      adds={item.kind === "js" ? <Text size="sm" tone="muted">Adds its own tab to the left bar</Text> : undefined}
+      adds={adds.length > 0 ? <Stack gap={2}>{adds}</Stack> : undefined}
       status={<CardStatus item={item} />}
       strip={job ? <Strip item={item} job={job} onChange={context.onChange} onDismissJob={context.onDismissJob} /> : undefined}
       action={job?.state === "running" ? null : <CardActions item={item} address={address} context={context} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />}
@@ -171,8 +177,8 @@ function CardActions({ item, address, context, navigate, onToggleYanked, onOpen 
     );
   }
   if (!isClickable(context.offerOf(item))) {
-    const line = cliLine(item, item.latest);
-    return <CopyCode label={`Install command for ${item.title}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} />;
+    // Its command is on the card, above (EntryCard).
+    return null;
   }
   const primary = primaryOf(item);
   const choices = versionChoices(item, address.yanked);

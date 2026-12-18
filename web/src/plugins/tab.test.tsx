@@ -173,6 +173,13 @@ describe("the tab of a plugin", () => {
     expect(screen.getByTestId("where").textContent).toBe("/plugins/marketplace");
   });
 
+  it("shows no command for an address that is no plugin id, so a link cannot put a shell command on the page", async () => {
+    view("/plugins/a;rm%20-rf%20~/x$(id)");
+    expect(await screen.findByText("This address names no plugin: an id is an owner and a name, in lower-case letters, digits and dashes.")).toBeInTheDocument();
+    expect(screen.queryByText(/plugins js-install/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copy/ })).toBeNull();
+  });
+
   it("shows a broken plugin with its error, no frame, and the command that removes it", async () => {
     items = [{ ...ITEM, status: "broken", error: "vth-plugin.json is missing" }];
     view();

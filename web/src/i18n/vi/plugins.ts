@@ -3,9 +3,7 @@
 export const plugins: Readonly<Record<string, string>> = {
   // The JS plugins page and the marketplace as the real catalog reads them.
   "{n} installed": "{} đã cài",
-  "{n} entries, {n} installed": "{} mục, {} đã cài",
-  "{n} entries, {n} installed, {n} update": "{} mục, {} đã cài, {} bản cập nhật",
-  "{n} entries, {n} installed, {n} updates": "{} mục, {} đã cài, {} bản cập nhật",
+  "{n} entries, {n} installed, {n} updates": "{} mục, {} đã cài, {} có bản mới",
   "Installed first": "Đã cài trước",
   "Sort: Installed first": "Sắp xếp: Đã cài trước",
   "Sort: Name": "Sắp xếp: Tên",
@@ -17,7 +15,8 @@ export const plugins: Readonly<Record<string, string>> = {
   "Its entry is neither a page (.html) nor a script (.js).": "Tệp vào của plugin không phải trang (.html) cũng không phải script (.js).",
   "No plugin of that id is installed on this PC. A plugin is installed from a terminal or the marketplace, never from its tab. This command checks it first and installs nothing.":
     "Máy tính này chưa cài plugin nào có id đó. Plugin được cài từ terminal hoặc marketplace, không bao giờ từ tab của nó. Lệnh này chỉ kiểm tra trước và không cài gì.",
-  "Open the marketplace": "Mở marketplace",
+  "This address names no plugin: an id is an owner and a name, in lower-case letters, digits and dashes.":
+    "Địa chỉ này không chỉ tới plugin nào: id gồm chủ sở hữu và tên, bằng chữ thường, chữ số và dấu gạch ngang.",
   "Sandboxed plugin frame": "Khung plugin trong sandbox",
   "Sandboxed plugin frame: connects to the origins above only": "Khung plugin trong sandbox: chỉ kết nối tới các origin ở trên",
   "Sandboxed plugin frame: it connects nowhere, nothing leaves this computer": "Khung plugin trong sandbox: không kết nối đi đâu, không gì rời khỏi máy tính này",
