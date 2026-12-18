@@ -180,10 +180,13 @@ What this means in practice:
 
 ## Remote mode
 
-`vth serve --remote` is for the phone app. The device token is the boundary, so the server does not
+`vth serve --remote` is for the phone app, a laptop's browser and the desktop app
+([distributed mode](distributed_mode.md)). The device token is the boundary, so the server does not
 check host names (phones pair by name) and has no read rule. It still refuses a missing, repeated or
 malformed `Host` with 400, and any `Origin` other than its own with 403: "remote mode takes no
-requests from web pages". Every refusal, except one of `GET /healthz`, writes a line to
+requests from pages of other sites, only from its own web UI". It serves the web UI only to a
+laptop paired with `vth remote pair --scope operator`, which keeps its token in an `HttpOnly`,
+`SameSite=Strict` cookie; a call of `/api/` on that cookie also needs the header `X-Requested-By`. Every refusal, except one of `GET /healthz`, writes a line to
 `<home>/remote/audit.log` with the kind as `code` and the reason.
 
 A phone pairs with a short link and a typed code. `vth remote pair` shows both, for example

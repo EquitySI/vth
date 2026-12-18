@@ -78,8 +78,10 @@
 - Exception: `vth serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
   address, requires a device token on every route but `/healthz`, pairing and the export and OAuth
   discovery paths ([Spec 38](38_LIVE_EXPORT.md) section 8: an export key stands there, and the
-  discovery paths answer 404), allows only the `mobile` scope of commands and mounts neither the web
-  UI nor the old REST routes.
+  discovery paths answer 404), allows the commands of the scope the device was paired with
+  (`mobile`, `operator` or `worker`, section 3.2), mounts the web UI for `operator` devices only
+  (none under `--node`) and never the old REST routes ([Spec 42](42_DISTRIBUTED_MODE.md) section
+  3.3).
 - Static files of the web UI are served from the same port.
 - The old REST routes of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) stay until every web page is
   migrated (section 6), are marked deprecated in the OpenAPI document and are then deleted.
@@ -136,7 +138,9 @@ The main keeps a durable row per gateway job in `<data>/jobs.sqlite3` (table `jo
 ### 3.2 Workers: node identity, pairing and scopes (distributed mode, DIST-02)
 
 One main owns accounts, keys, live trading, schedules and paper; compute workers are paired to it
-and talk only to it. Code: `services/remote/nodes.py`, `node_client.py`, `scopes_nodes.py`,
+and talk only to it. Decisions: [D-140](24_DECISIONS_AND_OPEN_QUESTIONS.md); the roles, the laptop
+and the desktop app as remotes and the addendum of Spec 30: [Spec 42](42_DISTRIBUTED_MODE.md); how an
+operator adds a worker and recovers a lost one: [`docs/distributed_mode.md`](../docs/distributed_mode.md). Code: `services/remote/nodes.py`, `node_client.py`, `scopes_nodes.py`,
 `scopes_refused.py`, `server/remote_nodes.py`.
 
 - **Identity.** Every home has a node id `n_` and 16 hex (the SHA-256 of its Ed25519 public key)
@@ -360,7 +364,7 @@ exists, has its text and JSON form and a test.
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2) | G | | [x] |
 | chat | `chat search` | G | | [x] |
 | chat | `chat send` | G | S | [x] |
-| remote | `remote pair` (`vt.remote.pair.v2`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
+| remote | `remote pair` (`vt.remote.pair.v2`; `--scope` `mobile` or `operator`, [Spec 42](42_DISTRIBUTED_MODE.md) section 3.2): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `remote devices` (`vt.remote.devices.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `remote revoke` (`vt.remote.revoke.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |

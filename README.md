@@ -122,9 +122,15 @@ vth remote revoke --all                 # revoke every active device
 ```
 
 The default port with `--remote` is `8765`. Each code is single use and expires after 300 seconds
-by default (`vth remote pair --ttl SECONDS`, 60 to 3600). Public addresses are refused without
+by default (`vth remote pair --ttl SECONDS`, 60 to 900). Public addresses are refused without
 `--allow-public`. `--tls` serves HTTPS with a self-signed pinned certificate; without it, use a VPN
 when the phone is not on a trusted network.
+
+**A laptop, the desktop app and compute workers.** The same server serves the web UI to a laptop
+paired with `vth remote pair --scope operator`, and the desktop app pairs with that code too. Other
+machines can run backtests, optimizations and downloads for this one as compute workers
+(`vth serve --node`, `vth nodes`, `--on WORKER`); live trading, accounts and keys stay on this
+machine. See [distributed mode](docs/distributed_mode.md).
 
 ## Bots
 
