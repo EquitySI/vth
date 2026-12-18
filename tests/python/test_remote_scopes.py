@@ -657,6 +657,10 @@ STRATEGY_PATHS = (
     "strategies history",
     "strategies assign",
     "strategies unassign",
+    "strategies method-check",
+    "strategies methods",
+    "strategies returns",
+    "live slot",
     "alphas versions",
 )
 
@@ -677,6 +681,10 @@ STRATEGY_PATHS = (
         ["strategies", "assign", "binance:main", "core@1", "--confirm", "ap_0123456789abcdef"],
         ["strategies", "unassign", "binance:main"],
         ["strategies", "unassign", "binance:main", "--confirm", "ap_0123456789abcdef"],
+        ["strategies", "returns", "--target", "BTCUSDT", "--candidates", "mom"],
+        ["strategies", "methods"],
+        ["strategies", "method-check", "-"],
+        ["live", "slot", "binance:main"],
         ["alphas", "versions", "mom"],
         ["alphas", "source", "mom", "--hash", "0123456789abcdef"],
     ],

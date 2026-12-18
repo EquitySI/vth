@@ -357,6 +357,32 @@ class Store:
             for r in rows
         ]
 
+    def succeeded_backtests(self, alpha: str) -> list[dict[str, Any]]:
+        """The succeeded backtests of ``alpha``, newest first, each with its dataset, profile
+        and the ``range.symbols`` of its request (``None``: every symbol of the dataset). The
+        symbols are read in SQL, so the request (which may hold the source) is never loaded."""
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT id, dataset, profile, created, "
+                "json_extract(request_json, '$.range.symbols') AS symbols "
+                "FROM runs WHERE alpha = ? AND kind = 'backtest' AND state = 'succeeded' "
+                "ORDER BY created DESC, rowid DESC",
+                (alpha,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            try:
+                symbols = json.loads(row["symbols"]) if row["symbols"] else None
+            except ValueError:  # a single text, not a list: json_extract gives it unquoted
+                symbols = [row["symbols"]]
+            out.append(
+                {
+                    **{k: row[k] for k in ("id", "dataset", "profile", "created")},
+                    "symbols": symbols if isinstance(symbols, list) else None,
+                }
+            )
+        return out
+
     def run_inputs(self, run_id: str) -> dict[str, Any] | None:
         """The inputs a run was keyed by (``config_json``: its profile, config and the rest), or
         None for a run stored without them."""

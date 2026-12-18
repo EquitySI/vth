@@ -831,7 +831,22 @@ class BotContent:
             _copy_item(skill, replaceable) for skill in _effective_copies(self.root, bot_id)
         )
         items.sort(key=lambda item: item["name"])
-        return {"bot_id": bot_id, "items": items}
+        for item in items:
+            item["overridden"] = None
+        return {"bot_id": bot_id, "items": items, "hidden": self._hidden(bot_id, user_skills)}
+
+    def _hidden(self, bot_id: str, user_skills: list[Any]) -> list[dict[str, Any]]:
+        """The rows of ``skill_overrides.hidden``: a skill another source wins over."""
+        from vector_trading.services.bots import skill_overrides
+
+        try:
+            shared = shared_skill_copies(self.root)
+        except BotForbidden:
+            shared = []
+        builtins = _role_builtins(self.root, bot_id)
+        replaceable = frozenset(skill.name for skill in builtins)
+        found = skill_overrides.hidden([s.name for s in user_skills], shared, builtins)
+        return [{**_copy_item(skill, replaceable), "overridden": by} for skill, by in found]
 
     def skills_show(self, bot_id: str, skill: str) -> dict[str, Any]:
         """Return ``vt.bots.skills.show.v1`` data for one own, shared or built-in skill."""

@@ -19,11 +19,26 @@ from vector_trading.services.strategies.holdout import fit_run
 from vector_trading.services.strategies.request import NAME_RE
 
 _REF = re.compile(r"^([a-z][a-z0-9_]{1,63})@([1-9][0-9]{0,8})$")
+#: The id of a Returns view (``strategies returns``): research only, never a version.
+RETURNS_VIEW = re.compile(r"^rv_[0-9a-f]{16}$")
 HISTORY_LIMIT = 50
 
 
 def parse_ref(ref: str) -> tuple[str, int]:
-    """``NAME@V`` as its two parts."""
+    """``NAME@V`` as its two parts. The id of a Returns view is refused with the reason
+    ``research_only``: it has no profile, so nothing can assign, run or paper-trade it."""
+    if RETURNS_VIEW.match(ref):
+        raise invalid(
+            [
+                (
+                    "version",
+                    f"{ref} is a Returns view: research only, with no profile, so it cannot "
+                    "run on an account. Fit a strategy of its candidates on a profile "
+                    "(vth strategies fit), save it and assign the saved NAME@V.",
+                )
+            ],
+            reason="research_only",
+        )
     found = _REF.match(ref)
     if found is None:
         raise invalid([("version", f"'{ref}' is not NAME@V, such as crypto_core@3.")])

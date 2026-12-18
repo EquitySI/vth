@@ -138,7 +138,7 @@ def test_pool_without_weights_answers_as_main_did(client: TestClient, seeded: st
     "extra",
     [
         {"weights": "equal"},
-        {"weights": "inverse-vol"},
+        {"weights": "inverse_vol"},
         {"custom": {n: 1 + k for k, n in enumerate(NAMES)}},
     ],
 )
@@ -152,7 +152,7 @@ def test_pool_with_weights_adds_the_portfolio(
     assert len(port["dates"]) == len(port["equity"]) == len(port["drawdown"]) > 10
     assert port["equity"][-1] == pytest.approx(port["stats"]["total_return"])
     assert port["turnover"]["value"] is None and port["in_sample"] == (
-        extra.get("weights") == "inverse-vol"
+        extra.get("weights") == "inverse_vol"
     )
     assert [r["alpha"] for r in port["table"]] == NAMES
 
@@ -220,7 +220,19 @@ def test_pool_weights_refuse_an_equity_at_zero(
         return frame.with_columns(pl.Series("r", r))
 
     monkeypatch.setattr(pool, "_daily", daily)
-    body = {"alphas": NAMES[:2], "weights": "inverse-vol", "suggest": False}
+    body = {"alphas": NAMES[:2], "weights": "inverse_vol", "suggest": False}
     r = client.post("/api/v1/alphas/pool", json=body)
     assert r.status_code == 422, r.text
     assert f"equity of {NAMES[1]} falls to 0 or below" in r.json()["error"]["message"]
+
+
+def test_pool_takes_inverse_vol_in_both_spellings(client: TestClient, seeded: str) -> None:
+    """``inverse_vol`` is the unified name; ``inverse-vol``, which callers sent before, stays an
+    alias and answers the same portfolio under the unified name."""
+    answers = []
+    for method in ("inverse_vol", "inverse-vol"):
+        body = {"alphas": NAMES[:2], "weights": method, "suggest": False}
+        r = client.post("/api/v1/alphas/pool", json=body)
+        assert r.status_code == 200, r.text
+        answers.append(r.json()["portfolio"])
+    assert answers[0] == answers[1] and answers[0]["method"] == "inverse_vol"

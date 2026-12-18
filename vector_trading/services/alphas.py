@@ -433,10 +433,12 @@ def with_universe(
     }
 
 
-def _register_alpha_calls(tree: ast.Module, name: str) -> list[ast.Call]:
-    """The ``@register_alpha(...)`` decorators of the alpha ``name`` (by its ``name=``, else by the
-    name of its function)."""
-    found: list[ast.Call] = []
+def register_alpha_defs(
+    tree: ast.Module, name: str
+) -> list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.Call]]:
+    """``(function, decorator)`` of each ``@register_alpha(...)`` of the alpha ``name`` (by its
+    ``name=`` or first argument, else by the name of its function); nothing runs."""
+    found: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.Call]] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -447,12 +449,19 @@ def _register_alpha_calls(tree: ast.Module, name: str) -> list[ast.Call]:
             if getattr(fn, "id", getattr(fn, "attr", None)) != "register_alpha":
                 continue
             given = next((k.value for k in call.keywords if k.arg == "name"), None)
+            if given is None and call.args:
+                given = call.args[0]
             if given is None:
                 if node.name == name:
-                    found.append(call)
+                    found.append((node, call))
             elif isinstance(given, ast.Constant) and given.value == name:
-                found.append(call)
+                found.append((node, call))
     return found
+
+
+def _register_alpha_calls(tree: ast.Module, name: str) -> list[ast.Call]:
+    """The ``@register_alpha(...)`` decorators of the alpha ``name``."""
+    return [call for _fn, call in register_alpha_defs(tree, name)]
 
 
 def rewrite_data(source: str, name: str, data: dict[str, Any]) -> str:

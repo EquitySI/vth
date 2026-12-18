@@ -367,6 +367,82 @@ def test_bad_tags_are_a_config_error(bad: Any) -> None:
         registry.register_alpha("bad_tags", tags=bad)
 
 
+def test_register_alpha_stores_ranges_targets_and_legs() -> None:
+    @registry.register_alpha(
+        "basis",
+        ranges={
+            "window": {"min": 12, "max": 240, "step": 12, "grid": True},
+            "z": {"min": 0, "max": 4},
+        },
+        targets=[
+            {"venue": "Binance", "kind": "spot", "symbol": "BTCUSDT"},
+            {"venue": "binance", "kind": "perp", "symbol": "BTCUSDT", "id": "perp"},
+        ],
+        legs=[
+            {"target": "t1", "side": "long", "profile": "binance_spot", "weight": 0.5},
+            {"target": "perp", "side": "short", "profile": "binance_perp", "weight": 0.5},
+        ],
+    )
+    def basis(df: Any, window: int = 48, z: float = 2.0) -> Any:
+        return df
+
+    spec = registry.get_alpha("basis")
+    window = spec.params[0]
+    assert (window.min, window.max, window.step, window.grid) == (12, 240, 12, (12, 240))
+    assert (spec.params[1].min, spec.params[1].step, spec.params[1].grid) == (0, None, None)
+    assert [t["id"] for t in spec.targets] == ["t1", "perp"] and spec.targets[0][
+        "venue"
+    ] == "binance"
+    assert [(leg["id"], leg["bar"], leg["leverage"]) for leg in spec.legs] == [
+        ("leg1", "1d", 1.0),
+        ("leg2", "1d", 1.0),
+    ]
+    out = spec.to_dict()
+    assert out["params"][0]["grid"] == [12, 240] and len(out["legs"]) == 2
+
+
+def test_an_alpha_without_a_setup_keeps_its_old_dictionary_shape() -> None:
+    @registry.register_alpha("bare")
+    def bare(df: Any, k: int = 3) -> Any:
+        return df
+
+    out = registry.get_alpha("bare").to_dict()
+    assert "targets" not in out and "legs" not in out
+    assert out["params"][0] == {
+        "name": "k", "type": "int", "default": 3, "choices": None,
+        "min": None, "max": None, "step": None, "grid": None,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("keywords", "message"),
+    [
+        ({"ranges": {"k": {"min": 5, "max": 9}}}, "outside its range"),
+        ({"ranges": {"q": {"min": 0, "max": 9}}}, "not a parameter"),
+        ({"ranges": {"k": {"min": 9, "max": 1}}}, "above max"),
+        ({"ranges": {"k": {"min": 0, "max": 9, "step": 0}}}, "step"),
+        ({"ranges": {"k": {"min": 0, "max": 9, "grid": [2, 12]}}}, "grid"),
+        ({"ranges": {"k": {"min": 0, "max": 9.5}}}, "whole numbers"),
+        ({"ranges": {"name": {"min": 0, "max": 9}}}, "only an int or float"),
+        ({"ranges": {"k": {"low": 0}}}, "unknown key"),
+        ({"targets": [{"venue": "binance", "kind": "future", "symbol": "X"}]}, "kind"),
+        ({"targets": [{"venue": "binance", "symbol": ""}]}, "symbol"),
+        ({"targets": [{"venue": "b", "symbol": "X", "id": "a"}, {"venue": "b", "symbol": "Y", "id": "a"}]}, "twice"),
+        ({"targets": [{"venue": "b", "symbol": "X"}], "legs": [{"target": "t9", "profile": "p"}]}, "declared target"),
+        ({"targets": [{"venue": "b", "symbol": "X"}], "legs": [{"target": "t1", "profile": "p"}] * 3}, "at most 2"),
+        ({"targets": [{"venue": "b", "symbol": "X"}], "legs": [{"target": "t1", "profile": "p", "bar": "1h"}]}, "1d bars"),
+        ({"targets": [{"venue": "b", "symbol": "X"}], "legs": [{"target": "t1", "profile": "p", "weight": 0.4}]}, "add up to 1"),
+        ({"targets": [{"venue": "b", "symbol": "X"}], "legs": [{"target": "t1", "profile": "p", "side": "up"}]}, "long or short"),
+    ],
+)  # fmt: skip
+def test_a_bad_setup_declaration_is_a_config_error(keywords: dict[str, Any], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+
+        @registry.register_alpha("bad_setup", **keywords)
+        def bad_setup(df: Any, k: int = 3, name: str = "x") -> Any:
+            return df
+
+
 # ---- the weights at one bar ------------------------------------------------------------------
 
 

@@ -533,3 +533,39 @@ def test_a_bot_cannot_delete_a_shared_skill_through_its_own_commands(
 
     assert caught.value.reason == "shared"
     assert shared.list()["total"] == 1
+
+
+# ----- what a higher source hides (UX-08i) -----
+
+
+def test_skills_list_marks_each_skill_a_higher_source_hides(
+    store: BotStore, shared: SharedSkills
+) -> None:
+    content = BotContent(store)
+    shared.set("schedules", _skill("schedules", "Shared schedules."))
+    shared.set("notes", _skill("notes"))
+    _own(store, "notes")
+
+    data = content.skills_list("analyst")
+
+    assert [(i["name"], i["source"], i["overridden"]) for i in data["items"]] == [
+        ("notes", "own", None),
+        ("schedules", "shared", None),
+    ]
+    assert [(h["name"], h["source"], h["overridden"]) for h in data["hidden"]] == [
+        ("notes", "shared", "own"),
+        ("schedules", "builtin", "shared"),
+    ]
+    assert data["hidden"][1]["description"] != "Shared schedules."
+
+
+def test_a_bot_without_shadowed_skills_hides_nothing(store: BotStore) -> None:
+    data = BotContent(store).skills_list("analyst")
+    assert data["hidden"] == [] and data["items"][0]["overridden"] is None
+
+
+def test_deleting_a_shared_skill_waits_for_the_person() -> None:
+    from vector_trading.services.bots.scopes import FATHER_ALLOWED, FATHER_CONFIRM
+
+    assert "bots shared-skills delete" in FATHER_CONFIRM
+    assert "bots shared-skills delete" not in FATHER_ALLOWED

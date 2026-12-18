@@ -134,8 +134,11 @@ def _person_turns_on(env: Env) -> None:
 
 
 def add(app: typer.Typer) -> None:
+    from vector_trading.cli.commands import alphas_setup
+
     app.add_typer(alphas_app, name="alphas")
     app.add_typer(editor_app, name="editor")
+    alphas_setup.add(alphas_app)
 
     @cmd(alphas_app, "list", "vt.alphas.list.v1", group="alphas")
     def alphas_list(env: Env) -> Result:
@@ -389,7 +392,7 @@ def add(app: typer.Typer) -> None:
         weights: Annotated[
             str | None,
             typer.Option(
-                "--weights", help="equal, inverse-vol or custom: also combine the alphas."
+                "--weights", help="equal, inverse_vol or custom: also combine the alphas."
             ),
         ] = None,
         weight: Annotated[
