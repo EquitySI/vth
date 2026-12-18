@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { GridMode, OptimizeOptions, SplitMode } from "../../design/contract/optimize";
 import {
@@ -53,6 +54,8 @@ export interface OptimizeFormViewProps {
   onRetry: () => void;
   /** Go to an address of this app. */
   onOpen: (address: string) => void;
+  /** "Run on" and where the job went, above Start. */
+  placement?: ReactNode;
 }
 
 const SCREEN = {
@@ -301,6 +304,7 @@ function Form({ choices, model, from, ...props }: OptimizeFormViewProps & { choi
                   </Text>
                 </Stack>
               ) : null}
+              {props.placement}
               <Button
                 label="Start optimization"
                 icon="play"
@@ -314,7 +318,7 @@ function Form({ choices, model, from, ...props }: OptimizeFormViewProps & { choi
                 <Text size="sm" tone="muted" announce>
                   {start.reason}
                 </Text>
-              ) : (
+              ) : props.placement ? null : (
                 <Text size="sm" tone="muted">
                   It runs on this computer and opens here when it starts. You can leave this screen; it keeps running.
                 </Text>

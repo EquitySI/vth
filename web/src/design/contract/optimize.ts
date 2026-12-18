@@ -150,12 +150,18 @@ export type OptimizeEvent =
   | { type: "failed"; id: string; message: string }
   | { type: "cancelled"; id: string };
 
+export interface OptimizePlace {
+  on: readonly string[];
+  onNotice: (text: string) => void;
+}
+
 export interface OptimizeApi {
   options(signal?: AbortSignal): Promise<OptimizeOptions>;
   /** The number of combinations the grid and the constraint leave; rejects when they are refused. */
   preview(request: OptimizeRequest, signal?: AbortSignal): Promise<OptimizePreview>;
-  /** Start the optimization; the answer is the id of its run. */
-  start(request: OptimizeRequest, signal?: AbortSignal): Promise<{ id: string }>;
+  /** Start the optimization; the answer is the id of its run. `place` is "Run on": the `--on` words and the notices of
+   * the command (the main's "placement:" line). */
+  start(request: OptimizeRequest, signal?: AbortSignal, place?: OptimizePlace): Promise<{ id: string }>;
   show(id: string, signal?: AbortSignal): Promise<OptimizeView>;
   /** One more page of the ranking. */
   steps(id: string, page: number, signal?: AbortSignal): Promise<StepsPage>;

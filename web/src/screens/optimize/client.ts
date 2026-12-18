@@ -221,11 +221,11 @@ export function createOptimizeApi(now: () => Date = () => new Date()): OptimizeC
         return { combinations: answer.combinations, max_combos: request.max_combos };
       }, "optimize"),
 
-    start: (request, signal) =>
+    start: (request, signal, place) =>
       guard(
         () =>
           new Promise<{ id: string }>((resolve, reject) => {
-            const body = { ...bodyOf(request, datasets.get(request.alpha) ?? null) };
+            const body = { ...bodyOf(request, datasets.get(request.alpha) ?? null), on: place?.on };
             let settled = false;
             let runId: string | null = null;
             let jobId: string | null = null;
@@ -284,6 +284,9 @@ export function createOptimizeApi(now: () => Date = () => new Date()): OptimizeC
             };
             jobId = startJob("optimization", `optimize ${request.alpha}`, optimizeJobArgv(body), {
               onEvent: (event) => {
+                if (event.event === "notice") {
+                  place?.onNotice(String(event.message ?? ""));
+                }
                 if (event.event !== "progress") {
                   return;
                 }

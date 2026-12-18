@@ -28,6 +28,8 @@ const where = (section: keyof typeof SECTION_LABELS, said: string | null = null)
 const SYSTEM_PAGES: readonly { id: string; label: string; address: string; detail: string }[] = [
   { id: "settings", label: "Settings", address: "/settings", detail: "System: theme, language, update" },
   { id: "devices", label: "Devices", address: "/devices", detail: "System: paired phones" },
+  { id: "workers", label: "Workers", address: "/workers", detail: "System: computers that run jobs for this main" },
+  { id: "jobs", label: "Jobs", address: "/jobs", detail: "System: jobs placed on the main and its workers" },
   { id: "plugins", label: "Plugins", address: "/plugins", detail: "System: installed plugins" },
   { id: "tutorial", label: "Tutorial", address: "/tutorial", detail: "System: five steps from data to paper trading" },
 ];
