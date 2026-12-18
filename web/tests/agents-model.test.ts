@@ -152,8 +152,8 @@ describe("the / menu", () => {
     expect(menu?.items.map((entry) => [entry.label, entry.detail, entry.disabled, entry.badge])).toEqual([
       ["claude", "Current", true, "claude"],
       ["codex", "Needs login", true, "codex"],
-      ["pi", "Not available: turned off in settings", true, "pi"],
-      ["qwen", "Not available: not installed on this pc", true, "qwen"],
+      ["pi", "Not available: turned off in Settings", true, "pi"],
+      ["qwen", "Not available: not installed on this PC", true, "qwen"],
     ]);
     const other = slashMenu("/harness ", ctx({ harness: "codex" }));
     expect(other?.items.find((entry) => entry.label === "claude")).toMatchObject({ detail: "Ready", disabled: false });
@@ -235,7 +235,7 @@ describe("the Skills tab", () => {
     expect(rowActions(by("shared:fees"))).toEqual({ delete: true, share: false });
     expect(rowActions(by("builtin:schedules"))).toEqual({ delete: false, share: false });
     expect(rowActions(by("own:broken"))).toEqual({ delete: true, share: false });
-    expect(rowActions(by("shared:weekly-report"))).toEqual({ delete: false, share: false });
+    expect(rowActions(by("shared:weekly-report"))).toEqual({ delete: true, share: false });
   });
 
   it("writes the Install prompt and checks the name", () => {

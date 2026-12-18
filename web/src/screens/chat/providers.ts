@@ -58,6 +58,13 @@ export function unavailableReason(row: HarnessRow): string | null {
   return row.enabled === false || row.status === "disabled" ? "Turned off in Settings" : "Not ready";
 }
 
+/** What a row says after its name: Ready, Needs login, or Not available with why ("Not available: turned off in Settings"). */
+export function availabilityText(row: HarnessRow): string {
+  const word = AVAILABILITY_WORD[availabilityOf(row)];
+  const reason = unavailableReason(row);
+  return reason ? `${word}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}` : word;
+}
+
 /** The row as the design's ProviderInfo; null for a harness the design does not know. */
 export function providerInfoOf(row: HarnessRow): ProviderInfo | null {
   const id = providerOf(row.provider_id ?? row.name);

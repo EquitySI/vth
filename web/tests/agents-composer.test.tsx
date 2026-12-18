@@ -82,7 +82,7 @@ describe("the / menu", () => {
     render(<Box onCommand={() => undefined} />);
     type("/harness ");
     const options = within(screen.getByRole("listbox", { name: "/harness" })).getAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["claudeCurrent", "codexNeeds login", "devinReady", "qwenNot available: not installed on this pc"]);
+    expect(options.map((option) => option.textContent)).toEqual(["claudeCurrent", "codexNeeds login", "devinReady", "qwenNot available: not installed on this PC"]);
     expect(options.map((option) => option.getAttribute("aria-disabled"))).toEqual(["true", "true", null, "true"]);
     expect(options[0]?.querySelector('[data-harness="claude"]')).not.toBeNull();
     expect(options[1]?.querySelector('[data-harness="codex"]')).not.toBeNull();

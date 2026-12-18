@@ -1,7 +1,7 @@
 import type { BotView } from "../../design/contract/bots";
 import type { SchedulesApi } from "../../design/contract/schedules";
 import { Badge, Button, Card, HarnessBadge, Menu, Notice, RowList, Segmented, Stack, Text, type RowItem } from "../../design/primitives";
-import { AVAILABILITY_WORD, availabilityOf, providerRows, unavailableReason, type HarnessRow } from "../chat/providers";
+import { AVAILABILITY_WORD, availabilityOf, availabilityText, providerRows, unavailableReason, type HarnessRow } from "../chat/providers";
 import { BotRuns } from "../schedules/BotRuns";
 import { ChatsCard, type OverviewProps } from "./Overview";
 import { ADVANCED_TABS, type BotTab } from "./botDetail";
@@ -18,13 +18,11 @@ export function newSessionGroups(rows: readonly HarnessRow[], own: string | null
       id: "harness",
       label: "Answer with",
       items: providerRows(rows).map((row) => {
-        const word = AVAILABILITY_WORD[availabilityOf(row)];
-        const reason = unavailableReason(row);
         return {
           id: row.name,
           label: row.display_name || row.name,
           icon: "bot" as const,
-          detail: reason ? `${word}: ${reason.toLowerCase()}` : word,
+          detail: availabilityText(row),
           hint: row.name === own ? "Its own" : undefined,
           disabled: availabilityOf(row) !== "ready",
         };

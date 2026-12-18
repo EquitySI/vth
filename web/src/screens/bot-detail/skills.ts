@@ -198,5 +198,6 @@ export function installPrompt(name: string): string {
  * skill is the app's, and a hidden one is changed where it wins. */
 export function rowActions(row: SkillRow): { delete: boolean; share: boolean } {
   const used = row.overridden === null;
-  return { delete: used && row.source !== "builtin", share: used && row.source === "own" && row.problem === null };
+  // A shared skill hidden by the agent's own copy can still be deleted for all agents (after the question).
+  return { delete: row.source === "shared" || (used && row.source !== "builtin"), share: used && row.source === "own" && row.problem === null };
 }

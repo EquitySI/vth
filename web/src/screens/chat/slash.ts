@@ -1,5 +1,5 @@
 import type { IconName } from "../../design/primitives";
-import { AVAILABILITY_WORD, availabilityOf, providerRows, unavailableReason, type HarnessRow } from "./providers";
+import { availabilityOf, availabilityText, providerRows, type HarnessRow } from "./providers";
 
 // The `/` menu of the composer (UX-08j, design chat-composer): the seven commands of THE APP, not of the harness. The app
 // passes a prompt to the harness unchanged and does not know whether the harness reads slash commands of its own, so a
@@ -101,11 +101,8 @@ function commandItem(command: SlashCommand, ctx: SlashContext): SlashItem {
 function harnessItems(ctx: SlashContext): SlashItem[] {
   return providerRows(ctx.rows).map((row) => {
     const here = row.name === ctx.harness;
-    const availability = availabilityOf(row);
-    const reason = unavailableReason(row);
-    const word = AVAILABILITY_WORD[availability];
-    const detail = here ? "Current" : reason ? `${word}: ${reason.toLowerCase()}` : word;
-    return item(`arg:harness:${row.name}`, row.display_name || row.name, "bot", { badge: row.provider_id ?? row.name, detail, disabled: here || availability !== "ready" });
+    const detail = here ? "Current" : availabilityText(row);
+    return item(`arg:harness:${row.name}`, row.display_name || row.name, "bot", { badge: row.provider_id ?? row.name, detail, disabled: here || availabilityOf(row) !== "ready" });
   });
 }
 
