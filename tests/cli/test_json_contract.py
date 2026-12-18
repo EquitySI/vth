@@ -639,6 +639,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "connectors orders": (("fake:main",), None),
     "connectors fills": (("fake:main",), None),
     "connectors log": (("fake:main",), None),
+    "connectors venues": ((), None),
+    "connectors positions": (("--by", "symbol"), None),
     "live run": (("--connector", "fake:main", "-a", "sample_momentum", "-d", "sample_panel"), None),
     "live drift": (("fake:main",), None),
     "exec run": (

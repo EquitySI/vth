@@ -621,6 +621,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "connectors instruments",
         "connectors orders",
         "connectors fills",
+        "connectors positions",
+        "connectors venues",
         "live drift",
         "alphas evals",
         "alphas library",

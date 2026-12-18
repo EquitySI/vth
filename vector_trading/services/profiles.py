@@ -194,8 +194,11 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
 
     ``kind``, ``profile_hash`` and ``settlement_days`` are those of the loaded profile. A file
     that does not load has the kind it names (``spot`` when it names none), an empty hash and no
-    settlement days.
+    settlement days. ``tier``, ``owner`` and ``plugin`` say where the file comes from
+    (``dataset_tier``): a file vth installed from the catalog carries its item's owner.
     """
+    from vector_trading.services import dataset_tier
+
     files = profile_files(settings)
     out: list[dict[str, Any]] = []
     for profile_id, source in files.items():
@@ -222,6 +225,11 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
         row["kind"] = kind
         row["profile_hash"] = profile_hash
         row["settlement_days"] = settlement_days
+        row.update(
+            dataset_tier.item_fields(None)
+            if source.builtin
+            else dataset_tier.profile_fields(source.path)
+        )
         out.append(row)
     return out
 

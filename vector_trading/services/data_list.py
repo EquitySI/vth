@@ -13,7 +13,14 @@ import polars as pl
 
 from vector_trading.errors import DataError
 from vector_trading.services import data as data_service
-from vector_trading.services import data_cache, dataset_meta, downloads, markets, symbol_lists
+from vector_trading.services import (
+    data_cache,
+    dataset_meta,
+    dataset_tier,
+    downloads,
+    markets,
+    symbol_lists,
+)
 from vector_trading.services.markets import BARS, MARKETS, BrokerMarket, available
 from vector_trading.services.settings import Settings
 
@@ -64,8 +71,17 @@ def _memory_bytes(path: Path, rows: Any) -> int | None:
     return data_cache.estimate_bytes(rows, len(numeric))
 
 
-def describe(settings: Settings, info: dict[str, Any], warnings: list[str]) -> dict[str, Any]:
-    """The row of a dataset file: its facts, its market and what is happening to it."""
+def describe(
+    settings: Settings,
+    info: dict[str, Any],
+    warnings: list[str],
+    sources: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """The row of a dataset file: its facts, its market, what is happening to it and where it
+    comes from (``tier``, ``owner``, ``plugin``). ``sources`` are
+    ``dataset_tier.dataset_sources()``, read here when not given."""
+    if sources is None:
+        sources = dataset_tier.dataset_sources()
     path = settings.data_dir / info["file"]
     market = _market_of(path) if info.get("kind") == "market" else None
     state, error = downloads.state_of(settings, info["id"])
@@ -76,6 +92,7 @@ def describe(settings: Settings, info: dict[str, Any], warnings: list[str]) -> d
         "memory_bytes": _memory_bytes(path, info.get("rows")),
         "cached": path in data_cache.files(),
         "error": error,
+        **dataset_tier.item_fields(sources.get(info["id"])),
     }
     if market is not None:
         row.update(source=market.broker, market=market.source_market)
@@ -111,6 +128,7 @@ def _not_downloaded(
         "memory_bytes": None,
         "cached": False,
         "error": error,
+        **dataset_tier.item_fields(None),
     }
 
 
@@ -118,7 +136,8 @@ def items(settings: Settings, everything: bool = False) -> tuple[list[dict[str, 
     """The rows and the warnings. With ``everything``, the markets' datasets that do not exist
     follow, in the order of the markets and then of the bar sizes."""
     warnings: list[str] = []
-    rows = [describe(settings, i, warnings) for i in data_service.list_datasets(settings)]
+    sources = dataset_tier.dataset_sources()
+    rows = [describe(settings, i, warnings, sources) for i in data_service.list_datasets(settings)]
     if everything:
         held = {row["id"] for row in rows}
         rows += [
