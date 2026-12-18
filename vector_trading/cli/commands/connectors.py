@@ -711,15 +711,18 @@ def _change(
 
 
 def add(app: typer.Typer) -> None:
+    from vector_trading.cli.commands import connectors_venues  # it imports this module
+
     app.add_typer(connectors_app, name="connectors")
 
     @cmd(connectors_app, "list", "vt.connectors.list.v1", group="connectors")
     def connectors_list(env: Env) -> Result:
-        """List the connectors with their kind, fields, auth steps and capabilities."""
+        """List the connectors with their kind, fields, auth steps, capabilities and owner."""
         from vector_trading.connectors.registry import describe_all
         from vector_trading.connectors.venues import venue_rows
+        from vector_trading.services.connector_venues import with_owners
 
-        items = describe_all()
+        items = with_owners(describe_all())
 
         def text() -> str:
             rows = [
@@ -1256,6 +1259,8 @@ def add(app: typer.Typer) -> None:
             return render.join(fills, f"cursor  {render.cell(page['cursor'])}")
 
         return Result("vt.connectors.fills.v1", data, text)
+
+    connectors_venues.add(connectors_app)
 
 
 def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:

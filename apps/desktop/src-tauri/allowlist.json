@@ -388,6 +388,10 @@
     "stream": false
   },
   {
+    "name": "connectors positions",
+    "stream": false
+  },
+  {
     "name": "connectors remove",
     "stream": false
   },
@@ -401,6 +405,10 @@
   },
   {
     "name": "connectors submit",
+    "stream": false
+  },
+  {
+    "name": "connectors venues",
     "stream": false
   },
   {
@@ -693,6 +701,10 @@
   },
   {
     "name": "remote status",
+    "stream": false
+  },
+  {
+    "name": "research summary",
     "stream": false
   },
   {

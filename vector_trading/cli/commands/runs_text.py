@@ -26,6 +26,37 @@ def with_line_keys(step: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def curve_steps(steps: list[dict[str, Any]], curves: set[str]) -> set[int]:
+    """The indexes of the steps that hold an equity curve. ``steps`` are every step of the run
+    and ``curves`` the ``params_hash`` of the curves kept (the best few). A grid that repeats a
+    parameter set keeps its curve on the step of its lowest index, so a repeat has none."""
+    from vector_trading.services.backtest import params_hash
+
+    first: dict[str, int] = {}
+    for step in steps:
+        tag = params_hash(step.get("params") or {})
+        if tag in curves:
+            index = int(step.get("index") or 0)
+            first[tag] = min(first.get(tag, index), index)
+    return set(first.values())
+
+
+def trials(run_id: str, steps: list[dict[str, Any]], curved: set[int]) -> list[dict[str, Any]]:
+    """Each step as a trial: with every key of the metrics line, its id ``<run>#<index>`` and
+    ``curve_run``, the run that holds its equity curve (null when none was kept)."""
+    out = []
+    for step in steps:
+        index = int(step.get("index") or 0)
+        out.append(
+            {
+                **with_line_keys(step),
+                "id": f"{run_id}#{index}",
+                "curve_run": run_id if index in curved else None,
+            }
+        )
+    return out
+
+
 def step_lines(steps: list[dict[str, Any]]) -> str:
     """A train line and a test line of every step that has them (Spec 16 section 17.5)."""
     rows = [

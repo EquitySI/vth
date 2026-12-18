@@ -36,6 +36,7 @@ from vector_trading.cli.commands import (
     plugins,
     profiles,
     remote,
+    research,
     runs,
     schedule_runs,
     schedules,
@@ -194,6 +195,7 @@ alerts.add(app)
 alphas.add(app)
 profiles.add(app)
 runs.add(app)
+research.add(app)
 strategies.add(app)
 data.add(app)
 serve.add(app)

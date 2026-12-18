@@ -1323,6 +1323,7 @@ def run_optimization(
         summary.update(
             {
                 "objective": objective,
+                "best_params": dict(best["params"]) if best is not None else None,
                 "label": IN_SAMPLE_ONLY if no_split else None,
                 "split_time": _iso(times[split_at]) if split_at is not None else None,
                 "min_trades": min_trades,

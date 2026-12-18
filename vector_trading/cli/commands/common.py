@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -426,3 +427,30 @@ def run_request(
 
         request["instruments"] = read_instruments(instruments)
     return request
+
+
+def created_bound(value: str, flag: str, *, end: bool = False) -> str:
+    """A ``--since`` or ``--until`` DATE as the ``created`` text of a run it compares with, in
+    UTC (``YYYY-MM-DDTHH:MM:SSZ``).
+
+    A date is the first second of that UTC day, or with ``end`` its last second, so a day given
+    to ``--until`` is included whole. A date and time needs its offset (``Z`` or ``+HH:MM``).
+    """
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        pass
+    else:
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        moment = start + timedelta(days=1, seconds=-1) if end else start
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        found = None
+    if found is None or found.tzinfo is None:
+        raise ConfigError(
+            f"{flag} '{value}' is not a date (2026-01-31) or a date and time with its offset "
+            "(2026-01-31T09:00:00Z)."
+        )
+    return found.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

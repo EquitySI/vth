@@ -68,6 +68,7 @@ __all__ = [
     "_panel_to_bytes",
     "blend_weights",
     "check_book",
+    "daily_returns",
     "errors",
     "load_dataset",
     "metrics_catalog",
@@ -516,6 +517,9 @@ class BacktestResult:
     def to_parquet(self, directory: str | os.PathLike[str]) -> None: ...
 
 def metrics_catalog() -> list[tuple[str, str]]: ...
+def daily_returns(
+    initial_cash: float, timezone: str, datetimes: Sequence[int], equity: Sequence[float]
+) -> list[tuple[str, float, float]]: ...
 def simulate(
     data: DataFrame,
     weights: Series,

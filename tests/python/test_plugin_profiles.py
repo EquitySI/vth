@@ -254,8 +254,36 @@ def test_the_commands_install_validate_list_and_remove_a_profile(shelf: Shelf, t
     assert listed.exit_code == 0, listed.output
     line = next(row for row in listed.output.splitlines() if row.startswith("my_spot"))
     assert f"community:{ITEM}" in line
+    rows = json.loads(cli.invoke(app, ["profiles", "list", "--json"]).stdout)["data"]["items"]
+    mine = next(row for row in rows if row["id"] == "my_spot")
+    assert (mine["tier"], mine["owner"], mine["plugin"]) == ("official", "equitysi", ITEM)
+    builtin = next(row for row in rows if row["id"] == "binance_spot")
+    assert (builtin["tier"], builtin["owner"], builtin["plugin"]) == ("official", None, None)
     assert cli.invoke(app, ["plugins", "remove", ITEM, "--json"]).exit_code == 0
     assert _files(shelf) == []
+
+
+def test_a_profile_from_a_community_owner_is_community(shelf: Shelf) -> None:
+    from vector_trading.services import profiles
+
+    (shelf.settings.profiles_dir / "my_spot.yaml").write_text(SPOT)
+    (shelf.settings.profiles_dir / "own_spot.yaml").write_text(SPOT.replace("my_spot", "own_spot"))
+    folder = plugin_profiles.records_dir()
+    folder.mkdir(parents=True)
+    record = {
+        "schema": plugin_profiles.RECORD_SCHEMA,
+        "id": "kimnt93/my-spot",
+        "market_id": "my_spot",
+        "file": "my_spot.yaml",
+    }
+    (folder / "my_spot.json").write_text(json.dumps(record))
+    rows = {row["id"]: row for row in profiles.list_profiles(shelf.settings)}
+    assert (rows["my_spot"]["tier"], rows["my_spot"]["owner"], rows["my_spot"]["plugin"]) == (
+        "community",
+        "kimnt93",
+        "kimnt93/my-spot",
+    )
+    assert (rows["own_spot"]["tier"], rows["own_spot"]["owner"]) == ("official", None)
 
 
 def test_the_front_sends_a_js_item_and_a_package_to_their_own_installers(
