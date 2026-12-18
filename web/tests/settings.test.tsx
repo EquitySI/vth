@@ -1,20 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetInstall } from "../src/api/settings";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { UPDATE_KEY, type UpdateInfo as ShellUpdate } from "../src/components/UpdateDialog";
 import { pickValue } from "../src/design/primitives/testing";
 import { I18nBridge } from "../src/i18n";
-import { TERMS } from "../src/i18n/terms";
-import { translate } from "../src/i18n/translate";
-import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { Settings } from "../src/pages/Settings";
 import { systemRoutes } from "../src/routes/system";
 import { type UpdateFlow, canInstall, initialSettingsUi, settingsUi } from "../src/screens/settings/settings";
 import type { UpdateInfo } from "../src/design/contract/settings";
+import { HARNESSES, MODELS } from "./fixtures/harnesses";
+import { missing, textsOf } from "./i18n-words";
 
 // Settings (S-31, Spec 16 section 18.28) on a fake transport and a fake clock: the version, the theme and the language,
 // the update from the shell's one check, Check for updates and Install, and the loading parts.
@@ -49,17 +48,6 @@ const CHECK = {
   notes: "Fixes the drift report.",
 };
 
-const CACHE = {
-  budget_bytes: 500_000_000, budget_from: "default", machine_bytes: 17_179_869_184, total_bytes: 0,
-  processes: [{
-    pid: 41822, kind: "server", answering: true, started: "2026-12-07T07:58:02Z", updated: "2026-12-07T07:58:02Z",
-    budget_bytes: 500_000_000, used_bytes: 0, hits: 0, misses: 0, evictions: 0, too_large: 0, load_ms: 0, entries: [],
-  }],
-};
-const CONFIG = {
-  cache_budget_mb: 500, sql_memory_mb: 256, sql_timeout_s: 10,
-  from: { cache_budget_mb: "default", sql_memory_mb: "default", sql_timeout_s: "default" },
-};
 
 /** What the shell's check found, as `useUpdateCheck` keeps it. */
 const SHELL: ShellUpdate = {
@@ -83,6 +71,7 @@ interface Pc {
   end: Envelope;
   /** The install waits for this before it ends. */
   hold: Promise<void> | null;
+  harnesses: typeof HARNESSES;
 }
 
 function pc(partial: Partial<Pc> = {}): Pc {
@@ -98,6 +87,7 @@ function pc(partial: Partial<Pc> = {}): Pc {
     ],
     end: ok({ updated: true, version: "0.3.1", restart_required: true, install_mode: "pip_wheel", message: "Installed vth 0.3.1" }),
     hold: null,
+    harnesses: HARNESSES,
     ...partial,
   };
 }
@@ -110,9 +100,16 @@ function install(state: Pc): void {
       if (state.delay > 0) await new Promise((done) => setTimeout(done, state.delay));
       if (failing) return failing;
       if (argv[0] === "version") return ok(VERSION);
-      // The Data section (S-38) reads these two; its own cases are in data-settings.test.tsx.
-      if (argv.join(" ") === "data cache status") return ok(CACHE);
-      if (argv.join(" ") === "config show") return ok(CONFIG);
+      if (argv.join(" ") === "chat harnesses") return ok({ items: state.harnesses });
+      if (argv[0] === "chat" && argv[1] === "models") return ok({ harness: argv[2], source: "cache", items: (MODELS[argv[2] ?? ""] ?? []).map((id) => ({ id, name: id, is_default: false })) });
+      if (argv[0] === "chat" && argv[1] === "harnesses" && argv[2] === "set") {
+        const row = state.harnesses.find((item) => item.name === argv[3]);
+        if (!row) return fail("NOT_FOUND", "no such harness");
+        const model = argv.indexOf("--model");
+        const next = { ...row, ...(model > 0 ? { default_model: argv[model + 1] ?? "" } : {}), ...(argv.includes("--enable") ? { enabled: true } : argv.includes("--disable") ? { enabled: false } : {}) };
+        state.harnesses = state.harnesses.map((item) => (item.name === row.name ? next : item));
+        return ok(next);
+      }
       if (argv[0] === "update" && argv[1] === "check") return state.check;
       return fail("UNEXPECTED", argv.join(" "));
     },
@@ -141,7 +138,7 @@ interface Shell {
   error?: string;
 }
 
-async function open(state: Pc, shell: Shell = { data: SHELL }, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+async function open(state: Pc, shell: Shell = { data: SHELL }, client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), at = "/settings") {
   install(state);
   if (shell.data) client.setQueryData(UPDATE_KEY, shell.data);
   if (shell.error) await client.fetchQuery({ queryKey: UPDATE_KEY, queryFn: () => Promise.reject(new Error(shell.error)), retry: false }).catch(() => undefined);
@@ -149,7 +146,12 @@ async function open(state: Pc, shell: Shell = { data: SHELL }, client = new Quer
     <I18nProvider>
       <I18nBridge>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={["/settings"]}><Settings /></MemoryRouter>
+          <MemoryRouter initialEntries={[at]}>
+            <Routes>
+              <Route path="/settings" element={<Settings />} />
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </MemoryRouter>
         </QueryClientProvider>
       </I18nBridge>
     </I18nProvider>,
@@ -158,38 +160,14 @@ async function open(state: Pc, shell: Shell = { data: SHELL }, client = new Quer
   return { client, view };
 }
 
-// Every text of the screen has a Vietnamese entry unless it is a quant, trading or platform term (src/i18n/terms.ts) or
-// data: read from the page in English, each text looked up in the catalog as the Vietnamese page would look it up.
-const NAMED = ["aria-label", "title", "placeholder", "alt", "data-label"];
-const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
-
-function textsOf(root: ParentNode): string[] {
-  const found = new Set<string>();
-  const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text !== "" && !node.parentElement?.closest("[translate=no], script, style")) found.add(text);
-  }
-  for (const element of root.querySelectorAll<HTMLElement>("*")) {
-    if (element.closest("[translate=no]")) continue;
-    for (const name of NAMED) {
-      const value = element.getAttribute(name)?.trim();
-      if (value) found.add(value);
-    }
-  }
-  return [...found];
-}
-
-function missing(texts: readonly string[]): string[] {
-  const exempt = (text: string) => {
-    const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);
-    // A text the catalog keeps as it is (a name in both languages) has an entry.
-    return !/\p{L}/u.test(rest) || text === "Tiếng Việt" || text in CATALOG || /^https?:\/\//.test(text);
-  };
-  return texts.filter((text) => !exempt(text) && translate(text, "vi") === text).sort();
+/** Where a redirect landed. */
+function Where() {
+  const location = useLocation();
+  return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
 }
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 const checksOf = (state: Pc) => state.sent.filter((argv) => argv[0] === "update" && argv[1] === "check");
 
 beforeEach(() => {
@@ -334,6 +312,7 @@ describe("the version", () => {
 describe("the theme and the language", () => {
   it("switches the theme at once and keeps it", async () => {
     await open(pc());
+    tab("Theme");
     const themes = screen.getByRole("radiogroup", { name: "Theme" });
     expect(within(themes).getByRole("radio", { name: "Auto" })).toBeChecked();
     fireEvent.click(within(themes).getByRole("radio", { name: "Dark" }));
@@ -344,24 +323,24 @@ describe("the theme and the language", () => {
 
   it("starts from the theme this device kept", async () => {
     localStorage.setItem("vt-theme", "light");
-    await open(pc());
+    await open(pc(), { data: SHELL }, undefined, "/settings?tab=theme");
     expect(within(screen.getByRole("radiogroup", { name: "Theme" })).getByRole("radio", { name: "Light" })).toBeChecked();
   });
 
   it("switches the language to Tiếng Việt, draws it in Vietnamese and keeps it", async () => {
-    await open(pc());
+    await open(pc(), { data: SHELL }, undefined, "/settings?tab=language");
     pickValue("Language", "vi");
     expect(localStorage.getItem("vt-locale")).toBe("vi");
     expect(document.documentElement.lang).toBe("vi");
     expect(screen.getByRole("heading", { level: 1, name: "Cài đặt" })).toBeInTheDocument();
-    expect(screen.getByRole("radiogroup", { name: "Giao diện" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Giao diện" })).toBeInTheDocument();
   });
 
   it("follows a language chosen elsewhere, as the system menu does", async () => {
     localStorage.setItem("vt-locale", "vi");
-    await open(pc());
+    await open(pc(), { data: SHELL }, undefined, "/settings?tab=language");
     expect(screen.getByRole("heading", { level: 1, name: "Cài đặt" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Ngôn ngữ")).toHaveTextContent("Tiếng Việt");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Tiếng Việt");
   });
 });
 

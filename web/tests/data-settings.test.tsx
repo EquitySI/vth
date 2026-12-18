@@ -2,18 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dataCacheSetArgv } from "../src/api/settings";
+import { clearDataCache, dataCacheSetArgv, dataSettingsView, setDataSettings } from "../src/api/settings";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import type { DataCacheStatus, DataSettingKey, SettingFrom } from "../src/design/contract/settings";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
-import { Settings } from "../src/pages/Settings";
+import { Storage } from "../src/screens/datasets/storage/Storage";
 import { aboveHalf, changeOf, fieldOf, headline, initialDataUi, localTime, parseWhole, processLine, wholeMb } from "../src/screens/settings/data";
 
-// The Data section of Settings (S-38, Spec 16 section 18.35) on a fake PC and a fake clock: the memory line, the entries,
-// the budget with Save and Clear, the SQL limits, a value the environment sets, the refresh every 10 s and the loading parts.
+// The data cache settings (S-38, Spec 16 section 18.35), once the Data section of Settings and now the Storage panel of the
+// datasets page, on a fake PC and a fake clock: the budget with Save and Clear, the SQL limits, a value the environment
+// sets, the refresh every 10 s and the loading parts. The panel's own drawing is tested with the datasets page.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -106,7 +107,7 @@ async function open(partial: Partial<Pc> = {}, address = "/settings?tab=data") {
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
           <MemoryRouter initialEntries={[address]}>
             <Where />
-            <Settings />
+            <Storage api={{ dataSettings: dataSettingsView, setDataSettings, clearDataCache }} now={() => new Date().toISOString()} onClose={() => undefined} />
           </MemoryRouter>
         </QueryClientProvider>
       </I18nBridge>
@@ -137,49 +138,11 @@ afterEach(() => {
 });
 
 describe("the memory", () => {
-  it("says how much is held of the budget, with a bar for each process and the counters of the one that answered", async () => {
-    await open();
-    expect(screen.getByRole("heading", { level: 2, name: "Data" })).toBeInTheDocument();
-    expect(screen.getByText("Data in memory: 389 MB of 500 MB per process")).toBeInTheDocument();
-    expect(screen.getByText("Server 243 MB")).toBeInTheDocument();
-    expect(screen.getByText("Terminal, pid 43170: 146 MB")).toBeInTheDocument();
-    expect(screen.getByRole("meter", { name: "Memory of Server" })).toBeInTheDocument();
-    expect(screen.getByText("Server, which answered: 37 hits, 3 misses, 1 eviction, 0 too large.")).toBeInTheDocument();
-    expect(sent("data", "cache", "status")).toHaveLength(1);
-    expect(sent("config", "show")).toHaveLength(1);
-  });
-
-  it("jumps to the section named in the address, and keeps a pressed section in it without a new history entry", async () => {
-    await open({}, "/settings");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Sections of Settings" })).getByRole("button", { name: "Data" }));
-    expect(screen.getByTestId("address").textContent).toBe("/settings?tab=data");
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Sections of Settings" })).getByRole("button", { name: "General" }));
-    expect(screen.getByTestId("address").textContent).toBe("/settings");
-  });
-
   it("says the cache is off for a budget of 0", async () => {
     await open({ status: { ...STATUS, budget_bytes: 0 } });
     expect(screen.getByText("The budget is 0, so the cache is off: every run reads from disk.")).toBeInTheDocument();
   });
 
-  it("says Nothing in memory when no process holds a dataset", async () => {
-    await open({ status: EMPTY_STATUS });
-    expect(screen.getByText("Nothing in memory")).toBeInTheDocument();
-    expect(screen.getByText("A dataset is kept here after a backtest reads it.")).toBeInTheDocument();
-  });
-});
-
-describe("the entries", () => {
-  it("list each process's datasets, the next to go first, and open a dataset from its row", async () => {
-    await open();
-    const table = screen.getByRole("table", { name: "Datasets held by Server, the next to go first" });
-    const names = within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("rowheader")[0]?.textContent);
-    expect(names.map((name) => name?.split(".")[0])).toEqual(["sample_panel", "majors_1m"]);
-    expect(within(table).getByText("2,160,000")).toBeInTheDocument();
-    expect(within(table).getByText("2026-01-01 to 2026-01-31")).toBeInTheDocument();
-    fireEvent.click(within(table).getByRole("button", { name: /Open the dataset majors_1m/ }));
-    expect(screen.getByTestId("address").textContent).toBe("/research/datasets/majors_1m");
-  });
 });
 
 describe("the budget", () => {
@@ -259,16 +222,6 @@ describe("Clear", () => {
     expect(sent("data", "cache", "clear")).toHaveLength(0);
   });
 
-  it("empties the cache of the process that answers after the question, and shows what is left", async () => {
-    await open();
-    press("Clear");
-    press("Clear the cache", screen.getByRole("dialog"));
-    await pass(50);
-    expect(sent("data", "cache", "clear")).toHaveLength(1);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText("Nothing in memory")).toBeInTheDocument();
-  });
-
   it("is off when the answering process holds nothing", async () => {
     await open({ status: EMPTY_STATUS });
     expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
@@ -341,26 +294,6 @@ describe("loading and reading again", () => {
     expect(sent("data", "cache", "status")).toHaveLength(3);
   });
 
-  it("keeps the figures and says Updating when a retry reads again, then drops the notice", async () => {
-    await open();
-    expect(screen.queryByText("Updating")).toBeNull();
-    // The timed re-read fails: the figures stay, with a notice and Try again.
-    pc.hold = async () => {
-      throw new Error("the PC went to sleep");
-    };
-    await pass(10_100);
-    expect(screen.getByText("The data in memory could not be read again")).toBeInTheDocument();
-    expect(screen.getByText("Data in memory: 389 MB of 500 MB per process")).toBeInTheDocument();
-    pc.hold = () => new Promise<void>((done) => setTimeout(done, 3000));
-    press("Try again");
-    await pass(600);
-    expect(screen.getByText("Data in memory: 389 MB of 500 MB per process")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Loading the data in memory" })).toBeNull();
-    expect(screen.getByText("Updating")).toBeInTheDocument();
-    await pass(3100);
-    expect(screen.queryByText("Updating")).toBeNull();
-    expect(screen.queryByText("The data in memory could not be read again")).toBeNull();
-  });
 });
 
 describe("the pure parts", () => {
