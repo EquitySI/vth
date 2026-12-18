@@ -116,7 +116,7 @@ test.describe("Plugins", () => {
     const panel = page.getByRole("heading", { level: 2, name: "Create a plugin" });
     await expect(panel).toBeVisible();
     await expect(page.getByText("npm run build", { exact: true })).toBeVisible();
-    await expect(page.getByText("vth plugins js-install my-plugin --path dist", { exact: true })).toBeVisible();
+    await expect(page.getByText("vth plugins js-install your-name/my-plugin --path dist", { exact: true })).toBeVisible();
     await expect(page.getByText("No dynamic import", { exact: true })).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/plugins-create.png`, fullPage: true });
     await page.getByRole("button", { name: "Close", exact: true }).click();
