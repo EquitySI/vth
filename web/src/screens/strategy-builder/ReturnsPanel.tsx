@@ -17,20 +17,19 @@ export type ReturnsState =
   | { status: "failed"; message: string };
 
 /** Shows the returns of `candidates` on `target`; a second press while one is on its way sends nothing. */
-export function useReturnsView(fetch: typeof strategiesReturns = strategiesReturns) {
+export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns) {
   const [state, setState] = useState<ReturnsState>({ status: "idle" });
-  const asking = useRef(0);
+  const asking = useRef(false);
   const show = useCallback(
     (target: string, candidates: readonly string[]) => {
-      if (asking.current !== 0) {
+      if (asking.current) {
         return;
       }
       const asked = [...candidates];
-      const ticket = Date.now();
-      asking.current = ticket;
+      asking.current = true;
       setState({ status: "loading", slow: false });
       const slow = setTimeout(() => setState((now) => (now.status === "loading" ? { status: "loading", slow: true } : now)), 4000);
-      fetch(target, asked).then(
+      ask(target, asked).then(
         (view) => setState({ status: "ready", view, asked }),
         (error: unknown) => {
           const refusal = refusalOf(error);
@@ -38,10 +37,10 @@ export function useReturnsView(fetch: typeof strategiesReturns = strategiesRetur
         },
       ).finally(() => {
         clearTimeout(slow);
-        asking.current = 0;
+        asking.current = false;
       });
     },
-    [fetch],
+    [ask],
   );
   return { state, show };
 }

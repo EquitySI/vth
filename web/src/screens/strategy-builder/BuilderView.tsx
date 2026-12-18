@@ -43,7 +43,7 @@ export function BuilderView(props: BuilderViewProps) {
     state.status === "loading"
       ? "Loading the alphas, the datasets and the profiles"
       : data && data.choices.library.length > 0 && data.choices.datasets.length > 0
-        ? `${model.dataset}, ${model.profile}: ${model.candidates.length === 0 ? "no candidate ticked" : plural(model.candidates.length, "candidate")}`
+        ? `${model.product === "returns" ? "Returns view" : `${model.dataset}, ${model.profile}`}: ${model.candidates.length === 0 ? "no candidate ticked" : plural(model.candidates.length, "candidate")}`
         : undefined;
   return (
     <Screen

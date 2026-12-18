@@ -3,7 +3,9 @@ import { cli } from "./cli";
 
 // Strategies (S-39 to S-41) on a real server with a temporary home: the examples are generated through the `cli` helper, a
 // strategy of two example alphas is built in /strategies/new (Correlation, Combine, the holdout, Save), and the list and the
-// detail show it. The screens call only the server they came from.
+// detail show it. The Returns view reads two backtests of one symbol, the code method page checks a method without running
+// it, and the Run section of a sandbox account of the bundled `fake` connector shows what runs and the five-step change with
+// each gate as numbers. The screens call only the server they came from; no venue is reached.
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -14,10 +16,14 @@ const DATASET = "example_sim";
 const PROFILE = "binance_perp";
 const ALPHAS = ["demo_momentum", "demo_reversion"];
 const NAME = "e2e_blend";
+/** The one symbol both alphas are backtested on for the Returns view. */
+const TARGET = "ALPHA";
+const RUN_ACCOUNT = "fake:e2e-run";
+const CREDENTIALS = JSON.stringify({ api_key: "fake-value", api_secret: "fake-value" });
 
 /** A command through the gateway whose answer must be ok. */
-async function ok(request: APIRequestContext, argv: string[]): Promise<Record<string, unknown>> {
-  const out = await (await cli(request, argv)).json();
+async function ok(request: APIRequestContext, argv: string[], stdin?: string): Promise<Record<string, unknown>> {
+  const out = await (stdin === undefined ? await cli(request, argv) : await request.post("/api/v1/cli", { data: { argv, stdin } })).json();
   expect(out.ok, JSON.stringify(out.error)).toBe(true);
   return out.data as Record<string, unknown>;
 }
@@ -43,6 +49,7 @@ test.beforeAll(async ({ request }) => {
 // The examples leave a dataset, demo alphas, bots and a department that the other specs would find in the same home: they go when the file is done.
 test.afterAll(async ({ playwright }) => {
   const api = await playwright.request.newContext({ baseURL: process.env.VT_E2E_URL });
+  await quietly(api, ["connectors", "remove", RUN_ACCOUNT, "--yes"]);
   for (const bot of ["demo-researcher", "demo-backtester", "demo-risk"]) await quietly(api, ["bots", "delete", bot, "--purge"]);
   await quietly(api, ["departments", "delete", "research", "--force"]);
   if (before) {
@@ -190,4 +197,127 @@ test("a second version: Refit opens the builder's results with a fit of the vers
   await expect(page).toHaveURL(/\/strategies\/new\?step=results&.*fit=[0-9a-f]{8,}/, { timeout: 600_000 });
   await expect(page.getByRole("button", { name: "Save as strategy" })).toBeVisible({ timeout: 120_000 });
   await shot(page, "strategy-builder-refit-results");
+});
+
+/** The argv of every command the page sends to the gateway, with the text it sends on stdin. */
+function watchCommands(page: Page): { argv: string[]; stdin: string | null }[] {
+  const sent: { argv: string[]; stdin: string | null }[] = [];
+  page.on("request", (call) => {
+    if (call.method() === "POST" && call.url().endsWith("/api/v1/cli")) sent.push(call.postDataJSON() as { argv: string[]; stdin: string | null });
+  });
+  return sent;
+}
+
+test("the Returns view reads one backtest of the target per alpha, says it is research only, and refuses an alpha of another target", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const outside = watchOutside(page);
+  const sent = watchCommands(page);
+  for (const alpha of ALPHAS) await ok(request, ["backtest", "--alpha", alpha, "--dataset", DATASET, "--symbols", TARGET]);
+
+  await page.goto(`/research/strategies/new?candidates=${ALPHAS.join(",")}&mode=returns&target=${TARGET}`);
+  await expect(page.getByRole("radio", { name: "Returns view" })).toBeChecked({ timeout: 60_000 });
+  await expect(page.getByRole("textbox", { name: "Target symbol" })).toHaveValue(TARGET);
+  await shot(page, "strategy-builder-returns-setup");
+  await page.getByRole("button", { name: "Show returns" }).click();
+  const table = page.getByRole("table", { name: "Candidates of the Returns view" });
+  await expect(table).toBeVisible({ timeout: 120_000 });
+  for (const alpha of ALPHAS) await expect(table.getByText(alpha)).toBeVisible();
+  for (const label of ["Research only", "No profile", "Not saved", "Cannot run on an account"]) await expect(page.getByText(label, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Each return is the candidate's own backtest equity, net of the fees and slippage/)).toBeVisible();
+  await expect(page.getByText(new RegExp(`^${TARGET}, ${DATASET}, .+ shared days$`))).toBeVisible();
+  await expect(page.getByRole("table", { name: "Correlation of the daily returns" })).toBeVisible();
+  await shot(page, "strategy-builder-returns-ready");
+  expect(sent.map((call) => call.argv).filter((argv) => argv[1] === "returns")).toEqual([["strategies", "returns", "--target", TARGET, "--candidates", ALPHAS.join(",")]]);
+
+  // demo_trend only ran on the whole dataset: the refusal names it and says what to do.
+  await page.goto(`/research/strategies/new?candidates=${ALPHAS[0]},demo_trend&mode=returns&target=${TARGET}`);
+  await page.getByRole("button", { name: "Show returns" }).click();
+  await expect(page.getByText("The candidates trade different targets")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/^demo_trend has no backtest of ALPHA alone/)).toBeVisible();
+  await expect(page.getByText("Backtest each candidate on the target alone: a Returns view takes one symbol.")).toBeVisible();
+  await shot(page, "strategy-builder-returns-refused");
+  // Nothing was saved, fitted or assigned by the view.
+  expect(sent.map((call) => call.argv).filter((argv) => argv[0] === "strategies" && ["save", "fit", "assign"].includes(argv[1] ?? ""))).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test("the Combine step offers the built-ins, a plugin that cannot be chosen, and a code method that is only checked", async ({ page }) => {
+  test.setTimeout(300_000);
+  const outside = watchOutside(page);
+  const sent = watchCommands(page);
+  await page.goto(`/research/strategies/new?step=combine&dataset=${DATASET}&profile=${PROFILE}&candidates=${ALPHAS[0]}`);
+  await expect(page.getByRole("radio", { name: "Built-in" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("radio", { name: "Plugin" })).toBeDisabled();
+  await expect(page.getByText("Plugin: Not available yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Advanced: defaults used/ })).toHaveAttribute("aria-expanded", "false");
+  await shot(page, "strategy-builder-method");
+
+  await page.goto("/research/strategies/method");
+  await expect(page.getByText(/^Check only: the code is read by the check and never run/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByText("The check passed")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^Its hash is [0-9a-f]+\. It was not run/)).toBeVisible();
+  await shot(page, "code-method-passed");
+
+  const editor = page.getByRole("textbox", { name: "Method source" });
+  const source = `import os\n${await editor.inputValue()}`;
+  await editor.fill(source);
+  await expect(page.getByText("The code changed after the check")).toBeVisible();
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  const problems = page.getByRole("table", { name: "Problems" });
+  await expect(problems.getByText("banned-import")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^The check found 1 error/)).toBeVisible();
+  await shot(page, "code-method-problems");
+  // The source went to method-check on stdin, and to no other command.
+  const checks = sent.filter((call) => call.argv[0] === "strategies" && call.argv[1] === "method-check");
+  expect(checks.map((call) => call.argv)).toEqual([["strategies", "method-check", "-"], ["strategies", "method-check", "-"]]);
+  expect(checks[1]?.stdin).toBe(source);
+  expect(sent.filter((call) => call.stdin !== null && call.stdin !== undefined && !(call.argv[1] === "method-check"))).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test("the Run section of a sandbox account: nothing runs, then the five steps show each gate as numbers and nothing skips them", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const outside = watchOutside(page);
+  const sent = watchCommands(page);
+  await quietly(request, ["connectors", "remove", RUN_ACCOUNT, "--yes"]);
+  await ok(request, ["connectors", "add", "fake", "--account", "e2e-run", "--fields-file", "-"], CREDENTIALS);
+  await ok(request, ["connectors", "auth", RUN_ACCOUNT, "--fields-file", "-"], CREDENTIALS);
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/live/accounts?account=${RUN_ACCOUNT}`);
+  await expect(page.getByRole("heading", { name: "Run", exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Nothing runs on this account")).toBeVisible({ timeout: 60_000 });
+  await shot(page, "run-slot-empty");
+  await page.getByRole("button", { name: "Choose what to run" }).click();
+  await expect(page).toHaveURL(/run=change/);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: `Change what runs on ${RUN_ACCOUNT}` })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /^Portfolio/ })).toBeVisible();
+  await dialog.getByRole("radio", { name: "Strategy", exact: true }).click();
+  await shot(page, "run-slot-change-source");
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Choose a strategy/ }).click();
+  await page.getByRole("option", { name: new RegExp(`^${NAME}@`) }).first().click();
+  await shot(page, "run-slot-change-pick");
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+
+  // Mode: the sandbox needs Reproduce (the second test ran it) and 14 paper days, which no live feed gave here: it is locked.
+  await expect(dialog.getByText("Sandbox is locked")).toBeVisible();
+  const gates = dialog.getByRole("table", { name: "Gates of the pick" });
+  await expect(gates.getByText("0 of 14 days")).toBeVisible();
+  await expect(gates.getByText("Reproduced", { exact: true })).toBeVisible();
+  await expect(gates.getByText("Not started")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Next", exact: true })).toBeDisabled();
+  await shot(page, "run-slot-change-mode-locked");
+  // No control skips a gate, and no command was sent with one.
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByText(/no gates/i)).toHaveCount(0);
+  const argvs = sent.map((call) => call.argv);
+  expect(argvs.filter((argv) => argv.includes("--no-gates"))).toEqual([]);
+  expect(argvs.filter((argv) => argv[0] === "strategies" && (argv[1] === "assign" || argv[1] === "unassign"))).toEqual([]);
+  expect(argvs.some((argv) => argv[0] === "live" && argv[1] === "slot" && argv[2] === RUN_ACCOUNT)).toBe(true);
+  expect(outside).toEqual([]);
 });

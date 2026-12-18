@@ -118,4 +118,7 @@ export const strategies: Readonly<Record<string, string>> = {
   "Fix each one and check again. Nothing was run.": "Sửa từng lỗi rồi kiểm tra lại. Không có gì được chạy.",
   "It never runs": "Không bao giờ chạy",
   "Candidate": "Ứng viên",
+  "Returns view: {n} candidate": "Bảng lợi nhuận: {n} ứng viên",
+  "Returns view: {n} candidates": "Bảng lợi nhuận: {n} ứng viên",
+  "Returns view: no candidate ticked": "Bảng lợi nhuận: chưa đánh dấu ứng viên nào",
 };
