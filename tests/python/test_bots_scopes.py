@@ -1565,6 +1565,10 @@ def test_a_bot_with_platform_read_reads_a_diff_and_the_versions_of_an_alpha(
         ["strategies", "assign", "binance:main", "core@1"],
         ["strategies", "assign", "binance:main", "--rollback", "--confirm", "ap_0123456789abcdef"],
         ["strategies", "unassign", "binance:main"],
+        ["strategies", "returns", "--target", "BTCUSDT", "--candidates", "mom"],
+        ["strategies", "methods"],
+        ["strategies", "method-check", "-"],
+        ["live", "slot", "binance:main", "--choices", "alpha"],
     ],
 )
 def test_no_bot_head_or_father_runs_the_other_strategy_commands(argv: list[str]) -> None:
