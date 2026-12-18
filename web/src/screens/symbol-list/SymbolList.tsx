@@ -81,7 +81,7 @@ export function SymbolList({ api, states, now, market: id, search, onSearch, nav
       id={id}
       state={resource.state}
       edit={{ ...edit, search }}
-      onBack={() => navigate("/datasets")}
+      onBack={() => navigate("/research/datasets")}
       onRetry={resource.retry}
       onSearch={onSearch}
       onPick={(symbol) =>
@@ -97,7 +97,7 @@ export function SymbolList({ api, states, now, market: id, search, onSearch, nav
       onResetAsk={() => change({ resetting: true, error: null })}
       onResetConfirm={() => send(() => api.resetList(id), takeMarket)}
       onResetClose={() => change({ resetting: false, error: null })}
-      onDownload={(dataset) => navigate(`/datasets?q=${encodeURIComponent(dataset)}`)}
+      onDownload={(dataset) => navigate(`/research/datasets?q=${encodeURIComponent(dataset)}`)}
       onRefresh={(dataset) =>
         send(
           () => onRefresh(dataset),

@@ -24,12 +24,12 @@ import {
 
 export interface CompareProps {
   api: CompareApi;
-  /** The run ids of the address (`/runs/compare?ids=a,b,c`). A change of them moves the comparison, and a
+  /** The run ids of the address (`/research/runs/compare?ids=a,b,c`). A change of them moves the comparison, and a
    * run removed or added on the screen is written back through `onNavigate`. */
   ids: readonly string[];
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/runs". */
+  /** Go to an address of this app: "/research/runs". */
   onNavigate: (address: string) => void;
   /** Drawn inside the Compare dialog of Runs: going back closes it. */
   embedded?: boolean;
@@ -88,7 +88,7 @@ export function Compare({ api, ids, now, onNavigate, embedded = false }: Compare
       onConfirmPick={() => act({ type: "confirmPick", limit })}
       onRetry={resource.retry}
       embedded={embedded}
-      onBack={() => onNavigate(embedded ? "/runs?compare=" : "/runs")}
+      onBack={() => onNavigate(embedded ? "/research/runs?compare=" : "/research/runs")}
     />
   );
 }

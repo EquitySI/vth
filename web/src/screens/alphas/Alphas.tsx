@@ -21,12 +21,12 @@ export interface AlphasProps {
   universe: Pick<UniverseApi, "markets">;
   /** The time of the data, from the clock the app uses. */
   now: () => string;
-  /** Go to an address of this app: "/alphas/mom_demo", "/runs?alpha=mom_demo". */
+  /** Go to an address of this app: "/research/alphas/mom_demo", "/research/runs?alpha=mom_demo". */
   onNavigate: (address: string) => void;
   /** The view the address names (see address.ts). A change of it, by Back or a link, moves the screen; a
    * change made on the screen is written back through `onNavigate`. */
   place?: AlphasPlace;
-  /** The alpha to show first where the address is the alpha's own (`/alphas/:name` on a tablet). */
+  /** The alpha to show first where the address is the alpha's own (`/research/alphas/:name` on a tablet). */
   open?: string;
   /** What the Pool tab shows under the pool: the weighted pool of the ticked alphas, as built. */
   weighted?: AlphaPoolProps["extra"];
@@ -70,7 +70,7 @@ export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: o
     if (platform === "pc" || widthClass === "tablet") {
       dispatch({ type: "open", name });
     } else {
-      onNavigate(`/alphas/${encodeURIComponent(name)}`);
+      onNavigate(`/research/alphas/${encodeURIComponent(name)}`);
     }
   };
 

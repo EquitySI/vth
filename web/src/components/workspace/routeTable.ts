@@ -1,6 +1,6 @@
 import { useContext, useMemo } from "react";
 import { UNSAFE_DataRouterContext, type RouteObject } from "react-router-dom";
-import type { ViewHandle } from "../../screens/workspace/places";
+import { SECTION_IDS, type ViewHandle } from "../../screens/workspace/places";
 
 // What the shell reads of the route table (Spec 16 section 13.1): the sidebar and the palette list exactly the routes
 // that have a `handle`, so a package that adds a route in its own `web/src/routes/<area>.tsx` adds its sidebar entry
@@ -26,10 +26,11 @@ export const isHandle = (value: unknown): value is ViewHandle => {
   }
   const handle = value as Record<string, unknown>;
   return (
-    ["home", "research", "live", "bots", "schedules"].includes(String(handle.section)) &&
+    (SECTION_IDS as readonly unknown[]).includes(handle.section) &&
     typeof handle.view === "string" &&
     typeof handle.label === "string" &&
-    typeof handle.order === "number"
+    typeof handle.order === "number" &&
+    (handle.tab === undefined || handle.tab === false)
   );
 };
 
@@ -74,7 +75,7 @@ export function hasScreen(table: RouteTable, address: string): boolean {
 
 export const isPluginsPath = (path: string): boolean => path === "/plugins" || path.startsWith("/plugins/");
 
-/** The table without the pages of Plugins (`/plugins` and `/plugins/js/:name`): what a phone or a tablet lists and opens. */
+/** The table without the pages of Plugins (`/plugins` and `/plugins/:owner/:name`): what a phone or a tablet lists and opens. */
 export function withoutPlugins(table: RouteTable): RouteTable {
   return { views: table.views.filter((view) => !isPluginsPath(view.address)), paths: table.paths.filter((path) => !isPluginsPath(path)) };
 }

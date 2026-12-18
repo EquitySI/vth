@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { breakpoint } from "../tokens/tokens";
 import { useT } from "../../i18n";
+import { useBusy, useSlowTitle } from "./busy";
 import { useDevice, useViewportWidth } from "./device";
 import { Icon, type IconName } from "./icons";
+import { returnFocus, useLayer } from "./layers";
+import { Spinner } from "./spinner";
 import css from "./menu.module.css";
 
 // Every dropdown of the app has one look and one behaviour, from this file: Select (pick a value), Menu (pick an
@@ -32,6 +35,11 @@ export interface SelectSearch {
   empty?: string | undefined;
 }
 
+function sameStyle(a: CSSProperties, b: CSSProperties): boolean {
+  const keys = Object.keys(b) as (keyof CSSProperties)[];
+  return keys.length === Object.keys(a).length && keys.every((key) => a[key] === b[key]);
+}
+
 /** Closes on a press outside, and places the popup beside its trigger, inside the window. */
 export function usePopup(open: boolean, close: () => void, anchor: HTMLElement | null, side: "top" | "bottom", align: "start" | "end", asSheet = false) {
   const popup = useRef<HTMLDivElement>(null);
@@ -54,12 +62,14 @@ export function usePopup(open: boolean, close: () => void, anchor: HTMLElement |
       const up = side === "top" ? above > 120 || above > below : below < Math.min(box.scrollHeight, 240) && above > below;
       const width = Math.max(box.offsetWidth, rect.width);
       const left = align === "end" ? rect.right - width : rect.left;
-      setStyle({
+      const next: CSSProperties = {
         ...(up ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
         left: Math.max(edge, Math.min(left, window.innerWidth - width - edge)),
         minWidth: rect.width,
         maxHeight: Math.max(120, up ? above : below),
-      });
+      };
+      // A scroll anywhere (the list itself too) calls this: render only when the place moved.
+      setStyle((was) => (sameStyle(was, next) ? was : next));
     };
     place();
     window.addEventListener("resize", place);
@@ -69,6 +79,15 @@ export function usePopup(open: boolean, close: () => void, anchor: HTMLElement |
       window.removeEventListener("scroll", place, true);
     };
   }, [open, anchor, side, align, sheet]);
+  // The latest `close`, so a host that makes a new one on every render does not make the listener come and go with it.
+  const closeNow = useEffectEvent(close);
+  // Escape closes it and the focus goes back to its trigger (the one rule of every layer, layers.ts).
+  useLayer(open, {
+    onEscape: () => {
+      close();
+      anchor?.focus();
+    },
+  });
   useEffect(() => {
     if (!open) {
       return;
@@ -76,12 +95,13 @@ export function usePopup(open: boolean, close: () => void, anchor: HTMLElement |
     const outside = (event: Event) => {
       const target = event.target as Node;
       if (!popup.current?.contains(target) && !anchor?.contains(target)) {
-        close();
+        closeNow();
+        returnFocus(anchor);
       }
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [open, close, anchor]);
+  }, [open, anchor]);
   return { popup, style: sheet ? {} : style, sheet };
 }
 
@@ -101,11 +121,23 @@ function step(from: number, by: number, usable: readonly number[]): number {
   return usable[(at + by + usable.length) % usable.length] as number;
 }
 
+/** The option a typed letter leads to: the next one after `active` whose label starts with it, wrapping round. */
+export function typeahead(labels: readonly string[], usable: readonly number[], active: number, key: string): number | undefined {
+  if (key.length !== 1 || key === " ") {
+    return undefined;
+  }
+  const letter = key.toLowerCase();
+  return [...usable.filter((index) => index > active), ...usable].find((index) => labels[index]?.toLowerCase().startsWith(letter));
+}
+
 export interface SelectProps {
   label: string;
   value: string;
   options: Option[];
-  onChange: (value: string) => void;
+  /** A promise it returns, or the reads the pick starts (the area loads again), keep the control busy until the answer arrives. */
+  onChange: (value: string) => unknown;
+  /** The pick is on its way: a spinner replaces the arrow, and the control takes no press. */
+  busy?: boolean | undefined;
   hint?: string | undefined;
   error?: string | undefined;
   disabled?: boolean | undefined;
@@ -123,11 +155,19 @@ export interface SelectProps {
   bare?: boolean | undefined;
   /** ghost: no border until it is pointed at, as a Menu's. */
   look?: "button" | "ghost" | undefined;
+  /** The options' names are somebody's own and may be any length (a plugin's): a label shows two lines and the rest is cut; the
+   * whole label stays the option's name. */
+  fit?: boolean | undefined;
 }
 
 export function Select(props: SelectProps) {
   const t = useT();
-  const { label, value, options, onChange, hint, error, disabled, inline, placeholder, defaultOpen, search: outside, bare, look } = props;
+  const { label, value, options, onChange, hint, error, disabled, inline, placeholder, defaultOpen, search: outside, bare, look, fit } = props;
+  const { busy: waiting, slow, press } = useBusy({ key: `select:${label}`, supersede: true });
+  const working = Boolean(props.busy) || waiting;
+  const slowTitle = useSlowTitle(working && slow);
+  // Only a drawn-busy select (the gallery) takes no press: a select that waits for an answer can pick another option.
+  const blocked = Boolean(props.busy);
   const searchable = props.searchable || outside !== undefined;
   const { platform } = useDevice();
   const id = useId();
@@ -154,7 +194,7 @@ export function Select(props: SelectProps) {
   }, []);
   const { popup, style, sheet } = usePopup(open, close, trigger, "bottom", "start");
   const show = () => {
-    if (disabled) {
+    if (disabled || blocked) {
       return;
     }
     setActive(selectedAt === -1 ? (usable[0] ?? -1) : selectedAt);
@@ -167,7 +207,7 @@ export function Select(props: SelectProps) {
     close();
     trigger?.focus();
     if (option.value !== value) {
-      onChange(option.value);
+      press(() => onChange(option.value), option.value);
     }
   };
   useEffect(() => {
@@ -203,10 +243,12 @@ export function Select(props: SelectProps) {
       close();
       trigger?.focus();
     } else if (event.key === "Tab") {
+      // From the search box the focus is inside the popup, at the end of the page: hand it back to the trigger, and
+      // the Tab goes on from there.
+      trigger?.focus();
       close();
-    } else if (!searchable && event.key.length === 1) {
-      const letter = event.key.toLowerCase();
-      const next = [...usable.filter((index) => index > active), ...usable].find((index) => shown[index]?.label.toLowerCase().startsWith(letter));
+    } else if (!searchable) {
+      const next = typeahead(shown.map((option) => option.label), usable, active, event.key);
       if (next !== undefined) {
         setActive(next);
       }
@@ -215,7 +257,7 @@ export function Select(props: SelectProps) {
   const describedBy = [error ? `${id}-error` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
   const activeId = open && active >= 0 && shown[active] ? `${id}-option-${active}` : undefined;
   const list = (
-    <div id={`${id}-list`} className={css.list} role="listbox" aria-labelledby={`${id}-label`}>
+    <div id={`${id}-list`} className={css.list} role="listbox" aria-labelledby={`${id}-label`} data-fit={fit || undefined} translate={fit ? "no" : undefined}>
       {shown.length === 0 ? (
         <div className={css.item} role="option" aria-selected="false" aria-disabled="true" tabIndex={-1}>
           <span className={css.itemText}>{outside?.empty ?? "No match"}</span>
@@ -277,6 +319,9 @@ export function Select(props: SelectProps) {
         data-look={look}
         data-touch={platform === "app" || undefined}
         disabled={disabled}
+        title={slowTitle}
+        aria-busy={working || undefined}
+        aria-disabled={blocked || undefined}
         onClick={() => (open ? close() : show())}
         onKeyDown={onKey}
       >
@@ -290,7 +335,7 @@ export function Select(props: SelectProps) {
         <span id={`${id}-value`} className={css.value}>
           {selected?.label ?? placeholder ?? ""}
         </span>
-        <Icon name="chevronDown" size={14} />
+        {working ? <Spinner /> : <Icon name="chevronDown" size={14} />}
       </button>
       {error ? (
         <span id={`${id}-error`} className={css.error}>
@@ -353,6 +398,10 @@ export interface MenuItem {
   checked?: boolean | undefined;
   disabled?: boolean | undefined;
   danger?: boolean | undefined;
+  /** Struck through: a version that was withdrawn. The hint says why, in words. */
+  struck?: boolean | undefined;
+  /** This item was picked and its action is on its way: a spinner replaces its icon. */
+  busy?: boolean | undefined;
 }
 
 export interface MenuGroup {
@@ -365,7 +414,10 @@ export interface MenuProps {
   /** The trigger's accessible name, and what it shows unless `text` says otherwise. */
   label: string;
   groups: MenuGroup[];
-  onPick: (id: string) => void;
+  /** A promise it returns, or the reads the pick starts, keep the trigger busy until the answer arrives. */
+  onPick: (id: string) => unknown;
+  /** An action of the menu is on its way: a spinner replaces the trigger's icon (or its arrow), and the trigger takes no press. */
+  busy?: boolean | undefined;
   text?: string | undefined;
   icon?: IconName | undefined;
   iconOnly?: boolean | undefined;
@@ -380,12 +432,17 @@ export interface MenuProps {
   badge?: string | undefined;
   disabled?: boolean | undefined;
   defaultOpen?: boolean | undefined;
+  /** -1 takes the trigger out of the tab order: a row's menu is reached from the row (a table is one tab stop). */
+  tab?: 0 | -1 | undefined;
 }
 
 export function Menu(props: MenuProps) {
   const t = useT();
   const { label, groups, onPick, text, icon, iconOnly, look = "button", header, side = "bottom", align = "start", badge, disabled } = props;
   const { platform } = useDevice();
+  const { busy: waiting, slow, press } = useBusy({ key: `menu:${label}`, kind: "write", supersede: true });
+  const working = Boolean(props.busy) || waiting;
+  const slowTitle = useSlowTitle(working && slow);
   const id = useId();
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(Boolean(props.defaultOpen));
@@ -407,11 +464,11 @@ export function Menu(props: MenuProps) {
     }
   }, [open, active, id, props.defaultOpen]);
   const pick = (item: MenuItem) => {
-    if (item.disabled) {
+    if (item.disabled || item.busy) {
       return;
     }
     back();
-    onPick(item.id);
+    press(() => onPick(item.id), item.id);
   };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -425,7 +482,14 @@ export function Menu(props: MenuProps) {
       event.stopPropagation();
       back();
     } else if (event.key === "Tab") {
+      // The items sit at the end of the page: Tab goes on from the trigger, not from there.
+      trigger?.focus();
       close();
+    } else {
+      const next = typeahead(items.map((item) => item.label), usable, active, event.key);
+      if (next !== undefined) {
+        setActive(next);
+      }
     }
   };
   return (
@@ -441,9 +505,15 @@ export function Menu(props: MenuProps) {
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
         aria-label={iconOnly || text ? (badge ? `${t(label)}, ${t(badge)}` : label) : undefined}
-        title={iconOnly ? label : undefined}
+        title={slowTitle ?? (iconOnly ? label : undefined)}
         disabled={disabled}
+        aria-busy={working || undefined}
+        aria-disabled={Boolean(props.busy) || undefined}
+        tabIndex={props.tab}
         onClick={() => {
+          if (props.busy) {
+            return;
+          }
           setActive(usable[0] ?? -1);
           setOpen((was) => !was);
         }}
@@ -458,12 +528,12 @@ export function Menu(props: MenuProps) {
           }
         }}
       >
-        {icon ? <Icon name={icon} size={look === "tab" ? 24 : 16} /> : null}
+        {working && icon ? <Spinner /> : icon ? <Icon name={icon} size={look === "tab" ? 24 : 16} /> : null}
         {iconOnly ? null : <span className={css.triggerText}>{text ?? label}</span>}
         {/* The space keeps the badge a word of its own in the button's name. */}
         {badge ? " " : null}
         {badge ? <span className={css.badge}>{badge}</span> : null}
-        {iconOnly || look === "tab" ? null : <Icon name={side === "top" ? "chevronUp" : "chevronDown"} size={14} />}
+        {iconOnly || look === "tab" ? null : working && !icon ? <Spinner /> : <Icon name={side === "top" ? "chevronUp" : "chevronDown"} size={14} />}
       </button>
       {open ? (
         <Portal anchor={trigger}>
@@ -493,7 +563,8 @@ export function Menu(props: MenuProps) {
                         className={css.item}
                         role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                         aria-checked={item.checked}
-                        aria-disabled={item.disabled || undefined}
+                        aria-disabled={item.disabled || item.busy || undefined}
+                        aria-busy={item.busy || undefined}
                         data-active={at === active || undefined}
                         data-danger={item.danger || undefined}
                         tabIndex={at === active ? 0 : -1}
@@ -501,9 +572,11 @@ export function Menu(props: MenuProps) {
                         onKeyDown={onKey}
                         onPointerMove={() => (item.disabled ? undefined : setActive(at))}
                       >
-                        {item.icon ? <Icon name={item.icon} size={14} /> : null}
+                        {item.busy ? <Spinner /> : item.icon ? <Icon name={item.icon} size={14} /> : null}
                         <span className={css.itemText}>
-                          <span className={css.itemLabel}>{item.label}</span>
+                          <span className={css.itemLabel} data-struck={item.struck || undefined}>
+                            {item.label}
+                          </span>
                           {item.detail ? <span className={css.itemDetail}>{item.detail}</span> : null}
                         </span>
                         {item.hint ? <span className={css.itemHint}>{item.hint}</span> : null}

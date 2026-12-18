@@ -14,7 +14,7 @@ const refresh = (dataset: string): Promise<void> =>
     startRefresh(dataset, (job) => (job.state === "failed" ? reject(new Error(job.error?.message ?? `The refresh of ${dataset} failed.`)) : resolve()));
   });
 
-/** A broker market's symbol list (S-48, `/datasets/lists/<market>`, Spec 16 section 18.44): the list with the state of its two
+/** A broker market's symbol list (S-48, `/research/datasets/lists/<market>`, Spec 16 section 18.44): the list with the state of its two
  * datasets, edited with `data markets set`, `reset` and `find`. `q` is the search of the list, in the address. */
 export function SymbolList() {
   const { market = "" } = useParams();

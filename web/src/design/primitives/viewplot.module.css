@@ -1,0 +1,249 @@
+/* The plot shared by the line, area, bar and spark charts of a plugin's view (PLG-49). */
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1) var(--space-3);
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.title {
+  font-weight: var(--font-weight-medium);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  color: var(--color-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-xs);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.plotRow {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.yAxis {
+  flex: none;
+  position: relative;
+  width: 52px;
+}
+
+.yTick {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.plot {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+}
+
+.svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.picture {
+  height: 100%;
+  position: relative;
+}
+
+.grid {
+  stroke: var(--color-chart-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.zero {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.fill {
+  fill-opacity: 0.2;
+  stroke: none;
+}
+
+.crosshair {
+  border-inline-start: var(--border-width-thin) solid var(--color-border-strong);
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+}
+
+.band {
+  background: color-mix(in srgb, var(--color-text-default) 8%, transparent);
+  pointer-events: none;
+  position: absolute;
+}
+
+.marker {
+  border: 2px solid var(--color-bg-surface);
+  border-radius: var(--radius-pill);
+  height: calc(var(--space-3) + 2px);
+  margin-block-start: calc(var(--space-3) / -2 - 1px);
+  margin-inline-start: calc(var(--space-3) / -2 - 1px);
+  pointer-events: none;
+  position: absolute;
+  width: calc(var(--space-3) + 2px);
+}
+
+.readout {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  max-height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  pointer-events: none;
+  position: absolute;
+  width: max-content;
+  z-index: var(--z-overlap);
+}
+
+.readout[data-side="top"] {
+  top: 0;
+}
+
+.readout[data-side="bottom"] {
+  bottom: 0;
+}
+
+.readoutHead {
+  color: var(--color-text-muted);
+}
+
+.readoutRow {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.readoutName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readoutValue {
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+}
+
+.xAxis {
+  display: flex;
+  justify-content: space-between;
+  margin-inline-start: 60px;
+}
+
+.xTick {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.names {
+  display: flex;
+  margin-inline-start: 60px;
+}
+
+.name {
+  color: var(--color-text-muted);
+  display: flex;
+  flex: 1 1 0;
+  font-size: var(--font-size-xs);
+  justify-content: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* With many categories some names are skipped and a name is wider than its slot: the last one is set against the right edge, so it is not cut off. */
+.names[data-dense] .name:last-child {
+  justify-content: flex-end;
+}
+
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.nothing {
+  align-items: center;
+  border: var(--border-width-thin) dashed var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  justify-content: center;
+  text-align: center;
+}
+
+.rect {
+  border-radius: 1px;
+  box-sizing: border-box;
+  pointer-events: none;
+  position: absolute;
+}
+
+.rect[data-pattern="1"] {
+  background-image: repeating-linear-gradient(45deg, var(--color-bg-surface) 0 2px, transparent 2px 6px);
+}
+
+.rect[data-pattern="2"] {
+  background-image: radial-gradient(circle, var(--color-bg-surface) 0 1.2px, transparent 1.6px);
+  background-size: 6px 6px;
+}
+
+.yTick[data-wide] {
+  left: 0;
+  overflow: hidden;
+  right: 0;
+  text-align: end;
+  text-overflow: ellipsis;
+}

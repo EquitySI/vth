@@ -66,7 +66,7 @@ function mount(path: string, initial: string) {
   const router = createMemoryRouter(
     [{ path, element: (
       <>
-        {path.startsWith("/alphas") ? <Studio /> : <Paper />}
+        {path.startsWith("/research/alphas") ? <Studio /> : <Paper />}
         <Probe />
       </>
     ) }],
@@ -91,20 +91,20 @@ afterEach(() => setTransport(null));
 
 describe("Studio keeps the run in the address", () => {
   it("writes ?run= when a backtest finishes", async () => {
-    mount("/alphas/:name", "/alphas/sample");
+    mount("/research/alphas/:name", "/research/alphas/sample");
     const run = await screen.findByRole("button", { name: "Run backtest" });
     await waitFor(() => expect(run).toBeEnabled());
-    expect(screen.getByTestId("address").textContent).toBe("/alphas/sample");
+    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample");
     fireEvent.click(run);
-    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/alphas/sample?run=run-new"));
+    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?run=run-new"));
     expect(streamed).toHaveLength(1);
   });
 
   it("reads ?run= on load and shows that run", async () => {
-    mount("/alphas/:name", "/alphas/sample?run=run-old");
+    mount("/research/alphas/:name", "/research/alphas/sample?run=run-old");
     await waitFor(() => expect(runs).toContainEqual(["runs", "show", "run-old"]));
     expect(await screen.findByRole("button", { name: "Open run run-old" })).toBeInTheDocument();
-    expect(screen.getByTestId("address").textContent).toBe("/alphas/sample?run=run-old");
+    expect(screen.getByTestId("address").textContent).toBe("/research/alphas/sample?run=run-old");
     expect(streamed).toHaveLength(0);
   });
 });

@@ -53,7 +53,7 @@ function OpenBotChat({ bot, context }: { bot: string; context: string | null }) 
             tone="danger"
             title="The chat did not open"
             action={{ label: "Try again", onPress: home.retry }}
-            secondaryAction={{ label: "Back to the bot", onPress: () => navigate(`/bots/${encodeURIComponent(bot)}`) }}
+            secondaryAction={{ label: "Back to the bot", onPress: () => navigate(`/agents/${encodeURIComponent(bot)}`) }}
           >
             {home.state.error?.message ?? toErrorView(undefined).message}
           </Notice>

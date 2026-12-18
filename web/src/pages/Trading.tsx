@@ -7,7 +7,7 @@ import { TradingLive } from "../screens/trading-live/TradingLive";
 
 const nowIso = (): string => new Date().toISOString();
 
-/** Live (S-43, Spec 16 section 18.40, `/trading`): every account with its money, orders, positions, last order and Halt. */
+/** Live (S-43, Spec 16 section 18.40, `/live`): every account with its money, orders, positions, last order and Halt. */
 export function Trading() {
   const navigate = useNavigate();
   const clock = useClock();

@@ -30,7 +30,7 @@ import { Missing } from "../universe-shared/UniversePicker";
 import { datasetsLine, filterWords, resolveUniverse } from "../universe-shared/resolve";
 
 // S-05: one alpha (Spec 16 section 18.5): its latest backtest, parameters, source and runs. On the PC it is a
-// dialog over the library (`/alphas?alpha=<name>`), on a phone its own screen (`/alphas/<name>`), on a tablet
+// dialog over the library (`/research/alphas?alpha=<name>`), on a phone its own screen (`/research/alphas/<name>`), on a tablet
 // the pane beside the list. The app only reads: Add to pool and Open in Studio are the PC's.
 
 export interface AlphaDetailViewProps {
@@ -70,7 +70,7 @@ export function AlphaDetailView(props: AlphaDetailViewProps) {
               onPress={props.onTogglePool}
               disabled={state.status === "error" && !state.data}
             />
-            <Button label="Open in Studio" icon="terminal" onPress={() => props.onAddress(`/alphas/${encodeURIComponent(name)}`)} />
+            <Button label="Open in Studio" icon="terminal" onPress={() => props.onAddress(`/research/alphas/${encodeURIComponent(name)}`)} />
           </>
         }
       >
@@ -216,7 +216,7 @@ function Latest(props: AlphaDetailViewProps & { data: AlphaContent; level: 2 | 3
           icon="chart"
           title={data.runs.length === 0 ? "No backtest of this alpha yet" : "No backtest of this alpha has succeeded yet"}
           headingLevel={3}
-          {...(platform === "pc" ? { action: { label: "Open in Studio", onPress: () => props.onAddress(`/alphas/${encodeURIComponent(data.name)}`) } } : {})}
+          {...(platform === "pc" ? { action: { label: "Open in Studio", onPress: () => props.onAddress(`/research/alphas/${encodeURIComponent(data.name)}`) } } : {})}
         >
           <Text tone="muted">
             {platform === "pc" ? "Run one in Studio. Its metrics and equity curve show here." : "Run one on the PC. Its metrics and equity curve show here."}
@@ -231,7 +231,7 @@ function Latest(props: AlphaDetailViewProps & { data: AlphaContent; level: 2 | 3
     <Card
       title="Latest backtest"
       headingLevel={level}
-      actions={<Button label={`Open run ${latest.run_id}`} variant="link" size="sm" onPress={() => props.onAddress(`/runs/${latest.run_id}`)} />}
+      actions={<Button label={`Open run ${latest.run_id}`} variant="link" size="sm" onPress={() => props.onAddress(`/research/runs/${latest.run_id}`)} />}
     >
       <Stack gap={3}>
         <MetricStats label={`Latest result of ${data.name}`} metrics={latest.metrics} />
@@ -338,7 +338,7 @@ function Runs(props: AlphaDetailViewProps & { data: AlphaContent; level: 2 | 3 }
       variant="link"
       size="sm"
       icon="runs"
-      onPress={() => props.onAddress(`/runs?alpha=${encodeURIComponent(data.name)}`)}
+      onPress={() => props.onAddress(`/research/runs?alpha=${encodeURIComponent(data.name)}`)}
     />
   );
   return (
@@ -355,7 +355,7 @@ function Runs(props: AlphaDetailViewProps & { data: AlphaContent; level: 2 | 3 }
           rows={data.runs}
           rowKey={(run) => run.id}
           dense={pc}
-          onOpen={(run) => props.onAddress(`/runs/${run.id}`)}
+          onOpen={(run) => props.onAddress(`/research/runs/${run.id}`)}
           openLabel={(run) => `Open run ${run.id}`}
         />
       </Stack>

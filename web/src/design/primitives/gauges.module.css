@@ -1,0 +1,117 @@
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.readout {
+  color: var(--color-text-default);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  min-height: calc(var(--font-size-sm) * 1.6);
+}
+
+.bars {
+  align-items: stretch;
+  border-block-end: var(--border-width-thin) solid var(--color-border-strong);
+  display: flex;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.bar {
+  align-items: flex-end;
+  background: transparent;
+  border: 0;
+  cursor: default;
+  display: flex;
+  flex: 1 1 0;
+  max-width: 44px;
+  min-width: 0;
+  padding: 0;
+  position: relative;
+}
+
+.bar:hover,
+.bar:focus-visible {
+  background: var(--color-bg-hover);
+}
+
+.bar:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+  z-index: var(--z-sticky);
+}
+
+.fill {
+  background: var(--color-action-primary);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  display: block;
+  min-width: 2px;
+  width: 100%;
+}
+
+.bar[data-fresh] .fill {
+  background: var(--color-status-info);
+}
+
+.bar[data-unknown] .fill {
+  background: transparent;
+  border: var(--border-width-thin) dashed var(--color-text-muted);
+  height: 100%;
+}
+
+.names {
+  display: flex;
+  gap: var(--space-half);
+}
+
+.name {
+  color: var(--color-text-muted);
+  flex: 1 1 0;
+  font-size: var(--font-size-xs);
+  max-width: 44px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: visible;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.spark {
+  display: inline-block;
+  height: var(--target-min);
+  position: relative;
+  vertical-align: middle;
+  width: 96px;
+}
+
+.sparkSvg {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.sparkLine {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.spark[data-tone="good"] .sparkLine {
+  stroke: var(--color-status-success);
+}
+
+.spark[data-tone="bad"] .sparkLine {
+  stroke: var(--color-status-danger);
+}
+
+.sparkHit {
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+}

@@ -1,0 +1,111 @@
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  max-width: 36rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.frame {
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  cursor: zoom-in;
+  display: block;
+  overflow: hidden;
+  padding: 0;
+  position: relative;
+  width: 100%;
+}
+
+.frame:disabled {
+  cursor: progress;
+}
+
+.frame:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.picture {
+  display: block;
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+  position: absolute;
+  width: 100%;
+}
+
+.shimmer {
+  animation: shimmer 1.6s ease-in-out infinite;
+  background: linear-gradient(90deg, var(--color-bg-raised) 25%, var(--color-bg-hover) 50%, var(--color-bg-raised) 75%);
+  background-size: 200% 100%;
+  inset: 0;
+  position: absolute;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+  }
+}
+
+.failed {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  justify-content: center;
+  min-height: 9rem;
+  padding: var(--space-3);
+  text-align: center;
+  width: 100%;
+}
+
+.failedTitle {
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.alt {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
+.large {
+  background: var(--color-bg-raised);
+  border-radius: var(--radius-md);
+  display: block;
+  height: auto;
+  max-width: 100%;
+  width: 100%;
+}
+
+.thumb {
+  display: block;
+  height: auto;
+  width: 100%;
+}

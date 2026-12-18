@@ -133,7 +133,7 @@ function Probe() {
   );
 }
 
-function open(over: Partial<Pc> = {}, address = "/runs/book") {
+function open(over: Partial<Pc> = {}, address = "/research/runs/book") {
   pc = fakePc(over);
   setTransport(transport);
   const router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
@@ -244,7 +244,7 @@ describe("loading the pickers", () => {
     expect(screen.getByText("Download data first")).toBeInTheDocument();
     expect(button("Check")).toBeDisabled();
     fireEvent.click(button("Download data"));
-    await waitFor(() => expect(address()).toBe("/datasets/download"));
+    await waitFor(() => expect(address()).toBe("/research/datasets/download"));
   });
 
   it("lists each profile with its kind and currency, leaves out a profile that does not load and a dataset that is not valid", async () => {
@@ -262,7 +262,7 @@ describe("loading the pickers", () => {
   });
 
   it("puts the profile of the address on the first leg, with its currency", async () => {
-    open({}, "/runs/book?profile=binance_spot");
+    open({}, "/research/runs/book?profile=binance_spot");
     await ready();
     await waitFor(() => expect(screen.getAllByRole("combobox", { name: /^Profile/ })[0]).toHaveTextContent("binance_spot"));
     expect(screen.getByRole("combobox", { name: /^Currency/ })).toHaveTextContent("USDT");
@@ -391,7 +391,7 @@ describe("Start", () => {
     fireEvent.click(start);
     fireEvent.click(start);
     fireEvent.click(button("Start"));
-    await waitFor(() => expect(address()).toBe("/runs/r_book0001"));
+    await waitFor(() => expect(address()).toBe("/research/runs/r_book0001"));
     expect(pc.jobs).toHaveLength(1);
     const argv = pc.jobs[0] ?? [];
     expect(argv.slice(0, 2)).toEqual(["backtest", "--book-json"]);
@@ -409,10 +409,10 @@ describe("Start", () => {
     expect(await screen.findByText("The book did not start")).toBeInTheDocument();
     expect(screen.getByText(/dataset 'vn30_1d' has no bars on 2024-01-02\. Nothing was started; your book is as you left it\./)).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toHaveValue("vn_hedged");
-    expect(address()).toBe("/runs/book");
+    expect(address()).toBe("/research/runs/book");
     pc.job = ok({ run_id: "r_book0002" });
     fireEvent.click(button("Start"));
-    await waitFor(() => expect(address()).toBe("/runs/r_book0002"));
+    await waitFor(() => expect(address()).toBe("/research/runs/r_book0002"));
     expect(pc.jobs).toHaveLength(2);
   });
 });

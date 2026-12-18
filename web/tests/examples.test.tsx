@@ -212,8 +212,8 @@ describe("the progress of each step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open the runs" }));
     fireEvent.click(screen.getByRole("button", { name: "Open the bots" }));
     fireEvent.click(screen.getByRole("button", { name: "Open the guide" }));
-    expect(open).toHaveBeenNthCalledWith(1, "/runs");
-    expect(open).toHaveBeenNthCalledWith(2, "/bots");
+    expect(open).toHaveBeenNthCalledWith(1, "/research/runs");
+    expect(open).toHaveBeenNthCalledWith(2, "/agents");
     expect(guide).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/All 15 steps are done: 1 alpha, 1 dataset, 1 run, 1 optimization, 1 department, 1 bot/)).toBeInTheDocument();
   });

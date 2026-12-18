@@ -379,7 +379,7 @@ button.row:focus-visible {
   justify-content: flex-end;
   padding-block-start: calc(var(--space-6) + env(safe-area-inset-top));
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-dialog);
 }
 
 .outside {

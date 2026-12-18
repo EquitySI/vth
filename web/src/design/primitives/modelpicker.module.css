@@ -1,0 +1,129 @@
+.chip {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 1 auto;
+  font: inherit;
+  font-size: var(--font-size-md);
+  gap: var(--space-1);
+  min-height: var(--target-control);
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+
+.chip[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.chip:hover:not(:disabled),
+.chip[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+}
+
+.chip:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.chipName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chipLevel {
+  color: var(--color-text-muted);
+  flex: none;
+  white-space: nowrap;
+}
+
+.popup {
+  width: 340px;
+}
+
+.popup[data-sheet] {
+  width: auto;
+}
+
+.models {
+  min-height: 0;
+}
+
+/* The Effort row stays at the foot of the popover, and of the sheet. */
+.effort {
+  align-items: center;
+  border-top: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* In the sheet the row has the sheet's own side room, so the label never touches the edge. */
+.popup[data-sheet] .effort {
+  padding-inline: var(--space-5);
+}
+
+.effortLabel {
+  color: var(--color-text-muted);
+  flex: none;
+  font-size: var(--font-size-sm);
+}
+
+.levels {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.level {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  min-height: var(--target-control);
+  min-width: var(--target-min);
+  padding: 0 var(--space-2);
+}
+
+.level[data-touch] {
+  min-height: var(--target-touch);
+  min-width: var(--target-touch);
+}
+
+.level:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-default);
+}
+
+.level[aria-checked="true"] {
+  background: var(--color-bg-highlight);
+  color: var(--color-text-default);
+  font-weight: var(--font-weight-medium);
+}
+
+.effort[data-zone] .level[aria-checked="true"] {
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-border-focus);
+}
+
+/* A narrow composer has no room for the chevron: the name of the model comes first. */
+@container (max-width: 380px) {
+  .chip svg {
+    display: none;
+  }
+
+  .chip {
+    padding: 0 var(--space-1);
+  }
+}

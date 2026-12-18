@@ -1,0 +1,96 @@
+.strip {
+  background: var(--color-border-default);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--border-width-thin);
+  grid-template-columns: repeat(auto-fit, minmax(min(11.5rem, 100%), 1fr));
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.item {
+  background: var(--color-bg-surface);
+  display: flex;
+  min-width: 0;
+}
+
+.cell {
+  align-content: flex-start;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  font: inherit;
+  gap: 1px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  position: relative;
+  text-align: start;
+}
+
+button.cell {
+  cursor: pointer;
+}
+
+button.cell:hover {
+  background: var(--color-bg-hover);
+}
+
+button.cell:focus-visible {
+  outline-offset: calc(-1 * var(--border-width-focus));
+}
+
+.label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.value {
+  font-size: var(--font-size-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+}
+
+.value[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+/* The words under the figure: they wrap, so nothing is cut. */
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* The app: 44 px targets; two by two on a phone, side by side as far as they fit on a tablet. */
+.strip[data-platform="app"] .cell {
+  min-block-size: var(--target-touch);
+}
+
+.strip[data-width="phone"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.strip[data-width="phone"] .item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.strip[data-platform="app"]:not([data-width="phone"]) {
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+}

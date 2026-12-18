@@ -1,0 +1,12 @@
+.popup {
+  min-width: var(--layout-menu);
+}
+
+.popup[data-sheet] {
+  min-width: 0;
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}

@@ -1,0 +1,19 @@
+/* Hidden until the row is pointed at, has the focus inside it, or the menu is open. It stays in the layout, so the
+   row does not change when it appears. */
+.wrap {
+  display: inline-flex;
+  opacity: 0;
+}
+
+:global(tr):hover .wrap,
+:global(tr):focus-within .wrap,
+.wrap:has([aria-expanded="true"]),
+.wrap:has([aria-busy="true"]) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .wrap {
+    opacity: 1;
+  }
+}

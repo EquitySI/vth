@@ -1,5 +1,6 @@
 import { isValidElement, type ComponentType } from "react";
 import { matchRoutes, Navigate, type RouteObject } from "react-router-dom";
+import { renamedAddress } from "../src/screens/workspace/renamed";
 import { describe, expect, it, vi } from "vitest";
 import { Layout } from "../src/components/Layout";
 import { Alerts } from "../src/pages/Alerts";
@@ -19,9 +20,9 @@ import { NewAlpha } from "../src/pages/NewAlpha";
 import { Optimize } from "../src/pages/Optimize";
 import { Examples } from "../src/pages/Examples";
 import { Overview } from "../src/pages/Overview";
-import { Paper } from "../src/pages/Paper";
 import { Plugins } from "../src/pages/Plugins";
 import { Profiles } from "../src/pages/Profiles";
+import { ResearchSummary } from "../src/pages/ResearchSummary";
 import { RunDetail } from "../src/pages/RunDetail";
 import { Runs } from "../src/pages/Runs";
 import { Schedules } from "../src/pages/Schedules";
@@ -44,7 +45,8 @@ import { chatRoutes } from "../src/routes/chat";
 import { datasetsRoutes } from "../src/routes/datasets";
 import { homeRoutes } from "../src/routes/home";
 import { appRoutes, areaRoutes } from "../src/routes";
-import { paperRoutes } from "../src/routes/paper";
+import { Renamed, redirectRoutes } from "../src/routes/redirects";
+import { researchRoutes } from "../src/routes/research";
 import { profilesRoutes } from "../src/routes/profiles";
 import { runsRoutes } from "../src/routes/runs";
 import { schedulesRoutes } from "../src/routes/schedules";
@@ -60,54 +62,91 @@ vi.mock("../src/api/desktop", () => ({
   pickFolder: vi.fn(async () => null),
 }));
 
-// The route table as `web/src/main.tsx` had it before the split: every address and the page it shows (and /examples, which Home opens).
-const TODAY: [string, string, ComponentType][] = [
+// The URL tree (UX-08c): every address and the page it shows. The screens keep their files; their addresses moved.
+const TREE: [string, string, ComponentType][] = [
   ["/", "/", Overview],
   ["/examples", "/examples", Examples],
-  ["/alphas", "/alphas", Alphas],
-  ["/alphas/new", "/alphas/new", NewAlpha],
-  ["/alphas/ema_cross", "/alphas/:name", Studio],
-  ["/optimize", "/optimize", Optimize],
-  ["/optimize/job_1", "/optimize/:id", Optimize],
-  ["/strategies", "/strategies", Strategies],
-  ["/strategies/new", "/strategies/new", StrategyBuilder],
-  ["/strategies/crypto_core", "/strategies/:name", StrategyDetail],
-  ["/paper", "/paper", Paper],
-  ["/alerts", "/alerts", Alerts],
-  ["/connectors", "/connectors", Connectors],
-  ["/trading", "/trading", Trading],
+  ["/research/summary", "/research/summary", ResearchSummary],
+  ["/research/alphas", "/research/alphas", Alphas],
+  ["/research/alphas/new", "/research/alphas/new", NewAlpha],
+  ["/research/alphas/ema_cross", "/research/alphas/:name", Studio],
+  ["/research/runs", "/research/runs", Runs],
+  ["/research/runs/book", "/research/runs/book", BookForm],
+  ["/research/runs/r_1", "/research/runs/:id", RunDetail],
+  ["/research/optimize", "/research/optimize", Optimize],
+  ["/research/optimize/job_1", "/research/optimize/:id", Optimize],
+  ["/research/strategies", "/research/strategies", Strategies],
+  ["/research/strategies/new", "/research/strategies/new", StrategyBuilder],
+  ["/research/strategies/crypto_core", "/research/strategies/:name", StrategyDetail],
+  ["/research/datasets", "/research/datasets", Datasets],
+  ["/research/datasets/download", "/research/datasets/download", Download],
+  ["/research/datasets/lists/binance_spot", "/research/datasets/lists/:market", SymbolList],
+  ["/research/datasets/btc_1d", "/research/datasets/:id", DatasetView],
+  ["/research/profiles", "/research/profiles", Profiles],
+  ["/live", "/live", Trading],
+  ["/live/accounts", "/live/accounts", Connectors],
+  ["/live/connectors", "/live/connectors", Connections],
   ["/trading/orders", "/trading/orders", TradingOrders],
   ["/trading/positions", "/trading/positions", TradingPositions],
   ["/trading/logs", "/trading/logs", TradingLogs],
-  ["/plugins", "/plugins", Plugins],
-  ["/connections", "/connections", Connections],
-  ["/runs", "/runs", Runs],
-  ["/runs/book", "/runs/book", BookForm],
-  ["/runs/r_1", "/runs/:id", RunDetail],
-  // The OHLCV store is gone (D-122): its address redirects to the datasets that are downloaded.
-  ["/ohlcv", "/ohlcv", Navigate as ComponentType],
-  ["/datasets", "/datasets", Datasets],
-  ["/datasets/download", "/datasets/download", Download],
-  ["/datasets/lists/binance_spot", "/datasets/lists/:market", SymbolList],
-  ["/datasets/btc_1d", "/datasets/:id", DatasetView],
-  ["/profiles", "/profiles", Profiles],
-  ["/bots", "/bots", Bots],
-  ["/bots/schedules", "/bots/schedules", Schedules],
-  ["/bots/schedules/runs", "/bots/schedules/runs", ScheduleRuns],
-  ["/bots/ada", "/bots/:id", BotWorkspace],
+  ["/alerts", "/alerts", Alerts],
+  ["/agents", "/agents", Bots],
+  ["/agents/schedules", "/agents/schedules", Schedules],
+  ["/agents/schedules/runs", "/agents/schedules/runs", ScheduleRuns],
+  ["/agents/ada", "/agents/:id", BotWorkspace],
   ["/chat", "/chat", Chat],
+  ["/plugins", "/plugins", Plugins],
   ["/tutorial", "/tutorial", Tutorial],
   ["/setup", "/setup", Setup],
-  ["/settings", "/settings", Settings],
   ["/devices", "/devices", Devices],
   // The pair page of a phone's link opens Devices (Spec 30 section 12.6).
   ["/pair", "/pair", Navigate as ComponentType],
 ];
 
+// Every old address, and where it is served now (the design's redirect table, address.ts:51-130).
+const OLD: [string, string][] = [
+  ["/trading", "/live"],
+  ["/trading?x=1#top", "/live?x=1#top"],
+  ["/bots", "/agents"],
+  ["/bots/ada?tab=skills", "/agents/ada?tab=skills"],
+  ["/bots/schedules", "/agents/schedules"],
+  ["/bots/schedules/runs", "/agents/schedules/runs"],
+  ["/schedules", "/agents/schedules"],
+  ["/research", "/research/summary"],
+  ["/alphas", "/research/alphas"],
+  ["/alphas/new", "/research/alphas/new"],
+  ["/alphas/ema_cross?panel=code", "/research/alphas/ema_cross?panel=code"],
+  ["/runs", "/research/runs"],
+  ["/runs?alpha=mom_demo&page=2", "/research/runs?alpha=mom_demo&page=2"],
+  ["/runs/book", "/research/runs/book"],
+  ["/runs/r_1", "/research/runs/r_1"],
+  ["/optimize", "/research/optimize"],
+  ["/optimize/job_1", "/research/optimize/job_1"],
+  ["/strategies", "/research/strategies"],
+  ["/strategies/new?step=results", "/research/strategies/new?step=results"],
+  ["/strategies/crypto_core", "/research/strategies/crypto_core"],
+  ["/datasets", "/research/datasets"],
+  ["/datasets/download", "/research/datasets/download"],
+  ["/datasets/lists/binance_spot", "/research/datasets/lists/binance_spot"],
+  ["/datasets/btc_1d?view=sql", "/research/datasets/btc_1d?view=sql"],
+  ["/ohlcv", "/research/datasets?state=downloaded"],
+  ["/profiles", "/research/profiles"],
+  ["/connectors", "/live/accounts"],
+  ["/connectors?account=binance:main", "/live/accounts?account=binance:main"],
+  ["/connections", "/live/connectors?view=export"],
+  ["/connections?tab=acting", "/live/connectors?view=export&tab=acting"],
+  ["/paper", "/research/alphas"],
+  ["/paper?session=s1", "/research/alphas"],
+  ["/settings?section=data", "/settings?tab=data"],
+  ["/settings?section=general", "/settings?tab=general"],
+  ["/research/boards/movers", "/plugins"],
+  ["/live/boards/movers", "/plugins"],
+];
+
 const type = (route: RouteObject | undefined) => (isValidElement(route?.element) ? route.element.type : undefined);
 
 describe("the routes", () => {
-  it.each(TODAY)("%s still shows the same page", (address, pattern, Page) => {
+  it.each(TREE)("%s shows its page", (address, pattern, Page) => {
     const matches = matchRoutes(appRoutes, address);
     const leaf = matches?.at(-1)?.route;
     expect(leaf?.path).toBe(pattern);
@@ -115,10 +154,31 @@ describe("the routes", () => {
     expect(type(matches?.[0]?.route)).toBe(Layout);
   });
 
-  it("keep every address and add only the four of live trading", () => {
+  it("serve Settings through the page that sends the old ?section= on", () => {
+    const leaf = matchRoutes(appRoutes, "/settings")?.at(-1)?.route;
+    expect(type(leaf)).toBe(Renamed);
+    expect(isValidElement(leaf?.element) && isValidElement((leaf.element.props as { page?: unknown }).page) ? (leaf.element.props as { page: { type: unknown } }).page.type : null).toBe(Settings);
+  });
+
+  it.each(OLD)("send the old address %s to %s", (old, now) => {
+    const leaf = matchRoutes(appRoutes, old.split(/[?#]/)[0] ?? old)?.at(-1)?.route;
+    expect(type(leaf)).toBe(Renamed);
+    expect(renamedAddress(old)).toBe(now);
+  });
+
+  it("send a new address nowhere: none of them is an old one", () => {
+    for (const [address] of TREE) {
+      expect(renamedAddress(address), address).toBeNull();
+    }
+    expect(renamedAddress("/settings?tab=data")).toBeNull();
+    expect(renamedAddress("/plugins?tab=python")).toBeNull();
+  });
+
+  it("keep every address once and no other", () => {
     const paths = areaRoutes.map((route) => route.path).sort();
-    expect(paths).toEqual(TODAY.map(([, pattern]) => pattern).sort());
-    expect(areaRoutes).toHaveLength(TODAY.length);
+    const old = redirectRoutes.map((route) => route.path);
+    expect(paths).toEqual([...TREE.map(([, pattern]) => pattern), "/settings", ...old].sort());
+    expect(new Set(paths).size).toBe(paths.length);
   });
 
   it("put every address under one layout, once", () => {
@@ -126,29 +186,29 @@ describe("the routes", () => {
     expect(appRoutes[0]?.children).toBe(areaRoutes);
   });
 
-  it("split by area: each file has its own addresses, none twice, and the later areas start empty", () => {
+  it("split by area: each file has its own addresses, none twice", () => {
     const byArea: Record<string, RouteObject[]> = {
       home: homeRoutes,
+      research: researchRoutes,
       alphas: alphasRoutes,
       runs: runsRoutes,
       datasets: datasetsRoutes,
       profiles: profilesRoutes,
       strategies: strategiesRoutes,
-      paper: paperRoutes,
       trading: tradingRoutes,
       alerts: alertsRoutes,
       bots: botsRoutes,
       schedules: schedulesRoutes,
       chat: chatRoutes,
       system: systemRoutes,
+      redirects: redirectRoutes,
     };
-    expect(Object.keys(byArea)).toHaveLength(13);
     const all = Object.values(byArea).flatMap((routes) => routes.map((route) => route.path));
     expect(new Set(all).size).toBe(all.length);
-    expect(byArea.strategies?.map((route) => route.path)).toEqual(["/strategies", "/strategies/new", "/strategies/:name"]);
+    expect(byArea.strategies?.map((route) => route.path)).toEqual(["/research/strategies", "/research/strategies/new", "/research/strategies/:name"]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
-    expect(byArea.trading?.map((route) => route.path)).toEqual(["/trading", "/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
-    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/optimize", "/optimize/:id", "/runs", "/runs/:id", "/runs/book"]);
+    expect(byArea.trading?.map((route) => route.path)).toEqual(["/live", "/live/accounts", "/live/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
+    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/research/optimize", "/research/optimize/:id", "/research/runs", "/research/runs/:id", "/research/runs/book"]);
   });
 
   it("send an address nobody serves to no page", () => {

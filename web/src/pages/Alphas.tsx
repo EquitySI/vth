@@ -51,7 +51,7 @@ const placeParams = (params: URLSearchParams): URLSearchParams => {
   return next;
 };
 
-/** Alphas (S-04 to S-06, `/alphas`): the design's library over `alphas library`, the detail of the alpha in `?open=` as a
+/** Alphas (S-04 to S-06, `/research/alphas`): the design's library over `alphas library`, the detail of the alpha in `?open=` as a
  * dialog, and the pool of the alphas in `?pool=` under `?view=pool`. The search, the sort, the view, the ticks and the open
  * alpha live in the address, so reload, Back and a copied link bring the same view; `?tab=pool` of the earlier pages lands
  * on `?view=pool`. The weighted pool of the ticked alphas, as built, sits under the pool. */
@@ -71,13 +71,13 @@ export function Alphas() {
     if (noPool && fromTab === null && saved !== "") {
       const next = new URLSearchParams(params);
       next.set("pool", saved);
-      navigate({ pathname: "/alphas", search: `?${next.toString().replaceAll("%2C", ",")}` }, { replace: true });
+      navigate({ pathname: "/research/alphas", search: `?${next.toString().replaceAll("%2C", ",")}` }, { replace: true });
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onNavigate = useCallback(
     (to: string) => {
-      if (pathOf(to) === "/alphas") {
+      if (pathOf(to) === "/research/alphas") {
         const query = queryOf(to);
         remember(query.get("pool") ?? "");
         const open = query.get("alpha");
@@ -86,7 +86,7 @@ export function Alphas() {
           query.set("open", open);
         }
         // A list stays comma-separated in the address (Spec 16 section 13.2).
-        navigate({ pathname: "/alphas", search: `?${query.toString().replaceAll("%2C", ",")}` });
+        navigate({ pathname: "/research/alphas", search: `?${query.toString().replaceAll("%2C", ",")}` });
         return;
       }
       navigate(appAddress(to));
@@ -100,7 +100,7 @@ export function Alphas() {
     if (fromTab === "pool") {
       next.set("view", "pool");
     }
-    return <Navigate to={`/alphas${next.size > 0 ? `?${next.toString().replaceAll("%2C", ",")}` : ""}`} replace />;
+    return <Navigate to={`/research/alphas${next.size > 0 ? `?${next.toString().replaceAll("%2C", ",")}` : ""}`} replace />;
   }
 
   return (

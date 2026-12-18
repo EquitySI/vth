@@ -9,8 +9,6 @@ import { isDesktop } from "./desktop";
 export const TOPICS = ["orders", "accounts", "executions", "paper", "runs"] as const;
 export type Topic = (typeof TOPICS)[number];
 
-/** The server the desktop app's addresses point at: `vth serve` on its default port. */
-export const DESKTOP_BASE = "http://127.0.0.1:8000";
 export const EVENTS_PATH = "/api/v1/export/events";
 export const MCP_PATH = "/api/v1/export/mcp";
 const KEY_RE = /^vtk_[A-Za-z0-9_-]{43}$/;
@@ -59,7 +57,8 @@ export interface CreateInput {
   topics: readonly Topic[];
   origins: readonly string[];
   expiresDays: number | null;
-  base: string;
+  /** The origin the addresses start with; null leaves it to the CLI's own default. */
+  base: string | null;
 }
 
 /** What the one-time panel shows: the key and the texts to copy, as `create` answered them. */
@@ -82,8 +81,9 @@ export interface NewKey {
 
 export const keyQueries = { list: ["export-keys"] as const, show: (id: string) => ["export-key", id] as const };
 
-/** The origin every address starts with: this page's own, or in the desktop app `vth serve`'s. */
-export const connectionBase = (): string => (isDesktop() ? DESKTOP_BASE : window.location.origin);
+/** The origin every address starts with: this page's own, the server it was loaded from. The desktop app's page is
+ * served by the app itself, not by a server, so it names none and the CLI points the addresses at its default server. */
+export const connectionBase = (): string | null => (isDesktop() ? null : window.location.origin);
 
 export const maskedKey = (hint: string): string => `vtk_…${hint}`;
 
@@ -95,7 +95,7 @@ export function createArgv(input: CreateInput): string[] {
     ...input.topics.map((topic) => `--topic=${topic}`),
     ...input.origins.map((origin) => `--origin=${origin}`),
     ...(input.expiresDays === null ? [] : [`--expires-days=${input.expiresDays}`]),
-    `--base-url=${input.base}`,
+    ...(input.base === null ? [] : [`--base-url=${input.base}`]),
   ];
 }
 

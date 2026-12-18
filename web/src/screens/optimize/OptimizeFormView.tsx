@@ -114,7 +114,7 @@ export function OptimizeFormView(props: OptimizeFormViewProps) {
         <EmptyState
           icon="flask"
           title="No alphas to optimize"
-          action={{ label: "Write one in Alpha Studio", onPress: () => onOpen("/alphas") }}
+          action={{ label: "Write one in Alpha Studio", onPress: () => onOpen("/research/alphas") }}
         >
           <Text tone="muted">An optimization searches the parameters of an alpha, and this computer has none yet. Write one in Alpha Studio, then come back.</Text>
         </EmptyState>

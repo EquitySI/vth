@@ -110,7 +110,7 @@ function AlphasList(props: AlphasViewProps) {
   const aside = (
     <>
       {refreshing ? <Spinner label="Updating the alphas" /> : null}
-      <Button label="New alpha" icon="plus" variant="secondary" onPress={() => props.onAddress("/alphas/new")} />
+      <Button label="New alpha" icon="plus" variant="secondary" onPress={() => props.onAddress("/research/alphas/new")} />
     </>
   );
 
@@ -163,7 +163,7 @@ function LibraryPanel(props: AlphasViewProps) {
     return (
       <Stack gap={3}>
         <AutoEval {...props} enabled={loaded.auto_eval} />
-        <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/alphas/new") }}>
+        <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/research/alphas/new") }}>
           <Text tone="muted">Create one with New alpha. It appears here with its results once it has a backtest.</Text>
         </EmptyState>
       </Stack>

@@ -1,0 +1,62 @@
+.line {
+  margin: 0;
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1) var(--space-3);
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+/* The hint button lies over the item, so the item is the target: at least 24 px each way, and the line's gap keeps one
+ * item's target off the next. */
+.item {
+  align-items: center;
+  display: inline-flex;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  gap: var(--space-1);
+  position: relative;
+  white-space: nowrap;
+}
+
+.label {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+.askCell {
+  display: contents;
+}
+
+.value[data-tone="success"] {
+  color: var(--color-status-success);
+}
+
+.value[data-tone="danger"] {
+  color: var(--color-status-danger);
+}
+
+.value[data-tone="warning"] {
+  color: var(--color-status-warning);
+}
+
+.value[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+.ask {
+  inset: 0;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  position: absolute;
+}

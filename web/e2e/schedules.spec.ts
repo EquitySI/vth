@@ -71,7 +71,7 @@ test.afterAll(async ({ request }) => {
 test("schedules: add a repeating schedule, run it now, open its session, see it on the board and on the bot page", async ({
   page,
 }) => {
-  await page.goto("/bots/schedules");
+  await page.goto("/agents/schedules");
   await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
 
   // The form asks for no id, and offers Once, Every and Repeats, never an expression to type.
@@ -112,14 +112,14 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(page.getByText("echo:", { exact: false }).first()).toBeVisible();
 
   // The list: the schedule in words with the strip of its latest runs.
-  await page.goto("/bots/schedules");
+  await page.goto("/agents/schedules");
   const row = page.getByRole("table", { name: "Schedules" }).locator("tr", { hasText: SCHEDULE_NAME });
   await expect(row).toContainText("Every day at 09:00 (UTC)");
   await expect(row.getByRole("switch", { name: `${SCHEDULE_NAME} is on` })).toBeVisible();
   await expect(row.getByText(/Latest runs, oldest first: OK/)).toBeVisible();
 
   // The runs board: the run, and the next fire time.
-  await page.goto("/bots/schedules/runs");
+  await page.goto("/agents/schedules/runs");
   await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
   const board = page.getByRole("table", { name: "Runs" });
   await expect(board.getByText(SCHEDULE_NAME).first()).toBeVisible();
@@ -128,7 +128,7 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(page.locator('[data-state="upcoming"]').first()).toBeAttached();
 
   // The bot's page: its latest runs.
-  await page.goto(`/bots/${BOT}`);
+  await page.goto(`/agents/${BOT}`);
   const botRuns = page.getByTestId("bot-runs");
   await expect(botRuns.getByRole("table", { name: "Schedule runs" }).getByText(SCHEDULE_NAME)).toBeVisible();
 });

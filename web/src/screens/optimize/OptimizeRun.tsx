@@ -87,7 +87,7 @@ export function OptimizeRun({ api, id, now, onNavigate }: OptimizeRunProps) {
       onKeepRunning={() => dispatch({ type: "keepRunning" })}
       onConfirmCancel={confirmCancel}
       onMoreSteps={loadSteps}
-      onChangeSettings={() => onNavigate(`/optimize?from=${id}`)}
+      onChangeSettings={() => onNavigate(`/research/optimize?from=${id}`)}
       onOpen={onNavigate}
     />
   );

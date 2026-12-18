@@ -50,3 +50,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* The small tag of the plugin screens (a kind, a host, an owner tier): kindchip, hostchip and ownerbadge compose it
+   and add their own fill, corner and color. */
+.tag {
+  align-items: center;
+  border: var(--border-width-thin) solid var(--color-border-default);
+  display: inline-flex;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  padding: 1px var(--space-2);
+}

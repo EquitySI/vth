@@ -31,7 +31,7 @@ export interface BotsProps {
 }
 
 export function botAddress(id: string): string {
-  return `/bots/${encodeURIComponent(id)}`;
+  return `/agents/${encodeURIComponent(id)}`;
 }
 
 export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed, onNewChat, refreshMs, manage, version = 0 }: BotsProps) {
@@ -89,7 +89,7 @@ export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed,
       (item) => {
         patch((view) => ({ ...view, items: [...view.items, item] }));
         dispatch({ type: "closeNew" });
-        navigate(`/bots/${encodeURIComponent(item.id)}`);
+        navigate(`/agents/${encodeURIComponent(item.id)}`);
       },
       (error: unknown) => dispatch({ type: "refused", error: toErrorView(error) }),
     );
@@ -107,7 +107,7 @@ export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed,
       onQuery={(value) => dispatch({ type: "query", value })}
       onMore={() => dispatch({ type: "more" })}
       onOpen={(id) => navigate(botAddress(id))}
-      onSchedules={() => navigate("/bots/schedules")}
+      onSchedules={() => navigate("/agents/schedules")}
       onNew={openNew}
       manage={manage}
       dialog={{

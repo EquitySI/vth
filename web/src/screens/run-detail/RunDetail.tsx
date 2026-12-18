@@ -76,7 +76,7 @@ export function RunDetail({ api, id, now, onNavigate }: RunDetailProps) {
     deleting.current = true;
     dispatch({ type: "deleting" });
     api.remove([id]).then(
-      () => onNavigate("/runs"),
+      () => onNavigate("/research/runs"),
       () => {
         deleting.current = false;
         dispatch({ type: "cancelDelete" });
@@ -97,7 +97,7 @@ export function RunDetail({ api, id, now, onNavigate }: RunDetailProps) {
       deleting={local.deleting}
       onRetry={resource.retry}
       onTradesPage={loadTrades}
-      onRunAgain={() => onNavigate(`/alphas/${alpha ?? ""}?from=${id}`)}
+      onRunAgain={() => onNavigate(`/research/alphas/${alpha ?? ""}?from=${id}`)}
       onAskDelete={() => dispatch({ type: "askDelete" })}
       onConfirmDelete={confirmDelete}
       onCancelDelete={() => dispatch({ type: "cancelDelete" })}

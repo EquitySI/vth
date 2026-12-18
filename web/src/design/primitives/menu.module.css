@@ -73,6 +73,12 @@
   background: var(--color-bg-hover);
 }
 
+/* The pick is on its way: the control keeps its place and its focus, shows a spinner, and takes no press. */
+.control[aria-busy="true"],
+.trigger[aria-busy="true"] {
+  cursor: progress;
+}
+
 .prefix {
   color: var(--color-text-muted);
   white-space: nowrap;
@@ -117,7 +123,7 @@
   border: 0;
   color: var(--color-text-muted);
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
   justify-content: center;
   min-height: var(--layout-tab-bar);
   padding: var(--space-1);
@@ -173,7 +179,7 @@
   background: var(--elevation-scrim);
   inset: 0;
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-popover);
 }
 
 .popup {
@@ -188,7 +194,7 @@
   max-width: min(360px, calc(100vw - 2 * var(--space-3)));
   overflow: hidden;
   position: fixed;
-  z-index: 61;
+  z-index: calc(var(--z-popover) + 1);
 }
 
 .popup[data-menu] {
@@ -298,6 +304,10 @@
 
 .itemLabel {
   overflow-wrap: anywhere;
+}
+
+.itemLabel[data-struck] {
+  text-decoration: line-through;
 }
 
 .itemDetail {
@@ -415,7 +425,7 @@
 }
 
 .popup[data-menu][data-sheet][data-platform="app"] .item:focus-visible {
-  outline-offset: calc(-1 * var(--border-width-focus));
+  outline-offset: var(--focus-inset);
 }
 
 /* A picker's options as one card. */
@@ -431,9 +441,17 @@
 }
 
 .popup[data-sheet][data-platform="app"] .search:focus-within {
-  outline: var(--border-width-focus) solid var(--color-border-focus);
+  outline: var(--focus-ring);
 }
 
 .popup[data-sheet][data-platform="app"] .searchInput {
   outline: none;
+}
+
+/* Options of any length: two lines, the rest cut. The text is all there for a screen reader. */
+.list[data-fit] .itemLabel {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  overflow: hidden;
 }

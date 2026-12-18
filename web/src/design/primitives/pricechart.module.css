@@ -105,7 +105,7 @@
   position: absolute;
   top: 0;
   width: max-content;
-  z-index: 3;
+  z-index: var(--z-overlap);
 }
 
 .readout[data-side="start"] {
@@ -165,4 +165,35 @@
   position: absolute;
   white-space: nowrap;
   width: 1px;
+}
+
+/* The read-out line: one line of figures above the plot, wrapping if the pane is narrow. */
+.line {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  min-height: var(--target-row);
+}
+
+.line .pair {
+  gap: var(--space-1);
+  justify-content: flex-start;
+}
+
+.value[data-way="up"] {
+  color: var(--color-status-success);
+}
+
+.value[data-way="down"] {
+  color: var(--color-status-danger);
+}
+
+.value[data-way] {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
 }

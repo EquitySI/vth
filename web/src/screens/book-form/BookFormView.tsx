@@ -98,7 +98,7 @@ export function BookFormView(props: BookFormViewProps) {
   const screen = {
     title: "New book backtest",
     subtitle: "One base currency, one or two legs, each on its own profile and data",
-    back: { label: "Back to Runs", onPress: () => onOpen("/runs") },
+    back: { label: "Back to Runs", onPress: () => onOpen("/research/runs") },
   };
   if (choices.status === "loading") {
     return (
@@ -220,7 +220,7 @@ function Form({ choices, model, screen, ...props }: Omit<BookFormViewProps, "cho
               <Notice
                 tone="warning"
                 title="Download data first"
-                action={{ label: "Download data", onPress: () => props.onOpen("/datasets/download") }}
+                action={{ label: "Download data", onPress: () => props.onOpen("/research/datasets/download") }}
               >
                 A leg trades the symbols of a dataset, and there is none yet. Download one, then come back: your book stays as you typed it.
               </Notice>

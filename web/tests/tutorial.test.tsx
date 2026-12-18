@@ -107,7 +107,7 @@ describe("the Tutorial page", () => {
     expect(first.getByText(/^You will see: The dataset shows in Datasets/)).toBeInTheDocument();
     expect(first.getByText("1. Open Download data.")).toBeInTheDocument();
     fireEvent.click(first.getByRole("button", { name: "Open Download data" }));
-    expect(router.state.location.pathname).toBe("/datasets/download");
+    expect(router.state.location.pathname).toBe("/research/datasets/download");
   });
 
   it("opens the second way in of a step", () => {

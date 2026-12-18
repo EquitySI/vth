@@ -56,7 +56,7 @@
     inset: 0;
     position: absolute;
     width: auto;
-    z-index: 35;
+    z-index: var(--z-dock);
   }
 }
 
@@ -130,7 +130,7 @@
   padding: var(--space-2) var(--space-3);
   position: absolute;
   white-space: nowrap;
-  z-index: 40;
+  z-index: var(--z-sidebar);
 }
 
 .copyValue {

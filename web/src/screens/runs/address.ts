@@ -49,5 +49,5 @@ export function runsAddressOf({ filters, sort, page }: RunsPlace): string {
     query.set("page", String(page));
   }
   const text = query.toString();
-  return text ? `/runs?${text}` : "/runs";
+  return text ? `/research/runs?${text}` : "/research/runs";
 }

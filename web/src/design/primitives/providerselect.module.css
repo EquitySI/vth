@@ -1,0 +1,21 @@
+.popup {
+  min-width: calc(var(--layout-menu) + 60px);
+}
+
+.popup[data-sheet] {
+  min-width: 0;
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.state {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  flex: none;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+}

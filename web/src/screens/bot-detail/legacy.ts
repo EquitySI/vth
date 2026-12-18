@@ -25,12 +25,12 @@ export function currentAddress(id: string, query: URLSearchParams): string | nul
   const next = new URLSearchParams(query);
   next.delete("session");
   if (mapped === undefined) {
-    return `/bots/${encodeURIComponent(id)}${next.size > 0 ? `?${next.toString()}` : ""}`;
+    return `/agents/${encodeURIComponent(id)}${next.size > 0 ? `?${next.toString()}` : ""}`;
   }
   if (mapped === "overview") {
     next.delete("tab");
   } else {
     next.set("tab", mapped);
   }
-  return `/bots/${encodeURIComponent(id)}${next.size > 0 ? `?${next.toString()}` : ""}`;
+  return `/agents/${encodeURIComponent(id)}${next.size > 0 ? `?${next.toString()}` : ""}`;
 }

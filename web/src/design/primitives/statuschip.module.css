@@ -1,0 +1,83 @@
+.chip {
+  align-items: center;
+  background: var(--color-bg-raised);
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  display: inline-flex;
+  /* In a row's one line the chip gives way first: its word is cut with an ellipsis, the name beside it is not. */
+  flex: 0 4 auto;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+  height: 20px;
+  line-height: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  white-space: nowrap;
+}
+
+.chip[data-tone="success"] {
+  background: var(--color-status-success-bg);
+  color: var(--color-status-success);
+}
+
+.chip[data-tone="danger"] {
+  background: var(--color-status-danger-bg);
+  color: var(--color-status-danger);
+}
+
+.chip[data-tone="warning"] {
+  background: var(--color-status-warning-bg);
+  color: var(--color-status-warning);
+}
+
+.chip[data-tone="info"] {
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info);
+}
+
+.chip[data-tone="muted"] {
+  color: var(--color-text-muted);
+}
+
+/* A chip that opens its reason is a button: a target of at least 24 px. */
+.chip[data-ask] {
+  cursor: pointer;
+  height: 24px;
+}
+
+.chip[data-ask]:hover,
+.chip[aria-expanded="true"] {
+  border-color: currentcolor;
+}
+
+.chip[data-ask]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.word {
+  font-weight: var(--font-weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup {
+  padding: var(--space-3);
+  width: 280px;
+}
+
+.title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  margin-block-end: var(--space-1);
+}
+
+.reason {
+  font-size: var(--font-size-md);
+  margin: 0;
+  overflow-wrap: anywhere;
+}

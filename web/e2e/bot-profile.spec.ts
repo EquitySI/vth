@@ -33,7 +33,7 @@ test("create bot from template: the nav lists it, the dock opens on its Home", a
   await purge(request, id);
   try {
     await page.goto("/");
-    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New bot" }).click();
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "New agent" }).click();
     await page.getByRole("radio", { name: /Quant Researcher/ }).click();
     await expect(page.getByLabel("Bot id")).toHaveCount(0);
     await page.getByRole("button", { name: "Create bot" }).click();
@@ -131,7 +131,7 @@ test("the bot's page and the dock's gear open the same Settings dialog with the 
     await page.keyboard.press("Escape");
 
     // The bot's page.
-    await page.goto(`/bots/${id}`);
+    await page.goto(`/agents/${id}`);
     const settings = page.getByRole("button", { name: "Settings", exact: true });
     await expect(settings).toBeEnabled();
     await settings.click();

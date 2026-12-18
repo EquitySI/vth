@@ -1,0 +1,51 @@
+.fold {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.head {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-lg);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  gap: var(--space-2);
+  min-height: var(--target-control);
+  padding: 0 var(--space-3);
+  text-align: start;
+  width: 100%;
+}
+
+.head:hover {
+  background: var(--color-bg-hover);
+}
+
+.head[data-touch] {
+  min-height: var(--target-touch);
+}
+
+.label {
+  flex: none;
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+  min-width: 0;
+}
+
+.body {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}

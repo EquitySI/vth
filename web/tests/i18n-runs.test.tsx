@@ -170,14 +170,14 @@ const findings = async (address: string, ready: () => Promise<unknown>) => {
 
 describe("English stays the default", () => {
   it("Runs", async () => {
-    renderAt("en", "/runs");
+    renderAt("en", "/research/runs");
     expect(await screen.findByRole("region", { name: "Runs" })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" })).toBeTruthy();
     expect(body()).toContain("Page 1 of 1");
   });
 
   it("Optimize", async () => {
-    renderAt("en", "/optimize");
+    renderAt("en", "/research/optimize");
     expect(await screen.findByRole("button", { name: /Start optimization/ })).toBeTruthy();
     expect(body()).toContain("Train and test split");
   });
@@ -194,11 +194,11 @@ describe("English stays the default", () => {
 
 describe("every text of the runs screens has a Vietnamese entry", () => {
   it("Runs, with a failed, a running, a book and an optimization row", async () => {
-    expect((await findings("/runs", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
+    expect((await findings("/research/runs", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
   });
 
   it("Runs, with two runs picked for Compare", async () => {
-    renderAt("en", "/runs");
+    renderAt("en", "/research/runs");
     await screen.findByRole("region", { name: "Runs" });
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_bbbbbbbb for Compare" }));
@@ -206,36 +206,36 @@ describe("every text of the runs screens has a Vietnamese entry", () => {
   });
 
   it("Runs, with a filter that matches nothing", async () => {
-    expect((await findings("/runs?alpha=nothing_here", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
+    expect((await findings("/research/runs?alpha=nothing_here", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
   });
 
   it("Run detail of a backtest, a failed, a running, a book run and an optimization", async () => {
     const out: string[] = [];
     for (const id of ["r_aaaaaaaa", "r_failed00", "r_running0", "r_book0000", "o_12345678"]) {
-      out.push(...(await findings(`/runs/${id}`, () => screen.findByRole("heading", { level: 1 }))).map((text) => `${id}: ${text}`));
+      out.push(...(await findings(`/research/runs/${id}`, () => screen.findByRole("heading", { level: 1 }))).map((text) => `${id}: ${text}`));
       cleanup();
     }
     expect(out.join(" | ")).toBe("");
   });
 
   it("Run detail that is gone", async () => {
-    expect((await findings("/runs/r_gone0000", () => screen.findByText("This run no longer exists"))).join(" | ")).toBe("");
+    expect((await findings("/research/runs/r_gone0000", () => screen.findByText("This run no longer exists"))).join(" | ")).toBe("");
   });
 
   it("Compare", async () => {
-    expect((await findings("/runs?compare=r_aaaaaaaa,r_bbbbbbbb", () => screen.findByText("Equity, rebased to 1.00"))).join(" | ")).toBe("");
+    expect((await findings("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb", () => screen.findByText("Equity, rebased to 1.00"))).join(" | ")).toBe("");
   });
 
   it("Optimize, the form and an optimization", async () => {
-    expect((await findings("/optimize", () => screen.findByRole("button", { name: /Start optimization/ }))).join(" | ")).toBe("");
+    expect((await findings("/research/optimize", () => screen.findByRole("button", { name: /Start optimization/ }))).join(" | ")).toBe("");
     cleanup();
-    expect((await findings("/optimize/o_12345678", () => screen.findByText("Best parameters"))).join(" | ")).toBe("");
+    expect((await findings("/research/optimize/o_12345678", () => screen.findByText("Best parameters"))).join(" | ")).toBe("");
   });
 });
 
 describe("Vietnamese", () => {
   it("Runs: the heading, the filters and the table", async () => {
-    renderAt("vi", "/runs");
+    renderAt("vi", "/research/runs");
     await waitFor(() => expect(screen.getAllByRole("region").length).toBeGreaterThan(0));
     expect(await screen.findByText("r_aaaaaaaa")).toBeTruthy();
     expect(translate("Runs", "vi")).not.toBe("");
@@ -244,14 +244,14 @@ describe("Vietnamese", () => {
   });
 
   it("Run detail of an optimization: the folds and the empty value in Vietnamese", async () => {
-    renderAt("vi", "/runs/o_12345678");
+    renderAt("vi", "/research/runs/o_12345678");
     expect((await screen.findAllByText("Các fold walk-forward")).length).toBeGreaterThan(0);
     expect(screen.getByText("Độ ổn định thứ hạng")).toBeTruthy();
     expect(body()).not.toContain("Walk-forward folds");
   });
 
   it("Optimize: the form is in Vietnamese and keeps its terms", async () => {
-    renderAt("vi", "/optimize");
+    renderAt("vi", "/research/optimize");
     await waitFor(() => expect(body()).not.toContain("Start optimization"));
     expect(body()).not.toContain("Train and test split");
     expect(body()).toContain("Sharpe");

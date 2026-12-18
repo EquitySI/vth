@@ -7,7 +7,7 @@ import { ADDRESS_DEFAULTS, addressOf, queryOf, type ProfilesAddress } from "../s
 
 const now = () => new Date().toISOString();
 
-/** Profiles (S-16, Spec 16 section 18.16, `/profiles`): the built-in and custom market profiles as one table with the
+/** Profiles (S-16, Spec 16 section 18.16, `/research/profiles`): the built-in and custom market profiles as one table with the
  * rules of the open one beside it, and the validator. What a person chose (the open profile, the picked ones, the
  * search, the kind and the sort) is in the address (section 13.2). */
 export function Profiles() {
@@ -24,7 +24,7 @@ export function Profiles() {
         address={address}
         onAddress={(next: ProfilesAddress) => set(queryOf(next))}
         onSearchTyped={(next: ProfilesAddress) => set(queryOf(next), { replace: true })}
-        onBacktest={(id) => navigate(`/runs/book?profile=${encodeURIComponent(id)}`)}
+        onBacktest={(id) => navigate(`/research/runs/book?profile=${encodeURIComponent(id)}`)}
       />
     </>
   );

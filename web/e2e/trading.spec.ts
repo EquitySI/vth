@@ -48,7 +48,7 @@ async function haltFromTopBar(page: Page) {
 
 test("live trading: Live, an order from the ticket in Orders, Positions, and Halt from the top bar", async ({ page, request }) => {
   // Live lists the account with its money; a sandbox fake account is not real money.
-  await page.goto("/trading");
+  await page.goto("/live");
   await expect(page).toHaveTitle(/^Live - Vector Trading$/);
   await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible();
   const row = rowOf(page);
@@ -68,7 +68,7 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await expect(nav.getByRole("link", { name: "Positions" })).toBeVisible();
 
   // An order from the ticket: a dry run first, then Send; nothing leaves the PC (the fake connector).
-  await page.goto(`/connectors?account=${KEY}&ticket=1`);
+  await page.goto(`/live/accounts?account=${KEY}&ticket=1`);
   await expect(page.getByRole("heading", { name: "Order ticket" })).toBeVisible();
   await page.getByLabel("Symbol").fill("BTCUSDT");
   await page.getByLabel("Quantity").fill("0.001");
@@ -104,7 +104,7 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await page.screenshot({ path: `${SHOTS}/positions.png` });
 
   // Halt from the top bar: it asks first, then the PC halts the account and Live shows it.
-  await page.goto("/trading");
+  await page.goto("/live");
   await expect(rowOf(page)).toBeVisible();
   await haltFromTopBar(page);
   const sheet = page.getByRole("dialog");

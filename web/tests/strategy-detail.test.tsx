@@ -308,7 +308,7 @@ function Probe() {
   );
 }
 
-function open(address = "/strategies/crypto_core", over: Partial<Pc> = {}) {
+function open(address = "/research/strategies/crypto_core", over: Partial<Pc> = {}) {
   pc = { calls: [], show: (n) => (n === null || [1, 2, 3].includes(n) ? show(n ?? 3) : null), hold: false, release: null, showGate: null, reproduced: null, ...over };
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...strategiesRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
@@ -355,7 +355,7 @@ describe("the detail of a strategy", () => {
 
   it("draws the newest look of the version at its holdout, read from its look run", async () => {
     const looked = show(3, { version: version(3, { looks: [{ run: "r_look0001", by: "web:trader", at: "2026-12-10T08:00:00Z" }] }) });
-    open("/strategies/crypto_core", { show: () => looked });
+    open("/research/strategies/crypto_core", { show: () => looked });
     await header();
     expect(await screen.findByRole("table", { name: "Metrics of the holdout" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Look at the holdout" })).toBeNull();
@@ -364,31 +364,31 @@ describe("the detail of a strategy", () => {
   });
 
   it("opens the version of the address", async () => {
-    open("/strategies/crypto_core?version=2");
+    open("/research/strategies/crypto_core?version=2");
     await screen.findByRole("heading", { name: "crypto_core@2" });
     expect(argvs("strategies", "show")).toEqual([["strategies", "show", "crypto_core", "--version", "2"]]);
   });
 
   it("opens each of its four views from the address, and a tab changes the address", async () => {
-    open("/strategies/crypto_core?view=members");
+    open("/research/strategies/crypto_core?view=members");
     await header();
     expect(await screen.findByRole("table", { name: "Members and candidates of crypto_core@3" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Members/ })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: /Versions/ }));
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core?view=versions"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core?view=versions"));
     expect(await screen.findByRole("table", { name: "Versions of crypto_core, newest first" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /Runs/ }));
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core?view=runs"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core?view=runs"));
     // The accounts and paper sessions on any version, and the stages of this one with what each still lacks.
     expect(await screen.findByRole("table", { name: "Accounts on a version of crypto_core" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Paper sessions of crypto_core" })).toBeInTheDocument();
     expect(screen.getByText("Still lacks: 8 more days of paper (6 of 14)")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /Results/ }));
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core"));
   });
 
   it("opens Runs from the address with the accounts, their mode and version, and the buttons that open the switch dialog", async () => {
-    open("/strategies/crypto_core?view=runs");
+    open("/research/strategies/crypto_core?view=runs");
     await header();
     const accounts = await screen.findByRole("table", { name: "Accounts on a version of crypto_core" });
     expect(within(accounts).getByText("binance:main")).toBeInTheDocument();
@@ -402,17 +402,17 @@ describe("the detail of a strategy", () => {
   it("says what is missing from a runs view in Vietnamese, from web/src/i18n/vi/strategies.ts", async () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     const empty = show(3, { accounts: [], paper: [], stages: [] });
-    open("/strategies/crypto_core?view=runs", { show: () => empty });
+    open("/research/strategies/crypto_core?view=runs", { show: () => empty });
     expect(await screen.findByText("Chưa tài khoản nào chạy phiên bản của crypto_core. Dùng Đổi cho tài khoản để gán.")).toBeInTheDocument();
     expect(screen.getByText("@3 chưa có giai đoạn nào.")).toBeInTheDocument();
   });
 
   it("Compare: names the other version in the address, reads `strategies diff` once, and draws the members that changed", async () => {
-    open("/strategies/crypto_core?view=versions");
+    open("/research/strategies/crypto_core?view=versions");
     await header();
     await screen.findByRole("table", { name: "Versions of crypto_core, newest first" });
     fireEvent.click(screen.getAllByRole("button", { name: /Compare/ })[0] as HTMLElement);
-    await waitFor(() => expect(address()).toMatch(/^\/strategies\/crypto_core\?view=versions&compare=\d$/));
+    await waitFor(() => expect(address()).toMatch(/^\/research\/strategies\/crypto_core\?view=versions&compare=\d$/));
     await waitFor(() => expect(argvs("strategies", "diff")).toHaveLength(1));
     const call = argvs("strategies", "diff")[0] ?? [];
     expect(call.slice(0, 2)).toEqual(["strategies", "diff"]);
@@ -422,22 +422,22 @@ describe("the detail of a strategy", () => {
     expect(screen.getByText("Added")).toBeInTheDocument();
     expect(screen.getByText("Reweighted")).toBeInTheDocument();
     press(/Close/);
-    await waitFor(() => expect(address()).toBe("/strategies/crypto_core?view=versions"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/crypto_core?view=versions"));
   });
 
   it("Compare: opens from `compare` in the address", async () => {
-    open("/strategies/crypto_core?view=versions&compare=1");
+    open("/research/strategies/crypto_core?view=versions&compare=1");
     await header();
     await waitFor(() => expect(argvs("strategies", "diff")).toEqual([["strategies", "diff", "crypto_core@1", "crypto_core@3"]]));
     expect(await screen.findByText("crypto_core@1 compared with crypto_core@3")).toBeInTheDocument();
   });
 
   it("says Strategy not found, with a link to the list", async () => {
-    open("/strategies/nope");
+    open("/research/strategies/nope");
     expect(await screen.findByText("Strategy not found")).toBeInTheDocument();
     expect(screen.getByText("No strategy named 'nope'.")).toBeInTheDocument();
     press("All strategies");
-    await waitFor(() => expect(address()).toBe("/strategies"));
+    await waitFor(() => expect(address()).toBe("/research/strategies"));
   });
 });
 
@@ -445,7 +445,7 @@ describe("the detail of a strategy", () => {
 
 describe("Reproduce and Refit start one job each", () => {
   it("Reproduce: one `strategies reproduce NAME@V` for a double press, with a progress bar, and the view is read again after it", async () => {
-    open("/strategies/crypto_core", { hold: true });
+    open("/research/strategies/crypto_core", { hold: true });
     await header();
     const reproduce = screen.getByRole("button", { name: /Reproduce/ });
     fireEvent.click(reproduce);
@@ -466,13 +466,13 @@ describe("Reproduce and Refit start one job each", () => {
 
   it("Reproduce that fails to match lists the differences and offers Refit on this engine", async () => {
     const failed = show(3, { reproduced: { run: "r_5b0e8d64", at: "2026-12-01T08:41:55Z", engine_version: "0.3.1", ok: false } });
-    open("/strategies/crypto_core", { show: () => failed });
+    open("/research/strategies/crypto_core", { show: () => failed });
     expect(await screen.findByText("crypto_core@3 did not reproduce on engine 0.3.1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refit on this engine" })).toBeInTheDocument();
   });
 
   it("Refit: asks for the last day, refuses a wrong one, then starts one `strategies fit --from-version NAME@V --end DATE` and opens the builder's results", async () => {
-    open("/strategies/crypto_core", { hold: true });
+    open("/research/strategies/crypto_core", { hold: true });
     await header();
     press(/^Refit/);
     const dialog = await screen.findByRole("dialog");
@@ -490,7 +490,7 @@ describe("Reproduce and Refit start one job each", () => {
     expect(argvs("strategies", "fit")).toEqual([["strategies", "fit", "--from-version", "crypto_core@3", "--end", "2026-09-30"]]);
     expect(screen.getByTestId("jobs").textContent).toContain("strategy_refit:running");
     await act(async () => pc.release?.());
-    await waitFor(() => expect(address()).toBe("/strategies/new?step=results&fit=r_refit001"));
+    await waitFor(() => expect(address()).toBe("/research/strategies/new?step=results&fit=r_refit001"));
     expect(argvs("strategies", "fit")).toHaveLength(1);
   });
 
@@ -507,7 +507,7 @@ describe("Reproduce and Refit start one job each", () => {
 describe("loading and updating", () => {
   it("draws a strategy as a detail, figures and a chart, with their names, on the first read", async () => {
     let release = (): void => undefined;
-    open("/strategies/crypto_core", { showGate: () => new Promise<void>((resolve) => (release = resolve)) });
+    open("/research/strategies/crypto_core", { showGate: () => new Promise<void>((resolve) => (release = resolve)) });
     expect(await screen.findByRole("status", { name: "Loading crypto_core" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the results" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Loading the charts" })).toBeInTheDocument();
@@ -517,7 +517,7 @@ describe("loading and updating", () => {
   });
 
   it("keeps the data on a second read and says Updating, then clears the mark", async () => {
-    open("/strategies/crypto_core");
+    open("/research/strategies/crypto_core");
     await header();
     let release = (): void => undefined;
     pc.showGate = () => new Promise<void>((resolve) => (release = resolve));
@@ -539,7 +539,7 @@ describe("loading and updating", () => {
 describe("no switching of a version", () => {
   it("sends no `strategies assign`, `unassign`, `history` or `paper start` in any view, and offers Switch an account only once `connectors accounts` is read", async () => {
     for (const view of ["results", "members", "versions", "runs"]) {
-      open(`/strategies/crypto_core?view=${view}`);
+      open(`/research/strategies/crypto_core?view=${view}`);
       await header();
       await screen.findByRole("tab", { name: /Results/ });
       await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
@@ -561,9 +561,9 @@ describe("the address of the detail", () => {
     expect(detailPlaceOf(new URLSearchParams("version=2&view=versions&compare=1"))).toEqual({ version: 2, view: "versions", compare: 1, assign: null });
     expect(detailPlaceOf(new URLSearchParams("compare=1")).view).toBe("versions");
     expect(detailPlaceOf(new URLSearchParams("view=nowhere&version=0")).view).toBe("results");
-    expect(detailAddress("crypto_core")).toBe("/strategies/crypto_core");
-    expect(detailAddress("crypto_core", { version: 2, view: "versions", compare: 1 })).toBe("/strategies/crypto_core?version=2&view=versions&compare=1");
-    expect(detailAddress("a b", { view: "runs" })).toBe("/strategies/a%20b?view=runs");
+    expect(detailAddress("crypto_core")).toBe("/research/strategies/crypto_core");
+    expect(detailAddress("crypto_core", { version: 2, view: "versions", compare: 1 })).toBe("/research/strategies/crypto_core?version=2&view=versions&compare=1");
+    expect(detailAddress("a b", { view: "runs" })).toBe("/research/strategies/a%20b?view=runs");
     expect(comparePair("x", 3, 1)).toEqual(["x@1", "x@3"]);
   });
 });

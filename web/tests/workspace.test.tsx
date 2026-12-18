@@ -15,8 +15,8 @@ import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
-// The workspace shell (Spec 16 sections 13.1, 14.2, 14.7 and 18.1): a sidebar of five sections taken from the routes'
-// handles, a System menu, a top bar, and one address per view.
+// The workspace shell (Spec 16 sections 13.1, 14.2, 14.7 and 18.1, as UX-08c changed it): a left bar of four entries
+// whose views, taken from the routes' handles, are the tabs of the pages; a System menu, a top bar, and one address per view.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -45,7 +45,7 @@ const transport: Transport = {
 const pages: RouteObject[] = areaRoutes
   .filter((route) => route.path !== undefined)
   .map((route) => ({ path: route.path, handle: route.handle, element: <p>page {route.path}</p> }));
-const withSystem: RouteObject[] = [...pages, ...["/settings", "/devices", "/connections", "/plugins", "/tutorial"].map((path) => ({ path, element: <p>page {path}</p> }))];
+const withSystem: RouteObject[] = [...pages, ...["/settings", "/devices", "/plugins", "/tutorial"].map((path) => ({ path, element: <p>page {path}</p> }))];
 
 function renderShell(initial = "/", routes: RouteObject[] = withSystem) {
   const router = createMemoryRouter([{ element: <Layout />, children: routes }], { initialEntries: [initial] });
@@ -61,7 +61,8 @@ function renderShell(initial = "/", routes: RouteObject[] = withSystem) {
 
 const nav = () => within(screen.getByRole("navigation", { name: "Main navigation" }));
 const header = (name: string) => nav().getByRole("button", { name });
-const SECTIONS = ["Home", "Research", "Live trading", "Bots", "Schedules"];
+const tabs = (section: string) => within(screen.getByRole("navigation", { name: `${section} views` }));
+const ENTRIES = ["Home", "Research", "Live", "Agents"];
 
 beforeEach(() => {
   localStorage.clear();
@@ -69,68 +70,92 @@ beforeEach(() => {
 });
 afterEach(() => setTransport(null));
 
-describe("the sidebar's sections", () => {
-  it("lists five sections taken from the route handles", () => {
+describe("the left bar", () => {
+  it("has Home, Research and Live as links and Agents over its tree, from the route handles", () => {
     renderShell();
-    const names = [...nav().getAllByRole("button"), ...nav().getAllByRole("link")]
-      .map((element) => element.textContent?.trim() ?? "")
-      .filter((text) => SECTIONS.includes(text));
-    expect([...new Set(names)].sort()).toEqual([...SECTIONS].sort());
     expect(nav().getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
-    expect(nav().getByRole("link", { name: "Schedules" })).toHaveAttribute("href", "/bots/schedules");
+    expect(nav().getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research/summary");
+    expect(nav().getByRole("link", { name: "Live" })).toHaveAttribute("href", "/live");
+    expect(header("Agents")).toHaveAttribute("aria-expanded", "true");
+    expect(nav().getByRole("link", { name: "All agents" })).toHaveAttribute("href", "/agents");
+    const words = [...nav().getAllByRole("button"), ...nav().getAllByRole("link")].map((element) => element.textContent?.trim() ?? "");
+    expect(ENTRIES.filter((entry) => words.includes(entry))).toEqual(ENTRIES);
+    // The views are tabs of the pages, not rows of the left bar.
+    for (const view of ["Alphas", "Runs", "Accounts", "Schedules", "Live trading", "Bots"]) {
+      expect(nav().queryByRole("link", { name: view }), view).toBeNull();
+    }
   });
 
   it("builds the table from the handles and nothing else", () => {
     const table = routeTableOf(areaRoutes);
-    expect(table.views.map((view) => view.section).sort()).toEqual(expect.arrayContaining(["home", "research", "live", "bots", "schedules"]));
-    expect(table.views.find((view) => view.view === "alphas")).toMatchObject({ section: "research", address: "/alphas" });
-    expect(hasScreen(table, "/runs/abc")).toBe(true);
+    expect([...new Set(table.views.map((view) => view.section))].sort()).toEqual(["agents", "home", "live", "research"]);
+    expect(table.views.find((view) => view.view === "alphas")).toMatchObject({ section: "research", address: "/research/alphas" });
+    expect(hasScreen(table, "/research/runs/abc")).toBe(true);
     expect(hasScreen(table, "/no/such/page")).toBe(false);
   });
 
-  it("opens Bots by default and the others closed", () => {
-    renderShell();
-    expect(header("Bots")).toHaveAttribute("aria-expanded", "true");
-    expect(header("Research")).toHaveAttribute("aria-expanded", "false");
-    expect(header("Live trading")).toHaveAttribute("aria-expanded", "false");
-    expect(nav().getByRole("link", { name: "All bots" })).toBeInTheDocument();
-    expect(nav().queryByRole("link", { name: "Alphas" })).toBeNull();
+  it("marks the entry of the open address's section", () => {
+    renderShell("/research/alphas");
+    expect(nav().getByRole("link", { name: "Research" })).toHaveAttribute("aria-current", "true");
+    expect(nav().getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
   });
 
-  it("only opens and closes on a press of a header: the address does not change", () => {
-    const { router } = renderShell("/");
-    fireEvent.click(header("Research"));
-    expect(header("Research")).toHaveAttribute("aria-expanded", "true");
-    expect(nav().getByRole("link", { name: "Alphas" })).toHaveAttribute("href", "/alphas");
-    expect(router.state.location.pathname).toBe("/");
-    fireEvent.click(header("Research"));
-    expect(header("Research")).toHaveAttribute("aria-expanded", "false");
-    expect(router.state.location.pathname).toBe("/");
-  });
-
-  it("opens a closed section when the address moves into it", async () => {
-    renderShell("/alphas");
-    await waitFor(() => expect(header("Research")).toHaveAttribute("aria-expanded", "true"));
-    expect(nav().getByRole("link", { name: "Alphas" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("keeps what was opened and closed across a reload", () => {
-    const first = renderShell();
-    fireEvent.click(header("Research"));
-    fireEvent.click(header("Bots"));
-    expect(JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "{}").sections).toEqual({ research: true, bots: false });
+  it("opens and closes Agents on a press of its header, the address unchanged, and keeps it across a reload", () => {
+    const first = renderShell("/");
+    fireEvent.click(header("Agents"));
+    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    expect(first.router.state.location.pathname).toBe("/");
+    expect(JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "{}").sections).toEqual({ agents: false });
     first.unmount();
     renderShell();
-    expect(header("Research")).toHaveAttribute("aria-expanded", "true");
-    expect(header("Bots")).toHaveAttribute("aria-expanded", "false");
-    expect(loadSidebar().sections).toEqual({ research: true, bots: false });
+    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    expect(loadSidebar().sections).toEqual({ agents: false });
+  });
+
+  it("opens a closed Agents when the address moves into it", async () => {
+    localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ sections: { agents: false } }));
+    const { router } = renderShell("/");
+    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    await act(async () => router.navigate("/agents/schedules"));
+    await waitFor(() => expect(header("Agents")).toHaveAttribute("aria-expanded", "true"));
+  });
+});
+
+describe("the tabs of a section", () => {
+  it("are drawn over the page of each view of Research, Live and Agents, the open one marked", () => {
+    renderShell("/research/runs");
+    expect(tabs("Research").getAllByRole("link").map((link) => link.textContent)).toEqual(["Summary", "Alphas", "Runs", "Optimize", "Strategies", "Datasets", "Profiles"]);
+    expect(tabs("Research").getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("mark the list of a detail, and are not drawn on Home or Settings", () => {
+    const live = renderShell("/live/accounts?account=binance:main");
+    expect(tabs("Live").getAllByRole("link").map((link) => link.textContent)).toEqual(["Summary", "Accounts", "Connectors", "Orders", "Positions", "Logs", "Alerts"]);
+    expect(tabs("Live").getByRole("link", { name: "Accounts" })).toHaveAttribute("aria-current", "page");
+    live.unmount();
+    const first = renderShell("/research/runs/r_1");
+    expect(tabs("Research").getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "true");
+    first.unmount();
+    const home = renderShell("/");
+    expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
+    home.unmount();
+    renderShell("/settings");
+    expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
+  });
+
+  it("list Agents and Schedules for the agents, and none on Chat", () => {
+    const first = renderShell("/agents/schedules");
+    expect(tabs("Agents").getAllByRole("link").map((link) => link.textContent)).toEqual(["Agents", "Schedules"]);
+    first.unmount();
+    renderShell("/chat");
+    expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
   });
 });
 
 describe("the bots of the sidebar", () => {
   it("loads them as rows of the tree", async () => {
     renderShell();
-    expect(await nav().findByRole("link", { name: /Analyst/ })).toHaveAttribute("href", "/bots/analyst");
+    expect(await nav().findByRole("link", { name: /Analyst/ })).toHaveAttribute("href", "/agents/analyst");
     expect(nav().getByRole("link", { name: /Father/ })).toBeInTheDocument();
     expect(nav().queryByRole("status", { name: /Loading bots/ })).toBeNull();
   });
@@ -188,7 +213,7 @@ describe("the System menu", () => {
     renderShell();
     open();
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
-    for (const label of ["Settings", "Devices", "Connections", "Plugins", "Tutorial", "Command palette"]) {
+    for (const label of ["Settings", "Devices", "Plugins", "Tutorial", "Command palette"]) {
       expect(items.some((text) => text.startsWith(label)), label).toBe(true);
     }
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
@@ -237,24 +262,25 @@ describe("the top bar and one address per view", () => {
 
   it("opens each view at its own address, and back and forward follow", async () => {
     const { router } = renderShell("/");
-    fireEvent.click(header("Research"));
-    fireEvent.click(nav().getByRole("link", { name: "Alphas" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/alphas"));
-    expect(await screen.findByText("page /alphas")).toBeInTheDocument();
-    fireEvent.click(nav().getByRole("link", { name: "Runs" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
+    fireEvent.click(nav().getByRole("link", { name: "Research" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/research/summary"));
+    fireEvent.click(tabs("Research").getByRole("link", { name: "Alphas" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/research/alphas"));
+    expect(await screen.findByText("page /research/alphas")).toBeInTheDocument();
+    fireEvent.click(tabs("Research").getByRole("link", { name: "Runs" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/research/runs"));
     await act(async () => router.navigate(-1));
-    expect(router.state.location.pathname).toBe("/alphas");
+    expect(router.state.location.pathname).toBe("/research/alphas");
     await act(async () => router.navigate(1));
-    expect(router.state.location.pathname).toBe("/runs");
+    expect(router.state.location.pathname).toBe("/research/runs");
   });
 
   it("copies the address of the view", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    renderShell("/alphas");
+    renderShell("/research/alphas");
     fireEvent.click(screen.getByRole("button", { name: "Copy address" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/alphas")));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/research/alphas")));
   });
 
   it("opens the jobs list on Ctrl+J", async () => {
@@ -284,7 +310,7 @@ describe("the workspace session of this device", () => {
   });
 
   it("reads a session of version 1 once and writes it back as version 3 without its tabs", () => {
-    keep({ version: 1, panes: [{ tabs: [{ address: "/runs" }], active: 0 }], focused: 0 });
+    keep({ version: 1, panes: [{ tabs: [{ address: "/research/runs" }], active: 0 }], focused: 0 });
     renderShell();
     expect(JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? "{}")).toEqual({ version: 3, recent: [] });
   });

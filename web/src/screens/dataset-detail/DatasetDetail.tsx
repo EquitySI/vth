@@ -233,7 +233,7 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
       limits={limits.value}
       bars={{ data: bars.value, busy: bars.busy, slow: bars.slow, error: bars.error }}
       stats={{ data: stats.value, slow: stats.slow, failure: stats.error }}
-      onList={() => navigate("/datasets")}
+      onList={() => navigate("/research/datasets")}
       onRetry={detail.retry}
       onDismiss={() => dispatch({ type: "dismiss" })}
       onView={show}

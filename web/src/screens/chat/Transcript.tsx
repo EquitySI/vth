@@ -42,7 +42,7 @@ function Sent({ context, onNavigate, open }: { context: ChatContext; onNavigate:
   return (
     <Stack direction="row" gap={3} align="start" justify="end" wrap>
       {context.bytes > 0 ? (
-        <Disclosure summary="What was sent" defaultOpen={open}>
+        <Disclosure label="What was sent" defaultOpen={open}>
           <Text size="sm" tone="muted">
             {sentLine(context)}
           </Text>

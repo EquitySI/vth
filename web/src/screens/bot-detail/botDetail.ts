@@ -281,7 +281,7 @@ export function botAddressOf(id: string, { tab, memoryFile, folder }: BotPlace):
     query.set("folder", folder);
   }
   const text = query.toString();
-  const path = `/bots/${encodeURIComponent(id)}`;
+  const path = `/agents/${encodeURIComponent(id)}`;
   return text ? `${path}?${text}` : path;
 }
 

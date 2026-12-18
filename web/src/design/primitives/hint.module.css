@@ -29,7 +29,7 @@
   top: 0;
   white-space: normal;
   width: max-content;
-  z-index: 70;
+  z-index: var(--z-tooltip);
 }
 
 .line:first-letter {

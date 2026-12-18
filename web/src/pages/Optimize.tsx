@@ -17,8 +17,8 @@ function useClock(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Optimize (S-11, PC): the form at `/optimize` (`?alpha=<name>` opens it with that alpha, `?from=<id>` with the settings of an
- * earlier optimization) and one optimization at `/optimize/:id`, over `optimize --preview`, the streamed `optimize` and `runs show`. */
+/** Optimize (S-11, PC): the form at `/research/optimize` (`?alpha=<name>` opens it with that alpha, `?from=<id>` with the settings of an
+ * earlier optimization) and one optimization at `/research/optimize/:id`, over `optimize --preview`, the streamed `optimize` and `runs show`. */
 export function Optimize() {
   const { id } = useParams();
   const [params] = useSearchParams();

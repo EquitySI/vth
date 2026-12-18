@@ -1,0 +1,62 @@
+.method {
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.heading {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  margin: 0;
+}
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-md);
+  gap: var(--space-2);
+  line-height: var(--line-height-normal);
+  margin: 0;
+  padding-inline-start: var(--space-6);
+}
+
+.steps li {
+  overflow-wrap: anywhere;
+}
+
+/* Why the click is off: a word and a shape, in the warning colours. */
+.refusal {
+  align-items: flex-start;
+  background: var(--color-status-warning-bg);
+  border-radius: var(--radius-md);
+  color: var(--color-status-warning);
+  display: flex;
+  font-size: var(--font-size-md);
+  gap: var(--space-2);
+  line-height: var(--line-height-normal);
+  margin: 0;
+  padding: var(--space-3);
+}
+
+.refusal svg {
+  flex: none;
+  margin-block-start: var(--space-half);
+}
