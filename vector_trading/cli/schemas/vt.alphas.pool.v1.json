@@ -280,7 +280,7 @@
         "method": {
           "enum": [
             "equal",
-            "inverse-vol",
+            "inverse_vol",
             "custom"
           ]
         },

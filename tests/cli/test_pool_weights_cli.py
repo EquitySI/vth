@@ -37,7 +37,7 @@ class Out:
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "vector_trading" / "cli" / "schemas" / "vt.alphas.pool.v1.json"
-WEIGHTED = ["alphas", "pool", "sample_momentum", "pooled_two", "--weights", "inverse-vol"]
+WEIGHTED = ["alphas", "pool", "sample_momentum", "pooled_two", "--weights", "inverse_vol"]
 CUSTOM = ["alphas", "pool", "sample_momentum", "pooled_two", "--weight", "sample_momentum=2"]
 
 
@@ -73,14 +73,14 @@ def _ok(out: Any) -> dict[str, Any]:
     return envelope
 
 
-@pytest.mark.parametrize("method", ["equal", "inverse-vol"])
+@pytest.mark.parametrize("method", ["equal", "inverse_vol"])
 def test_the_methods_validate_against_the_schema(two: Callable[..., Any], method: str) -> None:
     argv = ["alphas", "pool", "sample_momentum", "pooled_two", "--weights", method, "--json"]
     envelope = _ok(two(*argv))
     validator = Draft202012Validator(json.loads(SCHEMA.read_text("utf-8")))
     assert not [e.message for e in validator.iter_errors(envelope)]
     port = envelope["data"]["portfolio"]
-    assert port["method"] == method and port["in_sample"] == (method == "inverse-vol")
+    assert port["method"] == method and port["in_sample"] == (method == "inverse_vol")
 
 
 def test_custom_weights_from_the_command_line(two: Callable[..., Any]) -> None:
@@ -113,7 +113,7 @@ def test_bad_weights_fail_with_an_error_envelope(
 def test_the_text_output_says_what_the_figures_are(two: Callable[..., Any]) -> None:
     out = two(*WEIGHTED)
     assert out.code == 0, out.stderr
-    assert "combined (inverse-vol)" in out.stdout and "diversification ratio" in out.stdout
+    assert "combined (inverse_vol)" in out.stdout and "diversification ratio" in out.stdout
     assert "in-sample, not out of sample" in out.stdout
     assert "Not computed" in out.stdout  # turnover
 
@@ -175,3 +175,11 @@ def test_an_equity_at_zero_is_refused_on_the_command_line(
     out = two("alphas", "pool", "sample_momentum", "pooled_two", "--weights", "equal", "--json")
     assert out.code != 0
     assert "equity of pooled_two falls to 0 or below" in out.json()["error"]["message"]
+
+
+def test_the_old_spelling_of_inverse_vol_still_works(two: Callable[..., Any]) -> None:
+    argv = ["alphas", "pool", "sample_momentum", "pooled_two", "--no-suggest", "--json"]
+    old = _ok(two(*argv, "--weights", "inverse-vol"))["data"]["portfolio"]
+    new = _ok(two(*argv, "--weights", "inverse_vol"))["data"]["portfolio"]
+    assert old["method"] == new["method"] == "inverse_vol"
+    assert old["weights"] == new["weights"]

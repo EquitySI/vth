@@ -167,10 +167,10 @@ def test_a_day_is_weighted_over_the_alphas_that_traded_it() -> None:
 
 
 def test_inverse_volatility_weights_are_one_over_the_full_period_std() -> None:
-    out = _build(["aa", "bb", "cc"], weights="inverse-vol", suggest=False)["portfolio"]
+    out = _build(["aa", "bb", "cc"], weights="inverse_vol", suggest=False)["portfolio"]
     inv = {n: 1 / statistics.stdev(RETURNS[n][1]) for n in ["aa", "bb", "cc"]}
     w = {n: v / sum(inv.values()) for n, v in inv.items()}
-    assert out["method"] == "inverse-vol" and out["weights"] == pytest.approx(w)
+    assert out["method"] == "inverse_vol" and out["weights"] == pytest.approx(w)
     assert sum(out["weights"].values()) == pytest.approx(1.0)
     assert out["in_sample"] is True
     assert any("in-sample" in n for n in out["notes"])
@@ -259,10 +259,10 @@ def test_bad_weights_are_refused_with_a_reason(kw: dict[str, Any], message: str)
 def test_inverse_vol_refuses_a_zero_or_undefined_volatility() -> None:
     flat = {**RETURNS, "z": (0, [0.0, 0.0, 0.0])}
     with pytest.raises(ConfigError, match="volatility of z is zero"):
-        _build(["aa", "z"], returns=flat, weights="inverse-vol")
+        _build(["aa", "z"], returns=flat, weights="inverse_vol")
     single = {**RETURNS, "z": (0, [0.01])}
     with pytest.raises(ConfigError, match="volatility of z is undefined"):
-        _build(["aa", "z"], returns=single, weights="inverse-vol")
+        _build(["aa", "z"], returns=single, weights="inverse_vol")
     # equal weights still combine them: the figures that need two days are null with a reason
     out = _build(["aa", "z"], returns=single, weights="equal", suggest=False)["portfolio"]
     assert out["diversification"]["ratio"] is None
@@ -313,7 +313,7 @@ def test_no_nan_or_infinity_reaches_the_output(returns: Any) -> None:
     "kw",
     [
         {"weights": "equal"},
-        {"weights": "inverse-vol"},
+        {"weights": "inverse_vol"},
         {"custom": {"aa": 2, "bb": 1, "cc": 1}},
         {},
     ],
@@ -361,7 +361,7 @@ def test_weights_too_far_apart_are_refused(custom: dict[str, float]) -> None:
         _build(["aa", "bb"], custom=custom)
 
 
-@pytest.mark.parametrize("kw", [{"weights": "equal"}, {"weights": "inverse-vol"},
+@pytest.mark.parametrize("kw", [{"weights": "equal"}, {"weights": "inverse_vol"},
                                 {"custom": {"aa": 1, "bb": 1}}])  # fmt: skip
 def test_an_equity_that_reaches_zero_is_refused_with_its_date(kw: dict[str, Any]) -> None:
     store: Any = Wiped(RETURNS)
@@ -386,7 +386,7 @@ HEDGE = {**RETURNS, "nn": (0, [-r for r in RETURNS["aa"][1]])}  # aa's exact opp
 
 def test_constant_returns_have_zero_volatility_for_inverse_vol() -> None:
     with pytest.raises(ConfigError, match="volatility of ff is zero"):
-        _build(["aa", "ff"], returns=FLAT, weights="inverse-vol")
+        _build(["aa", "ff"], returns=FLAT, weights="inverse_vol")
 
 
 def test_rounding_noise_gives_no_sharpe_or_vol_in_the_table() -> None:
@@ -426,7 +426,7 @@ LOW = {
 def test_ordinary_low_volatility_is_not_taken_for_noise() -> None:
     """The tolerance is 1e-9 of the mean absolute daily return: these series move by 2% to 150%
     of it, far above float rounding (about 1e-16 of it)."""
-    out = _build(["lo", "ti"], returns=LOW, weights="inverse-vol", suggest=False)
+    out = _build(["lo", "ti"], returns=LOW, weights="inverse_vol", suggest=False)
     port = out["portfolio"]
     inv = {n: 1 / statistics.stdev(LOW[n][1]) for n in LOW}
     assert port["weights"] == pytest.approx({n: v / sum(inv.values()) for n, v in inv.items()})
@@ -435,3 +435,23 @@ def test_ordinary_low_volatility_is_not_taken_for_noise() -> None:
         assert row["vol"] == pytest.approx(statistics.stdev(LOW[row["alpha"]][1]) * math.sqrt(YEAR))
     assert port["diversification"]["ratio"] is not None
     assert port["stats"]["sharpe"] is not None and port["stats"]["vol"] > 0
+
+
+# -- the method names (UX-08k) ------------------------------------------------------------------
+
+
+def test_the_old_spelling_inverse_vol_with_a_hyphen_is_an_alias() -> None:
+    """``inverse-vol`` (what the pool took before the names were unified) gives the same
+    portfolio, named ``inverse_vol`` as the strategies call it."""
+    old = _build(["aa", "bb", "cc"], weights="inverse-vol", suggest=False)["portfolio"]
+    new = _build(["aa", "bb", "cc"], weights="inverse_vol", suggest=False)["portfolio"]
+
+    assert old == new
+    assert old["method"] == "inverse_vol" and old["in_sample"] is True
+    assert pool.METHODS == ("equal", "inverse_vol", "custom")
+    assert pool.canonical("inverse-vol") == "inverse_vol" == pool.canonical("inverse_vol")
+
+
+def test_an_unknown_method_names_the_unified_spellings() -> None:
+    with pytest.raises(ConfigError, match="use equal, inverse_vol, custom"):
+        _build(["aa", "bb"], weights="inverse vol")
