@@ -63,7 +63,7 @@ afterEach(() => {
 function Harness({ api }: { api: PluginsApi }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const address = readPluginsAddress(new URLSearchParams(location.search));
+  const address = readPluginsAddress(new URLSearchParams(location.search), location.pathname);
   const go = (to: string, options?: { replace?: boolean }) => void navigate(to, options);
   const id = address.item;
   return (
@@ -111,18 +111,19 @@ function noChange(api: ReturnType<typeof fakeApi>) {
 
 describe("a package installed from a catalog wheel", () => {
   it("lists with its update and the command line, and no button", async () => {
-    const api = view("/plugins", [DEMO]);
-    const row = (await screen.findByText("Demo source")).closest("tr") as HTMLElement;
-    expect(within(row).getByText("Update available (to 1.1.0)")).toBeInTheDocument();
+    const api = view("/plugins/marketplace", [DEMO]);
+    const row = (await screen.findByText("Demo source")).closest("article") as HTMLElement;
+    expect(within(row).getByText("Update available")).toBeInTheDocument();
     expect(within(row).getByText("vth plugins install kimnt93/demo --version 1.1.0")).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: /^(Install|Update|Use|Remove)\b/ })).toBeNull();
     noChange(api);
   });
 
-  it("lists as up to date once it is at the latest", async () => {
-    const api = view("/plugins", [{ ...DEMO, current: "1.1.0", update_available: false }]);
-    const row = (await screen.findByText("Demo source")).closest("tr") as HTMLElement;
-    expect(within(row).getByText("Up to date")).toBeInTheDocument();
+  it("lists as installed at the latest once it is there", async () => {
+    const api = view("/plugins/marketplace", [{ ...DEMO, current: "1.1.0", update_available: false }]);
+    const row = (await screen.findByText("Demo source")).closest("article") as HTMLElement;
+    expect(within(row).getByText("Installed 1.1.0")).toBeInTheDocument();
+    expect(within(row).queryByText("Update available")).toBeNull();
     noChange(api);
   });
 

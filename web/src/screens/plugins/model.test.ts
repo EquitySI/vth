@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
+import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
 import { actionFor, changeLine, cliLine, compareVersions, displayId, familyOf, NO_TERMINAL, NOT_LOCAL, offerOf, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
 import { BUILT_IN, DNSE, EXEC, item, offers, pairable, TIGHT, YAHOO } from "./testing";
 
@@ -127,16 +127,19 @@ describe("the command line", () => {
 
 describe("the address", () => {
   it("reads back what it writes", () => {
-    const view = { tab: "js" as const, yanked: true, change: { action: "install" as const, id: "equitysi/yahoo-chart", version: "1.0.0" } };
+    const view = { ...NO_ADDRESS, create: true, yanked: true, change: { action: "install" as const, id: "equitysi/yahoo-chart", version: "1.0.0" } };
     const text = pluginsAddress(view);
-    expect(text).toBe("/plugins?tab=js&show=yanked&change=install:equitysi/yahoo-chart@1.0.0");
-    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual({ ...view, filters: NO_FILTERS, item: null, version: null });
+    expect(text).toBe("/plugins?create=1&show=yanked&change=install:equitysi/yahoo-chart@1.0.0");
+    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual({ ...view, filters: NO_FILTERS });
     expect(pluginsAddress()).toBe("/plugins");
+    const market = { ...NO_ADDRESS, page: "market" as const, sort: "installed" as const, pageNo: 2 };
+    expect(pluginsAddress(market)).toBe("/plugins/marketplace?sort=installed&page=2");
+    expect(readPluginsAddress(new URLSearchParams("sort=installed&page=2&create=1"), "/plugins/marketplace")).toEqual(market);
   });
   it("opens no change for a remove with a version or an install without one", () => {
     expect(readPluginsAddress(new URLSearchParams("change=remove:kimnt93/demo@1.0.0")).change).toBeNull();
     expect(readPluginsAddress(new URLSearchParams("change=install:kimnt93/demo")).change).toBeNull();
     expect(readPluginsAddress(new URLSearchParams("change=remove:kimnt93/demo")).change).toEqual({ action: "remove", id: "kimnt93/demo", version: null });
-    expect(readPluginsAddress(new URLSearchParams("tab=nope")).tab).toBe("all");
+    expect(readPluginsAddress(new URLSearchParams("page=0"), "/plugins/marketplace").pageNo).toBe(1);
   });
 });

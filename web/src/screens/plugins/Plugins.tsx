@@ -1,20 +1,25 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
 import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type PluginsApi } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
-import { Button, EmptyState, Notice, Screen, Skeleton, Stack, Tabs, Text } from "../../design/primitives";
+import { Button, EmptyState, Notice, Screen, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useTicker } from "../devices/useTicker";
 import { NowProvider, useNow } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
-import { pluginsAddress, type PluginsAddress } from "./address";
+import { marketAddress, pluginsAddress, type PluginsAddress } from "./address";
+import { CreatePlugin } from "./CreatePlugin";
+import { MarketBody } from "./Market";
+import { INITIAL, pluginsUi, withPairing, type Ui } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
-import { changeFlow, changeText, clockText, refusalOf, reviewOf, secondsLeft, type ChangeAddress, type ChangeFlow, type FlowAction, type Job } from "./change";
-import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Family, type Offer, type PluginsTab } from "./model";
+import { changeText, clockText, refusalOf, reviewOf, secondsLeft, type ChangeAddress, type Job } from "./change";
+import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Family, type Offer } from "./model";
 import { PAIR_NOTE, type PairingAction } from "./pairing";
 import { PluginList, type PluginListProps } from "./PluginList";
 
-// S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05 and PLG-29 designs). The community catalog in five
-// tabs. It reads the catalog and what this machine offers on load and on Refresh. A click on Install, Update, a version,
+// S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
+// catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
+// section (`?create=1`); `/plugins/marketplace` shows every entry as a card, with its filters. It reads the catalog and
+// what this machine offers on load, on Refresh and on Check for updates; nothing polls but a change that runs. A click on Install, Update, a version,
 // or Remove only changes the address; the address opens the review, which `prepare` reads and only its main button
 // applies. A change that runs is looked at once a second until it ends. A package, a profile or a dataset needs a page
 // the person paired (PLG-45): the first click opens the pairing box, which asks the server for a code on its terminal,
@@ -31,14 +36,12 @@ export interface PluginsProps {
   navigate: (address: string, options?: { replace?: boolean }) => void;
   /** A change ended: what else lists plugins (the sidebar) reads again. */
   onChanged?: (() => void) | undefined;
-  /** Under the Plugins tab: the installed JS plugins the catalog does not list. */
+  /** Under the list: the installed JS plugins the catalog does not list. */
   others?: ((listed: ReadonlySet<string>) => ReactNode) | undefined;
-  /** The catalog page's extras (PLG-30): a cover per row and a press on the title. */
+  /** The list's extras (PLG-30): a cover per row and a press on the title. */
   list?: Pick<PluginListProps, "cover" | "onDetail"> | undefined;
-  /** Drawn in place of the tabs: the detail of one item (PLG-30). */
+  /** Drawn in place of the page: the detail of one item (PLG-30). */
   detail?: ((context: PluginsContext) => ReactNode) | undefined;
-  /** Over the list on the All tab: its filters (PLG-30). */
-  filter?: ((items: CatalogItem[]) => { items: CatalogItem[]; bar: ReactNode }) | undefined;
 }
 
 /** What the detail page shares with the list. */
@@ -59,87 +62,15 @@ export interface PluginsContext {
 /** How often a running change is looked at. */
 export const JOB_POLL_MS = 1_000;
 
-const PAIRED_KINDS = ["python", "profile", "dataset"] as const;
-
-/** The offers once the page is paired (`paired`) or no longer is: what the server will say on its next read. */
-export function withPairing(offers: ChangeOffers, paired: boolean, expiresAt: string | null): ChangeOffers {
-  const kinds = { ...offers.kinds };
-  for (const family of PAIRED_KINDS) {
-    const offer = kinds[family];
-    if (paired && offer.changes === "pair") {
-      kinds[family] = { changes: "click", reason: null, message: null };
-    } else if (!paired && offer.changes === "click") {
-      kinds[family] = { changes: "pair", reason: "not_ui_session", message: null };
-    }
-  }
-  return { ...offers, kinds, ui_session: { ...offers.ui_session, paired, expires_at: paired ? expiresAt : null } };
-}
-
-interface Ui {
-  flow: ChangeFlow | null;
-  jobs: Readonly<Record<string, Job>>;
-  pinning: string | null;
-  problem: ErrorView | null;
-  copied: string | null;
-}
-
-type UiAction =
-  | { type: "flow"; action: FlowAction }
-  | { type: "close" }
-  | { type: "job"; job: Job }
-  | { type: "dismiss-job"; id: string }
-  | { type: "pinning"; id: string | null }
-  | { type: "problem"; error: ErrorView | null }
-  | { type: "copied"; text: string };
-
-const INITIAL: Ui = { flow: null, jobs: {}, pinning: null, problem: null, copied: null };
-
-export function pluginsUi(ui: Ui, action: UiAction): Ui {
-  switch (action.type) {
-    case "flow":
-      return { ...ui, flow: changeFlow(ui.flow, action.action) };
-    case "close":
-      return { ...ui, flow: null };
-    case "job": {
-      const flow = ui.flow ? changeFlow(ui.flow, { type: "job", job: action.job }) : null;
-      return { ...ui, flow, jobs: { ...ui.jobs, [action.job.request.id]: action.job } };
-    }
-    case "dismiss-job": {
-      const { [action.id]: _gone, ...rest } = ui.jobs;
-      return { ...ui, jobs: rest };
-    }
-    case "pinning":
-      return { ...ui, pinning: action.id };
-    case "problem":
-      return { ...ui, problem: action.error };
-    case "copied":
-      return { ...ui, copied: action.text };
-  }
-}
-
-const TABS: { id: PluginsTab; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "js", label: "Plugins" },
-  { id: "python", label: "Packages" },
-  { id: "profile", label: "Profiles" },
-  { id: "dataset", label: "Datasets" },
-];
-
-const EMPTY_TITLE: Record<PluginsTab, string> = {
-  all: "The repository lists no entries",
-  js: "The repository lists no plugins",
-  python: "The repository lists no packages",
-  profile: "The repository lists no profiles",
-  dataset: "The repository lists no datasets",
+/** The families each page lists: the JS plugins on the list, everything in the marketplace. */
+const FAMILIES: Record<PluginsAddress["page"], readonly Family[]> = {
+  list: ["js"],
+  market: ["js", "python", "profile", "dataset"],
 };
 
-const FAMILIES: Record<PluginsTab, readonly Family[]> = {
-  all: ["js", "python", "profile", "dataset"],
-  js: ["js"],
-  python: ["python"],
-  profile: ["profile"],
-  dataset: ["dataset"],
-};
+/** The installed JS plugins of a listing, by id. */
+const installedJs = (listing: CatalogListing | null): Map<string, string> =>
+  new Map((listing?.entries ?? []).filter((item) => item.kind === "js" && item.installed).map((item) => [item.id, item.title]));
 
 export function Plugins(props: PluginsProps) {
   const { api, address, navigate } = props;
@@ -151,6 +82,32 @@ export function Plugins(props: PluginsProps) {
   const items = catalog.state.data?.entries ?? [];
   const offerFor = (item: CatalogItem): Offer => offerOf(offersData, familyOf(item.kind));
   const itemOf = (id: string) => items.find((item) => item.id === id) ?? null;
+
+  // ---- a read that finds a JS plugin installed elsewhere (a terminal) says so; one this page installed does not ----
+  const seen = useRef<Map<string, string> | null>(null);
+  const listing = catalog.state.data;
+  const compare = useEffectEvent((next: CatalogListing) => {
+    const now = installedJs(next);
+    const before = seen.current;
+    seen.current = now;
+    if (before !== null) {
+      const arrived = [...now.entries()].filter(([id]) => !before.has(id) && !ui.jobs[id]).map(([, title]) => title);
+      if (arrived.length > 0) {
+        dispatch({ type: "refreshed", titles: arrived });
+      }
+    }
+  });
+  useEffect(() => {
+    if (listing) {
+      compare(listing);
+    }
+  }, [listing]);
+  const stale = catalog.state.stale;
+  useEffect(() => {
+    if (!stale) {
+      dispatch({ type: "checking", on: false });
+    }
+  }, [stale]);
 
   // ---- the modal: the address names a change, and a flow reads it ----
   const [again, setAgain] = useState(0);
@@ -392,34 +349,50 @@ export function Plugins(props: PluginsProps) {
   if (props.detail) {
     return <NowProvider now={clock}>{props.detail(context)}</NowProvider>;
   }
-  const tab = address.tab;
-  const count = (of: PluginsTab) => (catalog.state.data ? { count: itemsOfTab(items, of).filter((item) => item.installed).length } : {});
+  const market = address.page === "market";
+  const loadedAny = catalog.state.data !== null || catalog.state.error !== null;
+  const reading = catalog.state.stale && !catalog.state.error;
+  const refresh = () => {
+    catalog.refresh();
+    offers.refresh();
+  };
+  const check = () => {
+    dispatch({ type: "checking", on: true });
+    catalog.refresh();
+  };
+  const aside = market ? (
+    loadedAny ? <Button variant="secondary" icon="refresh" label="Refresh" busy={reading} onPress={refresh} /> : null
+  ) : (
+    <Stack direction="row" gap={2} align="center" wrap>
+      <Button variant="secondary" icon="puzzle" label="Marketplace" onPress={() => navigate(marketAddress())} />
+      <Button variant="secondary" icon="plus" label="New plugin" pressed={address.create} onPress={() => navigate(here({ create: !address.create }), { replace: true })} />
+      {loadedAny ? (
+        <>
+          <Button variant="secondary" icon="refresh" label="Refresh" busy={reading && !ui.checking} onPress={refresh} />
+          <Button variant="secondary" icon="download" label="Check for updates" busy={reading && ui.checking} onPress={check} />
+        </>
+      ) : null}
+    </Stack>
+  );
+  const installedCount = itemsOfTab(items, "js").filter((item) => item.installed).length;
   return (
     <NowProvider now={clock}>
       <Screen
-        title="Plugins"
+        title={market ? "Marketplace" : "Plugins"}
         large
-        aside={
-          catalog.state.data || catalog.state.error ? (
-            <Button
-              variant="secondary"
-              icon="refresh"
-              label="Refresh"
-              busy={catalog.state.stale && !catalog.state.error}
-              onPress={() => {
-                catalog.refresh();
-                offers.refresh();
-              }}
-            />
-          ) : null
-        }
+        back={market ? { label: "Plugins", onPress: () => navigate(pluginsAddress()) } : undefined}
+        subtitle={catalog.state.data ? (market ? marketLine(items) : installedCount === 0 ? "Nothing is installed yet" : `${installedCount} installed`) : undefined}
+        aside={aside}
       >
-        <Tabs label="Plugins" tabs={TABS.map((one) => ({ ...one, ...count(one.id) }))} active={tab} onSelect={(id) => navigate(pluginsAddress({ tab: id as PluginsTab }), { replace: true })}>
+        <Stack gap={4}>
+          {!market && address.create ? (
+            <CreatePlugin copied={ui.copied} onCopy={onCopy} onClose={() => navigate(here({ create: false }), { replace: true })} />
+          ) : null}
           {catalog.state.data === null ? (
             catalog.state.status === "error" && catalog.state.error ? (
-              <ErrorNotice title="The plugins did not load" error={catalog.state.error} onRetry={catalog.retry} />
+              <ErrorNotice title={market ? "The marketplace did not load" : "The plugins did not load"} error={catalog.state.error} onRetry={catalog.retry} />
             ) : (
-              <Skeleton label="Loading the plugins" shape="table" rows={6} slow={catalog.state.slow} />
+              <Skeleton label={market ? "Loading the marketplace" : "Loading the plugins"} shape={market ? "cards" : "table"} rows={6} slow={catalog.state.slow} />
             )
           ) : (
             <Loaded
@@ -431,15 +404,23 @@ export function Plugins(props: PluginsProps) {
               offersError={offers.state.error}
               onRefresh={catalog.refresh}
               onDismissProblem={() => dispatch({ type: "problem", error: null })}
+              onDismissRefreshed={() => dispatch({ type: "refreshed", titles: [] })}
               onToggleYanked={() => navigate(here({ yanked: !address.yanked }), { replace: true })}
               onOpen={(item) => onOpen(item.id)}
             />
           )}
-        </Tabs>
+        </Stack>
         {dialog}
       </Screen>
     </NowProvider>
   );
+}
+
+/** "30 entries, 6 installed, 1 update". */
+export function marketLine(items: readonly CatalogItem[]): string {
+  const held = items.filter((item) => item.installed).length;
+  const updates = items.filter((item) => item.update_available && !item.pinned).length;
+  return [`${items.length} entries`, `${held} installed`, ...(updates > 0 ? [`${updates} ${updates === 1 ? "update" : "updates"}`] : [])].join(", ");
 }
 
 interface LoadedProps extends PluginsProps {
@@ -450,21 +431,20 @@ interface LoadedProps extends PluginsProps {
   offersError: ErrorView | null;
   onRefresh: () => void;
   onDismissProblem: () => void;
+  onDismissRefreshed: () => void;
   onToggleYanked: () => void;
   onOpen: (item: CatalogItem) => void;
 }
 
 function Loaded(props: LoadedProps) {
   const { listing, ui, context, address } = props;
-  const tab = address.tab;
-  const all = itemsOfTab(listing.entries, tab);
-  const filtered = props.filter && tab === "all" ? props.filter(all) : null;
-  const shown = filtered ? filtered.items : all;
+  const market = address.page === "market";
+  const all = market ? listing.entries : itemsOfTab(listing.entries, "js");
   // Why a kind of this tab does not change by click here, or that it asks for a pairing first, said once each above
   // the list.
   const notes = new Map<string, Offer>();
   let paired = false;
-  for (const family of FAMILIES[tab]) {
+  for (const family of FAMILIES[address.page]) {
     if (all.some((item) => familyOf(item.kind) === family)) {
       const offer = offerOf(context.offers, family);
       if (offer.state === "pair") {
@@ -519,15 +499,28 @@ function Loaded(props: LoadedProps) {
           </Notice>
         ) : null,
       )}
-      {filtered ? filtered.bar : null}
+      {ui.refreshed.length > 0 ? (
+        <Notice tone="success" icon="refresh" title={`Refreshed: ${ui.refreshed.join(", ")} ${ui.refreshed.length === 1 ? "is" : "are"} installed`} action={{ label: "Dismiss", onPress: props.onDismissRefreshed, variant: "secondary" }}>
+          {ui.refreshed.length === 1 ? "It was installed outside this page and has its own tab in the left bar." : "They were installed outside this page and have their own tabs in the left bar."}
+        </Notice>
+      ) : null}
       {all.length === 0 ? (
-        <EmptyState title={EMPTY_TITLE[tab]} icon="puzzle" headingLevel={2}>
-          <Text tone="muted">Press Refresh to read the repository again.</Text>
+        <EmptyState title={market ? "The repository lists no entries" : "The repository lists no plugins"} icon="puzzle" headingLevel={2}>
+          <Text tone="muted">{market ? "Press Refresh to read the repository again." : "Press Check for updates to read the repository again."}</Text>
         </EmptyState>
-      ) : shown.length === 0 ? null : (
+      ) : market ? (
+        <MarketBody
+          items={all}
+          address={address}
+          context={context}
+          navigate={props.navigate}
+          onToggleYanked={props.onToggleYanked}
+          onOpen={props.onOpen}
+        />
+      ) : (
         <PluginList
           label="Plugins"
-          items={shown}
+          items={all}
           offerOf={context.offerOf}
           jobs={context.jobs}
           showYanked={address.yanked}
@@ -543,7 +536,7 @@ function Loaded(props: LoadedProps) {
           onDismissJob={context.onDismissJob}
         />
       )}
-      {(tab === "js" || tab === "all") && props.others ? props.others(listed) : null}
+      {!market && props.others ? props.others(listed) : null}
     </Stack>
   );
 }

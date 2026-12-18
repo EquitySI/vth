@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogEntryText, PluginsApi } from "../../api/plugins";
-import { NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
-import { catalogFilter, chipsOf, filterCatalog, rowCover, without } from "./Catalog";
+import { NO_ADDRESS, NO_FILTERS, pluginsAddress, readPluginsAddress } from "./address";
+import { chipsOf, filterCatalog, NoMatch, rowCover, without } from "./Catalog";
 import { chosenOf, Detail } from "./Detail";
 import { entryLines } from "./InstallMethod";
 import { NO_TERMINAL, offerOf } from "./model";
@@ -36,22 +36,21 @@ describe("the filters", () => {
     expect(without(on, "q").q).toBe("");
   });
 
-  it("travel in the address, with the item and its version", () => {
-    const view = { tab: "all" as const, yanked: false, change: null, filters: { kinds: ["js" as const, "dataset" as const], tier: "community" as const, installed: true, q: "dnse" }, item: DNSE.id, version: "1.0.0" };
+  it("travel in the marketplace's address, with the item and its version; the list has none", () => {
+    const view = { ...NO_ADDRESS, page: "market" as const, filters: { kinds: ["js" as const, "dataset" as const], tier: "community" as const, installed: true, q: "dnse" }, item: DNSE.id, version: "1.0.0" };
     const text = pluginsAddress(view);
-    expect(text).toBe("/plugins?item=kimnt93/dnse-data&version=1.0.0&kind=js,dataset&tier=community&installed=1&q=dnse");
-    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]))).toEqual(view);
-    expect(pluginsAddress({ tab: "js", filters: view.filters })).toBe("/plugins?tab=js");
+    expect(text).toBe("/plugins/marketplace?item=kimnt93/dnse-data&version=1.0.0&q=dnse&kind=js,dataset&source=community&installed=1");
+    expect(readPluginsAddress(new URLSearchParams(text.split("?")[1]), "/plugins/marketplace")).toEqual(view);
+    expect(pluginsAddress({ page: "list", filters: view.filters })).toBe("/plugins");
   });
 
   it("say which filters emptied the list, with one button that clears them", () => {
-    const onChange = vi.fn();
-    const { bar } = catalogFilter({ ...NO_FILTERS, q: "nothing like it" }, onChange)(ALL);
-    render(<>{bar}</>);
+    const onClear = vi.fn();
+    render(<NoMatch filters={{ ...NO_FILTERS, q: "nothing like it" }} onClear={onClear} />);
     expect(screen.getByText("No entry matches these filters")).toBeInTheDocument();
     expect(screen.getAllByText("Search: nothing like it").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(onChange).toHaveBeenCalledWith(NO_FILTERS);
+    expect(onClear).toHaveBeenCalled();
   });
 });
 
@@ -121,7 +120,7 @@ function text(over: Partial<CatalogEntryText> = {}): CatalogEntryText {
 function Harness({ api }: { api: PluginsApi }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const address = readPluginsAddress(new URLSearchParams(location.search));
+  const address = readPluginsAddress(new URLSearchParams(location.search), location.pathname);
   const go = (to: string, options?: { replace?: boolean }) => void navigate(to, options);
   const id = address.item;
   return (
@@ -229,20 +228,20 @@ describe("the detail", () => {
   });
 
   it("says an id the catalog does not list, and goes back", async () => {
-    detail("/plugins?item=nobody/nothing&kind=js");
+    detail("/plugins/marketplace?item=nobody/nothing&kind=js");
     expect(await screen.findByText("This item is not in the catalog")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Back to the list" })[0] as HTMLElement);
-    expect(where()).toBe("/plugins?kind=js");
+    expect(where()).toBe("/plugins/marketplace?kind=js");
   });
 });
 
-describe("the list", () => {
-  it("opens the detail from a title and keeps the filters", async () => {
+describe("the marketplace", () => {
+  it("opens the detail from a card's title and keeps the filters", async () => {
     const api = fakeApi({ catalog: listing() });
     function List() {
       const location = useLocation();
       const navigate = useNavigate();
-      const address = readPluginsAddress(new URLSearchParams(location.search));
+      const address = readPluginsAddress(new URLSearchParams(location.search), location.pathname);
       return (
         <>
           <Plugins
@@ -251,7 +250,6 @@ describe("the list", () => {
             copy={() => undefined}
             address={address}
             navigate={(to, options) => void navigate(to, options)}
-            filter={catalogFilter(address.filters, (filters) => void navigate(pluginsAddress({ ...address, filters }), { replace: true }))}
             list={{ cover: rowCover, onDetail: (one) => void navigate(pluginsAddress({ ...address, item: one.id })) }}
           />
           <p data-testid="where">{`${location.pathname}${location.search}`}</p>
@@ -259,13 +257,13 @@ describe("the list", () => {
       );
     }
     render(
-      <MemoryRouter initialEntries={["/plugins?tier=community"]}>
+      <MemoryRouter initialEntries={["/plugins/marketplace?source=community"]}>
         <List />
       </MemoryRouter>,
     );
     expect(await screen.findByText("2 of 6")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Yahoo chart" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "DNSE data" }));
-    expect(where()).toBe("/plugins?item=kimnt93/dnse-data&tier=community");
+    expect(screen.queryByRole("link", { name: "Yahoo chart" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "DNSE data" }));
+    expect(where()).toBe("/plugins/marketplace?item=kimnt93/dnse-data&source=community");
   });
 });

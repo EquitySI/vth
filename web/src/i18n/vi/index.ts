@@ -38,6 +38,7 @@ import { devices as pageDevices } from "./devices";
 import { home as pageHome } from "./home";
 import { markets as pageMarkets } from "./markets";
 import { paper as pagePaper } from "./paper";
+import { plugins as pagePlugins } from "./plugins";
 import { profiles as pageProfiles } from "./profiles";
 import { research as pageResearch } from "./research";
 import { runs as pageRuns } from "./runs";
@@ -68,6 +69,7 @@ export const pageAreas = {
   home: pageHome,
   markets: pageMarkets,
   paper: pagePaper,
+  plugins: pagePlugins,
   profiles: pageProfiles,
   research: pageResearch,
   runs: pageRuns,

@@ -1,0 +1,229 @@
+import { CATALOG_KINDS, type CatalogItem, type CatalogKind } from "../../api/plugins";
+import { Badge, Button, Checkbox, CopyCode, MarketCard, MarketCell, MarketGrid, Menu, Segmented, Stack, Text, ToolbarSearch, type MenuGroup } from "../../design/primitives";
+import { isFiltered, marketAddress, MARKET_SORTS, NO_FILTERS, TIER_FILTERS, type ListFilters, type MarketSort, type PluginsAddress, type TierFilter } from "./address";
+import { filterCatalog, NoMatch } from "./Catalog";
+import { cliLine, familyOf, hasYanked, isBuiltIn, isClickable, ownerOf, primaryOf, slugOf, statusOf, versionChoices } from "./model";
+import { KindChip, KindFilter, OwnerBadge, PluginId } from "./parts/Badges";
+import { Cover } from "./parts/Pictures";
+import { Strip } from "./PluginList";
+import type { PluginsContext } from "./Plugins";
+
+// The marketplace (UX-06, UX-07e: `/plugins/marketplace`): every entry of the catalog as a card, three columns at 1440.
+// A search, the source (all, official, community), the order, the result count, the kinds with their counts and
+// Installed only; then the cards and a footer that pages 24 at a time. A card has one button (Install, Update or Open)
+// split from its version menu; a press anywhere else opens its detail. A change opens the same review modal as the
+// list, and the kinds that change after a pairing still ask for the terminal's code first.
+
+export const PAGE_SIZE = 24;
+
+const SOURCE_LABEL: Record<TierFilter, string> = { all: "All", official: "Official", community: "Community" };
+const SORT_LABEL: Record<MarketSort, string> = { name: "Name", installed: "Installed first" };
+
+/** The entries in the order asked for: by title, or what is installed first and then by title. */
+export function sortItems(items: readonly CatalogItem[], sort: MarketSort): CatalogItem[] {
+  const byTitle = (a: CatalogItem, b: CatalogItem) => a.title.localeCompare(b.title, "en") || a.id.localeCompare(b.id, "en");
+  return [...items].sort((a, b) => (sort === "installed" ? Number(b.installed) - Number(a.installed) : 0) || byTitle(a, b));
+}
+
+/** One page of `items` (from 1), and where it is: "Showing 25 to 48 of 300". A page past the end is the last one. */
+export function pageOf<T>(items: readonly T[], page: number): { rows: T[]; page: number; pages: number; from: number; to: number; total: number } {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const at = Math.min(Math.max(1, page), pages);
+  const rows = items.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  return { rows, page: at, pages, from: items.length === 0 ? 0 : (at - 1) * PAGE_SIZE + 1, to: (at - 1) * PAGE_SIZE + rows.length, total: items.length };
+}
+
+export interface MarketBodyProps {
+  items: CatalogItem[];
+  address: PluginsAddress;
+  context: PluginsContext;
+  navigate: (address: string, options?: { replace?: boolean }) => void;
+  onToggleYanked: () => void;
+  onOpen: (item: CatalogItem) => void;
+}
+
+export function MarketBody({ items, address, context, navigate, onToggleYanked, onOpen }: MarketBodyProps) {
+  const { filters, sort } = address;
+  const kept = sortItems(filterCatalog(items, filters), sort);
+  const page = pageOf(kept, address.pageNo);
+  const go = (next: Partial<PluginsAddress>) => navigate(marketAddress({ ...address, change: null, ...next }), { replace: true });
+  const set = (next: Partial<ListFilters>) => go({ filters: { ...filters, ...next }, pageNo: 1 });
+  const anyKind = filterCatalog(items, { ...filters, kinds: [] });
+  const counts = Object.fromEntries(CATALOG_KINDS.map((kind) => [kind, anyKind.filter((item) => item.kind === kind).length])) as Record<CatalogKind, number>;
+  const toggle = (kind: CatalogKind) => set({ kinds: CATALOG_KINDS.filter((candidate) => (candidate === kind ? !filters.kinds.includes(kind) : filters.kinds.includes(candidate))) });
+  return (
+    <Stack gap={3}>
+      <Stack direction="row" gap={3} align="center" wrap>
+        <ToolbarSearch label="Search the marketplace" placeholder="Search id, name or owner" value={filters.q} onChange={(q) => set({ q })} />
+        <Segmented
+          label="Source"
+          size="sm"
+          value={filters.tier}
+          options={TIER_FILTERS.map((tier) => ({ value: tier, label: SOURCE_LABEL[tier] }))}
+          onChange={(value) => set({ tier: TIER_FILTERS.find((tier) => tier === value) ?? "all" })}
+        />
+        <Menu
+          label="Sort"
+          text={`Sort: ${SORT_LABEL[sort]}`}
+          icon="arrowDown"
+          groups={[{ id: "sort", items: MARKET_SORTS.map((value) => ({ id: value, label: SORT_LABEL[value], checked: value === sort })) }]}
+          onPick={(id) => go({ sort: MARKET_SORTS.find((value) => value === id) ?? "name", pageNo: 1 })}
+        />
+        <Text tone="muted" size="sm" announce>
+          {isFiltered(filters) ? `${kept.length} of ${items.length}` : `${items.length} entries`}
+        </Text>
+      </Stack>
+      <Stack direction="row" gap={4} align="center" wrap>
+        <KindFilter label="Kind" kinds={CATALOG_KINDS} selected={filters.kinds} counts={counts} onToggle={toggle} />
+        <Checkbox label="Installed only" checked={filters.installed} onChange={(installed) => set({ installed })} />
+      </Stack>
+      {kept.length === 0 ? (
+        <NoMatch filters={filters} onClear={() => go({ filters: NO_FILTERS, pageNo: 1 })} />
+      ) : (
+        <Stack gap={3}>
+          <MarketGrid label="Marketplace">
+            {page.rows.map((item) => (
+              <MarketCell key={item.id}>
+                <EntryCard item={item} address={address} context={context} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />
+              </MarketCell>
+            ))}
+          </MarketGrid>
+          {page.pages > 1 ? (
+            <Stack direction="row" gap={3} align="center" justify="between" wrap>
+              <Text tone="muted" size="sm">{`Showing ${page.from} to ${page.to} of ${page.total}`}</Text>
+              <Stack direction="row" gap={2} align="center">
+                <Text tone="muted" size="sm">{`Page ${page.page} of ${page.pages}`}</Text>
+                <Button variant="ghost" size="sm" icon="chevronLeft" label="Previous" disabled={page.page <= 1} onPress={() => go({ pageNo: page.page - 1 })} />
+                <Button variant="ghost" size="sm" label="Next" disabled={page.page >= page.pages} onPress={() => go({ pageNo: page.page + 1 })} />
+              </Stack>
+            </Stack>
+          ) : null}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+type CardProps = Omit<MarketBodyProps, "items"> & { item: CatalogItem };
+
+function EntryCard({ item, address, context, navigate, onToggleYanked, onOpen }: CardProps) {
+  const job = context.jobs[item.id];
+  const detail = marketAddress({ ...address, change: null, item: item.id, version: null });
+  return (
+    <MarketCard
+      tile={<Cover url={item.cover?.url ?? null} alt={item.cover?.alt || `The cover of ${item.title}`} size="row" />}
+      title={item.title}
+      id={
+        <Text variant="mono" size="sm">
+          <PluginId owner={ownerOf(item.id)} name={slugOf(item.id)} />
+        </Text>
+      }
+      badges={
+        <>
+          <OwnerBadge tier={item.tier} />
+          <KindChip kind={item.kind} />
+        </>
+      }
+      summary={item.summary}
+      adds={item.kind === "js" ? <Text size="sm" tone="muted">Adds its own tab to the left bar</Text> : undefined}
+      status={<CardStatus item={item} />}
+      strip={job ? <Strip item={item} job={job} onChange={context.onChange} onDismissJob={context.onDismissJob} /> : undefined}
+      action={job?.state === "running" ? null : <CardActions item={item} address={address} context={context} navigate={navigate} onToggleYanked={onToggleYanked} onOpen={onOpen} />}
+      href={detail}
+      onOpen={() => navigate(detail)}
+    />
+  );
+}
+
+/** How the entry stands on this PC, in words and a shape. */
+function CardStatus({ item }: { item: CatalogItem }) {
+  const status = statusOf(item);
+  if (status === "built_in") {
+    return <Badge label="Built in" tone="muted" icon="layers" />;
+  }
+  if (status === "not_installed") {
+    return (
+      <Text tone="muted" size="sm">
+        Not installed
+      </Text>
+    );
+  }
+  return (
+    <Stack direction="row" gap={1} align="center" wrap>
+      <Text size="sm">{`Installed ${item.current ?? ""}`}</Text>
+      {status === "update" ? <Badge label="Update available" tone="info" icon="arrowUp" /> : null}
+      {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
+      {status === "yanked" ? <Badge label="Withdrawn" tone="warning" icon="alert" /> : null}
+    </Stack>
+  );
+}
+
+const SHOW_YANKED = "show-yanked";
+
+/** The one button and the version menu beside it. Open goes to a JS plugin's own tab, or to the detail of what is
+ * installed. A kind that does not change by click here shows its command to copy instead. */
+function CardActions({ item, address, context, navigate, onToggleYanked, onOpen }: CardProps) {
+  if (isBuiltIn(item)) {
+    return (
+      <Text size="sm" tone="muted">
+        Part of vth
+      </Text>
+    );
+  }
+  if (!isClickable(context.offerOf(item))) {
+    const line = cliLine(item, item.latest);
+    return <CopyCode label={`Install command for ${item.title}`} value={line} wrap copied={context.copied === line} onCopy={() => context.onCopy(line)} />;
+  }
+  const primary = primaryOf(item);
+  const choices = versionChoices(item, address.yanked);
+  const groups: MenuGroup[] = [
+    {
+      id: "versions",
+      items: choices.map((choice) => ({
+        id: choice.version,
+        label: choice.version,
+        hint: choice.hint ?? undefined,
+        struck: choice.yanked,
+        checked: choice.action === null ? true : undefined,
+        disabled: choice.action === null,
+        detail: choice.action === "use" ? "No download" : undefined,
+      })),
+    },
+    ...(hasYanked(item) ? [{ id: "options", items: [{ id: SHOW_YANKED, label: "Show yanked", checked: address.yanked }] }] : []),
+  ];
+  const open = () => (familyOf(item.kind) === "js" ? onOpen(item) : navigate(marketAddress({ ...address, change: null, item: item.id, version: null })));
+  return (
+    <>
+      {primary ? (
+        <Button
+          variant="primary"
+          size="sm"
+          label={primary.action === "update" ? "Update" : primary.label}
+          context={item.title}
+          disabled={primary.off !== null}
+          onPress={() => context.onChange(primary.action, item, primary.version)}
+        />
+      ) : (
+        <Button variant="secondary" size="sm" label="Open" context={item.title} onPress={open} />
+      )}
+      <Menu
+        label={`Version of ${item.title}`}
+        iconOnly
+        icon="chevronDown"
+        look="button"
+        align="end"
+        groups={groups}
+        onPick={(id) => {
+          if (id === SHOW_YANKED) {
+            onToggleYanked();
+            return;
+          }
+          const choice = choices.find((candidate) => candidate.version === id);
+          if (choice?.action) {
+            context.onChange(choice.action, item, choice.version);
+          }
+        }}
+      />
+    </>
+  );
+}

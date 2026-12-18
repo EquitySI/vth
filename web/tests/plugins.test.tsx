@@ -9,7 +9,7 @@ import { TERMS } from "../src/i18n/terms";
 import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
-import { Plugins } from "../src/pages/Plugins";
+import { Marketplace, Plugins } from "../src/pages/Plugins";
 import { systemRoutes } from "../src/routes/system";
 import { changeFlow, reviewOf, type ChangeFlow, type Job } from "../src/screens/plugins/change";
 import { ChangeDialog } from "../src/screens/plugins/ChangeDialog";
@@ -70,7 +70,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function page(at = "/plugins") {
-  const router = createMemoryRouter([{ path: "/plugins", element: <Plugins /> }], { initialEntries: [at] });
+  const router = createMemoryRouter([{ path: "/plugins", element: <Plugins />, children: [{ path: "marketplace", element: <Marketplace /> }] }], { initialEntries: [at] });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -296,6 +296,8 @@ describe("the nav item", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/plugins");
     await flush();
-    expect(within(document.body).getByText("Execution algorithms")).toBeInTheDocument();
+    // The page lists the JS plugins only: a package is in the marketplace.
+    expect(within(document.body).getAllByText("Yahoo chart").length).toBeGreaterThan(0);
+    expect(within(document.body).queryByText("Execution algorithms")).toBeNull();
   });
 });

@@ -23,7 +23,7 @@ function Harness({ api, copy }: { api: PluginsApi; copy: (text: string) => void 
         api={api}
         now={() => new Date().toISOString()}
         copy={copy}
-        address={readPluginsAddress(new URLSearchParams(location.search))}
+        address={readPluginsAddress(new URLSearchParams(location.search), location.pathname)}
         navigate={(address, options) => void navigate(address, options)}
       />
       <Where />
@@ -61,18 +61,18 @@ describe("the list", () => {
 
   it("shows a package, a profile and a dataset with the command line, Copy and why, and no Install", async () => {
     const api = fakeApi();
-    const { copy } = view(api);
+    const { copy } = view(api, "/plugins/marketplace");
     await screen.findByText("Execution algorithms");
     expect(screen.getAllByText(NO_TERMINAL).length).toBe(1);
-    const exec = screen.getByText("Execution algorithms").closest("tr") as HTMLElement;
+    const exec = screen.getByText("Execution algorithms").closest("article") as HTMLElement;
     expect(within(exec).getByText("vth plugins install equitysi/exec --version 0.1.0")).toBeInTheDocument();
     expect(within(exec).queryByRole("button", { name: /^Install/ })).toBeNull();
     fireEvent.click(within(exec).getByRole("button", { name: /^Copy/ }));
     expect(copy).toHaveBeenCalledWith("vth plugins install equitysi/exec --version 0.1.0");
-    const tight = screen.getByText("VN tight").closest("tr") as HTMLElement;
+    const tight = screen.getByText("VN tight").closest("article") as HTMLElement;
     expect(within(tight).getByText("vth plugins install kimnt93/vn-tight --version 1.0.0")).toBeInTheDocument();
-    const built = screen.getByText("Binance spot").closest("tr") as HTMLElement;
-    expect(within(built).getByText("Built in, nothing to install")).toBeInTheDocument();
+    const built = screen.getByText("Binance spot").closest("article") as HTMLElement;
+    expect(within(built).getByText("Part of vth")).toBeInTheDocument();
     expect(api.prepare).not.toHaveBeenCalled();
   });
 
@@ -87,7 +87,7 @@ describe("the list", () => {
 
   it("says why when git is missing, and offers no Install for a JS plugin", async () => {
     const base = offers();
-    view(fakeApi({ offers: offers({ git: null, kinds: { ...base.kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } }) }), "/plugins?tab=js");
+    view(fakeApi({ offers: offers({ git: null, kinds: { ...base.kinds, js: { changes: "terminal", reason: "no_git", message: "x" } } }) }), "/plugins");
     await screen.findByText("Yahoo chart");
     expect(screen.getByText(/no git was found on this PC/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Install/ })).toBeNull();
@@ -256,7 +256,7 @@ describe("the review", () => {
 
   it("opens no review from an address for a kind that does not change by click", async () => {
     const api = fakeApi();
-    view(api, "/plugins?change=install:equitysi.exec@0.1.0");
+    view(api, "/plugins/marketplace?change=install:equitysi.exec@0.1.0");
     await screen.findByText("Execution algorithms");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.prepare).not.toHaveBeenCalled();
