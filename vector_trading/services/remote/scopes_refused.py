@@ -5,13 +5,20 @@ Kept apart from ``scopes.py`` so that module stays within its size and imports n
 
 from __future__ import annotations
 
-#: The job registry stays at the main's own console; no phone screen reads it.
+#: Pairing workers and the job registry stay at the main's own console; ``jobs list`` and
+#: ``jobs show`` are open to an ``operator`` laptop, not to a phone.
 DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     {
         "jobs list",
         "jobs show",
         "jobs cancel",
         "jobs retry",
+        "nodes pair-code",
+        "nodes add",
+        "nodes list",
+        "nodes status",
+        "nodes revoke",
+        "nodes ready",
     }
 )
 

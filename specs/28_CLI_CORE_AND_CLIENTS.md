@@ -132,6 +132,54 @@ The main keeps a durable row per gateway job in `<data>/jobs.sqlite3` (table `jo
   as a new job with `retry_of` and `attempts + 1`; no command that can touch an account is
   retried).
 
+### 3.2 Workers: node identity, pairing and scopes (distributed mode, DIST-02)
+
+One main owns accounts, keys, live trading, schedules and paper; compute workers are paired to it
+and talk only to it. Code: `services/remote/nodes.py`, `node_client.py`, `scopes_nodes.py`,
+`scopes_refused.py`, `server/remote_nodes.py`.
+
+- **Identity.** Every home has a node id `n_` and 16 hex (the SHA-256 of its Ed25519 public key)
+  and the key `<home>/remote/node_key.pem` (mode 0600), made on first use. A copied home has the
+  same id: the main refuses a worker with its own id or the id of another added worker and says to
+  remove the key file on the copy.
+- **`remote.sqlite3` version 2.** `devices.platform` adds `laptop`, `desktop` and `worker`,
+  `devices.scope` adds `operator` and `worker`, `devices.node_id` is new, `pair_codes.scope`
+  (default `mobile`) is the scope a code grants, and `nodes` holds the workers a main added (id,
+  name, URL, pinned fingerprint, public key, token, device id at the worker, version, protocol,
+  added, checked, verified, state, reason, revoked). A code redeems only for a platform of its
+  scope (`ios`/`android` → `mobile`, `laptop`/`desktop` → `operator`, `worker` → `worker`).
+- **Pairing.** At the worker's console `vth nodes pair-code` (`--ttl` 60..900, needs
+  `vth serve --remote`, `--tls` for another machine) prints the code, the address, the certificate
+  fingerprint and the line to type at the main: `vth nodes add URL --code CODE --fp FP`. The main
+  posts `/api/v1/remote/pair` with `platform: "worker"`, its node id, its `protocol` and a `nonce`;
+  the worker answers with the token and `node` (its node id, public key, the signature of the
+  nonce, protocol and version), and the main checks the signature against the id. `https` is
+  pinned (the certificate's SHA-256 must be the fingerprint, then only that certificate is
+  trusted); plain `http` only to a loopback address; proxy variables are ignored. The token is
+  kept in `nodes.token` on the main and never printed or logged.
+- **Versions.** Node protocol 1 (range 1..1). A main outside the worker's range gets 409
+  `VERSION_MISMATCH` before the code is used, with a message naming the side to update; a worker
+  outside the main's range is refused the same way by the main.
+- **Commands.** `nodes pair-code` and `nodes ready` (this home's report: node id, version,
+  protocol and range, `holds_credentials`, `ready` and `reasons`; a home with a connectors key, an
+  account file or `VT_CONNECTORS_KEY` is not ready as a worker) at the worker; `nodes add`,
+  `nodes list`, `nodes status [ID]` (asks each worker for `nodes ready`; states `connected`,
+  `incompatible`, `revoked`, `unverifiable`: one that does not answer is unverifiable, never
+  stopped; `verified` moves only on a good answer), `nodes revoke ID` (unpairs at the worker when
+  it answers, `worker_confirmed`; forgets the token; cancels the jobs placed on it that did not
+  start) and `nodes ready ID` at the main.
+- **Scopes.** `worker`: `version` and `nodes ready` (dispatch adds compute commands). `operator`
+  (a laptop or desktop): the `mobile` rules plus `backtest`, `compare`, `check`, `optimize`,
+  `data download`, `paper start|status|pause|resume|stop|table`, the `bots schedules` commands a
+  person uses, `connectors halt` and `jobs list|show|cancel`, each with the command's own options
+  but `--home` and the options that name a file on the main; never `live run`, `exec run`, keys,
+  account setup, pairing, devices or `jobs retry`. The `jobs` and `nodes` commands are refused to
+  the `mobile` scope; bots may read `jobs list|show`, must ask for `jobs cancel` and never run
+  `jobs retry` or a `nodes` command.
+- **Audit.** The worker writes its `pair` line as for a phone (409 `VERSION_MISMATCH` too); the
+  main writes `node_add`, `node_cli` and `node_revoke` lines to its own `audit.log` (`device_id` is
+  the worker's node id, `client` its host; never the token or the code).
+
 ## 4. Command inventory and checklist
 
 `G` = callable through the gateway. `S` = supports `--ndjson` streaming. Tick when the command
@@ -197,7 +245,8 @@ exists, has its text and JSON form and a test.
 | remote | `remote status` (`vt.remote.status.v1`): through the gateway in local mode only; not in the `mobile` scope or a bot's ([Spec 30](30_MOBILE_REMOTE.md) sections 5.6 and 12.5) | G | | [x] |
 | remote | `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | jobs | `jobs list` (`vt.jobs.list.v1`), `jobs show` (`vt.jobs.show.v1`), `jobs cancel` (`vt.jobs.cancel.v1`): the job registry of section 3.1; not in the `mobile` scope | G | | [x] |
-| jobs | `jobs retry` (`vt.jobs.retry.v1`): runs a failed, cancelled or lost compute job again (section 3.1); not in the `mobile` scope, never a bot's | G | S | [x] |
+| jobs | `jobs retry` (`vt.jobs.retry.v1`): runs a failed, cancelled or lost compute job again (section 3.1); not in the `mobile` or `operator` scope, never a bot's | G | S | [x] |
+| nodes | `nodes pair-code` (`vt.nodes.pair_code.v1`), `nodes add` (`vt.nodes.add.v1`), `nodes list` (`vt.nodes.list.v1`), `nodes status` (`vt.nodes.status.v1`), `nodes revoke` (`vt.nodes.revoke.v1`), `nodes ready` (`vt.nodes.ready.v1`): workers of distributed mode (section 3.2); through the gateway in local mode only, not in the `mobile` or `operator` scope or a bot's (`nodes ready` is the one `worker` command) | G | | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots soul show`, `set`, `reset`; `bots profile show`; `bots templates list`, `show`; `bots skills list`, `show`, `set`, `delete`; `bots shared-skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | bots | `bots skills list` items gain `overridden: null`, and `hidden` lists the shared and built-in skills a higher source hides (own, then shared, then built in), each with `overridden` set to the winning source; deleting a shared skill is `bots shared-skills delete`, which the Father asks the person to run | G | | [x] |
 | bots | `bots migrate` ([Spec 39](39_BOT_DOCK.md) section 5; not a gateway command) | | | [x] |

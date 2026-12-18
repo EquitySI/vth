@@ -33,6 +33,7 @@ from vector_trading.cli.commands import (
     export,
     jobs,
     live,
+    nodes,
     paper,
     plugins,
     profiles,
@@ -204,6 +205,7 @@ paper.add(app)
 chat.add(app)
 remote.add(app)
 jobs.add(app)
+nodes.add(app)
 bots.add(app)
 schedules.add(bots.bots_app)
 schedule_runs.add(schedules.schedules_app)

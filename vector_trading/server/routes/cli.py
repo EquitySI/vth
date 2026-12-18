@@ -29,7 +29,7 @@ from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.server.routes import cli_jobs
 from vector_trading.server.running import RunningCalls
 from vector_trading.services.job_registry import JOB_ID_RE, REQUEST_ID_RE
-from vector_trading.services.remote import scopes
+from vector_trading.services.remote import scopes, scopes_nodes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
 
@@ -113,11 +113,13 @@ def commands(request: Request) -> list[dict[str, Any]]:
     remote_state: RemoteState | None = getattr(request.app.state, "remote", None)
     is_remote = isinstance(remote_state, RemoteState)
 
+    device = getattr(request.state, "device", None)
+    allowed = scopes_nodes.rules_for(device.scope if device is not None else "mobile")
     rows = []
     for s in sorted(runner.REGISTRY.values(), key=lambda s: s.name):
         if not s.gateway:
             continue
-        if is_remote and s.name not in scopes.MOBILE:
+        if is_remote and s.name not in allowed:
             continue
         rows.append({"name": s.name, "schema": s.schema, "stream": s.stream, "help": s.help})
 
@@ -170,7 +172,7 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
 
         stdin_val = ""  # Pass stdin="" to runner in remote mode
         try:
-            cmd_path = scopes.check(body.argv)
+            cmd_path = scopes.check(body.argv, device.scope if device else "mobile")
         except CommandForbidden as exc:
             if remote_state is not None:
                 _audit(
@@ -298,7 +300,7 @@ def stream(body: StreamCall, request: Request) -> Any:
 
         # 2. Scope check
         try:
-            cmd_path = scopes.check(argv)
+            cmd_path = scopes.check(argv, device.scope if device else "mobile")
         except CommandForbidden as exc:
             if remote_state is not None:
                 _audit(

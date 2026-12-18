@@ -632,6 +632,30 @@
     "stream": false
   },
   {
+    "name": "nodes add",
+    "stream": false
+  },
+  {
+    "name": "nodes list",
+    "stream": false
+  },
+  {
+    "name": "nodes pair-code",
+    "stream": false
+  },
+  {
+    "name": "nodes ready",
+    "stream": false
+  },
+  {
+    "name": "nodes revoke",
+    "stream": false
+  },
+  {
+    "name": "nodes status",
+    "stream": false
+  },
+  {
     "name": "ohlcv bars",
     "stream": false
   },

@@ -577,7 +577,9 @@ def check(argv: list[str], scope: str = "mobile") -> str:
 
     Returns the canonical command path or raises CommandForbidden.
     """
-    return parse(argv, SCOPES.get(scope, {})).path
+    from vector_trading.services.remote.scopes_nodes import rules_for
+
+    return parse(argv, rules_for(scope)).path
 
 
 __all__ = [

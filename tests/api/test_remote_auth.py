@@ -488,3 +488,78 @@ def test_the_header_rule_over_a_real_http_server(tmp_path: Path, impl: str) -> N
         ]:
             status = _http_get(port, form, token)
             assert status == expected, repr(form)
+
+
+# -- pairing a worker or a laptop (Spec 28 section 3.2, DIST-02) ----------------------------------
+
+
+def test_a_phone_pairing_answer_is_unchanged_and_platforms_are_checked(tmp_path: Path) -> None:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig("workstation", "127.0.0.1", 8765))
+    state: RemoteState = app.state.remote
+    with TestClient(app) as client:
+        phone = client.post(
+            "/api/v1/remote/pair",
+            json={
+                "code": state.store.create_code(ttl_seconds=300).code,
+                "device_name": "Phone",
+                "platform": "android",
+            },
+        )
+        assert phone.status_code == 200
+        assert set(phone.json()) == {"device_id", "token", "scope", "server"}
+        unknown = client.post(
+            "/api/v1/remote/pair",
+            json={"code": "ABCD-EFGH", "device_name": "PC", "platform": "windows"},
+        )
+        assert unknown.status_code == 422
+        # A phone code does not pair a laptop: the same answer as a wrong code.
+        laptop = client.post(
+            "/api/v1/remote/pair",
+            json={
+                "code": state.store.create_code(ttl_seconds=300).code,
+                "device_name": "Laptop",
+                "platform": "laptop",
+            },
+        )
+        assert laptop.status_code == 401
+        assert laptop.json()["error"]["kind"] == "PAIR_CODE_INVALID"
+
+
+def test_a_worker_code_pairs_a_main_and_proves_the_workers_id(tmp_path: Path) -> None:
+    from vector_trading.services.remote import nodes
+
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig("worker", "127.0.0.1", 8765))
+    state: RemoteState = app.state.remote
+    nonce = "nonce-0123456789abcdef"
+    with TestClient(app) as client:
+        code = state.store.create_code(ttl_seconds=300, scope="worker")
+        old = client.post(
+            "/api/v1/remote/pair",
+            json={"code": code.code, "device_name": "main", "platform": "worker"},
+        )
+        assert old.status_code == 409  # a main with no protocol: refused, the code unused
+        assert "update the main" in old.json()["error"]["message"]
+        body = {
+            "code": code.code,
+            "device_name": "main",
+            "platform": "worker",
+            "node_id": "n_0123456789abcdef",
+            "protocol": nodes.PROTOCOL,
+            "nonce": nonce,
+        }
+        resp = client.post("/api/v1/remote/pair", json=body)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["scope"] == "worker"
+        node = data["node"]
+        assert node["node_id"] == nodes.identity(tmp_path).node_id
+        assert nodes.verify(node["public_key"], node["node_id"], nonce, node["signature"])
+        headers = {"Authorization": f"Bearer {data['token']}"}
+        names = {c["name"] for c in client.get("/api/v1/cli/commands", headers=headers).json()}
+        assert names == {"version", "nodes ready"}
+        ready = client.post("/api/v1/cli", headers=headers, json={"argv": ["nodes", "ready"]})
+        assert ready.json()["data"]["node_id"] == node["node_id"]
+        refused = client.post("/api/v1/cli", headers=headers, json={"argv": ["runs", "list"]})
+        assert refused.status_code == 403
