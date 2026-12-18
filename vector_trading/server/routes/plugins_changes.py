@@ -2,7 +2,8 @@
 
 ``GET /api/v1/plugins/changes`` says what this machine offers by click. ``POST .../prepare`` shows
 and keeps a plan, ``POST .../apply`` runs exactly it as a job, ``GET .../jobs/{job_id}`` reads the
-job and ``POST /api/v1/plugins/pin`` pins or unpins. ``POST /api/v1/plugins/session/pair`` and
+job (its stage, percent and log lines), ``POST .../jobs/{job_id}/cancel`` stops it before it
+installs and ``POST /api/v1/plugins/pin`` pins or unpins. ``POST /api/v1/plugins/session/pair`` and
 ``.../confirm`` pair the page (CCR-41-11): the server shows a code on its own terminal, the person
 types it into the page, and the session cookie is replaced by a granted one. A JS plugin changes
 from any session of the local page; a Python package, a profile or a dataset only from a granted
@@ -230,11 +231,29 @@ async def apply(request: Request) -> Any:
 
 @router.get("/changes/jobs/{job_id}", response_model=None)
 def job(job_id: str, request: Request) -> Any:
-    """``changeJob``: the state, the stage and, once it ended, the result of a change job."""
+    """``changeJob``: the state, the stage, the percent, the last log lines, whether it can still
+    be cancelled and, once it ended, the result of a change job."""
     service = service_of(request)
     try:
         _check(request, _where(request), change=False)
         found = service.job(request.cookies.get(SESSION_COOKIE), job_id)
+    except Refused as exc:
+        return _refusal(exc)
+    return found.document()
+
+
+@router.post("/changes/jobs/{job_id}/cancel", response_model=None)
+async def cancel(job_id: str, request: Request) -> Any:
+    """Ask a change job of this session to stop (CCR-41-13): ``changeJob`` with ``cancel``
+    ``requested``, and the job ends ``cancelled`` at its next stage. ``BUSY`` with ``job_done``
+    once it ended, or ``too_late`` once it is installing."""
+    service = service_of(request)
+    try:
+        _check(request, _where(request), change=True)
+        body = await _json(request)
+        if body != {}:
+            raise Refused("INVALID", "bad_request", "the request is {}")
+        found = service.cancel(request.cookies.get(SESSION_COOKIE), job_id)
     except Refused as exc:
         return _refusal(exc)
     return found.document()

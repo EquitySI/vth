@@ -212,7 +212,13 @@ def install_dataset(
         "start": min(r.start for r in recipe.requests), "end": None, "mode": "replace",
     }  # fmt: skip
     progress("install", 20.0, "downloading")
-    result = downloads.run_download(settings, body, cancel=cancel, log=notice, http=http)
+
+    def downloaded(percent: float, label: str, _info: dict[str, Any]) -> None:
+        progress("install", 20.0 + 0.75 * percent, label)
+
+    result = downloads.run_download(
+        settings, body, cancel=cancel, progress=downloaded, log=notice, http=http
+    )
     record = {
         "schema": RECORD_SCHEMA, "id": item.id, "version": chosen.version, "commit": commit,
         "source": {"id": item.source.id, "url": item.source.url}, "dataset_id": dataset_id,

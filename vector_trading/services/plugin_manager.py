@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions import ids
+from vector_trading.services import plugin_lines
 from vector_trading.services.plugin_check import _DROPPED as _DROPPED
 from vector_trading.services.plugin_check import EMPTY_TREE as EMPTY_TREE
 from vector_trading.services.plugin_check import (
@@ -210,7 +211,10 @@ def _run(
     env = _child_env(os.environ)
     if extra_env:
         env.update(extra_env)
+    line = plugin_lines.sink() if _what(argv) == "pip" else None
     try:
+        if line is not None:  # a click change shows pip's lines as they come (CCR-41-13)
+            return plugin_lines.run_streamed(argv, timeout=timeout, cwd=cwd, env=env, line=line)
         return subprocess.run(  # noqa: S603 (an argv list, never a shell)
             argv,
             capture_output=True,

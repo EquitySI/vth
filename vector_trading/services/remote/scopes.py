@@ -403,6 +403,7 @@ REFUSED: frozenset[str] = frozenset(
         "plugins js-prune",
         "plugins js-versions",
         "plugins js-outdated",
+        "plugins catalog",
         "plugins source list",
         "departments show",
         "departments create",

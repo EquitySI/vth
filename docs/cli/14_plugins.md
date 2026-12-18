@@ -303,6 +303,7 @@ vth plugins install <id> [--version <version>] [--allow-yanked] [--dry-run]
 vth plugins update <id> [--version <version>]
 vth plugins pin <id> [<version>]
 vth plugins unpin <id>
+vth plugins catalog [--kind js|python|connector|profile|dataset|all]
 vth plugins js-versions <owner>/<name>
 vth plugins js-outdated
 vth plugins js-use <owner>/<name> <version>
@@ -322,6 +323,11 @@ vth plugins js-prune <owner>/<name>
   the latest (or `--version` / `--to`) through the same checks and 5 MB cap as `install`, and keep
   the old version for `js-use`; `js-update --all` updates every plugin that is not pinned and
   reports each one, with its own error when one could not be updated.
+* `catalog` lists every entry of the catalog, of every kind or of one `--kind` (`connector` for
+  the broker packages alone), with its id, tier (`official` or `community`), whether it is
+  installed and at which version, its latest version and the hosts it reaches; it is the listing
+  of the Plugins page (`GET /api/v1/plugins/catalog`). It changes nothing and reads the catalog
+  through the same local copy, so it reaches no host but the catalog's.
 * `js-outdated` compares every installed JS plugin with the catalog (latest, yanked, whether an
   update adds a permission or a host). It changes nothing and runs from any terminal or program.
 * A yanked version installs only when named with `--version` and `--allow-yanked`.

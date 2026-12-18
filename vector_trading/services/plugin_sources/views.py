@@ -165,9 +165,10 @@ def _python_state(name: str) -> tuple[bool, str | None]:
     return (dist is not None), (dist.version if dist is not None else None)
 
 
-#: The kinds of ``GET /api/v1/plugins/catalog?kind=``: ``python`` is every package kind and ``all``
-#: every kind of the catalog (Spec 41 section 16.1).
-LISTING_KINDS = ("js", "python", "profile", "dataset", "all")
+#: The kinds of ``GET /api/v1/plugins/catalog?kind=``: ``python`` is every package kind,
+#: ``connector`` the broker packages alone (CCR-41-13) and ``all`` every kind of the catalog
+#: (Spec 41 section 16.1).
+LISTING_KINDS = ("js", "python", "connector", "profile", "dataset", "all")
 _PACKAGE_KINDS = ("source", "execution", "connector")
 
 
@@ -231,13 +232,14 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
 
 def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None) -> dict[str, Any]:
     """``vt.plugins.catalog.v1`` for ``kind`` ``js``, ``python`` (every package kind),
-    ``profile``, ``dataset`` or ``all``: the catalog's items next to what is installed, with the
-    id, the owner, the tier and the entry fields, as the Plugins page lists them.
+    ``connector``, ``profile``, ``dataset`` or ``all``: the catalog's items next to what is
+    installed, with the id, the owner, the tier and the entry fields, as the Plugins page lists
+    them.
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
     if kind not in LISTING_KINDS:
-        raise ConfigError("kind must be js, python, profile, dataset or all")
+        raise ConfigError("kind must be js, python, connector, profile, dataset or all")
     chosen = registry.sources() if sources is None else sources
     first: SourceCatalog | None = None
     failure: CatalogUnavailable | None = None

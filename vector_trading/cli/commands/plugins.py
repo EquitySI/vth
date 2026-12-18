@@ -1,8 +1,9 @@
 """``plugins`` commands: list, install, update and remove the plugin packages, and install, update,
 roll back, pin and prune JS plugins (Spec 37, Spec 41 section 8.2).
 
-``list``, ``js-list``, ``js-outdated`` and ``source list`` run everywhere and change nothing;
-``js-versions`` reads a plugin catalog from its repository and runs only when a person types it.
+``list``, ``catalog``, ``js-list``, ``js-outdated`` and ``source list`` run everywhere and change
+nothing; ``js-versions`` reads a plugin catalog from its repository and runs only when a person
+types it.
 ``install``, ``update``, ``remove``, ``js-install``, ``js-remove``, ``js-update``, ``js-use``,
 ``js-pin``, ``js-unpin`` and ``js-prune`` change the code that live, paper and exec runs load or
 the app shows, so each first checks that a person typed it on their own terminal and refuses
@@ -19,7 +20,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render, runner
-from vector_trading.cli.commands import plugins_source
+from vector_trading.cli.commands import plugins_catalog, plugins_source
 from vector_trading.cli.commands.plugins_text import (
     _js_change_text,
     _js_list_text,
@@ -160,6 +161,7 @@ def _js_result(data: dict[str, Any]) -> Result:
 def add(app: typer.Typer) -> None:
     app.add_typer(plugins_app, name="plugins")
     plugins_source.add(plugins_app)
+    plugins_catalog.add(plugins_app)
 
     @cmd(plugins_app, "list", "vt.plugins.list.v1", group="plugins")
     def plugins_list(env: Env) -> Result:

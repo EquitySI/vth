@@ -708,6 +708,10 @@
     "stream": false
   },
   {
+    "name": "plugins catalog",
+    "stream": false
+  },
+  {
     "name": "plugins js-list",
     "stream": false
   },
