@@ -3,8 +3,8 @@ import type { ChatSession, ChatTurn, ChatView as ChatData, HarnessChoice, PageCo
 import {
   Button,
   Code,
-  Composer,
   ContextChip,
+  HarnessBadge,
   Menu,
   Notice,
   ReplyBar,
@@ -26,6 +26,9 @@ import { engineOf, engineOptions, engineValue } from "./pickers";
 import { harnessSwitched } from "../../components/chat/harness";
 import { HarnessNotice } from "../../components/chat/HarnessNotice";
 import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
+import { SlashComposer } from "./SlashComposer";
+import type { SlashName } from "./slash";
+import { useSlashContext } from "./useSlash";
 
 // One conversation (Spec 16 section 18.24, Spec 39 section 9): the messages and the reply that is being written,
 // and under them the composer with the page context, the harness and model (PC) and Send. A turn that failed or was
@@ -44,6 +47,8 @@ export interface ConversationHandlers {
   /** Open another chat. */
   onOpen: (id: string) => void;
   onNavigate: (address: string) => void;
+  /** An app command of the `/` menu ran, with its argument ("" when it takes none). */
+  onCommand?: ((name: SlashName, arg: string) => void) | undefined;
 }
 
 export interface ConversationProps extends ConversationHandlers {
@@ -147,6 +152,9 @@ export function Messages(props: ConversationProps) {
   const mine = ui.local?.session === active.session.id && ui.local.turn.state !== "idle";
   // After a reload the turn that failed is only its stored marker: it is shown as the failure it was, with Send again.
   const failed = !mine && !isRunning(turn) ? failedReply(active.messages) : null;
+  // `/clear` hides the rows that were there; the history is kept and a reload shows it again.
+  const hidden = Math.min(ui.cleared[active.session.id] ?? 0, active.messages.length);
+  const kept = hidden > 0 ? active.messages.slice(hidden) : active.messages;
   return (
     <>
       {active.messages.length === 0 && !isRunning(turn) && !mine ? (
@@ -157,7 +165,12 @@ export function Messages(props: ConversationProps) {
           {`Run of ${active.session.schedule_run.schedule_name}, ${utcText(active.session.schedule_run.started_at)}`}
         </Text>
       ) : null}
-      <Transcript messages={failed ? active.messages.slice(0, -1) : active.messages} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
+      {hidden > 0 ? (
+        <Text size="sm" tone="muted" align="center">
+          {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
+        </Text>
+      ) : null}
+      <Transcript messages={failed ? kept.slice(0, -1) : kept} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
       <Reply turn={turn} author={author} onNavigate={props.onNavigate} />
       {failed ? (
         <FailedReplyNotice reason={failed.reason} onSendAgain={failed.asked === null ? undefined : props.onSendAgain} />
@@ -224,7 +237,21 @@ export function Footer(props: ConversationProps) {
         A page is attached from the PC only: this message is sent without it.
       </Text>
     ) : null,
+    ui.ran[session.id] ? (
+      <Text key="ran" size="sm" tone="muted" announce>
+        {ui.ran[session.id]}
+      </Text>
+    ) : null,
   ].filter((note) => note !== null);
+  const level = ui.reasonings[session.id] ?? "";
+  const slash = useSlashContext({
+    harness: engine.harness,
+    model: engine.model,
+    effort: level,
+    models: data.harnesses.find((entry) => entry.name === engine.harness)?.models ?? ["default"],
+    hasAgent: session.bot_id !== null,
+    enabled: pc && props.onCommand !== undefined,
+  });
   return (
     <>
       {elsewhere ? (
@@ -237,12 +264,14 @@ export function Footer(props: ConversationProps) {
         </ReplyBar>
       ) : null}
       <Readiness data={data} active={active} ui={ui} pc={pc} />
-      <Composer
+      <SlashComposer
         value={draft}
         onChange={props.onDraft}
         onSend={props.onSend}
         running={running}
         onStop={mine ? props.onStop : undefined}
+        slash={slash}
+        onCommand={(name, arg) => props.onCommand?.(name, arg)}
         placeholder={off ? `${author} is off` : `Ask ${author}`}
         disabled={off || !ready || elsewhere !== null}
         sendDisabled={problem === "too-long"}
@@ -264,8 +293,9 @@ export function Footer(props: ConversationProps) {
                 disabled={off}
                 defaultOpen={open?.add}
               />
+              {engine.harness ? <HarnessBadge harness={engine.harness} size={20} /> : null}
               <EngineSelect harnesses={data.harnesses} engine={engine} onChange={props.onEngine} disabled={off || running} />
-              <ReasoningSelect harness={engine.harness} model={engine.model} value={ui.reasonings[session.id] ?? ""} onChange={props.onReasoning} disabled={off || running} />
+              <ReasoningSelect harness={engine.harness} model={engine.model} value={level} onChange={props.onReasoning} disabled={off || running} />
             </>
           ) : null
         }
