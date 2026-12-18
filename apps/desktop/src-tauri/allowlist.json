@@ -604,6 +604,22 @@
     "stream": false
   },
   {
+    "name": "jobs cancel",
+    "stream": false
+  },
+  {
+    "name": "jobs list",
+    "stream": false
+  },
+  {
+    "name": "jobs retry",
+    "stream": true
+  },
+  {
+    "name": "jobs show",
+    "stream": false
+  },
+  {
     "name": "live drift",
     "stream": false
   },
@@ -613,6 +629,30 @@
   },
   {
     "name": "metrics list",
+    "stream": false
+  },
+  {
+    "name": "nodes add",
+    "stream": false
+  },
+  {
+    "name": "nodes list",
+    "stream": false
+  },
+  {
+    "name": "nodes pair-code",
+    "stream": false
+  },
+  {
+    "name": "nodes ready",
+    "stream": false
+  },
+  {
+    "name": "nodes revoke",
+    "stream": false
+  },
+  {
+    "name": "nodes status",
     "stream": false
   },
   {

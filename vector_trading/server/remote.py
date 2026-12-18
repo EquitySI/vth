@@ -21,6 +21,7 @@ from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vector_trading.cli.runner import dumps
+from vector_trading.server import remote_nodes
 from vector_trading.server.pair_page import PAIR_PAGE_HEADERS, render_pair_page
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
 from vector_trading.services.remote import audit, pairing, server_json, store
@@ -344,6 +345,10 @@ class PairRequest(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     device_name: str
     platform: str
+    # Sent by a main pairing with a worker (Spec 28 section 3.2).
+    node_id: str | None = Field(None, pattern=r"^n_[0-9a-f]{16}$")
+    protocol: int | None = Field(None, ge=0, le=1000)
+    nonce: str | None = Field(None, min_length=16, max_length=128)
 
     @field_validator("device_name")
     @classmethod
@@ -358,8 +363,8 @@ class PairRequest(BaseModel):
     @field_validator("platform")
     @classmethod
     def validate_platform(cls, v: str) -> str:
-        if v not in ("ios", "android"):
-            raise ValueError("platform must be 'ios' or 'android'")
+        if v not in store.PLATFORM_SCOPE:
+            raise ValueError("platform must be one of " + ", ".join(store.PLATFORM_SCOPE))
         return v
 
 
@@ -368,6 +373,7 @@ class PairResponse(BaseModel):
     token: str
     scope: str
     server: ServerInfo
+    node: remote_nodes.NodeInfo | None = None
 
 
 class MeResponse(BaseModel):
@@ -395,7 +401,7 @@ def _get_remote_state(request: Request) -> RemoteState:
     return state
 
 
-@router.post("/pair", response_model=PairResponse)
+@router.post("/pair", response_model=PairResponse, response_model_exclude_none=True)
 def pair(body: PairRequest, request: Request) -> Any:
     """Redeem a pairing code and issue a device token (Spec 30 §3.4)."""
     t0 = time.monotonic()
@@ -448,12 +454,18 @@ def pair(body: PairRequest, request: Request) -> Any:
             status_code=401,
         )
 
+    # A main with a node protocol out of range: refused before the code is used.
+    kind, refusal = remote_nodes.version_refusal(body.platform, body.protocol, body.nonce)
+    if kind:
+        return remote_nodes.refusal_response(st.audit_log, kind, refusal, client_ip, t0)
+
     # 3. Redeem in one transaction
     redeem_result = st.store.redeem(
         code=norm,
         device_name=body.device_name,
         platform=body.platform,
         client=client_ip,
+        node_id=body.node_id,
     )
     if redeem_result is None:
         st.rate_limiter.failure(client_ip)
@@ -495,11 +507,13 @@ def pair(body: PairRequest, request: Request) -> Any:
         duration_ms=dur,
         client=client_ip,
     )
+    home = st.store.path.parent.parent  # the store is <home>/remote/remote.sqlite3
     return PairResponse(
         device_id=device.id,
         token=token,
         scope=device.scope,
         server=server_info,
+        node=remote_nodes.node_info(home, body.nonce, device.scope),
     )
 
 
