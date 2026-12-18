@@ -8,6 +8,9 @@ import { createRunsApi } from "../screens/runs/client";
 import { appAddress, pathOf, queryOf } from "../screens/runs/links";
 import { runsPlaceOf } from "../screens/runs/address";
 import { Runs as RunsScreen } from "../screens/runs/Runs";
+import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { periodFilterOf, withRunsPeriod } from "../screens/research-home/periodLists";
+import { withPeriod } from "../design/primitives/period";
 import { NowProvider } from "../screens/shared/clock";
 
 /** The keys of the list in the address (Spec 16 section 13.2); a key at its default is left out. */
@@ -25,10 +28,14 @@ function useMinute(): Date {
 
 const nowIso = () => new Date().toISOString();
 
-/** Runs (S-08, `/research/runs`): the design's list over `runs list`. The filters, the sort and the page, and the runs of the
- * Compare dialog (`?compare=a,b`), live in the address, so reload, Back and a copied link bring the same view. */
+/** Runs (S-08, `/research/runs`): the design's list over `runs list --since --until` for the period of the address
+ * (`?period=7d` by default). The filters, the sort and the page, and the runs of the Compare dialog (`?compare=a,b`), live
+ * in the address, so reload, Back and a copied link bring the same view. */
 export function Runs() {
-  const api = useMemo(() => createRunsApi(), []);
+  const period = usePeriod();
+  const key = periodKey(period);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const api = useMemo(() => withRunsPeriod(createRunsApi(), period), [key]);
   const compareApi = useMemo(() => createCompareApi(), []);
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -65,7 +72,14 @@ export function Runs() {
   return (
     <NowProvider now={minute}>
       <UpdatingMark />
-      <RunsScreen api={api} now={nowIso} onNavigate={onNavigate} place={place} />
+      <RunsScreen
+        key={key}
+        api={api}
+        now={nowIso}
+        onNavigate={onNavigate}
+        place={place}
+        periodFilter={periodFilterOf(period, minute.getTime(), <PeriodControl />, (wider) => navigate(withPeriod(`/research/runs?${params.toString()}`, wider, ["page"])), "runs")}
+      />
       {ids.length > 0 ? (
         <Dialog
           title="Compare runs"

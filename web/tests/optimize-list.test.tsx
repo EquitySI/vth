@@ -1,0 +1,304 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Envelope, type Transport, setTransport } from "../src/api/transport";
+import { I18nBridge } from "../src/i18n";
+import { I18nProvider } from "../src/lib/i18n";
+import { runsRoutes } from "../src/routes/runs";
+import { listAddressOf, listQueryOf, newOptimizeAddress } from "../src/screens/optimize/address";
+import { freshRows, shownRows } from "../src/screens/optimize/list";
+import { optimizeRowOf } from "../src/screens/optimize/listClient";
+import { resetOptimizeApi } from "../src/screens/optimize/client";
+import { forgetEarliest } from "../src/screens/research-home/PeriodControl";
+
+// The Optimize list (`/research/optimize`, design optimize-list: ready, loading, empty, error, slow, large, realtime,
+// filtered, new-optimize) on a fake PC: `runs list --kind optimization` with the period's bounds, the figures of each
+// finished row's best trial from `runs steps --page-size 1`, the search, sort and page in the address, a running row read
+// again every 10 s, and New optimize that opens the form of the alpha picked.
+
+vi.mock("../src/api/desktop", () => ({
+  isDesktop: () => false,
+  appStatus: vi.fn(async () => ({ pbt: null, home: "/tmp/vt-home", version: null })),
+  appSetConfig: vi.fn(async () => undefined),
+  pickFile: vi.fn(async () => null),
+  pickFolder: vi.fn(async () => null),
+}));
+
+const NOW = Date.parse("2026-12-18T10:00:00Z");
+const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
+const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
+const flag = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+
+const FIGURES = { total_return: 0.21, sharpe_ratio: 1.35, max_drawdown: -0.11, win_rate: 0.56, trades: 120 };
+
+const row = (id: string, over: Record<string, unknown> = {}, metrics: Record<string, unknown> = {}) => ({
+  id,
+  kind: "optimization",
+  alpha: "mom_fast",
+  source_hash: null,
+  dataset: "sample_panel",
+  profile: "binance_spot",
+  state: "succeeded",
+  created: "2026-12-17T08:00:00Z",
+  duration_ms: 7962,
+  error: null,
+  dataset_fingerprint: null,
+  request: { grid: { lookback: "[5,10]" }, objective: "sharpe_ratio", test_frac: 0.3 },
+  metrics: { objective: "sharpe_ratio", combinations: 12, best_train: 1.6, best_test: 0.9, best_params: { lookback: 10 }, in_sample_only: false, ...metrics },
+  diagnostics: null,
+  events: null,
+  book: null,
+  ...over,
+});
+
+type Row = ReturnType<typeof row>;
+
+interface Pc {
+  rows: Row[];
+  calls: string[][];
+  gate: (() => Promise<void>) | null;
+  failing: boolean;
+}
+
+let pc: Pc;
+
+const transport: Transport = {
+  async run(argv) {
+    pc.calls.push(argv);
+    if (argv[0] === "runs" && argv[1] === "list") {
+      if (pc.gate) await pc.gate();
+      if (pc.failing) return fail("STORE_ERROR", "The store is busy.");
+      const since = flag(argv, "--since");
+      const size = Number(flag(argv, "--page-size") ?? 20);
+      const kept = pc.rows.filter((item) => (!since || Date.parse(item.created) >= Date.parse(since)) && (!argv.includes("--kind") || item.kind === flag(argv, "--kind")));
+      const ordered = argv.includes("--asc") ? kept.slice().reverse() : kept;
+      return ok({ total: kept.length, page: 1, page_size: size, items: ordered.slice(0, size) });
+    }
+    if (argv[0] === "runs" && argv[1] === "steps") {
+      const id = argv[2] ?? "";
+      const step = { id: `${id}#3`, curve_run: id, index: 3, params: { lookback: 10 }, train: 1.6, test: 0.9, trades: 120, eligible: true, rank: 1, error: null, train_metrics: { ...FIGURES, sharpe_ratio: 1.6 }, test_metrics: FIGURES };
+      return ok({ total: 12, page: 1, page_size: 1, objective: "sharpe_ratio", steps: [step] });
+    }
+    if (argv[0] === "alphas" && argv[1] === "library") return ok({ items: [{ name: "mom_fast", error: null }, { name: "mom_slow", error: null }] });
+    return fail("offline", "not served");
+  },
+  stream() {
+    return { cancel() {}, done: Promise.resolve(ok({})) };
+  },
+};
+
+function Probe() {
+  const here = useLocation();
+  return (
+    <>
+      <output data-testid="address">{here.pathname + here.search}</output>
+      <Outlet />
+    </>
+  );
+}
+
+function open(address = "/research/optimize", data: Partial<Pc> = {}) {
+  pc = { rows: [row("opt_aaaa0001"), row("opt_bbbb0002", { alpha: "mom_slow", created: "2026-12-16T08:00:00Z" })], calls: [], gate: null, failing: false, ...data };
+  setTransport(transport);
+  const router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
+  return render(
+    <I18nProvider>
+      <I18nBridge>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </I18nBridge>
+    </I18nProvider>,
+  );
+}
+
+const address = () => screen.getByTestId("address").textContent ?? "";
+const text = (value: string | null) => (value ?? "").replace(/[  ]/g, " ");
+const table = () => screen.findByRole("table", { name: "Optimizations" });
+const listCalls = () => pc.calls.filter((argv) => argv[0] === "runs" && argv[1] === "list" && flag(argv, "--page-size") === "200");
+const rowOf = async (id: string) => (await screen.findByRole("button", { name: `${id}, open its trials` })).closest("tr") as HTMLElement;
+
+beforeEach(() => {
+  localStorage.clear();
+  forgetEarliest();
+  resetOptimizeApi();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  cleanup();
+  setTransport(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("ready", () => {
+  it("reads the optimizations of the last 7 days and draws each with its best trial", async () => {
+    open();
+    const line = await rowOf("opt_aaaa0001");
+    expect(listCalls()[0]).toEqual(["runs", "list", "--kind", "optimization", "--page-size", "200", "--since", "2026-12-11T10:00:00Z"]);
+    const cells = [...line.querySelectorAll("td")].map((cell) => text(cell.textContent));
+    expect(cells).toEqual(expect.arrayContaining(["mom_fast", "12", "Finished", "lookback=10", "1.35", "+21.0 %"]));
+    // The figures of the best trial come from its own read, once per finished row.
+    expect(pc.calls.filter((argv) => argv[1] === "steps").map((argv) => argv.join(" "))).toEqual([
+      "runs steps opt_aaaa0001 --sort rank --page 1 --page-size 1",
+      "runs steps opt_bbbb0002 --sort rank --page 1 --page-size 1",
+    ]);
+    expect(screen.getByText(/^2 optimizations\. Updated/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Last 7 days/ })).toBeInTheDocument();
+  });
+
+  it("opens a run's trials from its row", async () => {
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "opt_aaaa0001, open its trials" }));
+    await waitFor(() => expect(address()).toBe("/research/optimize/opt_aaaa0001"));
+  });
+
+  it("sorts by a column and keeps the sort in the address", async () => {
+    open("/research/optimize", { rows: [row("opt_low00001", {}, { best_test: 0.2 }), row("opt_high0002", {}, { best_test: 1.9 })] });
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: /^Best objective, test/ }));
+    await waitFor(() => expect(address()).toContain("sort=objective_test&dir=desc"));
+    await waitFor(() => {
+      const ids = [...document.querySelectorAll("tbody tr")].map((line) => line.querySelector("button")?.textContent);
+      expect(ids.slice(0, 2)).toEqual(["opt_high0002", "opt_low00001"]);
+    });
+  });
+});
+
+describe("loading, slow and error", () => {
+  it("draws the table's parts while the list is on its way, then says it is still working", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(NOW);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    open("/research/optimize", { gate: () => held });
+    expect(await screen.findByText("Loading the optimizations")).toBeInTheDocument();
+    expect(screen.queryByText("Still working...")).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
+    expect(await screen.findByText("Still working...")).toBeInTheDocument();
+    await act(async () => release());
+    await rowOf("opt_aaaa0001");
+  });
+
+  it("says the list did not load and reads it again on Try again", async () => {
+    open("/research/optimize", { failing: true });
+    expect(await screen.findByText("The optimizations did not load")).toBeInTheDocument();
+    expect(screen.getByText("The store is busy.")).toBeInTheDocument();
+    pc.failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await rowOf("opt_aaaa0001");
+  });
+});
+
+describe("empty", () => {
+  it("says there is no optimization yet when the store holds none", async () => {
+    open("/research/optimize", { rows: [] });
+    expect(await screen.findByText("No optimizations yet")).toBeInTheDocument();
+  });
+
+  it("says the period holds none and offers a wider one when older ones exist", async () => {
+    open("/research/optimize", { rows: [row("opt_old00001", { created: "2026-11-25T08:00:00Z" })] });
+    expect(await screen.findByText("No optimizations in the last 7 days")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Widen to last 30 days" }));
+    await waitFor(() => expect(address()).toContain("period=30d"));
+    await rowOf("opt_old00001");
+  });
+});
+
+describe("large", () => {
+  const many = Array.from({ length: 230 }, (_, at) => row(`opt_${String(at).padStart(8, "0")}`, { created: new Date(NOW - (at + 1) * 60_000).toISOString() }));
+
+  it("holds the newest 200 of the period, 20 a page, and says older ones need a narrower period", async () => {
+    open("/research/optimize", { rows: many });
+    await rowOf("opt_00000000");
+    expect(screen.getByText(/^200 optimizations\./)).toBeInTheDocument();
+    expect(screen.getByText("The list holds the newest optimizations of the period. Narrow the period to see older ones.")).toBeInTheDocument();
+    expect(document.querySelectorAll("tbody tr")).toHaveLength(20);
+    // Only the rows of the page read their best trial.
+    expect(pc.calls.filter((argv) => argv[1] === "steps")).toHaveLength(20);
+  });
+
+  it("opens the page of the address", async () => {
+    open("/research/optimize?page=3", { rows: many });
+    await rowOf("opt_00000040");
+    expect(screen.queryByRole("button", { name: "opt_00000000, open its trials" })).toBeNull();
+  });
+});
+
+describe("filtered", () => {
+  it("filters by alpha and search from the address and says how many match", async () => {
+    open("/research/optimize?alpha=mom_slow");
+    await rowOf("opt_bbbb0002");
+    expect(screen.queryByRole("button", { name: "opt_aaaa0001, open its trials" })).toBeNull();
+    expect(screen.getByText(/^1 optimization match\./)).toBeInTheDocument();
+  });
+
+  it("says no optimization matches and clears the filters", async () => {
+    open("/research/optimize?q=nothing_like_it");
+    expect(await screen.findByText("No optimizations match these filters")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await rowOf("opt_aaaa0001");
+    await waitFor(() => expect(address()).toBe("/research/optimize"));
+  });
+});
+
+describe("realtime", () => {
+  it("reads a running optimization again every 10 s and marks it Updated when it ends", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(NOW);
+    open("/research/optimize", { rows: [row("opt_run00001", { state: "running", metrics: null, duration_ms: null }), row("opt_aaaa0001")] });
+    const line = await rowOf("opt_run00001");
+    expect(within(line).getByText("Running")).toBeInTheDocument();
+    pc.rows = [row("opt_run00001"), row("opt_aaaa0001")];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
+    await waitFor(() => expect(within(screen.getByRole("button", { name: "opt_run00001, open its trials" }).closest("tr") as HTMLElement).getByText("Updated")).toBeInTheDocument());
+    expect(listCalls()).toHaveLength(2);
+    // Nothing runs now: the list is not read again.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(listCalls()).toHaveLength(2);
+  });
+});
+
+describe("new optimize", () => {
+  it("asks for an alpha and opens the form with it", async () => {
+    open();
+    await rowOf("opt_aaaa0001");
+    fireEvent.click(screen.getByRole("button", { name: "New optimize" }));
+    const dialog = await screen.findByRole("dialog", { name: "New optimize" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: /Alpha/ }));
+    fireEvent.click(screen.getByRole("option", { name: "mom_slow" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open the settings" }));
+    await waitFor(() => expect(address()).toBe("/research/optimize/new?alpha=mom_slow"));
+  });
+
+  it("sends the old address of the form with an earlier run to the form", async () => {
+    open("/research/optimize?from=opt_aaaa0001");
+    await waitFor(() => expect(address()).toBe("/research/optimize/new?from=opt_aaaa0001"));
+  });
+});
+
+describe("the model", () => {
+  it("reads a stored optimization as a row", () => {
+    const shown = optimizeRowOf(row("opt_aaaa0001", { request: { no_split: true } }, { best_test: null }) as never);
+    expect(shown).toMatchObject({ id: "opt_aaaa0001", trials: 12, best_params: { lookback: 10 }, best_objective: { train: 1.6, test: null }, split: { mode: "off" } });
+  });
+
+  it("marks a row that is new or whose state changed", () => {
+    const one = optimizeRowOf(row("a") as never);
+    const two = optimizeRowOf(row("b", { state: "running" }) as never);
+    expect(freshRows([one, two], [one, { ...two, state: "succeeded" }, optimizeRowOf(row("c") as never)])).toEqual({ b: "updated", c: "new" });
+  });
+
+  it("searches the id, the alpha and the parameters, and keeps the period in the address", () => {
+    const rows = [optimizeRowOf(row("opt_a") as never), optimizeRowOf(row("opt_b", { alpha: "rev" }, { best_params: { span: 30 } }) as never)];
+    const query = listQueryOf(new URLSearchParams("q=span=30"));
+    expect(shownRows(rows, query).map((item) => item.id)).toEqual(["opt_b"]);
+    expect(listAddressOf({ ...query, page: 2 }, "period=30d")).toBe("/research/optimize?period=30d&q=span%3D30&page=2");
+    expect(newOptimizeAddress("mom", "opt_a")).toBe("/research/optimize/new?alpha=mom&from=opt_a");
+  });
+});

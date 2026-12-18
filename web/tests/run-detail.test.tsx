@@ -8,11 +8,14 @@ import { I18nProvider } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
 import { forgetCurrencies } from "../src/screens/runs/client";
 import { UpdatingMark } from "../src/design/primitives";
+import { returnsOf } from "../src/api/research";
+import { Performance } from "../src/screens/run-detail/Performance";
+import { cumulativeOf, drawdownOf, formatDayTick } from "../src/screens/run-detail/RunCharts";
 
-// The run detail (S-09, Spec 16 section 18.9) on a fake PC: the metrics line, the equity and drawdown curves from
-// `runs series --max-points 600` with their pointer values, the optimization steps from `runs steps`, the setup and the
-// checks as rows, the split rule, a book run like any run, a failed and a running run, the delete question and the
-// loading parts of D-135.
+// The run detail (S-09, Spec 16 section 18.9) on a fake PC: the metrics line, the three curves on one axis (cumulative
+// return, drawdown, daily return) from `runs series --what returns` with their crosshair values, the optimization steps
+// from `runs steps`, the parameters in the header and no Request, Diagnostics or Assumptions, the split rule, a book run
+// like any run, a failed and a running run, the delete question and the loading parts of D-135.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -75,6 +78,16 @@ const step = (index: number, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const RETURNS = {
+  timezone: "Asia/Ho_Chi_Minh",
+  currency: "USDT",
+  initial_cash: 10000,
+  days: 4,
+  date: ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"],
+  equity: [10400, 9900, 10200, 11834],
+  return: [0.04, -0.048077, 0.030303, 0.160196],
+};
+
 const TIMES = ["2024-01-02T00:00:00Z", "2024-02-01T00:00:00Z", "2024-03-01T00:00:00Z", "2024-04-01T00:00:00Z"];
 const FILL = (id: number) => ["2024-01-03T00:00:00Z", "BTCUSDT", "BUY", 0.5, 42000, 21000, 8.4, null, "entry", `f${id}`];
 
@@ -83,6 +96,7 @@ interface Pc {
   book: unknown;
   calls: string[][];
   fails: Record<string, Envelope>;
+  returns: Envelope | null;
   gate: (() => Promise<void>) | null;
   steps: ReturnType<typeof step>[];
   trades: number;
@@ -103,6 +117,9 @@ const transport: Transport = {
       return argv[2] === pc.run.id ? ok({ run: pc.run, book: pc.book }) : fail("STORE_ERROR", `run '${argv[2]}' was not found. List them with: vth runs list.`);
     }
     if (key(argv) === "runs series") {
+      if (flag(argv, "--what") === "returns") {
+        return pc.returns ?? ok(RETURNS);
+      }
       if (flag(argv, "--what") === "equity") {
         return ok({ datetime: TIMES, equity: [10000, 10400, 9900, 11834], drawdown: [0, 0, -0.0481, 0], cash: [1, 1, 1, 1] });
       }
@@ -146,7 +163,7 @@ function Probe() {
 }
 
 function open(over: Partial<Pc> = {}, address?: string) {
-  pc = { run: run("r_aaaaaaaa"), book: null, calls: [], fails: {}, gate: null, steps: [], trades: 60, deleted: [], ...over };
+  pc = { run: run("r_aaaaaaaa"), book: null, calls: [], fails: {}, returns: null, gate: null, steps: [], trades: 60, deleted: [], ...over };
   forgetCurrencies();
   setTransport(transport);
   router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], {
@@ -184,15 +201,17 @@ afterEach(() => {
 });
 
 describe("a finished backtest", () => {
-  it("reads the run, the curve at 600 points and the first page of trades", async () => {
+  it("reads the run, its daily returns and the first page of trades", async () => {
     open();
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
     expect(calls("runs show")[0]).toEqual(["runs", "show", "r_aaaaaaaa"]);
-    expect(calls("runs series").map((argv) => argv.slice(2))).toEqual(
-      expect.arrayContaining([
-        ["r_aaaaaaaa", "--what", "equity", "--max-points", "600"],
-        ["r_aaaaaaaa", "--what", "trades", "--page", "1", "--page-size", "25"],
-      ]),
+    await waitFor(() =>
+      expect(calls("runs series").map((argv) => argv.slice(2))).toEqual(
+        expect.arrayContaining([
+          ["r_aaaaaaaa", "--what", "returns"],
+          ["r_aaaaaaaa", "--what", "trades", "--page", "1", "--page-size", "25"],
+        ]),
+      ),
     );
   });
 
@@ -209,20 +228,36 @@ describe("a finished backtest", () => {
     expect(metricOfLabel(nulls, "CAGR")).toContain("-");
   });
 
-  it("reads equity and drawdown under the pointer, with the currency of the profile", async () => {
+  it("draws cumulative return, drawdown and daily return on one axis, one crosshair reading all three", async () => {
     open();
-    const equity = await screen.findByRole("slider", { name: "Values of Equity" });
-    const live = (control: HTMLElement) => text(control.parentElement?.querySelector('[aria-live="polite"]')?.textContent ?? "");
-    expect(live(equity)).toBe("");
-    fireEvent.keyDown(equity, { key: "End" });
-    expect(live(equity)).toMatch(/Equity 11,834(\.00)? USDT/);
-    fireEvent.keyDown(equity, { key: "ArrowLeft" });
-    expect(live(equity)).toMatch(/Equity 9,900(\.00)? USDT/);
-    const drawdown = screen.getByRole("slider", { name: "Values of Drawdown" });
-    fireEvent.keyDown(drawdown, { key: "End" });
-    fireEvent.keyDown(drawdown, { key: "ArrowLeft" });
-    expect(live(drawdown)).toMatch(/Drawdown -4\.8 %/);
-    expect(screen.getByText(/1,200 bars drawn as 4 points/)).toBeInTheDocument();
+    const chart = await screen.findByRole("slider", { name: "Values of Run r_aaaaaaaa" });
+    for (const name of ["Cumulative return", "Drawdown", "Daily return"]) {
+      expect(screen.getAllByText(name).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByRole("img", { name: /Cumulative return from .* ends at \+18\.3\s%/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Drawdown at each day's close .* down to -4\.8\s%/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /one bar for each trading day in Asia\/Ho_Chi_Minh/ })).toBeInTheDocument();
+    const picked = () => text(screen.getByRole("group", { name: "Picked point" }).textContent);
+    expect(picked()).toMatch(/None/);
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(picked()).toMatch(/\+18\.3 %/);
+    expect(picked()).toMatch(/\+16\.02 %/);
+    fireEvent.keyDown(chart, { key: "Home" });
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    expect(picked()).toMatch(/-1\.0 %/);
+    expect(picked()).toMatch(/-4\.8 %/);
+    expect(picked()).toMatch(/-4\.81 %/);
+    expect(screen.getByText(/4 trading days in Asia\/Ho_Chi_Minh, USDT/)).toBeInTheDocument();
+  });
+
+  it("says when the curves did not load, keeps the rest of the run and reads them again on Try again", async () => {
+    open({ returns: fail("STORE_ERROR", "run 'r_aaaaaaaa' has no 'equity' table.") });
+    await screen.findByText("The curves did not load");
+    expect(screen.getByRole("group", { name: "Result of r_aaaaaaaa" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Trades" })).toBeInTheDocument();
+    pc.returns = null;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("slider", { name: "Values of Run r_aaaaaaaa" })).toBeInTheDocument();
   });
 
   it("shows the trades and reads the next page when it is pressed", async () => {
@@ -235,33 +270,33 @@ describe("a finished backtest", () => {
     expect(calls("runs series").at(-1)?.slice(2)).toEqual(["r_aaaaaaaa", "--what", "trades", "--page", "2", "--page-size", "25"]);
   });
 
-  it("says the setup and the checks as rows", async () => {
+  it("names its version and parameters in the header and has no Request, Diagnostics or Assumptions", async () => {
     open();
-    const request = (await screen.findByText("Request")).closest("section, div") as HTMLElement;
-    expect(request).not.toBeNull();
-    for (const label of ["Alpha", "Dataset", "Profile", "Parameters", "Starting cash", "Fills at", "Slippage"]) {
-      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
-    }
+    await screen.findByText("Performance");
+    expect(screen.getByText("Parameters")).toBeInTheDocument();
     expect(screen.getByText("window 20")).toBeInTheDocument();
-    expect(screen.getByText("Passed on 300 bars")).toBeInTheDocument();
-    expect(screen.getByText("max_weight 4")).toBeInTheDocument();
-    expect(screen.getByText("0c632e6881ecf70c")).toBeInTheDocument();
+    expect(screen.getByText("96786eea")).toBeInTheDocument();
+    for (const gone of ["Request", "Diagnostics", "Assumptions", "Passed on 300 bars", "max_weight 4", "0c632e6881ecf70c"]) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
+    expect(screen.queryByLabelText("Request as sent to the engine")).toBeNull();
   });
 
   it("opens the alpha in the library and runs it again from this run", async () => {
     open();
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
     fireEvent.click(screen.getAllByRole("button", { name: /mom_demo/ })[0] as HTMLElement);
     await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
   });
 });
 
 describe("a book run", () => {
-  it("shows its book-level metrics and curve like any run, with no section of legs", async () => {
+  it("shows its book-level metrics and three curves like any run, with no section of legs and no assumptions", async () => {
     open({ run: run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } }), book: { name: "Cash and carry", legs: 2, assumptions: ["Funding is paid every 8 h."] } });
     const strip = await screen.findByRole("group", { name: "Result of r_book0000" });
     expect(text(strip.textContent)).toContain("+18.3 %");
-    expect(await screen.findByRole("slider", { name: "Values of Equity" })).toBeInTheDocument();
+    expect(await screen.findByRole("slider", { name: "Values of Run r_book0000" })).toBeInTheDocument();
+    expect(screen.queryByText("Funding is paid every 8 h.")).toBeNull();
     expect(screen.queryByText(/Legs of/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Retry leg|Try the leg/ })).toBeNull();
     expect(calls("runs series").every((argv) => !argv.includes("--leg"))).toBe(true);
@@ -269,12 +304,12 @@ describe("a book run", () => {
 });
 
 describe("a failed run", () => {
-  it("shows its error and keeps the request", async () => {
+  it("shows its error and reads no curve", async () => {
     open({ run: run("r_failed00", { state: "failed", metrics: null, diagnostics: null, error: "AlphaError: lookback must be positive" }) });
     await screen.findByText("The run failed");
     expect(screen.getByText("AlphaError: lookback must be positive")).toBeInTheDocument();
-    expect(screen.getByText("This run has no metrics: it stopped before it finished.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Request as sent to the engine")).toBeInTheDocument();
+    expect(screen.getByText("This run has no metrics and no curve: it stopped before it finished.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Request as sent to the engine")).toBeNull();
     expect(calls("runs series")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /Run again/ }));
     await waitFor(() => expect(address()).toBe("/research/alphas/mom_demo?from=r_failed00"), { timeout: 4000 });
@@ -296,6 +331,8 @@ describe("a running run", () => {
     pc.run = run("r_running0");
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
     await screen.findByRole("group", { name: "Result of r_running0" });
+    // Finished while open: its curves are read now.
+    await waitFor(() => expect(calls("runs series").some((argv) => argv.includes("returns"))).toBe(true));
     const reads = calls("runs show").length;
     await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)));
     expect(calls("runs show")).toHaveLength(reads);
@@ -341,7 +378,7 @@ describe("an optimization", () => {
 describe("delete", () => {
   it("asks first, and a double press sends exactly one `runs delete`", async () => {
     open();
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
     fireEvent.click(screen.getByRole("button", { name: /^Delete/ }));
     const dialog = await screen.findByRole("dialog");
     expect(calls("runs delete")).toHaveLength(0);
@@ -355,7 +392,7 @@ describe("delete", () => {
 
   it("sends nothing when the question is cancelled", async () => {
     open();
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
     fireEvent.click(screen.getByRole("button", { name: /^Delete/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -376,12 +413,12 @@ describe("a run that is not there, and a server that does not answer", () => {
     await screen.findByText("The run did not load");
     pc.fails = {};
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
   });
 });
 
 describe("loading parts (D-135, Spec 16 section 17.6)", () => {
-  it("draws the named parts of the first read: figures, chart, trades table and setup rows", async () => {
+  it("draws the named parts of the first read: figures, chart and trades table", async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -390,9 +427,62 @@ describe("loading parts (D-135, Spec 16 section 17.6)", () => {
     expect(await screen.findByLabelText("Loading the metrics")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the chart")).toBeInTheDocument();
     expect(screen.getByLabelText("Loading the trades")).toBeInTheDocument();
-    expect(screen.getByLabelText("Loading the setup and checks")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading the setup and checks")).toBeNull();
     await act(async () => release());
-    await screen.findByText("Equity and drawdown");
+    await screen.findByText("Performance");
     expect(screen.queryByLabelText("Loading the chart")).toBeNull();
+  });
+});
+
+describe("the curves card on its own (Performance)", () => {
+  const draw = (returns: Parameters<typeof Performance>[0]["returns"]) =>
+    render(
+      <I18nProvider>
+        <I18nBridge>
+          <Performance title="Performance" runId="r_large000" returns={returns} />
+        </I18nBridge>
+      </I18nProvider>,
+    );
+  const base = { error: null, stale: false, fetched_at: "2026-12-18T10:00:00Z", slow: false };
+
+  it("says it is still working when the curves are slow", () => {
+    draw({ ...base, status: "loading", data: null, fetched_at: null, slow: true });
+    expect(screen.getByLabelText("Loading the curves")).toBeInTheDocument();
+    expect(screen.getByText("Still working...")).toBeInTheDocument();
+  });
+
+  it("says a run of one trading day has no curve, and a run with none stored says so", () => {
+    const one = { timezone: "UTC", currency: "USDT", initial_cash: 10000, days: 1, date: ["2024-01-02"], equity: [10100], return: [0.01] };
+    draw({ ...base, status: "full", data: one });
+    expect(screen.getByText("This run spans one trading day: there is no curve to draw.")).toBeInTheDocument();
+    cleanup();
+    draw({ ...base, status: "full", data: { ...one, days: 0, date: [], equity: [], return: [] } });
+    expect(screen.getByText("This run has no curve: its equity was not stored.")).toBeInTheDocument();
+  });
+
+  it("draws a run of several years with month ticks and every day under the crosshair", () => {
+    const days = 1500;
+    const start = Date.parse("2020-01-01T00:00:00Z");
+    const date = Array.from({ length: days }, (_, at) => new Date(start + at * 86_400_000).toISOString().slice(0, 10));
+    const daily = date.map((_, at) => (at % 7 === 0 ? -0.01 : 0.002));
+    let equity = 10000;
+    const curve = daily.map((value) => (equity *= 1 + value));
+    draw({ ...base, status: "full", data: { timezone: "UTC", currency: "USDT", initial_cash: 10000, days, date, equity: curve, return: daily } });
+    expect(screen.getByText(/1,500 trading days in UTC, USDT/)).toBeInTheDocument();
+    const slider = screen.getByRole("slider", { name: "Values of Run r_large000" });
+    expect(slider.getAttribute("aria-valuemax")).toBe("1500");
+    // A span of more than a year is ticked by month.
+    expect(formatDayTick(Date.parse("2024-02-14T00:00:00Z"))).toBe("14 Feb");
+    expect(document.body.textContent).toMatch(/Jan 202[0-4]/);
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(text(screen.getByRole("group", { name: "Picked point" }).textContent)).toMatch(/%/);
+  });
+
+  it("works out the curves from the daily returns: the start counts as the first high", () => {
+    const returns = { equity: [9000, 9900, 9400], initial_cash: 10000 };
+    expect(cumulativeOf(returns).map((value) => Math.round(value * 1000) / 1000)).toEqual([-0.1, -0.01, -0.06]);
+    expect(drawdownOf(returns).map((value) => Math.round(value * 1000) / 1000)).toEqual([-0.1, -0.01, -0.06]);
+    expect(drawdownOf({ equity: [11000, 9900, 12100], initial_cash: 10000 }).map((value) => Math.round(value * 1000) / 1000)).toEqual([0, -0.1, 0]);
+    expect(returnsOf({ date: ["2024-01-01"], equity: [1, 2], return: [0], initial_cash: 1 }).days).toBe(0);
   });
 });

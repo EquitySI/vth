@@ -89,7 +89,7 @@ test("data and runs pages render", async ({ page }) => {
 });
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
-  await page.goto("/research/optimize?alpha=sample_momentum");
+  await page.goto("/research/optimize/new?alpha=sample_momentum");
   const start = page.getByRole("button", { name: /Start optimization/ });
   await expect(start).toBeVisible({ timeout: 30_000 });
   // lookback: 5..15 step 5, ema_span: 20 and 40
@@ -104,6 +104,6 @@ test("flow 3: optimize two parameters and read the ranked, held-out results", as
   await start.click();
   await expect(page).toHaveURL(/\/optimize\/[0-9a-f]{8,}/, { timeout: 30_000 });
   await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("region", { name: "Optimization steps" }).locator("tbody tr")).toHaveCount(6);
+  await expect(page.getByRole("table", { name: "Trials" }).locator("tbody tr")).toHaveCount(6);
   await shot(page, "optimize-result");
 });

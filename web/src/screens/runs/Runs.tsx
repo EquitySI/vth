@@ -7,7 +7,7 @@ import { RunDetail } from "../run-detail/RunDetail";
 import { useAddressSync } from "../shared/addressSync";
 import { useResource } from "../shared/resource";
 import { runsAddressOf, runsPlaceOf, type RunsPlace } from "./address";
-import { RunsView } from "./RunsView";
+import { RunsView, type RunsViewProps } from "./RunsView";
 import {
   appendPage,
   applyRunsEvent,
@@ -37,6 +37,8 @@ export interface RunsProps {
   /** How often the list is read again while the app is picking runs, so a picked run that was deleted
    * elsewhere is noticed. */
   selectRefreshMs?: number;
+  /** The period of the address (Research's period filter), drawn in the header. */
+  periodFilter?: RunsViewProps["periodFilter"];
 }
 
 export const SELECT_REFRESH_MS = 30_000;
@@ -48,7 +50,7 @@ const emptyPage: RunsContent["page"] = { total: 0, page: 1, page_size: 0, items:
 /** The actions that ask the server for another page of the list. */
 const RELOADS = new Set<RunsAction["type"]>(["filter", "clearFilters", "sortColumn", "sortBy", "page", "restore"]);
 
-export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REFRESH_MS }: RunsProps) {
+export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REFRESH_MS, periodFilter }: RunsProps) {
   const device = useDevice();
   const { platform, widthClass } = device;
   const limit = limitFor(device);
@@ -170,6 +172,7 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
   return (
     <RunsView
       state={state}
+      periodFilter={periodFilter}
       fresh={resource.state.data?.fresh ?? {}}
       selected={local.selected}
       selecting={local.selecting}
