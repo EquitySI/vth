@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The workspace shell against a real server (Spec 16 sections 13.1, 18.1 and 20): a sidebar of five sections, the System menu,
+ * The workspace shell against a real server (Spec 16 sections 13.1, 18.1 and 20): a left bar of Home, Research, Live and Agents, the System menu,
  * the top bar, the Command palette and one address per view. Screenshots go to `test-results/workspace/`.
  */
 
@@ -25,14 +25,12 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("five sections, Bots open, and the shell's top bar without a status bar or bottom panel", async ({ page }) => {
+test("Home, Research, Live and Agents, Agents open, and the shell's top bar without a status bar or bottom panel", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  await expect(nav.getByRole("link", { name: "Home", exact: true })).toBeVisible();
-  for (const section of ["Research", "Live trading", "Bots"]) await expect(nav.getByRole("button", { name: section, exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Schedules", exact: true })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Bots", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("button", { name: "Research", exact: true })).toHaveAttribute("aria-expanded", "false");
+  for (const entry of ["Home", "Research", "Live"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy address", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Bot Dock/ })).toBeVisible();
   await expect(page.locator("footer")).toHaveCount(0);
@@ -43,36 +41,31 @@ test("five sections, Bots open, and the shell's top bar without a status bar or 
 test("navigation by address: a view opens at its address, a reload keeps it, back and forward follow", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  await nav.getByRole("button", { name: "Research", exact: true }).click();
-  await nav.getByRole("link", { name: "Alphas", exact: true }).click();
-  await expect(page).toHaveURL(/\/alphas$/);
+  const tabs = page.getByRole("navigation", { name: "Research views" });
+  await nav.getByRole("link", { name: "Research", exact: true }).click();
+  await tabs.getByRole("link", { name: "Alphas", exact: true }).click();
+  await expect(page).toHaveURL(/\/research\/alphas$/);
   await page.reload();
-  await expect(page).toHaveURL(/\/alphas$/);
-  await expect(nav.getByRole("button", { name: "Research", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("link", { name: "Alphas", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/\/research\/alphas$/);
+  await expect(nav.getByRole("link", { name: "Research", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect(tabs.getByRole("link", { name: "Alphas", exact: true })).toHaveAttribute("aria-current", "page");
 
-  await nav.getByRole("link", { name: "Runs", exact: true }).click();
-  await expect(page).toHaveURL(/\/runs$/);
+  await tabs.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(page).toHaveURL(/\/research\/runs$/);
   await page.goBack();
-  await expect(page).toHaveURL(/\/alphas$/);
-  await expect(nav.getByRole("link", { name: "Alphas", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/\/research\/alphas$/);
+  await expect(tabs.getByRole("link", { name: "Alphas", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goForward();
-  await expect(page).toHaveURL(/\/runs$/);
-
-  // a header only opens and closes: the address stays
-  await nav.getByRole("button", { name: "Research", exact: true }).click();
-  await expect(nav.getByRole("button", { name: "Research", exact: true })).toHaveAttribute("aria-expanded", "false");
-  await expect(page).toHaveURL(/\/runs$/);
+  await expect(page).toHaveURL(/\/research\/runs$/);
 });
 
-test("a section's open or closed state survives a reload", async ({ page }) => {
+test("the Agents section's open or closed state survives a reload", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  await nav.getByRole("button", { name: "Live trading", exact: true }).click();
-  await nav.getByRole("button", { name: "Bots", exact: true }).click();
+  await nav.getByRole("button", { name: "Agents", exact: true }).click();
+  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
   await page.reload();
-  await expect(nav.getByRole("button", { name: "Live trading", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("button", { name: "Bots", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the language is chosen in the System menu and kept", async ({ page }) => {
@@ -141,5 +134,5 @@ test("the bots of the PC are rows of the sidebar and a press on one opens its pa
   const row = nav.getByRole("link", { name: /analyst/i }).first();
   await expect(row).toBeVisible();
   await row.click();
-  await expect(page).toHaveURL(/\/bots\/analyst-e2e$/);
+  await expect(page).toHaveURL(/\/agents\/analyst-e2e$/);
 });

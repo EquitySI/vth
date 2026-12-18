@@ -30,7 +30,7 @@ test("Runs lists the runs of the PC with their metrics line, and two picked runs
   const [first, second] = await latest(request, 2);
   expect(first).toBeTruthy();
   expect(second).toBeTruthy();
-  await page.goto("/runs");
+  await page.goto("/research/runs");
   const table = page.getByRole("region", { name: "Runs" });
   await expect(table).toBeVisible();
   const row = table.getByRole("row").filter({ hasText: first ?? "" });
@@ -67,7 +67,7 @@ test("Compare says an optimization has no equity curve, leaves it out and compar
   expect(optimization).toBeTruthy();
   const [first, second] = await latest(request, 2);
 
-  await page.goto("/runs");
+  await page.goto("/research/runs");
   await page.getByRole("checkbox", { name: `Select run ${optimization} for Compare` }).check();
   await page.getByRole("checkbox", { name: `Select run ${first} for Compare` }).check();
   await page.getByRole("button", { name: /Compare/ }).click();
@@ -79,7 +79,7 @@ test("Compare says an optimization has no equity curve, leaves it out and compar
   await expect(dialog.getByText(/ends at -/)).toHaveCount(0);
 
   // Two backtests and the optimization: the backtests are drawn, the optimization is named.
-  await page.goto(`/runs?compare=${[first, optimization, second].join(",")}`);
+  await page.goto(`/research/runs?compare=${[first, optimization, second].join(",")}`);
   await expect(dialog.getByText(/An optimization has no equity curve/)).toBeVisible({ timeout: 30_000 });
   await expect(dialog.getByText("Equity, rebased to 1.00")).toBeVisible();
   const key = dialog.getByRole("list", { name: "Runs in this chart" });
@@ -90,7 +90,7 @@ test("Compare says an optimization has no equity curve, leaves it out and compar
 
 test("Run detail shows the metrics line and the value under the pointer of the equity curve", async ({ page, request }) => {
   const [id] = await latest(request, 1);
-  await page.goto(`/runs/${id}`);
+  await page.goto(`/research/runs/${id}`);
   const line = page.getByRole("group", { name: `Result of ${id}` });
   await expect(line).toBeVisible({ timeout: 30_000 });
   await expect(line).toContainText("%");
@@ -104,7 +104,7 @@ test("Run detail shows the metrics line and the value under the pointer of the e
 });
 
 test("Optimize shows the combination count the server gives for the grid", async ({ page }) => {
-  await page.goto("/optimize?alpha=sample_momentum");
+  await page.goto("/research/optimize?alpha=sample_momentum");
   const start = page.getByRole("button", { name: /Start optimization/ });
   await expect(start).toBeVisible({ timeout: 30_000 });
   await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "List" }).click();
@@ -116,7 +116,7 @@ test("Optimize shows the combination count the server gives for the grid", async
 
 test("deleting a run asks first, and the run is gone from `runs list`", async ({ page, request }) => {
   const id = await backtest(request, 7);
-  await page.goto(`/runs/${id}`);
+  await page.goto(`/research/runs/${id}`);
   await expect(page.getByRole("group", { name: `Result of ${id}` })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /^Delete/ }).click();
   const dialog = page.getByRole("dialog");

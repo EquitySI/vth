@@ -37,7 +37,7 @@ async function pick(page: Page, name: RegExp, option: RegExp | string, index = 0
 test("a book of two legs: the form checks it, Start makes the run, and the run shows the book and both legs", async ({ page }) => {
   test.setTimeout(240_000);
   const outside = watchOutside(page);
-  await page.goto("/runs/book");
+  await page.goto("/research/runs/book");
   await expect(page.getByRole("heading", { level: 1, name: "New book backtest" })).toBeVisible();
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
@@ -99,7 +99,7 @@ test("a book of two legs: the form checks it, Start makes the run, and the run s
 });
 
 test("a book the engine refuses: the problem is under its field and Start stays off", async ({ page }) => {
-  await page.goto("/runs/book");
+  await page.goto("/research/runs/book");
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible({ timeout: 30_000 });
   await page.getByLabel("Name", { exact: true }).fill("e2e_refused");
   await pick(page, /^Currency/, /^USD$/);

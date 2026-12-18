@@ -10,13 +10,13 @@ const shot = async (page: Page, name: string) => {
 };
 
 async function chooseSynthetic(page: Page) {
-  await page.goto("/datasets/download");
+  await page.goto("/research/datasets/download");
   await page.getByRole("button", { name: "Synthetic (offline)" }).click();
   await expect(page.getByText("ALPHA", { exact: true }).first()).toBeVisible();
 }
 
 test("DNSE is offered first, with tradable and data-only markets marked", async ({ page }) => {
-  await page.goto("/datasets/download");
+  await page.goto("/research/datasets/download");
   await expect(page.getByRole("button", { name: /DNSE/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^HOSE stocks/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^VN30 futures/ })).toBeVisible();
@@ -64,11 +64,11 @@ test("view data: query with a filter, stats, the chart, and a merged dataset", a
   for (const [id, symbols] of [["e2e_a", ["ALPHA", "BRAVO"]], ["e2e_b", ["BRAVO", "CHARLIE"]]] as const) {
     await download(request, id, [...symbols]);
   }
-  await page.goto("/datasets/e2e_a");
+  await page.goto("/research/datasets/e2e_a");
   await expect(page.getByText(/^Rows 1 to 50 of 304\.$/)).toBeVisible();
   await expect(page.getByRole("table", { name: "Rows of the dataset" }).locator("tbody tr").first()).toBeVisible();
   // a filter: the symbols the address names
-  await page.goto("/datasets/e2e_a?symbols=ALPHA");
+  await page.goto("/research/datasets/e2e_a?symbols=ALPHA");
   await expect(page.getByText(/^Rows 1 to 50 of 152 matching\.?/)).toBeVisible();
   // a filter on a column, from the form, lands in the address
   await page.getByRole("textbox", { name: "Value" }).fill("0");
@@ -79,12 +79,12 @@ test("view data: query with a filter, stats, the chart, and a merged dataset", a
   await expect(page.getByRole("table", { name: "Statistics per column" })).toBeVisible();
   await expect(page.getByText("Invalid", { exact: true })).toHaveCount(0);
   await shot(page, "view-stats");
-  await page.goto("/datasets/e2e_a?view=chart");
+  await page.goto("/research/datasets/e2e_a?view=chart");
   await expect(page.getByRole("img", { name: /price and volume from/ })).toBeVisible();
   // merging stays a command: the merged dataset opens on the page
   const merged = await cli(request, ["data", "merge", "e2e_a", "e2e_b", "--save-as", "e2e_ab"]);
   expect(merged.ok()).toBeTruthy();
-  await page.goto("/datasets/e2e_ab");
+  await page.goto("/research/datasets/e2e_ab");
   await expect(page.getByText(/^Rows 1 to 50 of 456\.$/)).toBeVisible();
   await shot(page, "view-merge");
   for (const id of ["e2e_a", "e2e_b", "e2e_ab"]) await cli(request, ["data", "delete", id]);
@@ -125,7 +125,7 @@ test("two venue-named symbols merged into one dataset: the page lists both", asy
   await download(request, "e2e_cmp_b", ["BRAVO"]);
   const merged = await cli(request, ["data", "merge", "e2e_cmp_a", "e2e_cmp_b", "--rename", "e2e_cmp_a:ALPHA=BTC_BINANCE", "--rename", "e2e_cmp_b:BRAVO=BTC_HL", "--save-as", "e2e_venues"]);
   expect(merged.ok()).toBeTruthy();
-  await page.goto("/datasets/e2e_venues");
+  await page.goto("/research/datasets/e2e_venues");
   await expect(page.getByText(/^Holds 2 symbols: BTC_BINANCE, BTC_HL\.$/)).toBeVisible();
   await shot(page, "venue-named");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -147,7 +147,7 @@ test("the list: example datasets and every broker market, a start dialog that is
   });
   await download(request, "e2e_list", ["ALPHA", "BRAVO"]);
 
-  await page.goto("/datasets");
+  await page.goto("/research/datasets");
   await expect(page.getByRole("heading", { level: 1, name: "Datasets" })).toBeVisible();
   const list = page.getByRole("region", { name: "Datasets" });
   await expect(list.getByText("sample_panel", { exact: true })).toBeVisible();
@@ -211,7 +211,7 @@ async function cardWidths(page: Page): Promise<number[]> {
 
 test("download source cards keep a readable width at 1400 px with the dock open (QA-04 BUG-15)", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto("/datasets/download");
+  await page.goto("/research/datasets/download");
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: new RegExp(BOT.split("-")[0]!, "i") }).first().click();
   await page.goBack();
   const dock = page.getByTestId("bot-dock");
@@ -225,7 +225,7 @@ test("download source cards keep a readable width at 1400 px with the dock open 
 
 test("download source cards fill one column at 390 px, each at least 220 px wide, with no sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/datasets/download");
+  await page.goto("/research/datasets/download");
   await page.getByRole("button", { name: "Synthetic (offline)" }).click();
   const widths = await cardWidths(page);
   expect(widths.length).toBeGreaterThanOrEqual(2);

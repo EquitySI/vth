@@ -23,7 +23,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test("the app names itself Vector Trading Harness and its command vth", async ({ page }) => {
-  await page.goto("/connectors");
+  await page.goto("/live/accounts");
   // The design's screens title the tab "<screen> - Vector Trading".
   await expect(page).toHaveTitle(/^Accounts - Vector Trading$/);
   await expect(page.getByRole("complementary", { name: "Sidebar" }).getByText("Vector Trading", { exact: false }).first()).toBeVisible();
@@ -32,7 +32,7 @@ test("the app names itself Vector Trading Harness and its command vth", async ({
 });
 
 test("accounts: add one, open it, dry run an order, go back from the confirmation, halt it", async ({ page, request }) => {
-  await page.goto("/connectors");
+  await page.goto("/live/accounts");
   await expect(page.getByRole("heading", { level: 3, name: "DNSE" })).toBeVisible();
   for (const venue of ["SSI", "Alpaca Markets", "Interactive Brokers", "Binance", "OKX", "Bybit", "Bitget", "Gate.io", "HTX"]) {
     await expect(page.getByRole("heading", { level: 3, name: venue })).toBeVisible();
@@ -53,7 +53,7 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   await page.keyboard.press("Escape");
 
   // The account's detail.
-  await page.goto(`/connectors?account=${KEY}`);
+  await page.goto(`/live/accounts?account=${KEY}`);
   await expect(page.getByText("Balances and positions")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/account-detail.png` });
 
@@ -62,7 +62,7 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   expect(enabled.ok).toBe(true);
 
   // The order ticket: Submit stays off until a dry run passed for exactly these values.
-  await page.goto(`/connectors?account=${KEY}&ticket=1`);
+  await page.goto(`/live/accounts?account=${KEY}&ticket=1`);
   await expect(page.getByRole("heading", { name: "Order ticket" })).toBeVisible();
   const submit = page.getByRole("button", { name: "Submit order" });
   await expect(submit).toBeDisabled();
@@ -89,7 +89,7 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   expect(orders.data.open_orders).toEqual([]);
 
   // Halt it from the account detail.
-  await page.goto(`/connectors?account=${KEY}`);
+  await page.goto(`/live/accounts?account=${KEY}`);
   await page.getByRole("button", { name: `Halt account ${KEY}` }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("heading", { name: `Halt ${KEY}?` })).toBeVisible();

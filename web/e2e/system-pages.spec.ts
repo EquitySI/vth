@@ -21,7 +21,7 @@ interface KeyRow {
 const keys = async (request: APIRequestContext) => (await data<{ keys: KeyRow[] }>(request, ["export", "keys", "list"])).keys;
 
 test("/profiles lists the built-in profiles and opens one", async ({ page }) => {
-  await page.goto("/profiles");
+  await page.goto("/research/profiles");
   await expect(page.getByRole("heading", { level: 1, name: "Profiles" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Open the rules of binance_spot/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Open the rules of vn_stock_hose/ })).toBeVisible();
@@ -32,8 +32,8 @@ test("/profiles lists the built-in profiles and opens one", async ({ page }) => 
   await expect(sheet.getByRole("button", { name: "Backtest with this profile" })).toBeVisible();
 });
 
-test("/profiles?profile= opens the profile of the address, and a profile can be checked from its text", async ({ page }) => {
-  await page.goto("/profiles?profile=binance_spot");
+test("/research/profiles?profile= opens the profile of the address, and a profile can be checked from its text", async ({ page }) => {
+  await page.goto("/research/profiles?profile=binance_spot");
   await expect(page.getByRole("region", { name: "Rules of binance_spot" })).toBeVisible();
   await page.getByRole("button", { name: "Check a profile" }).click();
   const check = page.getByRole("dialog", { name: "Check a profile" });

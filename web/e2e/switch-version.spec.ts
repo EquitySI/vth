@@ -108,7 +108,7 @@ test.afterAll(async ({ playwright }) => {
 
 test("the dialog previews the version on the sandbox account, shows each gate in words, and a gate that stops it keeps Confirm off and changes nothing", async ({ page, request }) => {
   const sent = watchCommands(page);
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   const dialog = page.getByRole("dialog", { name: `Switch ${ACCOUNT} to ${NAME}@1` });
   const gates = dialog.getByRole("table", { name: "Gates of this switch" });
   await expect(gates).toBeVisible({ timeout: 60_000 });
@@ -135,7 +135,7 @@ test("the dialog previews the version on the sandbox account, shows each gate in
   // Reproduce the version: its gate passes, the paper stage still stops the switch, and Confirm stays off.
   await ok(request, ["strategies", "reproduce", `${NAME}@1`]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   await expect(gates).toBeVisible({ timeout: 60_000 });
   await expect(gates.getByRole("row", { name: /Reproducible.*Passed/ })).toBeVisible();
   await expect(gates.getByRole("row", { name: /Paper stage.*Not passed/ })).toBeVisible();
@@ -155,7 +155,7 @@ test("the dialog previews the version on the sandbox account, shows each gate in
 
 test("an account that cannot be read shows the error of the preview, with Try again, and no Confirm", async ({ page }) => {
   const sent = watchCommands(page);
-  await page.goto(`/connectors?account=${UNSIGNED}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${UNSIGNED}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("The preview did not load")).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText(/authentication is required/)).toBeVisible();
@@ -231,7 +231,7 @@ async function serveRecorded(page: Page, environment: "SANDBOX" | "LIVE", option
 
 test("loading: the gates draw as a loading part with its name until the preview answers", async ({ page }) => {
   await serveRecorded(page, "SANDBOX", { delayMs: 2500 });
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Checking the gates...")).toBeVisible();
   await expect(dialog.getByRole("status", { name: "Checking the gates" })).toBeVisible();
@@ -242,7 +242,7 @@ test("loading: the gates draw as a loading part with its name until the preview 
 
 test("a passed switch on a sandbox account asks for no key, and one press sends one confirm with the preview's id", async ({ page, request }) => {
   const { id, asked } = await serveRecorded(page, "SANDBOX");
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   const dialog = page.getByRole("dialog", { name: `Switch ${ACCOUNT} to ${NAME}@1` });
   await expect(dialog.getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("6 of 6 passed")).toBeVisible();
@@ -264,7 +264,7 @@ test("a passed switch on a sandbox account asks for no key, and one press sends 
 
 test("a passed switch on a live account asks for its key typed in full before Confirm is on", async ({ page }) => {
   const { id, asked } = await serveRecorded(page, "LIVE");
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=${encodeURIComponent(`${NAME}@1`)}`);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByText("Real money")).toBeVisible();
@@ -287,11 +287,11 @@ test("a passed switch on a live account asks for its key typed in full before Co
 
 test("a roll back and an unassign send their own argv, and a reload with `assign` previews again and confirms nothing", async ({ page }) => {
   const { asked } = await serveRecorded(page, "SANDBOX");
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=rollback`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=rollback`);
   await expect(page.getByRole("dialog").getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
   await page.reload();
   await expect(page.getByRole("dialog").getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
-  await page.goto(`/connectors?account=${ACCOUNT}&assign=none`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}&assign=none`);
   await expect(page.getByRole("dialog").getByRole("heading", { name: `Unassign ${ACCOUNT}` })).toBeVisible();
   await expect(page.getByRole("dialog").getByRole("table", { name: "Gates of this switch" })).toBeVisible({ timeout: 60_000 });
   expect(asked).toEqual([
@@ -315,11 +315,11 @@ test("the version line shows on the account center and the account detail from t
     }
     return route.fulfill({ response: answer, body: JSON.stringify(body) });
   });
-  await page.goto("/connectors");
+  await page.goto("/live/accounts");
   await expect(page.getByText(`${NAME}@1`).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("@2 from 12 Dec").first()).toBeVisible();
   await shot(page, "version-line-center");
-  await page.goto(`/connectors?account=${ACCOUNT}`);
+  await page.goto(`/live/accounts?account=${ACCOUNT}`);
   await expect(page.getByRole("heading", { name: "Strategy" })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(`${NAME}@1`).first()).toBeVisible();
   await expect(page.getByText(/^Waiting: @2, at the bar that closes at/)).toBeVisible();
@@ -338,7 +338,7 @@ test("the strategy detail's buttons open the dialog through the address and send
     body.data.accounts = [{ account: ACCOUNT, environment: "SANDBOX", version: 1, state: "active", since: "2026-12-01T00:00:00Z" }];
     return route.fulfill({ response: answer, body: JSON.stringify(body) });
   });
-  await page.goto(`/strategies/${NAME}?view=runs`);
+  await page.goto(`/research/strategies/${NAME}?view=runs`);
   const accounts = page.getByRole("table", { name: `Accounts on a version of ${NAME}` });
   await expect(accounts).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("button", { name: "Switch an account" })).toBeVisible();
@@ -358,5 +358,5 @@ test("the strategy detail's buttons open the dialog through the address and send
   expect(family()).toEqual([["strategies", "unassign", ACCOUNT]]);
   await expect(dialog.getByRole("button", { name: /^Confirm/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(new RegExp(`/strategies/${NAME}\\?view=runs$`));
+  await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}\\?view=runs$`));
 });

@@ -117,7 +117,7 @@ test.describe("an address no screen answers", () => {
   });
 
   test("a missing run keeps its own screen", async ({ page }) => {
-    await page.goto("/runs/no-such-run");
+    await page.goto("/research/runs/no-such-run");
     await expect(page.getByText("Page not found")).toHaveCount(0);
   });
 });
