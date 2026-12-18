@@ -4850,6 +4850,8 @@ name = "vector-trading-desktop"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "ring",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

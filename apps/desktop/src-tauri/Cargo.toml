@@ -25,6 +25,10 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
+# The pinned connection to a main (DIST-07): the versions already in Cargo.lock, through
+# tauri-plugin-updater; the ring provider only, so no other crypto backend is built.
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
