@@ -22,6 +22,9 @@ export const KIND_WORD: Readonly<Record<JobKind, string>> = {
 /** Retry is for compute only, and says why in one line. */
 export const RETRY_WHY = "Only compute jobs are retried: they are side-effect free and deterministic, so a new attempt cannot send an order or change an account.";
 
+/** A job the main ran itself wrote its output into the main's own data: no result comes back to import. */
+export const RAN_ON_MAIN = "It ran on the main itself: what it made is already in the main's data, so there is nothing to import.";
+
 export const LOST_TEXT = (worker: string) =>
   `The main lost contact with ${worker}. The job may still be running there: this is unverifiable. It is marked lost after the heartbeat window and a failed stop check.`;
 

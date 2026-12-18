@@ -6,7 +6,7 @@ import { JobStateChip, LogPanel } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
 import { canCancel, canCheckStop, canRetry, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
-import { KIND_WORD, LOST_TEXT, RETRY_WHY, STOP_UNKNOWN_TEXT, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
+import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, STOP_UNKNOWN_TEXT, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
 
 // The page of one job (UX-10 W2, PC): where it runs and why it was placed there, the states it went through, every
 // attempt, the facts, the result (imported, failed, lost) and the tail of its log. Cancel while it runs (the answer may be
@@ -278,6 +278,13 @@ function Result({ detail, whereName, now, onOpenRun }: { detail: JobDetail; wher
         <Notice tone="warning" title="Lost" icon="wifiOff">
           {LOST_TEXT(whereName)}
         </Notice>
+      </Card>
+    );
+  }
+  if (job.state === "succeeded" && job.worker_id === MAIN_TARGET) {
+    return (
+      <Card title="Result">
+        <Text tone="muted">{RAN_ON_MAIN}</Text>
       </Card>
     );
   }

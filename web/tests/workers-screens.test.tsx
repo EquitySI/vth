@@ -8,7 +8,8 @@ import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { systemRoutes } from "../src/routes/system";
-import { FP, GPU, LAPTOP, OTHER_FP, RUNNING_JOB, installMain, main, sentOf, type Main } from "./fixtures/workers";
+import { FP, GPU, LAPTOP, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
+import { RAN_ON_MAIN } from "../src/screens/workers/jobs/jobs";
 
 // The Workers, Add worker, worker, Jobs and job pages (DIST-06) at their addresses, on a fake main: each state the
 // person sees, what each press sends, and a Vietnamese entry for every text.
@@ -161,6 +162,13 @@ describe("Jobs", () => {
       await settle();
     }
     expect(sentOf(state, "jobs cancel")).toEqual([["jobs", "cancel", RUNNING_JOB.id]]);
+  });
+
+  it("a job the main ran itself without a run says there is nothing to import", async () => {
+    const download = jobRow({ id: "job_data000006", command: "data download", target: "main", worker_id: null, placement: "main: named by you", state: "succeeded", result_ref: null });
+    open(main({ jobs: [download] }), `/jobs/${download.id}`);
+    expect(await screen.findByText(RAN_ON_MAIN)).toBeInTheDocument();
+    expect(screen.queryByText(/^No result yet/)).toBeNull();
   });
 
   it("a job the main does not know says so", async () => {

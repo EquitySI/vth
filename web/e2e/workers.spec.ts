@@ -121,5 +121,6 @@ test("a download placed on the main is a job of the Jobs list and has its own pa
   await page.screenshot({ path: `${SHOTS}/jobs-list.png` });
   await open.first().click();
   await expect(page).toHaveURL(new RegExp(`/jobs/${job?.id}$`));
-  await expect(page.getByText(job?.id ?? "-", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: `Job ${job?.id}` })).toBeVisible();
+  await expect(page.getByText("It ran on the main itself", { exact: false })).toBeVisible();
 });

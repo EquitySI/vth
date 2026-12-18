@@ -409,6 +409,7 @@ export const workers: Readonly<Record<string, string>> = {
   "{n} min {n} s ago, past the {n} s window": "{} phút {} giây trước, quá khoảng {} giây",
   "{n} h {n} min ago, past the {n} s window": "{} giờ {} phút trước, quá khoảng {} giây",
   "No attempt yet: it starts when the worker takes it.": "Chưa có lần thử: tác vụ bắt đầu khi worker nhận nó.",
+  "It ran on the main itself: what it made is already in the main's data, so there is nothing to import.": "Tác vụ chạy ngay trên máy chính: những gì nó tạo ra đã nằm trong dữ liệu của máy chính, nên không có gì để nhập.",
   "No result yet: the main imports it, with a hash check, when the job succeeds.": "Chưa có kết quả: máy chính nhập kết quả, kèm kiểm tra hash, khi tác vụ thành công.",
   "No result: the stop was not confirmed, so {} may still finish it. A result it sends is imported.":
     "Không có kết quả: lệnh dừng chưa được xác nhận, nên {} có thể vẫn chạy xong. Kết quả nó gửi về sẽ được nhập.",
