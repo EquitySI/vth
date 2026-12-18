@@ -74,7 +74,7 @@ function inCatalog(text: string): boolean {
 }
 
 function missing(): string {
-  const texts = textsOf(document.body).map((text) => text.replace(/​/g, ""));
+  const texts = textsOf(document.body).map((text) => text.replace(/\u200b/g, ""));
   return [...new Set(texts.filter((text) => !exempt(text) && !KINDS.has(text) && !NAMES.has(text) && !DATA.some((item) => text.includes(item)) && !inCatalog(text)))].sort().join(" | ");
 }
 
