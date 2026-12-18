@@ -157,6 +157,14 @@ async def _read_form(receive: Receive) -> bytes | None:
             return body
 
 
+def _parse_form(body: bytes) -> dict[str, list[str]] | None:
+    """The fields of an urlencoded form; ``None`` past a few fields (``parse_qs`` raises then)."""
+    try:
+        return parse_qs(body.decode("utf-8", "replace"), max_num_fields=8)
+    except ValueError:
+        return None
+
+
 def _field(fields: dict[str, list[str]], name: str) -> str | None:
     values = fields.get(name, [])
     return values[0] if len(values) == 1 else None
@@ -202,7 +210,8 @@ async def laptop_pair(
         "application/x-www-form-urlencoded"
     )
     body = await _read_form(receive) if form else None
-    if body is None:
+    fields = _parse_form(body) if body is not None else None
+    if fields is None:
         audit(400, "VALIDATION_ERROR")
         await _send_page(send, 400, render_laptop_page(name, FORM_INVALID_MSG))
         return
@@ -215,7 +224,6 @@ async def laptop_pair(
         await _send_page(send, 429, render_laptop_page(name, message), retry)
         return
 
-    fields = parse_qs(body.decode("utf-8", "replace"), max_num_fields=8)
     device_name = _device_name(_field(fields, "device_name"))
     if device_name is None:
         audit(400, "VALIDATION_ERROR")

@@ -310,6 +310,7 @@ def test_a_wrong_or_phone_code_pairs_nothing_and_is_rate_limited(tmp_path: Path)
         ("code=ABCD-EFGH&device_name=%07bell", "application/x-www-form-urlencoded"),
         ('{"code": "ABCD-EFGH", "device_name": "x"}', "application/json"),
         ("code=" + "A" * 5000 + "&device_name=x", "application/x-www-form-urlencoded"),
+        ("&".join(f"f{i}=1" for i in range(12)), "application/x-www-form-urlencoded"),
     ],
 )
 def test_a_bad_form_is_400(tmp_path: Path, body: str, kind: str) -> None:
