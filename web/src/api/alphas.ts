@@ -82,3 +82,171 @@ export const createAlpha = (b: { name?: string | null; template: string; data?: 
 
 export const editorAsk = (kind: EditorKind, source: string, line: number, column: number, dataset?: string) =>
   run<Obj>(["editor", kind, "-", "--line", line, "--column", column, ...opt("dataset", dataset)], source);
+
+// -- the run setup (`vth alphas setup NAME`, `vt.alphas.setup.v1`, UX-08g) -----------------------
+
+/** A parameter as the code declares it: its bounds, step and grid are null when the code gives none (`ranges=`). */
+export interface SetupParamRow {
+  name: string;
+  kind: string;
+  default: unknown;
+  choices: unknown[] | null;
+  min: number | null;
+  max: number | null;
+  step: number | null;
+  grid_from: number | null;
+  grid_to: number | null;
+}
+
+export interface SetupDatasetRow {
+  name: string;
+  installed: boolean;
+  symbols: string[];
+  fields: string[];
+  bar: string | null;
+  stamped: string;
+  read_at: string;
+  alignment: string | null;
+  dropped_bars: number;
+  first: string | null;
+  last: string | null;
+}
+
+export interface SetupTargetRow {
+  id: string;
+  venue: string;
+  kind: string;
+  symbol: string;
+  data_symbol: string | null;
+  declared: boolean;
+  fills_at: string | null;
+  profile: string | null;
+  status: string;
+  backtest: boolean;
+  live: boolean;
+  funding_not_modelled: boolean;
+}
+
+export interface SetupLegRow {
+  id: string;
+  target: string;
+  side: string;
+  profile: string;
+  weight: number;
+  leverage: number;
+  funding: string | null;
+  dataset: string | null;
+  bar: string;
+}
+
+export interface SetupProfileRow {
+  name: string;
+  tier: string;
+  currency: string | null;
+  fee_bps: number | null;
+  slippage_bps: number | null;
+  leverage_cap: number | null;
+  perp: boolean;
+  /** Always null: funding is not modelled, and never drawn as zero. */
+  funding_bps: number | null;
+  funding: string;
+  close_rule: string | null;
+}
+
+export interface SetupSpec {
+  name: string;
+  summary: string;
+  /** The code declares ranges, targets or legs; false: only its parameters and data were read. */
+  declared: boolean;
+  file: string;
+  source_hash: string;
+  params: SetupParamRow[];
+  datasets: SetupDatasetRow[];
+  dataset: string | null;
+  targets: SetupTargetRow[];
+  time: {
+    data_start: string | null;
+    data_end: string | null;
+    start: string | null;
+    end: string | null;
+    bars: string[];
+    bar: string;
+    warmup_bars: number;
+    warmup_derived: boolean;
+    timezone: string;
+  };
+  legs: SetupLegRow[];
+  profiles: SetupProfileRow[];
+  chosen_profiles: string[];
+  symbols: string[];
+  lookahead: string;
+}
+
+/** The setup the answer was worked out for: the defaults with what was asked. */
+export interface SetupChosen {
+  values: Record<string, unknown>;
+  grid: Record<string, [number, number]>;
+  start: string | null;
+  end: string | null;
+  profiles: string[];
+  symbols: string[];
+}
+
+export interface SetupPlan {
+  mode: "one" | "grid";
+  cells: number;
+  trials_per_cell: number;
+  trials: number;
+  seconds_estimate: number;
+  soft_cap: number;
+  hard_cap: number;
+  needs_confirm: boolean;
+}
+
+/** A refusal keeps the run from starting; a flag runs and says what is left out. */
+export interface SetupCheck {
+  id: string;
+  kind: string;
+  severity: "refused" | "flagged";
+  text: string;
+}
+
+export interface SetupAnswer {
+  declared: boolean;
+  spec: SetupSpec;
+  setup: SetupChosen;
+  plan: SetupPlan;
+  plans: { one: SetupPlan; grid: SetupPlan };
+  checks: SetupCheck[];
+}
+
+/** What the person changed from the code's defaults. `grid` null: the grid the code declares. */
+export interface SetupAsk {
+  dataset?: string | null;
+  values?: Record<string, string>;
+  grid?: Record<string, [number, number]> | null;
+  start?: string | null;
+  end?: string | null;
+  profiles?: string[] | null;
+  mode: "one" | "grid";
+}
+
+/** The argv of `alphas setup NAME` for `ask`; with `run`, the run of its matrix (`--confirm` above the cap). */
+export function alphaSetupArgv(name: string, ask: SetupAsk, run?: { confirm: boolean }): string[] {
+  return [
+    "alphas",
+    "setup",
+    name,
+    ...opt("dataset", ask.dataset),
+    ...Object.entries(ask.values ?? {}).flatMap(([key, value]) => ["--param", `${key}=${value}`]),
+    ...Object.entries(ask.grid ?? {}).flatMap(([key, [from, to]]) => ["--grid", `${key}=${from}..${to}`]),
+    ...opt("from", ask.start),
+    ...opt("to", ask.end),
+    ...(ask.profiles ?? []).flatMap((profile) => ["--profile", profile]),
+    "--mode",
+    ask.mode,
+    ...(run ? ["--run", ...(run.confirm ? ["--confirm"] : [])] : []),
+  ];
+}
+
+export const alphaSetup = (name: string, ask: SetupAsk) => run<SetupAnswer>(alphaSetupArgv(name, ask));
