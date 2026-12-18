@@ -696,6 +696,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins js-versions": (("nope",), None),
     "plugins js-outdated": ((), None),
     "plugins source list": ((), None),
+    "plugins catalog": (("--kind", "nope"), None),
     "examples generate": ((), None),
     "examples status": ((), None),
 }  # fmt: skip

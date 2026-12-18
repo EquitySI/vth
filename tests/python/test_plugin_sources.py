@@ -851,7 +851,10 @@ def test_the_catalog_listing_follows_the_published_schema(store: Path, source: R
     assert views.catalog_listing("python", sources=[source])["entries"] == []
     assert views.catalog_listing("all", sources=[source])["entries"] == [entry]
     assert views.catalog_listing("profile", sources=[source])["entries"] == []
-    with pytest.raises(ConfigError, match="kind must be js, python, profile, dataset or all"):
+    assert views.catalog_listing("connector", sources=[source])["entries"] == []
+    with pytest.raises(
+        ConfigError, match="kind must be js, python, connector, profile, dataset or all"
+    ):
         views.catalog_listing("ruby", sources=[source])
 
 

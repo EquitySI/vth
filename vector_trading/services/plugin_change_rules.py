@@ -23,7 +23,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from vector_trading.errors import ConfigError, DataError
+from vector_trading._core import CancelToken
+from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.extensions import ids
 from vector_trading.services import plugin_sources as rules
 
@@ -62,6 +63,10 @@ PYTHON_KINDS = frozenset({"python", "source", "execution", "connector"})
 KINDS = frozenset({"js", "profile", "dataset"}) | PYTHON_KINDS
 ACTIONS = ("install", "update", "remove", "use")
 MAX_AUDIT_BYTES = 5 * 1024 * 1024
+#: The stages of ``changeJob``; a job keeps its last ``LOG_LINES`` lines of ``LINE_CHARS`` each.
+STAGES = ("resolve", "inspect", "stage", "check", "install", "verify")
+LOG_LINES = 200
+LINE_CHARS = 500
 _STATUS = {
     "FORBIDDEN": 403,
     "NOT_FOUND": 404,
@@ -133,22 +138,82 @@ class Plan:
 
 @dataclass
 class Job:
+    """A change running in the background: its stage, percent, last ``LOG_LINES`` lines and
+    cancel (CCR-41-13). A cancel stops the job at its next stage until it reaches ``install``,
+    the step that changes what is installed; a dataset's download stops at its next request."""
+
     job_id: str
     session: str
     plan: Plan
     state: str = "running"
     stage: str | None = None
+    percent: float | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
     done: threading.Event = field(default_factory=threading.Event)
+    log: deque[str] = field(default_factory=lambda: deque(maxlen=LOG_LINES))
+    token: CancelToken = field(default_factory=CancelToken)
+    #: The job passed its point of no return: a cancel is refused from here.
+    committed: bool = False
+    _guard: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def note(self, text: str) -> None:
+        """One line for the log panel (a notice or a line of pip), made safe to show."""
+        line = rules._clean(str(text), LINE_CHARS)
+        if line:
+            with self._guard:
+                self.log.append(line)
+
+    def step(self, stage: str, percent: float | None = None, label: str = "", **_info: Any) -> None:
+        """The progress callback of the services: raises ``CancelledError`` when a cancel was
+        asked for before the job's point of no return."""
+        with self._guard:
+            if self.token.cancelled and not self.committed:
+                raise CancelledError("the change was cancelled; nothing was installed")
+            downloads = self.plan.kind == "dataset" and self.plan.action != "remove"
+            if stage == "install" and not downloads:
+                self.committed = True
+            if stage in STAGES:
+                self.stage = stage
+            if percent is not None:
+                self.percent = max(self.percent or 0.0, min(float(percent), 99.0))
+            line = rules._clean(f"{stage}: {label}", LINE_CHARS) if label else ""
+            if line and (not self.log or self.log[-1] != line):
+                self.log.append(line)
+
+    def request_cancel(self) -> Refused | None:
+        """Ask the job to stop; the refusal when it ended or passed its point of no return."""
+        with self._guard:
+            if self.state != "running":
+                return Refused("BUSY", "job_done", f"the change job ended: {self.state}")
+            if self.committed:
+                return Refused(
+                    "BUSY", "too_late", "the change is installing; it can no longer be cancelled"
+                )
+            self.token.cancel()
+            return None
+
+    def end(self, state: str, error: str | None = None) -> None:
+        with self._guard:
+            self.state, self.error = state, error
+            if state == "succeeded":
+                self.percent = 100.0
 
     def document(self) -> dict[str, Any]:
-        return {
-            "state": self.state,
-            "stage": self.stage,
-            "result": self.result,
-            "error": self.error,
-        }
+        with self._guard:
+            if self.state != "running" or self.committed:
+                cancel = "closed"
+            else:
+                cancel = "requested" if self.token.cancelled else "open"
+            return {
+                "state": self.state,
+                "stage": self.stage,
+                "percent": None if self.percent is None else round(self.percent, 1),
+                "log": list(self.log),
+                "cancel": cancel,
+                "result": self.result,
+                "error": self.error,
+            }
 
 
 def ui_session_refusal(environ: Mapping[str, str], authorization: Sequence[str]) -> Refused | None:

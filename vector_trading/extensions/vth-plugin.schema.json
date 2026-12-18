@@ -2154,7 +2154,8 @@
           "enum": [
             "running",
             "succeeded",
-            "failed"
+            "failed",
+            "cancelled"
           ]
         },
         "stage": {
@@ -2166,6 +2167,29 @@
             "install",
             "verify",
             null
+          ]
+        },
+        "percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "log": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "cancel": {
+          "enum": [
+            "open",
+            "requested",
+            "closed"
           ]
         },
         "result": {
@@ -2182,7 +2206,7 @@
           "maxLength": 2000
         }
       },
-      "description": "GET /api/v1/plugins/changes/jobs/{job_id}. result is the vt.plugins.change.v1 document for python and the vt.plugins.js.change.v1 document for js once the job is done, else null; error is set only when the job failed."
+      "description": "GET /api/v1/plugins/changes/jobs/{job_id}. result is the vt.plugins.change.v1 document for python and the vt.plugins.js.change.v1 document for js once the job is done, else null; error is set only when the job failed or was cancelled. CCR-41-13: percent (0 to 100, null before the first stage, 100 once it succeeded), log (the last 200 lines: stage labels, notices and pip's lines) and cancel (open: POST .../cancel stops it at its next stage; requested; closed: it ended or is installing)."
     },
     "changePinRequest": {
       "type": "object",
@@ -2303,6 +2327,7 @@
           "enum": [
             "js",
             "python",
+            "connector",
             "profile",
             "dataset",
             "all"
