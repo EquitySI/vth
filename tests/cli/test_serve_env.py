@@ -51,6 +51,9 @@ def test_the_variables_set_the_address(
     assert res.code == 0, res.stderr
     assert (started[0]["host"], started[0]["port"]) == ("0.0.0.0", 8976)  # noqa: S104
     assert "http://0.0.0.0:8976" in res.stderr
+    # A laptop is pointed at remote mode and its pairing instead of the no-login address.
+    assert "warning: --allow-remote serves every command with no login" in res.stderr
+    assert "vth remote pair --scope operator" in res.stderr
 
 
 def test_a_flag_beats_the_variable(

@@ -104,6 +104,36 @@ def _add_oauth_discovery(app: FastAPI) -> None:
             app.add_api_route(path, _no_oauth, methods=["GET"], include_in_schema=False)
 
 
+def _web_dist(web_dist: Path | None) -> Path:
+    if web_dist is not None:
+        return web_dist
+    if os.environ.get("WEB_DIST"):  # the container image sets it
+        return Path(os.environ["WEB_DIST"])
+    # An installed wheel carries the built UI inside the package (release.yml copies it there); a
+    # source checkout has it in web/dist.
+    packaged = Path(__file__).resolve().parents[1] / "webui"
+    if (packaged / "index.html").is_file():
+        return packaged
+    return Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
+def _mount_web_ui(app: FastAPI, web_dist: Path | None) -> None:
+    """The built UI and its client-side routes, after every other route."""
+    dist = _web_dist(web_dist)
+    if not (dist / "index.html").is_file():
+        return
+    app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> Response:  # client-side routes fall back to index.html
+        if _has_control_character(path):
+            return _not_found()
+        target = (dist / path).resolve()
+        if path and dist.resolve() in target.parents and target.is_file():
+            return FileResponse(target)
+        return FileResponse(dist / "index.html")
+
+
 def create_app(
     settings: Settings | None = None,
     web_dist: Path | None = None,
@@ -259,7 +289,11 @@ def create_app(
         v1.include_router(export.catch_all)  # after every other export route
         app.include_router(v1)
         _add_oauth_discovery(app)
-        # Note: no CORS middleware, no deprecated REST routes, no static files in remote mode
+        # The web UI for a laptop paired with the main: RemoteAuthMiddleware serves it to scope
+        # operator only, and a worker (serve --node) serves none. No CORS middleware and no
+        # deprecated REST routes in remote mode.
+        if node_jobs is None:
+            _mount_web_ui(app, web_dist)
     else:
         # Normal mode wiring
         if allowed_hosts is None:
@@ -317,29 +351,6 @@ def create_app(
         _add_oauth_discovery(app)  # before the web UI fallback
         app.include_router(plugins_js.static)  # /plugins-static/, before the web UI fallback
 
-        if web_dist is not None:
-            dist = web_dist
-        elif os.environ.get("WEB_DIST"):  # the container image sets it
-            dist = Path(os.environ["WEB_DIST"])
-        else:
-            # An installed wheel carries the built UI inside the package (release.yml copies it
-            # there); a source checkout has it in web/dist.
-            packaged = Path(__file__).resolve().parents[1] / "webui"
-            dist = (
-                packaged
-                if (packaged / "index.html").is_file()
-                else (Path(__file__).resolve().parents[2] / "web" / "dist")
-            )
-        if (dist / "index.html").is_file():
-            app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
-
-            @app.get("/{path:path}", include_in_schema=False)
-            def spa(path: str) -> Response:  # client-side routes fall back to index.html
-                if _has_control_character(path):
-                    return _not_found()
-                target = (dist / path).resolve()
-                if path and dist.resolve() in target.parents and target.is_file():
-                    return FileResponse(target)
-                return FileResponse(dist / "index.html")
+        _mount_web_ui(app, web_dist)
 
     return app

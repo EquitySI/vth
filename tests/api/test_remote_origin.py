@@ -1,5 +1,6 @@
 """The guard in remote mode (Spec 26 section 4.7, Spec 30 sections 3.2 and 3.10): names are not
-checked, there is no read rule, web pages are refused and refusals are audited."""
+checked, there is no read rule, pages of other sites are refused (its own web UI is not) and
+refusals are audited."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from vector_trading.server.remote import RemoteConfig
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.settings import load_settings
 
-REMOTE_MSG = "remote mode takes no requests from web pages"
+REMOTE_MSG = "remote mode takes no requests from pages of other sites, only from its own web UI"
 
 
 def _app(home: Path) -> Any:

@@ -406,8 +406,8 @@ Each reason selects the message (exact):
 |---|---|---|
 | `host_missing`, `host_repeated`, `host_malformed` | "the request needs exactly one valid Host header" | the same |
 | `host_not_listed` | "this server does not answer to the host name '<name>'; to use it, start it with: vth serve --allow-host <name>" | never sent |
-| `origin_null`, `origin_repeated`, `origin_malformed` | "the Origin header is not one valid origin" | "remote mode takes no requests from web pages" |
-| `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: vth serve --allow-origin <origin>" | "remote mode takes no requests from web pages" |
+| `origin_null`, `origin_repeated`, `origin_malformed` | "the Origin header is not one valid origin" | "remote mode takes no requests from pages of other sites, only from its own web UI" |
+| `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: vth serve --allow-origin <origin>" | "remote mode takes no requests from pages of other sites, only from its own web UI" |
 | `fetch_site_cross_site`, `fetch_site_same_site`, `fetch_site_none` | "this server takes no reads of /api/ from other sites or from the address bar; use the web UI or /docs on this server" | never sent |
 | `fetch_site_invalid` | "the Sec-Fetch-Site header is not one valid value" | never sent |
 | `no_fetch_metadata` | "a read of /api/ needs the header X-Requested-By (any value), or a call to 127.0.0.1 or [::1]" | never sent |

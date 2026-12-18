@@ -29,7 +29,9 @@ LAST_WARNING = "further refused requests are not logged"
 
 HOST_INVALID_MSG = "the request needs exactly one valid Host header"
 ORIGIN_INVALID_MSG = "the Origin header is not one valid origin"
-REMOTE_ORIGIN_MSG = "remote mode takes no requests from web pages"
+REMOTE_ORIGIN_MSG = (
+    "remote mode takes no requests from pages of other sites, only from its own web UI"
+)
 CROSS_SITE_MSG = (
     "this server takes no reads of /api/ from other sites or from the address bar; "
     "use the web UI or /docs on this server"
