@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -31,7 +32,9 @@ from vector_trading.connectors.models import AuthStep
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
-from vector_trading.services import alert_check
+from vector_trading.server.routes import broker_read as broker_read_route
+from vector_trading.server.routes import connectors as connectors_route
+from vector_trading.services import alert_check, broker_read
 from vector_trading.services.alert_check import (
     AlertCheckThread,
     check_sessions,
@@ -628,6 +631,57 @@ def test_the_running_server_raises_expired_for_a_lost_session(
         assert alert["details"]["cause"] == "expired"
         assert alert["ref"] == "fake-two:desk"
     assert "vt-alert-check" not in _threads()
+
+
+# ---------------------------------------------------------------------- the server's service
+
+
+def _route_args(home: Path) -> tuple[Any, Any]:
+    """A request of an application whose service is not built yet, and its context."""
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    return request, SimpleNamespace(settings=_settings(home))
+
+
+def test_the_route_service_records_a_lost_sign_in_in_the_home(tmp_path: Path) -> None:
+    request, ctx = _route_args(tmp_path)
+    service = connectors_route.get_service(request, ctx)
+    assert connectors_route.get_service(request, ctx) is service
+    service.add_account("fake-two:desk", environment="live")
+    box = AlertStore(ctx.settings.db_path, lambda: datetime.now(UTC))
+
+    for _ in range(2):
+        with pytest.raises(AuthRequired):
+            asyncio.run(service.account_snapshot("fake-two:desk"))
+
+    (alert,) = items(box)
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("needs_sign_in", "fake-two:desk", 1)
+    assert alert["details"]["cause"] == "required"
+
+
+def test_the_route_service_records_a_halt(tmp_path: Path) -> None:
+    request, ctx = _route_args(tmp_path)
+    service = connectors_route.get_service(request, ctx)
+    service.add_account("fake:main", environment="live")
+    service.halt("fake:main", "from the page")
+
+    (alert,) = items(AlertStore(ctx.settings.db_path, lambda: datetime.now(UTC)))
+    assert (alert["kind"], alert["severity"]) == ("live_halted", "critical")
+
+
+def test_a_broker_read_of_an_account_that_lost_its_sign_in_raises_the_alert(
+    tmp_path: Path,
+) -> None:
+    request, ctx = _route_args(tmp_path)
+    reader = broker_read_route._reader(request, ctx)
+    assert reader._service is connectors_route.get_service(request, ctx)
+    reader._service.add_account("fake-two:desk", environment="live")
+    (row,) = reader.accounts()
+
+    with pytest.raises(broker_read.Unreadable):
+        asyncio.run(reader.snapshot(row["account_id"]))
+
+    (alert,) = items(AlertStore(ctx.settings.db_path, lambda: datetime.now(UTC)))
+    assert (alert["kind"], alert["ref"]) == ("needs_sign_in", "fake-two:desk")
 
 
 # ---------------------------------------------------------------------- the phone's halt

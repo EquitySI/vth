@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -407,3 +408,75 @@ def test_remote_allow_list_has_the_read_surface_only() -> None:
 def test_remote_mode_refuses_connectors_writes(path: str) -> None:
     with pytest.raises(CommandForbidden):
         check(["connectors", path, "fake:a"])
+
+
+# ---------------------------------------------------------------------- sign-in alerts
+
+
+class TwoStep(FakeOtpConnector):
+    """A venue that needs a person to sign in again; its id has no ``otp`` in it (the alert
+    store takes ``otp:x`` for an assigned secret)."""
+
+    id = "fake-two"
+
+
+@pytest.fixture
+def own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, Any]]:
+    """An application that builds its own connector service, and the alerts of its home."""
+    from datetime import UTC, datetime
+
+    from vector_trading.connectors import registry
+    from vector_trading.services import js_plugins
+    from vector_trading.services.alerts import AlertStore
+
+    for environment in TwoStep.capabilities.environments:
+        monkeypatch.setitem(registry._REGISTRY, ("fake-two", environment), TwoStep)
+    plugins = tmp_path / "plugins-js"
+    folder = plugins / "equitysi" / "account" / "1.0.0"
+    folder.mkdir(parents=True)
+    manifest = {
+        "schema": "vth.plugin.v1", "name": "account", "title": "Account", "version": "1.0.0",
+        "entry": "index.html", "host_api": 3, "permissions": ["broker.read"], "connect": [],
+        "sends": "Nothing leaves the machine.",
+    }  # fmt: skip
+    (folder / "vth-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (folder / "index.html").write_text("<!doctype html><title>a</title>", encoding="utf-8")
+    current = {"version": "1.0.0", "pinned": False, "installed_at": "2026-12-01T00:00:00Z"}
+    (folder.parent / "current.json").write_text(json.dumps(current), encoding="utf-8")
+    monkeypatch.setenv(js_plugins.PLUGINS_DIR_ENV, str(plugins))
+    settings = load_settings({"VT_HOME": str(tmp_path / "home")}).ensure()
+    app = create_app(settings, web_dist=tmp_path / "no_ui")
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    with TestClient(app, headers=headers) as c:
+        yield c, AlertStore(settings.db_path, lambda: datetime.now(UTC))
+
+
+def test_a_route_call_that_needs_a_sign_in_raises_one_alert(
+    own_home: tuple[TestClient, Any],
+) -> None:
+    client, box = own_home
+    created = client.post(f"{BASE}/accounts", json={"connector": "fake-two", "account": "desk"})
+    assert created.status_code == 200, created.text
+    for _ in range(2):
+        blocked = client.get(f"{acct('fake-two', 'desk')}/account")
+        assert blocked.status_code == 401
+    (alert,) = box.list()["items"]
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("needs_sign_in", "fake-two:desk", 1)
+    assert alert["details"]["cause"] == "required"
+    assert alert["link"] == "/connectors?account=fake-two:desk"
+
+
+def test_a_plugin_broker_read_that_needs_a_sign_in_raises_the_alert(
+    own_home: tuple[TestClient, Any],
+) -> None:
+    client, box = own_home
+    created = client.post(f"{BASE}/accounts", json={"connector": "fake-two", "account": "desk"})
+    assert created.status_code == 200, created.text
+    plugin = {"plugin": "equitysi/account"}
+    (row,) = client.get("/api/v1/broker-read/accounts", params=plugin).json()
+    snap = client.get(
+        "/api/v1/broker-read/snapshot", params={**plugin, "account_id": row["account_id"]}
+    )
+    assert snap.status_code == 503
+    (alert,) = box.list()["items"]
+    assert (alert["kind"], alert["ref"]) == ("needs_sign_in", "fake-two:desk")
