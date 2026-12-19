@@ -233,6 +233,30 @@ describe("the dialog", () => {
     expect(first).toHaveFocus();
   });
 
+  it("with a dialog over another, only the top one takes Tab and Ctrl+Enter", () => {
+    const under = vi.fn();
+    const over = vi.fn();
+    render(
+      <>
+        <Dialog title="Under" onClose={() => undefined} onCommit={under} actions={<Button label="Under action" onPress={() => undefined} />}>
+          <p>Below</p>
+        </Dialog>
+        <Dialog title="Over" onClose={() => undefined} onCommit={over} actions={<Button label="Over action" onPress={() => undefined} />}>
+          <p>Above</p>
+        </Dialog>
+      </>,
+    );
+    const top = screen.getByRole("dialog", { name: "Over" });
+    const first = within(top).getByRole("button", { name: "Close" });
+    const last = within(top).getByRole("button", { name: "Over action" });
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: "Enter", ctrlKey: true });
+    expect(over).toHaveBeenCalledTimes(1);
+    expect(under).not.toHaveBeenCalled();
+  });
+
   it("closes on a press outside while nothing was typed", () => {
     const onClose = vi.fn();
     render(<Form onClose={onClose} />);

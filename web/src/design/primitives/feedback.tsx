@@ -138,6 +138,9 @@ function trapFocus(event: KeyboardEvent, dialog: HTMLElement | null): void {
   }
 }
 
+/** The dialogs open now, the top one last: only the top one takes Tab and Ctrl+Enter. */
+const openDialogs: HTMLElement[] = [];
+
 const STAYS_OPEN = "It stays open until the action is done.";
 const NOT_SAVED = "Your changes are not saved. Use Close or press Escape to discard them.";
 
@@ -197,18 +200,33 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
     };
   }, []);
   useLayer(true, { onEscape: onClose, canClose: dismissible, onBlocked: () => setWhy(STAYS_OPEN) });
+  const commit = useRef(onCommit);
   useEffect(() => {
+    commit.current = onCommit;
+  });
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) {
+      return undefined;
+    }
+    openDialogs.push(box);
     const onKey = (event: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== box) {
+        return;
+      }
       if (event.key === "Tab") {
-        trapFocus(event, ref.current);
-      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && onCommit && ref.current?.contains(document.activeElement)) {
+        trapFocus(event, box);
+      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && commit.current && box.contains(document.activeElement)) {
         event.preventDefault();
-        onCommit();
+        commit.current();
       }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCommit]);
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(box), 1);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
   const scrim = useScrim(
     onClose,
     () => dismissible && !dirty.current,
