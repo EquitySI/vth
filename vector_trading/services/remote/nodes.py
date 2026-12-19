@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
+import platform
 import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,6 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.remote.store import RemoteStore
+from vector_trading.services.remote.store_v3 import NameTaken, check_name
 from vector_trading.version import __version__
 
 #: The node protocol this build speaks, and the range of a peer's it accepts.
@@ -35,7 +38,9 @@ MIN_PROTOCOL = 1
 MAX_PROTOCOL = 1
 KEY_FILE = "node_key.pem"
 NODE_ID_PREFIX = "n_"
-STATES = ("connected", "incompatible", "revoked", "unverifiable")
+STATES = ("checking", "connected", "reconnecting", "incompatible", "revoked", "unverifiable")
+#: How many jobs a worker runs at once (``node_server.MAX_RUNNING``): one in v1.
+CAPACITY = 1
 
 
 class VersionRefused(ConfigError):  # type: ignore[misc]
@@ -103,6 +108,37 @@ def node_name() -> str:
     return socket.gethostname()[:64] or "vth"
 
 
+def os_name() -> str:
+    """This machine's operating system and release, as a worker reports it."""
+    return f"{platform.system()} {platform.release()}".strip()[:64] or "unknown"
+
+
+def facts_of(report: dict[str, Any]) -> dict[str, Any]:
+    """What the main keeps of a worker's ready report: counts and versions, not the lists."""
+    spool = report.get("spool") if isinstance(report.get("spool"), dict) else {}
+    span = report.get("protocol_range")
+    protocol = (
+        {"min": int(span[0]), "max": int(span[1])}
+        if isinstance(span, list) and len(span) == 2
+        else None
+    )
+    return {
+        "version": report.get("version"),
+        "protocol": protocol,
+        "os": report.get("os"),
+        "capacity": int(report.get("capacity") or CAPACITY),
+        "datasets": len(report.get("datasets") or []),
+        "plugins": len(report.get("plugins") or []),
+        "spool": {
+            "count": int(spool.get("waiting") or 0),
+            "bytes": int(spool.get("bytes") or 0),
+            "cap": int(spool.get("cap_bytes") or 0),
+        }
+        if spool
+        else None,
+    }
+
+
 def check_protocol(peer: int, peer_role: str, own_role: str) -> None:
     """Refuse a peer protocol outside this build's range, naming the side to update."""
     own = f"this {own_role} speaks {MIN_PROTOCOL} to {MAX_PROTOCOL} (vth {__version__})"
@@ -132,8 +168,16 @@ def _now() -> str:
 
 _COLUMNS = (
     "id, name, url, fingerprint, public_key, device_id, version, protocol, added, checked, "
-    "verified, state, reason, revoked, revoked_at"
+    "verified, state, reason, revoked, revoked_at, last_ready, last_ready_at"
 )
+
+
+def _facts(text: Any) -> dict[str, Any] | None:
+    try:
+        found = json.loads(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def _row(row: Any) -> dict[str, Any]:
@@ -153,7 +197,27 @@ def _row(row: Any) -> dict[str, Any]:
         "reason": row["reason"],
         "revoked": bool(int(row["revoked"])),
         "revoked_at": row["revoked_at"],
+        "last_ready": _facts(row["last_ready"]),
+        "last_ready_at": row["last_ready_at"],
     }
+
+
+def view(node: dict[str, Any]) -> dict[str, Any]:
+    """A worker as ``nodes list`` and ``nodes status`` show it: no key, and the facts of its last
+    good ready report as of ``last_ready_at`` (``facts_current`` false when it did not answer
+    since)."""
+    facts = node.get("last_ready") or {}
+    shown = {k: v for k, v in node.items() if k not in ("public_key", "last_ready")}
+    shown.update(
+        os=facts.get("os"),
+        capacity=int(facts.get("capacity") or CAPACITY),
+        facts={k: facts.get(k) for k in ("version", "protocol", "os", "datasets", "plugins")}
+        if facts
+        else None,
+        facts_current=bool(facts) and node["state"] == "connected",
+        spool=facts.get("spool"),
+    )
+    return shown
 
 
 class NodeStore:
@@ -162,10 +226,18 @@ class NodeStore:
     def __init__(self, store: RemoteStore) -> None:
         self._store = store
 
-    def add(self, node: dict[str, Any], token: str) -> dict[str, Any]:
-        """Keep a worker that was just paired (a revoked row of the same id is replaced)."""
+    def add(self, node: dict[str, Any], token: str, named: bool = False) -> dict[str, Any]:
+        """Keep a worker that was just paired (a revoked row of the same id is replaced).
+
+        ``named``: the person gave the name, and another active worker's name refuses it;
+        else a taken name gets the end of the node id."""
         now = _now()
         with self._store._lock, self._store._connect() as conn:
+            other = _holder(conn, node["name"], node["id"])
+            if other is not None and named:
+                raise NameTaken(node["name"], other)
+            if other is not None:
+                node = {**node, "name": f"{node['name'][:58]}-{node['id'][-4:]}"}
             conn.execute("DELETE FROM nodes WHERE id = ? AND revoked = 1", (node["id"],))
             conn.execute(
                 "INSERT INTO nodes (id, name, url, fingerprint, public_key, token, device_id, "
@@ -229,6 +301,32 @@ class NodeStore:
                 (now, state, reason, verified, version, node_id),
             )
 
+    def rename(self, node_id: str, name: str) -> dict[str, Any]:
+        """Give an active worker a name no other active worker has."""
+        name = check_name(name)
+        with self._store._lock, self._store._connect() as conn:
+            other = _holder(conn, name, node_id)
+            if other is not None:
+                raise NameTaken(name, other)
+            changed = conn.execute(
+                "UPDATE nodes SET name = ? WHERE id = ? AND revoked = 0", (name, node_id)
+            ).rowcount
+        found = self.get(node_id)
+        if found is None:
+            raise ConfigError(f"node '{node_id}' not found; list them with: vth nodes list")
+        if not changed:
+            raise ConfigError(f"worker {node_id} is revoked; a revoked worker keeps its name")
+        return found
+
+    def ready_seen(self, node_id: str, report: dict[str, Any]) -> None:
+        """Keep the facts of a good ready report and when it came."""
+        facts = json.dumps(facts_of(report), sort_keys=True)
+        with self._store._lock, self._store._connect() as conn:
+            conn.execute(
+                "UPDATE nodes SET last_ready = ?, last_ready_at = ? WHERE id = ? AND revoked = 0",
+                (facts, _now(), node_id),
+            )
+
     def revoke(self, node_id: str) -> dict[str, Any]:
         """Forget the token of a worker and mark it revoked."""
         now = _now()
@@ -244,6 +342,15 @@ class NodeStore:
         return found
 
 
+def _holder(conn: Any, name: str, node_id: str) -> str | None:
+    """The active worker other than ``node_id`` named ``name`` (case ignored), if any."""
+    row = conn.execute(
+        "SELECT id FROM nodes WHERE revoked = 0 AND id != ? AND lower(name) = lower(?)",
+        (node_id, name),
+    ).fetchone()
+    return None if row is None else str(row["id"])
+
+
 def node_store(home: Path) -> NodeStore:
     from vector_trading.services.remote import remote_dir
 
@@ -255,6 +362,7 @@ def fingerprint_ok(value: str) -> bool:
 
 
 __all__ = [
+    "CAPACITY",
     "KEY_FILE",
     "MAX_PROTOCOL",
     "MIN_PROTOCOL",
@@ -264,11 +372,14 @@ __all__ = [
     "NodeStore",
     "VersionRefused",
     "check_protocol",
+    "facts_of",
     "fingerprint_ok",
     "holds_credentials",
     "identity",
     "node_id_of",
     "node_name",
     "node_store",
+    "os_name",
     "verify",
+    "view",
 ]

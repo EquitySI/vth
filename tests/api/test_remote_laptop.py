@@ -290,7 +290,7 @@ def test_a_wrong_or_phone_code_pairs_nothing_and_is_rate_limited(tmp_path: Path)
         )
         assert resp.status_code == 401
         assert "set-cookie" not in resp.headers
-        assert "the pairing code is wrong, used or expired" in resp.text
+        assert "the pairing code is wrong; 4 tries left" in resp.text
         statuses = [
             client.post(
                 "/pair/laptop",
@@ -352,3 +352,74 @@ def test_a_worker_node_serves_no_web_ui(tmp_path: Path) -> None:
             resp = client.get(path, headers=_cookie(token))
             assert resp.status_code == 404, (path, resp.status_code)
             assert INDEX not in resp.text
+
+
+# -- the laptop's answers, its versions and a revoked laptop (UX11-02) -----------------------------
+
+
+def test_a_laptop_reads_me_on_its_cookie_with_the_accepted_versions(tmp_path: Path) -> None:
+    from vector_trading.services.remote import nodes
+    from vector_trading.version import __version__
+
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        me = client.get("/api/v1/remote/me", headers={**_cookie(token), **MARK})
+        assert me.status_code == 200, me.text
+        body = me.json()
+        unmarked = client.get("/api/v1/remote/me", headers=_cookie(token))
+    major, minor = __version__.split(".")[:2]
+    assert body["accepts"] == {"min": f"{major}.{minor}.0", "max": f"{major}.{minor}.x"}
+    assert body["protocol_range"] == {"min": nodes.MIN_PROTOCOL, "max": nodes.MAX_PROTOCOL}
+    assert (body["scope"], body["platform"], body["server"]["version"]) == (
+        "operator",
+        "laptop",
+        __version__,
+    )
+    assert unmarked.status_code == 403
+
+
+def test_the_sign_in_page_says_whether_the_code_was_used_or_expired(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
+        form = {"code": code.code, "device_name": "x"}
+        assert client.post("/pair/laptop", data=form, follow_redirects=False).status_code == 303
+        client.cookies.clear()
+        used = client.post("/pair/laptop", data=form, follow_redirects=False)
+        with sqlite3.connect(_state(app).store.path) as conn:
+            conn.execute("UPDATE pair_codes SET used = 0, expires = '2020-01-01T00:00:00Z'")
+        expired = client.post("/pair/laptop", data=form, follow_redirects=False)
+    assert used.status_code == 401 and "was used already" in used.text
+    assert expired.status_code == 401 and "the pairing code expired" in expired.text
+    audit = [json.loads(line)["code"] for line in _audit_text(tmp_path).splitlines()]
+    assert audit[-2:] == ["PAIR_CODE_USED", "PAIR_CODE_EXPIRED"]
+
+
+def test_a_revoked_laptop_is_told_when_and_its_refusal_is_kept(tmp_path: Path) -> None:
+    from vector_trading.services.remote import store_v3
+
+    app = _app(tmp_path)
+    with TestClient(app) as client:
+        token, _ = _pair_laptop(client, app)
+        store = _state(app).store
+        device = store.devices()[0]
+        revoked_at = store.revoke(device.id).revoked_at
+        assert revoked_at is not None
+        page = client.get("/", headers={**_cookie(token), **PAGE})
+        call = client.post(
+            "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(token), **MARK}
+        )
+        stranger = client.get("/api/v1/remote/me", headers={"Authorization": "Bearer " + "a" * 43})
+    assert page.status_code == 401 and INDEX not in page.text
+    assert f"this device was revoked on {revoked_at[:10]}" in page.text
+    assert call.status_code == 401
+    error = call.json()["error"]
+    assert (error["kind"], error["details"]) == ("DEVICE_REVOKED", {"revoked_at": revoked_at})
+    assert stranger.json()["error"]["kind"] == "UNAUTHORIZED"
+    assert store_v3.refused_times(store)[device.id] is not None
+    lines = [json.loads(line) for line in _audit_text(tmp_path).splitlines()]
+    assert [(x["device_id"], x["code"]) for x in lines if x["code"] == "DEVICE_REVOKED"] == [
+        (device.id, "DEVICE_REVOKED"),
+        (device.id, "DEVICE_REVOKED"),
+    ]

@@ -74,6 +74,7 @@ from vector_trading.services.origins import (
 )
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.audit import AuditLog
+from vector_trading.services.remote.node_watch import NodeWatch
 from vector_trading.services.remote.pairing import RateLimiter
 from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.settings import Settings, load_settings
@@ -213,12 +214,15 @@ def create_app(
         scheduler_thread: SchedulerThread | None = None
         alert_check: AlertCheckThread | None = None
         replay: recovery.Replay | None = None
+        watch: NodeWatch | None = None
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
             if node_jobs is None:  # the main takes what its workers kept while it was away
                 replay = recovery.Replay(recovery.main_of(cfg, ctx.store))
                 replay.start()
+                watch = NodeWatch(cfg.home)  # and asks its workers every 30 s (UX11-02)
+                watch.start()
             # The 60 s check of Spec 30 section 14.5 starts and stops beside the scheduler.
             alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
             alert_check.start()
@@ -241,6 +245,8 @@ def create_app(
                 node_jobs.shutdown()
             if replay is not None:
                 replay.stop()
+            if watch is not None:
+                watch.stop()
             if scheduler_thread is not None:
                 scheduler_thread.stop()
             ctx.jobs.shutdown()

@@ -178,10 +178,10 @@ def test_me_and_unpair_flow(tmp_path: Path) -> None:
         assert unpair_resp.status_code == 200
         assert unpair_resp.json() == {"device_id": dev_id, "revoked": True}
 
-        # Next request with this token gets 401
+        # Next request with this token gets 401, saying the device was revoked (UX11-02)
         next_resp = client.get("/api/v1/remote/me", headers=headers)
         assert next_resp.status_code == 401
-        assert next_resp.json()["error"]["kind"] == "UNAUTHORIZED"
+        assert next_resp.json()["error"]["kind"] == "DEVICE_REVOKED"
 
 
 def test_malformed_token_rejected_without_db_lookup(tmp_path: Path) -> None:
@@ -513,7 +513,7 @@ def test_a_phone_pairing_answer_is_unchanged_and_platforms_are_checked(tmp_path:
             json={"code": "ABCD-EFGH", "device_name": "PC", "platform": "windows"},
         )
         assert unknown.status_code == 422
-        # A phone code does not pair a laptop: the same answer as a wrong code.
+        # A phone code does not pair a laptop: the same answer as a wrong code (UX11-02).
         laptop = client.post(
             "/api/v1/remote/pair",
             json={
@@ -523,7 +523,7 @@ def test_a_phone_pairing_answer_is_unchanged_and_platforms_are_checked(tmp_path:
             },
         )
         assert laptop.status_code == 401
-        assert laptop.json()["error"]["kind"] == "PAIR_CODE_INVALID"
+        assert laptop.json()["error"]["kind"] == "PAIR_CODE_WRONG"
 
 
 def test_a_worker_code_pairs_a_main_and_proves_the_workers_id(tmp_path: Path) -> None:

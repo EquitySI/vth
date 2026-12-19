@@ -79,6 +79,16 @@ class RateLimiter:
                 return max(1, math.ceil(remaining))
             return 0
 
+    def tries_left(self, address: str) -> int:
+        """The wrong codes ``address`` may still send before it is locked (0 while locked)."""
+        now = self._clock()
+        with self._lock:
+            if self._address_locked_until.get(address, 0.0) > now:
+                return 0
+            cutoff = now - self._window
+            recent = [t for t in self._address_failures.get(address, []) if t > cutoff]
+            return max(0, self._per_address - len(recent))
+
     def failure(self, address: str) -> None:
         """Record a pairing failure for an address and server-wide."""
         now = self._clock()

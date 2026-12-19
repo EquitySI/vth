@@ -145,7 +145,7 @@ def _on_worker(
     expected: str | None,
 ) -> dict[str, Any]:
     from vector_trading import _core
-    from vector_trading.services.dispatch import client, dispatcher, readiness
+    from vector_trading.services.dispatch import dispatcher, readiness
 
     settings = env.settings
     home = settings.home
@@ -166,7 +166,7 @@ def _on_worker(
                 item,
                 lambda have, total: env.progress("dataset", 0.0, f"{have >> 20}/{total >> 20} MiB"),
             )
-        client.submit(home, node, job_id, spec)
+        dispatcher.submit(home, node, registry, job_id, spec, hooks)
         view = dispatcher.follow(home, node, registry, job_id, hooks)
         envelope = view.get("envelope") or {}
         if view.get("state") == "lost":

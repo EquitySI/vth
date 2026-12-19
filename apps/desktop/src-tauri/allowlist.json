@@ -664,7 +664,15 @@
     "stream": false
   },
   {
+    "name": "nodes rename",
+    "stream": false
+  },
+  {
     "name": "nodes revoke",
+    "stream": false
+  },
+  {
+    "name": "nodes self",
     "stream": false
   },
   {
@@ -761,6 +769,10 @@
   },
   {
     "name": "remote pair",
+    "stream": false
+  },
+  {
+    "name": "remote rename",
     "stream": false
   },
   {

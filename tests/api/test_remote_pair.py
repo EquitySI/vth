@@ -371,3 +371,115 @@ def test_a_device_unused_for_90_days_is_revoked_by_its_next_request(tmp_path: Pa
     refused = [line for line in _audit(tmp_path) if line["status"] == 401]
     assert [line["reason"] for line in refused] == ["idle", None]
     assert refused[0]["device_id"] is None
+
+
+# -- distinct answers and the worker's check (UX11-02) ---------------------------------------------
+
+
+def _clocked_app(tmp_path: Path, now: list[datetime]) -> Any:
+    """A remote app whose store and rate limiter read ``now``."""
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig("workstation", "127.0.0.1", 8765))
+    st: RemoteState = app.state.remote
+    st.store = RemoteStore(st.store.path, clock=lambda: now[0])
+    st.rate_limiter = RateLimiter(clock=lambda: now[0].timestamp())
+    return app
+
+
+def _post(client: TestClient, code: str, platform: str, **extra: Any) -> Any:
+    body = {"code": code, "device_name": "Desk", "platform": platform, **extra}
+    if platform == "worker":
+        body.update(node_id="n_0123456789abcdef", protocol=1, nonce="nonce-0123456789abcdef")
+    return client.post("/api/v1/remote/pair", json=body)
+
+
+@pytest.mark.parametrize(("platform", "scope"), [("desktop", "operator"), ("worker", "worker")])
+def test_a_code_that_does_not_redeem_says_why(tmp_path: Path, platform: str, scope: str) -> None:
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    app = _clocked_app(tmp_path, now)
+    st: RemoteState = app.state.remote
+    with TestClient(app) as client:
+        wrong = _post(client, "ABCD-EFGH", platform)
+        assert wrong.status_code == 401
+        assert wrong.json()["error"]["kind"] == "PAIR_CODE_WRONG"
+        assert wrong.json()["error"]["details"] == {"tries_left": 4}
+        assert _post(client, "??", platform).json()["error"]["details"] == {"tries_left": 3}
+
+        used = st.store.create_code(ttl_seconds=60, scope=scope)
+        assert _post(client, used.code, platform).status_code == 200  # clears the failures
+        again = _post(client, used.code, platform)
+        assert again.json()["error"]["kind"] == "PAIR_CODE_USED"
+        assert again.json()["error"]["details"] == {"tries_left": 4}
+
+        late = st.store.create_code(ttl_seconds=60, scope=scope)
+        now[0] += timedelta(seconds=61)
+        expired = _post(client, late.code, platform)
+        assert expired.json()["error"]["kind"] == "PAIR_CODE_EXPIRED"
+        assert "expired" in expired.json()["error"]["message"]
+        # 61 s later the failure of the used code left the window: the expired one is the first
+        left = [_post(client, "ABCD-EFGH", platform).json()["error"]["details"] for _ in range(4)]
+        assert [d["tries_left"] for d in left] == [3, 2, 1, 0]
+        locked = _post(client, "ABCD-EFGH", platform)
+        assert locked.status_code == 429
+        assert locked.json()["error"]["kind"] == "PAIR_RATE_LIMITED"
+        assert locked.json()["error"]["details"] == {"retry_after": "60"}
+    codes = [json.loads(line)["code"] for line in (st.store.path.parent / "audit.log").open()]
+    assert codes == [
+        "PAIR_CODE_WRONG",
+        "PAIR_CODE_WRONG",
+        None,
+        "PAIR_CODE_USED",
+        "PAIR_CODE_EXPIRED",
+        "PAIR_CODE_WRONG",
+        "PAIR_CODE_WRONG",
+        "PAIR_CODE_WRONG",
+        "PAIR_CODE_WRONG",
+        "PAIR_RATE_LIMITED",
+    ]
+
+
+def test_a_phone_keeps_the_one_answer_and_gets_the_reason_in_details(tmp_path: Path) -> None:
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    app = _clocked_app(tmp_path, now)
+    st: RemoteState = app.state.remote
+    with TestClient(app) as client:
+        code = st.store.create_code(ttl_seconds=60)
+        assert _post(client, code.code, "ios").status_code == 200
+        used = _post(client, code.code, "android").json()["error"]
+    assert used["kind"] == "PAIR_CODE_INVALID"
+    assert used["message"].startswith("the pairing code is wrong, used or expired")
+    assert used["details"] == {"answer": "PAIR_CODE_USED", "tries_left": 4}
+
+
+def test_a_main_checks_a_worker_code_and_nothing_is_used(tmp_path: Path) -> None:
+    from vector_trading.services.remote import nodes
+
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    app = _clocked_app(tmp_path, now)
+    st: RemoteState = app.state.remote
+    code = st.store.create_code(ttl_seconds=300, scope="worker")
+    now[0] += timedelta(seconds=20)
+    with TestClient(app) as client:
+        checked = _post(client, code.code, "worker", check=True)
+        assert checked.status_code == 200, checked.text
+        probe = checked.json()["probe"]
+        me = nodes.identity(tmp_path)
+        assert probe["node_id"] == me.node_id
+        assert nodes.verify(
+            probe["public_key"], me.node_id, "nonce-0123456789abcdef", probe["signature"]
+        )
+        assert (probe["hostname"], probe["os"], probe["code_seconds_left"]) == (
+            "workstation",
+            nodes.os_name(),
+            280,
+        )
+        assert "token" not in checked.json()
+        assert (st.store.pending_codes(), st.store.devices()) == (1, [])
+
+        wrong = _post(client, "ABCD-EFGH", "worker", check=True)
+        assert wrong.json()["error"] == {**wrong.json()["error"], "kind": "PAIR_CODE_WRONG"}
+        assert wrong.json()["error"]["details"] == {"tries_left": 4}  # a check counts as a try
+        phone = _post(client, code.code, "ios", check=True)
+        assert phone.status_code == 422
+        # The checked code still pairs.
+        assert _post(client, code.code, "worker").status_code == 200

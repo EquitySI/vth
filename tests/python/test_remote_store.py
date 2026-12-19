@@ -367,7 +367,7 @@ def test_a_version_1_store_is_migrated_and_keeps_its_devices(tmp_path: Path) -> 
         ("d_0123456789", "ios", "mobile", None)
     ]
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("SELECT scope FROM pair_codes").fetchall() == [("mobile",)]
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"devices", "pair_codes", "nodes"} <= tables
@@ -393,7 +393,7 @@ def test_a_fresh_store_opened_by_four_threads_at_once_is_created_once(tmp_path: 
         store = RemoteStore(db_path)
         assert store.devices() == []
         with sqlite3.connect(db_path) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_a_code_redeems_only_for_the_platforms_of_its_scope(tmp_path: Path) -> None:
@@ -418,3 +418,126 @@ def test_a_code_redeems_only_for_the_platforms_of_its_scope(tmp_path: Path) -> N
     assert laptop is not None and laptop[0].scope == "operator"
     with pytest.raises(ConfigError, match="unknown scope"):
         store.create_code(ttl_seconds=300, scope="admin")
+
+
+# -- version 3: names, last ready report, refused devices (UX11-01) --------------------------------
+
+V2_SCHEMA = V1_SCHEMA.replace("PRAGMA user_version = 1;", "")
+
+
+def _a_version_2_store(db_path: Path) -> None:
+    from vector_trading.services.remote.store import MIGRATION_2
+
+    db_path.parent.mkdir(parents=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(V2_SCHEMA)
+        conn.executescript(MIGRATION_2)
+        conn.execute(
+            "INSERT INTO nodes (id, name, url, public_key, device_id, version, protocol, added) "
+            "VALUES ('n_0123456789abcdef', 'box', 'http://127.0.0.1:8765', 'k', 'd_1', '1.0', 1, "
+            "'2026-12-01T00:00:00Z')"
+        )
+        conn.execute("PRAGMA user_version = 2")
+
+
+def test_a_version_2_store_opened_by_four_threads_is_migrated_once(tmp_path: Path) -> None:
+    from vector_trading.services.remote.nodes import NodeStore
+
+    for attempt in range(5):
+        db_path = tmp_path / f"home{attempt}" / "remote.sqlite3"
+        _a_version_2_store(db_path)
+        start = threading.Barrier(4)
+
+        def open_store(path: Path = db_path, barrier: threading.Barrier = start) -> None:
+            barrier.wait()
+            RemoteStore(path)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            for one in [executor.submit(open_store) for _ in range(4)]:
+                one.result()  # a second run of the migration raises "duplicate column"
+        store = RemoteStore(db_path)
+        with sqlite3.connect(db_path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(nodes)")}
+            device_columns = {r[1] for r in conn.execute("PRAGMA table_info(devices)")}
+        assert {"last_ready", "last_ready_at"} <= columns
+        assert "refused_at" in device_columns
+        kept = NodeStore(store).get("n_0123456789abcdef")
+        assert kept is not None
+        assert (kept["name"], kept["last_ready"], kept["last_ready_at"]) == ("box", None, None)
+        assert [d.id for d in store.devices()] == ["d_0123456789"]
+
+
+def test_a_device_is_renamed_and_a_bad_name_refused(tmp_path: Path) -> None:
+    from vector_trading.services.remote import store_v3
+
+    store = RemoteStore(tmp_path / "remote" / "remote.sqlite3")
+    code = store.create_code(ttl_seconds=300, scope="operator")
+    found = store.redeem(code.code, "Laptop", "laptop", "100.1.1.3")
+    assert found is not None
+    device, _ = found
+    renamed = store_v3.rename_device(store, device.id, "  Kim's laptop  ")
+    assert renamed == {"id": device.id, "name": "Kim's laptop", "was": "Laptop"}
+    assert store.devices()[0].name == "Kim's laptop"
+    for bad in ("", " ", "x" * 65, "a\x07b"):
+        with pytest.raises(ConfigError, match="1 to 64 characters"):
+            store_v3.rename_device(store, device.id, bad)
+    with pytest.raises(ConfigError, match="not found"):
+        store_v3.rename_device(store, "d_nope", "x")
+
+
+def test_a_revoked_token_marks_its_device_refused(tmp_path: Path) -> None:
+    from vector_trading.services.remote import store_v3
+
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    store = RemoteStore(tmp_path / "remote" / "remote.sqlite3", clock=lambda: now[0])
+    code = store.create_code(ttl_seconds=300)
+    found = store.redeem(code.code, "Phone", "ios", "100.1.1.1")
+    assert found is not None
+    device, token = found
+    assert store_v3.refuse_revoked(store, token) is None  # active: not refused
+    store.revoke(device.id)
+    now[0] += timedelta(minutes=3)
+    refused = store_v3.refuse_revoked(store, token)
+    assert refused == {
+        "id": device.id,
+        "revoked_at": "2026-12-19T08:00:00Z",
+        "refused_at": "2026-12-19T08:03:00Z",
+    }
+    assert store_v3.refused_times(store) == {device.id: "2026-12-19T08:03:00Z"}
+    assert store_v3.refuse_revoked(store, "x" * 43) is None
+
+
+def test_codes_made_too_often_wait_for_the_window(tmp_path: Path) -> None:
+    from vector_trading.services.remote import store_v3
+
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    store = RemoteStore(tmp_path / "remote" / "remote.sqlite3", clock=lambda: now[0])
+    for step in range(store_v3.CODE_LIMIT):
+        assert store_v3.code_retry_after(store) == 0
+        store.create_code(ttl_seconds=300)
+        now[0] += timedelta(seconds=10 if step == 0 else 1)
+    # five codes at 0 s, 10 s, 11 s, 12 s, 13 s; now is 14 s: the first leaves the window at 60 s
+    assert store_v3.code_retry_after(store) == 46
+    store.create_code(ttl_seconds=300, scope="worker")  # a worker's code is not counted
+    now[0] += timedelta(seconds=46)
+    assert store_v3.code_retry_after(store) == 0
+
+
+def test_a_code_that_did_not_redeem_says_why(tmp_path: Path) -> None:
+    from vector_trading.services.remote import store_v3
+
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    store = RemoteStore(tmp_path / "remote" / "remote.sqlite3", clock=lambda: now[0])
+    used = store.create_code(ttl_seconds=60, scope="worker")
+    assert store_v3.code_seconds_left(store, used.code, "worker") == 60
+    assert store.redeem(used.code, "main", "worker", "100.1.1.2") is not None
+    assert store_v3.code_answer(store, used.code, "worker") == "used"
+    assert store_v3.code_seconds_left(store, used.code, "worker") is None
+    old = store.create_code(ttl_seconds=60, scope="worker")
+    assert store_v3.code_answer(store, old.code, "ios") == "wrong"  # another scope says no more
+    now[0] += timedelta(seconds=61)
+    assert store_v3.code_answer(store, old.code, "worker") == "expired"
+    assert store_v3.code_answer(store, "ABCD-EFGH", "worker") == "wrong"
+    assert store_v3.code_answer(store, "??", "worker") == "wrong"
+    assert store_v3.code_answer(store, None, "worker") == "wrong"

@@ -20,11 +20,11 @@ from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vector_trading.cli.runner import dumps
-from vector_trading.server import remote_access, remote_nodes
+from vector_trading.server import remote_access, remote_nodes, remote_pair_answers
 from vector_trading.server.laptop_page import LAPTOP_PAIR_PATH
 from vector_trading.server.pair_page import PAIR_PAGE_HEADERS, render_pair_page
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
-from vector_trading.services.remote import audit, pairing, server_json, store
+from vector_trading.services.remote import audit, nodes, pairing, server_json, store
 from vector_trading.services.remote.calls import DetachedCalls
 from vector_trading.version import __version__
 
@@ -212,7 +212,9 @@ class RemoteAuthMiddleware:
         if device is not None and on_cookie and device.scope != remote_access.OPERATOR_SCOPE:
             device, reason = None, "cookie_scope"  # the cookie is a laptop's, never a phone's
         if device is None or device.revoked:
-            await self._unauthorized(scope, send, method, route, client_ip, t0, reason)
+            # A token of a device revoked earlier is told so, and the device's refused_at is set.
+            revoked = remote_access.revoked(self.state, cred) if reason is None else None
+            await self._unauthorized(scope, send, method, route, client_ip, t0, reason, revoked)
             return
 
         # A call of /api/ on the cookie carries a header no other site's form or link can add.
@@ -246,16 +248,22 @@ class RemoteAuthMiddleware:
         client_ip: str,
         t0: float,
         reason: str | None,
+        revoked: dict[str, Any] | None = None,
     ) -> None:
-        """401: the sign-in page for a browser loading the web UI, else the error body."""
+        """401: the sign-in page for a browser loading the web UI, else the error body;
+        ``DEVICE_REVOKED`` with ``revoked_at`` for the token of a revoked device."""
         headers = list(scope.get("headers", []))
         page = remote_access.is_web_route(method, route) and remote_access.wants_page(headers)
+        note = remote_access.revoked_message(revoked) if revoked else None
+        kind = "DEVICE_REVOKED" if revoked else "UNAUTHORIZED"
         if scope["type"] == "http" and page:
-            await remote_access.send_sign_in(send, self.state.config.name)
+            await remote_access.send_sign_in(send, self.state.config.name, note)
         else:
             bearer = [(b"www-authenticate", b"Bearer")]
-            await self._reject(scope, send, 401, "UNAUTHORIZED", UNAUTH_MSG, headers=bearer)
-        self._audit(None, 401, "UNAUTHORIZED", reason, client_ip, t0)
+            details = {"revoked_at": revoked["revoked_at"]} if revoked else None
+            message = note or UNAUTH_MSG
+            await self._reject(scope, send, 401, kind, message, headers=bearer, details=details)
+        self._audit(revoked["id"] if revoked else None, 401, kind, reason, client_ip, t0)
 
     def _audit(
         self,
@@ -305,11 +313,12 @@ class RemoteAuthMiddleware:
         kind: str,
         message: str,
         headers: list[tuple[bytes, bytes]] | None = None,
+        details: dict[str, str] | None = None,
     ) -> None:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
-        payload = json.dumps(make_error_body(kind, message)).encode("utf-8")
+        payload = json.dumps(make_error_body(kind, message, details)).encode("utf-8")
         out_headers: list[tuple[bytes, bytes]] = [
             (b"content-type", b"application/json"),
             (b"content-length", str(len(payload)).encode("ascii")),
@@ -334,6 +343,7 @@ class PairRequest(BaseModel):
     node_id: str | None = Field(None, pattern=r"^n_[0-9a-f]{16}$")
     protocol: int | None = Field(None, ge=0, le=1000)
     nonce: str | None = Field(None, min_length=16, max_length=128)
+    check: bool = False
 
     @field_validator("device_name")
     @classmethod
@@ -369,6 +379,9 @@ class MeResponse(BaseModel):
     created: str
     last_seen: str
     server: ServerInfo
+    #: The vth versions and node protocols this server works with (UX11-02).
+    accepts: dict[str, str]
+    protocol_range: dict[str, int]
 
 
 class UnpairResponse(BaseModel):
@@ -420,29 +433,14 @@ def pair(body: PairRequest, request: Request) -> Any:
     # 2. Normalize code
     norm = pairing.normalize_code(body.code)
     if norm is None:
-        st.rate_limiter.failure(client_ip)
-        dur = int((time.monotonic() - t0) * 1000)
-        st.audit_log.write(
-            device_id=None,
-            route="pair",
-            command=None,
-            status=401,
-            ok=False,
-            code="PAIR_CODE_INVALID",
-            reason=None,
-            duration_ms=dur,
-            client=client_ip,
-        )
-        return error_response(
-            kind="PAIR_CODE_INVALID",
-            message=PAIR_INVALID_MSG,
-            status_code=401,
-        )
+        return remote_pair_answers.refused(st, body.code, body.platform, client_ip, t0)
 
     # A main with a node protocol out of range: refused before the code is used.
     kind, refusal = remote_nodes.version_refusal(body.platform, body.protocol, body.nonce)
     if kind:
         return remote_nodes.refusal_response(st.audit_log, kind, refusal, client_ip, t0)
+    if body.check:  # a main reads who the worker is before it pairs; nothing is used
+        return remote_pair_answers.probe(st, norm, body.platform, body.nonce, client_ip, t0)
 
     # 3. Redeem in one transaction
     redeem_result = st.store.redeem(
@@ -453,24 +451,7 @@ def pair(body: PairRequest, request: Request) -> Any:
         node_id=body.node_id,
     )
     if redeem_result is None:
-        st.rate_limiter.failure(client_ip)
-        dur = int((time.monotonic() - t0) * 1000)
-        st.audit_log.write(
-            device_id=None,
-            route="pair",
-            command=None,
-            status=401,
-            ok=False,
-            code="PAIR_CODE_INVALID",
-            reason=None,
-            duration_ms=dur,
-            client=client_ip,
-        )
-        return error_response(
-            kind="PAIR_CODE_INVALID",
-            message=PAIR_INVALID_MSG,
-            status_code=401,
-        )
+        return remote_pair_answers.refused(st, body.code, body.platform, client_ip, t0)
 
     # 4. Success
     st.rate_limiter.success(client_ip)
@@ -536,6 +517,8 @@ def me(request: Request) -> Any:
         created=device.created,
         last_seen=device.last_seen,
         server=server_info,
+        accepts=remote_pair_answers.accepted_versions(),
+        protocol_range={"min": nodes.MIN_PROTOCOL, "max": nodes.MAX_PROTOCOL},
     )
 
 
