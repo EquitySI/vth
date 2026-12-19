@@ -28,6 +28,8 @@ export interface AddConnectionDialogProps {
   onInstall: (venue: ConnectorVenue) => void;
   onOpenAccount: (key: string) => void;
   onClose: () => void;
+  /** The connectors to install in place, while no venue is chosen or the chosen one is not installed (UX11-19). */
+  installs?: ReactNode | undefined;
 }
 
 function stepsOf(add: AddConnection, asks: boolean): StepperStep[] {
@@ -188,11 +190,13 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
             <Text size="sm" tone="muted">{KIND_WORD[venue.kind]}</Text>
           </Stack>
         ) : null}
-        {venue && installable ? (
+        {venue && installable && !props.installs ? (
           <Notice tone="warning" title="Install the package first" action={{ label: "Install", onPress: () => props.onInstall(venue), variant: "secondary" }}>
             {`${venue.detail ?? `${venue.name} is not installed.`} It lists no fields until it is.`}
           </Notice>
         ) : null}
+        {venue && installable && props.installs ? <Text tone="muted">{`${venue.detail ?? `${venue.name} is not installed.`} It lists no fields until it is.`}</Text> : null}
+        {!venue || installable ? props.installs : null}
         {venue && !installable ? (
           <>
             <Grid min={240} gap={3}>

@@ -29,6 +29,8 @@ export interface PluginListProps {
   onOpen: (item: CatalogItem) => void;
   onCopy: (text: string) => void;
   onDismissJob: (id: string) => void;
+  /** The installed JS plugins the host cannot load, by id, with why. */
+  broken?: ReadonlyMap<string, string | null> | undefined;
 }
 
 const SHOW_YANKED = "show-yanked";
@@ -63,7 +65,7 @@ export function PluginList(props: PluginListProps) {
           </Stack>
         ),
     },
-    { key: "status", header: "Status", cell: (item) => <Status item={item} /> },
+    { key: "status", header: "Status", cell: (item) => <Status item={item} broken={props.broken} /> },
     { key: "actions", header: "Actions", wide: true, cell: (item) => <Actions {...props} item={item} /> },
   ];
   return <Table label={props.label} columns={columns} rows={props.items} rowKey={(item) => item.id} dense />;
@@ -92,10 +94,17 @@ function Entry({ item, cover, onDetail }: { item: CatalogItem; cover: PluginList
   );
 }
 
-function Status({ item }: { item: CatalogItem }) {
-  const status = statusOf(item);
+function Status({ item, broken }: { item: CatalogItem; broken: PluginListProps["broken"] }) {
+  const status = statusOf(item, broken?.has(item.id) ?? false);
+  const why = broken?.get(item.id) ?? null;
   return (
     <Stack gap={1} align="start">
+      {status === "broken" ? <Badge label="Does not load" tone="danger" icon="alert" /> : null}
+      {status === "broken" && why ? (
+        <Text size="sm" tone="danger">
+          {why}
+        </Text>
+      ) : null}
       {status === "current" ? <Badge label="Up to date" tone="success" dot /> : null}
       {status === "update" ? <Badge label={`Update available (to ${item.latest})`} tone="info" icon="arrowUp" /> : null}
       {status === "pinned" ? <Badge label={`Pinned (at ${item.current ?? ""})`} tone="default" icon="pin" /> : null}
@@ -127,13 +136,13 @@ function Actions(props: PluginListProps & { item: CatalogItem }) {
     const line = cliLine(item, item.latest);
     return <CopyCode label={`Install command for ${item.title}`} value={line} wrap copied={props.copied === line} onCopy={() => props.onCopy(line)} />;
   }
-  const primary = primaryOf(item);
+  const primary = primaryOf(item, props.broken?.has(item.id) ?? false);
   return (
     <Stack gap={1} align="start">
       <Stack direction="row" gap={2} align="center" wrap>
         {primary ? (
           <Button
-            variant="primary"
+            variant={primary.tone}
             size="sm"
             label={primary.label}
             context={item.title}
@@ -237,6 +246,16 @@ export function Strip({ item, job, onChange, onDismissJob }: Pick<PluginListProp
           {stripText(job)}
         </Text>
         <ProgressBar label={`Progress of ${item.title}`} value={Math.max(0, at) / stages.length} />
+      </Stack>
+    );
+  }
+  if (job.state === "cancelled") {
+    return (
+      <Stack direction="row" gap={2} align="center" wrap>
+        <Text size="sm" tone="muted" announce>
+          Cancelled: nothing was changed.
+        </Text>
+        <Button variant="ghost" size="sm" label="Dismiss" context={item.title} onPress={() => onDismissJob(item.id)} />
       </Stack>
     );
   }

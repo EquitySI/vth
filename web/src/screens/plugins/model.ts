@@ -122,14 +122,18 @@ export function offerOf(offers: ChangeOffers | null, family: Family): Offer {
 
 export const isBuiltIn = (item: CatalogItem): boolean => item.versions.length > 0 && item.versions.every((row) => row.built_in !== null);
 
-export type ItemStatus = "built_in" | "not_installed" | "current" | "update" | "pinned" | "yanked";
+export type ItemStatus = "built_in" | "not_installed" | "broken" | "current" | "update" | "pinned" | "yanked";
 
-export function statusOf(item: CatalogItem): ItemStatus {
+/** `broken`: installed, but the host cannot load it (a JS plugin whose manifest or a file is gone). */
+export function statusOf(item: CatalogItem, broken = false): ItemStatus {
   if (isBuiltIn(item)) {
     return "built_in";
   }
   if (!item.installed) {
     return "not_installed";
+  }
+  if (broken) {
+    return "broken";
   }
   if (item.versions.some((row) => row.version === item.current && row.yanked)) {
     return "yanked";
@@ -216,19 +220,25 @@ export interface RowPrimary {
   label: string;
   /** Why it cannot be pressed, or null. */
   off: string | null;
+  /** Install again is a quieter button than Install and Update. */
+  tone: "primary" | "secondary";
 }
 
-/** The row's main button: Install (the latest), Update to the latest, or nothing. */
-export function primaryOf(item: CatalogItem): RowPrimary | null {
+/** The row's main button: Install (the latest), Install again (one that does not load), Update to the latest, or
+ * nothing. */
+export function primaryOf(item: CatalogItem, broken = false): RowPrimary | null {
   if (isBuiltIn(item)) {
     return null;
   }
   if (!item.installed) {
-    return { action: "install", version: item.latest, label: "Install", off: null };
+    return { action: "install", version: item.latest, label: "Install", off: null, tone: "primary" };
+  }
+  if (broken) {
+    return { action: "install", version: item.current ?? item.latest, label: "Install again", off: null, tone: "secondary" };
   }
   if (item.update_available || (item.pinned && item.current !== null && compareVersions(item.latest, item.current) > 0)) {
     const pinned = item.pinned ? `Pinned at ${item.current ?? ""}: unpin it to update.` : null;
-    return { action: "update", version: item.latest, label: `Update to ${item.latest}`, off: pinned };
+    return { action: "update", version: item.latest, label: `Update to ${item.latest}`, off: pinned, tone: "primary" };
   }
   return null;
 }

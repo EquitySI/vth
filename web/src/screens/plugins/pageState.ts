@@ -1,6 +1,6 @@
 import type { ChangeOffers } from "../../api/plugins";
 import type { ErrorView } from "../../design/contract/common";
-import { changeFlow, type ChangeFlow, type FlowAction, type Job } from "./change";
+import { changeFlow, type ChangeFlow, type FlowAction, type Job, type JobCancel } from "./change";
 
 // The state of the Plugins pages that is not the catalog's: the change modal's flow, the changes that run, a pin on
 // its way, a problem to show, what was copied, whether Check for updates reads, and what a read found installed.
@@ -37,6 +37,8 @@ export type UiAction =
   | { type: "flow"; action: FlowAction }
   | { type: "close" }
   | { type: "job"; job: Job }
+  /** What a cancel of the running job `id` (a plugin id) came to; a job that ended keeps how it ended. */
+  | { type: "job-cancel"; id: string; cancel: JobCancel }
   | { type: "dismiss-job"; id: string }
   | { type: "pinning"; id: string | null }
   | { type: "problem"; error: ErrorView | null }
@@ -55,6 +57,10 @@ export function pluginsUi(ui: Ui, action: UiAction): Ui {
     case "job": {
       const flow = ui.flow ? changeFlow(ui.flow, { type: "job", job: action.job }) : null;
       return { ...ui, flow, jobs: { ...ui.jobs, [action.job.request.id]: action.job } };
+    }
+    case "job-cancel": {
+      const job = ui.jobs[action.id];
+      return job && job.state === "running" ? pluginsUi(ui, { type: "job", job: { ...job, cancel: action.cancel } }) : ui;
     }
     case "dismiss-job": {
       const { [action.id]: _gone, ...rest } = ui.jobs;

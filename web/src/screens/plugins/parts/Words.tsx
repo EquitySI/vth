@@ -68,3 +68,12 @@ export function ExtLink({ address, label }: { address: string; label: string }) 
     </a>
   );
 }
+
+/** An address shown as the text it is, never a link and never translated: the repository the catalog is read from. */
+export function Address({ address }: { address: string }) {
+  return (
+    <span className={link.plain} translate="no" dir="ltr">
+      {address}
+    </span>
+  );
+}

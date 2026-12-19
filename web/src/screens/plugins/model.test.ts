@@ -100,11 +100,21 @@ describe("what a version does", () => {
     ]);
   });
   it("offers Install, Update to the latest, a pinned update turned off with its reason, and nothing when current", () => {
-    expect(primaryOf(YAHOO)).toEqual({ action: "install", version: "1.1.0", label: "Install", off: null });
-    expect(primaryOf(installed)).toEqual({ action: "update", version: "1.2.0", label: "Update to 1.2.0", off: null });
+    expect(primaryOf(YAHOO)).toEqual({ action: "install", version: "1.1.0", label: "Install", off: null, tone: "primary" });
+    expect(primaryOf(installed)).toEqual({ action: "update", version: "1.2.0", label: "Update to 1.2.0", off: null, tone: "primary" });
     expect(primaryOf({ ...installed, pinned: true, update_available: false })?.off).toBe("Pinned at 1.1.0: unpin it to update.");
     expect(primaryOf(item({ installed: true, current: "1.1.0" }))).toBeNull();
     expect(primaryOf(BUILT_IN)).toBeNull();
+  });
+
+  it("offers Install again, at the installed version, for a plugin that does not load", () => {
+    const current = item({ installed: true, current: "1.1.0" });
+    expect(statusOf(current, true)).toBe("broken");
+    expect(statusOf(current)).toBe("current");
+    expect(primaryOf(current, true)).toEqual({ action: "install", version: "1.1.0", label: "Install again", off: null, tone: "secondary" });
+    // Not installed, or part of vth: nothing to load again.
+    expect(statusOf(YAHOO, true)).toBe("not_installed");
+    expect(primaryOf(BUILT_IN, true)).toBeNull();
   });
 });
 

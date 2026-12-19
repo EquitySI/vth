@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { PluginInstalls, type PluginInstallApi } from "../../shared/PluginInstalls";
 import { toErrorView, useResource } from "../../shared/resource";
 import { draftName, modeFor, type ConnectorVenue, type ConnectorVenuesApi } from "./api";
 import { AddConnectionDialog } from "./AddConnectionDialog";
@@ -21,11 +22,19 @@ export interface ConnectorVenuesProps {
   onPart: (part: ConnectorsPart) => void;
   /** Go to an address: the dialog's venue, the account that was made, the plugin manager. */
   navigate: (address: string, options?: { replace?: boolean }) => void;
+  /** The connector plugins of the catalog, installed in place (UX11-19): under the table, and in the dialog while its
+   * venue is not installed. */
+  installs?: PluginInstallApi | undefined;
+  /** The venue the address asks to install (`?install=<venue>`): its connector's install starts once. */
+  installing?: string | null | undefined;
 }
 
 export const addAddress = (venue: string | null): string => (venue === null ? "/live/connectors" : `/live/connectors?add=${encodeURIComponent(venue)}`);
 
-export function ConnectorVenues({ api, now, adding, onPart, navigate }: ConnectorVenuesProps) {
+/** `/live/connectors?install=<venue>`: install the connector of a venue in place. */
+export const installAddress = (venue: string): string => `/live/connectors?install=${encodeURIComponent(venue)}`;
+
+export function ConnectorVenues({ api, now, adding, onPart, navigate, installs, installing = null }: ConnectorVenuesProps) {
   const venues = useResource((signal) => api.venues(signal), { now, isEmpty: (rows) => rows.length === 0 });
   const names = useResource((signal) => api.taken(signal), { now });
   const [ui, setUi] = useState<VenuesUi>(initialVenuesUi);
@@ -154,7 +163,16 @@ export function ConnectorVenues({ api, now, adding, onPart, navigate }: Connecto
       () => undefined,
     );
 
-  const install = (target: ConnectorVenue | null) => navigate(target?.plugin ? "/plugins/marketplace" : "/plugins");
+  const install = (target: ConnectorVenue | null) => {
+    if (installs && target) {
+      navigate(installAddress(target.id));
+      return;
+    }
+    navigate(target?.plugin ? "/plugins/marketplace" : "/plugins");
+  };
+  const installed = () => {
+    venues.refresh();
+  };
 
   return (
     <ConnectorVenuesView
@@ -165,6 +183,21 @@ export function ConnectorVenues({ api, now, adding, onPart, navigate }: Connecto
       onRetry={venues.retry}
       onAdd={(id) => navigate(addAddress(id ?? ""))}
       onInstall={install}
+      plugins={
+        installs ? (
+          <PluginInstalls
+            api={installs}
+            kind="connector"
+            now={now}
+            title="Connector plugins"
+            subtitle="Every connector plugin of the catalog: installed first, then the ones to install. A venue is listed above once its plugin is installed."
+            doneNote={(item) => `${item.title} is listed with the venues.`}
+            start={installing}
+            onStarted={() => navigate(addAddress(null), { replace: true })}
+            onInstalled={installed}
+          />
+        ) : undefined
+      }
       dialog={
         open ? (
           <AddConnectionDialog
@@ -188,6 +221,20 @@ export function ConnectorVenues({ api, now, adding, onPart, navigate }: Connecto
             onVerify={verify}
             onRemoveDraft={removeDraft}
             onInstall={install}
+            installs={
+              installs ? (
+                <PluginInstalls
+                  api={installs}
+                  kind="connector"
+                  now={now}
+                  title="Connectors to install"
+                  subtitle="A venue is offered in Venue once its connector is installed."
+                  only={(item) => (item.adds ?? null) !== null && (!item.installed || item.restart_pending === true)}
+                  doneNote={(item) => `${item.title} can be chosen in Venue now.`}
+                  onInstalled={installed}
+                />
+              ) : undefined
+            }
             onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key).replaceAll("%3A", ":")}`)}
             onClose={() => {
               closed.current += 1;

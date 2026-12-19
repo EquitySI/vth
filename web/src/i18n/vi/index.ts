@@ -12,6 +12,7 @@ import { data } from "./design/data";
 import { dnse } from "./design/dnse";
 import { essentials } from "./design/essentials";
 import { home } from "./design/home";
+import { install } from "./design/install";
 import { jsplugins } from "./design/jsplugins";
 import { marketplace } from "./design/marketplace";
 import { optimize } from "./design/optimize";
@@ -53,7 +54,7 @@ import { workspace as pageWorkspace } from "./workspace";
 /** The design's catalogs, one file per area, as the design wrote them (`vi/design/`). The areas the app took over
  * first come last, so where two areas word one text differently the words the app has shown so far stay. */
 export const designAreas = {
-  agents, alpha, alphaSetup, catalogdetail, chat, codemethod, communitylist, connectors, dnse, essentials, jsplugins, marketplace, optimize,
+  agents, alpha, alphaSetup, catalogdetail, chat, codemethod, communitylist, connectors, dnse, essentials, install, jsplugins, marketplace, optimize,
   plugintab, pluginview, pluginviewdata, runs, runslot, strategiesf, tutorial,
   common, shell, home, trading, research, data, strategies, bots, schedules, system,
 } as const;

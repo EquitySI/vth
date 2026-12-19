@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { CatalogTier } from "../../api/plugins";
-import { Badge, Button, Card, Checkbox, Dialog, Heading, KeyValue, Notice, Skeleton, Stack, Steps, Text, type StepItem } from "../../design/primitives";
+import type { CatalogItem, CatalogTier } from "../../api/plugins";
+import { Button, Card, Checkbox, Dialog, Heading, KeyValue, Notice, Skeleton, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useNow } from "../shared/clock";
 import { plural } from "../shared/format";
@@ -8,13 +8,11 @@ import {
   NEED_TEXT,
   OWNER_NOTE,
   RUNS_CODE_BANNER,
-  STAGE_TEXT,
   WAITING_NOTE,
   addedText,
   canApply,
   cannotDoOf,
   clockText,
-  doneTitle,
   isDismissible,
   isExpired,
   kindText,
@@ -24,20 +22,18 @@ import {
   reviewTitle,
   secondsLeft,
   sizeText,
-  stagesOf,
-  stepText,
   stopsOf,
   titleOf,
   versionText,
   workerLabelOf,
   type ChangeAddress,
   type ChangeFlow,
-  type Job,
   type Need,
   type Refusal,
   type Review,
   type Ticks,
 } from "./change";
+import { JobProgress } from "./JobProgress";
 import { displayId, ownerOf, slugOf } from "./model";
 import { PairingBox } from "./PairingBox";
 import { pairingAt } from "./pairing";
@@ -71,6 +67,12 @@ export interface ChangeDialogProps {
   onAskCode: () => void;
   /** When this page's pairing ends, for a package, a profile or a dataset; null for a JS plugin. */
   pairedUntil: string | null;
+  /** The catalog item, for where an installed profile or dataset is listed. */
+  item?: Pick<CatalogItem, "kind" | "title" | "tier"> | null | undefined;
+  /** Go to another page of the app (Open Datasets). */
+  onGo?: ((address: string) => void) | undefined;
+  /** Stop the running job; refused as too late once it installs. */
+  onCancelJob?: (() => void) | undefined;
 }
 
 export function ChangeDialog(props: ChangeDialogProps) {
@@ -100,7 +102,7 @@ export function ChangeDialog(props: ChangeDialogProps) {
       ) : phase.step === "refused" ? (
         <Refused refusal={phase.refusal} />
       ) : phase.step === "job" ? (
-        <Progress review={phase.review} job={phase.job} onOpen={props.onOpen} />
+        <JobProgress review={phase.review} job={phase.job} item={props.item ?? null} onOpen={props.onOpen} onGo={props.onGo ?? (() => undefined)} />
       ) : (
         <ReviewBody review={phase.review} ticks={phase.ticks} tier={props.tier} busy={phase.step === "applying"} onTick={props.onTick} />
       )}
@@ -108,7 +110,7 @@ export function ChangeDialog(props: ChangeDialogProps) {
   );
 }
 
-function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, expired }: ChangeDialogProps & { expired: boolean }) {
+function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, onCancelJob, expired }: ChangeDialogProps & { expired: boolean }) {
   const { phase } = flow;
   const now = useNow();
   switch (phase.step) {
@@ -137,7 +139,22 @@ function Actions({ flow, onClose, onApply, onReviewAgain, onAskCode, expired }: 
       );
     case "job":
       if (phase.job.state === "running") {
-        return <Button variant="secondary" label="Keep working in the background" onPress={onClose} />;
+        const cancel = phase.job.cancel ?? "open";
+        return (
+          <>
+            {onCancelJob ? (
+              <Button
+                variant="secondary"
+                icon="stop"
+                label={cancel === "requested" ? "Cancelling..." : "Cancel the change"}
+                busy={cancel === "requested"}
+                disabled={cancel === "too_late"}
+                onPress={onCancelJob}
+              />
+            ) : null}
+            <Button variant="secondary" label="Keep working in the background" onPress={onClose} />
+          </>
+        );
       }
       if (phase.job.state === "failed") {
         return (
@@ -253,6 +270,9 @@ function Facts({ review, tier }: { review: Review; tier: CatalogTier | null }) {
         ...(review.market === null ? [] : [{ label: "Market", value: review.market, mono: true }]),
         ...(review.action === "remove" || review.action === "use" || review.files === 0 ? [] : [{ label: "Size", value: `${plural(review.files, "file")}, ${sizeText(review.bytes)}` }]),
         ...(review.host_api === null ? [] : [{ label: "Host API", value: String(review.host_api) }]),
+        ...(review.distribution === null ? [] : [{ label: "Distribution", value: review.distribution, mono: true }]),
+        ...(review.imports_as === null ? [] : [{ label: "Imports as", value: review.imports_as, mono: true }]),
+        ...(review.contract_revision === null ? [] : [{ label: "Contract revision", value: String(review.contract_revision) }]),
       ]}
     />
   );
@@ -353,49 +373,6 @@ function Stops({ kind }: { kind: string }) {
           {line}
         </IconLine>
       ))}
-    </Stack>
-  );
-}
-
-function Progress({ review, job, onOpen }: { review: Review; job: Job; onOpen: (id: string) => void }) {
-  const { request } = job;
-  const steps: StepItem[] = stagesOf(job).map((stage) => ({
-    id: stage.id,
-    label: STAGE_TEXT[stage.id],
-    state: stage.state,
-    ...(stage.state === "failed" && job.error ? { error: job.error } : {}),
-  }));
-  return (
-    <Stack gap={4}>
-      {job.state === "running" ? (
-        <Stack direction="row" gap={2} align="center">
-          <Badge label="Working" tone="info" dot announce />
-          <Text weight="medium" announce>
-            {stepText(job)}
-          </Text>
-        </Stack>
-      ) : null}
-      {job.state === "succeeded" ? (
-        <Notice
-          tone="success"
-          title={doneTitle({ action: request.action, id: request.id, version: review.to })}
-          action={request.action === "remove" || job.kind !== "js" ? undefined : { label: "Open", onPress: () => onOpen(request.id), variant: "secondary" }}
-        />
-      ) : null}
-      {job.state === "failed" ? (
-        <Notice tone="danger" title={job.stage ? `Failed at: ${STAGE_TEXT[job.stage]}` : "The change failed"}>
-          <Stack gap={1}>
-            {job.error ? <Text>{job.error}</Text> : null}
-            <Text weight="medium">Nothing was changed.</Text>
-          </Stack>
-        </Notice>
-      ) : null}
-      <Steps label={`Steps of ${titleOf({ action: request.action, id: request.id, from: review.from, version: review.to })}`} steps={steps} />
-      {job.state === "running" ? (
-        <Text size="sm" tone="muted">
-          It cannot be cancelled while it runs. Closing this window leaves it running: its row shows the step.
-        </Text>
-      ) : null}
     </Stack>
   );
 }

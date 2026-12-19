@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -100,12 +100,19 @@ async function confirm(page: Page, main: RegExp, done: string) {
   await expect(button).toBeEnabled();
   await button.click();
   await expect(dialog.getByText(done, { exact: true })).toBeVisible({ timeout: 30_000 });
+  // The job as every install in place shows it: the bar at 100 and its log.
+  await expect(dialog.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+  await expect(dialog.getByRole("log")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toHaveCount(0);
 }
 
 test("install at the latest: the review shows the hosts, what it sends and the commit, and only its button applies", async ({ browser }) => {
   const { page, seen } = await plugins(browser);
+  // Where the plugins come from, and when the catalog was checked.
+  await expect(page.getByText(/^Checked (just now|\d+ (min|h|days) ago) from$/)).toBeVisible();
+  await expect(page.getByText("https://github.com/test/community", { exact: true })).toBeVisible();
+  await expect(page.getByText("at commit", { exact: true })).toBeVisible();
   await row(page, "Yahoo chart").getByRole("button", { name: "Install Yahoo chart" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Install equitysi/yahoo-chart 1.1.0" })).toBeVisible();
@@ -120,6 +127,23 @@ test("install at the latest: the review shows the hosts, what it sends and the c
   expect(folder("equitysi", "yahoo-chart")).toEqual(["1.1.0"]);
   expect(seen.outside()).toEqual([]);
   await page.close();
+});
+
+// The review Install again opens is tested in plugins-leftovers.test.tsx: this spec already spends the six prepares a
+// minute the server allows.
+test("a JS plugin that does not load reads Does not load, with Install again", async ({ browser }) => {
+  const manifest = join(work, "plugins-js", "equitysi", "yahoo-chart", "1.1.0", "vth-plugin.json");
+  renameSync(manifest, `${manifest}.away`);
+  try {
+    const { page, seen } = await plugins(browser);
+    await expect(row(page, "Yahoo chart").getByText("Does not load")).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, "Yahoo chart").getByText("Up to date")).toHaveCount(0);
+    await expect(row(page, "Yahoo chart").getByRole("button", { name: "Install again Yahoo chart" })).toBeEnabled();
+    expect(seen.applies()).toBe(0);
+    await page.close();
+  } finally {
+    renameSync(`${manifest}.away`, manifest);
+  }
 });
 
 test("Cancel changes nothing", async ({ browser }) => {

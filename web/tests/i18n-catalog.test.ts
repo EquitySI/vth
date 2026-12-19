@@ -18,7 +18,7 @@ const PAGE_AREAS = [
 // The design's catalogs (vi/design/), one per area of the design (UX-08c added the twenty the app did not have).
 const DESIGN_AREAS = [
   "agents", "alpha", "alphaSetup", "bots", "catalogdetail", "chat", "codemethod", "common", "communitylist", "connectors", "data", "dnse",
-  "essentials", "home", "jsplugins", "marketplace", "optimize", "plugintab", "pluginview", "pluginviewdata", "research", "runs", "runslot",
+  "essentials", "home", "install", "jsplugins", "marketplace", "optimize", "plugintab", "pluginview", "pluginviewdata", "research", "runs", "runslot",
   "schedules", "shell", "strategies", "strategiesf", "system", "trading", "tutorial",
 ];
 
