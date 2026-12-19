@@ -708,6 +708,96 @@ def test_the_path_is_decoded_once_and_rebuilt(env: FakeEnv) -> None:
 
 
 def test_routes_table_is_closed() -> None:
-    assert [r.kind for r in page_context.ROUTES] == ["alpha", "run", "dataset", "paper", "bot"]
+    assert [r.kind for r in page_context.ROUTES] == [
+        "alpha", "run", "run", "run", "dataset", "paper", "bot", "bot", "schedules", "job",
+        "worker",
+    ]  # fmt: skip
     assert page_context.MAX_BLOCK_BYTES == 12_288
     assert page_context.TAG == "vth-page-context"
+
+
+# -- the page tree (UX11-09) ------------------------------------------------------------------
+
+
+def test_the_research_tree_reads_what_the_old_addresses_read(env: FakeEnv) -> None:
+    _alpha(env)
+    _run(env, RUN_A, "2026-01-01T00:00:00Z", 1.5)
+    _dataset(env)
+    alpha = resolve(env, f"/research/alphas/qa_trend?run={RUN_A}")
+    assert (alpha.kind, alpha.ids) == ("alpha", {"alpha": "qa_trend", "run": RUN_A})
+    assert _lines(alpha)[2:] == _lines(resolve(env, f"/alphas/qa_trend?run={RUN_A}"))[2:]
+    for address in (f"/research/runs/{RUN_A}", f"/research/optimize/{RUN_A}"):
+        run = resolve(env, address)
+        assert (run.kind, run.ids["run"]) == ("run", RUN_A), address
+    dataset = resolve(env, "/research/datasets/mini")
+    assert (dataset.kind, dataset.ids) == ("dataset", {"dataset": "mini"})
+    for page in (
+        "/research/alphas/new", "/research/runs/compare", "/research/runs/book",
+        "/research/optimize/new", "/research/datasets/download", "/research/summary",
+    ):  # fmt: skip
+        assert resolve(env, page).kind == "page", page
+
+
+def test_an_agent_page_is_its_bot_and_the_agents_pages_are_plain(env: FakeEnv) -> None:
+    store = BotStore(env.settings.home, lambda: datetime.now(UTC), departments=None)
+    store.ensure_father()
+    store.create("analyst", name="Analyst", harness="claude", model="sonnet")
+    ctx = resolve(env, "/agents/analyst?tab=settings")
+    assert (ctx.kind, ctx.ids) == ("bot", {"bot": "analyst"})
+    assert "harness: claude" in _lines(ctx)
+    for page in ("/agents/templates", "/agents/new", "/agents/hire", "/agents"):
+        assert resolve(env, page).kind == "page", page
+    assert _lines(resolve(env, "/agents/ghost"))[-1] == "status: not found"
+
+
+def test_schedules_lists_each_schedule_and_its_next_run(env: FakeEnv) -> None:
+    ctx = resolve(env, "/schedules")
+    assert ctx.kind == "schedules"
+    assert "schedules (0):" in _lines(ctx)
+    assert resolve(env, "/agents/schedules").kind == "schedules"
+    assert ctx.summary == ["schedules: 0"]
+
+
+def test_a_job_page_names_the_job_and_creates_no_store(env: FakeEnv) -> None:
+    from vector_trading.services.job_registry import JobRegistry
+
+    jobs = env.settings.data_dir / "jobs.sqlite3"
+    assert _lines(resolve(env, "/jobs/j1"))[-1] == "status: not found"
+    assert not jobs.exists(), "reading a page writes no job store"
+    job_id, _ = JobRegistry(env.settings.data_dir).open(
+        command="data download", argv=["data", "download"], stdin=None, kind="stream",
+        caller="terminal",
+    )  # fmt: skip
+    ctx = resolve(env, f"/jobs/{job_id}")
+    assert (ctx.kind, ctx.ids) == ("job", {"job": job_id})
+    lines = _lines(ctx)
+    assert "command: data download" in lines and "state: queued" in lines
+    assert "worker_id: none" in lines
+    registry = JobRegistry(env.settings.data_dir)
+    registry.start(job_id)
+    failure = {"code": "UNREACHABLE", "message": "cannot reach https://10.0.0.7:8443"}
+    registry.finish(job_id, {"ok": False, "error": failure})
+    failed = resolve(env, f"/jobs/{job_id}")
+    assert "error: UNREACHABLE" in _lines(failed) and "10.0.0.7" not in failed.text
+    assert _lines(resolve(env, "/jobs/nope"))[-1] == "status: not found"
+
+
+def test_a_worker_page_names_the_worker_and_not_its_address_or_token(env: FakeEnv) -> None:
+    from vector_trading.services.remote import remote_dir
+    from vector_trading.services.remote.nodes import node_store
+
+    home = env.settings.home
+    assert _lines(resolve(env, "/workers/n1"))[-1] == "status: not found"
+    assert not (remote_dir(home) / "remote.sqlite3").exists()
+    node = {
+        "id": "n_worker1", "name": "lab", "url": "https://10.0.0.7:8443",
+        "fingerprint": "ab" * 32, "public_key": "key", "device_id": "dev1",
+        "version": "0.1.0", "protocol": 1,
+    }  # fmt: skip
+    node_store(home).add(node, "tok-0123456789")
+    ctx = resolve(env, "/workers/n_worker1")
+    assert (ctx.kind, ctx.ids) == ("worker", {"worker": "n_worker1"})
+    assert "name: lab" in _lines(ctx) and "state: connected" in _lines(ctx)
+    for private in ("10.0.0.7", "tok-0123456789", "ab" * 32):
+        assert private not in ctx.text
+    assert resolve(env, "/workers/add").kind == "page"
