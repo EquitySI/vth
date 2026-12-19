@@ -46,7 +46,14 @@ def _text(data: dict[str, Any]) -> str:
             ("metrics", "Metrics", "l"),
         ],
     )
-    return render.join(head, table if rows else "No alpha ran in this period.")
+    profiles = ", ".join(
+        f"{p['id']} ({p['runs']} runs, {p['strategies']} strategies)" for p in data["profiles"]
+    )
+    return render.join(
+        head,
+        table if rows else "No alpha ran in this period.",
+        f"Profiles in use: {profiles}" if profiles else "",
+    )
 
 
 def add(app: typer.Typer) -> None:

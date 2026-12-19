@@ -172,6 +172,12 @@ Param = Annotated[
 ]
 From = Annotated[str | None, typer.Option("--from", help="First bar, YYYY-MM-DD or ISO.")]
 To = Annotated[str | None, typer.Option("--to", help="Last bar, YYYY-MM-DD or ISO.")]
+Since = Annotated[
+    str | None, typer.Option("--since", help="From this UTC date or date and time (created).")
+]
+Until = Annotated[
+    str | None, typer.Option("--until", help="To this UTC date (the whole day) or date and time.")
+]
 Symbols = Annotated[str | None, typer.Option("--symbols", help="Comma-separated symbols.")]
 UnsafeImports = Annotated[
     bool,

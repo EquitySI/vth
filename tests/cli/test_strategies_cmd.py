@@ -582,3 +582,89 @@ def test_the_text_of_a_preview_and_of_a_confirmed_change(account: Callable[..., 
     ident = next(line.split()[-1] for line in shown.stdout.splitlines() if "preview_id" in line)
     done = pbt("strategies", "assign", "fake:main", "core@1", "--confirm", ident)
     assert "Recorded by terminal:" in done.stdout and "no order was sent" in done.stdout
+
+
+# ---- UX11-05: strategies list --since --until and method templates -------------------------------
+
+
+def _pins(warnings: int, refit_due: str, sharpe: float) -> str:
+    return json.dumps(
+        {
+            "data": {"dataset": "daily", "interval": "1d"},
+            "profile": {"id": "binance_spot"},
+            "members": [{"alpha": "a"}, {"alpha": "b"}],
+            "settings": {"weights": {"method": "equal"}},
+            "metrics": {"out_of_sample": {"sharpe_ratio": sharpe}},
+            "warnings": [{"severity": "warning", "code": "w"}] * warnings
+            + [{"severity": "info", "code": "i"}],
+            "windows": {"refit_due": refit_due},
+        }
+    )
+
+
+def _versions(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)})
+    with strategy_db.connect(settings) as conn:
+        for name, created in (("core", "2026-01-20T00:00:00Z"), ("tail", "2026-02-15T00:00:00Z")):
+            conn.execute("INSERT INTO strategies (name, created) VALUES (?, ?)", (name, created))
+        for name, number, created, pins in (
+            ("core", 1, "2026-01-20T00:00:00Z", _pins(2, "2026-02-20", 0.5)),
+            ("core", 2, "2026-02-12T00:00:00Z", _pins(0, "2099-03-12", 1.5)),
+            ("tail", 1, "2026-02-15T00:00:00Z", _pins(1, "2026-03-15", 0.9)),
+        ):
+            conn.execute(
+                "INSERT INTO strategy_versions (strategy, version, created, created_by, fit_run, "
+                "pins_json) VALUES (?, ?, ?, 'test', 'r1', ?)",
+                (name, number, created, pins),
+            )
+
+
+def test_list_in_a_window_gives_the_latest_fit_inside_it(
+    home: Path, pbt: Callable[..., Any]
+) -> None:
+    _versions(home)
+    january = ok(pbt, "strategies", "list", "--since", "2026-01-01", "--until", "2026-01-31")
+    rows = {item["name"]: item for item in january["items"]}
+    core, tail = rows["core"], rows["tail"]
+    assert core["fit_in_window"]["version"] == 1 and core["fit_in_window"]["warnings"] == 2
+    assert core["fit_in_window"]["refit_due"] == "2026-02-20"
+    assert core["fit_in_window"]["metrics"] == {"sharpe_ratio": 0.5}
+    assert (core["warnings"], core["refit_due"]) == (2, "2099-03-12")
+    assert core["newest"]["version"] == 2 and core["newest"]["refit_due"] == "2099-03-12"
+    assert (tail["fit_in_window"], tail["warnings"], tail["refit_due"]) == (None, 0, "2026-03-15")
+    february = ok(pbt, "strategies", "list", "--since", "2026-02-01")
+    rows = {item["name"]: item for item in february["items"]}
+    assert rows["core"]["fit_in_window"]["version"] == 2 and rows["core"]["warnings"] == 0
+    assert rows["tail"]["fit_in_window"]["version"] == 1 and rows["tail"]["warnings"] == 1
+    assert (february["since"], february["until"]) == ("2026-02-01T00:00:00Z", None)
+
+
+def test_list_without_a_window_takes_the_newest_fit(home: Path, pbt: Callable[..., Any]) -> None:
+    _versions(home)
+    every = ok(pbt, "strategies", "list")
+    assert all(item["fit_in_window"] == item["newest"] for item in every["items"])
+    assert (every["since"], every["until"]) == (None, None)
+    text = pbt("strategies", "list", "--until", "2026-01-01")
+    assert text.code == 0 and text.stdout.count("No fit in this period") == 2
+    assert refused(pbt, "strategies", "list", "--since", "2026-01-01T00:00:00")["code"] == (
+        "CONFIG_ERROR"
+    )
+
+
+def test_method_templates_are_text_that_passes_the_check(pbt: Callable[..., Any]) -> None:
+    from vector_trading.services.strategies import method_check
+
+    items = ok(pbt, "strategies", "method-templates")["items"]
+    assert [(i["id"], i["group"]) for i in items] == [
+        ("blank", "templates"),
+        ("equal_floor", "templates"),
+        ("inverse_shrunk", "templates"),
+        ("equal", "built-in"),
+        ("inverse_vol", "built-in"),
+        ("risk_parity", "built-in"),
+    ]
+    for item in items:
+        assert set(item) == {"id", "name", "group", "summary", "source"}
+        assert method_check.check(item["source"])["ok"], item["id"]
+    text = pbt("strategies", "method-templates")
+    assert text.code == 0 and "Not run: text to start from." in text.stdout

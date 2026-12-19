@@ -181,10 +181,16 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option(help="Only runs created on or before this UTC date or date and time."),
         ] = None,
+        query: Annotated[
+            str | None,
+            typer.Option("--query", help="Text in the run's id, alpha, dataset or profile."),
+        ] = None,
         page: _PAGE = 1,
         page_size: _PAGE_SIZE = 20,
     ) -> Result:
         """List stored runs, newest first."""
+        from vector_trading.services.run_origin import ran_on
+
         total, rows = env.store.list_runs(
             alpha,
             dataset,
@@ -198,7 +204,9 @@ def add(app: typer.Typer) -> None:
             since=c.created_bound(since, "--since") if since is not None else None,
             exclude=STRATEGY_KINDS if _remote(env) else (),
             until=c.created_bound(until, "--until", end=True) if until is not None else None,
+            query=query,
         )
+        workers = ran_on(env.settings, (r["id"] for r in rows))
         shown = [
             {
                 "id": r["id"],
@@ -231,6 +239,7 @@ def add(app: typer.Typer) -> None:
                 **r,
                 "metrics": metrics_line.fill(r.get("metrics")),
                 "book": runs_text.book_summary(r.get("request") or {}),
+                **({"ran_on": workers[r["id"]]} if r["id"] in workers else {}),
             }
             for r in rows
         ]
@@ -257,11 +266,18 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Show one run: its request, metrics, diagnostics, risk events and ranked steps."""
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
+        from vector_trading.services.run_origin import ran_on
 
         run = _run(env, run_id)
         summary = runs_text.book_summary(run.get("request") or {})
+        worker = ran_on(env.settings, [run["id"]]).get(run["id"])
         data: dict[str, Any] = {
-            "run": {**run, "metrics": metrics_line.fill(run.get("metrics")), "book": summary},
+            "run": {
+                **run,
+                "metrics": metrics_line.fill(run.get("metrics")),
+                "book": summary,
+                **({"ran_on": worker} if worker else {}),
+            },
             "book": _stored_book(env, run) if summary is not None else None,
         }
         steps_text = ""
@@ -292,6 +308,16 @@ def add(app: typer.Typer) -> None:
                 ("profile", run.get("profile")),
                 ("duration_ms", run.get("duration_ms")),
                 ("error", run.get("error")),
+                *(
+                    [
+                        (
+                            "ran_on",
+                            f"{worker['name']} ({worker['worker_id']}, job {worker['job_id']})",
+                        )
+                    ]
+                    if worker
+                    else []
+                ),
             ]
         )
         text = render.join(

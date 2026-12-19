@@ -5,6 +5,7 @@ an equity table may carry a chart index in ``run_series.chart`` (version 3)."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -31,6 +32,8 @@ from vector_trading.services.store_migrate import migrate as migrate
 MIN_PREFIX = 4
 
 SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
+#: The columns ``runs list --query`` looks in.
+QUERIED = ("id", "alpha", "dataset", "profile")
 
 #: The kinds the store writes (Spec 12 section 5.2). ``optimization`` is what optimizations
 #: still write; ``optimize`` is its alias. A strategy fit and a look at its holdout are the
@@ -298,12 +301,14 @@ class Store:
         since: str | None = None,
         exclude: Sequence[str] = (),
         until: str | None = None,
+        query: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         """One page of runs and the count of all that match.
 
         ``since`` and ``until`` are ``created`` values (``YYYY-MM-DDTHH:MM:SSZ``): only runs
         created at or after ``since`` and at or before ``until`` match. Runs of a kind in
-        ``exclude`` are in neither the page nor the count.
+        ``exclude`` are in neither the page nor the count. ``query`` is text found, ignoring
+        case, in the run's id, alpha, dataset or profile (``%`` and ``_`` are plain text).
         """
         _check_page(page, page_size)
         where, args = [], []
@@ -326,6 +331,10 @@ class Store:
         if exclude:
             where.append(f"kind NOT IN ({','.join('?' * len(exclude))})")
             args.extend(exclude)
+        if query:
+            found = "%" + re.sub(r"([\\%_])", r"\\\1", query.lower()) + "%"
+            where.append("(" + " OR ".join(f"lower({c}) LIKE ? ESCAPE '\\'" for c in QUERIED) + ")")
+            args.extend([found] * len(QUERIED))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         order = sort if sort in SORTABLE else "created"
         direction = "DESC" if descending else "ASC"
