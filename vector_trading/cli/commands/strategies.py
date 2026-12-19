@@ -313,11 +313,13 @@ def add(app: typer.Typer) -> None:
         return Result("vt.strategies.version.v1", document, _version_text(document))
 
     @cmd(strategies_app, "list", "vt.strategies.list.v1", group="strategies")
-    def strategies_list(env: Env) -> Result:
-        """Every strategy with its newest version."""
+    def strategies_list(env: Env, since: c.Since = None, until: c.Until = None) -> Result:
+        """Every strategy with its newest version and its latest fit inside the period."""
         from vector_trading.services.strategies import versions
 
-        document = versions.listing(env.settings, _paper_sessions(env))
+        low = c.created_bound(since, "--since") if since is not None else None
+        high = c.created_bound(until, "--until", end=True) if until is not None else None
+        document = versions.listing(env.settings, _paper_sessions(env), low, high)
         rows = [
             {
                 "name": item["name"],
@@ -326,7 +328,9 @@ def add(app: typer.Typer) -> None:
                 "dataset": item["newest"]["dataset"],
                 "members": item["newest"]["members"],
                 "method": item["newest"]["method"],
-                "line": metrics_line.text(item["newest"]["metrics"]),
+                "line": metrics_line.text(item["fit_in_window"]["metrics"])
+                if item["fit_in_window"]
+                else "No fit in this period",
             }
             for item in document["items"]
         ]
@@ -343,6 +347,24 @@ def add(app: typer.Typer) -> None:
             ],
         )
         return Result("vt.strategies.list.v1", document, text)
+
+    @cmd(
+        strategies_app, "method-templates", "vt.strategies.method_templates.v1", group="strategies"
+    )
+    def strategies_method_templates(env: Env) -> Result:
+        """Methods written as code to start from: text only, never run."""
+        from vector_trading.services.strategies import method_templates
+
+        document = {"items": method_templates.TEMPLATES}
+        text = render.table(
+            document["items"],
+            [("id", "Template", "l"), ("group", "Group", "l"), ("summary", "", "l")],
+        )
+        return Result(
+            "vt.strategies.method_templates.v1",
+            document,
+            render.join(text, "Not run: text to start from."),
+        )
 
     @cmd(strategies_app, "show", "vt.strategies.show.v1", group="strategies")
     def strategies_show(

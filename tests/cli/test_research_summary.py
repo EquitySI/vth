@@ -156,3 +156,44 @@ def test_the_window_values_are_bound_not_spliced(home: Path) -> None:
     data = research_summary.summary(settings, None, "' OR 1=1 --")
     assert data["runs"]["in_window"] == 0
     assert data["runs"]["total"] == 7
+
+
+def _versions(home: Path, strategy: str, profiles: list[str]) -> None:
+    """A strategy whose versions pin ``profiles``, oldest first (a version never changes)."""
+    conn = sqlite3.connect(load_settings({"VT_HOME": str(home)}).db_path)
+    created = "2026-02-20T00:00:00Z"
+    conn.execute("INSERT INTO strategies (name, created) VALUES (?, ?)", (strategy, created))
+    for number, profile in enumerate(profiles, start=1):
+        conn.execute(
+            "INSERT INTO strategy_versions (strategy, version, created, created_by, fit_run, "
+            "pins_json) VALUES (?, ?, ?, 'test', 'r06', ?)",
+            (strategy, number, created, json.dumps({"profile": {"id": profile}})),
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_profiles_in_use_count_the_window_s_runs_and_the_strategies_newest_versions(
+    home: Path, vth: Callable[..., Any]
+) -> None:
+    conn = sqlite3.connect(load_settings({"VT_HOME": str(home)}).db_path)
+    conn.execute("UPDATE runs SET profile='p2' WHERE id='r07'")
+    conn.commit()
+    conn.close()
+    _versions(home, "wide", ["p1", "p2"])  # version 1 is not what the strategy uses now
+    february = _data(vth("--since", "2026-02-01", "--until", "2026-02-28", "--json"))
+    assert february["profiles"] == [
+        {"id": "p1", "runs": 5, "strategies": 0},
+        {"id": "p2", "runs": 0, "strategies": 1},
+    ]
+    every = _data(vth("--json"))
+    assert every["profiles"] == [
+        {"id": "p1", "runs": 6, "strategies": 0},
+        {"id": "p2", "runs": 1, "strategies": 1},
+    ]
+    text = vth("--since", "2026-02-01", "--until", "2026-02-28")
+    assert text.exit_code == 0 and "p1 (5 runs, 0 strategies)" in text.stdout
+
+
+def test_no_profile_in_use_is_an_empty_list(home: Path, vth: Callable[..., Any]) -> None:
+    assert _data(vth("--since", "2027-01-01", "--json"))["profiles"] == []

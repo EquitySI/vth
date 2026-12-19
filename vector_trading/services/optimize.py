@@ -1069,9 +1069,11 @@ def run_optimization(
     with its ``error`` and the sweep goes on. The prefix pre-check runs on the first combination
     before the sweep and on the best-ranked one after it (once when they are the same); a
     failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. Equity
-    and trades of the top ``top_k_artifacts`` steps are stored as artifacts. Every step is stored
-    in the run's end update in the ``steps`` series that the readers read, and each parameter set
-    as a ``run_steps`` row with the seconds it took (Spec 12 section 5.3, :func:`_step_rows`).
+    and trades of the top ``top_k_artifacts`` steps are stored as artifacts. Each step is written
+    as a ``run_steps`` row as it ends (:meth:`Store.add_step`), so the trials can be read while
+    the run runs; the run's end update stores every step in the ``steps`` series that the readers
+    read and writes the ranked rows again, one per parameter set with the seconds it took (Spec 12
+    section 5.3, :func:`_step_rows`). A walk-forward run writes its rows at the end only.
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
@@ -1152,6 +1154,7 @@ def run_optimization(
         dataset_fingerprint=info["fingerprint"], profile=profile_id,
         config_hash=key[0] if key else None, config_json=key[1] if key else None,
         engine_version=backtest_service.engine_version(),
+        diagnostics={"combinations": len(combos)},
     )  # fmt: skip
     try:
         if failure is not None:
@@ -1295,6 +1298,9 @@ def run_optimization(
         def keep(row: dict[str, Any], results: dict[str, Any], took: float) -> None:
             steps.append(row)
             seconds[row["index"]] = took
+            tag = backtest_service.params_hash(row["params"])
+            text = backtest_service.canonical_json(row["params"])
+            store.add_step(run_id, step_row(row, tag, text, took))
             if top_k and row["error"] is None:
                 kept.append((_rank_key(row), results))
                 kept.sort(key=lambda pair: pair[0])

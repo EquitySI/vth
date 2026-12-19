@@ -766,3 +766,192 @@ def test_a_signal_cancels_a_jobs_4_sweep_with_exit_4(
     finally:
         conn.close()
     assert [r[1] for r in rows] == ["cancelled"] and series == 0
+
+
+# ---- trials written while the sweep runs (issue 902) ------------------------------------------
+
+
+def _table(settings: Settings, run_id: str) -> list[dict[str, Any]]:
+    """The ``run_steps`` rows of a run without the seconds each step took."""
+    conn = sqlite3.connect(settings.db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT * FROM run_steps WHERE run_id=? ORDER BY idx", (run_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [{k: v for k, v in dict(r).items() if k not in ("run_id", "seconds")} for r in rows]
+
+
+def _end_only(store: Store) -> Any:
+    """The store as the sweep saw it before issue 902: no row until the end update."""
+    patch = pytest.MonkeyPatch()
+    patch.setattr(store, "add_step", lambda run_id, row: None)
+    return patch
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_the_rows_written_while_running_end_as_the_rows_of_the_end_only_path(
+    settings: Settings, store: Store, case: str
+) -> None:
+    request = _request(**CASES[case])
+    live = optimize_service.run_optimization(settings, store, dict(request), jobs=4)
+    patch = _end_only(store)
+    try:
+        old = optimize_service.run_optimization(settings, store, dict(request), jobs=1)
+    finally:
+        patch.undo()
+    rows = _table(settings, live["run_id"])
+    assert rows == _table(settings, old["run_id"])
+    assert len(rows) == len({r["params_hash"] for r in rows})
+    ranks = {s["index"]: s["rank"] for s in _steps(store, live["run_id"])}
+    assert all(r["rank"] == ranks[r["idx"]] for r in rows)
+    assert _stored(settings, store, live["run_id"]) == _stored(settings, store, old["run_id"])
+
+
+def test_a_repeated_parameter_set_has_one_row_while_running_and_at_the_end(
+    settings: Settings, store: Store
+) -> None:
+    grid = {"window": [5, 10, 5, 20, 10, 5]}
+    counts: list[int] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage == "search":
+            counts.append(len(store.trials("o_repeat01")))
+
+    optimize_service.run_optimization(
+        settings, store, _request(grid=grid), progress=progress, run_id="o_repeat01", jobs=1
+    )
+    assert counts == [0, 1, 2, 2, 3, 3]
+    assert [r["idx"] for r in _table(settings, "o_repeat01")] == [0, 1, 3]
+
+
+def test_sweeps_on_several_threads_write_one_store_and_a_reader_sees_no_duplicate(
+    settings: Settings, store: Store
+) -> None:
+    """Four sweeps of four threads each write their trials into one store while a reader
+    thread reads them; every run ends with the rows of the same sweep run alone."""
+    grids = [
+        {"window": [5, 10, 13, 20, 30, 40][: 3 + n], "mode": ["fast", "slow"]} for n in (0, 1, 2, 3)
+    ]
+    ids = [f"o_many000{n}" for n in range(4)]
+    stop = threading.Event()
+    problems: list[str] = []
+    seen: dict[str, int] = dict.fromkeys(ids, 0)
+
+    def read() -> None:
+        while not stop.is_set():
+            for run_id in ids:
+                try:
+                    trials = store.trials(run_id)
+                except Exception as exc:  # every failure is reported below
+                    problems.append(f"{type(exc).__name__}: {exc}")
+                    continue
+                indexes = [t["index"] for t in trials]
+                if len(indexes) != len(set(indexes)):
+                    problems.append(f"{run_id} repeats a step: {indexes}")
+                seen[run_id] = max(seen[run_id], len(indexes))
+
+    def sweep(grid: dict[str, Any], run_id: str) -> None:
+        try:
+            optimize_service.run_optimization(
+                settings, store, _request(grid=grid), run_id=run_id, jobs=4
+            )
+        except BaseException as exc:  # every failure is reported below
+            problems.append(f"{run_id}: {type(exc).__name__}: {exc}")
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    writers = [threading.Thread(target=sweep, args=pair) for pair in zip(grids, ids, strict=True)]
+    for writer in writers:
+        writer.start()
+    for writer in writers:
+        writer.join(timeout=300)
+    stop.set()
+    reader.join(timeout=60)
+    assert problems == []
+    assert not reader.is_alive() and not any(w.is_alive() for w in writers)
+    for grid, run_id in zip(grids, ids, strict=True):
+        assert store.get_run(run_id)["state"] == "succeeded"
+        patch = _end_only(store)
+        try:
+            alone = optimize_service.run_optimization(settings, store, _request(grid=grid))
+        finally:
+            patch.undo()
+        assert _table(settings, run_id) == _table(settings, alone["run_id"])
+        assert seen[run_id] == len(_table(settings, run_id))
+
+
+def test_a_store_opened_again_mid_sweep_leaves_no_duplicate_step(
+    settings: Settings, store: Store
+) -> None:
+    """Opening the store again (a restart, or another process) marks the running sweep
+    interrupted and drops its rows; the sweep stops writing rows, and its end update writes
+    each step once."""
+    grid = {"window": [5, 10, 13, 20, 30, 40]}
+    counts: list[tuple[str, int]] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage != "search":
+            return
+        if label.startswith("4/"):
+            Store(settings.db_path).close()
+        run = store.get_run("o_reopen01")
+        counts.append((run["state"], len(store.trials("o_reopen01"))))
+
+    optimize_service.run_optimization(
+        settings, store, _request(grid=grid), progress=progress, run_id="o_reopen01", jobs=2
+    )
+    states = [state for state, _ in counts]
+    assert states[:3] == ["running"] * 3 and set(states[3:]) == {"failed"}
+    assert [n for state, n in counts if state == "failed"] == [0] * len(states[3:])
+    assert store.get_run("o_reopen01")["state"] == "succeeded"
+    rows = _table(settings, "o_reopen01")
+    assert [r["idx"] for r in rows] == list(range(6))
+    patch = _end_only(store)
+    try:
+        old = optimize_service.run_optimization(settings, store, _request(grid=grid), jobs=1)
+    finally:
+        patch.undo()
+    assert rows == _table(settings, old["run_id"])
+
+
+def test_a_run_killed_mid_sweep_leaves_no_row_on_the_next_open(home: Path) -> None:
+    """A process killed after some trials were written: the next open marks the run failed and
+    keeps none of its rows, so a new run of the grid writes each step once."""
+    settings = _settings(home, max_jobs=2)
+    script = (
+        "import os, sys\n"
+        "from vector_trading.host import registry\n"
+        "from vector_trading.services import optimize\n"
+        "from vector_trading.services.settings import load_settings\n"
+        "from vector_trading.services.store import Store\n"
+        "registry._unsafe_granted = True\n"
+        f"registry.discover_alphas(__import__('pathlib').Path({str(home / 'alphas')!r}), "
+        "unsafe_imports=True)\n"
+        f"settings = load_settings({{'VT_HOME': {str(home)!r}}}).ensure()\n"
+        "store = Store(settings.db_path)\n"
+        "def progress(stage, percent, label):\n"
+        "    if stage == 'search' and label.startswith('4/'):\n"
+        "        os.kill(os.getpid(), 9)\n"
+        f"optimize.run_optimization(settings, store, {_request(grid={'window': [5, 10, 20, 30, 40]})!r}, "
+        "progress=progress, run_id='o_killed01', jobs=1)\n"
+    )
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    done = subprocess.run(
+        [sys.executable, "-c", script], env=environ, capture_output=True, text=True, timeout=600
+    )
+    assert done.returncode == -signal.SIGKILL, done.stderr
+    assert len(_table(settings, "o_killed01")) == 3
+    reopened = Store(settings.db_path)
+    try:
+        run = reopened.get_run("o_killed01")
+        assert (run["state"], run["error"]) == ("failed", "interrupted")
+        assert _table(settings, "o_killed01") == []
+        again = optimize_service.run_optimization(
+            settings, reopened, _request(grid={"window": [5, 10, 20, 30, 40]}), jobs=2
+        )
+    finally:
+        reopened.close()
+    assert [r["idx"] for r in _table(settings, again["run_id"])] == list(range(5))

@@ -5,6 +5,7 @@ an equity table may carry a chart index in ``run_series.chart`` (version 3)."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -31,6 +32,8 @@ from vector_trading.services.store_migrate import migrate as migrate
 MIN_PREFIX = 4
 
 SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
+#: The columns ``runs list --query`` looks in.
+QUERIED = ("id", "alpha", "dataset", "profile")
 
 #: The kinds the store writes (Spec 12 section 5.2). ``optimization`` is what optimizations
 #: still write; ``optimize`` is its alias. A strategy fit and a look at its holdout are the
@@ -59,6 +62,25 @@ INSERT INTO run_steps (
 )
 """
 
+#: One finished step of a running optimization: written only while its run is ``running``, and a
+#: step already written (same ``idx`` or ``params_hash``) is kept as it is.
+ADD_STEP = """
+INSERT OR IGNORE INTO run_steps (
+    run_id, idx, params_hash, params_json, error, eligible, rank, seconds,
+    sharpe_ratio, sortino_ratio, calmar_ratio, cagr, total_return, annual_volatility,
+    max_drawdown, win_rate, profit_factor, trades, turnover, fee_rate, metrics_json,
+    test_sharpe_ratio, test_cagr, test_total_return, test_max_drawdown, test_trades,
+    test_metrics_json
+)
+SELECT
+    :run_id, :idx, :params_hash, :params_json, :error, :eligible, :rank, :seconds,
+    :sharpe_ratio, :sortino_ratio, :calmar_ratio, :cagr, :total_return, :annual_volatility,
+    :max_drawdown, :win_rate, :profit_factor, :trades, :turnover, :fee_rate, :metrics_json,
+    :test_sharpe_ratio, :test_cagr, :test_total_return, :test_max_drawdown, :test_trades,
+    :test_metrics_json
+WHERE EXISTS (SELECT 1 FROM runs WHERE id = :run_id AND state = 'running')
+"""
+
 
 def new_run_id() -> str:
     """A new run id: 16 random hex characters (Spec 12 section 5.2)."""
@@ -81,6 +103,24 @@ def _check_page(page: int, page_size: int) -> None:
         raise ConfigError(f"page and page size start at 1, got {page} and {page_size}.")
 
 
+def _trial(row: sqlite3.Row, objective: str) -> dict[str, Any]:
+    """A ``run_steps`` row as the step record of the ``steps`` series."""
+    train = json.loads(row["metrics_json"]) if row["error"] is None else None
+    test = json.loads(row["test_metrics_json"]) if row["test_metrics_json"] else None
+    return {
+        "index": row["idx"],
+        "params": json.loads(row["params_json"]),
+        "error": row["error"],
+        "train": (train or {}).get(objective),
+        "test": (test or {}).get(objective),
+        "train_metrics": train,
+        "test_metrics": test,
+        "trades": row["trades"],
+        "eligible": bool(row["eligible"]),
+        "rank": row["rank"],
+    }
+
+
 class Store:
     """Thread-safe access to the runs database."""
 
@@ -95,6 +135,9 @@ class Store:
         with self._tx() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA foreign_keys=ON")
+            c.execute(
+                "DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE state='running')"
+            )
             c.execute("UPDATE runs SET state='failed', error='interrupted' WHERE state='running'")
 
     def close(self) -> None:
@@ -124,7 +167,7 @@ class Store:
             c.execute(
                 "INSERT INTO runs (id, kind, alpha, source_hash, dataset, dataset_fingerprint, "
                 "profile, state, created, request_json, config_hash, config_json, "
-                "engine_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "engine_version, diagnostics_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     run_id,
                     kind,
@@ -139,6 +182,7 @@ class Store:
                     facts.get("config_hash"),
                     facts.get("config_json"),
                     facts.get("engine_version"),
+                    json.dumps(facts["diagnostics"]) if facts.get("diagnostics") else None,
                 ),
             )
             alpha_sources.record_run(  # Spec 40 section 8.2, in the run's own transaction
@@ -174,8 +218,9 @@ class Store:
         steps: list[dict[str, Any]] | None = None,
     ) -> None:
         """The end update of a run (Spec 12 section 5.1, step 2) in one transaction: its state
-        and results, its series, its artifacts and its ``run_steps`` rows. Once committed, a
-        ``succeeded`` or ``failed`` run raises its alert (Spec 30 section 14.5)."""
+        and results, its series, its artifacts and its ``run_steps`` rows, which replace the
+        rows :meth:`add_step` wrote while it ran. Once committed, a ``succeeded`` or ``failed``
+        run raises its alert (Spec 30 section 14.5)."""
         blobs = series_forms.encoded(series or {})
         with self._tx() as c:
             c.execute(
@@ -203,6 +248,7 @@ class Store:
                     "artifact_type, format, blob) VALUES (?,?,?,?,?,?)",
                     (run_id, params_hash, variant, artifact_type, fmt, data),
                 )
+            c.execute("DELETE FROM run_steps WHERE run_id=?", (run_id,))
             c.executemany(INSERT_STEP, ({"run_id": run_id, **row} for row in steps or []))
             run = c.execute("SELECT kind, alpha, dataset FROM runs WHERE id=?", (run_id,))
             facts = run.fetchone()
@@ -298,12 +344,14 @@ class Store:
         since: str | None = None,
         exclude: Sequence[str] = (),
         until: str | None = None,
+        query: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         """One page of runs and the count of all that match.
 
         ``since`` and ``until`` are ``created`` values (``YYYY-MM-DDTHH:MM:SSZ``): only runs
         created at or after ``since`` and at or before ``until`` match. Runs of a kind in
-        ``exclude`` are in neither the page nor the count.
+        ``exclude`` are in neither the page nor the count. ``query`` is text found, ignoring
+        case, in the run's id, alpha, dataset or profile (``%`` and ``_`` are plain text).
         """
         _check_page(page, page_size)
         where, args = [], []
@@ -326,6 +374,10 @@ class Store:
         if exclude:
             where.append(f"kind NOT IN ({','.join('?' * len(exclude))})")
             args.extend(exclude)
+        if query:
+            found = "%" + re.sub(r"([\\%_])", r"\\\1", query.lower()) + "%"
+            where.append("(" + " OR ".join(f"lower({c}) LIKE ? ESCAPE '\\'" for c in QUERIED) + ")")
+            args.extend([found] * len(QUERIED))
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         order = sort if sort in SORTABLE else "created"
         direction = "DESC" if descending else "ASC"
@@ -460,6 +512,28 @@ class Store:
         ordered = valued + missing
         start = (page - 1) * page_size
         return len(ordered), ordered[start : start + page_size]
+
+    def add_step(self, run_id: str, row: dict[str, Any]) -> None:
+        """Write one finished step of a running optimization as its ``run_steps`` row (no rank
+        yet). Nothing is written once the run is no longer ``running``, and a step already
+        written, by its index or its parameter set, is kept."""
+        with self._tx() as c:
+            c.execute(ADD_STEP, {"run_id": run_id, **row})
+
+    def trials(self, run_id: str) -> list[dict[str, Any]]:
+        """The ``run_steps`` rows of a run as step records, in index order: while an
+        optimization runs, the steps it has finished, unranked; ``train`` and ``test`` are
+        the values of the objective of its request."""
+        with self._tx() as c:
+            found = self._resolve(c, run_id)
+            run = c.execute("SELECT request_json FROM runs WHERE id=?", (found,)).fetchone()
+            rows = c.execute(
+                "SELECT * FROM run_steps WHERE run_id=? ORDER BY idx", (found,)
+            ).fetchall()
+        if run is None:
+            return []
+        objective = json.loads(run["request_json"]).get("objective") or "sharpe_ratio"
+        return [_trial(row, objective) for row in rows]
 
     def get_step(self, run_id: str, rank: int) -> dict[str, Any] | None:
         """The step of an optimization with this rank, or ``None``."""
