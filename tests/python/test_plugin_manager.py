@@ -2051,13 +2051,14 @@ class _Real:
 
 def _pip_venv(venv: Path) -> Path:
     """The throwaway venv the real-pip tests install into, with pip in it: ``python -m venv``
-    (it needs ``ensurepip``, which a uv-managed Python lacks), else ``uv venv --seed``. The
+    (it needs ``ensurepip``, which a uv-managed Python may lack), else ``uv venv --seed --offline``. The
     failure names both, so a machine without either says what setup it needs."""
     tried = []
     commands = [[sys.executable, "-m", "venv", str(venv)]]
     uv = shutil.which("uv")
     if uv is not None:
-        commands.append([uv, "venv", "--seed", "--python", sys.executable, str(venv)])
+        # --offline: the seed comes from uv's cache, so the fallback contacts no index
+        commands.append([uv, "venv", "--seed", "--offline", "--python", sys.executable, str(venv)])
     for command in commands:
         shutil.rmtree(venv, ignore_errors=True)
         done = subprocess.run(
