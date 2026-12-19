@@ -22,23 +22,7 @@ from vector_trading.connectors.base import Connector
 from vector_trading.connectors.models import Constraints
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS
-from vector_trading.services.execution.algos.base import (
-    EXEC_CONTRACT_REVISION,
-    ExecutionAlgo,
-)
-from vector_trading.services.execution.models import (
-    Decision,
-    Finish,
-    ParentOrder,
-    ParentState,
-    Refuse,
-    Send,
-    Slice,
-    Snapshot,
-    Wait,
-)
 from vector_trading.services.sources.base import (
-    DATASET_SCHEMA,
     SOURCE_CONTRACT_REVISION,
     SOURCE_MIN_CONTRACT_REVISION,
     Bar,
@@ -53,7 +37,61 @@ from vector_trading.services.sources.base import (
 
 if TYPE_CHECKING:
     from vector_trading.extensions.catalog import Catalog
+    from vector_trading.services.execution.algos.base import (
+        EXEC_CONTRACT_REVISION,
+        ExecutionAlgo,
+    )
+    from vector_trading.services.execution.models import (
+        Decision,
+        Finish,
+        ParentOrder,
+        ParentState,
+        Refuse,
+        Send,
+        Slice,
+        Snapshot,
+        Wait,
+    )
     from vector_trading.services.settings import Settings
+    from vector_trading.services.sources.base import DATASET_SCHEMA
+
+#: Names read from their own module on first use, so importing this module loads neither the
+#: execution engine nor polars: name -> (module under ``vector_trading``, its name there).
+_LAZY: Final[dict[str, tuple[str, str]]] = {
+    "DATASET_SCHEMA": ("services.sources.base", "DATASET_SCHEMA"),
+    "EXECUTION_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
+    "EXEC_CONTRACT_REVISION": ("services.execution.algos.base", "EXEC_CONTRACT_REVISION"),
+    "ExecutionAlgo": ("services.execution.algos.base", "ExecutionAlgo"),
+    **{
+        name: ("services.execution.models", name)
+        for name in (
+            "Decision",
+            "Finish",
+            "ParentOrder",
+            "ParentState",
+            "Refuse",
+            "Send",
+            "Slice",
+            "Snapshot",
+            "Wait",
+        )
+    },
+}
+
+
+def __getattr__(name: str) -> Any:
+    found = _LAZY.get(name)
+    if found is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = __import__(f"vector_trading.{found[0]}", fromlist=[found[1]])
+    value = getattr(module, found[1])
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_LAZY})
+
 
 __all__ = [
     "CATALOG_KINDS",
@@ -253,7 +291,9 @@ JS_LIST_ITEM_FIELDS: Final = (
 )
 
 #: The execution contract this core implements (Spec 35 section 12); a package declares exactly it.
-EXECUTION_CONTRACT_REVISION: Final = EXEC_CONTRACT_REVISION
+#: Read from the execution engine on first use (``_LAZY``).
+if TYPE_CHECKING:
+    EXECUTION_CONTRACT_REVISION: Final = EXEC_CONTRACT_REVISION
 
 
 def supported_revisions(kind: Kind) -> tuple[int, int]:
@@ -261,7 +301,8 @@ def supported_revisions(kind: Kind) -> tuple[int, int]:
     if kind == "source":
         return SOURCE_MIN_CONTRACT_REVISION, SOURCE_CONTRACT_REVISION
     if kind == "execution":
-        return EXEC_CONTRACT_REVISION, EXEC_CONTRACT_REVISION
+        revision: int = __getattr__("EXEC_CONTRACT_REVISION")
+        return revision, revision
     return CONNECTOR_MIN_CONTRACT_REVISION, CONNECTOR_CONTRACT_REVISION
 
 

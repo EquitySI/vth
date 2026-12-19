@@ -22,12 +22,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-import polars as pl
-
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.intervals import label as interval_label
+from vector_trading.lazy import polars as pl
 from vector_trading.services import data_cache, data_errors
 from vector_trading.services.settings import Settings
 

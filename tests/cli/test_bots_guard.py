@@ -519,3 +519,129 @@ def test_guard_schedule_origin_refuses_and_audits(tmp_path: Path) -> None:
     run_line = next(entry for entry in refused if entry["command"] == "bots schedules run")
     assert run_line["target"] == "analyst"
     assert run_line["code"] == "BOT_FORBIDDEN"
+
+
+#: (bot, origin, argv): allowed, confirm and deny decisions of the worker and chief scopes.
+PARITY_CASES: list[tuple[str, str | None, list[str]]] = [
+    ("analyst", None, ["bots", "show", "analyst", "--json"]),
+    ("analyst", None, ["bots", "show", "father", "--json"]),
+    ("analyst", None, ["bots", "list"]),
+    ("analyst", None, ["runs", "list", "--json"]),
+    ("analyst", None, ["version", "--json"]),
+    ("analyst", None, ["--version"]),
+    ("isolated", None, ["runs", "list", "--json"]),
+    ("father", None, ["bots", "list", "--json"]),
+    ("father", None, ["paper", "start", "--alpha", "momentum", "--feed", "replay:sample_panel"]),
+    ("father", None, ["bots", "delete", "analyst", "--purge", "--json"]),
+    ("father", "remote", ["bots", "create", "scout", "--json"]),
+    ("father", None, ["runs", "export", "x", "--out", "x.json"]),
+    ("father", None, ["no-such-command"]),
+]
+
+#: The entry point as it was before the index: every command module imported first and the
+#: whole tree built for the run.
+_WHOLE_TREE_MAIN = """
+import sys
+from vector_trading.cli import main
+main._whole()
+main.app_for = lambda argv: main.app
+sys.argv = ["vth", *sys.argv[1:]]
+main.main()
+"""
+
+
+def _run_whole(*args: str, home: Path, bot_id: str, origin: str | None) -> Any:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(home)
+    env["VT_BOT_ID"] = bot_id
+    env.pop("VT_BOT_ORIGIN", None)
+    if origin is not None:
+        env["VT_BOT_ORIGIN"] = origin
+    return subprocess.run(
+        [sys.executable, "-c", _WHOLE_TREE_MAIN, *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_guard_decisions_are_the_same_with_and_without_the_index(tmp_path: Path) -> None:
+    """Allowed, confirm and deny answers of the guard, under ``VT_BOT_ID``, are the same when a
+    run imports only its word's modules as when it imports every command module first."""
+    (tmp_path / "lazy").mkdir()
+    (tmp_path / "whole").mkdir()
+    lazy_home, _ = _setup_home(tmp_path / "lazy")
+    whole_home, _ = _setup_home(tmp_path / "whole")
+    codes = set()
+    for bot, origin, argv in PARITY_CASES:
+        lazy = _run_pbt(*argv, home=lazy_home, bot_id=bot, origin=origin)
+        whole = _run_whole(*argv, home=whole_home, bot_id=bot, origin=origin)
+        assert (lazy.returncode, lazy.stdout, lazy.stderr) == (
+            whole.returncode,
+            whole.stdout,
+            whole.stderr,
+        ), (bot, origin, argv)
+        codes.add(lazy.returncode)
+    assert {0, 1} <= codes
+    kinds = lambda home: [  # noqa: E731
+        (e["kind"], e["command"], e["code"], e["ok"])
+        for e in BotAudit(bots_root(home), _clock).read(limit=200)
+    ]
+    assert kinds(lazy_home) == kinds(whole_home)
+
+
+_PARTIAL_SCOPES = """
+import json, sys
+from vector_trading.cli import main, runner
+from vector_trading.services.bots import scopes as bot_scopes
+from vector_trading.services.remote import scopes as remote_scopes
+main.install(["core"])
+before = runner.REGISTRY.complete
+argvs = json.loads(sys.argv[1])
+paths = [list(bot_scopes.resolve_command_path(a)) for a in argvs]
+rules = remote_scopes.SCOPES["mobile"]
+remote = []
+for argv in argvs:
+    try:
+        remote.append(remote_scopes.parse(argv, rules).path)
+    except Exception as exc:
+        remote.append(type(exc).__name__)
+print(json.dumps({"before": before, "paths": paths, "remote": remote}))
+"""
+
+
+def test_scopes_read_the_whole_registry_after_a_run_registered_one_word(tmp_path: Path) -> None:
+    """A process that registered only ``version`` resolves command paths, in the bot and the
+    remote scopes, exactly as one that registered every command: the ``complete`` flag."""
+    from vector_trading.cli.main import root_command
+    from vector_trading.services.bots import scopes as bot_scopes
+    from vector_trading.services.remote import scopes as remote_scopes
+
+    argvs = [argv for _, _, argv in PARITY_CASES] + [["bots", "schedules", "run", "x"]]
+    root_command()
+    expected_paths = [list(bot_scopes.resolve_command_path(a)) for a in argvs]
+    expected_remote = []
+    for argv in argvs:
+        try:
+            expected_remote.append(remote_scopes.parse(argv, remote_scopes.SCOPES["mobile"]).path)
+        except Exception as exc:
+            expected_remote.append(type(exc).__name__)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(tmp_path)
+    env.pop("VT_BOT_ID", None)
+    done = subprocess.run(
+        [sys.executable, "-c", _PARTIAL_SCOPES, json.dumps(argvs)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    report = json.loads(done.stdout)
+    assert report["before"] is False
+    assert report["paths"] == expected_paths
+    assert report["remote"] == expected_remote
+    assert ["bots schedules run", 3] in report["paths"]

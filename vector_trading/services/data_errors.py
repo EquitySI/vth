@@ -12,9 +12,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import polars as pl
-
 from vector_trading.errors import DataError
+from vector_trading.lazy import polars as pl
 
 __all__ = ["collected", "not_found", "plain", "reading", "unreadable"]
 

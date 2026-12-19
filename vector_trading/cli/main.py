@@ -1,53 +1,29 @@
 """``vth``: the command line of Vector Trading Harness and the only interface of the core.
 
 Text is the default output; ``--json`` prints one envelope and ``--ndjson`` prints events
-(Spec 28). This module builds the command tree and imports nothing heavy: the compiled engine
-and the services load when a command runs.
+(Spec 28). A run imports only the command modules of the word it names, as the generated
+:mod:`vector_trading.cli.command_index` lists them; :func:`root_command` builds the whole tree for
+the gateway, the worker, dispatch and the scope checks. The compiled engine and the services load
+when a command runs.
 """
 
 import copy
 import importlib
 import inspect
 import sys
+import threading
 import types
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 import typer
-from typer.core import TyperGroup
+from typer.core import TyperCommand, TyperGroup
 
 from vector_trading.cli import runner
-from vector_trading.cli.commands import (
-    alerts,
-    alphas,
-    backtests,
-    bots,
-    chat,
-    connectors,
-    core,
-    data,
-    data_cache,  # noqa: F401  (adds "data cache" to the data group on import)
-    data_markets,  # noqa: F401  (adds "data markets" to the data group on import)
-    data_sql,  # noqa: F401  (adds "data sql" and "data export" on import)
-    departments,
-    examples,
-    export,
-    jobs,
-    live,
-    nodes,
-    paper,
-    plugins,
-    profiles,
-    remote,
-    research,
-    runs,
-    schedule_runs,
-    schedules,
-    serve,
-    strategies,
-    worker,
-)
-from vector_trading.cli.commands import exec as exec_
 from vector_trading.product import ALIAS_UNTIL, LEGACY_PROG, PRODUCT, PROG
+
+if TYPE_CHECKING:
+    from vector_trading.cli.command_index import Entry
 
 
 class _RootGroup(TyperGroup):
@@ -159,9 +135,10 @@ def _defer_param(param: Any, build: Any, typer_param: Any) -> None:
 
 class _FirstValue:
     """The coercion of one parameter until its first value that is not ``None``: ``None``
-    stays ``None`` (as Typer's own coercion answers it, see :func:`_answers_none_untouched`);
-    any other value, and any other use, builds Typer's own coercion of the parameter, keeps it
-    on the parameter and hands the call to it unchanged."""
+    stays ``None`` (as Typer's own coercion answers it, see :func:`_answers_none_untouched`),
+    and so does a plain default (:func:`_plain_default`); any other value, and any other use,
+    builds Typer's own coercion of the parameter, keeps it on the parameter and hands the call to
+    it unchanged."""
 
     __slots__ = ("_build", "_param")
 
@@ -177,13 +154,95 @@ class _FirstValue:
     def coerce(self, value: Any, *args: Any, **kwargs: Any) -> Any:
         if value is None:
             return None
+        if _plain_default(self._param, value, kwargs.get("ctx")):
+            return value
         return self._own().coerce(value, *args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._own(), name)
 
 
-app = typer.Typer(
+_PLAIN = (str, int, float, bool)
+
+
+def _plain_default(param: Any, value: Any, ctx: Any) -> bool:
+    """Whether ``value`` is the parameter's own default, a ``str``, ``int``, ``float`` or ``bool``
+    of exactly the declared type, inside its range if it has one, with no choice, path, file,
+    parser or click type: Typer's coercion would hand it back unchanged, so it needs no pydantic
+    adapter."""
+    try:
+        if type(value) not in _PLAIN or ctx is None:
+            return False
+        source = ctx.get_parameter_source(param.name)
+        if getattr(source, "name", None) != "DEFAULT":
+            return False
+        descriptor = param.type_descriptor
+        if descriptor.annotation is not type(value):
+            return False
+        if descriptor.is_choice or descriptor.is_path or descriptor.is_file:
+            return False
+        info = descriptor.parameter_info
+        if descriptor.is_ranged and not _inside(value, info):
+            return False
+        if getattr(info, "parser", None) is not None:
+            return False
+        return getattr(info, "click_type", None) is None
+    except Exception:  # a Typer whose descriptor reads otherwise keeps its own coercion
+        return False
+
+
+def _inside(value: Any, info: Any) -> bool:
+    """Whether ``value`` lies in the closed range of ``info`` (``min``, ``max``)."""
+    if getattr(info, "min_open", False) or getattr(info, "max_open", False):
+        return False
+    low, high = info.min, info.max
+    return (low is None or value >= low) and (high is None or value <= high)
+
+
+class _LazyRootGroup(_RootGroup):
+    """The root group of a run that names no command of the index (no arguments, ``--help``, an
+    unknown word): every word of ``command_index`` stands in as a placeholder with the short
+    help of the real command, so help, usage errors and their suggestions read as those of the
+    whole tree. A placeholder the run resolves after all (``vth -- version``) is built first."""
+
+    def __init__(self, **attrs: Any) -> None:
+        super().__init__(**attrs)
+        built = dict(self.commands)
+        ordered: dict[str, Any] = {}
+        for word, entry in _index().COMMANDS.items():
+            ordered[word] = built.pop(word, None) or _placeholder(word, entry)
+        ordered.update(built)
+        self.commands = ordered
+
+    def resolve_command(self, ctx: Any, args: list[str]) -> Any:
+        if args and isinstance(self.commands.get(args[0]), _Placeholder):
+            self.commands[args[0]] = _built(args[0])
+        return super().resolve_command(ctx, args)
+
+
+class _Placeholder(TyperCommand):
+    """A word of the index that is not built: it carries only what the root help shows."""
+
+
+def _index() -> Any:
+    """The generated index, imported here so that a broken one never stops
+    ``scripts/export_cli_commands.py``, which writes it from :func:`root_command`."""
+    return importlib.import_module("vector_trading.cli.command_index")
+
+
+def _placeholder(word: str, entry: "Entry") -> _Placeholder:
+    return _Placeholder(
+        name=word,
+        callback=None,
+        help=entry.help,
+        short_help=entry.short_help,
+        hidden=entry.hidden,
+        deprecated=entry.deprecated,
+        rich_help_panel=entry.panel,
+    )
+
+
+_app = typer.Typer(
     name=PROG,
     help=f"{PRODUCT}: backtest alphas, manage data and run paper trading.",
     no_args_is_help=True,
@@ -191,65 +250,166 @@ app = typer.Typer(
     cls=_RootGroup,
 )
 
-core.add(app)
-backtests.add(app)
-alerts.add(app)
-alphas.add(app)
-profiles.add(app)
-runs.add(app)
-research.add(app)
-strategies.add(app)
-data.add(app)
-serve.add(app)
-paper.add(app)
-chat.add(app)
-remote.add(app)
-jobs.add(app)
-nodes.add(app)
-bots.add(app)
-schedules.add(bots.bots_app)
-schedule_runs.add(schedules.schedules_app)
-departments.add(app)
-connectors.add(app)
-live.add(app)
-exec_.add(app)
-export.add(app)
-examples.add(app)
-plugins.add(app)
-worker.add(app)
+#: Each command module and how it joins the tree, in the order of the whole tree: the Typer app
+#: its ``add`` takes (``"app"`` is the root, ``"bots.bots_app"`` the ``bots_app`` of the module
+#: ``bots``), or ``None`` for a module that adds its commands to another module's group when it
+#: is imported. A word's modules are all imported before any of them is added, as they were when
+#: this module imported every one of them.
+STEPS: tuple[tuple[str, str | None], ...] = (
+    ("core", "app"),
+    ("backtests", "app"),
+    ("alerts", "app"),
+    ("alphas", "app"),
+    ("profiles", "app"),
+    ("runs", "app"),
+    ("research", "app"),
+    ("strategies", "app"),
+    ("data", "app"),
+    ("data_cache", None),
+    ("data_markets", None),
+    ("data_sql", None),
+    ("serve", "app"),
+    ("paper", "app"),
+    ("chat", "app"),
+    ("remote", "app"),
+    ("jobs", "app"),
+    ("nodes", "app"),
+    ("bots", "app"),
+    ("schedules", "bots.bots_app"),
+    ("schedule_runs", "schedules.schedules_app"),
+    ("departments", "app"),
+    ("connectors", "app"),
+    ("live", "app"),
+    ("exec", "app"),
+    ("export", "app"),
+    ("examples", "app"),
+    ("plugins", "app"),
+    ("worker", "app"),
+)
+
+_PACKAGE = "vector_trading.cli.commands"
+_LOCK = threading.RLock()
+_installed: set[str] = set()
+#: id of each registered command or group of the root app -> the position of the step that
+#: added it, so the root lists its words in the order of the whole tree whatever was built first.
+_rank: dict[int, int] = {}
+
+
+def _target(path: str) -> typer.Typer:
+    if path == "app":
+        return _app
+    module, attribute = path.split(".")
+    found = getattr(importlib.import_module(f"{_PACKAGE}.{module}"), attribute)
+    if not isinstance(found, typer.Typer):
+        raise TypeError(f"{path} is not a Typer app")
+    return found
+
+
+def install(modules: Iterable[str]) -> None:
+    """Imports the named command modules and adds each to the tree once, in the tree's order."""
+    wanted = set(modules)
+    with _LOCK:
+        todo = [(i, s) for i, s in enumerate(STEPS) if s[0] in wanted and s[0] not in _installed]
+        loaded = {name: importlib.import_module(f"{_PACKAGE}.{name}") for _, (name, _t) in todo}
+        for position, (name, target) in todo:
+            if target is not None:
+                known = {id(c) for c in [*_app.registered_commands, *_app.registered_groups]}
+                loaded[name].add(_target(target))
+                for info in [*_app.registered_commands, *_app.registered_groups]:
+                    if id(info) not in known:
+                        _rank[id(info)] = position
+            _installed.add(name)
+        if todo:
+            _app.registered_commands.sort(key=lambda c: _rank.get(id(c), len(STEPS)))
+            _app.registered_groups.sort(key=lambda g: _rank.get(id(g), len(STEPS)))
+
+
+def _whole() -> typer.Typer:
+    """The root app with every command module added; the registry is then complete."""
+    with _LOCK:
+        install(name for name, _ in STEPS)
+        runner.REGISTRY.complete = True
+    return _app
+
+
+def __getattr__(name: str) -> Any:
+    """``app``: the root app of the whole tree, built on first use."""
+    if name == "app":
+        return _whole()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+runner.REGISTRY.fill = _whole
 
 
 def root_command() -> Any:
     """The command object of the whole tree (the gateway runs commands through it)."""
-    return typer.main.get_command(app)
+    return typer.main.get_command(_whole())
+
+
+def command_word(argv: list[str]) -> str | None:
+    """The word ``argv`` names after the options every command takes (``--json``, ``--home
+    PATH``, ...), or ``None`` when the next argument is another option or there is none."""
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        name = token.split("=", 1)[0]
+        takes_value = _index().ROOT_OPTIONS.get(name)
+        if takes_value is None:
+            return None if token.startswith("-") else token
+        i += 2 if takes_value and "=" not in token else 1
+    return None
+
+
+def _words(app: typer.Typer) -> dict[str, Any]:
+    """Name -> registered command or group of ``app``'s top level."""
+    found: dict[str, Any] = {}
+    for c in app.registered_commands:
+        found[c.name or typer.main.get_command_name(getattr(c.callback, "__name__", ""))] = c
+    for g in app.registered_groups:
+        if g.name:
+            found[g.name] = g
+    return found
 
 
 def app_for(argv: list[str]) -> typer.Typer:
-    """The root app with only the top-level command or group that ``argv`` starts with.
+    """The root app with only the top-level command or group that ``argv`` names.
 
-    Building a command reads the signature of every function under it, so a run builds only the
-    branch it uses. Anything else gets the whole tree: no arguments, an option first (``--help``)
-    or a name that is not registered, so help and errors stay those of the full app.
+    The word's command modules are imported first (``command_index.COMMANDS``), and building
+    a command reads the signature of every function under it, so a run builds only the branch it
+    uses. A run that names no word of the index (no arguments, ``--help``, an unknown word) gets
+    the root alone, whose words stand in from the index (:class:`_LazyRootGroup`).
     """
-    if not argv or argv[0].startswith("-"):
-        return app
-    name = argv[0]
-    commands = [
-        c
-        for c in app.registered_commands
-        if (c.name or typer.main.get_command_name(getattr(c.callback, "__name__", ""))) == name
-    ]
-    groups = [g for g in app.registered_groups if g.name == name]
-    if len(commands) + len(groups) != 1:
-        return app
-    branch = copy.copy(app)
+    word = command_word(argv)
+    entry = _index().COMMANDS.get(word) if word is not None else None
+    if word is None or entry is None:
+        return _branch([], [], _LazyRootGroup)
+    install(entry.modules)
+    found = _words(_app).get(word)
+    if found is None:
+        return _branch([], [], _LazyRootGroup)
+    if isinstance(found, typer.models.TyperInfo):
+        return _branch([], [found], None)
+    return _branch([found], [], None)
+
+
+def _branch(commands: list[Any], groups: list[Any], cls: type[TyperGroup] | None) -> typer.Typer:
+    branch = copy.copy(_app)
     branch.registered_commands = commands
     branch.registered_groups = groups
     # Typer turns an app of one command into that command; a callback keeps it a group, as the
     # whole tree is, so ``vth version`` still parses as the group ``vth`` and its command.
-    branch.info = copy.copy(app.info)
+    branch.info = copy.copy(_app.info)
     branch.info.callback = _no_root_work
+    if cls is not None:
+        branch.info.cls = cls
     return branch
+
+
+def _built(word: str) -> Any:
+    """The real command of ``word``, built as a branch of its own."""
+    group = typer.main.get_command(app_for([word]))
+    return group.commands[word]  # type: ignore[attr-defined]
 
 
 def _no_root_work() -> None:
@@ -273,8 +433,6 @@ def main() -> None:
         sql_service.child_main()
         return
 
-    from vector_trading.services.bots import guard
-
     # Names and messages are not always ASCII (Vietnamese symbols); the default console encoding
     # on Windows would fail on them.
     for stream in (sys.stdout, sys.stderr):
@@ -291,11 +449,21 @@ def main() -> None:
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
     argv = sys.argv[1:]
+    run: dict[str, Any] = {"prog_name": PROG}
+    if argv[:1] == ["--version"]:  # an alias of ``vth version``
+        argv = ["version", *argv[1:]]
+        run["args"] = argv
     started_at = time.perf_counter()
-    guard.enforce(argv, os.environ)
+    guard: Any = None
+    if os.environ.get("VT_BOT_ID"):  # the guard does nothing for a person's own run
+        # The scopes read every registered command: register them all, without building the
+        # command objects of the whole tree.
+        _whole()
+        guard = importlib.import_module("vector_trading.services.bots.guard")
+        guard.enforce(argv, os.environ)
     exit_code = 0
     try:
-        app_for(argv)(prog_name=PROG)
+        app_for(argv)(**run)
     except SystemExit as exc:
         if exc.code is None:
             exit_code = 0
@@ -308,7 +476,8 @@ def main() -> None:
         exit_code = 1
         raise
     finally:
-        guard.record_command(argv, os.environ, exit_code, started_at)
+        if guard is not None:
+            guard.record_command(argv, os.environ, exit_code, started_at)
 
 
 def legacy_main() -> None:
@@ -321,4 +490,7 @@ def legacy_main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Run the module's own copy, so the tree and the registry live in one place.
+    from vector_trading.cli.main import main as _main
+
+    _main()

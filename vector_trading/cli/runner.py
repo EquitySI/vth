@@ -20,7 +20,7 @@ import math
 import os
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, MutableMapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -186,8 +186,44 @@ def _typed_profile(name: str, kwargs: dict[str, Any]) -> str | None:
     return profile if _typed_local(forms) else None
 
 
+class Registry(MutableMapping[str, "CommandSpec"]):
+    """Name -> spec of the registered commands. A run of ``vth`` registers only the commands of
+    the word it names, so ``complete`` is ``False`` until the whole tree is built (``cli.main``
+    sets it); reading a registry that is not complete first builds the whole tree with ``fill``,
+    so a reader never sees a part of it. Registering never fills it."""
+
+    def __init__(self) -> None:
+        self._specs: dict[str, CommandSpec] = {}
+        self.complete = False
+        #: Builds the whole tree (set by ``cli.main``); ``None`` leaves the registry as it is.
+        self.fill: Callable[[], Any] | None = None
+
+    def _whole(self) -> dict[str, "CommandSpec"]:
+        if not self.complete and self.fill is not None:
+            self.fill()
+        return self._specs
+
+    def __getitem__(self, name: str) -> "CommandSpec":
+        return self._whole()[name]
+
+    def __setitem__(self, name: str, spec: "CommandSpec") -> None:
+        self._specs[name] = spec
+
+    def __delitem__(self, name: str) -> None:
+        del self._specs[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._whole())
+
+    def __len__(self) -> int:
+        return len(self._whole())
+
+    def __repr__(self) -> str:
+        return f"Registry({self._specs!r}, complete={self.complete})"
+
+
 #: Name -> spec of every registered command (``"data list"``), for the gateway and the docs test.
-REGISTRY: dict[str, "CommandSpec"] = {}
+REGISTRY = Registry()
 
 
 @dataclass(frozen=True)
@@ -276,6 +312,8 @@ class Env:
 
             self._cancel = _core.CancelToken()
             _CURRENT_TOKENS.append(self._cancel)
+            if _cancel_requested:  # a signal came before the token existed
+                self._cancel.cancel()
         return self._cancel
 
     def http(self) -> Any:
@@ -327,10 +365,15 @@ class Env:
 
 
 _CURRENT_TOKENS: list[Any] = []
+#: Set by :func:`cancel_current`: a token made after the signal is cancelled as it is made.
+_cancel_requested = False
 
 
 def cancel_current() -> None:
-    """Cancel the running command (called by the signal handler)."""
+    """Cancel the running command (called by the signal handler). A signal that comes before the
+    command has made its token is kept: :attr:`Env.cancel` cancels the token when it makes it."""
+    global _cancel_requested
+    _cancel_requested = True
     for token in _CURRENT_TOKENS:
         token.cancel()
 

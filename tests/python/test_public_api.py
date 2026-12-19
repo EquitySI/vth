@@ -208,6 +208,36 @@ def test_import_loads_no_service(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def test_import_loads_neither_the_engine_nor_the_alpha_host(tmp_path: Path) -> None:
+    """Every name loads on first use (BACK-01): a bare import loads only the version, and lists
+    every name of ``__all__`` in ``dir()`` before any is used."""
+    code = (
+        "import json, sys, vector_trading\n"
+        "mods = ['vector_trading._core', 'vector_trading.host', 'vector_trading.ta',"
+        " 'vector_trading.errors']\n"
+        "listed = sorted(set(vector_trading.__all__) - set(dir(vector_trading)))\n"
+        "print(json.dumps([[m for m in mods if m in sys.modules], listed]))"
+    )
+    done = _python(code, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[[], []]"
+
+
+def test_each_name_is_the_object_of_its_own_module() -> None:
+    from vector_trading import errors, host, ta
+    from vector_trading.host.combine import combine_alphas
+
+    assert vector_trading.Series is _core.Series
+    assert vector_trading.target_context is _core.target_context
+    assert vector_trading.register_alpha is host.register_alpha
+    assert vector_trading.register_ta is ta.register_ta
+    assert vector_trading.combine_alphas is combine_alphas
+    assert vector_trading.ta is ta
+    assert vector_trading.errors is errors
+    with pytest.raises(AttributeError):
+        vector_trading.no_such_name  # noqa: B018 - the lookup is the test
+
+
 @pytest.mark.parametrize("name", SPEC_03_SECTION_8)
 def test_each_name_imports_first_in_a_fresh_interpreter(name: str, tmp_path: Path) -> None:
     done = _python(f"from vector_trading import {name}\nprint({name} is not None)", tmp_path)

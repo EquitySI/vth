@@ -457,8 +457,8 @@ SCOPES: Mapping[str, Mapping[str, Rule]] = {"mobile": MOBILE}
 
 
 def _ensure_registry() -> None:
-    """Ensure runner.REGISTRY is populated by importing CLI root."""
-    if not runner.REGISTRY:
+    """Ensure runner.REGISTRY holds every command by building the whole CLI tree."""
+    if not runner.REGISTRY.complete:
         from vector_trading.cli.main import root_command
 
         root_command()
