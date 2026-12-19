@@ -592,6 +592,68 @@ def test_account_changes_new_changed_halted_resumed_and_removed() -> None:
     assert [kind for kind, _, _ in resumed] == ["account.resumed", "account.removed"]
 
 
+def test_account_halted_carries_the_halt_time_and_no_extra_change() -> None:
+    """A halt stamps ``updated_at``: ``account.halted`` is at the halt time, and the stamp is no
+    ``account.changed`` of its own; another change in the same poll still is."""
+    halt_time = T0 + timedelta(minutes=7)
+    before = {"fake:main": _view(_document())}
+    after = {"fake:main": _view(_document(updated_at=halt_time), halted=True)}
+    changes = account_changes(before, after)
+    assert [(kind, at) for kind, at, _ in changes] == [("account.halted", "2026-11-27T09:07:00Z")]
+    assert changes[0][2]["updated_at"] == "2026-11-27T09:07:00Z"
+
+    capped = {"fake:main": _view(_document(updated_at=halt_time, max_orders_per_day=5), True)}
+    assert [kind for kind, _, _ in account_changes(before, capped)] == [
+        "account.halted",
+        "account.changed",
+    ]
+    # Without a halt, a new updated_at alone is still a change.
+    touched = {"fake:main": _view(_document(updated_at=halt_time))}
+    assert [kind for kind, _, _ in account_changes(before, touched)] == ["account.changed"]
+
+
+def test_halt_stamps_the_document_with_its_time(tmp_path: Path) -> None:
+    """``ConnectorService.halt`` saves the halt time as ``updated_at``; the view the export reads
+    then gives ``account.halted`` at that time. A second halt stamps nothing."""
+    from vector_trading.connectors.fake import FakeConnector
+    from vector_trading.connectors.service import AccountRef, ConnectorService
+
+    clock = [T0]
+    service = ConnectorService(tmp_path, clock=lambda: clock[0], connectors={"fake": FakeConnector})
+    service.add_account(
+        "fake:main", environment="sandbox", fields={"api_key": "k", "api_secret": CANARY}
+    )
+
+    def views() -> dict[str, dict[str, Any]]:
+        out = {}
+        for document in service.store.list():
+            ref = AccountRef(document.connector, document.account)
+            out[document.key] = {
+                **document.redacted(),
+                "halted": service.halt_path(ref).exists(),
+            }
+        return out
+
+    before = views()
+    clock[0] = T0 + timedelta(hours=2, seconds=3)
+    service.halt("fake:main", reason=f"ops {CANARY}")
+    after = views()
+    changes = account_changes(before, after)
+    assert [(kind, at) for kind, at, _ in changes] == [("account.halted", "2026-11-27T11:00:03Z")]
+    assert CANARY not in json.dumps(changes)
+    stored = service.store.load("fake", "main")
+    assert stored is not None
+    assert stored.updated_at == clock[0]
+    assert stored.fields == {"api_key": "k", "api_secret": CANARY}
+
+    clock[0] = T0 + timedelta(hours=3)
+    service.halt("fake:main", reason="again")
+    again = service.store.load("fake", "main")
+    assert again is not None
+    assert again.updated_at == T0 + timedelta(hours=2, seconds=3)
+    assert account_changes(after, views()) == []
+
+
 def test_account_changes_ignore_differences_outside_the_table() -> None:
     before = _view(_document())
     after = _view(_document(fields={"api_key": "rotated", "password": "other"}))

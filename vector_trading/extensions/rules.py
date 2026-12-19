@@ -222,6 +222,14 @@ RULES: Final[tuple[Rule, ...]] = (
         "load on the fixture transport does not return the "
         "DataFrame contract (testing.check_frame), or there is no fixture.",
     ),
+    _r(
+        "CON-STREAM",
+        "contract",
+        ("data",),
+        "a source with streams = True records no stream in its fixture, or the recorded updates, "
+        "replayed through append_bars into a temporary dataset of the fixture load, are refused, "
+        "write no row or leave a dataset that breaks the DataFrame contract.",
+    ),
     _r("CON-ALGO", "contract", ("execution",), "check_algo refuses the algorithm."),
     _r("CON-CONNECTOR", "contract", ("broker",), "check_connector refuses the connector class."),
     _r(
@@ -341,6 +349,14 @@ RULES: Final[tuple[Rule, ...]] = (
         ("plugin",),
         "a worker plugin of an owner other than the official one holds broker.read, which stays "
         "with the official owner (Spec 41 section 8.7).",
+    ),
+    _r(
+        "HC-IFRAME-READ",
+        "hardcode",
+        ("plugin",),
+        "an iframe plugin of an owner other than the official one lists system.read, usage.read "
+        "or broker.read, which the host serves to such a plugin only as a worker (broker.read: to "
+        "the official owner only; Spec 41 sections 8.6 and 8.7).",
     ),
     _r(
         "HC-BUILDNET",

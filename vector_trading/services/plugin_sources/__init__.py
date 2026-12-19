@@ -509,12 +509,27 @@ PIP_VERSION_TIMEOUT = 30.0
 _LFS = "smudge filter lfs failed"
 
 
+def _uv_made() -> bool:
+    """Whether this environment is a venv uv made (its ``pyvenv.cfg`` has a ``uv`` line)."""
+    try:
+        text = (Path(sys.prefix) / "pyvenv.cfg").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return any(line.partition("=")[0].strip() == "uv" for line in text.splitlines())
+
+
 def _require_pip() -> None:
+    """Refuse an environment without pip: every install runs ``python -m pip``. A venv uv made
+    without ``--seed`` has none, and the message says how to add it."""
     done = _run([sys.executable, "-m", "pip", "--version"], timeout=PIP_VERSION_TIMEOUT)
-    if done.returncode != 0:
+    if done.returncode == 0:
+        return
+    if _uv_made():
         raise ConfigError(
-            f"this Python environment has no pip ({sys.executable}); add pip to it first"
+            f"this Python environment has no pip ({sys.executable}): uv made it without --seed; "
+            f"add pip with: uv pip install --python {sys.executable} pip"
         )
+    raise ConfigError(f"this Python environment has no pip ({sys.executable}); add pip to it first")
 
 
 def _pip(

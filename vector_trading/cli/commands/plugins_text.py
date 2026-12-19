@@ -56,6 +56,8 @@ def _list_text(data: dict[str, Any]) -> str:
         [
             ("name", "Name", "l"),
             ("kind", "Kind", "l"),
+            ("owner", "Owner", "l"),
+            ("tier", "Tier", "l"),
             ("status", "Status", "l"),
             ("version", "Version", "l"),
             ("latest", "Latest", "l"),

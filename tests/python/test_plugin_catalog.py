@@ -1661,3 +1661,101 @@ def test_spec_41_states_the_rules_the_parser_enforces() -> None:
     ):
         assert text in section, text
     assert "There is no `family`" in section
+
+
+# ------------------------------------------------------------- package pins, installed copies
+
+
+@pytest.fixture
+def no_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A throwaway HOME (pins and install records) and no catalog source."""
+    from vector_trading.services.plugin_sources import registry
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(registry, "sources", lambda: ())
+    return home
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("kimnt93.ppo", "kimnt93.ppo"),
+        ("vector-trading-connectors", "equitysi.connectors"),
+        ("Some_Package", "some-package"),
+    ],
+)
+def test_a_package_pin_is_read_by_the_id_pin_writes(name: str, key: str, no_catalog: Path) -> None:
+    from vector_trading.services import plugin_pins
+    from vector_trading.services.plugin_sources import views
+
+    assert views._python_pinned(name) is False
+    plugin_pins.pin("python", key, "1.0.0")
+    assert views._python_pinned(name) is True
+    plugin_pins.unpin("python", key)
+    assert views._python_pinned(name) is False
+
+
+def _record(**change: Any) -> dict[str, Any]:
+    record = {
+        "schema": "vt.plugins.dataset.v1", "id": "kimnt93/vn30-1d", "version": "1.0.0",
+        "commit": "a" * 40, "source": {"id": "github", "url": "https://github.com/o/c"},
+        "dataset_id": "vn30-1d", "pinned": False,
+    }  # fmt: skip
+    return {**record, **change}
+
+
+def test_an_installed_copy_is_a_list_item_of_every_field(no_catalog: Path) -> None:
+    from vector_trading.services import plugin_list
+
+    item = plugin_list._copy_item("dataset", _record())
+    assert item is not None
+    assert list(item) == list(contracts.PLUGINS_LIST_ITEM_FIELDS)
+    assert item == {
+        "name": "kimnt93/vn30-1d", "kind": "dataset", "group": None, "package": None,
+        "installed": True, "version": "1.0.0",
+        "source": {"kind": "catalog", "id": "github", "url": "https://github.com/o/c"},
+        "status": "ok", "error": None, "provides": ["vn30-1d"],
+        "latest": None, "update_available": False, "pinned": False, "yanked": False,
+        "owner": "kimnt93", "slug": "vn30-1d", "display": "kimnt93/vn30-1d", "tier": "community",
+    }  # fmt: skip
+    profile = plugin_list._copy_item(
+        "profile", _record(id="equitysi/vn-stocks", market_id="vn_stocks", pinned=True)
+    )
+    assert profile is not None
+    assert (profile["provides"], profile["pinned"], profile["tier"]) == (
+        ["vn_stocks"], True, "official",
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("item_id", ["", "no-owner", "Kim/x", "a/b/c", 7])
+def test_a_record_whose_id_is_not_owner_slash_name_is_no_item(
+    item_id: Any, no_catalog: Path
+) -> None:
+    from vector_trading.services import plugin_list
+
+    assert plugin_list._copy_item("dataset", _record(id=item_id)) is None
+
+
+def test_a_record_without_a_source_has_a_null_source(no_catalog: Path) -> None:
+    from vector_trading.services import plugin_list
+
+    item = plugin_list._copy_item("dataset", {**_record(), "source": "elsewhere"})
+    assert item is not None and item["source"] is None
+
+
+@pytest.mark.parametrize(
+    ("latest", "version", "newer"),
+    [("1.1.0", "1.0.0", True), ("1.0.0", "1.0.0", False), ("1.0.0", "2.0.0", False),
+     ("1.0.0", "not-a-version", False)],
+)  # fmt: skip
+def test_an_update_needs_a_newer_version(latest: str, version: str, newer: bool) -> None:
+    from vector_trading.services import plugin_list
+
+    assert plugin_list._newer(latest, version) is newer
+
+
+def test_the_list_item_kinds_and_fields_name_the_copies() -> None:
+    assert {"profile", "dataset"} <= set(contracts.PLUGINS_LIST_ITEM_KINDS)
+    assert contracts.PLUGINS_LIST_ITEM_FIELDS[-1] == "tier"

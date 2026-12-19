@@ -262,7 +262,8 @@ def add(app: typer.Typer) -> None:
             bool,
             typer.Option(
                 "--no-scheduler",
-                help="Do not start the scheduler loop that fires due schedules.",
+                help="Do not start the scheduler loop that fires due schedules; the spool "
+                "replay, the worker check and the sign-in check still run.",
             ),
         ] = False,
         node: Annotated[
@@ -293,11 +294,8 @@ def add(app: typer.Typer) -> None:
         else:
             os.environ.pop("VT_NODE", None)
         # The app factory starts the scheduler from this variable (Spec 32 section 8.2); the
-        # explicit flag wins over an inherited value.
-        if no_scheduler:
-            os.environ.pop("VT_SCHEDULER", None)
-        else:
-            os.environ["VT_SCHEDULER"] = "1"
+        # explicit flag wins over an inherited value. Either value starts the server's checks.
+        os.environ["VT_SCHEDULER"] = "0" if no_scheduler else "1"
 
         if not remote:
             if host == "auto":

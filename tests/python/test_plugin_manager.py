@@ -933,7 +933,12 @@ def test_a_rewritten_url_is_refused_before_any_other_git_call(world: World) -> N
 # ---------------------------------------------------------------------- pip answers
 
 
-def test_pip_missing_is_refused(world: World, tmp_path: Path) -> None:
+def test_pip_missing_is_refused(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_sources
+
+    monkeypatch.setattr(plugin_sources, "_uv_made", lambda: False)
     world.answers["pip-version"] = (1, "", "No module named pip\n")
     with pytest.raises(ConfigError) as error:
         _install(world, path=str(_folder(tmp_path)))
@@ -941,6 +946,42 @@ def test_pip_missing_is_refused(world: World, tmp_path: Path) -> None:
         f"this Python environment has no pip ({sys.executable}); add pip to it first"
     )
     assert world.kinds() == ["pip-version"]
+
+
+def test_pip_missing_in_a_uv_venv_names_the_uv_command(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_sources
+
+    monkeypatch.setattr(plugin_sources, "_uv_made", lambda: True)
+    world.answers["pip-version"] = (1, "", "No module named pip\n")
+    with pytest.raises(ConfigError) as error:
+        _install(world, path=str(_folder(tmp_path)))
+    assert str(error.value) == (
+        f"this Python environment has no pip ({sys.executable}): uv made it without --seed; "
+        f"add pip with: uv pip install --python {sys.executable} pip"
+    )
+    assert world.kinds() == ["pip-version"], "nothing runs after the refusal"
+
+
+@pytest.mark.parametrize(
+    ("cfg", "made"),
+    [
+        ("home = /usr/bin\nuv = 0.12.21\nversion_info = 3.14\n", True),
+        ("home = /usr/bin\ninclude-system-site-packages = false\n", False),
+        ("home = /usr/bin\nuvicorn = 1\n", False),
+        (None, False),
+    ],
+)
+def test_a_uv_venv_is_read_from_pyvenv_cfg(
+    cfg: str | None, made: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_sources
+
+    if cfg is not None:
+        (tmp_path / "pyvenv.cfg").write_text(cfg)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    assert plugin_sources._uv_made() is made
 
 
 def test_a_pip_failure_shows_its_last_five_lines_without_secrets(world: World) -> None:
@@ -1288,6 +1329,7 @@ def test_list_starts_no_child_when_nothing_is_installed(world: World) -> None:
     assert set(listed["items"][0]) == {
         "name", "kind", "group", "package", "installed", "version", "source", "status", "error",
         "provides", "latest", "update_available", "pinned", "yanked", "owner", "slug", "display",
+        "tier",
     }  # fmt: skip
     assert world.calls == []
 
@@ -2007,6 +2049,34 @@ class _Real:
         return found[0] if found else None
 
 
+def _pip_venv(venv: Path) -> Path:
+    """The throwaway venv the real-pip tests install into, with pip in it: ``python -m venv``
+    (it needs ``ensurepip``, which a uv-managed Python may lack), else
+    ``uv venv --seed --offline``. The failure names both, so a machine without either says what
+    setup it needs."""
+    tried = []
+    commands = [[sys.executable, "-m", "venv", str(venv)]]
+    uv = shutil.which("uv")
+    if uv is not None:
+        # --offline: the seed comes from uv's cache, so the fallback contacts no index
+        commands.append([uv, "venv", "--seed", "--offline", "--python", sys.executable, str(venv)])
+    for command in commands:
+        shutil.rmtree(venv, ignore_errors=True)
+        done = subprocess.run(
+            command, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+            check=False,
+        )  # fmt: skip
+        if done.returncode == 0 and (venv / "bin" / "pip").exists():
+            return venv
+        tried.append(
+            f"{' '.join(command[:3])}: exit {done.returncode} {done.stderr.strip()[-200:]}"
+        )
+    pytest.fail(
+        "the real-pip tests need a throwaway venv with pip: python -m venv (with ensurepip) or "
+        "uv venv --seed (uv on PATH); " + "; ".join(tried)
+    )
+
+
 @pytest.fixture
 def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> _Real:
     openssl = shutil.which("openssl")
@@ -2040,13 +2110,9 @@ def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     index = _start(request, tmp_path / "index", None)
     monkeypatch.setenv("PIP_INDEX_URL", f"{index.url}/simple/")
     monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
-    venv = tmp_path / "venv"
-    subprocess.run(
-        [sys.executable, "-m", "venv", str(venv)],
-        capture_output=True, check=True, timeout=120, stdin=subprocess.DEVNULL,
-    )  # fmt: skip
+    venv = _pip_venv(tmp_path / "venv")
     site_dir = next((venv / "lib").glob("python*/site-packages"))
-    # the throwaway venv has its own pip (a uv environment has none), sees this venv's
+    # the throwaway venv has its own pip (this venv may have none), sees this venv's
     # packages (vth) and installs into its own
     lines = [f"import site; site.addsitedir({path!r})\n" for path in site.getsitepackages()]
     (site_dir / "zz_vth_dev.pth").write_text("".join(lines))
