@@ -347,7 +347,7 @@ exists, has its text and JSON form and a test.
 | profiles | `profiles list`, `show`, `validate`, `calendar` | G | | [x] |
 | catalog | `ta list`, `series-api`, `metrics list` (the Rust registry, bound as `_core.metrics_catalog`) | G | | [x] |
 | sources | `sources list`, `groups`, `symbols` | G | | [x] |
-| datasets | `data list`, `show`, `preview`, `query`, `stats`, `anomalies`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
+| datasets | `data list`, `show`, `preview` (`--offset` pages), `query`, `stats`, `anomalies`, `values`, `bars` (each bucket with its `first` and `last` time and `count`), `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
 | datasets | `data download`, `data refresh` | G | S | [x] |
 | datasets | `data live` (feed in the foreground), `data quotes` | G | S | [x] |
 | datasets | `data list --all` (`vt.data.list.v1`, additive fields): the datasets not downloaded too, one row per broker market and bar size (`binance_spot_1m`), with the market's fields and `listed` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 14 and 15.5, [D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | G | | [x] |
