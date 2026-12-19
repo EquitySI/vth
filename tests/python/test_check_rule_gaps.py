@@ -1,7 +1,9 @@
-"""The edges of five checker rules (Spec 41 section 17.5): a built-in profile entry, an entry point
+"""The edges of seven checker rules (Spec 41 section 17.5): a built-in profile entry, an entry point
 that returns a list (``CON-CONNECTOR``, ``CON-ALGO``), an import only a type checker runs
-(``HC-NET``), the relative dates of ``check.json`` (``CON-FRAME``), and ``HC-ORDER``, which stays as
-strict as it was. The fixtures of ``check_fixtures/`` run in ``test_check_rules.py``; these are the
+(``HC-NET``), the relative dates of ``check.json`` (``CON-FRAME``), ``HC-ORDER``, which stays as
+strict as it was, the stream replay through ``append_bars`` (``CON-STREAM``) and the read
+permissions of a community iframe plugin (``HC-IFRAME-READ``). The fixtures of
+``check_fixtures/`` run in ``test_check_rules.py``; these are the
 cases a fixture per case would not show as well.
 """
 
@@ -9,12 +11,17 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
+import polars as pl
 import pytest
 
-from vector_trading.extensions import check, check_contract, scan
+from vector_trading.errors import DataError
+from vector_trading.extensions import check, check_contract, check_stream, scan, testing
+from vector_trading.extensions.contracts import Bar, DownloadRequest, StreamBar
 
 FIXTURES = check.FIXTURES
 
@@ -331,3 +338,228 @@ def test_only_an_official_core_profile_is_a_built_in(folder: str, tmp_path: Path
 def test_an_official_profile_with_another_name_is_still_a_copy(tmp_path: Path) -> None:
     entry = _profile(tmp_path, "profiles/equitysi/demo-market", copy=True)
     assert check.run("profile", entry).findings == ()
+
+
+# -------------------------------------------------------------------------- CON-STREAM (BACK-30)
+
+
+def _request() -> DownloadRequest:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    return DownloadRequest(
+        source="kimnt93-demo", market="spot", symbols=["BTCUSD"], interval="1d",
+        start=start, end=datetime(2025, 1, 5, tzinfo=UTC),
+    )  # fmt: skip
+
+
+def _frame() -> pl.DataFrame:
+    bars = [
+        StreamBar("BTCUSD", "1d", Bar(datetime(2025, 1, d, tzinfo=UTC), 100.0, 102, 99, 101, 1))
+        for d in (2, 3, 4)
+    ]
+    return testing.to_frame(bars)
+
+
+def _u(day: int, close: float = 101.0, **change: Any) -> dict[str, Any]:
+    update = {
+        "symbol": "BTCUSD", "interval": "1d", "end": f"2025-01-{day:02d}T00:00:00+00:00",
+        "open": 100.0, "high": max(102.0, close), "low": min(99.0, close), "close": close,
+        "volume": 1.0,
+    }  # fmt: skip
+    return {**update, **change}
+
+
+def _replay(stream: Any, *, streams: bool = True) -> list[str]:
+    return check_stream.replay_stream(stream, _request(), _frame(), streams=streams)
+
+
+def test_a_recorded_stream_replays_through_append_bars() -> None:
+    assert _replay([[_u(4, 101.5)], [_u(5, 103.0)], [_u(5, 104.0), _u(6, 105.0)]]) == []
+    assert _replay([[_u(5)]], streams=False) == []
+
+
+def test_without_a_stream_only_a_streaming_source_is_refused() -> None:
+    assert _replay(None, streams=False) == []
+    [problem] = _replay(None)
+    assert problem.startswith("streams is True but tests/fixtures/check.json records no stream")
+
+
+def test_the_later_update_of_a_bar_wins_and_the_result_is_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[pl.DataFrame] = []
+
+    def spy(frame: pl.DataFrame) -> list[str]:
+        seen.append(frame)
+        return ["has a made-up problem."]
+
+    monkeypatch.setattr(testing, "check_frame", spy)
+    problems = _replay([[_u(5, 103.0)], [_u(5, 104.0), _u(6, 105.0)], [_u(4, 101.5)]])
+    assert problems == ["after the replay, the dataset has a made-up problem."]
+    [after] = seen
+    closes = dict(zip(after["datetime"].dt.day().to_list(), after["close"].to_list(), strict=True))
+    assert closes == {2: 101.0, 3: 101.0, 4: 101.5, 5: 104.0, 6: 105.0}
+
+
+def test_a_replay_that_writes_nothing_is_refused() -> None:
+    before_first = _u(1)
+    non_positive = _u(5, open=0.0)
+    [problem] = _replay([[before_first], [non_positive]])
+    assert problem.startswith("the replay wrote no row: append_bars dropped every update")
+
+
+@pytest.mark.parametrize(
+    ("stream", "message"),
+    [
+        ({}, "stream is not a non-empty list of update lists."),
+        ([], "stream is not a non-empty list of update lists."),
+        ([[]], "stream[0] is not a non-empty list of updates."),
+        ([[{"symbol": "BTCUSD"}]], "stream[0][0] is not an object of exactly symbol, interval"),
+        ([[_u(5, symbol="ETHUSD")]], "stream[0][0] is for 'ETHUSD', a symbol the request does"),
+        ([[_u(5, interval="1h")]], "stream[0][0] has interval '1h'; the request's is 1d."),
+        ([[_u(5, end="soon")]], "stream[0][0] has end 'soon', which is not an ISO datetime."),
+        ([[_u(5, volume=True)]], "stream[0][0] has a price or volume that is not a number."),
+        ([[_u(5, open="105")]], "stream[0][0] has a price or volume that is not a number."),
+    ],
+)
+def test_a_malformed_stream_names_the_update(stream: Any, message: str) -> None:
+    problems = _replay(stream)
+    assert problems and problems[0].startswith(message), problems
+
+
+def test_a_naive_end_is_utc() -> None:
+    assert _replay([[_u(5, end="2025-01-05T00:00:00")]]) == []
+
+
+def test_an_append_bars_refusal_is_a_problem(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> int:
+        raise DataError("the panel validator refuses it")
+
+    monkeypatch.setattr(check_stream, "append_bars", refuse)
+    assert _replay([[_u(5)]]) == [
+        "append_bars refused stream[0]: DataError: the panel validator refuses it"
+    ]
+
+
+def test_the_replay_writes_only_a_temporary_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = tmp_path / "person"
+    person.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("VT_HOME", str(person))
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    written: list[Path] = []
+    real = check_stream.append_bars
+
+    def spy(dataset_id: str, updates: Any, **kwargs: Any) -> int:
+        written.append(kwargs["settings"].data_dir / f"{dataset_id}.parquet")
+        return real(dataset_id, updates, **kwargs)
+
+    monkeypatch.setattr(check_stream, "append_bars", spy)
+    assert _replay([[_u(5)], [_u(6)]]) == []
+    assert len(written) == 2
+    assert all(scratch in path.parents for path in written)
+    assert list(person.iterdir()) == []
+    assert list(scratch.iterdir()) == []  # the temporary home is gone
+
+
+def _stream_entry(tmp_path: Path, stream_body: str) -> Path:
+    entry = check.materialize(FIXTURES / "CON-STREAM" / "good", tmp_path)[1]
+    init = entry / "src" / "vth" / "community_kimnt93" / "demo" / "__init__.py"
+    text = init.read_text()
+    init.write_text(text.replace("        yield from ()\n", stream_body))
+    return entry
+
+
+def test_the_checker_never_calls_the_source_stream(tmp_path: Path) -> None:
+    entry = _stream_entry(
+        tmp_path, "        raise RuntimeError('the stream ran')\n        yield []\n"
+    )
+    report = check.run("data", entry)
+    assert report.findings == (), report.text()
+
+
+def test_static_mode_skips_the_replay(tmp_path: Path) -> None:
+    entry = check.materialize(FIXTURES / "CON-STREAM" / "bad", tmp_path)[1]
+    assert check.run("data", entry, static=True).findings == ()
+    assert check.run("data", entry).rules() == {"CON-STREAM"}
+
+
+def test_a_frame_problem_skips_the_replay(tmp_path: Path) -> None:
+    entry = check.materialize(FIXTURES / "CON-STREAM" / "bad", tmp_path)[1]
+    fixture = entry / "tests" / "fixtures" / "check.json"
+    document = json.loads(fixture.read_text())
+    document["responses"][0]["json"][0]["volume"] = float("nan")
+    fixture.write_text(json.dumps(document))
+    assert check.run("data", entry).rules() == {"CON-FRAME"}
+
+
+# ---------------------------------------------------------------------- HC-IFRAME-READ (BACK-30)
+
+
+def _plugin(tmp_path: Path, owner: str, permissions: list[str], **manifest: Any) -> Path:
+    folder = tmp_path / "plugins" / owner / "demo"
+    shutil.copytree(FIXTURES / "_base" / "plugin", folder)
+    path = folder / "1.0.0" / "vth-plugin.json"
+    document = json.loads(path.read_text())
+    document.update(permissions=["market.read", *permissions], **manifest)
+    path.write_text(json.dumps(document))
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("permissions", "host_api", "found"),
+    [
+        (["system.read"], 2, ["system.read"]),
+        (["usage.read"], 2, ["usage.read"]),
+        (["broker.read"], 3, ["broker.read"]),
+        (
+            ["system.read", "usage.read", "broker.read"],
+            3,
+            ["system.read", "usage.read", "broker.read"],
+        ),
+        ([], 1, []),
+    ],
+)
+@pytest.mark.parametrize("static", [False, True])
+def test_a_community_iframe_plugin_may_not_read_local_data(
+    permissions: list[str], host_api: int, found: list[str], static: bool, tmp_path: Path
+) -> None:
+    folder = _plugin(tmp_path, "kimnt93", permissions, host_api=host_api)
+    report = check.run("plugin", folder, static=static)
+    assert report.rules() == ({"HC-IFRAME-READ"} if found else set()), report.text()
+    named = sorted(f.message.split()[1] for f in report.findings)
+    assert named == sorted(found)
+    assert all(f.path == "1.0.0/vth-plugin.json" for f in report.findings)
+
+
+def test_the_official_owner_may_hold_every_read_permission_in_an_iframe(tmp_path: Path) -> None:
+    permissions = ["system.read", "usage.read", "broker.read"]
+    folder = _plugin(tmp_path, "equitysi", permissions, host_api=3)
+    assert check.run("plugin", folder).findings == ()
+
+
+def test_a_community_worker_keeps_system_and_usage_read(tmp_path: Path) -> None:
+    made = check.materialize(FIXTURES / "HC-WORKER-BROKER" / "good", tmp_path / "made")[1]
+    folder = tmp_path / "plugins" / "kimnt93" / "demo"
+    shutil.copytree(made, folder)
+    path = folder / "1.0.0" / "vth-plugin.json"
+    document = json.loads(path.read_text())
+    document["permissions"] = ["system.read", "usage.read"]
+    path.write_text(json.dumps(document))
+    assert check.run("plugin", folder, static=True).findings == ()
+
+
+def test_the_iframe_message_says_how_to_fix_it(tmp_path: Path) -> None:
+    report = check.run("plugin", _plugin(tmp_path / "a", "kimnt93", ["system.read"], host_api=2))
+    [finding] = report.findings
+    assert finding.text() == (
+        "HC-IFRAME-READ 1.0.0/vth-plugin.json lists system.read in an iframe plugin of kimnt93: "
+        "an iframe plugin holds it only when its owner is the official one; make the plugin a "
+        "worker (runtime worker, host API 4) or remove it."
+    )
+    report = check.run("plugin", _plugin(tmp_path / "b", "kimnt93", ["broker.read"], host_api=3))
+    [finding] = report.findings
+    assert finding.text().endswith("broker.read in an iframe plugin of kimnt93: it is for official "
+                                  "plugins only; remove it.")  # fmt: skip

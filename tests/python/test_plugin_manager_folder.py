@@ -729,7 +729,7 @@ def test_list_shows_the_catalog_then_every_distribution_that_registers_a_group(
                    "commit": "c" * 40, "folder": FOLDER},
         "status": "ok", "error": None, "provides": ["fixture-feed"],
         "latest": None, "update_available": False, "pinned": False, "yanked": False,
-        "owner": "equitysi", "slug": NAME, "display": f"equitysi/{NAME}",
+        "owner": "equitysi", "slug": NAME, "display": f"equitysi/{NAME}", "tier": "official",
     }  # fmt: skip
     assert item["kind"] in contracts.PLUGINS_LIST_ITEM_KINDS
 

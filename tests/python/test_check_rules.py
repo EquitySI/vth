@@ -110,3 +110,24 @@ def test_a_finding_reads_rule_path_line_message() -> None:
     finding = rules.Finding("src/a.py", 3, "HC-PATH", "holds the absolute path /home/x.")
     assert finding.text() == "HC-PATH src/a.py:3 holds the absolute path /home/x."
     assert rules.Finding("entry.json", 0, "ENT-TAG", "m.").text() == "ENT-TAG entry.json m."
+
+
+def test_the_stream_and_iframe_rules_sit_in_their_steps() -> None:
+    stream = rules.rule("CON-STREAM")
+    assert (stream.step, stream.level, stream.types) == ("contract", "fail", ("data",))
+    iframe = rules.rule("HC-IFRAME-READ")
+    assert (iframe.step, iframe.level, iframe.types) == ("hardcode", "fail", ("plugin",))
+    order = [item.id for item in rules.RULES]
+    assert order.index("CON-STREAM") == order.index("CON-FRAME") + 1
+    assert order.index("HC-IFRAME-READ") == order.index("HC-WORKER-BROKER") + 1
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "cases"),
+    [
+        ("CON-STREAM", {"bad", "bad-dropped", "bad-symbol", "good", "good-polled"}),
+        ("HC-IFRAME-READ", {"bad", "bad-usage", "bad-broker", "good", "good-broker"}),
+    ],
+)
+def test_the_stream_and_iframe_rules_have_their_cases(rule_id: str, cases: set[str]) -> None:
+    assert {p.name for p in (FIXTURES / rule_id).iterdir()} == cases

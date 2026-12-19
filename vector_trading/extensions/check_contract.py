@@ -1,6 +1,7 @@
 """The contract step of the community checker (``check.py``, step 4): the entry's code runs on
 its own fixtures, offline. A package's entry points are imported and checked (a source loads its
-fixture request through a transport that serves only ``tests/fixtures/check.json``), a profile
+fixture request through a transport that serves only ``tests/fixtures/check.json``, and replays
+its recorded stream through ``append_bars``, ``check_stream``), a profile
 builds a trading calendar in the core, a dataset's requests are planned by the core's sources
 over a transport that refuses every request, and a plugin's code is read for its
 ``vth.ui.setStatus`` calls (nothing of it runs here; the community repository's mock host runs
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import httpx
 
+from vector_trading.extensions.check_stream import replay_stream
 from vector_trading.extensions.contracts import GROUP_OF_KIND, DownloadRequest, Http, parse_dataset
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.extensions.rules import KIND_OF, PACKAGE_TYPES, Finding
@@ -76,11 +78,13 @@ def _entry_points(subject: Subject) -> list[str]:
     return [str(values[key]) for key in sorted(values)] if isinstance(values, dict) else []
 
 
-def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any]] | str:
-    """The fixture transport of a source: ``tests/fixtures/check.json`` is ``{"request": {market,
-    symbols, interval, start, end}, "responses": [{url, status, json | text}]}``. A request is
-    answered by the first response whose ``url`` starts the request's URL; any other request is
-    refused, as a network is never reached."""
+def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any], Any] | str:
+    """The fixture transport of a source, its request and its recorded stream (``None`` when
+    there is none): ``tests/fixtures/check.json`` is ``{"request": {market, symbols, interval,
+    start, end}, "responses": [{url, status, json | text}], "stream": [[update, ...], ...]}``
+    (``stream`` is optional, ``check_stream``). A request is answered by the first response whose
+    ``url`` starts the request's URL; any other request is refused, as a network is never
+    reached."""
     path = entry / _CHECK_FIXTURE
     if not path.is_file() or path.is_symlink():
         return f"there is no {_CHECK_FIXTURE}: give the fixture request and responses."
@@ -88,6 +92,7 @@ def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any]] | str:
         document = json.loads(path.read_text(encoding="utf-8"))
         answers = list(document["responses"])
         wanted = dict(document["request"])
+        stream = document.get("stream")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"{_CHECK_FIXTURE} is not a fixture ({type(exc).__name__})."
 
@@ -103,7 +108,7 @@ def _fixture_http(entry: Path) -> tuple[Http, dict[str, Any]] | str:
                 return httpx.Response(status, text=str(answer.get("text", "")))
         raise httpx.ConnectError(f"no fixture answers {url[:120]}", request=request)
 
-    return Http(transport=httpx.MockTransport(serve), retries=0), wanted
+    return Http(transport=httpx.MockTransport(serve), retries=0), wanted, stream
 
 
 def fixture_time(text: Any, today: date) -> datetime:
@@ -140,7 +145,7 @@ def _run_source(subject: Subject, cls: Any) -> list[Finding]:
     built = _fixture_http(subject.entry)
     if isinstance(built, str):
         return [Finding(_CHECK_FIXTURE, 0, "CON-FRAME", built)]
-    http, wanted = built
+    http, wanted, stream = built
     today = datetime.now(UTC).date()
     try:
         request = DownloadRequest(
@@ -158,6 +163,10 @@ def _run_source(subject: Subject, cls: Any) -> list[Finding]:
         ]
     for problem in testing.check_frame(frame):
         out.append(Finding(_CHECK_FIXTURE, 0, "CON-FRAME", problem))
+    if not out:
+        streams = cls.streams is True
+        for problem in replay_stream(stream, request, frame, streams=streams):
+            out.append(Finding(_CHECK_FIXTURE, 0, "CON-STREAM", problem))
     return out
 
 

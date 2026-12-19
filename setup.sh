@@ -157,9 +157,15 @@ elif [ -d ".venv" ]; then
     # shellcheck disable=SC1091
     source .venv/bin/activate
     VENV_STATUS="already exists (.venv)"
+    # vth plugins install runs this environment's pip; a uv venv made without --seed has none
+    if command -v uv &>/dev/null && ! python -m pip --version &>/dev/null; then
+        run_cmd "uv pip install pip"
+        VENV_STATUS="already exists (.venv), pip added"
+    fi
 else
     if command -v uv &>/dev/null; then
-        run_cmd "uv venv .venv"
+        # --seed puts pip in the venv: vth plugins install runs python -m pip
+        run_cmd "uv venv --seed .venv"
     else
         run_cmd "$PYTHON_CMD -m venv .venv"
     fi

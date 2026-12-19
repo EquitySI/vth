@@ -166,6 +166,14 @@ def _python_state(name: str) -> tuple[bool, str | None]:
     return (dist is not None), (dist.version if dist is not None else None)
 
 
+def _python_pinned(name: str) -> bool:
+    """Whether the package ``name`` is pinned in ``pins.json`` (``vth plugins pin``), keyed by its
+    id as ``pin`` writes it."""
+    from vector_trading.services import plugin_packages, plugin_pins
+
+    return plugin_pins.pinned("python", plugin_packages.identity(name).id) is not None
+
+
 #: The kinds of ``GET /api/v1/plugins/catalog?kind=``: ``python`` is every package kind,
 #: ``connector`` the broker packages alone (CCR-41-13) and ``all`` every kind of the catalog
 #: (Spec 41 section 16.1).
@@ -253,7 +261,7 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
         installed, current, pinned = _copy_state(entry.kind, listing.id)
     else:
         installed, current = _python_state(entry.name)
-        pinned = False
+        pinned = _python_pinned(entry.name)
     shown = entry.listing
     cover = listing.cover
     return {
