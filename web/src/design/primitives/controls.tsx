@@ -3,7 +3,8 @@ import { useT } from "../../i18n";
 import { useDevice } from "./device";
 import css from "./controls.module.css";
 import { Icon, type IconName } from "./icons";
-import { usePending } from "./pending";
+import { useBusy, useSlowTitle, type BusyKind } from "./busy";
+import { Spinner } from "./spinner";
 
 export interface ButtonProps {
   label: string;
@@ -23,6 +24,8 @@ export interface ButtonProps {
   pressed?: boolean | undefined;
   /** A menu or a dialog opens from it. */
   popup?: "menu" | "dialog" | undefined;
+  /** What the wait is called while the press waits: Loading (read), Saving (write) or Working (a long job, the default). */
+  kind?: BusyKind | undefined;
   fill?: boolean | undefined;
   /** What the action is about, for a screen reader when the label alone would repeat down a list:
    * the name read out is "<label> <context>". The visible text stays the label. */
@@ -40,6 +43,7 @@ export function Button({
   busy = false,
   pressed,
   popup,
+  kind = "long",
   fill = false,
   context,
 }: ButtonProps) {
@@ -47,8 +51,9 @@ export function Button({
   const t = useT();
   // The button as it was pressed: what it keeps while the action runs.
   const [pressedAs, setPressedAs] = useState<{ label: string; width: number } | null>(null);
-  const [pending, track] = usePending();
+  const { busy: pending, slow, press: hold } = useBusy({ kind });
   const working = busy || pending;
+  const title = useSlowTitle(working && slow);
   const held = working ? pressedAs : null;
   const longer = held !== null && t(label).length > t(held.label).length;
   const words = longer ? held.label : label;
@@ -58,7 +63,7 @@ export function Button({
       return;
     }
     setPressedAs({ label, width: event.currentTarget.getBoundingClientRect().width });
-    track(onPress());
+    hold(onPress);
   };
   return (
     <button
@@ -75,11 +80,12 @@ export function Button({
       aria-disabled={working || undefined}
       aria-pressed={pressed}
       aria-haspopup={popup}
+      title={title}
       aria-label={context ? `${t(label)} ${t(context)}` : iconOnly || longer ? label : undefined}
       style={held && held.width > 0 ? { minWidth: held.width } : undefined}
       onClick={press}
     >
-      {working ? <span className={css.spinner} aria-hidden="true" /> : icon ? <Icon name={icon} size={platform === "app" ? 16 : 14} /> : null}
+      {working ? <Spinner size={size === "sm" || bare ? "sm" : "md"} /> : icon ? <Icon name={icon} size={platform === "app" ? 16 : 14} /> : null}
       {iconOnly ? null : <span className={css.buttonLabel}>{words}</span>}
     </button>
   );
@@ -182,25 +188,44 @@ export interface SegmentedProps {
   label: string;
   value: string;
   options: { value: string; label: string; disabled?: boolean }[];
-  onChange: (value: string) => void;
+  /** A promise it returns, or the reads the change starts, keep the choice made busy until they are answered. */
+  onChange: (value: string) => unknown;
   size?: "md" | "sm" | undefined;
 }
 
 /** A choice of a few, all visible: a radio group drawn as one bar. */
 export function Segmented({ label, value, options, onChange, size = "md" }: SegmentedProps) {
   const { platform } = useDevice();
+  const { busy, slow, detail, press } = useBusy({ key: `segmented:${label}`, supersede: true });
+  const title = useSlowTitle(busy && slow);
+  const waits = (option: string) => busy && (detail ?? value) === option;
   return (
-    <div className={css.segmented} role="radiogroup" aria-label={label} data-size={size} data-touch={platform === "app" || undefined}>
+    <div
+      className={css.segmented}
+      role="radiogroup"
+      aria-label={label}
+      title={title}
+      aria-busy={busy || undefined}
+      data-size={size}
+      data-touch={platform === "app" || undefined}
+    >
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          aria-disabled={waits(option.value) || undefined}
           disabled={option.disabled}
           className={css.segment}
-          onClick={() => onChange(option.value)}
+          onClick={() => {
+            // The choice that waits takes no second press; another one goes through and takes its place.
+            if (!waits(option.value)) {
+              press(() => onChange(option.value), option.value);
+            }
+          }}
         >
+          {waits(option.value) ? <Spinner size="sm" /> : null}
           {option.label}
         </button>
       ))}
@@ -211,7 +236,8 @@ export function Segmented({ label, value, options, onChange, size = "md" }: Segm
 export interface SwitchProps {
   label: string;
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  /** A promise it returns shows the switch working until it settles, and it takes no second press. */
+  onChange: (checked: boolean) => unknown;
   hint?: string | undefined;
   disabled?: boolean | undefined;
 }
@@ -219,6 +245,8 @@ export interface SwitchProps {
 export function Switch({ label, checked, onChange, hint, disabled }: SwitchProps) {
   const id = useId();
   const { platform } = useDevice();
+  const { busy, slow, press } = useBusy({ kind: "write" });
+  const title = useSlowTitle(busy && slow);
   return (
     <div className={css.toggle} data-switch data-touch={platform === "app" || undefined}>
       <button
@@ -228,12 +256,19 @@ export function Switch({ label, checked, onChange, hint, disabled }: SwitchProps
         aria-checked={checked}
         aria-label={label}
         aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-busy={busy || undefined}
+        aria-disabled={busy || undefined}
+        title={title}
         disabled={disabled}
         className={css.switch}
-        onClick={() => onChange(!checked)}
+        onClick={() => {
+          if (!busy) {
+            press(() => onChange(!checked));
+          }
+        }}
       >
         <span className={css.track}>
-          <span className={css.thumb} />
+          <span className={css.thumb}>{busy ? <Spinner size="sm" /> : null}</span>
         </span>
       </button>
       <span className={css.toggleText}>
@@ -251,7 +286,8 @@ export function Switch({ label, checked, onChange, hint, disabled }: SwitchProps
 export interface CheckboxProps {
   label: string;
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  /** A promise it returns shows a spinner beside the box until it settles, and the box takes no second press. */
+  onChange: (checked: boolean) => unknown;
   hint?: string | undefined;
   disabled?: boolean | undefined;
   /** The label is hidden and stays the accessible name: a row selector in a table. */
@@ -264,6 +300,8 @@ export interface CheckboxProps {
 export function Checkbox({ label, checked, onChange, hint, disabled, hideLabel = false, fillRow = false }: CheckboxProps) {
   const id = useId();
   const { platform } = useDevice();
+  const { busy, slow, press } = useBusy({ kind: "write" });
+  const title = useSlowTitle(busy && slow);
   return (
     <div className={css.toggle} data-fill={fillRow || undefined} data-touch={(fillRow && platform === "app") || undefined}>
       <input
@@ -274,7 +312,14 @@ export function Checkbox({ label, checked, onChange, hint, disabled, hideLabel =
         disabled={disabled}
         aria-describedby={hint ? `${id}-hint` : undefined}
         aria-label={hideLabel ? label : undefined}
-        onChange={(event) => onChange(event.target.checked)}
+        aria-busy={busy || undefined}
+        aria-disabled={busy || undefined}
+        title={title}
+        onChange={(event) => {
+          if (!busy) {
+            press(() => onChange(event.target.checked));
+          }
+        }}
       />
       {fillRow ? (
         <label className={css.fillLabel} htmlFor={id} aria-hidden="true">
@@ -291,6 +336,11 @@ export function Checkbox({ label, checked, onChange, hint, disabled, hideLabel =
           ) : null}
         </label>
       )}
+      {busy ? (
+        <span className={css.checkboxBusy}>
+          <Spinner size="sm" />
+        </span>
+      ) : null}
     </div>
   );
 }
