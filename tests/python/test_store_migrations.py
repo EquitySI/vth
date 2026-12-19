@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -31,7 +32,7 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import store as store_module
-from vector_trading.services import store_migrate
+from vector_trading.services import store_migrate, store_recover
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
 from vector_trading.ta import clear_custom
@@ -288,6 +289,8 @@ def test_a_running_row_is_marked_interrupted_only_after_the_copy(db: Path) -> No
     saved = sqlite3.connect(backup_path(db))
     assert saved.execute("SELECT state FROM runs WHERE id='r_0badc0de'").fetchone() == ("running",)
     saved.close()
+    assert Store(db).get_run("r_0badc0de")["state"] == "running"
+    assert store_recover.interrupt_dead_runs(db) == ["r_0badc0de"]
     assert Store(db).get_run("r_0badc0de")["error"] == "interrupted"
 
 
@@ -348,6 +351,48 @@ def test_a_current_file_is_not_copied_again(db: Path) -> None:
     backup_path(db).unlink()
     Store(db)
     assert not backup_path(db).exists() and not backup_path(db, 2).exists()
+
+
+def test_opening_a_current_file_writes_nothing(db: Path) -> None:
+    store = Store(db)
+    store.create_run("0badc0de0badc0de", "backtest", {})
+    store.close()
+    before = db.read_bytes()
+    Store(db).close()
+    assert db.read_bytes() == before
+    assert Store(db).get_run("0badc0de0badc0de")["state"] == "running"
+
+
+def test_a_current_file_opens_while_another_connection_holds_the_write_lock(db: Path) -> None:
+    Store(db).close()
+    writer = sqlite3.connect(db, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        store = Store(db)
+        assert store.list_runs() == (0, [])
+        assert time.monotonic() - started < 30
+        store.close()
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+
+
+def test_an_upgrade_waits_for_the_write_lock_then_runs(db: Path) -> None:
+    db.parent.mkdir()
+    make_d75b89f_db(db).close()
+    writer = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
+    writer.execute("BEGIN IMMEDIATE")
+    timer = threading.Timer(0.5, lambda: writer.execute("ROLLBACK"))
+    timer.start()
+    started = time.monotonic()
+    try:
+        Store(db).close()
+    finally:
+        timer.join()
+        writer.close()
+    assert time.monotonic() - started >= 0.4
+    assert versions(db) == [1, 2, 3, 4, 5]
 
 
 # -- failures leave the file as it was ------------------------------------------------------------

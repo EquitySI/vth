@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import secrets
 import uuid
 from typing import Any
@@ -28,6 +29,17 @@ _STATUS = {
     "StoreError": 500,
     "InternalError": 500,
 }
+
+
+#: The ``StoreError`` of a run id prefix that names more than one run: the caller's error.
+_AMBIGUOUS_RUN = re.compile(r"run id '.*' matches more than one run \(", re.DOTALL)
+
+
+def _status(kind: str, exc: Exception) -> int:
+    """The HTTP status of a library error; every class not in ``_STATUS`` is a 422."""
+    if kind == "StoreError" and _AMBIGUOUS_RUN.match(str(exc)):
+        return 422
+    return _STATUS.get(kind, 422)
 
 
 #: Connector error code -> HTTP status (Spec 33); every other connector code is a 422.
@@ -129,7 +141,7 @@ def install(app: FastAPI) -> None:
                 headers=headers,
             )
         kind = type(exc).__name__
-        status = _STATUS.get(kind, 422)
+        status = _status(kind, exc)
         if status >= 500:
             log.exception("request %s failed", request_id, exc_info=exc)
             return JSONResponse(_body(kind, "internal error", request_id), status_code=status)

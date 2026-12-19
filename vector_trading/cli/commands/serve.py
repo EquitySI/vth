@@ -61,6 +61,14 @@ def _env_port() -> int | None:
     return int(value)
 
 
+def _end_dead_runs(env: Env) -> None:
+    """Mark interrupted every run whose process died, before the server opens the store (Spec 12
+    section 5.1)."""
+    from vector_trading.services.store_recover import interrupt_dead_runs
+
+    interrupt_dead_runs(env.settings.db_path)
+
+
 def _uvicorn(host: str, port: int, **options: Any) -> None:
     """Run the app with uvicorn. uvicorn exits the process when the server cannot start; that
     becomes a ``ConfigError``, so ``--json`` still prints one error envelope (Spec 13 section 8)."""
@@ -82,6 +90,7 @@ def _uvicorn(host: str, port: int, **options: Any) -> None:
 def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
     if env.settings.home:
         os.environ["VT_HOME"] = str(env.settings.home)
+    _end_dead_runs(env)
     _uvicorn(host, port, reload=reload, proxy_headers=False)
 
 
@@ -452,6 +461,7 @@ def add(app: typer.Typer) -> None:
 
         # Step 7: Run uvicorn
         try:
+            _end_dead_runs(env)
             _uvicorn(
                 bind_host,
                 final_port,

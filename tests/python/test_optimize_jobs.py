@@ -38,6 +38,7 @@ from vector_trading.host import evaluate, registry
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
+from vector_trading.services import store_recover
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -883,12 +884,11 @@ def test_sweeps_on_several_threads_write_one_store_and_a_reader_sees_no_duplicat
         assert seen[run_id] == len(_table(settings, run_id))
 
 
-def test_a_store_opened_again_mid_sweep_leaves_no_duplicate_step(
+def test_a_store_opened_again_mid_sweep_leaves_the_sweep_and_its_rows(
     settings: Settings, store: Store
 ) -> None:
-    """Opening the store again (a restart, or another process) marks the running sweep
-    interrupted and drops its rows; the sweep stops writing rows, and its end update writes
-    each step once."""
+    """Opening the store again mid-sweep, and looking for runs whose process died, changes
+    nothing: the sweep keeps writing its rows, and its end update writes each step once."""
     grid = {"window": [5, 10, 13, 20, 30, 40]}
     counts: list[tuple[str, int]] = []
 
@@ -897,15 +897,15 @@ def test_a_store_opened_again_mid_sweep_leaves_no_duplicate_step(
             return
         if label.startswith("4/"):
             Store(settings.db_path).close()
+            assert store_recover.interrupt_dead_runs(settings.db_path) == []
         run = store.get_run("o_reopen01")
         counts.append((run["state"], len(store.trials("o_reopen01"))))
 
     optimize_service.run_optimization(
         settings, store, _request(grid=grid), progress=progress, run_id="o_reopen01", jobs=2
     )
-    states = [state for state, _ in counts]
-    assert states[:3] == ["running"] * 3 and set(states[3:]) == {"failed"}
-    assert [n for state, n in counts if state == "failed"] == [0] * len(states[3:])
+    assert [state for state, _ in counts] == ["running"] * len(counts)
+    assert [n for _, n in counts] == sorted(n for _, n in counts)
     assert store.get_run("o_reopen01")["state"] == "succeeded"
     rows = _table(settings, "o_reopen01")
     assert [r["idx"] for r in rows] == list(range(6))
@@ -917,9 +917,10 @@ def test_a_store_opened_again_mid_sweep_leaves_no_duplicate_step(
     assert rows == _table(settings, old["run_id"])
 
 
-def test_a_run_killed_mid_sweep_leaves_no_row_on_the_next_open(home: Path) -> None:
-    """A process killed after some trials were written: the next open marks the run failed and
-    keeps none of its rows, so a new run of the grid writes each step once."""
+def test_a_run_killed_mid_sweep_leaves_no_row_once_found_dead(home: Path) -> None:
+    """A process killed after some trials were written: the next look for runs whose process
+    died marks the run failed and keeps none of its rows, so a new run of the grid writes each
+    step once."""
     settings = _settings(home, max_jobs=2)
     script = (
         "import os, sys\n"
@@ -946,6 +947,8 @@ def test_a_run_killed_mid_sweep_leaves_no_row_on_the_next_open(home: Path) -> No
     assert len(_table(settings, "o_killed01")) == 3
     reopened = Store(settings.db_path)
     try:
+        assert reopened.get_run("o_killed01")["state"] == "running"
+        assert store_recover.interrupt_dead_runs(settings.db_path) == ["o_killed01"]
         run = reopened.get_run("o_killed01")
         assert (run["state"], run["error"]) == ("failed", "interrupted")
         assert _table(settings, "o_killed01") == []
