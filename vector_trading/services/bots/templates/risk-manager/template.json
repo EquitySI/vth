@@ -1,0 +1,30 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "risk-manager",
+  "version": 1,
+  "name": "Risk Manager",
+  "description": "Watches drawdown and exposure against a profile; reads only.",
+  "platform_access": "read",
+  "skills": [
+    "query-data",
+    "explain-run",
+    "read-alerts",
+    "visualize"
+  ],
+  "role": "Risk Manager",
+  "department": "risk",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "alerts"
+  ],
+  "avatar": {
+    "style": 3,
+    "tint": 5
+  },
+  "available": true,
+  "reason": null
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "compliance",
+  "version": 1,
+  "name": "Compliance",
+  "description": "Checks trades against restricted lists and limits.",
+  "platform_access": "read",
+  "skills": [],
+  "role": "Compliance",
+  "department": "risk",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [],
+  "avatar": {
+    "style": 3,
+    "tint": 5
+  },
+  "available": false,
+  "reason": "The app has no audit log, no restricted lists and no limit checks to read yet."
+}

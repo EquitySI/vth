@@ -11,6 +11,7 @@ annotation objects, so an optional positional stays a positional.
 """
 
 import os
+import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -137,6 +138,31 @@ def _stdin(env: Env, marker: str) -> str:
         raise BotInvalid("standard input is not valid UTF-8 text", reason="content") from exc
 
 
+def _stdin_bytes(env: Env, limit: int) -> bytes:
+    """At most ``limit + 1`` bytes of standard input (the gateway's ``stdin`` as UTF-8 text)."""
+    if env.call.stdin is not None:
+        return env.call.stdin.encode("utf-8")[: limit + 1]
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is None:
+        return sys.stdin.read(limit + 1).encode("utf-8")
+    data = buffer.read(limit + 1)
+    return data if isinstance(data, bytes) else bytes(data)
+
+
+def _avatar_text(data: dict[str, Any]) -> str:
+    """The text form of ``vt.bots.avatar.v1``."""
+    picture = data["picture"] or {}
+    return render.record(
+        [
+            ("bot", data["bot_id"]),
+            ("style", data["style"]),
+            ("tint", data["tint"]),
+            ("picture", picture.get("mime")),
+            ("bytes", picture.get("bytes")),
+        ]
+    )
+
+
 def _status(env: Env, infos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """``replying``, ``paused`` and ``last_spoke_at`` of each bot of ``infos``, by bot id."""
     from vector_trading.services.bots.needs import agent_status
@@ -240,6 +266,8 @@ def _templates_text(data: dict[str, Any]) -> str:
             ("id", "ID", "l"),
             ("name", "Name", "l"),
             ("version", "Version", "r"),
+            ("department", "Department", "l"),
+            ("available", "Available", "l"),
             ("skills", "Skills", "l"),
             ("description", "Description", "l"),
         ],
@@ -255,6 +283,14 @@ def _template_text(data: dict[str, Any]) -> str:
             ("version", data["version"]),
             ("description", data["description"]),
             ("skills", ", ".join(data["skills"])),
+            ("role", data["role"]),
+            ("department", data["department"]),
+            ("harness", data["harness"]),
+            ("model", data["model"]),
+            ("head", data["head"]),
+            ("reach", ", ".join(data["reach"])),
+            ("available", data["available"]),
+            ("reason", data["reason"]),
         ]
     )
     files = (("AGENTS.md", "agents_md"), ("SOUL.md", "soul_md"), ("MEMORY.md", "memory_md"))
@@ -375,6 +411,59 @@ def add(app: typer.Typer) -> None:
         info = store.info(store.get(bot_id))
         return Result("vt.bots.show.v1", info, _bot_record(info))
 
+    # -- avatar -------------------------------------------------------------------------------
+
+    @cmd(bots_app, "avatar", "vt.bots.avatar.v1", group="bots")
+    def bots_avatar(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        style: Annotated[
+            int | None, typer.Option("--style", help="Generated mark, 0 to 7 (drops a picture).")
+        ] = None,
+        tint: Annotated[
+            int | None,
+            typer.Option("--tint", help="Colour behind the mark, 0 to 5 (drops a picture)."),
+        ] = None,
+        picture: Annotated[
+            str | None,
+            typer.Option(
+                "--file",
+                help="'-' reads a PNG, JPEG or WebP picture, or its base64, from standard input.",
+            ),
+        ] = None,
+        read: Annotated[bool, typer.Option("--read", help="Add the picture as base64.")] = False,
+    ) -> Result:
+        """Show or change the picture of a bot: a generated mark or a picture of at most 256 KiB."""
+        from vector_trading.services.bots import avatar
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import BotInvalid
+
+        store = _services(env).store
+        store.get(bot_id)
+        if picture is not None and (style is not None or tint is not None):
+            raise BotInvalid("use either --file or --style and --tint", reason="options")
+        if picture is not None and picture != "-":
+            raise BotInvalid(
+                "--file takes '-': the picture comes on standard input", reason="stdin"
+            )
+        if picture is not None or style is not None or tint is not None:
+            with authorized(env.settings.home, "bots avatar", bot_id, "self-or-member"):
+                if picture is not None:
+                    raw = _stdin_bytes(env, 2 * avatar.MAX_PICTURE_BYTES)
+                    avatar.set_picture(store.root, bot_id, raw)
+                else:
+                    avatar.set_mark(store.root, bot_id, style=style, tint=tint)
+            store.audit.write(
+                kind="mutation",
+                actor=store.actor,
+                origin=store.origin,
+                command="bots avatar",
+                target=bot_id,
+                ok=True,
+            )
+        data = avatar.read_avatar(store.root, bot_id, data=read)
+        return Result("vt.bots.avatar.v1", data, lambda: _avatar_text(data))
+
     # -- needs --------------------------------------------------------------------------------
 
     @cmd(bots_app, "needs", "vt.bots.needs.v1", group="bots")
@@ -445,7 +534,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.errors import BotInvalid
         from vector_trading.services.bots.ids import id_from_name
-        from vector_trading.services.bots.template_store import load_template
+        from vector_trading.services.bots.template_store import hireable
 
         if extra_args is not None:
             local_program_setting(
@@ -454,7 +543,7 @@ def add(app: typer.Typer) -> None:
                 f"vth bots edit {bot_id or '<bot_id>'} --arg FLAG",
             )  # fmt: skip
 
-        started_from = None if template is None else load_template(template)
+        started_from = None if template is None else hireable(template)
         services = _services(env)
         guard = (
             authorized(env.settings.home, "bots create", department, "department")
@@ -483,6 +572,15 @@ def add(app: typer.Typer) -> None:
                 extra_args=extra_args,
                 template=started_from,
             )
+            if started_from is not None:
+                from vector_trading.services.bots.avatar import set_mark
+
+                set_mark(
+                    services.store.root,
+                    bot_id,
+                    style=started_from.avatar_style,
+                    tint=started_from.avatar_tint,
+                )
         info = services.store.info(services.store.get(bot_id))
         return Result("vt.bots.create.v1", info, _bot_record(info))
 

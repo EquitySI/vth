@@ -27,9 +27,11 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     }
 )
 
-#: The agent page's needs, skill switches and share requests stay at the PC (UX11-12).
+#: The agent page's needs, skill switches, share requests (UX11-12) and avatar (UX11-13) stay at
+#: the PC.
 AGENTS_REFUSED: frozenset[str] = frozenset(
     {
+        "bots avatar",
         "bots needs",
         "bots skills enable",
         "bots skills disable",

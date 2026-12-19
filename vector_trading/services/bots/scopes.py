@@ -698,6 +698,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
+        "bots avatar",
         "bots needs",
         "bots shared-skills deny",
         "bots shared-skills list",

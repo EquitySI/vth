@@ -605,6 +605,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "bots shared-skills approve": (("sr_000000000000",), None),
     "bots shared-skills deny": (("sr_000000000000",), None),
     "bots needs": (("analyst",), None),
+    "bots avatar": (("analyst",), None),
     "bots skills list": (("analyst",), None),
     "bots skills show": (("analyst", "nope"), None),
     "bots skills set": (("analyst", "notes", "-"), "# Notes\n"),

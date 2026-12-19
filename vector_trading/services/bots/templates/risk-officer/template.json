@@ -5,5 +5,23 @@
   "name": "Risk Officer",
   "description": "Reviews drawdown, exposure and risk settings of runs and profiles; read only.",
   "platform_access": "read",
-  "skills": ["risk-review"]
+  "skills": [
+    "risk-review"
+  ],
+  "role": "Risk Officer",
+  "department": "risk",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "alerts"
+  ],
+  "avatar": {
+    "style": 3,
+    "tint": 2
+  },
+  "available": true,
+  "reason": null
 }

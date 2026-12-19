@@ -88,6 +88,10 @@
     "stream": false
   },
   {
+    "name": "bots avatar",
+    "stream": false
+  },
+  {
     "name": "bots create",
     "stream": false
   },
