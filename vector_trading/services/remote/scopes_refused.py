@@ -31,6 +31,8 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         "alphas duplicate",
         "alphas unarchive",
         "strategies method-templates",
+        # UX11-14: a sign-in with typed credentials stays at the main's own console.
+        "connectors test",
     }
 )
 

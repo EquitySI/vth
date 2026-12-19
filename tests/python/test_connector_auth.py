@@ -10,7 +10,14 @@ from typing import Any, TypeVar
 
 import pytest
 
-from vector_trading.connectors.auth import AuthMachine, credential_only_plan
+from vector_trading.connectors.auth import (
+    AuthMachine,
+    ResendUnsupported,
+    can_resend,
+    credential_only_plan,
+    resend_inputs,
+    try_sign_in,
+)
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import AccountDocument, MemoryStore, PendingStep
 from vector_trading.connectors.errors import (
@@ -20,7 +27,9 @@ from vector_trading.connectors.errors import (
     ConnectorConfigError,
 )
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
-from vector_trading.connectors.models import AuthStep, ConnectorConfig, Environment
+from vector_trading.connectors.models import AuthKind, AuthStep, ConnectorConfig, Environment
+from vector_trading.connectors.venues.dnse.base import CREDENTIALS_STEP as DNSE_CREDENTIALS
+from vector_trading.connectors.venues.dnse.base import OTP_STEP as DNSE_OTP
 
 T = TypeVar("T")
 MARKER = "S3CR3T-MARKER-a91c"
@@ -394,3 +403,73 @@ def test_an_authenticated_connector_needs_nothing(machine: AuthMachine, clock: C
     document = _document()
     assert run(machine.ensure_authenticated(connector, document)) is document
     assert connector.refresh_calls == 0  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------- one sign-in, kept nowhere
+
+
+def test_try_sign_in_signs_in_and_touches_no_store(clock: Clock) -> None:
+    connector = _connect(FakeConnector, clock)
+    assert run(try_sign_in(connector, CREDS)) is None
+    assert connector.authenticated
+
+
+def test_try_sign_in_returns_the_challenge_a_plan_asks_for_next(clock: Clock) -> None:
+    connector = _connect(FakeOtpConnector, clock)
+    step = run(try_sign_in(connector, CREDS))
+    assert step is not None
+    assert (step.id, step.kind) == ("otp", AuthKind.CHALLENGE)
+    assert not connector.authenticated
+
+
+def test_try_sign_in_starts_at_the_credentials_step_even_when_signed_in(clock: Clock) -> None:
+    connector = _connect(CountingFake, clock)
+    run(connector.auth(CREDS))
+    with pytest.raises(AuthFailed) as caught:
+        run(try_sign_in(connector, {**CREDS, "api_secret": "wrong"}))
+    assert MARKER not in str(caught.value)
+    assert not connector.authenticated
+
+
+def test_try_sign_in_refuses_an_unknown_field_without_its_value(clock: Clock) -> None:
+    connector = _connect(CountingFake, clock)
+    with pytest.raises(ConnectorConfigError) as caught:
+        run(try_sign_in(connector, {**CREDS, "extra": MARKER}))
+    assert caught.value.details["field"] == "extra"
+    assert MARKER not in str(caught.value)
+    assert connector.auth_calls == 0  # type: ignore[attr-defined]
+
+
+def test_try_sign_in_names_a_missing_field(clock: Clock) -> None:
+    connector = _connect(FakeConnector, clock)
+    with pytest.raises(ConnectorConfigError) as caught:
+        run(try_sign_in(connector, {"api_key": "public-key-1234"}))
+    assert caught.value.details["field"] == "api_secret"
+
+
+# ---------------------------------------------------------------------- resend
+
+
+def test_a_step_with_an_optional_code_can_be_resent() -> None:
+    assert can_resend(DNSE_OTP)
+    assert not can_resend(DNSE_CREDENTIALS)
+    assert not can_resend(FakeOtpConnector.auth_steps[1])
+    assert not can_resend(FakeConnector.auth_steps[0])
+
+
+def test_resend_inputs_take_the_way_and_its_default_never_a_code() -> None:
+    assert resend_inputs(DNSE_OTP, {}) == {"otp_type": "email_otp"}
+    assert resend_inputs(DNSE_OTP, {"otp_type": "smart_otp"}) == {"otp_type": "smart_otp"}
+    with pytest.raises(ConnectorConfigError) as caught:
+        resend_inputs(DNSE_OTP, {"passcode": "123456"})
+    assert caught.value.details["field"] == "passcode"
+    assert "123456" not in str(caught.value)
+
+
+def test_resend_on_a_step_without_an_optional_code_is_unsupported() -> None:
+    with pytest.raises(ResendUnsupported) as caught:
+        resend_inputs(FakeOtpConnector.auth_steps[1], {})
+    error = caught.value
+    assert error.code == "RESEND_UNSUPPORTED"
+    assert error.exit_code == 1
+    assert error.details == {"step": "otp"}

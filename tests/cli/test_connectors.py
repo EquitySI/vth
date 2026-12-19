@@ -906,3 +906,63 @@ def test_venues_count_the_accounts_of_a_venue(pbt: Pbt) -> None:
     assert binance["fields"] == [] and binance["sandbox_fields"]
     assert (binance["owner"], binance["tier"]) == ("equitysi", "official")
     assert MARKER not in json.dumps(rows)
+
+
+# -- health kept (UX11-15) ------------------------------------------------------------------------
+
+
+def health_of(pbt: Pbt, key: str = "fake:main") -> dict[str, Any]:
+    rows = {row["key"]: row for row in ok(pbt("connectors", "accounts", "--json"))["accounts"]}
+    found: dict[str, Any] = rows[key]["health"]
+    return found
+
+
+def test_an_account_never_checked_is_unchecked(pbt: Pbt) -> None:
+    add_account(pbt)
+    assert health_of(pbt) == {"state": "unchecked", "at": None, "ok": None, "failed": []}
+
+
+def test_doctor_keeps_its_verdict_for_the_account_rows(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)
+    pbt("connectors", "doctor", "fake:main", "--json")
+    warned = health_of(pbt)
+    assert (warned["state"], warned["ok"]) == ("warning", False)
+    assert "session" in warned["failed"]
+    assert datetime.fromisoformat(warned["at"]).tzinfo is not None
+    ok(pbt("connectors", "auth", "fake:main", "--json"))
+    ok(pbt("connectors", "doctor", "fake:main", "--json"))
+    assert health_of(pbt)["state"] == "ok"
+    assert health_of(pbt)["failed"] == []
+    kept = (home / "connectors" / "fake-main.health.json").read_text()
+    assert MARKER not in kept and "key-0123456789" not in kept
+
+
+def test_doctor_streams_k_of_n_then_the_result(pbt: Pbt) -> None:
+    authed(pbt)
+    events = pbt("connectors", "doctor", "fake:main", "--ndjson").lines()
+    assert events[0]["event"] == "start" and events[-1]["event"] == "result"
+    checks = [event for event in events if event["event"] == "check"]
+    total = len(events[-1]["data"]["checks"])
+    assert [(e["done"], e["total"]) for e in checks] == [(k, total) for k in range(1, total + 1)]
+    assert [e["check"] for e in checks] == [c["name"] for c in events[-1]["data"]["checks"]]
+    assert all(set(e) == {"event", "done", "total", "check", "ok"} for e in checks)
+
+
+def test_a_recreated_account_is_unchecked_again(pbt: Pbt) -> None:
+    authed(pbt)
+    ok(pbt("connectors", "doctor", "fake:main", "--json"))
+    ok(pbt("connectors", "remove", "fake:main", "--yes", "--json"))
+    add_account(pbt)
+    assert health_of(pbt)["state"] == "unchecked"
+
+
+def test_a_doctor_that_cannot_run_keeps_nothing(pbt: Pbt, home: Path) -> None:
+    failed(pbt("connectors", "doctor", "fake:nobody", "--json"), "CONNECTOR_CONFIG", 1)
+    assert not list(home.rglob("*.health.json"))
+
+
+def test_the_accounts_table_has_a_health_column(pbt: Pbt) -> None:
+    add_account(pbt)
+    header = pbt("connectors", "accounts").stdout.splitlines()[0].split()
+    assert "Health" in header
+    assert "unchecked" in pbt("connectors", "accounts").stdout
