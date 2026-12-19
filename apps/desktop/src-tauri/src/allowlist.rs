@@ -103,6 +103,61 @@ mod tests {
     }
 
     #[test]
+    fn the_app_may_run_no_command_that_changes_a_plugin() {
+        // The reads of the Plugins page and a JS plugin's tab; a change stays a command a person
+        // types on their own terminal (docs/rest-only-plugin-features.md).
+        let reads = [
+            "plugins asset",
+            "plugins catalog",
+            "plugins entry",
+            "plugins js-datasets",
+            "plugins js-file",
+            "plugins js-history",
+            "plugins js-list",
+            "plugins list",
+            "plugins offers",
+            "plugins source list",
+        ];
+        for spec in commands()
+            .into_iter()
+            .filter(|c| c.name.starts_with("plugins "))
+        {
+            assert!(
+                reads.contains(&spec.name.as_str()),
+                "{} changes plugins",
+                spec.name
+            );
+        }
+        for change in [
+            "install",
+            "update",
+            "remove",
+            "pin",
+            "unpin",
+            "js-install",
+            "js-remove",
+            "js-update",
+            "js-use",
+            "js-pin",
+            "js-unpin",
+            "js-prune",
+        ] {
+            assert!(
+                resolve(&args(&["plugins", change, "x"])).is_err(),
+                "plugins {change}"
+            );
+        }
+        assert!(resolve(&args(&[
+            "plugins",
+            "js-file",
+            "a/b",
+            "folder",
+            "index.html"
+        ]))
+        .is_ok());
+    }
+
+    #[test]
     fn the_page_cannot_set_home_or_output_mode() {
         assert!(check_flags(&args(&["--home", "/etc"])).is_err());
         assert!(check_flags(&args(&["--json"])).is_err());

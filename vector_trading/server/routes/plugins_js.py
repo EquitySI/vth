@@ -45,16 +45,11 @@ def _plugin_id(owner: str, name: str) -> str | None:
 
 
 def _serve(plugin: js_plugins.Installed, path: str, base: str) -> Response:
-    headers = js_plugins.response_headers(plugin)
-    if path == js_plugins.SHIM_PATH:
-        return Response(js_plugins.shim(plugin), media_type="text/javascript", headers=headers)
     try:
-        body, media = js_plugins.read_file(plugin, path)
+        body, media = js_plugins.served(plugin, path, base)
     except js_plugins.NotFound:
         return _refuse("NOT_FOUND", "not found", 404)
-    if path == plugin.manifest.entry and plugin.manifest.runtime != "worker":
-        body = js_plugins.with_shim(body, base)
-    return Response(body, media_type=media, headers=headers)
+    return Response(body, media_type=media, headers=js_plugins.response_headers(plugin))
 
 
 def _installed(plugin_id: str, version: str) -> js_plugins.Installed | None:
