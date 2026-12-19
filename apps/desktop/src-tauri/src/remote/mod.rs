@@ -8,9 +8,13 @@
 //!
 //! The token the main gives back is kept in `remote.json` in the app's config folder (mode 0600 on
 //! Unix). It is never sent to the page, never logged, and only ever sent to that main.
+//!
+//! Every answer of the main updates the link the page reads with the pairing (`link.rs`):
+//! whether the main answers, when it last did, a version skew and a revocation (UX11-26).
 
 pub mod commands;
 pub mod http;
+pub mod link;
 pub mod pin;
 #[cfg(test)]
 mod tests;
@@ -25,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use http::{Address, Dial};
+use link::{Answer, Link};
 
 /// The file of the paired main in the app's config folder.
 pub const FILE: &str = "remote.json";
@@ -47,7 +52,7 @@ pub struct Paired {
     token: String,
 }
 
-/// What the page may know of the pairing: everything but the token.
+/// What the page may know of the pairing and its link: everything but the token.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RemoteView {
     pub paired: bool,
@@ -58,11 +63,16 @@ pub struct RemoteView {
     pub main_name: Option<String>,
     pub main_version: Option<String>,
     pub paired_at: Option<u64>,
+    /// `linked`, `last_contact`, `last_error`, `skew` and `revoked_at`.
+    #[serde(flatten)]
+    pub link: Link,
 }
 
 impl RemoteView {
-    pub fn of(paired: Option<&Paired>) -> RemoteView {
+    /// The view of `paired` with `link`; a view of no pairing has an empty link.
+    pub fn of(paired: Option<&Paired>, link: &Link) -> RemoteView {
         RemoteView {
+            link: paired.map(|_| link.clone()).unwrap_or_default(),
             paired: paired.is_some(),
             url: paired.map(|p| p.url.clone()),
             fingerprint: paired.and_then(|p| p.fingerprint.clone()),
@@ -97,6 +107,7 @@ struct Live {
 pub struct RemoteState {
     paired: Mutex<Option<Paired>>,
     calls: Mutex<HashMap<String, Live>>,
+    link: Mutex<Link>,
 }
 
 impl RemoteState {
@@ -105,12 +116,35 @@ impl RemoteState {
     }
 
     pub fn view(&self) -> RemoteView {
-        RemoteView::of(self.current().as_ref())
+        let link = self.link.lock().map(|l| l.clone()).unwrap_or_default();
+        RemoteView::of(self.current().as_ref(), &link)
     }
 
+    /// Keeps `paired` with a new, empty link: nothing is known of it until the main answers.
     pub fn set(&self, paired: Option<Paired>) {
         if let Ok(mut slot) = self.paired.lock() {
             *slot = paired;
+        }
+        if let Ok(mut link) = self.link.lock() {
+            *link = Link::default();
+        }
+    }
+
+    /// Takes an answer of the main of `paired`; an answer for an earlier pairing is dropped.
+    pub fn note(&self, paired: &Paired, answer: &Answer<'_>) {
+        let same = self
+            .current()
+            .is_some_and(|now| now.device_id == paired.device_id && now.url == paired.url);
+        if !same {
+            return;
+        }
+        if let Ok(mut link) = self.link.lock() {
+            link.note(
+                answer,
+                now_seconds(),
+                &link::app_version(),
+                &paired.main_version,
+            );
         }
     }
 
@@ -291,6 +325,33 @@ pub fn unpair(dir: &Path, paired: &Paired) -> bool {
 const UNPAIRED: &str = "the main no longer knows this app: pair it again with a new code \
                         (Devices)";
 
+/// Notes the answer of a call in the link and hands it on.
+fn noted(
+    state: &RemoteState,
+    paired: &Paired,
+    answer: Result<(u16, Value), String>,
+) -> Result<(u16, Value), String> {
+    match &answer {
+        Ok((status, body)) => state.note(paired, &Answer::Reached(*status, body)),
+        Err(words) => state.note(paired, &Answer::Unreachable(words)),
+    }
+    answer
+}
+
+/// Asks the main who this app is (`GET /api/v1/remote/me`), once, and returns the view with the
+/// link it read. The answer itself, which names the device, stays here.
+pub fn check(state: &RemoteState, paired: &Paired) -> RemoteView {
+    check_within(state, paired, http::CHECK_TIMEOUT)
+}
+
+fn check_within(state: &RemoteState, paired: &Paired, limit: std::time::Duration) -> RemoteView {
+    let answer = paired
+        .dial()
+        .and_then(|dial| http::get_json(&*dial, "/api/v1/remote/me", Some(&paired.token), limit));
+    let _ = noted(state, paired, answer);
+    state.view()
+}
+
 /// Runs `argv` on the main. A streaming call gives each event to `on_event`; the envelope of the
 /// command is returned, as `vth` on this computer would return it.
 pub fn call(
@@ -305,8 +366,8 @@ pub fn call(
     let dial = paired.dial()?;
     let body = json!({"argv": argv, "stdin": stdin});
     if !stream {
-        let (status, envelope) =
-            http::post_json(&*dial, "/api/v1/cli", Some(&paired.token), &body)?;
+        let answer = http::post_json(&*dial, "/api/v1/cli", Some(&paired.token), &body);
+        let (status, envelope) = noted(state, paired, answer)?;
         return match status {
             200 => Ok(envelope),
             401 => Err(UNPAIRED.to_owned()),
@@ -323,12 +384,15 @@ pub fn call(
         );
     }
     let mut last: Option<Value> = None;
+    let mut opened = false;
+    let mut heard = false;
     let result = http::post_lines(
         &*dial,
         "/api/v1/cli/stream",
         Some(&paired.token),
         &body,
         &mut |socket| {
+            opened = true;
             if let Ok(mut calls) = state.calls.lock() {
                 if let Some(live) = calls.get_mut(id) {
                     live.socket = Some(socket);
@@ -336,6 +400,7 @@ pub fn call(
             }
         },
         &mut |line| {
+            heard = true;
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 return;
             };
@@ -357,7 +422,18 @@ pub fn call(
     if let Ok(mut calls) = state.calls.lock() {
         calls.remove(id);
     }
-    let (status, body) = result?;
+    // A stream that broke off after it opened was cancelled or cut: only a socket that never
+    // opened says the main is not reached.
+    let (status, body) = match result {
+        Err(words) if !opened => noted(state, paired, Err(words))?,
+        Err(words) => {
+            if heard {
+                state.note(paired, &Answer::Reached(200, &Value::Null));
+            }
+            return Err(words);
+        }
+        ok => noted(state, paired, ok)?,
+    };
     match status {
         200 => {}
         401 => return Err(UNPAIRED.to_owned()),

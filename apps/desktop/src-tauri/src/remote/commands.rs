@@ -1,8 +1,8 @@
-//! The app's commands of the remote role: what the Devices screen of this app calls. None of
-//! them returns the token.
+//! The app's commands of the remote role: what the Devices screen and the shell's link to the
+//! main call. None of them returns the token.
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use super::RemoteView;
 use crate::AppState;
@@ -33,9 +33,30 @@ pub async fn remote_pair(
     })
     .await
     .map_err(|e| e.to_string())??;
-    let view = RemoteView::of(Some(&paired));
-    state.remote.set(Some(paired));
-    Ok(view)
+    state.remote.set(Some(paired.clone()));
+    state
+        .remote
+        .note(&paired, &super::link::Answer::Reached(200, &Value::Null));
+    Ok(state.remote.view())
+}
+
+/// Asks the paired main once whether it still answers and takes this app
+/// (`GET /api/v1/remote/me`), and returns the pairing with the link it read: `linked`,
+/// `last_contact`, `last_error`, `skew` and `revoked_at`. Not paired, nothing is dialed.
+#[tauri::command]
+pub async fn remote_check(app: AppHandle) -> Result<RemoteView, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(state) = handle.try_state::<AppState>() else {
+            return Err("the app is closing".to_owned());
+        };
+        Ok(match state.remote.current() {
+            Some(paired) => super::check(&state.remote, &paired),
+            None => state.remote.view(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Ends the pairing: the app runs `vth` on this computer again.
