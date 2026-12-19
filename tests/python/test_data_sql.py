@@ -665,3 +665,92 @@ def test_the_gateway_runs_it_and_gives_sql_errors(settings: Settings) -> None:
         "message": "Only one SELECT statement can run here.",
         "details": {"reason": "not_select", "dataset": "bars"},
     }
+
+
+# ---- a store dataset from the command (--store) ----------------------------------------------
+
+
+def _store_bars(settings: Settings) -> None:
+    ohlcv.ingest(settings, _bars(), source="binance", market="spot-usdt", interval="1m")
+    ohlcv.ingest(settings, _bars((FOREIGN,)), source="binance", market="perp-usdt", interval="1m")
+    ohlcv.ingest(settings, _bars((FOREIGN,)), source="dnse", market="hose", interval="1m")
+
+
+@linux
+@pytest.mark.parametrize("store", ["binance_spot:1m", "binance/spot-usdt:1m"])
+def test_store_runs_query_store_over_one_venue(settings: Settings, store: str) -> None:
+    _store_bars(settings)
+    sql = "SELECT symbol, count(*) AS n FROM data GROUP BY symbol ORDER BY symbol"
+    done = _gateway(settings, "data", "sql", "--store", store, sql)
+    assert done["ok"] and done["schema"] == "vt.data.sql.v1", done
+    direct = data_sql.query_store(settings, "binance", "spot-usdt", "1m", sql)
+    assert done["data"]["rows"] == direct["rows"] == [["AAA", 5], ["BBB", 5]]
+    assert done["data"]["dataset"] == "binance/spot-usdt/1m"
+    assert FOREIGN not in json.dumps(done)
+
+
+@linux
+def test_store_pages_with_offset_and_limit(settings: Settings) -> None:
+    _store_bars(settings)
+    sql = "SELECT symbol, close FROM data ORDER BY symbol, close"
+    page = _gateway(
+        settings, "data", "sql", "--store", "binance_spot:1m", sql, "--offset", "4", "--limit", "2"
+    )
+    assert page["data"]["rows"] == [["AAA", 104.0], ["BBB", 100.0]]
+    assert page["data"]["offset"] == 4 and page["data"]["more"] is True
+
+
+@linux
+def test_store_names_one_source_market_of_a_market_that_spans_several(
+    settings: Settings,
+) -> None:
+    _store_bars(settings)
+    refused = _gateway(settings, "data", "sql", "--store", "dnse_stock:1m", "SELECT 1")
+    assert refused["error"]["code"] == "CONFIG_ERROR"
+    assert "dnse/hose:1m, dnse/hnx:1m, dnse/upcom:1m" in refused["error"]["message"]
+    done = _gateway(settings, "data", "sql", "--store", "dnse/hose:1m", "SELECT count(*) FROM data")
+    assert done["data"]["rows"] == [[5]]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--store", "binance_spot", "SELECT 1"], "--store must be MARKET:INTERVAL"),
+        (["--store", "Binance/spot:1m", "SELECT 1"], "--store must be MARKET:INTERVAL"),
+        (["--store", "binance/../x:1m", "SELECT 1"], "--store must be MARKET:INTERVAL"),
+        (["--store", "nowhere:1m", "SELECT 1"], "'nowhere' is not a broker market"),
+        (["--store", "binance_spot:1h", "SELECT 1"], "the store holds 1m and 1d bars"),
+        (["--store", "binance_spot:1m", "bars", "SELECT 1"], "with --store give only the SQL"),
+        (["--store", "binance_spot:1m"], "with --store give only the SQL"),
+        (["SELECT 1"], "give the dataset and the SQL"),
+    ],
+)
+def test_store_and_its_arguments_are_checked_before_any_child(
+    settings: Settings, argv: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(data_sql, "_run", lambda *args: pytest.fail("a child started"))
+    refused = _gateway(settings, "data", "sql", *argv)
+    assert refused["ok"] is False and refused["error"]["code"] == "CONFIG_ERROR", refused
+    assert message in refused["error"]["message"]
+
+
+def test_store_is_refused_to_the_phone_and_to_every_bot() -> None:
+    from vector_trading.services.bots.errors import BotForbidden
+    from vector_trading.services.bots.scopes import check_bot, check_father, check_head
+    from vector_trading.services.remote.errors import CommandForbidden
+    from vector_trading.services.remote.scopes import check
+
+    root_command()
+    argv = ["data", "sql", "--store", "binance_spot:1d", "SELECT 1"]
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)

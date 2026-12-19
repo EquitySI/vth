@@ -67,6 +67,10 @@ community checker refuses one (`MAN-ADJUSTED`), so every source you publish decl
 does, and a package is arbitrary code that can open a socket itself. The build is setuptools alone
 (`requires = ["setuptools>=77"]`); any other build is refused.
 
+Name the same hosts on the source class, `hosts = ("api.acme.com",)`. `self.http` then refuses any
+other host, and follows a redirect only to a host you named, so a wrong address fails at once
+instead of reaching someone else.
+
 ## 4. Write the source
 
 In `src/vth/community_<you>/acme/__init__.py` point `BASE` at your vendor, fill `markets` (an id, a
@@ -76,9 +80,10 @@ currency, an IANA time zone, the intervals) and write two methods:
 * `fetch(chunk, request)` reads one chunk and returns `Bar`s. `Bar.end` is the **end** of the bar,
   in UTC, timezone-aware.
 
-Read the network only through `self.http`: it retries, spaces requests and checks cancel. Return
-what the vendor sent; vth sorts the bars, drops the ones still forming and writes the dataset. A
-source never writes a file.
+Read the network only through `self.http`: it retries, spaces your requests by `min_delay`
+(seconds between two requests of your source, also when a download shares one client among
+several sources), reaches only your `hosts` and checks cancel. Return what the vendor sent; vth
+sorts the bars, drops the ones still forming and writes the dataset. A source never writes a file.
 
 ## 5. Write the tests and the entry files
 

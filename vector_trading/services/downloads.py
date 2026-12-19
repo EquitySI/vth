@@ -30,6 +30,7 @@ from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
     STORED,
+    Bar,
     DownloadRequest,
     Quote,
     Source,
@@ -908,9 +909,11 @@ def run_stream(
     Updates arrive as a list (the buffer): a bar is re-sent on every trade of its period, so the
     buffer keeps the latest update per bar. Once a bar's period is over it is **closed**: closed
     bars go to the Rust store in one call (a late correction of an older bar replaces it there)
-    and into the dataset file, and a ``bar`` event reports them; a bar still forming is never
-    stored. ``quote`` events carry the latest prices. A broken link is retried; five failures in
-    a row end the feed."""
+    and into the dataset file through ``append_bars`` (Spec 41 section 2.2: a bar that ends
+    before the dataset's first bar is not written there), and a ``bar`` event reports them; a
+    bar still forming is never stored. ``quote`` events carry the latest prices. A broken link
+    is retried; five failures in a row end the feed."""
+    from vector_trading.extensions.contracts import append_bars
     from vector_trading.services.sources.mqtt import MqttError
 
     say = log or (lambda message: None)
@@ -934,15 +937,24 @@ def run_stream(
         if not done:
             return
         rows: dict[str, list[Any]] = {k: [] for k in _SCHEMA}
+        closed: list[StreamBar] = []  # in the units and names of the dataset
         for key in sorted(done, key=lambda k: (k[1], k[0])):
             update = buffer.pop(key)
             for bar in clean([update.bar]):
+                name = _panel_name(symbol_map, update.symbol)
+                o, h, lo, c = (
+                    bar.open * scale,
+                    bar.high * scale,
+                    bar.low * scale,
+                    bar.close * scale,
+                )
+                closed.append(StreamBar(name, interval, Bar(bar.end, o, h, lo, c, bar.volume)))
                 rows["datetime"].append(bar.end)
-                rows["symbol"].append(_panel_name(symbol_map, update.symbol))
-                rows["open"].append(bar.open * scale)
-                rows["high"].append(bar.high * scale)
-                rows["low"].append(bar.low * scale)
-                rows["close"].append(bar.close * scale)
+                rows["symbol"].append(name)
+                rows["open"].append(o)
+                rows["high"].append(h)
+                rows["low"].append(lo)
+                rows["close"].append(c)
                 rows["volume"].append(bar.volume)
         if not rows["close"]:
             return
@@ -956,7 +968,8 @@ def run_stream(
             suffix=market.suffix,
             scale=meta.get("scale"),
         )
-        added = _append_to_dataset(settings, dataset_id, frame)
+        # the one writer of a realtime update; it drops bars before the dataset's first bar
+        added = append_bars(dataset_id, closed, settings=settings, now=now)
         if not (stored or added):
             return
         total_new += added

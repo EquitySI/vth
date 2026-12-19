@@ -199,6 +199,89 @@ def test_http_gives_up_after_repeated_server_errors() -> None:
         http.get_json("https://example.test/x")
 
 
+# ---- named hosts and pacing (Spec 41 section 5.2) -----------------------------------------
+
+
+def test_every_core_source_names_the_hosts_its_addresses_reach() -> None:
+    from vector_trading.services.sources import binance, dnse, tradingview, yahoo
+
+    reached = {
+        "binance": (binance.BASE, binance.FUTURES),
+        "dnse": (dnse.CHART, dnse.FEED),
+        "yahoo": (yahoo.CHART, yahoo.SEARCH),
+        "tradingview": (tradingview.SCAN,),
+        "synthetic": (),
+    }
+    for source_id, addresses in reached.items():
+        hosts = SOURCES[source_id].hosts
+        assert hosts is not None and sorted(hosts) == sorted(
+            {httpx.URL(a).host for a in addresses}
+        ), source_id
+        assert get_source(source_id).http.hosts == frozenset(hosts)
+
+
+def test_a_core_source_refuses_a_host_it_does_not_name_before_sending() -> None:
+    sent: list[httpx.URL] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url)
+        return httpx.Response(200, json={})
+
+    for source_id in ("binance", "dnse", "yahoo", "tradingview", "synthetic"):
+        source = get_source(source_id, mock_http(handler))
+        with pytest.raises(DataError, match=f"source '{source_id}' asked for example.test"):
+            source.http.get_json("https://example.test/x")
+    assert sent == []
+
+
+def test_a_core_source_follows_a_redirect_only_to_a_host_it_names() -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        hops = {
+            "/named": "https://fapi.binance.com/landed",
+            "/other": "https://example.test/landed",
+        }
+        if request.url.path in hops:
+            return httpx.Response(302, headers={"Location": hops[request.url.path]})
+        return httpx.Response(200, json={"at": request.url.host})
+
+    source = get_source("binance", mock_http(handler))
+    assert source.http.get_json("https://data-api.binance.vision/named") == {
+        "at": "fapi.binance.com"
+    }
+    with pytest.raises(DataError, match=r"asked for example\.test"):
+        source.http.get_json("https://data-api.binance.vision/other")
+    assert sent == [
+        "https://data-api.binance.vision/named",
+        "https://fapi.binance.com/landed",
+        "https://data-api.binance.vision/other",
+    ]
+
+
+def test_sources_on_one_client_keep_their_own_pace(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vector_trading.services.sources import http as http_module
+
+    now = [1000.0]
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(round(seconds, 6))
+        now[0] += seconds
+
+    monkeypatch.setattr(http_module, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    shared = Http(httpx.MockTransport(lambda r: httpx.Response(200, json={})), sleep=sleep)
+    yahoo, binance = get_source("yahoo", shared), get_source("binance", shared)
+    yahoo.http.get_json("https://query1.finance.yahoo.com/a")
+    binance.http.get_json("https://data-api.binance.vision/a")  # its own clock: no wait
+    now[0] += 0.1
+    yahoo.http.get_json("https://query1.finance.yahoo.com/b")
+    binance.http.get_json("https://data-api.binance.vision/b")
+    assert waits == [0.3]  # yahoo waits out its 0.4 s; binance's 0.12 s passed while it waited
+    assert shared.hosts is None  # the shared client itself names no host
+
+
 def test_percent_is_monotonic_and_ends_at_100(settings: Settings) -> None:
     seen: list[float] = []
     downloads.run_download(
