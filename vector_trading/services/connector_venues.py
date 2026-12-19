@@ -5,8 +5,9 @@ One row per venue of the table (``connectors/venues/table.py``, Spec 33 section 
 order, with what the PC can say about it: ``readiness`` (``not_installed`` while the package of
 its live connector is absent or the venue is only planned, ``needs_setup`` while it has no
 account, else ``ready``), the fields and auth steps of its connectors, the package to install
-and how many accounts use it. A venue whose package is not installed lists no fields. No value
-of an account appears, and nothing here reads the network.
+and how many accounts use it. A venue whose package is not installed lists no fields. ``plugin``
+is the catalog id of that package and ``restart_pending`` says it changed after this process
+started (CCR-41-14). No value of an account appears, and nothing here reads the network.
 
 The owner of a connector is the owner of the distribution its module comes from: core and the
 maintainer's packages are ``equitysi`` (``official``), any other package is ``community``. A
@@ -23,7 +24,7 @@ from vector_trading.connectors.venues import KNOWN_LIVE, VENUES, Venue
 from vector_trading.extensions import ids
 from vector_trading.extensions.entry import tier_of
 
-__all__ = ["READINESS", "owner_fields", "venue_list", "with_owners"]
+__all__ = ["READINESS", "owner_fields", "plugin_fields", "venue_list", "with_owners"]
 
 READINESS = ("not_installed", "needs_setup", "ready")
 _CORE = "vector_trading"
@@ -61,6 +62,34 @@ def with_owners(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """``connectors list`` rows with their ``owner`` and ``tier`` added."""
     packages = metadata.packages_distributions()
     return [{**row, **owner_fields(row, packages)} for row in rows]
+
+
+def _distribution(
+    venue: Venue, live: Mapping[str, Any] | None, packages: Mapping[str, list[str]]
+) -> str | None:
+    """The distribution that ships the venue's live connector: the one its module comes from when
+    it is installed, else the package the table names; ``None`` for core and a planned venue."""
+    if live is not None and live.get("installed"):
+        modules = [str(h.get("module") or "") for h in live.get("halves") or []]
+        tops = sorted({m.split(".", 1)[0] for m in modules if m} - {_CORE})
+        found = sorted(packages.get(tops[0]) or []) if len(tops) == 1 else []
+        return found[0] if found else None
+    return KNOWN_LIVE.get(venue.live)
+
+
+def plugin_fields(
+    venue: Venue, live: Mapping[str, Any] | None, packages: Mapping[str, list[str]]
+) -> dict[str, Any]:
+    """``{plugin, restart_pending}`` of a venue row (CCR-41-14): the catalog id of the package
+    that ships its live connector (``equitysi.connectors``), and whether that package changed after
+    this process started."""
+    from vector_trading.services import plugin_packages
+    from vector_trading.services.plugin_review_facts import restart_pending
+
+    name = _distribution(venue, live, packages)
+    if name is None:
+        return {"plugin": None, "restart_pending": False}
+    return {"plugin": plugin_packages.identity(name).id, "restart_pending": restart_pending(name)}
 
 
 def _readiness(venue: Venue, live: Mapping[str, Any] | None, accounts: int) -> tuple[str, str]:
@@ -110,6 +139,7 @@ def venue_list(
                 "sandbox_fields": list(sandbox["fields"]) if sandbox else [],
                 "sandbox_auth_steps": list(sandbox["auth_steps"]) if sandbox else [],
                 **tier,
+                **plugin_fields(venue, live, packages),
             }
         )
     return out

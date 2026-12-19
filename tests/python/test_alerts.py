@@ -110,6 +110,7 @@ def test_an_alert_has_the_fields_of_section_14_3(box: AlertStore) -> None:
         "total": 1,
         "worst": "info",
         "newest": "al_1",
+        "by_severity": {"info": 1, "warning": 0, "critical": 0},
         "next": None,
     }
 
@@ -120,6 +121,7 @@ def test_an_empty_home_answers_the_empty_list(box: AlertStore) -> None:
         "total": 0,
         "worst": None,
         "newest": None,
+        "by_severity": {"info": 0, "warning": 0, "critical": 0},
         "next": None,
         "items": [],
     }
@@ -151,6 +153,7 @@ def test_limit_0_answers_the_counts_with_no_items(box: AlertStore) -> None:
         "total": 2,
         "worst": "critical",
         "newest": "al_2",
+        "by_severity": {"info": 1, "warning": 0, "critical": 1},
         "next": None,
         "items": [],
     }
@@ -763,3 +766,17 @@ def test_a_failed_alert_write_leaves_the_session_stopped(settings: Settings, clo
     broken.write_text("not a database")
     out = run(settings, options(settings), clock)
     assert out["bars_processed"] > 0 and out["stopped"] is False
+
+
+def test_by_severity_counts_the_unread_of_the_home_whatever_the_filter(box: AlertStore) -> None:
+    record(box, "p_1", severity="critical")
+    record(box, "p_2", severity="warning")
+    record(box, "p_3")
+    record(box, "p_4")
+    box.mark_read("al_3")
+    expected = {"info": 1, "warning": 1, "critical": 1}
+    assert box.list()["by_severity"] == expected
+    assert box.list(unread=True, limit=0)["by_severity"] == expected
+    assert box.list(before="al_2", limit=1)["by_severity"] == expected
+    box.mark_read("al_4", through=True)
+    assert box.list()["by_severity"] == {"info": 0, "warning": 0, "critical": 0}

@@ -2057,9 +2057,21 @@
         "size_bytes": {
           "type": "integer",
           "minimum": 0
+        },
+        "distribution": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "imports_as": {
+          "type": ["string", "null"],
+          "maxLength": 200
+        },
+        "contract_revision": {
+          "type": ["integer", "null"],
+          "minimum": 1
         }
       },
-      "description": "What the person reads before anything is installed. commit is the 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); manifest is JsPluginManifest.to_dict() for js and PackageManifest.to_dict() for python, null for a remove; runs_code is true for python, which runs on this computer with the person's rights; yanked is true when the chosen version is yanked (allow_yanked was needed).",
+      "description": "What the person reads before anything is installed. commit is the 40-hex commit the install is pinned to (a JS plugin: the catalog revision it is read at); manifest is JsPluginManifest.to_dict() for js and PackageManifest.to_dict() for python, null for a remove; runs_code is true for python, which runs on this computer with the person's rights; yanked is true when the chosen version is yanked (allow_yanked was needed). CCR-41-14: distribution (the pip name), imports_as (the module it loads as) and contract_revision (of its [tool.vth]) are set for a package and null otherwise.",
       "allOf": [
         {
           "if": {
@@ -2597,12 +2609,24 @@
               },
               "update_available": {
                 "type": "boolean"
+              },
+              "adds": {
+                "type": ["string", "null"],
+                "maxLength": 100
+              },
+              "icon": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$",
+                "maxLength": 40
+              },
+              "restart_pending": {
+                "type": "boolean"
               }
             }
           }
         }
       },
-      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click."
+      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started)."
     },
     "auditLine": {
       "type": "object",

@@ -278,3 +278,33 @@ def test_connectors_list_rows_carry_owner_and_tier(home: Path) -> None:
         "official",
     )
     assert {row["tier"] for row in rows.values()} <= {"official", "community"}
+
+
+def test_a_venue_row_names_the_package_of_its_live_connector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vector_trading.services import connector_venues, plugin_review_facts
+    from vector_trading.services.connector_venues import venue_list
+
+    changed = {"vector-trading-connectors"}
+    monkeypatch.setattr(plugin_review_facts, "restart_pending", lambda name: name in changed)
+    monkeypatch.setattr(
+        connector_venues.metadata,
+        "packages_distributions",
+        lambda: {"vector_trading_connectors": ["vector-trading-connectors"], "kim": ["kim.okx"]},
+    )
+    rows = [
+        _connector("binance", module="vector_trading_connectors.binance.live"),
+        _connector("okx", module="kim.okx.live"),
+        _connector("bybit", installed=False),
+        _connector("dnse", module="vector_trading.connectors.dnse"),
+    ]
+    found = {row["venue"]: row for row in venue_list(rows, [])}
+    assert (found["binance"]["plugin"], found["binance"]["restart_pending"]) == (
+        "equitysi.connectors",
+        True,
+    )
+    assert (found["okx"]["plugin"], found["okx"]["restart_pending"]) == ("kim.okx", False)
+    assert found["bybit"]["plugin"] == "equitysi.connectors", "the package to install"
+    assert found["dnse"]["plugin"] is None, "a connector of core is no plugin"
+    assert (found["alpaca"]["plugin"], found["alpaca"]["restart_pending"]) == (None, False)

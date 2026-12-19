@@ -399,3 +399,27 @@ def test_the_gateway_gives_the_same_result_and_a_phone_may_not_send_context(
             )  # fmt: skip
             assert refused.status_code == 403, path
         assert _db_rows(home, "SELECT count(*) FROM messages") == before
+
+
+@pytest.mark.parametrize(
+    ("url", "kind", "line"),
+    [
+        (f"/research/alphas/qa_trend?run={RUN[:8]}", "alpha", f"run: {RUN} · backtest"),
+        (f"/research/runs/{RUN}", "run", f"run: {RUN} · backtest"),
+        ("/agents/analyst", "bot", "bot: analyst"),
+        ("/schedules", "schedules", "schedules ("),
+    ],
+)
+def test_the_new_page_tree_sends_the_lines_of_its_object(
+    pbt: Callable[..., Out], home: Path, url: str, kind: str, line: str
+) -> None:
+    _bot_store, _record_file, read_record = _setup_bot_env(pbt, home)
+    _seed(home)
+    res = pbt(
+        "chat", "send", "--json", "--new", "--bot", "analyst", "--context-url", url, "--", "hi",
+    )  # fmt: skip
+    assert res.code == 0, res.stderr
+    prompt = read_record()["prompt"]
+    assert f"url: {url}\n" in prompt and f"kind: {kind}\n" in prompt
+    assert line in prompt
+    assert res.json()["data"]["context"]["kind"] == kind

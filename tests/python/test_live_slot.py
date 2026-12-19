@@ -11,11 +11,20 @@ import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import test_strategy_assign as base
-from test_strategy_assign import NOW, assigned, fake, paper_session, rows, seeded_sandbox
+from test_strategy_assign import (
+    NOW,
+    assigned,
+    fake,
+    paper_session,
+    rows,
+    seeded_sandbox,
+    symbols_of,
+)
 from typer.testing import CliRunner
 
 from vector_trading.cli.main import app
@@ -202,6 +211,19 @@ def test_an_alpha_choice_is_its_one_member_version_or_none_saved(home: Any) -> N
     assert unsaved["metrics"]["sharpe_ratio"] == 0.7
     assert [g["ok"] for g in unsaved["gates"]] == [False, False]
     assert "No strategy of fit_dip alone is saved" in unsaved["gates"][0]["missing"]
+
+
+def test_each_choice_targets_the_symbols_of_the_dataset_its_version_pins(home: Any) -> None:
+    held = list(symbols_of(home))
+    strategies = read(home, fake(home), source="strategy")["choices"]
+    assert held and all(c["targets"] == {"mode": "fixed", "symbols": held, "futures": False}
+                        for c in strategies)  # fmt: skip
+    alphas = read(home, fake(home), source="alpha", alphas=lambda: ["fit_trend", "fit_dip"])
+    assert choice(alphas, "fit_trend")["targets"]["symbols"] == held
+    assert choice(alphas, "fit_dip")["targets"]["symbols"] == [], "no version: no target"
+    ctx = SimpleNamespace(settings=home)
+    gone = slot._targets(ctx, {"data": {"dataset": "not_here"}}, {})  # type: ignore[arg-type]
+    assert gone["symbols"] == [], "a dataset not on this machine gives none"
 
 
 # -- it only reads, and no path skips the gates ---------------------------------------------------

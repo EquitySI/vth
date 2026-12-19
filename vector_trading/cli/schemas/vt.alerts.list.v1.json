@@ -57,6 +57,30 @@
           ],
           "pattern": "^al_[0-9]+$"
         },
+        "by_severity": {
+          "description": "The unread alerts of the home by severity, whatever the filter.",
+          "type": "object",
+          "required": [
+            "info",
+            "warning",
+            "critical"
+          ],
+          "properties": {
+            "info": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "warning": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "critical": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
         "items": {
           "type": "array",
           "maxItems": 200,
