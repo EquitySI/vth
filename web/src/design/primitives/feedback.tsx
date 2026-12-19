@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "./controls";
 import { useDevice } from "./device";
 import { Icon, type IconName } from "./icons";
+import { useLayer, useScrim } from "./layers";
 import css from "./feedback.module.css";
 import { Heading, Text, type Tone } from "./text";
 
@@ -110,6 +111,36 @@ export function EmptyState({ title, children, icon = "info", action, secondaryAc
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Tab and Shift+Tab stay inside the dialog: from its last control to its first, and back. */
+function trapFocus(event: KeyboardEvent, dialog: HTMLElement | null): void {
+  if (!dialog) {
+    return;
+  }
+  const inside = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
+  const first = inside[0];
+  const last = inside[inside.length - 1];
+  if (!first || !last) {
+    event.preventDefault();
+    return;
+  }
+  const active = document.activeElement;
+  if (!dialog.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  } else if (event.shiftKey && (active === first || active === dialog)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+const STAYS_OPEN = "It stays open until the action is done.";
+const NOT_SAVED = "Your changes are not saved. Use Close or press Escape to discard them.";
+
 export interface DialogProps {
   title: string;
   children: ReactNode;
@@ -126,10 +157,15 @@ export interface DialogProps {
   dismissible?: boolean | undefined;
   /** What stays above the buttons, outside what scrolls: why a button is off, a field that unlocks it. */
   note?: ReactNode | undefined;
+  /** Ctrl+Enter (Cmd+Enter) in the dialog runs the main action: a form's Create. */
+  onCommit?: (() => void) | undefined;
 }
 
-/** A modal question. It takes the focus when it opens and closes on Escape. */
-export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note }: DialogProps) {
+/** A modal question. It takes the focus when it opens and closes on Escape or a press on the dimmed page behind it, and the focus
+ * goes back to what opened it; Tab stays inside it. Two cases it does not close, and says why: while an action it asked for is
+ * on its way (`dismissible` is false), and, for a press behind it only, once something was typed or changed in it (a press by
+ * mistake must not throw a form away; Escape and Close still do, on purpose). */
+export function Dialog({ title, children, actions, onClose, tone = "default", icon, size = "default", dismissible = true, note, onCommit }: DialogProps) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   // Focus moves in once, when the dialog opens, and goes back to what opened it. It must not move on a later
@@ -145,17 +181,41 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
       }
     };
   }, []);
+  const [why, setWhy] = useState<string | null>(null);
+  // Something was typed or changed in it: a press behind it is then no longer a way out.
+  const dirty = useRef(false);
+  useEffect(() => {
+    const box = ref.current;
+    const touch = () => {
+      dirty.current = true;
+    };
+    box?.addEventListener("input", touch);
+    box?.addEventListener("change", touch);
+    return () => {
+      box?.removeEventListener("input", touch);
+      box?.removeEventListener("change", touch);
+    };
+  }, []);
+  useLayer(true, { onEscape: onClose, canClose: dismissible, onBlocked: () => setWhy(STAYS_OPEN) });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && dismissible) {
-        onClose();
+      if (event.key === "Tab") {
+        trapFocus(event, ref.current);
+      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && onCommit && ref.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        onCommit();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, dismissible]);
+  }, [onCommit]);
+  const scrim = useScrim(
+    onClose,
+    () => dismissible && !dirty.current,
+    () => setWhy(dismissible ? NOT_SAVED : STAYS_OPEN),
+  );
   return (
-    <div className={css.scrim}>
+    <div className={css.scrim} {...scrim}>
       <div
         ref={ref}
         className={css.dialog}
@@ -185,6 +245,11 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
           <div className={css.dialogBody}>{children}</div>
         )}
         {note ? <div className={css.dialogNote}>{note}</div> : null}
+        {why ? (
+          <div className={css.dialogNote} role="status">
+            {why}
+          </div>
+        ) : null}
         <div className={css.dialogActions}>{actions}</div>
       </div>
     </div>

@@ -37,3 +37,9 @@
   position: absolute;
   white-space: nowrap;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .mark {
+    animation: none;
+  }
+}

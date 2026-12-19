@@ -80,17 +80,24 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, option
   const fetchNow = useEffectEvent((signal: AbortSignal) => load(signal));
   const stamp = useEffectEvent((data: T) => ({ at: now(), empty: isEmpty?.(data) ?? false }));
 
+  // A press that changed what this area shows keeps its control busy while the area reads (primitives/busy.ts): a first
+  // load, a retry and a refresh somebody asked for count; a timed re-read does not. The count ends when the answer
+  // arrives, before it is drawn, so the control is free by the time the answer shows.
+  const counted = !model.quiet;
   useEffect(() => {
     const controller = new AbortController();
     const slow = setTimeout(() => dispatch({ type: "slow" }), SLOW_AFTER_MS);
+    const endReading = counted ? startReading() : () => undefined;
     fetchNow(controller.signal)
       .then(
         (data) => {
+          endReading();
           if (!controller.signal.aborted) {
             dispatch({ type: "loaded", data, ...stamp(data) });
           }
         },
         (error: unknown) => {
+          endReading();
           if (!controller.signal.aborted) {
             dispatch({ type: "failed", error: toErrorView(error) });
           }
@@ -100,16 +107,14 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, option
     return () => {
       controller.abort();
       clearTimeout(slow);
+      endReading();
     };
+    // One read per attempt: `counted` changes with the attempt.
   }, [model.attempt]);
 
   // A re-read that keeps the old data on the page says so, until it answers.
   const updating = model.state.stale && !model.state.error && !model.quiet;
   useEffect(() => (updating ? startUpdating() : undefined), [updating]);
-  // A press that changed what this area shows keeps its control busy while the area reads again (primitives/busy.ts): a
-  // first load, a retry and a refresh somebody asked for count; a timed re-read does not.
-  const reading = model.state.status === "loading" || updating;
-  useEffect(() => (reading ? startReading() : undefined), [reading]);
 
   const hasData = model.state.data !== null && !model.state.stale;
   useEffect(() => {
