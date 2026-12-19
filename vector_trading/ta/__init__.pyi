@@ -242,7 +242,7 @@ stay null.
     """
     ...
 
-def cs_top_n(s: Series, *, n: int) -> Series:
+def cs_top_n(s: Series, n: int) -> Series:
     """True for the n largest values at each timestamp.
 
 Ties are broken by symbol name so the result is deterministic.
@@ -295,7 +295,7 @@ Parameters:
     """
     ...
 
-def ref(x: Series, *, symbol: str) -> Series:
+def ref(x: Series, symbol: str) -> Series:
     """Read a series for a specific symbol aligned to each datetime.
 
 For every row, retrieves the value of x for the given symbol at the same

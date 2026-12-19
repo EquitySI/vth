@@ -284,7 +284,7 @@ from vector_trading import DataFrame, Series, register_alpha, ta
 def relative_strength(df: DataFrame, benchmark: str = "VNINDEX", window: int = 60,
                       top_pct: float = 0.20) -> Series:
     ret   = df['close'].pct_change(window)
-    bench = ta.ref(ret, benchmark)                        # benchmark return on every row
+    bench = ta.ref(ret, benchmark)    # benchmark return on every row; the sample has "BTCUSDT"
     excess = (ret - bench).where(df['symbol'] != benchmark)
     return ta.cs_rank(excess) >= 1.0 - top_pct
 ```

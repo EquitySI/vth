@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -225,6 +226,58 @@ def test_relative_strength_never_holds_the_benchmark(settings: Settings) -> None
     }
     assert held
     assert "BTCUSDT" not in held
+
+
+SPEC_11 = ALPHAS.parent / "specs" / "11_ALPHA_REGISTRY_AND_PLAYBOOK.md"
+
+
+def _spec_block(heading: str) -> str:
+    """The Python block under ``heading`` in Spec 11."""
+    text = SPEC_11.read_text(encoding="utf-8")
+    after = text[text.index(heading) :]
+    start = after.index("```python\n") + len("```python\n")
+    return after[start : after.index("```", start)]
+
+
+def test_the_spec_reading_another_instrument_runs_on_the_sample_by_position(
+    settings: Settings, tmp_path: Path
+) -> None:
+    """Spec 11 section 5.5 passes the symbol to ``ta.ref`` by position, and names a symbol
+    the sample panel has."""
+    source = _spec_block("### 5.5 Reading another instrument")
+    (call,) = [line for line in source.splitlines() if "ta.ref(" in line]
+    assert "ta.ref(ret, benchmark)" in call
+    (named,) = re.findall(r'"([A-Z0-9]+)"', call.split("#", 1)[1])
+    df, _ = window_service.load_window(settings, "sample_panel", {})
+    assert named in set(df["symbol"].to_list())
+    path = tmp_path / "relative_strength_spec.py"
+    path.write_text(source, encoding="utf-8")
+    (spec,) = registry.load_file(path)
+
+    weights = evaluate(spec, df, {"benchmark": named})
+
+    held = {s for s, w in zip(df["symbol"].to_list(), weights.to_list(), strict=True) if w}
+    assert held and named not in held
+
+
+def test_vth_backtest_runs_an_alpha_that_passes_ta_arguments_by_position(home: Path) -> None:
+    source = (
+        "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+        "@register_alpha('positional_top')\n"
+        "def positional_top(df: DataFrame) -> Series:\n"
+        "    ret = df['close'].pct_change(5)\n"
+        "    bench = ta.ref(ret, 'BTCUSDT')\n"
+        "    return ta.cs_top_n(ret - bench, 2) * 1.0\n"
+    )
+    (home / "alphas" / "positional_top.py").write_text(source, encoding="utf-8")
+    try:
+        out = vth(home, "backtest", "-a", "positional_top", "-d", "sample_panel", "--json")
+    finally:
+        (home / "alphas" / "positional_top.py").unlink()
+
+    assert out.returncode == 0, out.stdout + out.stderr
+    data = json.loads(out.stdout)["data"]
+    assert data["metrics"]["trades"] > 0
 
 
 CUSTOM_OPERATOR = (

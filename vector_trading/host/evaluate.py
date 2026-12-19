@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
+import threading
 import traceback
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, TextIO, cast
 
 from vector_trading import _core
 from vector_trading.errors import (
@@ -55,7 +59,7 @@ def evaluate(spec: AlphaSpec, df: Any, params: dict[str, Any] | None = None) -> 
     ``details["traceback"]``; library errors pass through unchanged (Spec 25 section 7).
     """
     resolved = resolve_params(spec, params)
-    with _core._alpha_eval():
+    with _prints_to_stderr(), _core._alpha_eval():
         try:
             _alpha_code_ran()
             result = spec.fn(df, **resolved)
@@ -78,6 +82,56 @@ def evaluate(spec: AlphaSpec, df: Any, params: dict[str, Any] | None = None) -> 
             "multiply a boolean condition by 1.0."
         )
     return result
+
+
+class _AlphaStdout:
+    """``sys.stdout`` while an alpha runs: a thread that is evaluating an alpha writes to
+    ``sys.stderr``, every other thread to the stdout this replaced. ``--json`` and ``--ndjson``
+    stay one stream even when sweep threads evaluate while the main thread writes events."""
+
+    def __init__(self, base: Any) -> None:
+        self.base = base
+
+    def _target(self) -> Any:
+        return sys.stderr if getattr(_EVALUATING, "depth", 0) else self.base
+
+    def write(self, text: str) -> int:
+        written: int = self._target().write(text)
+        return written
+
+    def flush(self) -> None:
+        self._target().flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target(), name)
+
+
+_EVALUATING = threading.local()
+_SWAP_LOCK = threading.Lock()
+_swap: dict[str, Any] = {"users": 0, "proxy": None}
+
+
+@contextlib.contextmanager
+def _prints_to_stderr() -> Iterator[None]:
+    """What the alpha prints goes to stderr; stdout carries only the command's result."""
+    with _SWAP_LOCK:
+        if _swap["users"] == 0 and sys.stdout is not None and sys.stderr is not None:
+            _swap["proxy"] = _AlphaStdout(sys.stdout)
+            sys.stdout = cast(TextIO, _swap["proxy"])
+        _swap["users"] += 1
+    _EVALUATING.depth = getattr(_EVALUATING, "depth", 0) + 1
+    try:
+        yield
+    finally:
+        _EVALUATING.depth -= 1
+        with _SWAP_LOCK:
+            _swap["users"] -= 1
+            proxy: _AlphaStdout | None = _swap["proxy"]
+            if _swap["users"] == 0 and proxy is not None:
+                base = proxy.base
+                if sys.stdout is proxy:
+                    sys.stdout = base
+                _swap["proxy"] = None
 
 
 def _alpha_raised(name: str, exc: Exception) -> AlphaError:

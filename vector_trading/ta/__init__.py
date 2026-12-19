@@ -25,13 +25,24 @@ __all__: list[str] = []
 
 
 def _signature(spec: dict[str, Any]) -> inspect.Signature:
+    """Inputs, then parameters in registry order. A required parameter is positional while no
+    optional one precedes it (``ta.ref(x, "SYM")``, ``ta.cs_top_n(x, 5)``); after an optional
+    one it is keyword-only, so ``ta.ts_realized_vol(x, 20, periods_per_year=365)`` keeps its
+    meaning."""
     positional: list[inspect.Parameter] = [
         inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation="Series")
         for name in spec["inputs"]
     ]
     keyword_only: list[inspect.Parameter] = []
     for p in spec["params"]:
-        if p["required"]:
+        leading = all(q.default is inspect.Parameter.empty for q in positional)
+        if p["required"] and leading:
+            positional.append(
+                inspect.Parameter(
+                    p["name"], inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=p["type"]
+                )
+            )
+        elif p["required"]:
             keyword_only.append(
                 inspect.Parameter(p["name"], inspect.Parameter.KEYWORD_ONLY, annotation=p["type"])
             )

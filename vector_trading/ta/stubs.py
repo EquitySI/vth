@@ -21,7 +21,10 @@ def _def(spec: dict[str, Any]) -> str:
     keyword_only: list[str] = []
     for p in spec["params"]:
         typ = _TYPES.get(p["type"], "Any")
-        if p["required"]:
+        leading = all("=" not in arg for arg in positional)
+        if p["required"] and leading:
+            positional.append(f"{p['name']}: {typ}")
+        elif p["required"]:
             keyword_only.append(f"{p['name']}: {typ}")
         else:
             positional.append(f"{p['name']}: {typ} = {p['default']!r}")
