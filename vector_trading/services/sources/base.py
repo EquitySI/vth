@@ -9,13 +9,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-import httpx
-import polars as pl
-
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
 from vector_trading.intervals import STORED as STORED  # re-exported
+from vector_trading.lazy import httpx
+from vector_trading.lazy import polars as pl
 from vector_trading.product import PUBLIC_REPOSITORY
 from vector_trading.version import __version__
 
@@ -26,16 +25,32 @@ USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITO
 SOURCE_CONTRACT_REVISION = 1
 SOURCE_MIN_CONTRACT_REVISION = 1
 
-#: The one dataset format a download writes (Spec 27 sections 2 and 10.2).
-DATASET_SCHEMA: dict[str, Any] = {
-    "datetime": pl.Datetime("ns", "UTC"),
-    "symbol": pl.String,
-    "open": pl.Float64,
-    "high": pl.Float64,
-    "low": pl.Float64,
-    "close": pl.Float64,
-    "volume": pl.Float64,
-}
+#: The one dataset format a download writes (Spec 27 sections 2 and 10.2): built by
+#: :func:`dataset_schema` on first use, so importing this module does not import polars.
+DATASET_SCHEMA: dict[str, Any]
+
+
+def dataset_schema() -> dict[str, Any]:
+    """``DATASET_SCHEMA``, built once."""
+    if "DATASET_SCHEMA" not in globals():
+        globals()["DATASET_SCHEMA"] = {
+            "datetime": pl.Datetime("ns", "UTC"),
+            "symbol": pl.String,
+            "open": pl.Float64,
+            "high": pl.Float64,
+            "low": pl.Float64,
+            "close": pl.Float64,
+            "volume": pl.Float64,
+        }
+    schema: dict[str, Any] = globals()["DATASET_SCHEMA"]
+    return schema
+
+
+def __getattr__(name: str) -> Any:
+    if name == "DATASET_SCHEMA":
+        return dataset_schema()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 #: The Vietnamese markets: their time zone and the end of the last session of their profiles.
 #: UPCOM trades until 15:00, the other markets until 14:45.
@@ -530,7 +545,7 @@ def bars_frame(rows: Iterable[tuple[str, Bar]], scale: float = 1.0) -> pl.DataFr
             "close": [kept[k].close * scale for k in ordered],
             "volume": [kept[k].volume for k in ordered],
         },
-        schema=DATASET_SCHEMA,
+        schema=dataset_schema(),
     )
 
 

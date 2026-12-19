@@ -19,8 +19,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-import yaml
-
 from vector_trading.errors import ConfigError
 from vector_trading.extensions import ids
 from vector_trading.extensions.contracts import (
@@ -43,6 +41,7 @@ from vector_trading.extensions.contracts import (
     WHEEL_MAX_BYTES,
     parse_dataset,
 )
+from vector_trading.lazy import yaml
 
 __all__ = [
     "BUILT_IN_ID",

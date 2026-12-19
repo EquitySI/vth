@@ -6,7 +6,10 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import json
+import os
 import re
+import subprocess
+import sys
 import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1426,3 +1429,107 @@ def test_the_spec_folder_rule_is_the_code_rule() -> None:
         "execution": "execution",
         "connector": "broker",
     }
+
+
+# ------------------------------------------------------------------ names loaded on first use
+
+
+#: The names ``contracts`` reads from the execution engine and the dataset format on first use.
+LAZY_NAMES = (
+    "DATASET_SCHEMA",
+    "EXECUTION_CONTRACT_REVISION",
+    "EXEC_CONTRACT_REVISION",
+    "ExecutionAlgo",
+    "Decision",
+    "Finish",
+    "ParentOrder",
+    "ParentState",
+    "Refuse",
+    "Send",
+    "Slice",
+    "Snapshot",
+    "Wait",
+)
+
+_FIRST_USE_PROBE = """
+import json, sys
+import vector_trading.extensions.contracts as contracts
+watch = ["polars", "vector_trading.services.execution.models",
+         "vector_trading.services.execution.runtime", "vector_trading.services.execution.algos"]
+before = sorted(n for n in dir(contracts) if not n.startswith("_"))
+loaded = [m for m in watch if m in sys.modules]
+names = {}
+exec("from vector_trading.extensions.contracts import *", names)
+after = sorted(n for n in dir(contracts) if not n.startswith("_"))
+star = sorted(n for n in names if not n.startswith("__"))
+import vector_trading.services.execution.models
+runtime = "vector_trading.services.execution.runtime" in sys.modules
+print(json.dumps({"before": before, "after": after, "loaded": loaded, "star": star,
+                  "all": sorted(contracts.__all__), "runtime": runtime}))
+"""
+
+
+def test_contracts_loads_the_engine_and_polars_only_when_a_name_is_used(tmp_path: Path) -> None:
+    """Importing ``contracts`` loads neither polars nor the execution engine; ``dir()`` lists the
+    same names before and after every name is used, and ``import *`` gives all of ``__all__``.
+    Importing ``execution.models`` does not run ``runtime``."""
+    done = subprocess.run(
+        [sys.executable, "-c", _FIRST_USE_PROBE],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(tmp_path), "VT_HOME": str(tmp_path)},
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    report = json.loads(done.stdout)
+    assert report["loaded"] == []
+    assert report["before"] == report["after"]
+    assert set(LAZY_NAMES) <= set(report["before"])
+    assert set(report["all"]) <= set(report["before"])
+    assert report["star"] == report["all"]
+    assert report["runtime"] is False
+
+
+@pytest.mark.parametrize("name", LAZY_NAMES)
+def test_each_name_loaded_on_first_use_is_its_modules_own(name: str) -> None:
+    from vector_trading.services.execution import models
+    from vector_trading.services.execution.algos import base as algos_base
+
+    owner = {
+        "DATASET_SCHEMA": (sources_base, "DATASET_SCHEMA"),
+        "EXECUTION_CONTRACT_REVISION": (algos_base, "EXEC_CONTRACT_REVISION"),
+        "EXEC_CONTRACT_REVISION": (algos_base, "EXEC_CONTRACT_REVISION"),
+        "ExecutionAlgo": (algos_base, "ExecutionAlgo"),
+    }.get(name, (models, name))
+    assert getattr(contracts, name) is getattr(*owner)
+    assert name in dir(contracts)
+
+
+def test_the_dataset_schema_is_built_once_with_its_types() -> None:
+    schema = sources_base.dataset_schema()
+    assert sources_base.dataset_schema() is schema
+    assert contracts.DATASET_SCHEMA is schema
+    assert schema == {
+        "datetime": pl.Datetime("ns", "UTC"),
+        "symbol": pl.String,
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "volume": pl.Float64,
+    }
+    assert contracts.supported_revisions("execution") == (1, 1)
+    with pytest.raises(AttributeError):
+        contracts.NO_SUCH_NAME  # noqa: B018 - the lookup is the test
+
+
+def test_the_execution_package_names_are_those_of_their_modules() -> None:
+    from vector_trading.services import execution
+
+    for name in execution.__all__:
+        value = getattr(execution, name)
+        module = importlib.import_module(f"vector_trading.{execution._LAZY[name]}")
+        assert value is getattr(module, name), name
+        assert name in dir(execution)
+    assert set(execution.__all__) == set(execution._LAZY)

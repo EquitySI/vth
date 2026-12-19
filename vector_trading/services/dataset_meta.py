@@ -22,10 +22,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import polars as pl
-
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.lazy import polars as pl
 from vector_trading.services import data as data_service
 from vector_trading.services.data_errors import unreadable
 

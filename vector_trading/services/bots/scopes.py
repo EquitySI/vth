@@ -858,8 +858,8 @@ _FATHER_BLOCKED_PARAMS: Mapping[str, frozenset[str]] = {
 
 
 def _ensure_registry() -> None:
-    """Ensure ``runner.REGISTRY`` is populated."""
-    if not runner.REGISTRY:
+    """Ensure ``runner.REGISTRY`` holds every command, not only those of one run."""
+    if not runner.REGISTRY.complete:
         from vector_trading.cli.main import root_command
 
         root_command()

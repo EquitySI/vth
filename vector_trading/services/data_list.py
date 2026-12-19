@@ -9,9 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import polars as pl
-
 from vector_trading.errors import DataError
+from vector_trading.lazy import polars as pl
 from vector_trading.services import data as data_service
 from vector_trading.services import (
     data_cache,
