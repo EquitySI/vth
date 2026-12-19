@@ -205,3 +205,136 @@ def test_a_connector_package_with_one_venue_adds_it_and_a_built_in_profile_its_m
         (CatalogVersion("1.0.0", "profiles/kimnt93/vn-stocks/1.0.0", None, False),), "kimnt93",
     )  # fmt: skip
     assert views._adds(community, community.id) is None, "its id is only in its profile.yaml"
+
+
+# ------------------------------------------------------------------------------ BACK-31
+
+
+class _Dist:
+    """An installed distribution: its version is all the catalog listing reads."""
+
+    def __init__(self, version: str) -> None:
+        self.version = version
+
+
+def _broker_row(*args: str) -> dict[str, Any]:
+    code, document = _run("--kind", "connector", *args)
+    assert code == 0, document
+    [row] = document["data"]["entries"]
+    return row
+
+
+def test_a_package_pin_reaches_the_catalog_row(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_manager, plugin_pins
+
+    found = {"vector-trading-connectors": _Dist("0.9.0")}
+    monkeypatch.setattr(plugin_manager, "_distribution", found.get)
+    row = _broker_row()
+    assert (row["installed"], row["current"], row["latest"]) == (True, "0.9.0", "1.0.0")
+    assert (row["pinned"], row["update_available"]) == (False, True)
+
+    plugin_pins.pin("python", "equitysi.connectors", "0.9.0")
+    row = _broker_row()
+    assert (row["pinned"], row["update_available"]) == (True, False)
+
+    plugin_pins.unpin("python", "equitysi.connectors")
+    assert (_broker_row()["pinned"], _broker_row()["update_available"]) == (False, True)
+
+
+def test_a_pin_of_a_package_that_is_not_installed_offers_no_update(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_manager, plugin_pins
+
+    monkeypatch.setattr(plugin_manager, "_distribution", lambda name: None)
+    plugin_pins.pin("python", "equitysi.connectors", "0.9.0")
+    row = _broker_row()
+    assert (row["installed"], row["pinned"], row["update_available"]) == (False, True, False)
+
+
+def _profile_record(pinned: bool = False) -> None:
+    from vector_trading.services import plugin_profiles
+
+    record = {
+        "schema": plugin_profiles.RECORD_SCHEMA, "id": "equitysi/vn-stocks", "version": "1.0.0",
+        "commit": COMMIT, "source": {"id": "github", "url": REPO}, "market_id": "vn_stocks",
+        "file": "vn_stocks.yaml", "sha256": "c" * 64, "pinned": pinned,
+        "installed_at": "2026-12-18T09:00:00Z",
+    }  # fmt: skip
+    folder = plugin_profiles.records_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "vn_stocks.json").write_text(json.dumps(record))
+
+
+def _list(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    from vector_trading.services import plugin_manager
+
+    monkeypatch.setattr(plugin_manager, "_distribution", lambda name: None)
+    monkeypatch.setattr(plugin_manager, "_distributions", lambda: [])
+    result = CliRunner().invoke(app, ["plugins", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    data: dict[str, Any] = json.loads(result.stdout)["data"]
+    return data
+
+
+def test_plugins_list_shows_installed_profiles_and_datasets(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.extensions import contracts
+
+    _profile_record()
+    assert _run()[0] == 0  # the local copy of the catalog the list reads
+    data = _list(monkeypatch)
+    copies = [item for item in data["items"] if item["kind"] in ("profile", "dataset")]
+    assert [(i["name"], i["kind"], i["owner"], i["tier"]) for i in copies] == [
+        ("equitysi/vn-stocks", "profile", "equitysi", "official"),
+        ("kimnt93/vn30-1d", "dataset", "kimnt93", "community"),
+    ]
+    profile, dataset = copies
+    assert (profile["provides"], profile["version"], profile["status"]) == (
+        ["vn_stocks"], "1.0.0", "ok",
+    )  # fmt: skip
+    assert profile["latest"] is None, "the catalog has no line for it"
+    assert dataset["source"] == {"kind": "catalog", "id": "github", "url": REPO}
+    assert (dataset["latest"], dataset["update_available"], dataset["pinned"]) == (
+        "1.1.0", True, False,
+    )  # fmt: skip
+    assert (dataset["display"], dataset["slug"], dataset["group"]) == (
+        "kimnt93/vn30-1d",
+        "vn30-1d",
+        None,
+    )
+    for item in data["items"]:
+        assert list(item) == list(contracts.PLUGINS_LIST_ITEM_FIELDS)
+        assert item["kind"] in contracts.PLUGINS_LIST_ITEM_KINDS
+        assert item["tier"] == ("official" if item["owner"] == "equitysi" else "community")
+
+
+def test_a_pinned_copy_offers_no_update_and_a_bad_record_is_skipped(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_datasets
+
+    folder = plugin_datasets.records_dir()
+    record = json.loads((folder / "vn30-1d.json").read_text())
+    (folder / "vn30-1d.json").write_text(json.dumps({**record, "pinned": True}))
+    bad = {**record, "id": "not an id", "dataset_id": "other"}
+    (folder / "other.json").write_text(json.dumps(bad))
+    assert _run()[0] == 0
+    [dataset] = [i for i in _list(monkeypatch)["items"] if i["kind"] == "dataset"]
+    assert (dataset["pinned"], dataset["update_available"]) == (True, False)
+
+
+def test_the_list_text_has_owner_and_tier(host: Memory, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vector_trading.services import plugin_manager
+
+    _list(monkeypatch)
+    monkeypatch.setattr(plugin_manager, "_distribution", lambda name: None)
+    result = CliRunner().invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines[0].split()[:4] == ["Name", "Kind", "Owner", "Tier"]
+    [row] = [line for line in lines if line.startswith("kimnt93/vn30-1d")]
+    assert row.split()[:4] == ["kimnt93/vn30-1d", "dataset", "kimnt93", "community"]

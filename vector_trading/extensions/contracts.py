@@ -261,8 +261,9 @@ PLUGINS_LIST_ITEM_FIELDS: Final = (
     "owner",
     "slug",
     "display",
+    "tier",
 )
-PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source")
+PLUGINS_LIST_ITEM_KINDS: Final = ("connectors", "execution", "source", "profile", "dataset")
 PLUGINS_CHANGE_FIELDS: Final = (
     "action",
     "name",
