@@ -473,7 +473,7 @@ describe("a chat a schedule opened", () => {
     expect(screen.getByText("Scheduled")).toBeInTheDocument();
     expect(runs).toContainEqual(["chat", "sessions", "show", "s_5d6e7f80"]);
     fireEvent.click(screen.getByRole("button", { name: /Open schedule/ }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/schedules?schedule=analyst/morning-report"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/schedules?schedule=analyst%3Amorning-report"));
   });
 
   it("shows no such line on a session no schedule opened", async () => {

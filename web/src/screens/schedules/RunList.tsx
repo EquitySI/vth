@@ -36,7 +36,7 @@ function columns({ onOpenSession, onOpenSchedule }: RunListProps): DenseColumn<B
           primary: true,
           cell: (run) => <Text size="sm">{run.schedule_name}</Text>,
         },
-        { key: "bot", header: "Bot", drop: 2, cell: (run) => <Text size="sm">{run.bot_name}</Text> },
+        { key: "bot", header: "Agent", drop: 2, cell: (run) => <Text size="sm">{run.bot_name}</Text> },
       ]
     : [];
   return [

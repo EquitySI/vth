@@ -171,7 +171,7 @@ describe("the Bots page", () => {
     renderBots();
     await screen.findByRole("heading", { name: "Chief of staff" });
     fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/agents/schedules");
+    expect(screen.getByTestId("location")).toHaveTextContent("/schedules");
   });
 
   it("says a PC with only the chief has no bots yet", async () => {

@@ -158,7 +158,7 @@ maker_fee_bps: 10.0`,
       kind: "bullets",
       items: [
         "vth CLI: a fast command line for quant researchers and devops, with Markdown tables or standard JSON through the --json flag.",
-        "Web UI and Desktop app: a modern app built with React and Vite, with a code editor on the alpha page (/research/alphas/:name), and the pages Home (/), Optimize (/research/optimize), Runs (/research/runs, paper sessions too), Accounts (/live/accounts), Connectors (/live/connectors), Datasets and the OHLCV store (/research/datasets), Profiles (/research/profiles), Agents (/agents, /agents/schedules) and Chat (/chat).",
+        "Web UI and Desktop app: a modern app built with React and Vite, with a code editor on the alpha page (/research/alphas/:name), and the pages Home (/), Optimize (/research/optimize), Runs (/research/runs, paper sessions too), Accounts (/live/accounts), Connectors (/live/connectors), Datasets and the OHLCV store (/research/datasets), Profiles (/research/profiles), Schedules (/schedules, /schedules/runs), Agents (/agents) and Chat (/chat).",
         "Mobile app: follow the portfolio, watch paper sessions, get alerts and talk to the Agent Chat.",
         "Terminal TUI: a visual interface in the terminal, written in Rust, for a headless server.",
       ],

@@ -142,10 +142,10 @@ export function ScheduleForm({ form, bots, harnesses, onField, onSave, onClose }
         ) : null}
         {edit ? null : (
           <Select
-            label="Bot"
+            label="Agent"
             value={form.bot}
             onChange={(bot) => onField({ bot })}
-            options={[{ value: "", label: "Pick a bot" }, ...bots.map((bot) => ({ value: bot.id, label: bot.name }))]}
+            options={[{ value: "", label: "Pick an agent" }, ...bots.map((bot) => ({ value: bot.id, label: bot.name }))]}
             error={problemOf(form, "bot")}
           />
         )}
@@ -155,7 +155,7 @@ export function ScheduleForm({ form, bots, harnesses, onField, onSave, onClose }
           value={form.prompt}
           onChange={(prompt) => onField({ prompt })}
           rows={4}
-          hint="Each run opens a new chat with the bot and sends this."
+          hint="Each run opens a new chat with the agent and sends this."
           counter={`${form.prompt.length.toLocaleString("en-US")} / ${PROMPT_LIMIT.toLocaleString("en-US")} characters`}
           error={remaining < 0 ? `Use at most ${PROMPT_LIMIT.toLocaleString("en-US")} characters.` : problemOf(form, "prompt")}
         />
@@ -174,7 +174,7 @@ export function ScheduleForm({ form, bots, harnesses, onField, onSave, onClose }
               label="Harness"
               value={form.harness}
               onChange={(harness) => onField({ harness })}
-              options={[{ value: "", label: "The bot's own" }, ...harnesses.map((harness) => ({ value: harness, label: harness }))]}
+              options={[{ value: "", label: "The agent's own" }, ...harnesses.map((harness) => ({ value: harness, label: harness }))]}
             />
             <Select
               label="Missed runs"

@@ -15,7 +15,7 @@ import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
 
-// The workspace shell (Spec 16 sections 13.1, 14.2, 14.7 and 18.1, as UX-08c changed it): a left bar of four entries
+// The workspace shell (Spec 16 sections 13.1, 14.2, 14.7 and 18.1, as UX-08c and UX11 changed it): a left bar of five entries
 // whose views, taken from the routes' handles, are the tabs of the pages; a System menu, a top bar, and one address per view.
 
 vi.mock("../src/api/desktop", () => ({
@@ -62,7 +62,7 @@ function renderShell(initial = "/", routes: RouteObject[] = withSystem) {
 const nav = () => within(screen.getByRole("navigation", { name: "Main navigation" }));
 const header = (name: string) => nav().getByRole("button", { name });
 const tabs = (section: string) => within(screen.getByRole("navigation", { name: `${section} views` }));
-const ENTRIES = ["Home", "Research", "Live", "Agents"];
+const ENTRIES = ["Home", "Research", "Live", "Schedules", "Agents"];
 
 beforeEach(() => {
   localStorage.clear();
@@ -71,24 +71,25 @@ beforeEach(() => {
 afterEach(() => setTransport(null));
 
 describe("the left bar", () => {
-  it("has Home, Research and Live as links and Agents over its tree, from the route handles", () => {
+  it("has Home, Research, Live and Schedules as links and Agents over its tree, from the route handles", () => {
     renderShell();
     expect(nav().getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
     expect(nav().getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research/summary");
     expect(nav().getByRole("link", { name: "Live" })).toHaveAttribute("href", "/live");
+    expect(nav().getByRole("link", { name: "Schedules" })).toHaveAttribute("href", "/schedules");
     expect(header("Agents")).toHaveAttribute("aria-expanded", "true");
     expect(nav().getByRole("link", { name: "All agents" })).toHaveAttribute("href", "/agents");
     const words = [...nav().getAllByRole("button"), ...nav().getAllByRole("link")].map((element) => element.textContent?.trim() ?? "");
     expect(ENTRIES.filter((entry) => words.includes(entry))).toEqual(ENTRIES);
     // The views are tabs of the pages, not rows of the left bar.
-    for (const view of ["Alphas", "Runs", "Accounts", "Schedules", "Live trading", "Bots"]) {
+    for (const view of ["Alphas", "Runs", "Accounts", "Live trading", "Bots"]) {
       expect(nav().queryByRole("link", { name: view }), view).toBeNull();
     }
   });
 
   it("builds the table from the handles and nothing else", () => {
     const table = routeTableOf(areaRoutes);
-    expect([...new Set(table.views.map((view) => view.section))].sort()).toEqual(["agents", "home", "live", "research"]);
+    expect([...new Set(table.views.map((view) => view.section))].sort()).toEqual(["agents", "home", "live", "research", "schedules"]);
     expect(table.views.find((view) => view.view === "alphas")).toMatchObject({ section: "research", address: "/research/alphas" });
     expect(hasScreen(table, "/research/runs/abc")).toBe(true);
     expect(hasScreen(table, "/no/such/page")).toBe(false);
@@ -116,13 +117,13 @@ describe("the left bar", () => {
     localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ sections: { agents: false } }));
     const { router } = renderShell("/");
     expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
-    await act(async () => router.navigate("/agents/schedules"));
+    await act(async () => router.navigate("/agents/analyst"));
     await waitFor(() => expect(header("Agents")).toHaveAttribute("aria-expanded", "true"));
   });
 });
 
 describe("the tabs of a section", () => {
-  it("are drawn over the page of each view of Research, Live and Agents, the open one marked", () => {
+  it("are drawn over the page of each view of Research, Live and Schedules, the open one marked", () => {
     renderShell("/research/runs");
     expect(tabs("Research").getAllByRole("link").map((link) => link.textContent)).toEqual(["Summary", "Alphas", "Runs", "Optimize", "Strategies", "Datasets", "Profiles"]);
     expect(tabs("Research").getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
@@ -143,10 +144,15 @@ describe("the tabs of a section", () => {
     expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
   });
 
-  it("list Agents and Schedules for the agents, and none on Chat", () => {
-    const first = renderShell("/agents/schedules");
-    expect(tabs("Agents").getAllByRole("link").map((link) => link.textContent)).toEqual(["Agents", "Schedules"]);
+  it("list Schedules and Runs for the schedules, and none for Agents, whose one view needs no row, or on Chat", () => {
+    const first = renderShell("/schedules/runs");
+    expect(tabs("Schedules").getAllByRole("link").map((link) => link.textContent)).toEqual(["Schedules", "Runs"]);
+    expect(tabs("Schedules").getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
+    expect(nav().getByRole("link", { name: "Schedules" })).toHaveAttribute("aria-current", "true");
     first.unmount();
+    const agents = renderShell("/agents");
+    expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
+    agents.unmount();
     renderShell("/chat");
     expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
   });

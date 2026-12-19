@@ -233,12 +233,12 @@ export function scheduleMeta(item: SidebarSchedule, now: Date): string {
 
 export const chatAddress = (id: string): string => `/chat?session=${encodeURIComponent(id)}`;
 export const botPageAddress = (id: string): string => `/agents/${encodeURIComponent(id)}`;
-export const scheduleAddress = (bot: string, id: string): string => `/agents/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
+export const scheduleAddress = (bot: string, id: string): string => `/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
 
 /** Pages that belong to a top-level entry without being its view: Generate examples opens from Home. */
-const OWNED_PAGES: Readonly<Record<SectionId, readonly string[]>> = { home: ["/examples"], research: [], live: [], agents: [] };
+const OWNED_PAGES: Readonly<Record<SectionId, readonly string[]>> = { home: ["/examples"], research: [], live: [], schedules: [], agents: [] };
 
-/** The mark of an entry of the left bar (Home, Research, Live, Agents): only an address that is one of the section's
+/** The mark of an entry of the left bar (Home, Research, Live, Schedules, Agents): only an address that is one of the section's
  * views, or one of its own pages, marks it; "page" on the address the entry opens. An address of no view (Settings, a
  * mistyped one) marks no row. */
 export function entryMark(
@@ -267,9 +267,10 @@ export function markOf(address: string): SidebarMark {
     const session = query.get("session");
     return session ? { kind: "chat", id: session } : null;
   }
-  if (path === "/agents/schedules") {
+  if (path === "/schedules") {
+    // The key reads `<agent>:<name>`; an old link's `<bot>/<id>` marks the same schedule.
     const schedule = query.get("schedule") ?? query.get("open");
-    return schedule ? { kind: "schedule", id: schedule } : null;
+    return schedule ? { kind: "schedule", id: schedule.replace("/", ":") } : null;
   }
   const bot = /^\/agents\/([^/]+)$/.exec(path)?.[1];
   return bot ? { kind: "bot", id: decodeURIComponent(bot) } : null;

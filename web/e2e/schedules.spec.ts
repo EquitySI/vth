@@ -74,7 +74,7 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   // The Agent Dock stays closed: open at its 560 px beside a 1280 px window, it leaves the page the 640 px at which the
   // list hides the strip of latest runs that this test reads.
   await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
-  await page.goto("/agents/schedules");
+  await page.goto("/schedules");
   await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
 
   // The form asks for no id, and offers Once, Every and Repeats, never an expression to type.
@@ -84,7 +84,7 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(form.getByLabel(/^id$/i)).toHaveCount(0);
   await expect(form.getByLabel(/cron/i)).toHaveCount(0);
 
-  await form.getByRole("combobox", { name: "Bot" }).click();
+  await form.getByRole("combobox", { name: "Agent" }).click();
   await page.getByRole("option", { name: BOT_NAME }).click();
   await form.getByLabel("Name").fill(SCHEDULE_NAME);
   await form.getByLabel("Task").fill(PROMPT);
@@ -98,7 +98,7 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(form).toHaveCount(0);
 
   // Saving opens the new schedule: its words (the zone once), its next run and no run yet.
-  await expect(page).toHaveURL(new RegExp(`schedule=${BOT}/daily-note`));
+  await expect(page).toHaveURL(new RegExp(`/schedules\\?schedule=${BOT}:daily-note`));
   await expect(page.getByRole("heading", { name: SCHEDULE_NAME, level: 1 })).toBeVisible();
   await expect(page.getByText("Every day at 09:00 (UTC)", { exact: true })).toBeVisible();
   await expect(page.getByText("It has not run yet.")).toBeVisible();
@@ -115,14 +115,14 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(page.getByText("echo:", { exact: false }).first()).toBeVisible();
 
   // The list: the schedule in words with the strip of its latest runs.
-  await page.goto("/agents/schedules");
+  await page.goto("/schedules");
   const row = page.getByRole("table", { name: "Schedules" }).locator("tr", { hasText: SCHEDULE_NAME });
   await expect(row).toContainText("Every day at 09:00 (UTC)");
   await expect(row.getByRole("switch", { name: `${SCHEDULE_NAME} is on` })).toBeVisible();
   await expect(row.getByText(/Latest runs, oldest first: OK/)).toBeVisible();
 
   // The runs board: the run, and the next fire time.
-  await page.goto("/agents/schedules/runs");
+  await page.goto("/schedules/runs");
   await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
   const board = page.getByRole("table", { name: "Runs" });
   await expect(board.getByText(SCHEDULE_NAME).first()).toBeVisible();

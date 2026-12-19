@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The URL tree on a real `vth serve` (UX-08c): every address of the tree opens its page inside the layout, every old
- * address lands on its new one with its query and fragment, and the left bar holds Home, Research, Live and Agents with
+ * address lands on its new one with its query and fragment, and the left bar holds Home, Research, Live, Schedules and Agents with
  * the section's views as tabs. The ids in the detail addresses need not exist: such a page says so itself, never the
  * catch-all "Page not found".
  */
@@ -34,9 +34,9 @@ const TREE = [
   "/trading/positions",
   "/trading/logs",
   "/alerts",
+  "/schedules",
+  "/schedules/runs",
   "/agents",
-  "/agents/schedules",
-  "/agents/schedules/runs",
   "/agents/ada",
   "/chat",
   "/plugins",
@@ -53,9 +53,11 @@ const OLD: [string, string][] = [
   ["/trading?x=1#top", "/live?x=1#top"],
   ["/bots", "/agents"],
   ["/bots/ada?tab=skills", "/agents/ada?tab=skills"],
-  ["/bots/schedules", "/agents/schedules"],
-  ["/bots/schedules/runs", "/agents/schedules/runs"],
-  ["/schedules", "/agents/schedules"],
+  ["/bots/schedules", "/schedules"],
+  ["/bots/schedules/runs?state=failed", "/schedules/runs?state=failed"],
+  ["/agents/schedules", "/schedules"],
+  ["/agents/schedules?schedule=ada%3Amorning", "/schedules?schedule=ada%3Amorning"],
+  ["/agents/schedules/runs?range=7d&bot=ada#top", "/schedules/runs?range=7d&bot=ada#top"],
   ["/research", "/research/summary"],
   ["/alphas", "/research/alphas"],
   ["/alphas/new", "/research/alphas/new"],
@@ -133,10 +135,10 @@ test("an address no route has shows Page not found inside the layout", async ({ 
   await expect(sidebar(page)).toBeVisible();
 });
 
-test("the left bar: Home, Research, Live and Agents, the tabs of a section and the system menu at the foot", async ({ page }) => {
+test("the left bar: Home, Research, Live, Schedules and Agents, the tabs of a section and the system menu at the foot", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  for (const entry of ["Home", "Research", "Live"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
+  for (const entry of ["Home", "Research", "Live", "Schedules"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: "Agents", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "All agents", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^System/ })).toBeVisible();
@@ -159,4 +161,12 @@ test("the left bar: Home, Research, Live and Agents, the tabs of a section and t
   }
   // The Alerts tab carries its unread count in its name.
   await expect(live.getByRole("link", { name: /^Alerts\b/ })).toBeVisible();
+
+  await nav.getByRole("link", { name: "Schedules", exact: true }).click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  const schedules = page.getByRole("navigation", { name: "Schedules views" });
+  await expect(schedules.getByRole("link", { name: "Schedules", exact: true })).toHaveAttribute("aria-current", "page");
+  await schedules.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(page).toHaveURL(/\/schedules\/runs$/);
+  await expect(nav.getByRole("link", { name: "Schedules", exact: true })).toHaveAttribute("aria-current", "true");
 });

@@ -58,8 +58,8 @@ import { systemMenu, systemPick, type ReviewAid, type ThemeChoice } from "./syst
 import { moreLine } from "./toasts";
 import { jobsButton, paperState, trading, viewCount } from "./topbar";
 
-// S-01: the workspace shell (Spec 16 section 14, as UX-08c changed it): the left bar with Home, Research, Live and
-// Agents (its tree of agents), one entry per installed plugin and the system menu at its foot; a top bar with the state
+// S-01: the workspace shell (Spec 16 section 14, as UX-08c and UX11-16 changed it): the left bar with Home, Research,
+// Live, Schedules and Agents (its tree of agents), one entry per installed plugin and the system menu at its foot; a top bar with the state
 // of the PC; the tabs of the open address's section; and one view. A pure view of the shell's data.
 
 export interface WorkspaceViewProps {
@@ -237,7 +237,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const link = (to: string) => ({ href: href(to), onPress: () => open(to) });
   const plain = (to: string) => ({ href: href(to), onPress: () => props.onOpen(to) });
 
-  const entry = (section: Exclude<SectionId, "agents">, icon: "home" | "flask" | "zap") => (
+  const entry = (section: Exclude<SectionId, "agents">, icon: "home" | "flask" | "zap" | "calendar") => (
     <SidebarLink
       icon={icon}
       label={sections[section].label}
@@ -316,6 +316,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       {entry("home", "home")}
       {entry("research", "flask")}
       {entry("live", "zap")}
+      {entry("schedules", "calendar")}
       <SidebarSection
         icon="bot"
         title={sections.agents.label}

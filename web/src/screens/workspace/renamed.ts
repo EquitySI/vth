@@ -9,8 +9,8 @@ function queryOf(params: URLSearchParams): string {
 }
 
 /** The address an old one is now served at, with its query and fragment kept: `/alphas` became `/research/alphas`,
- * `/connectors` became `/live/accounts`, `/trading` became `/live`, `/bots*` became `/agents*`. null when the address
- * is not an old one. */
+ * `/connectors` became `/live/accounts`, `/trading` became `/live`, `/bots*` became `/agents*`, `/agents/schedules*`
+ * and `/bots/schedules*` became `/schedules*`. null when the address is not an old one. */
 export function renamedAddress(address: string): string | null {
   const hash = address.indexOf("#");
   const fragment = hash === -1 ? "" : address.slice(hash);
@@ -26,11 +26,14 @@ export function renamedAddress(address: string): string | null {
   if (path === "/trading") {
     return `/live${rest}`;
   }
+  // Schedules has its own place in the left bar (UX11-16): the schedules of every agent, at /schedules and its runs.
+  for (const root of ["/agents/schedules", "/bots/schedules"]) {
+    if (word(root)) {
+      return `/schedules${path.slice(root.length)}${rest}`;
+    }
+  }
   if (word("/bots")) {
     return `/agents${path.slice("/bots".length)}${rest}`;
-  }
-  if (path === "/schedules") {
-    return `/agents/schedules${rest}`;
   }
   if (path === "/research") {
     return `/research/summary${rest}`;
@@ -73,6 +76,7 @@ export function renamedAddress(address: string): string | null {
 
 /** The old addresses the route table serves only to send them on, as route paths. */
 export const RENAMED_PATHS: readonly string[] = [
+  "/agents/schedules/*",
   "/alphas/*",
   "/bots/*",
   "/connections",
@@ -86,7 +90,6 @@ export const RENAMED_PATHS: readonly string[] = [
   "/research",
   "/research/boards/:id",
   "/runs/*",
-  "/schedules",
   "/strategies/*",
   "/trading",
 ];
