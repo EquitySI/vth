@@ -671,6 +671,29 @@ def _with_strategy(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]
     return views
 
 
+def _with_health(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each account's ``health``: what its last ``connectors doctor`` found (UX11-15)."""
+    from vector_trading.services import connector_health
+
+    root = Path(env.settings.home) / "connectors"
+    for view in views:
+        kept = connector_health.read(root, view["key"], view["created_at"])
+        view["health"] = connector_health.row(kept)
+    return views
+
+
+def _keep_health(env: Env, view: Mapping[str, Any], checks: Sequence[Mapping[str, Any]]) -> None:
+    """Keep the verdict of a doctor run; a record that cannot be written changes no answer."""
+    from vector_trading.connectors.service import utc_now
+    from vector_trading.services import connector_health
+
+    root = Path(env.settings.home) / "connectors"
+    try:
+        connector_health.record(root, view["key"], view["created_at"], utc_now(), checks)
+    except OSError as exc:
+        env.notice(f"the health of {view['key']} was not kept: {type(exc).__name__}.")
+
+
 def _strategy_text(strategy: Mapping[str, Any]) -> str:
     shown = strategy["active"] or "-"
     return shown if strategy["pending"] is None else f"{shown} -> {strategy['pending']}"
@@ -825,7 +848,7 @@ def add(app: typer.Typer) -> None:
     @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
     def connectors_accounts(env: Env) -> Result:
         """List the accounts of this home (no field value is ever shown)."""
-        views = _with_strategy(env, _service(env).accounts())
+        views = _with_health(env, _with_strategy(env, _service(env).accounts()))
 
         def text() -> str:
             rows = [
@@ -839,6 +862,7 @@ def add(app: typer.Typer) -> None:
                     "max_order_value": view["max_order_value"],
                     "caps_currency": view.get("caps_currency"),
                     "halted": view["halted"],
+                    "health": view["health"]["state"],
                 }
                 for view in views
             ]
@@ -854,6 +878,7 @@ def add(app: typer.Typer) -> None:
                     ("max_order_value", "Cap", "r"),
                     ("caps_currency", "Currency", "l"),
                     ("halted", "Halted", "l"),
+                    ("health", "Health", "l"),
                 ],
             )
 
@@ -1032,7 +1057,7 @@ def add(app: typer.Typer) -> None:
         done = _run(env, lambda s: s.remove_account(target))
         return _change("remove", done["key"], removed=bool(done["removed"]))
 
-    @cmd(connectors_app, "doctor", "vt.connectors.doctor.v1", group="connectors")
+    @cmd(connectors_app, "doctor", "vt.connectors.doctor.v1", group="connectors", stream=True)
     def connectors_doctor(env: Env, target: Target) -> Result:
         """Check fields, session, the venue's own checks, the halt file and the live guard."""
         from vector_trading.connectors.service import AccountRef
@@ -1040,9 +1065,13 @@ def add(app: typer.Typer) -> None:
         ref = AccountRef.parse(target)
         key = ref.key
         checks = _run(env, lambda s: s.doctor(key))
-        legacy = _legacy_check(ref.connector, str(_service(env).get_account(key)["environment"]))
+        view = _service(env).get_account(key)
+        legacy = _legacy_check(ref.connector, str(view["environment"]))
         if legacy is not None:
             checks.insert(1, legacy)
+        for done, item in enumerate(checks, start=1):
+            env.event("check", done=done, total=len(checks), check=item["name"], ok=item["ok"])
+        _keep_health(env, view, checks)
         ok = all(item["ok"] for item in checks)
         data = {"key": key, "ok": ok, "checks": checks}
         verdict = "all checks pass" if ok else "a check failed; see Fix"

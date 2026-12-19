@@ -373,7 +373,7 @@
   },
   {
     "name": "connectors doctor",
-    "stream": false
+    "stream": true
   },
   {
     "name": "connectors enable",
