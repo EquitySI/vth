@@ -711,7 +711,8 @@ def _change(
 
 
 def add(app: typer.Typer) -> None:
-    from vector_trading.cli.commands import connectors_venues  # it imports this module
+    # Both import this module.
+    from vector_trading.cli.commands import connectors_test, connectors_venues
 
     app.add_typer(connectors_app, name="connectors")
 
@@ -792,6 +793,13 @@ def add(app: typer.Typer) -> None:
                 "is sent until it is set; enable sets it too.",
             ),
         ] = None,
+        verify: Annotated[
+            bool,
+            typer.Option(
+                "--verify",
+                help="Sign in first; the account is saved only once the venue accepts it.",
+            ),
+        ] = False,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
         from vector_trading.connectors.registry import default_environment
@@ -806,6 +814,8 @@ def add(app: typer.Typer) -> None:
         present = {name for name, value in {**from_env, **values}.items() if value}
         values.update(_complete(env, cls.fields, present, what=f"connector '{connector_id}'"))
         target = f"{connector_id}:{account}"
+        if verify:
+            return connectors_test.verified_add(env, target, chosen, values, caps_currency)
         service = _service(env)
         view = service.add_account(
             target, environment=chosen, fields=values, caps_currency=caps_currency
@@ -851,7 +861,17 @@ def add(app: typer.Typer) -> None:
 
     @cmd(connectors_app, "auth", "vt.connectors.auth.v1", group="connectors", stream=True)
     def connectors_auth(
-        env: Env, target: Target, field: FieldOpt = None, fields_file: FieldsFile = None
+        env: Env,
+        target: Target,
+        field: FieldOpt = None,
+        fields_file: FieldsFile = None,
+        resend: Annotated[
+            bool,
+            typer.Option(
+                "--resend",
+                help="Ask the venue for a new code where the pending step allows it.",
+            ),
+        ] = False,
     ) -> Result:
         """Complete the pending auth step and print the next one (none once authenticated)."""
         from vector_trading.connectors.service import AccountRef
@@ -862,7 +882,7 @@ def add(app: typer.Typer) -> None:
         view = service.get_account(ref.key)
         cls = _account_class(ref.connector, _environment(str(view["environment"])))
         inputs = _inputs(env, cls, field, from_file)
-        step = _step_to_complete(cls, view)
+        step = None if resend else _step_to_complete(cls, view)
         if step is not None:
             present = set(inputs)
             if step.kind.value == "credentials":
@@ -876,7 +896,10 @@ def add(app: typer.Typer) -> None:
                     step=step.to_dict(),
                 )
             )
-        result = _auth(env, ref.key, inputs)
+        if resend:
+            result = connectors_test.resend(env, ref.key, cls, view, inputs)
+        else:
+            result = _auth(env, ref.key, inputs)
         # At a terminal, keep going through the challenge steps the venue sends back.
         while result["step"] is not None and _can_prompt(env):
             nxt = result["step"]
@@ -1261,6 +1284,7 @@ def add(app: typer.Typer) -> None:
         return Result("vt.connectors.fills.v1", data, text)
 
     connectors_venues.add(connectors_app)
+    connectors_test.add(connectors_app)
 
 
 def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:

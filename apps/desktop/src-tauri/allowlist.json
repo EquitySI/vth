@@ -424,6 +424,10 @@
     "stream": false
   },
   {
+    "name": "connectors test",
+    "stream": false
+  },
+  {
     "name": "connectors venues",
     "stream": false
   },

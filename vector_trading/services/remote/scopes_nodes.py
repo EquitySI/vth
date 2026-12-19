@@ -81,6 +81,7 @@ OPERATOR_NEVER: frozenset[str] = frozenset(
         "exec run",
         "connectors add",
         "connectors auth",
+        "connectors test",
         "connectors enable",
         "connectors remove",
         "connectors submit",
