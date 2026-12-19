@@ -3,6 +3,10 @@
 A holder of an export key reads the events of the key's topics as server-sent events. The body
 is an async generator: no thread is held for the life of a stream. The key check runs first, so
 nothing is counted, subscribed or started for a refused request.
+
+A stream ends when the server shuts down. The server waits for open responses before it stops,
+so each stream looks for the exit request of the uvicorn server that runs it: the handler that
+server installs for ``SIGINT`` while it serves. No handler is installed or replaced here.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -32,6 +37,8 @@ catch_all = APIRouter()
 KEEPALIVE_S = 15.0
 #: Seconds between two checks that the key is still active; tests may patch it.
 REVOKE_CHECK_S = 2.0
+#: Seconds between two looks for a server shutdown; tests may patch it.
+EXIT_CHECK_S = 0.5
 RETRY_MS = 5000
 MAX_KEY_STREAMS = 4
 MAX_STREAMS = 32
@@ -162,10 +169,21 @@ def _event_frame(event: ExportEvent) -> str:
     return f"id: {event.id}\nevent: {event.topic}\ndata: {event.to_json()}\n\n"
 
 
+def server_exiting() -> bool:
+    """Whether the server running this process was asked to stop.
+
+    The serving uvicorn server holds ``SIGINT`` with its own bound ``handle_exit``, which sets the
+    server's ``should_exit``; any other handler (a test client, no server) gives ``False``.
+    """
+    server = getattr(signal.getsignal(signal.SIGINT), "__self__", None)
+    return getattr(server, "should_exit", False) is True
+
+
 async def _frames(
     request: Request, feed: Feed, sub: Subscription, topics: list[str], key_id: str
 ) -> AsyncIterator[str]:
-    """The frames of section 6.3, then events until revocation, overflow or disconnect."""
+    """The frames of section 6.3, then events until revocation, overflow, disconnect or the
+    server's shutdown."""
     auth = export_auth_for(request.app)
     store = auth.get_key_store()
     loop = asyncio.get_running_loop()
@@ -181,8 +199,8 @@ async def _frames(
 
     last_frame = loop.time()
     next_check = last_frame + REVOKE_CHECK_S
-    while True:
-        wait = min(next_check, last_frame + KEEPALIVE_S) - loop.time()
+    while not server_exiting():
+        wait = min(next_check, last_frame + KEEPALIVE_S, loop.time() + EXIT_CHECK_S) - loop.time()
         item = None
         with contextlib.suppress(TimeoutError):
             item = await asyncio.wait_for(sub.queue.get(), timeout=max(wait, 0.0))
