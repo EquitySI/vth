@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vt.data.preview.v1.json",
   "title": "vt.data.preview.v1",
-  "description": "The first rows of a dataset: `vth data preview ID --json`.",
+  "description": "Rows of a dataset from an offset: `vth data preview ID [--offset N] --json`.",
   "type": "object",
   "required": [
     "ok",
@@ -38,6 +38,10 @@
         },
         "total": {
           "type": "integer"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": true

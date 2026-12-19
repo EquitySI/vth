@@ -316,3 +316,213 @@ def test_the_sample_panel_has_no_error(pbt: Callable[..., Any], home: Path) -> N
     out = pbt("data", "validate", "sample_panel", "--json")
     assert out.code == 0, out.stdout
     assert json.loads(out.stdout)["data"]["error_count"] == 0
+
+
+# -- BACK-11: inspect reads the footer; preview pages; bars say what a bucket holds ---------------
+
+SCHEMAS = SCHEMA.parent
+
+
+def schema_errors(name: str, envelope: dict[str, Any]) -> list[Any]:
+    return list(
+        Draft202012Validator(json.loads((SCHEMAS / name).read_text())).iter_errors(envelope)
+    )
+
+
+def full_read_inspect(file: Path) -> dict[str, Any]:
+    """``data inspect`` as it was before it read the footer: the whole file."""
+    import polars as pl
+
+    from vector_trading.services import data
+
+    frame = pl.read_parquet(file) if file.suffix == ".parquet" else pl.read_csv(file)
+    out: dict[str, Any] = {
+        "path": str(file),
+        "rows": frame.height,
+        "columns": [
+            {"name": n, "dtype": str(t), "nulls": frame[n].null_count()}
+            for n, t in frame.schema.items()
+        ],
+    }
+    if "symbol" in frame.columns:
+        out["symbols"] = frame["symbol"].n_unique()
+    if "datetime" in frame.columns:
+        out["start"], out["end"] = data.iso_range(frame["datetime"])
+    return out
+
+
+def shapes() -> dict[str, Any]:
+    import polars as pl
+
+    times = [
+        datetime(2024, 1, 1, 1, tzinfo=UTC),
+        datetime(2024, 1, 1, 2, tzinfo=UTC),
+        None,
+        datetime(2023, 5, 1, 7, 30, 15, tzinfo=UTC),
+    ]
+    base = pl.DataFrame(
+        {"datetime": times, "symbol": ["A", None, "B", "A"], "x": [1.0, None, None, 2.0],
+         "s": [{"a": 1}, None, {"a": 2}, {"a": 3}], "l": [[1], [2, 3], None, []]}
+    ).with_columns(pl.col("datetime").dt.replace_time_zone(None))  # fmt: skip
+    when = pl.col("datetime")
+    return {
+        "naive_ns": base.with_columns(when.cast(pl.Datetime("ns"))),
+        "utc_us": base.with_columns(when.cast(pl.Datetime("us")).dt.replace_time_zone("UTC")),
+        "other_zone_ms": base.with_columns(
+            when.cast(pl.Datetime("ms")).dt.replace_time_zone("Asia/Ho_Chi_Minh")
+        ),
+        "nanoseconds": base.with_columns(when.cast(pl.Datetime("ns")).dt.epoch("ns")),
+        "int32": base.with_columns(pl.Series("datetime", [1, 2, None, 3], dtype=pl.Int32)),
+        "text": base.with_columns(when.dt.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        "date": base.with_columns(when.cast(pl.Date)),
+        "all_null": base.with_columns(
+            pl.lit(None, dtype=pl.Datetime("ns", "UTC")).alias("datetime")
+        ),
+        "no_rows": base.clear(),
+        "no_datetime": base.drop("datetime"),
+        "categorical": base.with_columns(pl.col("symbol").cast(pl.Categorical)),
+    }
+
+
+@pytest.mark.parametrize("name", list(shapes()))
+@pytest.mark.parametrize("how", ["stats", "no_stats", "row_groups"])
+def test_inspect_from_the_footer_answers_as_a_full_read(
+    tmp_path: Path, name: str, how: str
+) -> None:
+    from vector_trading.services import data_read
+
+    path = tmp_path / f"{name}.parquet"
+    options = {"stats": {}, "no_stats": {"statistics": False}, "row_groups": {"row_group_size": 1}}
+    shapes()[name].write_parquet(path, **options[how])
+    assert data_read.inspect_file(path) == full_read_inspect(path)
+
+
+def damaged(home: Path, rows: int = 5000) -> tuple[Path, dict[str, Any]]:
+    """A panel whose price pages are overwritten (its footer is whole) and what a full read of
+    it answered before the damage."""
+    import duckdb
+    import polars as pl
+
+    path = home / "damaged.parquet"
+    frame = pl.DataFrame(
+        {
+            "datetime": [START + HOUR * (i // 2) for i in range(rows)],
+            "symbol": ["AAA", "BBB"] * (rows // 2),
+            "open": [float(i) for i in range(rows)],
+            "close": [None if i % 7 == 0 else float(i) for i in range(rows)],
+        }
+    ).with_columns(pl.col("datetime").cast(pl.Datetime("ns", "UTC")))
+    frame.write_parquet(path, compression="uncompressed")
+    before = full_read_inspect(path)
+    with duckdb.connect() as con:
+        pages = con.execute(
+            "SELECT data_page_offset, total_compressed_size FROM parquet_metadata(?) "
+            "WHERE path_in_schema IN ('open', 'close')",
+            [str(path)],
+        ).fetchall()
+    raw = bytearray(path.read_bytes())
+    for offset, size in pages:
+        raw[offset : offset + size] = b"\xff" * size
+    path.write_bytes(bytes(raw))
+    with pytest.raises(pl.exceptions.ComputeError):
+        pl.read_parquet(path)  # the pages cannot be read any more
+    return path, before
+
+
+def test_inspect_reads_the_footer_and_not_the_price_pages(
+    local: Callable[..., Any], home: Path
+) -> None:
+    path, before = damaged(home)
+    out = local("data", "inspect", str(path), "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    envelope = json.loads(out.stdout)
+    assert not schema_errors("vt.data.inspect.v1.json", envelope)
+    assert envelope["data"] == before
+    assert envelope["data"]["rows"] == 5000
+    assert {c["name"]: c["nulls"] for c in before["columns"]}["close"] == 715
+    assert (before["start"], before["end"]) == (iso(START), iso(START + HOUR * 2499))
+    text = local("data", "inspect", str(path))
+    assert text.code == 0 and "rows" in text.stdout and "close" in text.stdout
+
+
+def test_inspect_of_a_csv_reads_mixed_text_times(local: Callable[..., Any], home: Path) -> None:
+    path = home / "mixed.csv"
+    path.write_text(
+        "datetime,symbol,open,high,low,close,volume\n"
+        "2024-01-01,AAA,1,1,1,1,1\n2024-01-01T05:00:00Z,AAA,1,1,1,1,1\n"
+    )
+    out = local("data", "inspect", str(path), "--json")
+    data = json.loads(out.stdout)["data"]
+    assert out.code == 0 and (data["start"], data["end"]) == (
+        "2024-01-01T00:00:00Z", "2024-01-01T05:00:00Z"
+    )  # fmt: skip
+    assert data["rows"] == 2 and data["symbols"] == 1
+
+
+def test_preview_pages_with_offset(pbt: Callable[..., Any]) -> None:
+    assert pbt("data", "sample", "--bars", "100", "--symbols", "2").code == 0
+    whole = pbt("data", "preview", "sample_panel", "--limit", "50", "--json").json()
+    assert not schema_errors("vt.data.preview.v1.json", whole)
+    page = pbt("data", "preview", "sample_panel", "--limit", "5", "--offset", "10", "--json")
+    assert page.code == 0, page.stdout
+    assert not schema_errors("vt.data.preview.v1.json", page.json())
+    body = page.json()["data"]
+    assert body["rows"] == whole["data"]["rows"][10:15]
+    assert (body["offset"], body["total"], whole["data"]["offset"]) == (10, 200, 0)
+    past = pbt("data", "preview", "sample_panel", "--offset", "200", "--json").json()["data"]
+    assert (past["rows"], past["total"]) == ([], 200)
+    text = pbt("data", "preview", "sample_panel", "--limit", "3", "--offset", "198")
+    assert text.code == 0 and "2 of 200 rows" in text.stdout
+    bad = pbt("data", "preview", "sample_panel", "--offset", "-1", "--json")
+    assert bad.code != 0 and "offset must be 0 or more" in bad.stdout
+
+
+@pytest.mark.parametrize("max_points", ["20", "33", "2000"])
+def test_each_bar_bucket_gives_its_first_and_last_time_and_count(
+    pbt: Callable[..., Any], max_points: str
+) -> None:
+    assert pbt("data", "sample", "--bars", "1000", "--symbols", "2").code == 0
+    out = pbt(
+        "data", "bars", "sample_panel", "--symbol", "BTCUSDT", "--max-points", max_points, "--json"
+    )
+    assert out.code == 0, out.stdout
+    assert not schema_errors("vt.data.bars.v1.json", out.json())
+    got = out.json()["data"]
+    times = [
+        row[0]
+        for row in pbt("data", "preview", "sample_panel", "--symbol", "BTCUSDT", "--limit", "1000",
+                       "--json").json()["data"]["rows"]
+    ]  # fmt: skip
+    assert sum(got["count"]) == 1000 == len(times)
+    assert got["last"] == got["datetime"]
+    at = 0
+    for first, last, count in zip(got["first"], got["last"], got["count"], strict=True):
+        assert first == times[at].replace("+00:00", "Z") and last == times[at + count - 1].replace(
+            "+00:00", "Z"
+        )
+        at += count
+    if max_points == "2000":
+        assert set(got["count"]) == {1} and got["first"] == got["last"]
+    assert "bars of BTCUSDT" in pbt("data", "bars", "sample_panel", "--symbol", "BTCUSDT").stdout
+
+
+def test_a_damaged_footer_is_read_as_unstated_and_never_raises(tmp_path: Path) -> None:
+    import random
+
+    from vector_trading.services import data_read
+
+    path = tmp_path / "f.parquet"
+    shapes()["utc_us"].write_parquet(path, row_group_size=2)
+    raw = path.read_bytes()
+    size = int.from_bytes(raw[-8:-4], "little")
+    assert sorted(data_read._footer(path)) == ["datetime", "symbol", "x"]
+    rng = random.Random(7)  # noqa: S311 - seeded damage for a test, not security
+    for _ in range(400):
+        damaged = bytearray(raw)
+        for _ in range(rng.randint(1, 8)):
+            damaged[len(raw) - 8 - rng.randrange(size)] = rng.randrange(256)
+        path.write_bytes(bytes(damaged))
+        assert isinstance(data_read._footer(path), dict)
+    for tail in (b"\xff\xff\xff\x7fPAR1", b"\x00\x00\x00\x00PAR1", b"\x10\x00\x00\x00PARE", b"x"):
+        path.write_bytes(raw[:-8] + tail if len(tail) == 8 else tail)
+        assert data_read._footer(path) == {}

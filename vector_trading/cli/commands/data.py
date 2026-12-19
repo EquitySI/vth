@@ -312,11 +312,12 @@ def add(app: typer.Typer) -> None:
         dataset_id: str,
         symbol: Annotated[str | None, typer.Option("--symbol")] = None,
         limit: int = 20,
+        offset: Annotated[int, typer.Option(help="Rows to skip before the first one shown.")] = 0,
     ) -> Result:
-        """The first rows of a dataset."""
+        """The first rows of a dataset, or a page of them from --offset."""
         from vector_trading.services import data
 
-        out = data.preview(env.settings, dataset_id, symbol, limit)
+        out = data.preview(env.settings, dataset_id, symbol, limit, offset)
         return Result("vt.data.preview.v1", out, grid(out))
 
     @cmd(data_app, "query", "vt.data.query.v1", group="data")
@@ -576,7 +577,7 @@ def add(app: typer.Typer) -> None:
                 frame = data.read_frame(env.settings, target)
         else:
             # Any other caller names a dataset id; a path is refused before it is touched.
-            if not data.ID_RE.match(target):
+            if not data.ID_RE.fullmatch(target):
                 c.local_file(
                     target,
                     "data validate",
@@ -610,9 +611,7 @@ def add(app: typer.Typer) -> None:
         path: Annotated[str, typer.Argument(help="A file path (on your own terminal only).")],
     ) -> Result:
         """Schema, rows, symbols and date range of a Parquet or CSV file."""
-        import polars as pl
-
-        from vector_trading.services import data
+        from vector_trading.services import data_read
 
         c.local_file(
             path, "data inspect", "PATH", "Import the file with data import - and use data show."
@@ -620,19 +619,7 @@ def add(app: typer.Typer) -> None:
         file = Path(path)
         if not file.is_file():
             raise ConfigError(f"file '{file}' does not exist.")
-        frame = pl.read_parquet(file) if file.suffix == ".parquet" else pl.read_csv(file)
-        out: dict[str, Any] = {
-            "path": str(file),
-            "rows": frame.height,
-            "columns": [
-                {"name": n, "dtype": str(t), "nulls": frame[n].null_count()}
-                for n, t in frame.schema.items()
-            ],
-        }
-        if "symbol" in frame.columns:
-            out["symbols"] = frame["symbol"].n_unique()
-        if "datetime" in frame.columns:
-            out["start"], out["end"] = data.iso_range(frame["datetime"])
+        out = data_read.inspect_file(file)
         text = render.join(
             render.record([(k, v) for k, v in out.items() if k != "columns"]),
             render.table(

@@ -212,3 +212,40 @@ def test_an_alpha_session_names_no_strategy(ready: Callable[..., Any]) -> None:
     assert "sample_momentum" in text and "netting" not in text
     both = ready(*START, *LIMIT, "--strategy", "blend@1", "--new-session", "--json")
     assert both.code == 1 and "--strategy cannot be used with --alpha" in both.stdout
+
+
+def _csv_of(parquet: Path, mixed: bool) -> str:
+    """The panel as CSV text with ISO times; ``mixed`` writes each bar's time in another form."""
+    import polars as pl
+
+    frame = pl.read_parquet(parquet)
+    forms = ("%Y-%m-%dT%H:%M:%SZ",) if not mixed else (
+        "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S+00:00",
+    )  # fmt: skip
+    times = [
+        when.strftime("%Y-%m-%d")
+        if mixed and when.hour == 0
+        else when.strftime(forms[i % 3 if mixed else 0])
+        for i, when in enumerate(frame["datetime"].to_list())
+    ]
+    return frame.with_columns(pl.Series("datetime", times)).write_csv()
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["iso", "mixed"])
+def test_a_csv_import_then_paper_start_trades_its_bars(
+    ready: Callable[..., Any], home: Path, mixed: bool
+) -> None:
+    text = _csv_of(home / "data" / "sample_panel.parquet", mixed)
+    imported = ready(
+        "data", "import", "-", "--id", "csv_panel", "--filename", "panel.csv", "--json", input=text
+    )
+    assert imported.code == 0, imported.stderr
+    feed = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:csv_panel")
+    out = ready(*feed, *LIMIT, "--json")
+    assert out.code == 0, out.stderr
+    run = ready("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json").json()["data"]
+    exported = ready("runs", "export", run["run_id"], "--what", "trades").stdout.splitlines()[1:]
+    backtest = [tuple(line.split(",")[1:3]) for line in exported]
+    paper_fills = [(s, side) for _, s, side, _, _ in fills(home / "data" / "paper.sqlite3")]
+    assert len(paper_fills) > 10
+    assert paper_fills == backtest

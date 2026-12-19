@@ -24,7 +24,7 @@ pytest.importorskip(
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError, VectorTradingError
-from vector_trading.services import data, dataset_meta
+from vector_trading.services import data, data_bars, data_read, dataset_meta
 from vector_trading.services.settings import Settings, load_settings
 
 pytestmark = pytest.mark.integration
@@ -259,8 +259,8 @@ def test_load_panel_reads_no_column_in_python(
     def fail(*_args: object) -> None:
         raise AssertionError("a column went through Python")
 
-    monkeypatch.setattr(data, "_read", fail)
-    monkeypatch.setattr(data, "to_panel", fail)
+    monkeypatch.setattr(data_read, "_read", fail)
+    monkeypatch.setattr(data_read, "to_panel", fail)
     data._PANELS.clear()
     assert len(data.load_panel(settings, "sample_panel")) == 60
 
@@ -369,9 +369,9 @@ def _no_rows(monkeypatch: pytest.MonkeyPatch, *, hashing: bool = False) -> None:
     def fail(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("the file was read")
 
-    monkeypatch.setattr(data, "fingerprint_file", fail)
+    monkeypatch.setattr(data_read, "fingerprint_file", fail)
     if not hashing:
-        monkeypatch.setattr(data, "_read", fail)
+        monkeypatch.setattr(data_read, "_read", fail)
 
 
 def _sample(settings: Settings) -> Path:
@@ -477,3 +477,52 @@ def test_a_csv_takes_its_fingerprint_from_a_matching_sidecar(
     _no_rows(monkeypatch, hashing=True)
     info = data.dataset_info(settings, "d")
     assert (info["fingerprint"], info["rows"]) == (expected, 3)
+
+
+# ---- BACK-09: the split keeps every name; an id is matched whole ------------------------------
+
+
+def test_data_reexports_the_names_of_the_read_and_bars_modules() -> None:
+    names = [
+        "ID_RE", "REQUIRED", "WHOLE_FILE_LIMIT", "END_BYTES", "dataset_info", "fingerprint_file",
+        "interval_of", "iso_range", "list_datasets", "load_panel", "preview", "read_frame",
+        "to_panel", "_at", "_facts", "_footer_agrees", "_iso", "_migrate", "_path", "_read",
+        "_utc_ns", "_utc_ns_column",
+    ]  # fmt: skip
+    for name in names:
+        assert getattr(data, name) is getattr(data_read, name), name
+    assert data.bars is data_bars.bars
+
+
+@pytest.mark.parametrize("dataset_id", ["d\n", "d\r", "d\n\n", "\nd", "d e", "-d", "d" * 65])
+def test_an_id_that_is_not_whole_is_refused(settings: Settings, dataset_id: str) -> None:
+    (settings.data_dir / "d.csv").write_bytes(CSVS["plain"])
+    data.list_datasets(settings)  # the home is brought up to date first
+    before = sorted(p.name for p in settings.data_dir.iterdir())
+    assert data.ID_RE.fullmatch(dataset_id) is None
+    assert data.ID_RE.match(dataset_id) is None  # callers that still use match refuse it too
+    for call in (data.dataset_info, data.read_frame, data.load_panel):
+        with pytest.raises(ConfigError, match="is invalid"):
+            call(settings, dataset_id)
+    with pytest.raises(ConfigError, match="is invalid"):
+        data.preview(settings, dataset_id, None, 5)
+    with pytest.raises(ConfigError, match="is invalid"):
+        data.bars(settings, dataset_id, "AAA")
+    with pytest.raises(ConfigError, match="is invalid"):
+        data.generate_sample(settings, dataset_id, symbols=1, bars_per_symbol=20)
+    with pytest.raises(ConfigError, match="is invalid"):
+        data.save_upload(settings, dataset_id, "d.csv", CSVS["plain"])
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == before
+
+
+def test_a_file_whose_name_ends_in_a_newline_is_not_listed(settings: Settings) -> None:
+    (settings.data_dir / "d.csv").write_bytes(CSVS["plain"])
+    (settings.data_dir / "e\n.csv").write_bytes(CSVS["plain"])
+    assert [d["id"] for d in data.list_datasets(settings)] == ["d"]
+
+
+def test_the_longest_id_is_still_valid(settings: Settings) -> None:
+    longest = "d" + "_.-9" * 15 + "abc"
+    assert len(longest) == 64
+    data.save_upload(settings, longest, "x.csv", CSVS["plain"])
+    assert data.dataset_info(settings, longest)["rows"] == 3
