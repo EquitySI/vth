@@ -29,6 +29,7 @@ from vector_trading.services.chat.drivers.base import (
     spawn_options,
     terminate_process_tree,
 )
+from vector_trading.services.chat.items import codex_events
 from vector_trading.services.chat.modelcache import (
     get_model_cache_path,
     load_cached,
@@ -51,6 +52,7 @@ DEFAULT_CODEX_REASONING: list[str] = [
     "ultra",
 ]
 
+# The context windows are those of the codex model catalog (codex 0.163.0).
 DEFAULT_CODEX_MODELS = [
     ModelInfo(
         "gpt-6.1-sol",
@@ -58,42 +60,49 @@ DEFAULT_CODEX_MODELS = [
         "Latest workhorse model for coding and everyday work.",
         is_default=True,
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=500_000,
     ),
     ModelInfo(
         "gpt-6-astra",
         "GPT-6 Astra",
         "Flagship model with deep reasoning",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-6-sol",
         "GPT-6 Sol",
         "Workhorse model",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-6-luna",
         "GPT-6 Luna",
         "Fast and affordable model",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-5.6-sol",
         "GPT-5.6 Sol",
         "Previous generation workhorse",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-5.6-terra",
         "GPT-5.6 Terra",
         "Previous generation balanced",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-5.6-luna",
         "GPT-5.6 Luna",
         "Previous generation fast",
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
+        context_window=272_000,
     ),
     ModelInfo(
         "gpt-5.4",
@@ -114,6 +123,19 @@ DEFAULT_CODEX_MODELS = [
         reasoning_levels=list(DEFAULT_CODEX_REASONING),
     ),
 ]
+
+#: The ``item`` frames of ``codex exec --json`` that carry a transcript item.
+ITEM_FRAMES = frozenset(
+    {"item.started", "item_started", "item.updated", "item.completed", "item_completed"}
+)
+
+
+def _window(value: Any) -> int | None:
+    """A model's ``context_window`` from the catalog: a positive whole number, else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
 
 ASSISTANT_ITEM_TYPES = frozenset({"agent_message", "AgentMessage", "assistant_text", "assistant"})
 
@@ -255,6 +277,7 @@ class CodexDriver(Driver):
                     description=str(desc),
                     is_default=(m_id == self.default_model),
                     reasoning_levels=levels,
+                    context_window=_window(item.get("context_window")),
                 )
             )
         return parsed
@@ -284,6 +307,7 @@ class CodexDriver(Driver):
                         reasoning_levels=list(
                             item.get("reasoning_levels") or DEFAULT_CODEX_REASONING
                         ),
+                        context_window=_window(item.get("context_window")),
                     )
                     for item in items_data
                     if isinstance(item, dict) and item.get("id")
@@ -372,6 +396,7 @@ class CodexDriver(Driver):
                     description=str(item.get("description", "")),
                     is_default=bool(item.get("is_default", False)),
                     reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_CODEX_REASONING),
+                    context_window=_window(item.get("context_window")),
                 )
                 for item in items_data
                 if isinstance(item, dict) and item.get("id")
@@ -391,6 +416,7 @@ class CodexDriver(Driver):
                 description=m.description,
                 is_default=(m.id == self.default_model),
                 reasoning_levels=list(m.reasoning_levels),
+                context_window=m.context_window,
             )
             for m in DEFAULT_CODEX_MODELS
         ]
@@ -572,15 +598,16 @@ class CodexDriver(Driver):
                             accumulated_text += delta
                             deltas_emitted += 1
                             yield {"event": "delta", "text": delta}
-                    elif ev_type in ("item.completed", "item_completed"):
+                    elif ev_type in ITEM_FRAMES:
                         item = data.get("item") or (
                             data.get("payload", {}).get("item")
                             if isinstance(data.get("payload"), dict)
                             else None
                         )
                         if isinstance(item, dict):
-                            item_type = item.get("type")
-                            if item_type in ASSISTANT_ITEM_TYPES:
+                            yield from codex_events(str(ev_type), item)
+                            completed = ev_type in ("item.completed", "item_completed")
+                            if completed and item.get("type") in ASSISTANT_ITEM_TYPES:
                                 text = item.get("text") or item.get("content")
                                 if isinstance(text, str):
                                     if not accumulated_text:

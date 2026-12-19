@@ -517,6 +517,8 @@ def add(app: typer.Typer) -> None:
                     f"session '{session_id}' belongs to another bot",
                     reason="session",
                 )
+        from vector_trading.services.chat.items import session_items
+
         messages = store.get_messages(session_id)
         msg_rows = [m.to_dict() for m in messages]
 
@@ -540,7 +542,11 @@ def add(app: typer.Typer) -> None:
 
         return Result(
             "vt.chat.sessions.show.v1",
-            {"session": session.to_dict(), "messages": msg_rows},
+            {
+                "session": session.to_dict(),
+                "messages": msg_rows,
+                "items": session_items(store.db_path, session_id),
+            },
             "\n".join(body_parts).strip(),
         )
 
@@ -907,7 +913,7 @@ def add(app: typer.Typer) -> None:
         if page is not None:
             page = dataclasses.replace(page, sent_to=h_name)
             sent_prompt = f"{page_context.frame(page)}\n\n{prompt_text}"
-        store.add_message(
+        asked = store.add_message(
             sess.id,
             role="user",
             content=prompt_text,
@@ -940,6 +946,9 @@ def add(app: typer.Typer) -> None:
             caller=os.environ.get("VT_BOT_ID"),
             schedule_id=schedule,
         )
+        from vector_trading.services.chat.items import ITEM_EVENTS, Transcript
+
+        transcript = Transcript(home, lambda: datetime.now(UTC))
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
@@ -955,8 +964,18 @@ def add(app: typer.Typer) -> None:
                     except Exception:
                         write_failed = True
                         raise
-                elif ev_name == "notice":
-                    env.notice(str(event.get("message", "")))
+                elif ev_name in ITEM_EVENTS:
+                    item = transcript.add(event)
+                    try:
+                        if item is None:
+                            pass
+                        elif item["kind"] == "notice":
+                            env.notice(item["text"])
+                        else:
+                            env.event(item["kind"], item=item)
+                    except Exception:
+                        write_failed = True
+                        raise
                 elif ev_name == "result":
                     if event.get("model"):
                         selected_model = str(event["model"])
@@ -967,8 +986,11 @@ def add(app: typer.Typer) -> None:
                     if event.get("response") and not full_reply:
                         full_reply = str(event["response"])
         except CancelledError:
+            transcript.stop()
+            transcript.save(store.db_path, asked.id)
             raise
         except Exception as exc:
+            transcript.save(store.db_path, asked.id)
             # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
             if not write_failed:
                 failure = _record_failure(home, h_name, resolved_path, exc)
@@ -982,6 +1004,7 @@ def add(app: typer.Typer) -> None:
                 )
             raise
         record_turn(home, h_name, True, None, None)
+        transcript.save(store.db_path, asked.id)
 
         asst_msg = store.add_message(
             sess.id,
@@ -1006,6 +1029,7 @@ def add(app: typer.Typer) -> None:
             "message": asst_msg.to_dict(),
             "conversation_id": conversation_id,
             "usage": usage,
+            "items": [{**item, "message_id": asked.id} for item in transcript.items],
             "evaluation": None if origin == "remote" else evaluation,
         }
         if page is not None:
