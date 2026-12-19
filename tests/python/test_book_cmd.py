@@ -262,7 +262,7 @@ def refuse_path_profile(book: dict[str, Any]) -> None:
 
 
 def refuse_leg_field(book: dict[str, Any]) -> None:
-    book["legs"][0]["strategy"] = "x@1"
+    book["legs"][0]["symbols"] = ["ALPHA"]
 
 
 def refuse_both(book: dict[str, Any]) -> None:
@@ -271,6 +271,25 @@ def refuse_both(book: dict[str, Any]) -> None:
 
 def refuse_neither(book: dict[str, Any]) -> None:
     del book["legs"][1]["hedge"]
+
+
+def refuse_unknown_strategy(book: dict[str, Any]) -> None:
+    book["legs"][0] = {**book["legs"][0], "strategy": "no_such@1"}
+    del book["legs"][0]["alpha"], book["legs"][0]["params"]
+
+
+def refuse_strategy_and_alpha(book: dict[str, Any]) -> None:
+    book["legs"][0]["strategy"] = "no_such@1"
+
+
+def refuse_strategy_params(book: dict[str, Any]) -> None:
+    book["legs"][0]["strategy"] = "no_such@1"
+    del book["legs"][0]["alpha"]
+
+
+def refuse_strategy_type(book: dict[str, Any]) -> None:
+    book["legs"][0]["strategy"] = ["no_such@1"]
+    del book["legs"][0]["alpha"], book["legs"][0]["params"]
 
 
 def refuse_no_legs(book: dict[str, Any]) -> None:
@@ -301,7 +320,16 @@ REFUSALS: list[tuple[str, Callable[[dict[str, Any]], None], str, str]] = [
     ("alpha", refuse_unknown_alpha, "legs[0].alpha", "Unknown alpha 'no_such_alpha'."),
     ("dataset", refuse_unknown_dataset, "legs[0].dataset", "Unknown dataset 'no_such_data'."),
     ("param", refuse_unknown_param, "legs[0].params", "no_such_param"),
-    ("leg field", refuse_leg_field, "legs[0].strategy", "is not a leg field"),
+    ("leg field", refuse_leg_field, "legs[0].symbols", "is not a leg field"),
+    ("strategy", refuse_unknown_strategy, "legs[0].strategy", "Strategy 'no_such'"),
+    (
+        "strategy and alpha",
+        refuse_strategy_and_alpha,
+        "legs[0].strategy",
+        "A leg has one of alpha, strategy and hedge.",
+    ),
+    ("strategy params", refuse_strategy_params, "legs[0].params", "takes no params"),
+    ("strategy type", refuse_strategy_type, "legs[0].strategy", "must be text."),
     ("both", refuse_both, "legs[1].hedge", "not both"),
     ("neither", refuse_neither, "legs[1].alpha", "needs an alpha or a hedge rule"),
     ("book field", refuse_book_field, "leverage", "unknown field"),

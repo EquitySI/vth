@@ -1,12 +1,14 @@
 """Books: read the book file, check it, run it through the core and store one run (Spec 10
 section 13).
 
-A book is one backtest of one or two legs, each with its own profile and dataset and either an
-alpha or a hedge rule. This module reads the mapping (a YAML or JSON file, or the JSON the book
-form sends), resolves every leg's profile and dataset, adds the problems the core cannot see
-(unknown profiles and datasets, unknown alphas, the sidecar's ``scale``), asks the core for its own
-problems (``_core.check_book``), evaluates each alpha leg's weights, runs ``_core.simulate_book``
-and stores the run. Every rule of a book is the core's; nothing is recomputed here.
+A book is one backtest of one or two legs, each with its own profile and dataset and one of an
+alpha, a saved strategy version (``strategy: NAME@V``) or a hedge rule. This module reads the
+mapping (a YAML or JSON file, or the JSON the book form sends), resolves every leg's profile and
+dataset, adds the problems the core cannot see (unknown profiles, datasets, alphas and versions, a
+strategy leg that changes what its version pins, the sidecar's ``scale``) and asks the core for its
+own problems (``_core.check_book``); ``book_run`` evaluates each alpha and strategy leg's weights,
+runs ``_core.simulate_book`` and stores the run. Every rule of a book is the core's; nothing is
+recomputed here.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from vector_trading.errors import ConfigError, VectorTradingError
 from vector_trading.host import resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
-from vector_trading.services import dataset_meta
+from vector_trading.services import dataset_meta, strategy_run
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
 
@@ -41,7 +43,9 @@ JOINER = " + "
 #: The name of a book that has none.
 DEFAULT_NAME = "book"
 #: The fields of a leg in the book file (Spec 10 section 13.2).
-LEG_FIELDS = ("id", "profile", "dataset", "alpha", "params", "hedge", "weight", "risk")
+LEG_FIELDS = (
+    "id", "profile", "dataset", "alpha", "params", "strategy", "hedge", "weight", "risk",
+)  # fmt: skip
 #: The profile kinds a book's legs take.
 LEG_KINDS = ("spot", "stock", "future")
 #: The book fields that are the simulation settings of every leg (Spec 10 section 13.2).
@@ -151,6 +155,8 @@ class Leg:
     fingerprint: str | None = None
     spec: Any = None
     params: dict[str, Any] = field(default_factory=dict)
+    #: The strategy version of a ``strategy`` leg (``strategy_run.VersionRun``), with its members.
+    version: Any = None
     #: False when a field has the wrong type: the core cannot read the leg's mapping.
     typed: bool = True
 
@@ -162,6 +168,29 @@ class Leg:
     def alpha(self) -> str | None:
         found = self.raw.get("alpha")
         return found if isinstance(found, str) else None
+
+    @property
+    def strategy(self) -> str | None:
+        found = self.raw.get("strategy")
+        return found if isinstance(found, str) else None
+
+    @property
+    def evaluated(self) -> bool:
+        """Whether alpha code gives the leg's weights: an alpha leg or a strategy leg."""
+        return bool(self.alpha or self.strategy)
+
+    @property
+    def alpha_name(self) -> str | None:
+        """The alpha the leg's result names: the alpha, or ``NAME@V`` of a strategy leg."""
+        return self.version.name if self.version is not None else self.alpha
+
+    @property
+    def risk(self) -> Any:
+        """The leg's ``RiskConfig`` mapping: a strategy leg without one takes its version's."""
+        found = self.raw.get("risk")
+        if found is None and self.version is not None:
+            return dict(self.version.risk)
+        return found
 
 
 @dataclass
@@ -228,16 +257,54 @@ def _leg_shape(index: int, raw: Any, problems: list[Problem]) -> Leg | None:
         if raw.get(key) is not None and not isinstance(raw[key], dict):
             _add(problems, f"{at}.{key}", "must be a mapping.")
             leg.typed = False
-    if raw.get("alpha") is not None and not isinstance(raw["alpha"], str):
-        _add(problems, f"{at}.alpha", "must be text.")
-        leg.typed = False
+    for key in ("alpha", "strategy"):
+        if raw.get(key) is not None and not isinstance(raw[key], str):
+            _add(problems, f"{at}.{key}", "must be text.")
+            leg.typed = False
+    if raw.get("strategy") is not None:
+        if raw.get("alpha") is not None or raw.get("hedge") is not None:
+            _add(problems, f"{at}.strategy", "A leg has one of alpha, strategy and hedge.")
+            leg.typed = False
+        if raw.get("params") is not None:
+            _add(problems, f"{at}.params", "A strategy leg takes no params: its version pins them.")
     return leg
+
+
+def _resolve_strategy(settings: Settings, leg: Leg, problems: list[Problem]) -> None:
+    """The version of a strategy leg, with its members loaded from the source store, and the pins
+    the leg would change (Spec 10 section 13.2). Its profile is the version's pinned one."""
+    ref = leg.strategy
+    if ref is None or not leg.typed:
+        return
+    at = f"legs[{leg.index}]"
+    try:
+        leg.version = strategy_run.load(settings, ref)
+    except VectorTradingError as exc:
+        _add(problems, f"{at}.strategy", str(exc))
+        return
+    changed = strategy_run.leg_problems(
+        leg.version, leg.profile_id, leg.dataset_id, leg.raw.get("risk")
+    )
+    for key, message in changed:
+        _add(problems, f"{at}.{key}", message)
+    if any(key == "profile" for key, _ in changed) or not leg.profile_id:
+        return
+    profile = leg.version.profile
+    if profile.kind not in LEG_KINDS:
+        _add(
+            problems,
+            f"{at}.profile",
+            f"Profile '{leg.profile_id}' is kind {profile.kind}; a book takes kind "
+            f"{' or '.join(LEG_KINDS)} profiles in this version.",
+        )
+        return
+    leg.profile = profile
 
 
 def _resolve_profile(settings: Settings, leg: Leg, problems: list[Problem]) -> None:
     at = f"legs[{leg.index}].profile"
     name = leg.profile_id
-    if not name:
+    if not name or leg.strategy is not None:
         return
     if profile_service.is_path(name):
         _add(problems, at, f"must be a profile id, not a file path: '{name}'.")
@@ -375,6 +442,7 @@ def prepare(settings: Settings, mapping: Mapping[str, Any]) -> Prepared:
             if leg is None:
                 complete = False
                 continue
+            _resolve_strategy(settings, leg, problems)
             _resolve_profile(settings, leg, problems)
             _resolve_data(settings, leg, problems)
             _resolve_alpha(settings, leg, problems)
@@ -400,9 +468,9 @@ def core_legs(prepared: Prepared, weights: Mapping[int, Any]) -> list[dict[str, 
                 "weights": weights.get(leg.index),
                 "hedge": leg.hedge,
                 "weight": leg.raw.get("weight"),
-                "risk": leg.raw.get("risk"),
+                "risk": leg.risk,
                 "dataset": leg.dataset_id,
-                "alpha_name": leg.alpha,
+                "alpha_name": leg.alpha_name,
                 "params": leg.params if leg.alpha else None,
                 "data_fingerprint": leg.fingerprint,
             }
@@ -411,11 +479,12 @@ def core_legs(prepared: Prepared, weights: Mapping[int, Any]) -> list[dict[str, 
 
 
 def _placeholders(prepared: Prepared) -> dict[int, Any]:
-    """Weights of zero for each alpha leg, so the core can check a book that nothing evaluated."""
+    """Weights of zero for each alpha and strategy leg, so the core can check a book that nothing
+    evaluated."""
     return {
         leg.index: leg.df["close"] * 0.0
         for leg in prepared.legs
-        if leg.alpha and leg.df is not None
+        if leg.evaluated and leg.df is not None
     }
 
 
