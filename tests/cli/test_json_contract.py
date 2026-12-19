@@ -719,7 +719,13 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins js-versions": (("nope",), None),
     "plugins js-outdated": ((), None),
     "plugins source list": ((), None),
+    "plugins asset": (("default", "0" * 40, "nope.png"), None),
     "plugins catalog": (("--kind", "nope"), None),
+    "plugins entry": (("nope/nope",), None),
+    "plugins js-datasets": (("nope/nope",), None),
+    "plugins js-file": (("nope/nope", "folder", "index.html"), None),
+    "plugins js-history": (("nope/nope", "--dataset", "sample_panel"), None),
+    "plugins offers": ((), None),
     "examples generate": ((), None),
     "examples status": ((), None),
 }  # fmt: skip

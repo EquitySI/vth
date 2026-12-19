@@ -9,8 +9,13 @@
  *  first `prepare` sets is sent back by the browser, and the `confirm_id` lives only in the page's memory. A Python
  *  package, a profile or a dataset changes only from a page paired by the code the server shows on its terminal
  *  (`session/pair`, `session/confirm`); the page sends the typed code once and keeps none of it. Nothing here
- *  reaches another origin: every path is this server's. */
+ *  reaches another origin: every path is this server's.
+ *
+ *  The desktop app has no REST API: there every read runs as a read-only `plugins` command (`plugins-desktop.ts`) and
+ *  every change call is refused before it reaches anything, as `plugins offers` tells the page. */
 import { ApiError, type ErrorView } from "../design/contract/common";
+import { isDesktop } from "./desktop";
+import * as desktop from "./plugins-desktop";
 
 /** The six kinds of the catalog. */
 export type CatalogKind = "js" | "source" | "execution" | "connector" | "profile" | "dataset";
@@ -206,24 +211,27 @@ async function call<T>(path: string, body: string | null = null, signal?: AbortS
 const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> => call<T>(path, JSON.stringify(body), signal);
 
 /** Every item of the catalog, of every kind, next to what is installed. */
-export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> => call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
+export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> =>
+  isDesktop() ? desktop.desktopCatalog() : call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
 
 /** What this machine offers by click, per kind. */
-export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> => call<ChangeOffers>("/api/v1/plugins/changes", null, signal);
+export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> =>
+  isDesktop() ? desktop.desktopOffers() : call<ChangeOffers>("/api/v1/plugins/changes", null, signal);
 
 /** The description, the changelog and the pictures of one item. */
 export const readEntryText = (id: string, signal?: AbortSignal): Promise<CatalogEntryText> =>
-  call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, null, signal);
+  isDesktop() ? desktop.desktopEntry(id) : call<CatalogEntryText>(`/api/v1/plugins/entry?id=${encodeURIComponent(id)}`, null, signal);
 
 /** Reads the change and keeps its plan on the server; changes nothing. */
 export const prepareChange = (request: ChangeRequest, signal?: AbortSignal): Promise<ChangePrepared> =>
-  post<ChangePrepared>("/api/v1/plugins/changes/prepare", request, signal);
+  isDesktop() ? desktop.refuseChange() : post<ChangePrepared>("/api/v1/plugins/changes/prepare", request, signal);
 
 /** Runs the plan of `confirm_id`. Only the confirm button of the review calls it. */
-export const applyChange = (confirmId: string): Promise<{ job_id: string }> => post<{ job_id: string }>("/api/v1/plugins/changes/apply", { confirm_id: confirmId });
+export const applyChange = (confirmId: string): Promise<{ job_id: string }> =>
+  isDesktop() ? desktop.refuseChange() : post<{ job_id: string }>("/api/v1/plugins/changes/apply", { confirm_id: confirmId });
 
 export const readJob = (jobId: string, signal?: AbortSignal): Promise<ChangeJobState> =>
-  call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, null, signal);
+  isDesktop() ? desktop.refuseChange() : call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, null, signal);
 
 /** The media types the asset route serves: a `blob:` address of anything else (an SVG, a page) would be a document of
  *  this page's origin. */
@@ -232,6 +240,7 @@ const PICTURE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 /** One picture of the asset route (`/api/v1/plugins/assets/...`), read with the header: an `<img>` cannot send it,
  *  so the page draws the bytes from a `blob:` address of its own. Only a PNG, JPEG or WebP comes back. */
 export async function readAsset(url: string, signal?: AbortSignal): Promise<Blob> {
+  if (isDesktop()) return desktop.desktopAsset(url, PICTURE_TYPES);
   const response = await send(url, null, signal);
   if (!response.ok) throw refusalOf(response.status, await response.json().catch(() => null));
   const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
@@ -241,15 +250,17 @@ export async function readAsset(url: string, signal?: AbortSignal): Promise<Blob
 
 /** Keeps a plugin at a version (`version` null unpins). One click, no review. */
 export const pinPlugin = (name: string, version: string | null, kind: ChangeKind = "js"): Promise<{ pinned: boolean; version: string | null }> =>
-  post("/api/v1/plugins/pin", { kind, name, version });
+  isDesktop() ? desktop.refuseChange() : post("/api/v1/plugins/pin", { kind, name, version });
 
 /** `session/pair`: the server writes a one-time code on the terminal that runs `vth serve`; the answer never holds
  * it. `UNAVAILABLE` `no_terminal` when the server cannot show one. */
-export const pairSession = (): Promise<{ pairing: "terminal"; expires_at: string }> => post("/api/v1/plugins/session/pair", {});
+export const pairSession = (): Promise<{ pairing: "terminal"; expires_at: string }> =>
+  isDesktop() ? desktop.refuseChange() : post("/api/v1/plugins/session/pair", {});
 
 /** `session/confirm`: the code the person typed. The answer sets a new, granted session cookie; the page keeps
  * nothing of the code. */
-export const confirmSession = (code: string): Promise<UiSession & { paired: true }> => post("/api/v1/plugins/session/confirm", { code });
+export const confirmSession = (code: string): Promise<UiSession & { paired: true }> =>
+  isDesktop() ? desktop.refuseChange() : post("/api/v1/plugins/session/confirm", { code });
 
 /** The calls of the Plugins page, one object so a test gives the screen fakes. */
 export interface PluginsApi {
@@ -410,16 +421,24 @@ async function readJs<T>(path: string): Promise<T> {
   return body as T;
 }
 
-export const listJsPluginsView = (): Promise<JsPluginsList> => readJs<JsPluginsList>("");
+export const listJsPluginsView = (): Promise<JsPluginsList> => (isDesktop() ? desktop.desktopJsList() : readJs<JsPluginsList>(""));
 
 export const listJsPlugins = async (): Promise<JsPluginItem[]> => (await listJsPluginsView()).items;
 
 /** `<owner>/<name>` as two path segments. */
 const idPath = (id: string): string => id.split("/").map(encodeURIComponent).join("/");
 
-export const jsDatasets = (id: string): Promise<JsDataset[]> => readJs<JsDataset[]>(`/${idPath(id)}/datasets`);
+/** A refused host read of the desktop app, as the host API names it. */
+const hostError = (error: unknown): never => {
+  if (error instanceof desktop.HostReadError) throw new JsPluginError(error.code, error.message);
+  throw error;
+};
+
+export const jsDatasets = (id: string): Promise<JsDataset[]> =>
+  isDesktop() ? desktop.desktopJsDatasets(id).catch(hostError) : readJs<JsDataset[]>(`/${idPath(id)}/datasets`);
 
 export function jsHistory(id: string, query: JsHistoryQuery): Promise<JsHistory> {
+  if (isDesktop()) return desktop.desktopJsHistory(id, query).catch(hostError);
   const params = new URLSearchParams({ dataset: query.dataset });
   if (query.symbols && query.symbols.length > 0) params.set("symbols", query.symbols.join(","));
   if (query.start) params.set("start", query.start);
@@ -435,3 +454,26 @@ export const jsPluginAddress = (id: string): string => `/plugins/${idPath(id)}`;
  *  `folder` for a plugin installed from a path). */
 export const jsPluginBase = (item: Pick<JsPluginItem, "id" | "commit">): string =>
   `/plugins-static/${idPath(item.id)}/${encodeURIComponent(item.commit ?? "folder")}/`;
+
+/** A plugin's file as text, read from where `jsPluginBase` says: over the server in a browser, by `plugins js-file` in the
+ *  desktop app. */
+export async function readPluginText(url: string): Promise<string> {
+  if (isDesktop()) return desktop.desktopFileText(url);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return response.text();
+}
+
+/** A plugin's file as a `data:` address (an image of its page), read as `readPluginText` reads. */
+export async function readPluginData(url: string): Promise<string> {
+  if (isDesktop()) return desktop.desktopFileData(url);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  const blob = await response.blob();
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => fail(new Error("a file could not be read"));
+    reader.readAsDataURL(blob);
+  });
+}
