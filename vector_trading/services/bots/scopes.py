@@ -293,11 +293,6 @@ HEAD: Mapping[str, HeadRule] = {
     "bots templates show": HeadRule(Rule("bots templates show", 1, 1, {})),
     "bots shared-skills list": HeadRule(Rule("bots shared-skills list", 0, 0, {})),
     "bots shared-skills show": HeadRule(Rule("bots shared-skills show", 1, 1, {})),
-    "bots shared-skills request": HeadRule(
-        Rule("bots shared-skills request", 2, 2, {"--delete": "flag"}),
-        positional=BIND_SELF,
-    ),
-    "bots needs": HeadRule(Rule("bots needs", 1, 1, {}), positional=BIND_SELF_OR_MEMBER),
     "bots skills list": HeadRule(
         Rule("bots skills list", 1, 1, {}),
         positional=BIND_SELF_OR_MEMBER,
