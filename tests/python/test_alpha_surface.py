@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -153,6 +155,71 @@ ACCEPTED: list[tuple[str, str]] = [
 @pytest.mark.parametrize("source", [a[1] for a in ACCEPTED], ids=[a[0] for a in ACCEPTED])
 def test_the_check_accepts_the_surface(source: str) -> None:
     check_imports(HEAD + source + BODY, "ok.py")
+
+
+#: Run by a fresh interpreter: the result of the import check of each ``(id, source)`` read from
+#: standard input, and the lazy names ``vector_trading`` held before and after the checks.
+FRESH = """
+import json
+import sys
+
+import vector_trading
+from vector_trading.errors import AlphaImportError
+from vector_trading.host.registry import check_imports
+
+lazy = sorted(vector_trading._LAZY)
+before = [n for n in lazy if n in vars(vector_trading)]
+out = {}
+for name, source in json.loads(sys.stdin.read()):
+    try:
+        check_imports(source, "probe.py")
+        out[name] = None
+    except AlphaImportError as exc:
+        out[name] = str(exc)
+after = [n for n in lazy if n in vars(vector_trading)]
+print(json.dumps({"before": before, "after": after, "results": out}))
+"""
+
+
+def _results(cases: list[tuple[str, str]]) -> dict[str, str | None]:
+    out: dict[str, str | None] = {}
+    for name, source in cases:
+        try:
+            check_imports(source, "probe.py")
+            out[name] = None
+        except AlphaImportError as exc:
+            out[name] = str(exc)
+    return out
+
+
+def test_the_check_gives_the_same_result_in_a_fresh_process() -> None:
+    """test_alpha_surface failed when run alone since the lazy package init; the result is now
+    identical in a fresh process, where ``vector_trading`` has read none of its lazy names, and in
+    this one after every lazy name was read once."""
+    import vector_trading
+
+    cases = [(r[0], HEAD + r[1] + BODY) for r in REFUSED] + [
+        (a[0], HEAD + a[1] + BODY) for a in ACCEPTED
+    ]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    done = subprocess.run(
+        [sys.executable, "-c", FRESH],
+        input=json.dumps(cases),
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    fresh = json.loads(done.stdout)
+    unread = {"DataFrame", "Series", "get_alpha", "register_alpha", "register_ta"}
+    assert not unread & {*fresh["before"], *fresh["after"]}, "the names were not read there"
+    for name in sorted(vector_trading._LAZY):
+        getattr(vector_trading, name)
+    assert fresh["results"] == _results(cases)
+    assert all(fresh["results"][r[0]] for r in REFUSED)
+    assert not any(fresh["results"][a[0]] for a in ACCEPTED)
 
 
 # -- routes outside the static guarantee (Spec 11 section 4.3) -----------------------------------
