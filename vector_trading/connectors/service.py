@@ -990,15 +990,25 @@ class ConnectorService:
         """Write the halt file; every submit is refused until ``resume``.
 
         The alert ``live_halted`` follows the write, through ``on_alert``; halting an account that
-        is already halted raises none.
+        is already halted raises none. A first halt also stamps the document's ``updated_at``
+        with the halt time, which ``account.halted`` of the live export carries; a stamp that
+        cannot be saved is logged and the halt stands.
         """
         ref = AccountRef.parse(target)
         document = self._document(ref)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         already = self.halt_path(ref).exists()
-        body = {"at": format_audit_timestamp(self._clock()), "reason": reason}
+        now = self._clock()
+        body = {"at": format_audit_timestamp(now), "reason": reason}
         atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
         logger.warning("account %s halted", ref.key)
+        if not already:
+            try:  # read fresh: the stamp changes nothing else of the document
+                current = self.store.load(ref.connector, ref.account)
+                if current is not None:
+                    self.store.save(replace(current, updated_at=now))
+            except Exception as exc:
+                logger.warning("the halt time of %s was not saved: %s", ref.key, type(exc).__name__)
         self._record(document, "halt", reason)
         if not already:
             notify(

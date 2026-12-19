@@ -11,7 +11,11 @@ import contextlib
 import functools
 import http.client
 import json
+import os
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -984,3 +988,124 @@ def test_server_shutdown_ends_open_streams_and_releases_them(tmp_path: Path) -> 
     assert feed._subscribers == []
     assert feed._stop.is_set()
     registry.clear()
+
+
+def test_server_exiting_reads_only_a_serving_uvicorn_handler() -> None:
+    """Only a bound ``handle_exit`` of a server that was asked to stop counts as exiting."""
+
+    class Server:
+        should_exit = False
+
+        def handle_exit(self, sig: int, frame: Any) -> None:
+            self.should_exit = True
+
+    server = Server()
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        assert export_route.server_exiting() is False
+        signal.signal(signal.SIGINT, server.handle_exit)
+        assert export_route.server_exiting() is False
+        server.handle_exit(signal.SIGINT, None)
+        assert export_route.server_exiting() is True
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        assert export_route.server_exiting() is False
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def test_an_exit_request_ends_the_stream_without_a_grace_timeout(tmp_path: Path) -> None:
+    """The server's own exit handler, as ``vth serve`` holds it, ends an open stream: the server
+    then shuts down and runs its lifespan end with no grace timeout to cancel the stream."""
+    registry.clear()
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, web_dist=tmp_path / "no_ui", scheduler=False)
+    _key, plain = KeyStore(export_dir(tmp_path) / "keys.sqlite3").create(
+        "k", None, [], None, datetime.now(UTC)
+    )
+    previous = signal.getsignal(signal.SIGINT)
+    try:
+        with _serve(app) as (port, server):
+            signal.signal(signal.SIGINT, server.handle_exit)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10.0)
+            conn.request("GET", EVENTS, headers=_bearer(plain))
+            resp = conn.getresponse()
+            _read_until(resp, b'"resumed"')
+            limits: StreamLimits = app.state.export_streams
+            feed: Feed = app.state.export_feed
+            assert limits.open_count() == 1
+            started = time.monotonic()
+            server.handle_exit(signal.SIGINT, None)
+            rest = resp.read()  # returns once the server ends the response
+            assert time.monotonic() - started < 5.0
+            assert b"revoked" not in rest
+            assert b"overflow" not in rest
+            deadline = time.monotonic() + 10.0
+            while not feed._stop.is_set():
+                assert time.monotonic() < deadline, "the lifespan end did not run"
+                time.sleep(0.05)
+            assert server.force_exit is False
+            conn.close()
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert limits.open_count() == 0
+    assert feed._subscribers == []
+    registry.clear()
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+def test_vth_serve_stops_on_one_ctrl_c_with_a_stream_open(tmp_path: Path) -> None:
+    """A real ``vth serve`` with an open stream stops on one ``SIGINT``: the stream ends and the
+    process exits, without a second Ctrl-C."""
+    home = tmp_path / "home"
+    load_settings({"VT_HOME": str(home)}).ensure()
+    _key, plain = KeyStore(export_dir(home) / "keys.sqlite3").create(
+        "k", None, [], None, datetime.now(UTC)
+    )
+    port = _free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    env["VT_HOME"] = str(home)
+    command = [sys.executable, "-m", "vector_trading.cli.main", "serve", "--host", "127.0.0.1",
+               "--port", str(port), "--no-scheduler"]  # fmt: skip
+    proc = subprocess.Popen(
+        command,
+        env=env,
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    conn: http.client.HTTPConnection | None = None
+    try:
+        deadline = time.monotonic() + 90.0
+        while True:
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10.0)
+                conn.request("GET", EVENTS, headers=_bearer(plain))
+                resp = conn.getresponse()
+                break
+            except OSError:
+                conn.close()
+                assert proc.poll() is None, proc.communicate()[0]
+                assert time.monotonic() < deadline, "the server did not start within 90 s"
+                time.sleep(0.3)
+        assert resp.status == 200
+        _read_until(resp, b'"resumed"')
+        proc.send_signal(signal.SIGINT)
+        started = time.monotonic()
+        resp.read()
+        assert time.monotonic() - started < 10.0
+        proc.wait(timeout=30.0)
+    finally:
+        if conn is not None:
+            conn.close()
+        if proc.poll() is None:
+            proc.kill()
+        output = proc.communicate(timeout=30.0)[0].decode(errors="replace")
+    assert "Finished server process" in output, output
+    assert plain not in output

@@ -98,3 +98,22 @@ def test_empty_variables_count_as_unset(
     res = pbt("serve", "--no-scheduler")
     assert res.code == 0, res.stderr
     assert (started[0]["host"], started[0]["port"]) == ("127.0.0.1", 8000)
+
+
+def test_no_scheduler_keeps_the_server_checks(
+    pbt: Callable[..., Any], started: list[dict[str, Any]]
+) -> None:
+    """``--no-scheduler`` writes ``VT_SCHEDULER=0``: the app starts the spool replay, the worker
+    check and the sign-in check without the loop. Its help says so."""
+    import os
+
+    res = pbt("serve", "--no-scheduler")
+    assert res.code == 0, res.stderr
+    assert os.environ["VT_SCHEDULER"] == "0"
+    res = pbt("serve")
+    assert res.code == 0, res.stderr
+    assert os.environ["VT_SCHEDULER"] == "1"
+    assert len(started) == 2
+
+    help_text = " ".join(pbt("serve", "--help").stdout.replace("\u2502", " ").split())
+    assert "the spool replay, the worker check and the sign-in check still run" in help_text

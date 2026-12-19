@@ -141,3 +141,47 @@ def test_audit_log_rotation_at_5_mib(tmp_path: Path) -> None:
     assert rotated_file.is_file()
     assert audit_file.is_file()
     assert audit_file.stat().st_size < 5 * 1024 * 1024
+
+
+def _paired(client: TestClient, st: RemoteState) -> dict[str, str]:
+    pcode = st.store.create_code(ttl_seconds=300)
+    resp = client.post(
+        "/api/v1/remote/pair",
+        json={"code": pcode.code, "device_name": "Phone", "platform": "ios"},
+    )
+    assert resp.status_code == 200
+    return {"Authorization": f"Bearer {resp.json()['token']}"}
+
+
+def test_an_unresolved_command_is_audited_as_null(tmp_path: Path) -> None:
+    """An argv that names no command logs ``"command": null`` on both gateway routes, and none of
+    its words reach the log; a refused registered command keeps its path (Spec 30 section 3.10)."""
+    typed = "r_typed_value_7c1"
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    app = create_app(settings, remote=RemoteConfig(name="ws", host="127.0.0.1", port=8765))
+    audit_path = tmp_path / "remote" / "audit.log"
+
+    with TestClient(app) as client:
+        headers = _paired(client, app.state.remote)
+        unknown = [[typed], [typed, "list", "--json"], ["nope", typed, "x"]]
+        for argv in unknown:
+            for route in ("/api/v1/cli", "/api/v1/cli/stream"):
+                resp = client.post(route, headers=headers, json={"argv": argv})
+                assert resp.status_code == 403, resp.text
+                error = resp.json()["error"]
+                assert error["kind"] == "FORBIDDEN_COMMAND"
+                assert error["details"] == {"command": "", "reason": "command"}
+                assert typed not in resp.text
+        refused = client.post(
+            "/api/v1/cli", headers=headers, json={"argv": ["runs", "delete", typed]}
+        )
+        assert refused.status_code == 403
+
+    raw = audit_path.read_text(encoding="utf-8")
+    assert typed not in raw
+    assert "nope" not in raw
+    entries = [json.loads(line) for line in raw.splitlines()]
+    forbidden = [e for e in entries if e["code"] == "FORBIDDEN_COMMAND"]
+    assert [e["command"] for e in forbidden] == [None] * 6 + ["runs delete"]
+    assert {e["route"] for e in forbidden} == {"cli", "stream"}
+    assert all(e["reason"] == "command" for e in forbidden)

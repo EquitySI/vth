@@ -369,7 +369,9 @@ def account_changes(
 
     A new key is ``account.changed`` and a missing one ``account.removed``; ``halted`` turning
     true or false is ``account.halted`` or ``account.resumed``, and any other difference of the
-    projected fields is ``account.changed``. ``at`` is the view's ``updated_at``.
+    projected fields is ``account.changed``. ``at`` is the view's ``updated_at``, which a halt
+    stamps with its own time, so ``account.halted`` carries the halt time and that stamp alone
+    is no ``account.changed``.
     """
     changes: list[Change] = []
     for key in sorted(set(previous) | set(current)):
@@ -395,8 +397,10 @@ def _account_kinds(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
         kinds.append("account.halted")
     elif was and not now:
         kinds.append("account.resumed")
-    others = {name: value for name, value in before.items() if name != "halted"}
-    if others != {name: value for name, value in after.items() if name != "halted"}:
+    # A halt stamps updated_at with its time; that stamp is part of the halt, not a change.
+    skip = {"halted", "updated_at"} if kinds else {"halted"}
+    others = {name: value for name, value in before.items() if name not in skip}
+    if others != {name: value for name, value in after.items() if name not in skip}:
         kinds.append("account.changed")
     return kinds
 

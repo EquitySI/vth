@@ -10,6 +10,7 @@ import pytest
 
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
+from vector_trading.services.remote.audit_command import audit_command, resolve
 from vector_trading.services.remote.errors import CommandForbidden
 from vector_trading.services.remote.scopes import (
     GLOBAL_FLAGS,
@@ -882,3 +883,63 @@ def test_the_operator_scope_starts_compute_and_never_trades_or_pairs() -> None:
     for argv in (["live", "run"], ["connectors", "submit", "a:b"], ["jobs", "retry", "jb_1"]):
         with pytest.raises(CommandForbidden):
             check(argv, "operator")
+
+
+# The audit command field (Spec 30 section 3.10): a registered path or null, never argv words.
+
+TYPED_WORD = "r_typed_value_9f3"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["runs", "list", "--page", "2"], ("runs list", 2)),
+        (["runs", "show", "r_1"], ("runs show", 2)),
+        (["version"], ("version", 1)),
+        (["bots", "schedules", "add", "x"], ("bots schedules add", 3)),
+        (["version", "nope"], ("version", 1)),
+        ([TYPED_WORD, "list"], None),
+        (["--json", "runs", "list"], None),
+        (["runs list"], None),
+        ([], None),
+    ],
+)
+def test_resolve_gives_the_longest_registered_path(
+    argv: list[str], expected: tuple[str, int] | None
+) -> None:
+    root_command()
+    assert resolve(argv) == expected
+
+
+def test_audit_command_keeps_only_registered_paths() -> None:
+    root_command()
+    assert audit_command("runs list") == "runs list"
+    assert audit_command("connectors halt") == "connectors halt"
+    assert audit_command(f"{TYPED_WORD} list") is None
+    assert audit_command(TYPED_WORD) is None
+    assert audit_command("") is None
+    assert audit_command(None) is None
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [TYPED_WORD],
+        [TYPED_WORD, "list", "--json"],
+        ["no-such", TYPED_WORD, "third", "fourth"],
+    ],
+)
+def test_an_unresolved_command_is_refused_without_its_words(argv: list[str]) -> None:
+    with pytest.raises(CommandForbidden) as exc:
+        check(argv)
+    assert exc.value.reason == "command"
+    assert exc.value.command == ""
+    assert TYPED_WORD not in str(exc.value)
+    assert "no-such" not in str(exc.value)
+
+
+def test_a_registered_command_outside_the_scope_keeps_its_path() -> None:
+    with pytest.raises(CommandForbidden) as exc:
+        check(["runs", "delete", TYPED_WORD])
+    assert (exc.value.reason, exc.value.command) == ("command", "runs delete")
+    assert TYPED_WORD not in str(exc.value)
