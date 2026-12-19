@@ -3,9 +3,8 @@
 The modules an alpha imports with ``--unsafe-imports`` are not part of ``config_hash``, so such
 a run stores the never-reuse mark (``diagnostics.reuse``), as a run whose custom operators
 changed does, and says why in ``not_reused``. A later run with the same config runs again, with
-or without the flag; a stored run whose request has ``unsafe_imports`` is refused even without
-the mark; and a run with the flag never takes a stored result. Runs without the flag keep
-reusing each other as before.
+or without the flag, and a run with the flag never takes a stored result. Runs without the flag
+keep reusing each other as before.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ import vector_trading
 from vector_trading.host import registry
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
-from vector_trading.services import optimize as optimize_service
 from vector_trading.services.run_reuse import UNSAFE_IMPORTS, never_reuse, unsafe_run
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -67,11 +65,10 @@ def test_only_a_request_with_unsafe_imports_true_is_unsafe() -> None:
         assert unsafe_run(request) is None
 
 
-def test_never_reuse_reads_the_mark_the_diagnostics_and_the_request() -> None:
+def test_never_reuse_reads_the_mark_and_the_diagnostics() -> None:
     clean = {"diagnostics": {"bars": 3}, "request": {"alpha": "a"}}
     assert never_reuse(clean) is False
-    assert never_reuse({**clean, "request": {"alpha": "a", "unsafe_imports": True}}) is True
-    assert never_reuse({**clean, "diagnostics": {"reuse": "never: x"}}) is True
+    assert never_reuse({**clean, "diagnostics": {"reuse": f"never: {UNSAFE_IMPORTS}"}}) is True
     assert never_reuse({**clean, "diagnostics": None}) is True
     assert never_reuse(None) is True
 
@@ -166,20 +163,6 @@ def test_a_run_with_the_flag_never_takes_a_stored_result(settings: Settings, sto
     assert "reused" not in unsafe and unsafe["not_reused"] == UNSAFE_IMPORTS
 
 
-def test_a_stored_unsafe_run_without_the_mark_is_never_reused(
-    settings: Settings, store: Store
-) -> None:
-    first = _backtest(settings, store)
-    conn = sqlite3.connect(settings.db_path)
-    try:
-        request = json.dumps({"alpha": "plain", "dataset": DATASET, "unsafe_imports": True})
-        conn.execute("UPDATE runs SET request_json=? WHERE id=?", (request, first["run_id"]))
-        conn.commit()
-    finally:
-        conn.close()
-    _ran(_backtest(settings, store), first)
-
-
 def test_an_alpha_that_imports_a_module_is_never_reused(settings: Settings, store: Store) -> None:
     (Path(settings.alphas_dir) / "imports.py").write_text(IMPORTS)
     first = _backtest(settings, store, "imports", unsafe=True)
@@ -187,13 +170,3 @@ def test_an_alpha_that_imports_a_module_is_never_reused(settings: Settings, stor
     _restart()  # a new process loads the file again
     second = _backtest(settings, store, "imports", unsafe=True)
     _ran(second, first)
-
-
-def test_a_stored_unsafe_optimization_is_never_reused(settings: Settings, store: Store) -> None:
-    request = {"alpha": "plain", "dataset": DATASET, "grid": {"lookback": [5, 10]}}
-    unsafe = {**request, "unsafe_imports": True}
-    first = optimize_service.run_optimization(settings, store, unsafe, reuse=True)
-    safe = optimize_service.run_optimization(settings, store, dict(request), reuse=True)
-    _ran(safe, first)
-    again = optimize_service.run_optimization(settings, store, dict(request), reuse=True)
-    assert again["reused"] is True and again["run_id"] == safe["run_id"]

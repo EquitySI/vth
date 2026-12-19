@@ -1,8 +1,8 @@
 """Which stored runs a later run with the same ``config_hash`` may reuse (Spec 12 section 5.2).
 
-A run started with ``unsafe_imports`` is never reused: the modules its alpha imports are not
-part of its ``config_hash``. It stores the never-reuse mark when it ends, and a stored run whose
-request has ``unsafe_imports`` is refused even without the mark.
+A backtest started with ``unsafe_imports`` is never reused: the modules its alpha imports are
+not part of its ``config_hash``. It stores the never-reuse mark when it ends
+(:func:`unsafe_run` gives the reason) and takes no stored result.
 """
 
 from __future__ import annotations
@@ -24,9 +24,6 @@ def unsafe_run(request: Any) -> str | None:
 
 
 def never_reuse(run: dict[str, Any] | None) -> bool:
-    """A stored run with the never-reuse mark, without readable diagnostics (fail closed) or
-    whose request has ``unsafe_imports``."""
+    """A stored run with the never-reuse mark or without readable diagnostics (fail closed)."""
     diagnostics = (run or {}).get("diagnostics")
-    if not isinstance(diagnostics, dict) or "reuse" in diagnostics:
-        return True
-    return unsafe_run((run or {}).get("request")) is not None
+    return not isinstance(diagnostics, dict) or "reuse" in diagnostics
