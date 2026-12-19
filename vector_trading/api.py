@@ -34,10 +34,14 @@ from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import profiles as profile_service
+from vector_trading.services import snapshot_api
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 
 CheckReport = check_service.CheckReport
+Page = snapshot_api.Page
+RunRecord = snapshot_api.RunRecord
+StepRecord = snapshot_api.StepRecord
 
 #: The dataset id of the panel a run is given, inside its temporary home.
 PANEL_ID = "panel"
@@ -472,9 +476,10 @@ def optimize(
     )
 
 
-class SnapshotStore(Store):
-    """The run database (Spec 12 section 5.4): today's ``Store`` methods, under its spec name."""
+class SnapshotStore(snapshot_api.SnapshotStore):
+    """The run database (Spec 12 section 5.4): runs as :class:`RunRecord`, optimization steps as
+    :class:`StepRecord`, listings as a :class:`Page`."""
 
     def __init__(self, path: str | Path) -> None:
         _not_from_alpha("SnapshotStore()")
-        super().__init__(Path(path))
+        super().__init__(path)
