@@ -244,21 +244,28 @@ does and what later work builds.
   directory. The env var `VT_DB_PATH` names another file. `--home DIR` sets the home and ignores
   `VT_DB_PATH` ([Spec 02](02_ARCHITECTURE.md) section 6). The file is opened in WAL mode with
   `PRAGMA foreign_keys = ON`, so a reader (for example the web UI) can list runs while another
-  process writes. Built today.
+  process writes. The switch to WAL is tried again while another connection holds the write lock.
+  Opening a file that already has the newest schema only reads it: the write lock is taken only
+  when an upgrade is due (section 5.5). Built today.
 - **Lifecycle.** Built today ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 5.1):
-  1. When a run starts, its `runs` row is inserted with `state = 'running'` and `created`.
+  1. When a run starts, its process takes the run's lock file and keeps it until the end update;
+     then its `runs` row is inserted with `state = 'running'` and `created`. The lock file is
+     `.<file name>.runs/<hash of the run id>.lock` next to the database; the operating system
+     frees the lock when the process dies, and closing the store frees the locks of its runs.
   2. When it ends, that row gets one end update: `state` becomes `succeeded`, `failed` or
      `cancelled`, with `duration_ms`, the metrics, diagnostics, events and `error`. Its
      `run_series` rows (a backtest's `equity`, `trades` and `positions`, or an optimization's
      `steps`, plus a walk-forward optimization's `equity` and `trades`) are written in the same transaction.
-  3. Every open of the store marks each row still `running` as `failed` with
-     `error = 'interrupted'`. A crashed run therefore leaves a failed row and no series.
+  3. A row still `running` whose lock is free has no live process: it is marked `failed` with
+     `error = 'interrupted'` and its `run_steps` rows are dropped. Only `vth serve` (at start),
+     `vth worker` (at start) and `vth runs list` and `runs show` do this; opening the store for
+     any other command marks nothing. A crashed run therefore leaves a failed row and no series,
+     and a run another process still runs keeps its state and its rows.
   These are the only writes to a row. After its end update a row is never updated. The only
   destructive operation is `delete_run`, called by an explicit user command, and it removes the
-  run's `run_series` rows with it (`ON DELETE CASCADE`). Today step 3 also runs when another
-  process still runs a job, so that run shows `failed` until its end update replaces it. From
-  version 2 (contract, not built), a run's `run_steps` and `run_artifacts` rows are written in the
-  transaction of step 2 too and are removed with the run in the same way.
+  run's `run_series` rows with it (`ON DELETE CASCADE`). The run lock is not yet verified on
+  Windows. From version 2 (contract, not built), a run's `run_steps` and `run_artifacts` rows are
+  written in the transaction of step 2 too and are removed with the run in the same way.
 - **Versions.** Contract, not built: the schema is made and upgraded by numbered SQL files
   `vector_trading/services/migrations/NNNN_<name>.sql`, and each applied version is a row of
   `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a new file and an

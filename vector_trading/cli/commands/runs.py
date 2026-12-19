@@ -42,6 +42,16 @@ def _remote(env: Env) -> bool:
     return gateway == "remote" or origin_of(os.environ) == "remote"
 
 
+def _ended_dead_runs(env: Env) -> Any:
+    """The store, once every run whose process died is marked interrupted (Spec 12 section
+    5.1). Only ``runs list`` and ``runs show`` of the ``runs`` commands do this."""
+    from vector_trading.services.store_recover import interrupt_dead_runs
+
+    store = env.store
+    interrupt_dead_runs(env.settings.db_path)
+    return store
+
+
 def _run(env: Env, run_id: str) -> dict[str, Any]:
     found: dict[str, Any] = env.store.get_run(run_id)
     if found["kind"] in STRATEGY_KINDS and _remote(env):
@@ -191,7 +201,7 @@ def add(app: typer.Typer) -> None:
         """List stored runs, newest first."""
         from vector_trading.services.run_origin import ran_on
 
-        total, rows = env.store.list_runs(
+        total, rows = _ended_dead_runs(env).list_runs(
             alpha,
             dataset,
             profile,
@@ -268,6 +278,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
         from vector_trading.services.run_origin import ran_on
 
+        _ended_dead_runs(env)
         run = _run(env, run_id)
         summary = runs_text.book_summary(run.get("request") or {})
         worker = ran_on(env.settings, [run["id"]]).get(run["id"])

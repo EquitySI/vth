@@ -518,9 +518,11 @@ def add(app: typer.Typer) -> None:
             )
         from vector_trading import _core
         from vector_trading.cli.main import root_command
+        from vector_trading.services.store_recover import interrupt_dead_runs
 
         settings = env.settings
         shared = runner.Shared(settings, env.store, None, extra={"origin": "local"})
+        interrupt_dead_runs(settings.db_path)  # Spec 12 section 5.1: runs whose process died
         root = root_command()
         source, sink = _own_stdio()
         session = Session(

@@ -18,7 +18,7 @@ from typing import Any
 from vector_trading.errors import ConfigError, StoreError
 from vector_trading.fence import refuse_alpha_code
 from vector_trading.services import alerts as alerts_service
-from vector_trading.services import alpha_sources
+from vector_trading.services import alpha_sources, store_recover
 from vector_trading.services import series as series_forms
 from vector_trading.services.store_columns import STEP_COLUMNS as STEP_COLUMNS
 from vector_trading.services.store_columns import STEP_METRICS as STEP_METRICS
@@ -128,21 +128,19 @@ class Store:
         refuse_alpha_code("the store")  # Spec 11 section 4.2: before any file is made
         self._alerts = alerts_service.AlertStore(path, clock or (lambda: datetime.now(UTC)))
         path.parent.mkdir(parents=True, exist_ok=True)
-        migrate(path)
+        store_recover.migrate_if_due(path)  # opening writes nothing (Spec 12 section 5.1)
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
+        self._owned = store_recover.RunLocks(path)
         with self._tx() as c:
-            c.execute("PRAGMA journal_mode=WAL")
+            store_recover.switch_to_wal(c)
             c.execute("PRAGMA foreign_keys=ON")
-            c.execute(
-                "DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE state='running')"
-            )
-            c.execute("UPDATE runs SET state='failed', error='interrupted' WHERE state='running'")
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+        self._owned.release_all()
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -163,7 +161,7 @@ class Store:
                 f"run kind '{kind}' is unknown. Use one of {', '.join(sorted(KINDS))}."
             )
         now = datetime.now(UTC)
-        with self._tx() as c:
+        with self._owned.holding(run_id), self._tx() as c:
             c.execute(
                 "INSERT INTO runs (id, kind, alpha, source_hash, dataset, dataset_fingerprint, "
                 "profile, state, created, request_json, config_hash, config_json, "
@@ -252,6 +250,7 @@ class Store:
             c.executemany(INSERT_STEP, ({"run_id": run_id, **row} for row in steps or []))
             run = c.execute("SELECT kind, alpha, dataset FROM runs WHERE id=?", (run_id,))
             facts = run.fetchone()
+        self._owned.release(run_id)
         if facts is not None:  # after the commit: an alert never fails or undoes a run's end
             alerts_service.run_ended(
                 self._alerts,

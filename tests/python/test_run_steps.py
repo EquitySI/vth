@@ -34,6 +34,7 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import store as store_module
+from vector_trading.services import store_recover
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import STEP_METRICS, STEP_TEST_METRICS, Store
 from vector_trading.ta import clear_custom
@@ -355,7 +356,7 @@ def test_a_cancelled_sweep_stores_no_rows(settings: Settings, store: Store) -> N
     assert store.get_series("o_cancel01", "steps") is None
 
 
-def test_an_interrupted_sweep_is_failed_on_the_next_open_without_rows(
+def test_an_interrupted_sweep_is_failed_once_its_store_is_closed_without_rows(
     settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def crash(*args: Any, **kwargs: Any) -> None:
@@ -367,6 +368,9 @@ def test_an_interrupted_sweep_is_failed_on_the_next_open_without_rows(
     assert _query(settings.db_path, "SELECT state FROM runs WHERE id='o_crash001'") == [
         {"state": "running"}
     ]
+    assert store_recover.interrupt_dead_runs(settings.db_path) == []  # its store is open
+    store.close()
+    assert store_recover.interrupt_dead_runs(settings.db_path) == ["o_crash001"]
     reopened = Store(settings.db_path)
     try:
         run = reopened.get_run("o_crash001")
