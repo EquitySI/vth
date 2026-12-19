@@ -497,6 +497,11 @@ def add(app: typer.Typer) -> None:
         binary: Annotated[str | None, typer.Option(help="Path of the vth-tui executable.")] = None,
     ) -> Result:
         """Start the terminal UI (the separate vth-tui program)."""
+        if binary is not None:  # only on a person's own terminal (common.local_program_setting)
+            from vector_trading.cli.commands.common import local_program_setting
+
+            fix = "Run it on your terminal: vth tui --binary PATH"
+            local_program_setting("tui", "--binary", None, [binary], fix)
         found = binary or shutil.which(TUI_PROG) or shutil.which(LEGACY_TUI_PROG)
         if not found:
             raise ConfigError(

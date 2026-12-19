@@ -123,12 +123,14 @@ def _cookie_token(headers: list[tuple[bytes, bytes]]) -> str | None:
 
 
 def credential(headers: list[tuple[bytes, bytes]]) -> Credential | None:
-    """The request's token. An ``Authorization`` header decides alone: it is exactly
-    ``Bearer <token>`` (scheme in any case, one space), else the request has no token. Without
-    that header the ``vth_operator`` cookie is read."""
+    """The request's token. ``Authorization`` decides alone: one such header that is exactly
+    ``Bearer <token>`` (scheme in any case, one space), else the request has no token; two or
+    more of them are no token either. Without that header the ``vth_operator`` cookie is read."""
     auths = _header_values(headers, b"authorization")
+    if len(auths) > 1:
+        return None
     if auths:
-        scheme, sep, rest = auths[-1].partition(" ")
+        scheme, sep, rest = auths[0].partition(" ")
         if sep == " " and scheme.lower() == "bearer" and TOKEN_RE.fullmatch(rest):
             return Credential(rest, "bearer")
         return None

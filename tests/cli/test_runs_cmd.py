@@ -510,11 +510,22 @@ def test_series_returns_refuses_a_leg_and_a_run_without_equity(vth: Callable[...
 # ---- runs export --------------------------------------------------------------------------------
 
 
+def _typed(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+    """Make ``vth runs <args>`` this process's command line on a terminal it leads: ``-o``
+    works on a person's own terminal."""
+    from vector_trading.cli import runner
+
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    monkeypatch.setattr(sys, "argv", ["vth", "runs", *args])
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+
+
 def test_export_the_spec_example_writes_the_test_curve_of_step_one(
-    vth: Callable[..., Any], tmp_path: Path
+    vth: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = tmp_path / "equity.parquet"
     args = ("--what", "equity", "--step", "1", "--variant", "test", "-o", str(out))
+    _typed(monkeypatch, "export", "cccc", *args, "--json")
     data = _data(vth("export", "cccc", *args, "--json"))
     assert data == {"path": str(out), "what": "equity"}
     assert pl.read_parquet(out).to_dict(as_series=False) == _equity(250.0)
@@ -550,10 +561,12 @@ def test_export_variant_of_a_comparison(vth: Callable[..., Any]) -> None:
 
 
 def test_export_format_parquet_of_a_backtest_series(
-    vth: Callable[..., Any], tmp_path: Path
+    vth: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = tmp_path / "trades.parquet"
-    result = vth("export", BACKTEST, "--what", "trades", "--format", "parquet", "-o", str(out))
+    args = ("export", BACKTEST, "--what", "trades", "--format", "parquet", "-o", str(out))
+    _typed(monkeypatch, *args)
+    result = vth(*args)
     assert result.exit_code == 0, result.stdout
     assert pl.read_parquet(out).to_dict(as_series=False)["symbol"] == ["BTC"]
 
@@ -739,11 +752,33 @@ def test_an_optimization_of_the_sample_shows_the_lines_of_its_steps(
 # ---- the real command line ----------------------------------------------------------------------
 
 
-def _cli(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a person's own call (``--out`` and
+# ``--output`` work only there). What the child prints is passed on.
+TERMINAL = """\
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    os.write(1, chunk)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+def _cli(home: Path, *args: str, typed: bool = False) -> subprocess.CompletedProcess[str]:
+    """``vth runs <args>`` in a new process; ``typed`` runs it on a new terminal."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
     env.update({"HOME": str(home.parent), "VT_HOME": str(home)})
+    terminal = [sys.executable, "-c", TERMINAL] if typed else []
     return subprocess.run(
-        [sys.executable, "-m", "vector_trading.cli.main", "runs", *args],
+        [*terminal, sys.executable, "-m", "vector_trading.cli.main", "runs", *args],
         capture_output=True,
         text=True,
         env=env,
@@ -761,8 +796,10 @@ def test_cli_list_since_show_order_by_and_export(home: Path, tmp_path: Path) -> 
     assert shown.returncode == 0, shown.stderr
     assert [s["rank"] for s in json.loads(shown.stdout)["data"]["steps"]["items"]] == [2, 3, 1]
     out = tmp_path / "equity.parquet"
-    exported = _cli(home, "export", "cccc", "--step", "1", "--variant", "test", "-o", str(out))
-    assert exported.returncode == 0, exported.stderr
+    exported = _cli(
+        home, "export", "cccc", "--step", "1", "--variant", "test", "-o", str(out), typed=True
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
     assert pl.read_parquet(out)["equity"].to_list() == [250.0, 251.0, 252.0]
 
 

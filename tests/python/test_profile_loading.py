@@ -310,14 +310,17 @@ def test_cli_show_missing_path_is_a_config_error(tmp_path: Path) -> None:
 
 
 def test_cli_init_then_show(tmp_path: Path) -> None:
-    made = _vth(tmp_path, "profiles", "init", "-o", "profiles/x.yaml", "--extends", "binance_spot")
-    again = _vth(tmp_path, "profiles", "init", "-o", "profiles/x.yaml", "--json")
+    # -o works on a person's own terminal: both init calls are typed there (_terminal).
+    made = _terminal(
+        tmp_path, "profiles", "init", "-o", "profiles/x.yaml", "--extends", "binance_spot"
+    )
+    again = _terminal(tmp_path, "profiles", "init", "-o", "profiles/x.yaml")
     shown = _vth(tmp_path, "profiles", "show", "x", "--json")
 
-    assert made.returncode == 0, made.stderr
+    assert made.returncode == 0, made.stdout + made.stderr
     assert (tmp_path / "profiles" / "x.yaml").is_file()
     assert again.returncode == 1
-    assert "already exists" in _json(again)["error"]["message"]
+    assert "already exists" in _envelope(again)["error"]["message"]
     assert shown.returncode == 0, shown.stderr
     assert _json(shown)["data"]["market_id"] == "x"
 
