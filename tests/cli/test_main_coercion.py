@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 import typer
@@ -46,6 +47,10 @@ def answer(target: typer.Typer, args: list[str]) -> tuple[int, str, str]:
         ["runs", "list", "--page", ""],
         ["runs", "list", "--json", "--sort", "created"],
         ["config", "show", "--json"],
+        ["runs", "list", "--json", "--page", "1"],
+        ["jobs", "list", "--json"],
+        ["jobs", "list", "--json", "--limit", "0"],
+        ["alerts", "list", "--json"],
     ],
 )
 def test_every_value_is_coerced_and_refused_as_typer_does(args: list[str], tmp_path: Path) -> None:
@@ -95,6 +100,71 @@ def test_vth_version_loads_no_pydantic_and_a_text_option_does(tmp_path: Path) ->
     assert json.loads(version["out"][0])["data"]["version"]
     sort = run_python(code.format(args=["runs", "list", "--json", "--sort", "created"]), tmp_path)
     assert sort["last"] == {"code": 0, "pydantic": True}
+    for args in (["runs", "list", "--json"], ["jobs", "list", "--json"]):
+        defaults = run_python(code.format(args=args), tmp_path)
+        assert defaults["last"] == {"code": 0, "pydantic": False}, args
+    typed = run_python(code.format(args=["runs", "list", "--json", "--page", "1"]), tmp_path)
+    assert typed["last"] == {"code": 0, "pydantic": True}
+
+
+# -- a plain default skips the adapter only where Typer would hand it back unchanged ---------
+
+plain_app = typer.Typer(add_completion=False)
+
+
+@plain_app.command()
+def _plain_case(
+    whole: int = 1,
+    ratio: float = 1,
+    exact: float = 0.5,
+    text: str = "x",
+    ranged: Annotated[int, typer.Option(min=1, max=9)] = 5,
+    below: Annotated[int, typer.Option(min=5, clamp=True)] = 1,
+    folder: Path = Path("."),
+    parsed: Annotated[str, typer.Option(parser=str.upper)] = "x",
+) -> None:
+    """Options with defaults of every kind the check tells apart."""
+
+
+PLAIN_EXPECTED = {
+    "whole": True,
+    "ratio": False,  # an int default of a float option: Typer makes it 1.0
+    "exact": True,
+    "text": True,
+    "ranged": True,
+    "below": False,  # out of its range: Typer clamps it
+    "folder": False,
+    "parsed": False,
+}
+
+
+def test_only_a_plain_default_inside_its_range_skips_the_adapter() -> None:
+    from vector_trading.cli import main
+
+    command = typer.main.get_command(plain_app)
+    with command.make_context("case", []) as ctx:
+        found = {p.name: main._plain_default(p, p.default, ctx) for p in command.params}
+    assert found == PLAIN_EXPECTED
+    with command.make_context("case", ["--whole", "1", "--text", "x"]) as ctx:
+        typed = {p.name: main._plain_default(p, p.default, ctx) for p in command.params}
+    assert typed["whole"] is False
+    assert typed["text"] is False
+    assert typed["exact"] is True
+
+
+def test_a_plain_default_is_what_typer_would_make_of_it() -> None:
+    from vector_trading.cli import main
+
+    internals = main._typer_internals()
+    assert internals is not None
+    build = internals[0]
+    command = typer.main.get_command(plain_app)
+    with command.make_context("case", []) as ctx:
+        for param in command.params:
+            if PLAIN_EXPECTED[param.name]:
+                own = build(param.type_descriptor).coerce(param.default, param=param, ctx=ctx)
+                assert own == param.default
+                assert type(own) is type(param.default)
 
 
 # -- a Typer whose internals differ keeps its own coercion ----------------------------------

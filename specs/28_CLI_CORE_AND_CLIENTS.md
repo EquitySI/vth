@@ -323,7 +323,7 @@ exists, has its text and JSON form and a test.
 
 | Group | Command | G | S | Done |
 |---|---|---|---|---|
-| core | `version` | G | | [x] |
+| core | `version`; `vth --version` is an alias: the same text and exit 0 | G | | [x] |
 | core | `doctor` (paths, extension, ports, optional tools) | G | | [x] |
 | core | `config show` | G | | [x] |
 | core | `update check` (`--force`, `--prerelease`) | G | | [x] |

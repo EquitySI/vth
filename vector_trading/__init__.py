@@ -4,28 +4,30 @@ The table engine, the technical-analysis operators and the simulated broker are 
 extension module ``vector_trading._core``, built on the Polars crate). Python is the alpha code,
 the application services and the HTTP server. See ``specs/25`` and ``specs/26``.
 
-``__all__`` is the public API of Spec 03 section 8. The names that run the services
-(``load_data``, ``backtest``, ``SnapshotStore``, ...) live in ``vector_trading.api`` and are
-imported on first use, so ``import vector_trading`` loads no service.
+``__all__`` is the public API of Spec 03 section 8. Every name but ``__version__`` is imported on
+first use: the engine names from ``vector_trading._core``, the alpha names from
+``vector_trading.host`` and ``vector_trading.ta``, and the names that run the services
+(``load_data``, ``backtest``, ``SnapshotStore``, ...) from ``vector_trading.api``, so
+``import vector_trading`` loads neither the engine nor a service.
 """
 
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 from typing import Any as _Any
 
-from vector_trading import _core
-from vector_trading import errors as errors
-from vector_trading import ta as ta
-from vector_trading.host import (
-    discover_alphas,
-    get_alpha,
-    list_alphas,
-    register_alpha,
-)
-from vector_trading.host.combine import combine_alphas
-from vector_trading.ta import register_ta
 from vector_trading.version import __version__
 
 if _TYPE_CHECKING:
+    from vector_trading import errors as errors
+    from vector_trading import ta as ta
+    from vector_trading._core import (
+        BacktestConfig,
+        BacktestResult,
+        DataFrame,
+        MarketProfile,
+        RiskConfig,
+        Series,
+        target_context,
+    )
     from vector_trading.api import (
         BacktestEngine,
         CheckReport,
@@ -41,45 +43,69 @@ if _TYPE_CHECKING:
         load_profile_file,
         optimize,
     )
+    from vector_trading.host import (
+        discover_alphas,
+        get_alpha,
+        list_alphas,
+        register_alpha,
+    )
+    from vector_trading.host.combine import combine_alphas
+    from vector_trading.ta import register_ta
 
-Series = _core.Series
-DataFrame = _core.DataFrame
-MarketProfile = _core.MarketProfile
-RiskConfig = _core.RiskConfig
-BacktestConfig = _core.BacktestConfig
-BacktestResult = _core.BacktestResult
-target_context = _core.target_context
-
-#: The names of ``vector_trading.api``, imported on first use.
-_API = (
-    "BacktestEngine",
-    "CheckReport",
-    "ComparisonResult",
-    "OptimizationResult",
-    "SnapshotStore",
-    "backtest",
-    "check_alpha",
-    "compare",
-    "get_profile",
-    "list_profiles",
-    "load_data",
-    "load_profile_file",
-    "optimize",
-)
+#: Public name -> (the module that holds it, its name there, or "" for the module itself),
+#: imported on first use.
+_LAZY: dict[str, tuple[str, str]] = {
+    "errors": ("vector_trading.errors", ""),
+    "ta": ("vector_trading.ta", ""),
+    "Series": ("vector_trading._core", "Series"),
+    "DataFrame": ("vector_trading._core", "DataFrame"),
+    "MarketProfile": ("vector_trading._core", "MarketProfile"),
+    "RiskConfig": ("vector_trading._core", "RiskConfig"),
+    "BacktestConfig": ("vector_trading._core", "BacktestConfig"),
+    "BacktestResult": ("vector_trading._core", "BacktestResult"),
+    "target_context": ("vector_trading._core", "target_context"),
+    "discover_alphas": ("vector_trading.host", "discover_alphas"),
+    "get_alpha": ("vector_trading.host", "get_alpha"),
+    "list_alphas": ("vector_trading.host", "list_alphas"),
+    "register_alpha": ("vector_trading.host", "register_alpha"),
+    "combine_alphas": ("vector_trading.host.combine", "combine_alphas"),
+    "register_ta": ("vector_trading.ta", "register_ta"),
+    **{
+        name: ("vector_trading.api", name)
+        for name in (
+            "BacktestEngine",
+            "CheckReport",
+            "ComparisonResult",
+            "OptimizationResult",
+            "SnapshotStore",
+            "backtest",
+            "check_alpha",
+            "compare",
+            "get_profile",
+            "list_profiles",
+            "load_data",
+            "load_profile_file",
+            "optimize",
+        )
+    },
+}
 
 
 def __getattr__(name: str) -> _Any:
-    if name in _API:
-        from vector_trading import api
+    found = _LAZY.get(name)
+    if found is None:
+        raise AttributeError(f"module 'vector_trading' has no attribute '{name}'")
+    import importlib
 
-        value = getattr(api, name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module 'vector_trading' has no attribute '{name}'")
+    module_name, attribute = found
+    module = importlib.import_module(module_name)
+    value = getattr(module, attribute) if attribute else module
+    globals()[name] = value
+    return value
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_API})
+    return sorted({*globals(), *_LAZY})
 
 
 __all__ = [

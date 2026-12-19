@@ -333,6 +333,16 @@ def test_vth_version_under_0_2_s(home: Home, factor: float) -> None:
     check_budget("vth version", seconds, 0.2, "Spec 25:362, Spec 02:249", factor)
 
 
+# -- CLI start-up (BACK-01, BACK-02): best of 3 of the installed script --------------------------
+
+
+@pytest.mark.perf
+@pytest.mark.slow
+def test_startup_version_under_85_ms(home: Home, factor: float) -> None:
+    seconds = best_of(timed_vth(home, "version"))
+    check_budget("vth version start-up", seconds, 0.085, "BACK-01", factor)
+
+
 @pytest.mark.perf
 @pytest.mark.slow
 def test_vth_backtest_of_the_sample_end_to_end_under_1_s(home: Home, factor: float) -> None:

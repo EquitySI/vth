@@ -21,7 +21,16 @@ from vector_trading.product import PROG
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-HEAVY_MODULES = ("cryptography", "duckdb", "fastapi", "uvicorn", "httpx", "jedi", "polars")
+HEAVY_MODULES = (
+    "cryptography",
+    "duckdb",
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "jedi",
+    "polars",
+    "pydantic",
+)
 
 _VERSION_PROBE = """
 import json, sys
