@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Button, type ButtonProps } from "./controls";
+import { useDevice } from "./device";
 import { Icon, type IconName } from "./icons";
 import css from "./feedback.module.css";
 import { Heading, Text, type Tone } from "./text";
@@ -84,13 +85,17 @@ export interface EmptyStateProps {
   headingLevel?: 2 | 3 | undefined;
 }
 
-/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. */
+/** Nothing to show yet: what will appear here and how it gets here. Never a blank page. The PC's empty state is a
+ * sentence and its action under it as a button, with no picture: the one look of every PC page. */
 export function EmptyState({ title, children, icon = "info", action, secondaryAction, headingLevel = 2 }: EmptyStateProps) {
+  const { platform } = useDevice();
   return (
     <div className={css.empty}>
-      <span className={css.emptyIcon}>
-        <Icon name={icon} size={18} />
-      </span>
+      {platform === "pc" ? null : (
+        <span className={css.emptyIcon}>
+          <Icon name={icon} size={18} />
+        </span>
+      )}
       <Heading level={headingLevel}>{title}</Heading>
       {children ? <div className={css.emptyText}>{children}</div> : null}
       {action || secondaryAction ? (
@@ -114,8 +119,9 @@ export interface DialogProps {
   tone?: "default" | "danger" | undefined;
   /** Wide screens show a dialog in the middle; a phone shows it as a sheet from the bottom. */
   icon?: IconName | undefined;
-  /** A dialog that holds a whole screen's worth, such as an alpha with its chart and source. */
-  size?: "default" | "wide" | undefined;
+  /** A dialog that holds a whole screen's worth, such as an alpha with its chart and source (wide), or a review of
+   * facts and long ids that the default width would wrap (medium). Both keep the title and the buttons in view. */
+  size?: "default" | "medium" | "wide" | undefined;
   /** False while an action it asked for is on its way: Close is disabled and Escape does nothing. */
   dismissible?: boolean | undefined;
   /** What stays above the buttons, outside what scrolls: why a button is off, a field that unlocks it. */
@@ -154,7 +160,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
         ref={ref}
         className={css.dialog}
         data-tone={tone}
-        data-size={size === "wide" ? "wide" : undefined}
+        data-size={size === "default" ? undefined : size}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -171,7 +177,7 @@ export function Dialog({ title, children, actions, onClose, tone = "default", ic
           </h2>
           <Button label="Close" iconOnly icon="close" variant="ghost" disabled={!dismissible} onPress={onClose} />
         </div>
-        {size === "wide" ? (
+        {size !== "default" ? (
           <div className={css.dialogBody} role="region" aria-label={`Details of ${title}`} {...scrollable}>
             {children}
           </div>
