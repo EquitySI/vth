@@ -11,6 +11,10 @@ variable, so no key of this machine reaches it either.
 The spool is bounded: a result stays until the main acknowledges it or :data:`KEEP_SECONDS` pass,
 and a new job is refused while :data:`SPOOL_JOBS` results or :data:`SPOOL_BYTES` wait. A job
 belongs to the paired main that submitted it; another device of the worker cannot see it.
+
+The ``cell`` events of an alpha setup's matrix (UX11-27) are kept as each cell's last state, at
+most :data:`MAX_CELLS` cells, and shown in the job's view with ``cell_seq``, the number of cell
+events seen, so the main forwards each change once.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ KEEP_SECONDS = 7 * 86400
 MAX_RUNNING = 1
 GRACE_SECONDS = 10.0
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "lost"})
+#: The most cells of a setup's matrix a job's view keeps (``alpha_setup.HARD_CAP``).
+MAX_CELLS = 5000
 
 
 class NodeRefused(ConfigError):  # type: ignore[misc]
@@ -235,6 +241,8 @@ class NodeJobs:
             if made is not None:
                 lines = [*lines[-job_log.MAX_LINES :], made]
                 stage = str(event.get("stage")) if event.get("event") == "progress" else stage
+            if isinstance(event, dict) and event.get("event") == "cell":
+                self._cell(job_id, event)
             if isinstance(event, dict) and event.get("event") == "progress":
                 percent = event.get("percent")
                 with self._lock:
@@ -246,6 +254,20 @@ class NodeJobs:
         timer.cancel()
         self._keep_log(job_id, lines, code)
         self._settle(job_id, code)
+
+    def _cell(self, job_id: str, event: dict[str, Any]) -> None:
+        """Keep the last state of one cell of a setup's matrix."""
+        key, cell = event.get("key"), event.get("cell")
+        if not isinstance(key, str) or not isinstance(cell, dict):
+            return
+        with self._lock:
+            job = self._jobs[job_id]
+            cells = job.setdefault("cells", {})
+            if key not in cells and len(cells) >= MAX_CELLS:
+                return
+            cells[key] = cell
+            job["cell_seq"] = int(job.get("cell_seq") or 0) + 1
+            job["heartbeat"] = _stamp(self.clock())
 
     def _keep_log(self, job_id: str, lines: list[dict[str, Any]], code: int) -> None:
         """Write the job's last lines beside its result: its events, then what it wrote to
@@ -339,7 +361,10 @@ class NodeJobs:
             return self._view(self._own(job_id, device_id))
 
     def _view(self, job: dict[str, Any]) -> dict[str, Any]:
-        view = {k: v for k, v in job.items() if k not in ("device_id", "ended_at", "stopping")}
+        hidden = ("device_id", "ended_at", "stopping", "cells")
+        view = {k: v for k, v in job.items() if k not in hidden}
+        if job.get("cells"):
+            view["cells"] = [{"key": k, "cell": c} for k, c in job["cells"].items()]
         proc = self._procs.get(job["job_id"])
         if proc is not None and proc.poll() is None:
             view["heartbeat"] = _stamp(self.clock())  # this worker sees the process alive now
@@ -402,6 +427,7 @@ __all__ = [
     "JOB_MEMORY_MIB",
     "JOB_SECONDS",
     "KEEP_SECONDS",
+    "MAX_CELLS",
     "SPOOL_BYTES",
     "SPOOL_JOBS",
     "NodeJobs",

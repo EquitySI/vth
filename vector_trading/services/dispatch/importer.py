@@ -4,18 +4,23 @@ A bundle is an uncompressed tar file with a ``manifest.json`` and either:
 
 - ``run.json``: the rows of one run of the worker's store (``runs``, ``run_series``,
   ``run_steps``, ``run_artifacts`` and its ``alpha_sources`` row), byte values as base64; or
+- ``run.json`` with 1 to :data:`MAX_RUNS` runs (manifest kind ``runs``, UX11-27: the matrix of an
+  alpha's setup), whose manifest lists each run with the SHA-256 of its rows; or
 - ``dataset/<file>`` and ``dataset/meta.json``: a downloaded dataset and its sidecar.
 
 The worker makes it in the job's own process from the store that process already holds, so no
 second process opens a store with a running run. The main checks the SHA-256 and size of the whole
 file the worker announced, then reads only the members it expects (regular files, known names,
 bounded sizes) and writes them into its own store or data folder. It never opens the worker's store.
-A run already in the main's store with the same rows is not imported twice.
+A run already in the main's store with the same rows is not imported twice, and a bundle of N
+runs is imported whole or not at all: each run's rows must match the hash its manifest lists and
+each alpha source its own hashes, in one transaction.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -30,6 +35,10 @@ from vector_trading.errors import ConfigError
 FORMAT = 1
 RUN_TABLES = ("run_series", "run_steps", "run_artifacts")
 MAX_RUN_JSON_BYTES = 1 << 30
+#: The most runs one bundle holds: the trials of a setup's matrix (``alpha_setup.HARD_CAP``).
+MAX_RUNS = 5000
+#: A manifest lists each run of a bundle with its hash: about 110 bytes a run.
+MAX_MANIFEST_BYTES = 1 << 20
 
 
 def _encode(value: Any) -> Any:
@@ -64,26 +73,67 @@ def _manifest(kind: str, **fields: Any) -> bytes:
 # -- at the worker --------------------------------------------------------------------------------
 
 
+def _by_run(tables: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, list[Any]]]:
+    """Run id to its rows of each table of :data:`RUN_TABLES`."""
+    out: dict[str, dict[str, list[Any]]] = {}
+    for table, rows in tables.items():
+        for row in rows:
+            mine = out.setdefault(str(row.get("run_id")), {t: [] for t in RUN_TABLES})
+            mine[table].append(row)
+    return out
+
+
+def _run_sha256(run: dict[str, Any], rows: dict[str, list[Any]] | None) -> str:
+    """The SHA-256 of one run's rows as they travel (its ``runs`` row and its table rows)."""
+    whole = {"runs": run, **(rows or {t: [] for t in RUN_TABLES})}
+    text = json.dumps(whole, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _export(store: Any, run_ids: list[str]) -> dict[str, Any]:
+    runs: list[dict[str, Any]] = []
+    tables: dict[str, list[dict[str, Any]]] = {t: [] for t in RUN_TABLES}
+    sources: dict[str, dict[str, Any]] = {}
+    with store._tx() as conn:
+        for run_id in run_ids:
+            run = _rows(conn, "SELECT * FROM runs WHERE id = ?", (run_id,))
+            if not run:
+                raise ConfigError(f"run '{run_id}' is not in the worker's store")
+            runs.append(run[0])
+            for table in RUN_TABLES:
+                sql = f"SELECT * FROM {table} WHERE run_id = ?"  # noqa: S608 - fixed names
+                tables[table] += _rows(conn, sql, (run_id,))
+            source_hash = run[0].get("source_hash")
+            if source_hash and source_hash not in sources:
+                for row in _rows(
+                    conn, "SELECT * FROM alpha_sources WHERE source_hash = ?", (source_hash,)
+                ):
+                    sources[str(source_hash)] = row
+    return {"runs": runs, **tables, "alpha_sources": [sources[k] for k in sorted(sources)]}
+
+
 def export_run(store: Any, run_id: str, out: Path) -> None:
     """Write the bundle of run ``run_id`` of ``store`` (the job process's own store) to ``out``."""
-    with store._tx() as conn:
-        run = _rows(conn, "SELECT * FROM runs WHERE id = ?", (run_id,))
-        if not run:
-            raise ConfigError(f"run '{run_id}' is not in the worker's store")
-        tables = {
-            t: _rows(conn, f"SELECT * FROM {t} WHERE run_id = ?", (run_id,))  # noqa: S608 - fixed names
-            for t in RUN_TABLES
-        }
-        source_hash = run[0].get("source_hash")
-        sources = (
-            _rows(conn, "SELECT * FROM alpha_sources WHERE source_hash = ?", (source_hash,))
-            if source_hash
-            else []
-        )
-    body = json.dumps({"runs": run, **tables, "alpha_sources": sources}).encode()
+    body = _export(store, [run_id])
     with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tar:
         _add(tar, "manifest.json", _manifest("run", run_id=run_id))
-        _add(tar, "run.json", body)
+        _add(tar, "run.json", json.dumps(body).encode())
+
+
+def export_runs(store: Any, run_ids: list[str], out: Path) -> None:
+    """Write the bundle of the runs ``run_ids`` (1 to :data:`MAX_RUNS`, the job process's own
+    store) to ``out``; its manifest lists each run with the SHA-256 of its rows."""
+    ids = list(dict.fromkeys(run_ids))
+    if not 1 <= len(ids) <= MAX_RUNS:
+        raise ConfigError(f"a result bundle holds 1 to {MAX_RUNS} runs, not {len(ids)}")
+    body = _export(store, ids)
+    rows = _by_run({t: body[t] for t in RUN_TABLES})
+    listed = [
+        {"run_id": r["id"], "sha256": _run_sha256(r, rows.get(r["id"]))} for r in body["runs"]
+    ]
+    with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tar:
+        _add(tar, "manifest.json", _manifest("runs", runs=listed))
+        _add(tar, "run.json", json.dumps(body).encode())
 
 
 def export_dataset(data_file: Path, sidecar: Path, out: Path) -> None:
@@ -113,7 +163,7 @@ def _member(tar: tarfile.TarFile, name: str, limit: int) -> bytes:
 
 def manifest(bundle: Path) -> dict[str, Any]:
     with tarfile.open(bundle, "r:") as tar:
-        found = json.loads(_member(tar, "manifest.json", 1 << 16))
+        found = json.loads(_member(tar, "manifest.json", MAX_MANIFEST_BYTES))
     if not isinstance(found, dict) or found.get("format") != FORMAT:
         raise ConfigError("the result bundle has another format; update the older side")
     return found
@@ -137,23 +187,82 @@ def _insert(conn: sqlite3.Connection, table: str, row: dict[str, Any], mode: str
     conn.execute(sql, [_decode(row[n]) for n in names])
 
 
+def _listed(found: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, str] | None:
+    """Run id to the SHA-256 the manifest lists (None: a one-run bundle that lists none)."""
+    if found.get("kind") != "runs":
+        if len(runs) != 1:
+            raise ConfigError("the result bundle holds more runs than its manifest lists")
+        return None
+    listed = found.get("runs")
+    if not isinstance(listed, list) or not all(isinstance(x, dict) for x in listed):
+        raise ConfigError("the manifest of the result bundle lists no runs")
+    hashes = {str(x.get("run_id")): str(x.get("sha256")) for x in listed}
+    if len(hashes) != len(listed) or sorted(hashes) != sorted(str(r.get("id")) for r in runs):
+        raise ConfigError("the runs of the result bundle are not the runs its manifest lists")
+    return hashes
+
+
+def _check_source(source: Any) -> None:
+    """An alpha source row's two hashes are those of its own text."""
+    from vector_trading.host import registry
+
+    if not isinstance(source, dict):
+        raise ConfigError("an alpha source of the result bundle is not a row")
+    text = source.get("source")
+    if not isinstance(text, str):
+        raise ConfigError("an alpha source of the result bundle has no text")
+    whole = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if source.get("sha256") != whole or source.get("source_hash") != registry.source_hash(text):
+        raise ConfigError("an alpha source of the result bundle does not match its hash")
+
+
+def _import_one(conn: sqlite3.Connection, run: dict[str, Any], body: dict[str, Any]) -> bool:
+    """Write one run and its rows; False when the same run is already there."""
+    run_id = str(run.get("id") or "")
+    found = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if found is not None:
+        same = {k: _encode(found[k]) for k in found.keys()} == run  # noqa: SIM118 - sqlite3.Row
+        if not same:
+            raise ConfigError(f"run {run_id} is already in the main's store with other rows")
+        return False
+    _insert(conn, "runs", run)
+    for table in RUN_TABLES:
+        for row in body.get(table) or []:
+            if row.get("run_id") == run_id:
+                _insert(conn, table, row)
+    return True
+
+
 def import_run(store: Any, bundle: Path) -> dict[str, Any]:
-    """Write the run of ``bundle`` into the main's ``store``; returns ``{run_id, imported}``."""
+    """Write the runs of ``bundle`` into the main's ``store``, all or none. A one-run bundle
+    returns ``{run_id, imported}``; a bundle of the kind ``runs`` returns ``{runs: [{run_id,
+    imported}], imported}`` (``imported``: any run was new). A run already there with the same
+    rows is not written again."""
+    found = manifest(bundle)
     with tarfile.open(bundle, "r:") as tar:
         body = json.loads(_member(tar, "run.json", MAX_RUN_JSON_BYTES))
     runs = body.get("runs") if isinstance(body, dict) else None
-    if not isinstance(runs, list) or len(runs) != 1 or not isinstance(runs[0], dict):
+    if not isinstance(runs, list) or not runs or not all(isinstance(r, dict) for r in runs):
         raise ConfigError("the result bundle holds no run")
-    run = runs[0]
-    run_id = str(run.get("id") or "")
+    if len(runs) > MAX_RUNS:
+        raise ConfigError(f"the result bundle holds more than {MAX_RUNS} runs")
+    hashes = _listed(found, runs)
+    ids = {str(r.get("id") or "") for r in runs}
+    tables = {t: list(body.get(t) or []) for t in RUN_TABLES}
+    for table, rows in tables.items():
+        if any(not isinstance(r, dict) or r.get("run_id") not in ids for r in rows):
+            raise ConfigError(f"a {table} row of the bundle belongs to another run")
+    if hashes is not None:
+        grouped = _by_run(tables)
+        for run in runs:
+            if _run_sha256(run, grouped.get(str(run["id"]))) != hashes[str(run["id"])]:
+                raise ConfigError(f"run {run['id']} of the result bundle does not match its hash")
+    sources = body.get("alpha_sources") or []
+    for source in sources:
+        _check_source(source)
+    done: list[dict[str, Any]] = []
     with store._tx() as conn:
-        found = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-        if found is not None:
-            same = {k: _encode(found[k]) for k in found.keys()} == run  # noqa: SIM118 - sqlite3.Row
-            if not same:
-                raise ConfigError(f"run {run_id} is already in the main's store with other rows")
-            return {"run_id": run_id, "imported": False}
-        for source in body.get("alpha_sources") or []:
+        for source in sources:
             known = conn.execute(
                 "SELECT sha256 FROM alpha_sources WHERE source_hash = ?", (source["source_hash"],)
             ).fetchone()
@@ -161,13 +270,11 @@ def import_run(store: Any, bundle: Path) -> dict[str, Any]:
                 _insert(conn, "alpha_sources", source)
             elif known[0] != source["sha256"]:
                 raise ConfigError("the run's alpha source clashes with another source of the main")
-        _insert(conn, "runs", run)
-        for table in RUN_TABLES:
-            for row in body.get(table) or []:
-                if row.get("run_id") != run_id:
-                    raise ConfigError(f"a {table} row of the bundle belongs to another run")
-                _insert(conn, table, row)
-    return {"run_id": run_id, "imported": True}
+        for run in runs:
+            done.append({"run_id": str(run["id"]), "imported": _import_one(conn, run, body)})
+    if hashes is None:
+        return done[0]
+    return {"runs": done, "imported": any(x["imported"] for x in done)}
 
 
 def import_dataset(
@@ -227,4 +334,12 @@ def import_dataset(
     return data_fingerprint.describe(dataset_id, target)
 
 
-__all__ = ["export_dataset", "export_run", "import_dataset", "import_run", "manifest"]
+__all__ = [
+    "MAX_RUNS",
+    "export_dataset",
+    "export_run",
+    "export_runs",
+    "import_dataset",
+    "import_run",
+    "manifest",
+]

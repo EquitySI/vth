@@ -1,12 +1,16 @@
-"""``--on WORKER`` of ``backtest``, ``optimize`` and ``data download`` (Spec 28 section 3.3).
+"""``--on WORKER`` of ``backtest``, ``optimize``, ``data download`` and ``alphas setup --run``
+(Spec 28 section 3.3).
 
 The command is placed (``services/dispatch/placement``), its job is kept in the main's registry
 with the reason, and it runs on the chosen worker or, for ``--on auto`` with no ready worker or
 ``--on main``, here. The result is the command's own envelope data with a ``dispatch`` block.
+The ``cell`` events of a setup's matrix are forwarded as the worker reports them (UX11-27): each
+change of a cell once, then ``finished``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated, Any
 
 import typer
@@ -49,18 +53,64 @@ def _raise_for(envelope: dict[str, Any], job_id: str, where: str) -> None:
     raise DispatchError(code, f"{message} (job {job_id} {where})", {"job_id": job_id})
 
 
-def _text(kind: str, data: dict[str, Any]) -> str:
+#: The events of a dispatched command that are forwarded as they are: a setup's matrix.
+FORWARDED = frozenset({"cell", "finished"})
+
+
+def _text(kind: str, data: dict[str, Any], body: Callable[[dict[str, Any]], str] | None) -> str:
     from vector_trading.cli.commands.backtests import metrics_table
 
-    scalars = [
-        (k, v) for k, v in data.items() if not isinstance(v, dict | list) and k != "dispatch"
-    ]
     where = data["dispatch"]
-    parts = [render.record(scalars)]
-    if isinstance(data.get("metrics"), dict) and kind != "data download":
-        parts.append("Metrics\n" + metrics_table(data["metrics"]))
+    if body is not None:
+        parts = [body(data)]
+    else:
+        scalars = [
+            (k, v) for k, v in data.items() if not isinstance(v, dict | list) and k != "dispatch"
+        ]
+        parts = [render.record(scalars)]
+        if isinstance(data.get("metrics"), dict) and kind != "data download":
+            parts.append("Metrics\n" + metrics_table(data["metrics"]))
     parts.append(f"ran on {where['where']} ({where['placement']}), job {where['job_id']}")
     return render.join(*parts)
+
+
+class _Cells:
+    """Forwards the cells of a setup's matrix the worker keeps in its view of the job: each
+    change once. The worker's view is read again only when its progress moved."""
+
+    def __init__(self, env: Env, node: dict[str, Any], job_id: str) -> None:
+        self.env = env
+        self.node = node
+        self.job_id = job_id
+        self.seq = 0
+        self.percent: float | None = None
+        self.last: dict[str, Any] = {}
+
+    def progress(self, stage: str, percent: float, label: str) -> None:
+        from vector_trading.errors import ConfigError
+        from vector_trading.services.dispatch import client
+
+        self.env.progress(stage, percent, label)
+        if percent == self.percent:
+            return
+        self.percent = percent
+        try:
+            view = client.status(self.env.settings.home, self.node, self.job_id)
+        except ConfigError:  # the follow loop's own call tells what the link does
+            return
+        self.forward(view)
+
+    def forward(self, view: dict[str, Any]) -> None:
+        seq = view.get("cell_seq")
+        if not isinstance(seq, int) or seq == self.seq:
+            return
+        self.seq = seq
+        for item in view.get("cells") or []:
+            key = item.get("key") if isinstance(item, dict) else None
+            cell = item.get("cell") if isinstance(item, dict) else None
+            if isinstance(key, str) and isinstance(cell, dict) and self.last.get(key) != cell:
+                self.last[key] = cell
+                self.env.event("cell", key=key, cell=cell)
 
 
 def _on_main(env: Env, registry: Any, job_id: str, kind: str, argv: list[str]) -> dict[str, Any]:
@@ -73,6 +123,9 @@ def _on_main(env: Env, registry: Any, job_id: str, kind: str, argv: list[str]) -
             env.progress(str(event.get("stage")), float(event.get("percent") or 0), "")
         elif event.get("event") == "notice":
             env.notice(str(event.get("message")))
+        elif event.get("event") in FORWARDED:
+            fields = {k: v for k, v in event.items() if k != "event"}
+            env.event(str(event["event"]), **fields)
 
     registry.start(job_id, env.cancel)
     shared = runner.Shared(env.settings, env.store, getattr(env.shared, "http_factory", None))
@@ -86,8 +139,15 @@ def _on_main(env: Env, registry: Any, job_id: str, kind: str, argv: list[str]) -
     return data
 
 
-def run_on(env: Env, kind: str, on: str, given: dict[str, Any]) -> Result:
-    """Place ``kind`` with the parsed parameters ``given`` and run it there."""
+def run_on(
+    env: Env,
+    kind: str,
+    on: str,
+    given: dict[str, Any],
+    text: Callable[[dict[str, Any]], str] | None = None,
+) -> Result:
+    """Place ``kind`` with the parsed parameters ``given`` and run it there; ``text`` writes the
+    command's own text of its data (the dispatch line follows it)."""
     from vector_trading.cli.commands.nodes import check_node
     from vector_trading.services.dispatch import dispatcher, placement, readiness, retry, rules
     from vector_trading.services.remote.nodes import node_store
@@ -132,7 +192,7 @@ def run_on(env: Env, kind: str, on: str, given: dict[str, Any]) -> Result:
     data = {**data, "dispatch": dispatch}
     if node is not None:
         registry.finish(job_id, {"ok": True, "schema": schema, "data": data})
-    return Result(schema, data, lambda: _text(kind, data))
+    return Result(schema, data, lambda: _text(kind, data, text))
 
 
 def _on_worker(
@@ -149,10 +209,15 @@ def _on_worker(
 
     settings = env.settings
     home = settings.home
+    cells = _Cells(env, node, job_id) if spec["kind"] == "alphas setup" else None
     hooks = dispatcher.Hooks(
         cancel=env.cancel,
         notice=env.notice,
-        progress=lambda stage, percent, label: env.progress(stage, percent, label),
+        progress=(
+            cells.progress
+            if cells is not None
+            else lambda stage, percent, label: env.progress(stage, percent, label)
+        ),
         poll=dispatcher.POLL_SECONDS,
         lost_after=dispatcher.LOST_SECONDS,
     )
@@ -168,6 +233,8 @@ def _on_worker(
             )
         dispatcher.submit(home, node, registry, job_id, spec, hooks)
         view = dispatcher.follow(home, node, registry, job_id, hooks)
+        if cells is not None:
+            cells.forward(view)
         envelope = view.get("envelope") or {}
         if view.get("state") == "lost":
             error = view.get("error") or {}
@@ -194,6 +261,8 @@ def _on_worker(
         code = str(getattr(exc, "kind", "") or type(exc).__name__)
         registry.settle(job_id, "failed", code, str(exc))
         raise
+    if cells is not None:
+        env.event("finished")
     data: dict[str, Any] = dict(envelope.get("data") or {})
     data["_imported"] = imported
     return data

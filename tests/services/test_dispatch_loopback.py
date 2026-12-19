@@ -1,11 +1,13 @@
 """Dispatch over loopback: a main and a worker home on one machine (DIST-04).
 
 The worker serves its node routes with uvicorn on 127.0.0.1; the main pairs with it and runs
-``backtest --on``. Run these with a hard memory cap: ``ulimit -v 4000000``.
+``backtest --on`` and ``alphas setup --run --on``. Run these with a hard memory cap:
+``systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0``.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,6 +24,7 @@ from vector_trading.services.store import Store
 
 RUN = ("backtest", "-a", "sample_momentum", "-d", "sample_panel")
 SECRETS = ("SECRET-KEY-BYTES-0001", "SECRET-ACCOUNT-0002", "SECRET-ENV-KEY-0003")
+WORKER_MARK = "SECRET-WORKER-KEY-0004"
 
 
 @pytest.fixture
@@ -276,3 +279,222 @@ def test_a_refusal_a_new_start_would_get_too_is_not_sent_again(
     assert out.code == 1 and len(calls) == 1
     shown = ok(homes.main("jobs", "show", calls[0], "--json"))
     assert (shown["starts"], shown["failed_starts"]) == (1, 1)
+
+
+# -- an alpha's setup on a worker: the whole matrix as one job (UX11-27) ----------------------------
+
+SETUP = (
+    "alphas",
+    "setup",
+    "sample_momentum",
+    "-d",
+    "sample_panel",
+    "--grid",
+    "lookback=10..12",
+    "--mode",
+    "grid",
+    "--run",
+)
+
+
+def _bundles(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[Path]:
+    """Keep a copy of each result bundle the main imports (the dispatcher removes its own)."""
+    import shutil
+
+    from vector_trading.services.dispatch import importer
+
+    kept: list[Path] = []
+    real = importer.import_run
+
+    def spy(store: Any, bundle: Path) -> dict[str, Any]:
+        copy = folder / f"bundle-{len(kept)}.tar"
+        shutil.copy(bundle, copy)
+        kept.append(copy)
+        return real(store, bundle)
+
+    monkeypatch.setattr(importer, "import_run", spy)
+    return kept
+
+
+def _main_store(homes: TwoHomes) -> Store:
+    return Store(homes.main_settings.db_path)
+
+
+def test_a_three_trial_setup_runs_on_the_worker_and_its_runs_are_imported(
+    homes: TwoHomes,
+) -> None:
+    data = ok(homes.main(*SETUP, "--on", "worker-box", "--json"))
+    where = data["dispatch"]
+    assert (where["worker_id"], where["placement"]) == (
+        homes.node["id"],
+        "named by you: worker-box",
+    )
+    run = data["run"]
+    assert run["trials"] == 3 and len(run["runs"]) == 3
+    (cell,) = run["cells"]
+    assert cell["status"] == "done" and cell["trials"] == 3 and cell["run_id"] in run["runs"]
+    imported = where["imported"]
+    assert imported["imported"] is True
+    assert [r["run_id"] for r in imported["runs"]] == run["runs"]
+    assert all(r["imported"] for r in imported["runs"])
+    # every run is in the main's store now, with the worker's metrics and the resolved setup
+    for run_id in run["runs"]:
+        shown = ok(homes.main("runs", "show", run_id, "--json"))["run"]
+        assert shown["metrics"] == _metrics(homes.worker_home, run_id)
+    store = _main_store(homes)
+    try:
+        record = store.get_run(cell["run_id"])["request"]["setup"]
+    finally:
+        store.close()
+    assert record["source_hash"] == data["spec"]["source_hash"]
+    assert record["params"]["lookback"] in (10, 11, 12)
+    assert homes.spool() == []
+    (row,) = [r for r in job_rows(homes.main_home) if r["id"] == where["job_id"]]
+    assert (row["command"], row["state"], row["worker_id"]) == (
+        "alphas setup",
+        "succeeded",
+        homes.node["id"],
+    )
+    assert "--on" not in row["argv"] and row["argv"][:3] == ["alphas", "setup", "sample_momentum"]
+
+
+def test_the_cells_of_the_matrix_are_forwarded_from_the_worker(homes: TwoHomes) -> None:
+    out = homes.main(*SETUP, "--on", "worker-box", "--ndjson")
+    assert out.code == 0, out.stderr
+    lines = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+    cells = [x for x in lines if x.get("event") == "cell"]
+    assert cells and cells[-1]["cell"]["status"] == "done" and cells[-1]["cell"]["trials"] == 3
+    keys = {c["key"] for c in cells}
+    final = lines[-1]["data"]
+    assert keys == {c["key"] for c in final["run"]["cells"]}
+    assert [x["event"] for x in lines if x.get("event") == "finished"] == ["finished"]
+    # each change of a cell is forwarded once
+    seen = [(c["key"], json.dumps(c["cell"], sort_keys=True)) for c in cells]
+    assert len(seen) == len(set(seen))
+    text = homes.main(*SETUP, "--on", "worker-box")
+    assert text.code == 0, text.stderr
+    assert "3 trials, 3 runs stored" in text.stdout
+    assert f"ran on worker-box ({homes.node['id']})" in text.stdout
+
+
+def test_a_reimport_of_the_setup_bundle_changes_nothing(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vector_trading.services.dispatch import importer
+
+    kept = _bundles(monkeypatch, tmp_path)
+    data = ok(homes.main(*SETUP, "--on", "worker-box", "--json"))
+    (bundle,) = kept
+    found = importer.manifest(bundle)
+    assert found["kind"] == "runs"
+    assert [r["run_id"] for r in found["runs"]] == data["run"]["runs"]
+    store = _main_store(homes)
+    try:
+        before = store.list_runs()[0]
+        again = importer.import_run(store, bundle)
+        assert again["imported"] is False
+        assert [r["imported"] for r in again["runs"]] == [False, False, False]
+        assert store.list_runs()[0] == before
+    finally:
+        store.close()
+    # a second setup makes new runs on the worker; the first three stay as they were
+    second = ok(homes.main(*SETUP, "--on", "worker-box", "--json"))
+    assert second["dispatch"]["imported"]["imported"] is True
+    assert not set(second["run"]["runs"]) & set(data["run"]["runs"])
+    for run_id in data["run"]["runs"]:
+        shown = ok(homes.main("runs", "show", run_id, "--json"))["run"]
+        assert shown["metrics"] == _metrics(homes.worker_home, run_id)
+
+
+def test_a_setup_bundle_whose_run_does_not_match_its_hash_imports_nothing(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import io
+    import tarfile
+
+    from vector_trading.errors import ConfigError
+    from vector_trading.services.dispatch import importer
+
+    kept = _bundles(monkeypatch, tmp_path)
+    ok(homes.main(*SETUP, "--on", "worker-box", "--json"))
+    (bundle,) = kept
+    with tarfile.open(bundle) as tar:
+        members = {
+            m.name: tar.extractfile(m).read()  # type: ignore[union-attr]
+            for m in tar.getmembers()
+        }
+    body = json.loads(members["run.json"])
+    body["runs"][-1]["error"] = "changed on the way"
+    members["run.json"] = json.dumps(body).encode()
+    bad = tmp_path / "bad.tar"
+    with tarfile.open(bad, "w") as tar:
+        for name, content in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+    fresh = Store(tmp_path / "fresh.sqlite3")
+    try:
+        with pytest.raises(ConfigError, match="does not match its hash"):
+            importer.import_run(fresh, bad)
+        assert fresh.list_runs()[0] == 0  # all or nothing: not even the runs before it
+        assert importer.import_run(fresh, bundle)["imported"] is True
+        assert fresh.list_runs()[0] == 3
+    finally:
+        fresh.close()
+
+
+def test_a_setup_on_a_worker_carries_no_credential(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import shutil
+    import tarfile
+
+    connectors = homes.main_home / "connectors"
+    connectors.mkdir()
+    (connectors / "key").write_text(SECRETS[0])
+    (connectors / "acme-main.enc").write_text(SECRETS[1])
+    token = nodes.node_store(homes.main_home).token(homes.node["id"])
+    assert token is not None
+    # a worker that holds venue credentials of its own takes no setup
+    (homes.worker_home / "connectors").mkdir()
+    (homes.worker_home / "connectors" / "key").write_text(WORKER_MARK)
+    refused = homes.main(*SETUP, "--on", "worker-box", "--json")
+    assert refused.code == 1 and "holds venue credentials" in refused.json()["error"]["message"]
+    shutil.rmtree(homes.worker_home / "connectors")
+    sent: list[str] = []
+    submit = client.submit
+
+    def spy(home: Path, node: dict[str, Any], job_id: str, spec: dict[str, Any]) -> Any:
+        sent.append(json.dumps(spec))
+        return submit(home, node, job_id, spec)
+
+    monkeypatch.setattr(client, "submit", spy)
+    kept = _bundles(monkeypatch, tmp_path)
+    ok(homes.main(*SETUP, "--on", "worker-box", "--json"))
+    (spec,) = [json.loads(text) for text in sent]
+    assert set(spec) == {"kind", "argv", "files", "datasets", "plugins"}
+    assert spec["kind"] == "alphas setup" and list(spec["files"]) == ["sample_momentum.py"]
+    for text in sent:
+        assert not any(secret in text for secret in (*SECRETS, token))
+    for path in homes.worker_files():
+        content = path.read_bytes()
+        for secret in (*SECRETS, token, WORKER_MARK):
+            assert secret.encode() not in content, path
+    # the bundle holds the run rows and the alpha's source, nothing else
+    (bundle,) = kept
+    with tarfile.open(bundle) as tar:
+        assert sorted(tar.getnames()) == ["manifest.json", "run.json"]
+        body = json.loads(tar.extractfile("run.json").read())  # type: ignore[union-attr]
+    assert set(body) == {"runs", "run_series", "run_steps", "run_artifacts", "alpha_sources"}
+    (source,) = body["alpha_sources"]
+    assert source["source"] == spec["files"]["sample_momentum.py"]
+    for secret in (*SECRETS, token, WORKER_MARK):
+        assert secret.encode() not in bundle.read_bytes()
+
+
+def test_a_refused_setup_is_not_placed(homes: TwoHomes) -> None:
+    out = homes.main(*SETUP, "--profile", "none", "--on", "worker-box", "--json")
+    assert out.code == 1 and "is refused" in out.json()["error"]["message"]
+    read = homes.main(*SETUP[:-1], "--on", "worker-box", "--json")
+    assert read.code == 1 and "give --run too" in read.json()["error"]["message"]
+    assert job_rows(homes.main_home) == []
