@@ -254,3 +254,95 @@ def test_the_installed_script_prints_the_version_envelope(home: Path, tmp_path: 
     envelope = json.loads(proc.stdout)
     assert envelope["ok"] is True
     assert envelope["schema"] == "vt.version.v1"
+
+
+#: The real entry point, with a SIGINT delivered to the process as the command starts: after the
+#: command is parsed and before it has made its cancel token.
+_EARLY_SIGINT = """
+import os, signal, sys
+from vector_trading.cli import main, runner
+
+real = runner._execute
+
+
+def execute(fn, env, name, args, kwargs):
+    if env._cancel is not None:
+        raise SystemExit(90)  # the command already has a token: the test proves nothing
+    os.kill(os.getpid(), signal.SIGINT)  # the handler runs here, before the token exists
+    return real(fn, env, name, args, kwargs)
+
+
+runner._execute = execute
+sys.argv = ["vth", *sys.argv[1:]]
+main.main()
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", ["--json", "--ndjson"])
+def test_a_sigint_before_the_token_exists_cancels_the_command(
+    home: Path, tmp_path: Path, mode: str
+) -> None:
+    """Ctrl-C between start-up and the command's first use of its token (BACK-03): the token is
+    cancelled when it is made, so the command ends cancelled with exit 4."""
+    env = isolated_env(home)
+    shutil.copy(REPO_ROOT / "alphas" / "sample_momentum.py", home / "alphas")
+    seed = subprocess.run(
+        [sys.executable, "-m", MAIN, "data", "sample", "--bars", "300", "--json"],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert seed.returncode == 0, seed.stderr
+    command = ["backtest", "-a", "sample_momentum", "-d", "sample_panel", "--rerun", mode]
+    if mode == "--ndjson":
+        command = ["optimize", "-a", "sample_momentum", "-d", "sample_panel"]
+        command += ["-g", "lookback=2..40:1", mode]
+    done = subprocess.run(
+        [sys.executable, "-c", _EARLY_SIGINT, *command],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 4, done.stdout + done.stderr
+    lines = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+    if mode == "--json":
+        [envelope] = lines
+        assert envelope["ok"] is False
+        assert envelope["error"]["code"] == "CANCELLED"
+    else:
+        assert lines[-2]["event"] == "cancelled"
+        assert lines[-1]["error"]["code"] == "CANCELLED"
+        assert not any(e["event"] == "result" for e in lines)
+
+
+@pytest.mark.integration
+def test_without_a_signal_the_same_command_runs_to_its_result(home: Path, tmp_path: Path) -> None:
+    """The control of the test above: the same entry point with no signal ends with exit 0."""
+    env = isolated_env(home)
+    shutil.copy(REPO_ROOT / "alphas" / "sample_momentum.py", home / "alphas")
+    seed = subprocess.run(
+        [sys.executable, "-m", MAIN, "data", "sample", "--bars", "300", "--json"],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert seed.returncode == 0, seed.stderr
+    probe = _EARLY_SIGINT.replace("os.kill(os.getpid(), signal.SIGINT)", "pass")
+    command = ["backtest", "-a", "sample_momentum", "-d", "sample_panel", "--rerun", "--json"]
+    done = subprocess.run(
+        [sys.executable, "-c", probe, *command],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout)["ok"] is True

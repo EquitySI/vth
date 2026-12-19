@@ -312,6 +312,8 @@ class Env:
 
             self._cancel = _core.CancelToken()
             _CURRENT_TOKENS.append(self._cancel)
+            if _cancel_requested:  # a signal came before the token existed
+                self._cancel.cancel()
         return self._cancel
 
     def http(self) -> Any:
@@ -363,10 +365,15 @@ class Env:
 
 
 _CURRENT_TOKENS: list[Any] = []
+#: Set by :func:`cancel_current`: a token made after the signal is cancelled as it is made.
+_cancel_requested = False
 
 
 def cancel_current() -> None:
-    """Cancel the running command (called by the signal handler)."""
+    """Cancel the running command (called by the signal handler). A signal that comes before the
+    command has made its token is kept: :attr:`Env.cancel` cancels the token when it makes it."""
+    global _cancel_requested
+    _cancel_requested = True
     for token in _CURRENT_TOKENS:
         token.cancel()
 
