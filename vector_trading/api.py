@@ -257,6 +257,41 @@ def backtest(
     return BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)
 
 
+def backtest_book(
+    config: Mapping[str, Any] | str | Path,
+    *,
+    progress: Callable[[str, float, str], None] | None = None,
+) -> _core.BookResult:
+    """Run a book (Spec 10 section 13) through ``run_book``; nothing is stored.
+
+    ``config`` is the book mapping of section 13.2 (under a ``book`` key or not) or the path of a
+    book YAML file. Its legs name datasets, profiles and alphas of the user's home. A refused
+    book raises one :class:`ConfigError` that lists every problem in ``problems``. ``progress``
+    is called with ``(stage, percent, label)``.
+    """
+    _not_from_alpha("backtest_book()")
+    from vector_trading.services import book as book_service
+    from vector_trading.services import book_run
+
+    if isinstance(config, Mapping):
+        mapping = book_service.mapping_of(config, "the book")
+    else:
+        file = Path(config).expanduser()
+        if not file.is_file():
+            raise ConfigError(f"book file '{file}' was not found.")
+        mapping = book_service.parse_book_text(file.read_text("utf-8"), file.name)
+    results: dict[str, Any] = {}
+    book_run.run_book(
+        load_settings(),
+        cast(Store, None),
+        mapping,
+        progress=progress,
+        save=False,
+        results=results,
+    )
+    return cast(_core.BookResult, results["book"])
+
+
 def _number(value: Any) -> str:
     return "null" if value is None else f"{value:.6g}"
 

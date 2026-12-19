@@ -55,6 +55,7 @@ SPEC_03_SECTION_8 = [
     "RiskConfig",
     "BacktestConfig",
     "backtest",
+    "backtest_book",  # Spec 10 section 13.2
     "compare",
     "check_alpha",
     "optimize",
@@ -78,6 +79,7 @@ GUARDED = {
     "list_profiles": "list_profiles()",
     "load_profile_file": "load_profile_file('x.yaml')",
     "backtest": "backtest(df, 'trend')",
+    "backtest_book": "backtest_book({})",
     "compare": "compare(df, 'trend')",
     "check_alpha": "check_alpha(df, 'trend')",
     "optimize": "optimize(df, 'trend', {'window': [5]})",
