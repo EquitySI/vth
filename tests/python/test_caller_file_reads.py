@@ -217,6 +217,9 @@ READS = [
          joined=lambda w: [*ADD, f"--fields-file={w}"]),
     Read("connectors-auth-fields", "connectors auth", "fields_file", "fields.json",
          lambda w: ["connectors", "auth", TARGET, "--fields-file", w], secret=FIELDS_SECRET),
+    Read("connectors-test-fields", "connectors test", "fields_file", "fields.json",
+         lambda w: ["connectors", "test", "fake", "--fields-file", w], secret=FIELDS_SECRET,
+         joined=lambda w: ["connectors", "test", "fake", f"--fields-file={w}"]),
     Read("connectors-submit-order", "connectors submit", "order", "order.json",
          lambda w: ["connectors", "submit", TARGET, "--order", w, "--live"],
          secret=ORDER_SECRET,
@@ -793,6 +796,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("sources symbols", "source"): "a source id",
     ("connectors add", "field"): "name=value text",
     ("connectors auth", "field"): "name=value text",
+    ("connectors test", "field"): "name=value text",
     ("paper start", "new_session"): "a flag",
     ("chat send", "target"): "a session id or prompt text",
     **{(c, "if_match"): "an etag"

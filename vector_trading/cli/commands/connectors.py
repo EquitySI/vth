@@ -671,6 +671,29 @@ def _with_strategy(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]
     return views
 
 
+def _with_health(env: Env, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each account's ``health``: what its last ``connectors doctor`` found (UX11-15)."""
+    from vector_trading.services import connector_health
+
+    root = Path(env.settings.home) / "connectors"
+    for view in views:
+        kept = connector_health.read(root, view["key"], view["created_at"])
+        view["health"] = connector_health.row(kept)
+    return views
+
+
+def _keep_health(env: Env, view: Mapping[str, Any], checks: Sequence[Mapping[str, Any]]) -> None:
+    """Keep the verdict of a doctor run; a record that cannot be written changes no answer."""
+    from vector_trading.connectors.service import utc_now
+    from vector_trading.services import connector_health
+
+    root = Path(env.settings.home) / "connectors"
+    try:
+        connector_health.record(root, view["key"], view["created_at"], utc_now(), checks)
+    except OSError as exc:
+        env.notice(f"the health of {view['key']} was not kept: {type(exc).__name__}.")
+
+
 def _strategy_text(strategy: Mapping[str, Any]) -> str:
     shown = strategy["active"] or "-"
     return shown if strategy["pending"] is None else f"{shown} -> {strategy['pending']}"
@@ -711,7 +734,8 @@ def _change(
 
 
 def add(app: typer.Typer) -> None:
-    from vector_trading.cli.commands import connectors_venues  # it imports this module
+    # Both import this module.
+    from vector_trading.cli.commands import connectors_test, connectors_venues
 
     app.add_typer(connectors_app, name="connectors")
 
@@ -792,6 +816,13 @@ def add(app: typer.Typer) -> None:
                 "is sent until it is set; enable sets it too.",
             ),
         ] = None,
+        verify: Annotated[
+            bool,
+            typer.Option(
+                "--verify",
+                help="Sign in first; the account is saved only once the venue accepts it.",
+            ),
+        ] = False,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
         from vector_trading.connectors.registry import default_environment
@@ -806,6 +837,8 @@ def add(app: typer.Typer) -> None:
         present = {name for name, value in {**from_env, **values}.items() if value}
         values.update(_complete(env, cls.fields, present, what=f"connector '{connector_id}'"))
         target = f"{connector_id}:{account}"
+        if verify:
+            return connectors_test.verified_add(env, target, chosen, values, caps_currency)
         service = _service(env)
         view = service.add_account(
             target, environment=chosen, fields=values, caps_currency=caps_currency
@@ -815,7 +848,7 @@ def add(app: typer.Typer) -> None:
     @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
     def connectors_accounts(env: Env) -> Result:
         """List the accounts of this home (no field value is ever shown)."""
-        views = _with_strategy(env, _service(env).accounts())
+        views = _with_health(env, _with_strategy(env, _service(env).accounts()))
 
         def text() -> str:
             rows = [
@@ -829,6 +862,7 @@ def add(app: typer.Typer) -> None:
                     "max_order_value": view["max_order_value"],
                     "caps_currency": view.get("caps_currency"),
                     "halted": view["halted"],
+                    "health": view["health"]["state"],
                 }
                 for view in views
             ]
@@ -844,6 +878,7 @@ def add(app: typer.Typer) -> None:
                     ("max_order_value", "Cap", "r"),
                     ("caps_currency", "Currency", "l"),
                     ("halted", "Halted", "l"),
+                    ("health", "Health", "l"),
                 ],
             )
 
@@ -851,7 +886,17 @@ def add(app: typer.Typer) -> None:
 
     @cmd(connectors_app, "auth", "vt.connectors.auth.v1", group="connectors", stream=True)
     def connectors_auth(
-        env: Env, target: Target, field: FieldOpt = None, fields_file: FieldsFile = None
+        env: Env,
+        target: Target,
+        field: FieldOpt = None,
+        fields_file: FieldsFile = None,
+        resend: Annotated[
+            bool,
+            typer.Option(
+                "--resend",
+                help="Ask the venue for a new code where the pending step allows it.",
+            ),
+        ] = False,
     ) -> Result:
         """Complete the pending auth step and print the next one (none once authenticated)."""
         from vector_trading.connectors.service import AccountRef
@@ -862,7 +907,7 @@ def add(app: typer.Typer) -> None:
         view = service.get_account(ref.key)
         cls = _account_class(ref.connector, _environment(str(view["environment"])))
         inputs = _inputs(env, cls, field, from_file)
-        step = _step_to_complete(cls, view)
+        step = None if resend else _step_to_complete(cls, view)
         if step is not None:
             present = set(inputs)
             if step.kind.value == "credentials":
@@ -876,7 +921,10 @@ def add(app: typer.Typer) -> None:
                     step=step.to_dict(),
                 )
             )
-        result = _auth(env, ref.key, inputs)
+        if resend:
+            result = connectors_test.resend(env, ref.key, cls, view, inputs)
+        else:
+            result = _auth(env, ref.key, inputs)
         # At a terminal, keep going through the challenge steps the venue sends back.
         while result["step"] is not None and _can_prompt(env):
             nxt = result["step"]
@@ -1009,7 +1057,7 @@ def add(app: typer.Typer) -> None:
         done = _run(env, lambda s: s.remove_account(target))
         return _change("remove", done["key"], removed=bool(done["removed"]))
 
-    @cmd(connectors_app, "doctor", "vt.connectors.doctor.v1", group="connectors")
+    @cmd(connectors_app, "doctor", "vt.connectors.doctor.v1", group="connectors", stream=True)
     def connectors_doctor(env: Env, target: Target) -> Result:
         """Check fields, session, the venue's own checks, the halt file and the live guard."""
         from vector_trading.connectors.service import AccountRef
@@ -1017,9 +1065,13 @@ def add(app: typer.Typer) -> None:
         ref = AccountRef.parse(target)
         key = ref.key
         checks = _run(env, lambda s: s.doctor(key))
-        legacy = _legacy_check(ref.connector, str(_service(env).get_account(key)["environment"]))
+        view = _service(env).get_account(key)
+        legacy = _legacy_check(ref.connector, str(view["environment"]))
         if legacy is not None:
             checks.insert(1, legacy)
+        for done, item in enumerate(checks, start=1):
+            env.event("check", done=done, total=len(checks), check=item["name"], ok=item["ok"])
+        _keep_health(env, view, checks)
         ok = all(item["ok"] for item in checks)
         data = {"key": key, "ok": ok, "checks": checks}
         verdict = "all checks pass" if ok else "a check failed; see Fix"
@@ -1261,6 +1313,7 @@ def add(app: typer.Typer) -> None:
         return Result("vt.connectors.fills.v1", data, text)
 
     connectors_venues.add(connectors_app)
+    connectors_test.add(connectors_app)
 
 
 def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:

@@ -14,6 +14,12 @@ the alerts of an account hands the service an ``on_alert`` callable. ``ensure_au
 calls it with a ``needs_sign_in`` event when it raises ``AuthRequired`` (``required``) or when the
 stored credentials raise ``AuthFailed`` (``failed``). The callable never changes what the call
 does: :func:`notify` swallows its errors, and the error the caller was going to see goes on.
+
+Trying credentials without keeping them (UX11-14). :func:`try_sign_in` presents fields at a fresh
+connector's credentials step once and stores nothing; ``connectors test`` uses it. A step whose
+code fields are all optional asks the venue for a code when it is submitted without one (DNSE's
+``email_otp``): :func:`resend_inputs` builds that submission, and any other step raises
+``RESEND_UNSUPPORTED``.
 """
 
 from __future__ import annotations
@@ -32,15 +38,20 @@ from vector_trading.connectors.errors import (
     AuthRequired,
     ChallengeExpired,
     ConnectorConfigError,
+    ConnectorError,
 )
-from vector_trading.connectors.models import AuthKind, AuthStep, Environment, FieldKind
+from vector_trading.connectors.models import AuthKind, AuthStep, Environment, FieldKind, FieldSpec
 
 __all__ = [
     "AccountAlert",
     "AuthMachine",
     "OnAlert",
+    "ResendUnsupported",
+    "can_resend",
     "credential_only_plan",
     "notify",
+    "resend_inputs",
+    "try_sign_in",
 ]
 
 logger = logging.getLogger(__name__)
@@ -92,6 +103,77 @@ def credential_only_plan(connector: Connector | type[Connector]) -> bool:
     """
     steps = [step for step in connector.auth_steps if step.kind is not AuthKind.COMPLETE]
     return len(steps) == 1 and steps[0].kind is AuthKind.CREDENTIALS
+
+
+class ResendUnsupported(ConnectorError):
+    """The step has no code the venue sends on request, so no new code can be asked for."""
+
+    code = "RESEND_UNSUPPORTED"
+
+    def __init__(self, step: AuthStep) -> None:
+        super().__init__(
+            f"auth step '{step.id}' cannot send a new code. Wait for the code to end, then run "
+            "'vth connectors auth' again to start over.",
+            details={"step": step.id},
+        )
+
+
+def _code_fields(step: AuthStep) -> tuple[FieldSpec, ...]:
+    return tuple(spec for spec in step.fields if spec.kind is FieldKind.OTP)
+
+
+def can_resend(step: AuthStep) -> bool:
+    """Whether submitting ``step`` without its code asks the venue to send one.
+
+    That is a challenge step whose code fields are all optional, the venue's own declaration
+    (DNSE's ``otp`` step: ``email_otp`` with no passcode sends the email).
+    """
+    codes = _code_fields(step)
+    return step.kind is AuthKind.CHALLENGE and bool(codes) and not any(c.required for c in codes)
+
+
+def resend_inputs(step: AuthStep, inputs: Mapping[str, str]) -> dict[str, str]:
+    """The inputs that ask the venue for a new code: the step's other fields, never a code.
+
+    A select left out takes its default, so the way the code comes by need not be typed. Raises
+    ``ResendUnsupported`` for a step that cannot send, and ``CONNECTOR_CONFIG`` naming a code
+    field that was given (its value is not echoed).
+    """
+    if not can_resend(step):
+        raise ResendUnsupported(step)
+    codes = {spec.name for spec in _code_fields(step)}
+    for name in sorted(inputs):
+        if name in codes:
+            raise ConnectorConfigError(
+                f"--resend asks the venue for a new code and sends none: leave out '{name}'.",
+                field=name,
+            )
+    values = dict(inputs)
+    for spec in step.fields:
+        if spec.name not in codes and spec.name not in values and spec.default:
+            values[spec.name] = spec.default
+    return values
+
+
+async def try_sign_in(connector: Connector, inputs: Mapping[str, str]) -> AuthStep | None:
+    """Present ``inputs`` at the connector's credentials step once; nothing is stored.
+
+    The connector starts over at its first step even if it was signed in, so the venue checks
+    these inputs. Returns ``None`` once signed in, else the step the venue asks for next. The
+    inputs are exactly that step's fields (``validate_inputs``).
+    """
+    connector.reset_pending()
+    step = connector.next_step()
+    if step is None or step.kind is not AuthKind.CREDENTIALS:
+        raise ConnectorConfigError(
+            f"connector '{connector.id}' does not start with a credentials step.",
+            field="connector",
+        )
+    values = validate_inputs(step, inputs)
+    next_step = await connector.auth(values)
+    if next_step is None or (next_step.kind is AuthKind.COMPLETE and connector.authenticated):
+        return None
+    return next_step
 
 
 def _descriptor(connector: Connector, step_id: str) -> AuthStep | None:

@@ -405,7 +405,7 @@
   },
   {
     "name": "connectors doctor",
-    "stream": false
+    "stream": true
   },
   {
     "name": "connectors enable",
@@ -453,6 +453,10 @@
   },
   {
     "name": "connectors submit",
+    "stream": false
+  },
+  {
+    "name": "connectors test",
     "stream": false
   },
   {

@@ -585,7 +585,17 @@ def test_the_connector_writes_of_the_phone_are_halt_alone() -> None:
     assert writes & set(MOBILE) == {"connectors halt"}
     assert writes - set(MOBILE) == {
         f"connectors {name}"
-        for name in ("add", "auth", "enable", "disable", "resume", "remove", "submit", "cancel")
+        for name in (
+            "add",
+            "auth",
+            "enable",
+            "disable",
+            "resume",
+            "remove",
+            "submit",
+            "cancel",
+            "test",
+        )
     }
 
 
