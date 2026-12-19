@@ -68,6 +68,7 @@ class BinanceSource(Source):
         ),
     )
     min_delay = 0.12
+    hosts = ("data-api.binance.vision", "fapi.binance.com")
     _info: dict[str, tuple[float, list[dict[str, Any]]]] = {}  # per market, shared by instances
 
     def groups(self, market: Market) -> list[Group]:

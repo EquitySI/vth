@@ -1,10 +1,10 @@
-"""The source interface and the HTTP layer shared by every vendor (Spec 27 section 3)."""
+"""The source interface shared by every vendor (Spec 27 section 3); its HTTP layer is
+:mod:`vector_trading.services.sources.http`."""
 
 from __future__ import annotations
 
 import math
-import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -13,12 +13,10 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
 from vector_trading.intervals import STORED as STORED  # re-exported
-from vector_trading.lazy import httpx
 from vector_trading.lazy import polars as pl
-from vector_trading.product import PUBLIC_REPOSITORY
-from vector_trading.version import __version__
-
-USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITORY})"
+from vector_trading.services.sources.http import USER_AGENT as USER_AGENT  # re-exported
+from vector_trading.services.sources.http import Http as Http  # re-exported
+from vector_trading.services.sources.http import NotFound as NotFound  # re-exported
 
 #: The source contract this core implements (Spec 41 section 3). A package declares the revision
 #: it was written against as ``Source.contract_revision``; core refuses one outside this range.
@@ -256,152 +254,6 @@ def windows(start: datetime, end: datetime, span: timedelta) -> list[tuple[datet
     return out or [(start, end)]
 
 
-class Http:
-    """A small client: retries 429 and 5xx with exponential back-off, honours ``Retry-After``,
-    spaces requests, and lets a job's cancel token interrupt between requests."""
-
-    def __init__(
-        self,
-        transport: httpx.BaseTransport | None = None,
-        min_delay: float = 0.0,
-        retries: int = 4,
-        cancel: Any = None,
-        log: Callable[[str], None] | None = None,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        self._client = httpx.Client(
-            transport=transport,
-            timeout=httpx.Timeout(30.0, connect=10.0),
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-            follow_redirects=True,
-        )
-        self._min_delay = min_delay
-        self._retries = retries
-        self._cancel = cancel
-        self._log = log or (lambda message: None)
-        self._sleep = sleep
-        self._last = 0.0
-
-    def _request_json(
-        self,
-        method: str,
-        url: str,
-        *,
-        params: dict[str, Any] | None = None,
-        json_body: Any = None,
-        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
-        stop_retry: Callable[[httpx.Response], bool] | None = None,
-        min_delay: float = 0.0,
-        rate_limit_delay: float = 0.0,
-    ) -> Any:
-        """Send an HTTP request and decode JSON; raises ``DataError`` when it keeps failing."""
-        for attempt in range(self._retries + 1):
-            if self._cancel is not None:
-                self._cancel.check()
-            wait = max(self._min_delay, min_delay) - (time.monotonic() - self._last)
-            if wait > 0:
-                self._sleep(wait)
-            self._last = time.monotonic()
-            try:
-                response = self._client.request(method, url, params=params, json=json_body)
-            except httpx.TransportError as exc:
-                if attempt == self._retries:
-                    raise DataError(
-                        f"cannot reach {httpx.URL(url).host}: {exc}. Check the network and retry."
-                    ) from exc
-                self._pause(attempt, None, f"network error ({type(exc).__name__})")
-                continue
-            if response.status_code in retry_statuses and not (stop_retry and stop_retry(response)):
-                if attempt == self._retries:
-                    hint = (
-                        "Wait a few minutes (rate limit) and retry."
-                        if response.status_code == 429
-                        else "The server returned a temporary error; retry later."
-                    )
-                    raise DataError(
-                        f"{httpx.URL(url).host} answered {response.status_code} "
-                        f"{self._retries + 1} times. {hint}"
-                    )
-                self._pause(
-                    attempt,
-                    response.headers.get("Retry-After"),
-                    f"HTTP {response.status_code}",
-                    rate_limit_delay * 2**attempt if response.status_code == 429 else 0.0,
-                )
-                continue
-            if response.status_code == 404:
-                raise NotFound(url)
-            if response.status_code >= 400:
-                raise DataError(
-                    f"{httpx.URL(url).host} answered {response.status_code}: {response.text[:200]}"
-                )
-            try:
-                return response.json()
-            except ValueError as exc:
-                raise DataError(
-                    f"{httpx.URL(url).host} returned something that is not JSON."
-                ) from exc
-        raise DataError("unreachable")  # pragma: no cover
-
-    def get_json(
-        self,
-        url: str,
-        params: dict[str, Any] | None = None,
-        *,
-        min_delay: float = 0.0,
-        rate_limit_delay: float = 0.0,
-    ) -> Any:
-        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing.
-
-        A vendor with a strict limit sets ``min_delay`` (spacing for this request, even on a client
-        shared with other sources) and ``rate_limit_delay`` (the first pause after a 429, doubled
-        on each retry).
-        """
-        return self._request_json(
-            "GET", url, params=params, min_delay=min_delay, rate_limit_delay=rate_limit_delay
-        )
-
-    def post_json(
-        self,
-        url: str,
-        body: Any = None,
-        *,
-        params: dict[str, Any] | None = None,
-        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
-        stop_retry: Callable[[httpx.Response], bool] | None = None,
-    ) -> Any:
-        """POST JSON and decode JSON; raises ``DataError`` with the vendor's status on failure."""
-        return self._request_json(
-            "POST",
-            url,
-            params=params,
-            json_body=body,
-            retry_statuses=retry_statuses,
-            stop_retry=stop_retry,
-        )
-
-    def _pause(
-        self, attempt: int, retry_after: str | None, reason: str, at_least: float = 0.0
-    ) -> None:
-        try:
-            delay = float(retry_after) if retry_after else 0.0
-        except ValueError:
-            delay = 0.0
-        delay = min(max(delay, 0.5 * 2**attempt, at_least), 30.0)
-        self._log(f"{reason}; retrying in {delay:.1f}s")
-        self._sleep(delay)
-
-    def close(self) -> None:
-        self._client.close()
-
-
-class NotFound(DataError):  # type: ignore[misc]
-    """The vendor does not know the symbol (HTTP 404)."""
-
-    def __init__(self, url: str) -> None:
-        super().__init__(f"{url} was not found.")
-
-
 class Source:
     """A data vendor. Subclasses fill the class attributes and implement ``plan`` and ``fetch``."""
 
@@ -413,10 +265,16 @@ class Source:
     description: str = ""
     notes: tuple[str, ...] = ()
     markets: tuple[Market, ...] = ()
+    #: The least time between two requests of this source, in seconds, also on a client that
+    #: other sources share.
     min_delay: float = 0.0
+    #: The hosts the source contacts (lower case, no scheme or port; Spec 41 section 5.2).
+    #: ``self.http`` refuses any other host, also as the target of a redirect; ``None`` names
+    #: none and leaves the client unchecked.
+    hosts: tuple[str, ...] | None = None
 
     def __init__(self, http: Http | None = None) -> None:
-        self.http = http or Http(min_delay=self.min_delay)
+        self.http = (http or Http()).bound(self.id, self.hosts, self.min_delay)
 
     def market(self, market_id: str) -> Market:
         for m in self.markets:

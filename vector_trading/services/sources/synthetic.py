@@ -51,6 +51,7 @@ class SyntheticSource(Source):
         "Random-walk bars for any symbol. No network; the same request gives the same data."
     )
     notes = ("Not market data. Use it to try the platform and to write tests.",)
+    hosts = ()
     markets = (
         Market(
             "random-walk",

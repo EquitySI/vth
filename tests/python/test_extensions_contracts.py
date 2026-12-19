@@ -293,6 +293,68 @@ def test_append_bars_refuses_a_bad_or_missing_dataset(settings: Settings) -> Non
     assert append_bars("live", [], settings=settings) == 0
 
 
+class _Pushed(Source):
+    """A vendor that pushes the given batches, spelling its symbol as the vendor does."""
+
+    id = "synthetic"
+    streams = True
+    markets = (Market("random-walk", "Random walk", "any", "USD", "UTC", ("60m",)),)
+
+    def __init__(self, batches: list[list[StreamBar]]) -> None:
+        super().__init__()
+        self.batches = batches
+
+    def stream(self, market: Any, symbols: list[str], interval: str, cancel: Any) -> Any:
+        yield from self.batches
+
+
+def test_the_live_stream_writes_the_dataset_through_append_bars(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import downloads, ohlcv
+
+    before = stored(settings)
+    symbol = before["symbol"][0]
+    first, last = before["datetime"].min(), before["datetime"].max()
+    assert isinstance(first, datetime) and isinstance(last, datetime)
+    early = update("RAW", first - timedelta(hours=1), 9.0)  # before the dataset's first bar
+    closed = update("RAW", last + timedelta(hours=1), 10.0)
+    forming = update("RAW", last + timedelta(hours=3), 11.0)
+    clock = last + timedelta(hours=2)
+    calls: list[tuple[str, list[StreamBar], dict[str, Any]]] = []
+    real = contracts.append_bars
+
+    def spy(dataset_id: str, updates: Any, **options: Any) -> int:
+        calls.append((dataset_id, list(updates), options))
+        return real(dataset_id, calls[-1][1], **options)
+
+    monkeypatch.setattr(contracts, "append_bars", spy)
+    monkeypatch.setattr(ohlcv, "ingest_columns", lambda *args, **kwargs: 0)  # 60m is not stored
+    events: list[tuple[str, dict[str, Any]]] = []
+    meta = {"source": "synthetic", "market": "random-walk", "interval": "60m",
+            "symbols": ["RAW"], "symbol_map": {"RAW": symbol}, "scale": 2.0}  # fmt: skip
+    out = downloads.run_stream(
+        settings, "live", meta, _Pushed([[early, closed, forming]]), _core.CancelToken(),
+        lambda kind, payload: events.append((kind, payload)),
+        flush_every=0.0, quote_every=60.0, clock=lambda: clock, max_batches=1,
+    )  # fmt: skip
+
+    # one call with the closed updates, under the dataset's name and in its units
+    assert len(calls) == 1
+    dataset_id, updates, options = calls[0]
+    assert dataset_id == "live" and options == {"settings": settings, "now": clock}
+    assert [(u.symbol, u.bar.end, u.bar.close) for u in updates] == [
+        (symbol, early.bar.end, 18.0),
+        (symbol, closed.bar.end, 20.0),
+    ]
+    after = stored(settings)
+    assert after.height == before.height + 1 and after["datetime"].min() == first
+    row = after.filter((pl.col("symbol") == symbol) & (pl.col("datetime") == closed.bar.end))
+    assert row["close"].to_list() == [20.0]
+    assert out["new_bars"] == 1
+    assert [p["new_bars"] for kind, p in events if kind == "bar"] == [1]
+
+
 # ------------------------------------------------------------------- the Python manifest
 
 GOOD = """

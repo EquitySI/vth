@@ -239,6 +239,14 @@ Python cannot be sandboxed: a package is arbitrary code with the person's rights
 connector host check refuse a request to a host the class does not name, which stops honest
 mistakes; for `execution` the AST lint forbids network imports. Neither stops malice.
 
+A source class names its hosts in the class attribute `hosts` (lower-case host names, no scheme or
+port), the same list as the manifest's. `Source.__init__` binds `self.http` to the class: the client
+refuses a request to a host the class does not name before it is sent, and follows a redirect only
+to a host the class names. Every built-in source names its hosts (`synthetic` names none and
+reaches none). Bound clients of one download share one connection, and each spaces its own requests by its class's `min_delay`, so
+each leg of a download keeps its source's pace. `Http` lives in
+`vector_trading/services/sources/http.py`; `sources.base` and `extensions.contracts` still name it.
+
 ### 5.3 The names of a kind
 
 | `kind` (manifest) | `kind` of a `vth plugins list` item | Group | Folder in a community repository | Package prefix ([Spec 36](36_PRODUCT_NAMES.md) section 4) |

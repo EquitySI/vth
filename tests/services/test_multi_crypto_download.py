@@ -373,6 +373,53 @@ def test_a_leg_with_no_data_is_skipped_by_its_name(settings: Settings, venue: Ve
     assert meta["symbols"] == ["BTC_BINANCE", "BTC_SYNTH"] and len(meta["legs"]) == 2
 
 
+def _yahoo_day(request: httpx.Request) -> httpx.Response:
+    day = int(datetime(2024, 1, 2, 14, tzinfo=UTC).timestamp())
+    quote = {"open": [10], "high": [11], "low": [9], "close": [10.5], "volume": [100]}
+    node = {"meta": {"gmtoffset": 0}, "timestamp": [day], "indicators": {"quote": [quote]}}
+    return httpx.Response(200, json={"chart": {"result": [node]}})
+
+
+def test_each_leg_is_paced_by_its_own_source_on_one_shared_client(
+    settings: Settings, venue: Venue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services.sources import http as http_module
+
+    now = [1000.0]
+    events: list[tuple[str, Any]] = []
+
+    def sleep(seconds: float) -> None:
+        events.append(("sleep", round(seconds, 6)))
+        now[0] += seconds
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        events.append(("request", request.url.host))
+        return _yahoo_day(request) if "yahoo" in request.url.host else venue(request)
+
+    monkeypatch.setattr(http_module, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    body = {
+        **two_venues(),
+        "legs": [
+            leg("binance", ["BTCUSDT", "ETHUSDT"]),
+            {"source": "yahoo", "market": "global", "symbols": ["AAPL", "MSFT"]},
+        ],
+    }
+    downloads.run_download(settings, body, http=Http(httpx.MockTransport(handler), sleep=sleep))
+
+    waits: dict[str, list[float]] = {"binance": [], "yahoo": []}
+    pending = 0.0
+    for kind, value in events:
+        if kind == "sleep":
+            pending += value
+            continue
+        waits["yahoo" if "yahoo" in value else "binance"].append(pending)
+        pending = 0.0
+    # the first request of each source waits for nothing, the next ones for that source's delay
+    assert waits["binance"] == [0.0] + [0.12] * (len(waits["binance"]) - 1)
+    assert len(waits["binance"]) >= 2
+    assert waits["yahoo"] == [0.0, 0.4]
+
+
 # ---- single source: legacy parity and aliasing -----------------------------------------------
 
 

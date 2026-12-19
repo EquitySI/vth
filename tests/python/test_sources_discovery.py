@@ -14,14 +14,16 @@ import textwrap
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 
-from vector_trading.errors import ConfigError
+from vector_trading.errors import ConfigError, DataError
 from vector_trading.extensions.contracts import SOURCE_GROUP
 from vector_trading.services import sources
 from vector_trading.services.sources import (
     ENTRY_POINT_GROUP,
     SOURCES,
+    Http,
     discover_sources,
     get_source,
     register_source,
@@ -113,6 +115,35 @@ def test_the_package_source_is_a_source_get_source_can_build(
     monkeypatch.setattr(sources, "SOURCES", listed)
     assert isinstance(get_source("fixture-feed"), Source)
     assert {d["id"] for d in sources.describe_sources()} >= CORE_FOUR | {"fixture-feed"}
+
+
+def test_a_package_source_that_names_its_hosts_reaches_only_them(
+    install: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named = good().replace('    notes = ("A test fixture.",)', '    hosts = ("API.Feed.example",)')
+    install("vth-data-fixture", named, "fixture = vth_data_fixture:FixtureSource")
+    install(
+        "vth-data-plain", good("PlainSource", "plain-feed"), "plain = vth_data_plain:PlainSource"
+    )
+    discover_sources(refresh=True)
+    monkeypatch.setattr(sources, "SOURCES", sources._Sources(sources._CORE))
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200, json={})
+
+    shared = Http(httpx.MockTransport(answer), sleep=lambda s: None)
+    checked = get_source("fixture-feed", shared)
+    assert checked.http.hosts == frozenset({"api.feed.example"})
+    checked.http.get_json("https://api.feed.example/bars")
+    with pytest.raises(DataError, match=r"source 'fixture-feed' asked for other\.example"):
+        checked.http.get_json("https://other.example/bars")
+    # a class that names no hosts is not checked (Spec 41 section 5.2)
+    unchecked = get_source("plain-feed", shared)
+    assert unchecked.http.hosts is None
+    unchecked.http.get_json("https://other.example/bars")
+    assert sent == ["https://api.feed.example/bars", "https://other.example/bars"]
 
 
 def test_an_entry_point_may_name_a_class_a_tuple_a_list_or_a_callable(
