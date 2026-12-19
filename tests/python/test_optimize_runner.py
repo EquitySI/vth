@@ -706,3 +706,157 @@ def test_a_wrong_value_type_in_the_file_is_a_config_error_naming_the_key(
     error = _error(out)
     assert error["code"] == "CONFIG_ERROR", error
     assert "--config" in error["message"] and f"'{key}'" in error["message"]
+
+
+# ---- trials while the run runs (issue 902) ----------------------------------------------------
+
+
+def _shared(settings: Settings, store: Store) -> Any:
+    from vector_trading.cli import runner
+
+    return runner.Shared(settings, store)
+
+
+def _runs_steps(settings: Settings, store: Store, *argv: str) -> dict[str, Any]:
+    """``vth runs steps`` through the gateway, which shares the store of the running sweep."""
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    out = runner.run_in_process(
+        root_command(), ["runs", "steps", *argv], shared=_shared(settings, store)
+    )
+    assert out["ok"], out
+    data: dict[str, Any] = out["data"]
+    return data
+
+
+def _table(settings: Settings, run_id: str) -> list[dict[str, Any]]:
+    conn = sqlite3.connect(settings.db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT * FROM run_steps WHERE run_id=? ORDER BY idx", (run_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def test_each_trial_is_in_run_steps_as_it_ends(settings: Settings, store: Store) -> None:
+    seen: list[list[tuple[int, Any, Any]]] = []
+    states: list[str] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage == "search":
+            seen.append([(s["index"], s["rank"], s["error"]) for s in store.trials("o_live0001")])
+            states.append(store.get_run("o_live0001")["state"])
+
+    grid = {"window": [5, 13, 10, 20]}
+    optimize_service.run_optimization(
+        settings, store, _request(grid=grid), progress=progress, run_id="o_live0001"
+    )
+    boom = "AlphaError: alpha 'probe' raised RuntimeError: boom on window 13"
+    assert seen == [
+        [],
+        [(0, None, None)],
+        [(0, None, None), (1, None, boom)],
+        [(0, None, None), (1, None, boom), (2, None, None)],
+    ]
+    assert states == ["running"] * 4
+    ranked = {s["index"]: s["rank"] for s in _steps(store, "o_live0001")}
+    assert {s["index"]: s["rank"] for s in store.trials("o_live0001")} == ranked
+
+
+def test_a_trial_read_while_running_holds_the_step_of_the_series(
+    settings: Settings, store: Store
+) -> None:
+    live: list[dict[str, Any]] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage == "search" and label.startswith("3/"):
+            live.extend(store.trials("o_live0002"))
+
+    optimize_service.run_optimization(
+        settings, store, _request(grid={"window": [5, 10, 20]}, objective="cagr"),
+        progress=progress, run_id="o_live0002",
+    )  # fmt: skip
+    series = {s["index"]: s for s in _steps(store, "o_live0002")}
+    assert [t["index"] for t in live] == [0, 1]
+    for trial in live:
+        step = series[trial["index"]]
+        assert trial["params"] == step["params"]
+        assert trial["train"] == step["train"] == step["train_metrics"]["cagr"]
+        assert trial["test"] == step["test"]
+        assert trial["train_metrics"] == step["train_metrics"]
+        assert trial["test_metrics"] == step["test_metrics"]
+        assert (trial["trades"], trial["eligible"]) == (step["trades"], step["eligible"])
+        assert trial["rank"] is None
+
+
+def test_runs_steps_on_a_running_run_gives_running_done_and_total(
+    settings: Settings, store: Store
+) -> None:
+    answers: list[dict[str, Any]] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage == "search" and label.startswith("3/"):
+            answers.append(_runs_steps(settings, store, "o_live0003"))
+
+    optimize_service.run_optimization(
+        settings, store, _request(grid={"window": [5, 10, 20, 30]}), progress=progress,
+        run_id="o_live0003",
+    )  # fmt: skip
+    (running,) = answers
+    assert (running["running"], running["done"], running["total"]) == (True, 2, 4)
+    assert [(s["index"], s["rank"]) for s in running["steps"]] == [(0, None), (1, None)]
+    assert [s["id"] for s in running["steps"]] == ["o_live0003#0", "o_live0003#1"]
+    ended = _runs_steps(settings, store, "o_live0003")
+    assert (ended["running"], ended["done"], ended["total"]) == (False, 4, 4)
+    assert sorted(s["rank"] for s in ended["steps"]) == [1, 2, 3, 4]
+
+
+def test_runs_steps_of_a_run_before_its_first_trial_counts_the_grid(
+    settings: Settings, store: Store
+) -> None:
+    answers: list[dict[str, Any]] = []
+
+    def progress(stage: str, percent: float, label: str) -> None:
+        if stage == "search" and label.startswith("1/"):
+            answers.append(_runs_steps(settings, store, "o_live0004"))
+
+    optimize_service.run_optimization(
+        settings, store, _request(grid={"window": [5, 10, 20]}, constraint="window > 5"),
+        progress=progress, run_id="o_live0004",
+    )  # fmt: skip
+    assert [(a["running"], a["done"], a["total"], a["steps"]) for a in answers] == [
+        (True, 0, 2, [])
+    ]
+
+
+def test_writing_the_same_step_twice_keeps_one_row(settings: Settings, store: Store) -> None:
+    store.create_run("o_twice001", "optimization", {"alpha": "probe"})
+    step = {
+        "index": 3, "params": {"window": 5}, "error": "RuntimeError: x", "train": None,
+        "test": None, "train_metrics": None, "test_metrics": None, "trades": None,
+        "eligible": False,
+    }  # fmt: skip
+    tag = backtest_service.params_hash(step["params"])
+    row = optimize_service.step_row(step, tag, backtest_service.canonical_json(step["params"]), 1)
+    store.add_step("o_twice001", row)
+    store.add_step("o_twice001", {**row, "seconds": 2.0})
+    store.add_step("o_twice001", {**row, "idx": 4})  # the same parameter set at another index
+    assert [(r["idx"], r["seconds"]) for r in _table(settings, "o_twice001")] == [(3, 1.0)]
+
+
+def test_a_step_of_a_run_that_is_not_running_is_not_written(
+    settings: Settings, store: Store
+) -> None:
+    out = _optimize(settings, store)
+    before = _table(settings, out["run_id"])
+    step = dict(_steps(store, out["run_id"])[0], index=9, params={"window": 99})
+    tag = backtest_service.params_hash(step["params"])
+    store.add_step(
+        out["run_id"],
+        optimize_service.step_row(step, tag, backtest_service.canonical_json(step["params"]), 1),
+    )
+    assert _table(settings, out["run_id"]) == before

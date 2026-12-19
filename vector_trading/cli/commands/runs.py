@@ -479,13 +479,18 @@ def add(app: typer.Typer) -> None:
         page: int = 1,
         page_size: int = 25,
     ) -> Result:
-        """The ranked combinations of an optimization run."""
+        """The ranked combinations of an optimization run; while it runs, the combinations it
+        has finished, unranked, with ``done`` of ``total``."""
         run = _run(env, run_id)
         if run["kind"] != "optimization":
             raise AlphaNotFoundError(f"run '{run_id}' is not an optimization.")
         if sort not in ("rank", "train", "test", "trades"):
             raise ConfigError("sort must be rank, train, test or trades.")
-        steps: list[dict[str, Any]] = env.store.get_series(run_id, "steps") or []
+        running = run["state"] == "running"
+        steps: list[dict[str, Any]] = (
+            env.store.trials(run["id"]) if running else env.store.get_series(run_id, "steps") or []
+        )
+        done = len(steps)
         steps = [s for s in steps if (s["trades"] or 0) >= min_trades]
         if sort == "rank":
             steps.sort(key=lambda s: (s["rank"] is None, s["rank"] or 0))
@@ -494,11 +499,17 @@ def add(app: typer.Typer) -> None:
         start = (page - 1) * page_size
         objective = (run.get("metrics") or {}).get("objective", "sharpe_ratio")
         shown = steps[start : start + page_size]
+        total = len(steps)
+        if running:
+            objective = run["request"].get("objective") or objective
+            total = (run.get("diagnostics") or {}).get("combinations", total)
         data = {
-            "total": len(steps),
+            "total": total,
             "page": page,
             "page_size": page_size,
             "objective": objective,
+            "running": running,
+            "done": done,
             "steps": runs_text.trials(run["id"], shown, _curved(env, run["id"])),
         }
         rows = [
@@ -519,4 +530,6 @@ def add(app: typer.Typer) -> None:
                 ("test", "Test", "r"),
             ],
         )
+        if running:
+            text = render.join(f"Running: {done} of {total} combinations done.", text)
         return Result("vt.runs.steps.v1", data, render.join(text, runs_text.step_lines(shown)))
