@@ -76,9 +76,13 @@ TYPES: dict[str, tuple[str, str]] = {
     ".yaml": ("text", "application/yaml"),
     ".yml": ("text", "application/yaml"),
     ".toml": ("text", "application/toml"),
+    ".json": ("text", "application/json"),
+    ".js": ("text", "text/javascript"),
+    ".ts": ("text", "text/x-typescript"),
+    ".tsx": ("text", "text/x-typescript"),
+    ".sql": ("text", "application/sql"),
     ".csv": ("data", "text/csv"),
     ".tsv": ("data", "text/tab-separated-values"),
-    ".json": ("data", "application/json"),
 }
 _PICTURE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 #: Control characters no text file holds (tab, line feed, form feed and carriage return are text).

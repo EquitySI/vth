@@ -608,7 +608,8 @@ the web app sends a file through the gateway) into `attached/NAME`, read in 64 K
   (`CHAT_FILE_LIMIT`, `CHAT_FILE_TOO_LARGE`);
 - the type comes from the bytes: PNG, JPEG, GIF and WebP by their signature (`image`), PDF by `%PDF-` (`pdf`), and
   UTF-8 text with no control characters but tab, line feed, form feed and carriage return (`text` for `.txt`, `.log`,
-  `.md`, `.py`, `.yaml`, `.yml`, `.toml`; `data` for `.csv`, `.tsv` and `.json`, which must start with `{` or `[`).
+  `.md`, `.py`, `.yaml`, `.yml`, `.toml`, `.js`, `.ts`, `.tsx`, `.sql` and `.json`, which must start with `{` or `[`;
+  `data` for `.csv` and `.tsv`).
   The name's extension must name the type the bytes prove; any other file is refused (`CHAT_FILE_TYPE`);
 - a name is 2 to 128 letters, digits, spaces, `.`, `_` or `-`, starts and ends with a letter or digit and has no
   `..`; a separator, an absolute path, a NUL or a leading dot is refused (`CHAT_FILE_NAME`). A folder of the path

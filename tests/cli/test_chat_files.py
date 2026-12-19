@@ -124,7 +124,9 @@ def test_a_picture_is_copied_into_the_session_folder_private_to_the_user(
     [
         ("notes.md", "# Title\n\nsome text\n", "text", "text/markdown"),
         ("prices.csv", "date,close\n2026-01-02,10.5\n", "data", "text/csv"),
-        ("rows.json", '{"a": [1, 2]}', "data", "application/json"),
+        ("rows.json", '{"a": [1, 2]}', "text", "application/json"),
+        ("query.sql", "select 1;\n", "text", "application/sql"),
+        ("chart.tsx", "export const x = 1;\n", "text", "text/x-typescript"),
         ("alpha.py", "def f(x):\n    return x\n", "text", "text/x-python"),
         ("report.pdf", PDF, "pdf", "application/pdf"),
         ("photo.jpeg", JPEG, "image", "image/jpeg"),
