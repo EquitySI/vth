@@ -364,9 +364,10 @@ def codex_events(ev_type: str, item: dict[str, Any]) -> Iterator[dict[str, Any]]
             "output": item.get("aggregated_output"),
         }
     elif kind == "file_change":
+        listed = item.get("changes")
         changes = [
             f"{c.get('kind', 'update')} {Path(str(c.get('path', ''))).name}"
-            for c in item.get("changes") or []
+            for c in (listed if isinstance(listed, list) else [])
             if isinstance(c, dict)
         ]
         state = _codex_state(item, started)

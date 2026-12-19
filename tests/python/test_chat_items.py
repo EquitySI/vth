@@ -505,3 +505,30 @@ def test_a_long_text_cut_before_redaction_leaves_no_part_of_a_token() -> None:
         assert item is not None
         assert "Zq7" not in item["output"]
         assert "p" * 10 not in item["output"]
+
+
+@pytest.mark.parametrize("odd", [None, 1, True, "text", [1, None], {"a": 1}])
+def test_frames_of_an_unexpected_shape_never_fail_the_turn(odd: Any) -> None:
+    transcript = Transcript(home=None, clock=_clock)
+    fields = ("id", "text", "message", "command", "aggregated_output", "changes", "status",
+              "exit_code", "server", "tool", "arguments", "result", "error", "query")  # fmt: skip
+    kinds = (
+        "reasoning",
+        "error",
+        "command_execution",
+        "file_change",
+        "mcp_tool_call",
+        "web_search",
+    )
+    for kind in kinds:
+        for frame in ("item.started", "item.completed"):
+            for event in chat_items.codex_events(
+                frame, {**dict.fromkeys(fields, odd), "type": kind}
+            ):
+                transcript.add(event)
+    blocks = [{"type": t, "id": odd, "name": odd, "input": odd, "tool_use_id": odd,
+               "content": odd, "thinking": odd} for t in ("tool_use", "tool_result", "thinking")]  # fmt: skip
+    for content in (odd, blocks):
+        for event in chat_items.claude_events({"message": {"content": content}}, set()):
+            transcript.add(event)
+    assert len(transcript.items) <= MAX_ITEMS
