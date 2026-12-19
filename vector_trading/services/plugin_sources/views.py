@@ -21,6 +21,7 @@ from vector_trading.extensions import ids
 from vector_trading.extensions.catalog import CatalogEntry, version_key
 from vector_trading.extensions.manifest import parse_js_manifest
 from vector_trading.services.plugin_js_store import _host, _pm, _root
+from vector_trading.services.plugin_review_facts import PACKAGE_KINDS, restart_pending
 from vector_trading.services.plugin_sources import files, registry
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
@@ -180,14 +181,66 @@ def _wanted(entry_kind: str, kind: str) -> bool:
     return entry_kind == kind
 
 
-def _copy_state(kind: str, item_id: str) -> tuple[bool, str | None, bool]:
-    """``(installed, current, pinned)`` of a profile or a dataset, from its install record."""
+def _record(kind: str, item_id: str) -> dict[str, Any] | None:
     from vector_trading.services import plugin_datasets, plugin_profiles
 
-    record = (plugin_profiles if kind == "profile" else plugin_datasets).record_of(item_id)
+    if kind == "profile":
+        return plugin_profiles.record_of(item_id)
+    return plugin_datasets.record_of(item_id)
+
+
+def _copy_state(kind: str, item_id: str) -> tuple[bool, str | None, bool]:
+    """``(installed, current, pinned)`` of a profile or a dataset, from its install record."""
+    record = _record(kind, item_id)
     if record is None:
         return False, None, False
     return True, str(record["version"]), bool(record.get("pinned"))
+
+
+#: The icon of an entry whose manifest names none: one per kind, as the kind chips draw them.
+KIND_ICONS = {
+    "js": "puzzle",
+    "source": "database",
+    "execution": "layers",
+    "connector": "plug",
+    "profile": "sliders",
+    "dataset": "grid",
+}
+
+
+def _adds(entry: CatalogEntry, item_id: str) -> str | None:
+    """What installing the entry adds to its place's list, from what this machine holds: the
+    dataset id a dataset installs into (its name), the market id of a profile (built in, or of its
+    install record), the one venue a connector package ships. ``None`` when the id is only in a
+    file of the source (a profile not installed here) or the package ships no or several venues."""
+    from vector_trading.connectors.venues import KNOWN_LIVE, VENUES
+    from vector_trading.services import data as data_service
+
+    if entry.kind in ("profile", "dataset"):
+        record = _record(entry.kind, item_id)
+        key = "market_id" if entry.kind == "profile" else "dataset_id"
+        if record is not None and isinstance(record.get(key), str):
+            return str(record[key])
+        if entry.kind == "profile":
+            return next((v.built_in for v in entry.versions if v.built_in), None)
+        return entry.name if data_service.ID_RE.match(entry.name) else None
+    if entry.kind == "connector":
+        name = ids.pip_key(entry.name)
+        venues = [v.venue for v in VENUES if ids.pip_key(KNOWN_LIVE.get(v.live, "")) == name]
+        return venues[0] if len(venues) == 1 else None
+    return None
+
+
+def _icon(entry: CatalogEntry, item_id: str, current: str | None) -> str:
+    """A JS plugin's icon is the one of its installed manifest; any other entry, and a JS plugin
+    not installed here, has the icon of its kind."""
+    if entry.kind == "js" and current is not None:
+        from vector_trading.services.plugin_change_rules import manifest_at
+
+        found = manifest_at(item_id, current)
+        if found is not None and isinstance(found.get("icon"), str):
+            return str(found["icon"])
+    return KIND_ICONS.get(entry.kind, "puzzle")
 
 
 def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[str, Any]:
@@ -227,6 +280,8 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
         ],
         "installed": installed, "current": current, "pinned": pinned,
         "update_available": installed and not pinned and _newer(entry.latest, current),
+        "adds": _adds(entry, listing.id), "icon": _icon(entry, listing.id, current),
+        "restart_pending": entry.kind in PACKAGE_KINDS and restart_pending(entry.name),
     }  # fmt: skip
 
 
@@ -234,7 +289,8 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     """``vt.plugins.catalog.v1`` for ``kind`` ``js``, ``python`` (every package kind),
     ``connector``, ``profile``, ``dataset`` or ``all``: the catalog's items next to what is
     installed, with the id, the owner, the tier and the entry fields, as the Plugins page lists
-    them.
+    them, and what the place that installs it needs (CCR-41-14): ``adds``, ``icon`` and
+    ``restart_pending``.
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""

@@ -59,6 +59,7 @@ from vector_trading.services.plugin_change_rules import (
     stamp,
     widened,
 )
+from vector_trading.services.plugin_review_facts import review_facts
 from vector_trading.services.plugin_sources import registry
 from vector_trading.services.plugin_sources.base import (
     CatalogUnavailable,
@@ -233,6 +234,7 @@ class ChangeService:
             "runs_code": kind in PYTHON_KINDS,
             "files": kw.get("files", 0),
             "size_bytes": kw.get("size", 0),
+            **review_facts(kind, plugin_id, kw["manifest"]),
         }
         return Plan(
             confirm_id=secrets.token_urlsafe(24),

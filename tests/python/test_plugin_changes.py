@@ -544,3 +544,68 @@ def test_the_audit_holds_no_secret(tmp_path: Path) -> None:
     line = json.loads((tmp_path / "audit.jsonl").read_text())
     assert line["name"] is None and "secret-session" not in json.dumps(line)
     assert len(line["session"]) == 16 and line["time"] == "1970-01-01T00:00:00Z"
+
+
+# ------------------------------------------------------------------ the review facts (CCR-41-14)
+
+
+def test_a_js_review_has_no_package_facts(ui: TestClient) -> None:
+    review = _prepare(ui).json()["review"]
+    assert (review["distribution"], review["imports_as"], review["contract_revision"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_package_review_names_its_distribution_import_path_and_revision(
+    world: World,
+) -> None:
+    from vector_trading.services.plugin_review_facts import review_facts
+
+    request = {"action": "install", "allow_yanked": False}
+    built = {"kind": "source", "contract_revision": 2, "hosts": [], "sends": "", "credentials": []}
+    plan = world.service._plan(
+        "s1", "kimnt93.ppo", request, kind="source", from_version=None, to_version="1.0.0",
+        commit="c" * 40, source_url=REPO, manifest=built, old=None,
+    )  # fmt: skip
+    review = plan.review
+    assert (review["distribution"], review["imports_as"], review["contract_revision"]) == (
+        "kimnt93.ppo",
+        "vth.community_kimnt93.ppo",
+        2,
+    )
+    assert review_facts("connector", "equitysi.connectors", None) == {
+        "distribution": "vector-trading-connectors",
+        "imports_as": "vector_trading_connectors",
+        "contract_revision": None,
+    }
+    assert review_facts("source", "vth-data-bybit", {"contract_revision": 1})["imports_as"] == (
+        "vth_data_bybit"
+    )
+    for kind in ("js", "profile", "dataset"):
+        assert set(review_facts(kind, "kimnt93/x", built).values()) == {None}
+
+
+def test_restart_pending_follows_the_install_time_and_the_loaded_modules(tmp_path: Path) -> None:
+    import os
+    from importlib import metadata
+
+    from vector_trading.services.plugin_review_facts import restart_pending
+
+    info = tmp_path / "kimnt93.ppo-1.0.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: kimnt93.ppo\nVersion: 1.0.0\n")
+    (info / "RECORD").write_text("kimnt93.ppo-1.0.0.dist-info/METADATA,,\n")
+    os.utime(info / "METADATA", (1000.0, 1000.0))
+    dist = metadata.PathDistribution(info)
+
+    def held(name: str) -> metadata.Distribution | None:
+        return dist if name == "kimnt93.ppo" else None
+
+    assert restart_pending("kimnt93.ppo", started=lambda: 2000.0, find=held) is False
+    assert restart_pending("kimnt93.ppo", started=lambda: 500.0, find=held) is True
+    loaded = {"vth.community_kimnt93.gone": object()}
+    assert restart_pending("kimnt93.gone", find=held, modules=loaded) is True, "removed, loaded"
+    assert restart_pending("kimnt93.other", find=held, modules=loaded) is False
+    assert restart_pending(None) is False

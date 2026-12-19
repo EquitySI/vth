@@ -94,6 +94,10 @@ def test_venues_are_served_before_the_connector_id_route(client: TestClient) -> 
     assert [row["venue"] for row in venues] == [venue.venue for venue in VENUES]
     assert {row["readiness"] for row in venues} <= {"not_installed", "needs_setup", "ready"}
     assert all(row["accounts"] == 0 for row in venues)
+    by_venue = {row["venue"]: row for row in venues}
+    assert by_venue["binance"]["plugin"] == "equitysi.connectors"
+    assert by_venue["alpaca"]["plugin"] is None
+    assert all(row["restart_pending"] is False for row in venues)
     add(client)
     listed = {row["id"]: row for row in client.get(BASE).json()}
     assert (listed["fake"]["owner"], listed["fake"]["tier"]) == ("equitysi", "official")

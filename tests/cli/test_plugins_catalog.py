@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
@@ -151,4 +152,56 @@ def test_the_route_filters_connectors_too(host: Memory, tmp_path: Path) -> None:
         answer = client.get("/api/v1/plugins/catalog", params={"kind": "connector"})
         assert answer.status_code == 200, answer.text
         assert [row["id"] for row in answer.json()["entries"]] == ["equitysi.connectors"]
+        [row] = answer.json()["entries"]
+        assert (row["adds"], row["icon"], row["restart_pending"]) == (None, "plug", False)
         assert client.get("/api/v1/plugins/catalog", params={"kind": "nope"}).status_code == 422
+
+
+def test_entries_say_what_they_add_their_icon_and_a_pending_restart(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.extensions import manifest
+    from vector_trading.services.plugin_sources import views
+
+    code, document = _run()
+    assert code == 0, document
+    rows = {row["id"]: row for row in document["data"]["entries"]}
+    assert [(r["adds"], r["icon"], r["restart_pending"]) for r in rows.values()] == [
+        (None, "puzzle", False),
+        (None, "plug", False),
+        ("vn30-1d", "grid", False),
+    ]
+    check = jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/catalogListing", "$defs": manifest.load_plugin_schema()["$defs"]}
+    )
+    check.validate(document["data"])
+    monkeypatch.setattr(views, "restart_pending", lambda name: name == "vector-trading-connectors")
+    code, document = _run("--kind", "connector")
+    assert [row["restart_pending"] for row in document["data"]["entries"]] == [True]
+    assert host.paths == ["/test/community/main/index.json"], "no file of the source is read"
+
+
+def test_a_connector_package_with_one_venue_adds_it_and_a_built_in_profile_its_market(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.connectors import venues
+    from vector_trading.extensions.catalog import CatalogEntry, CatalogVersion
+    from vector_trading.services.plugin_sources import views
+
+    one = CatalogEntry(
+        "kimnt93.htx", "HTX", "connector", "broker/kimnt93.htx", "1.0.0",
+        (CatalogVersion("1.0.0", None, COMMIT, False),), "kimnt93", "htx",
+    )  # fmt: skip
+    assert views._adds(one, one.id) is None, "no venue of the table ships from this package"
+    monkeypatch.setitem(venues.KNOWN_LIVE, "htx", "kimnt93.htx")
+    assert views._adds(one, one.id) == "htx"
+    profile = CatalogEntry(
+        "binance-spot", "Binance spot", "profile", None, "1.0.0",
+        (CatalogVersion("1.0.0", None, None, False, "binance_spot"),),
+    )  # fmt: skip
+    assert views._adds(profile, profile.id) == "binance_spot"
+    community = CatalogEntry(
+        "vn-stocks", "VN stocks", "profile", None, "1.0.0",
+        (CatalogVersion("1.0.0", "profiles/kimnt93/vn-stocks/1.0.0", None, False),), "kimnt93",
+    )  # fmt: skip
+    assert views._adds(community, community.id) is None, "its id is only in its profile.yaml"
