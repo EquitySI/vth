@@ -15,7 +15,12 @@ _COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("home", "INTEGER NOT NULL DEFAULT 0"),
         ("home_until", "TEXT"),
     ),
-    "messages": (("harness", "TEXT"), ("model", "TEXT"), ("context_json", "TEXT")),
+    "messages": (
+        ("harness", "TEXT"),
+        ("model", "TEXT"),
+        ("context_json", "TEXT"),
+        ("items_json", "TEXT"),
+    ),
 }
 
 
