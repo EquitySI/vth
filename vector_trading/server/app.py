@@ -143,6 +143,7 @@ def create_app(
     remote: RemoteConfig | None = None,
     scheduler: bool | None = None,
     *,
+    checks: bool | None = None,
     node: bool | None = None,
     allowed_hosts: str | None = None,
     allowed_origins: str | None = None,
@@ -151,6 +152,11 @@ def create_app(
 
     ``scheduler`` starts the scheduler loop of Spec 32 section 8.2: ``True`` always, ``False``
     never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``vth serve`` does).
+
+    ``checks`` starts the server's own loops, which do not depend on the scheduler: the spool
+    replay and the worker check of a main, and the 60 s sign-in check of Spec 30 section 14.5.
+    ``True`` always, ``False`` never, and ``None`` when the scheduler starts or ``VT_SCHEDULER``
+    is ``1`` or ``0``: ``vth serve`` writes ``0`` for ``--no-scheduler``.
 
     ``node`` (remote mode only; ``None`` reads ``VT_NODE=1``) serves the worker's node routes of
     distributed mode (``vth serve --node``).
@@ -211,6 +217,9 @@ def create_app(
         start_scheduler = scheduler
         if start_scheduler is None:
             start_scheduler = os.environ.get("VT_SCHEDULER") == "1"
+        start_checks = checks
+        if start_checks is None:
+            start_checks = start_scheduler or os.environ.get("VT_SCHEDULER") in ("0", "1")
         scheduler_thread: SchedulerThread | None = None
         alert_check: AlertCheckThread | None = None
         replay: recovery.Replay | None = None
@@ -218,12 +227,13 @@ def create_app(
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
+        if start_checks:
             if node_jobs is None:  # the main takes what its workers kept while it was away
                 replay = recovery.Replay(recovery.main_of(cfg, ctx.store))
                 replay.start()
                 watch = NodeWatch(cfg.home)  # and asks its workers every 30 s (UX11-02)
                 watch.start()
-            # The 60 s check of Spec 30 section 14.5 starts and stops beside the scheduler.
+            # The 60 s check of Spec 30 section 14.5 runs with or without the scheduler.
             alert_check = AlertCheckThread(cfg.home, AlertStore(cfg.db_path, utc_now))
             alert_check.start()
         # Built here, started by the first export request that passes the key check.
