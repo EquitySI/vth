@@ -56,7 +56,7 @@ def ran_on(settings: Settings, run_ids: Iterable[str]) -> dict[str, dict[str, st
         row["id"]: row["name"]
         for row in _read(
             settings.home / "remote" / "remote.sqlite3",
-            f"SELECT id, name FROM nodes WHERE id IN ({','.join('?' * len(workers))})",  # noqa: S608
+            f"SELECT id, name FROM nodes WHERE id IN ({','.join('?' * len(workers))})",  # noqa: S608 - placeholders only
             workers,
         )
     }
