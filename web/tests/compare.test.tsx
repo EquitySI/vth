@@ -221,10 +221,12 @@ describe("Compare as the dialog of Runs", () => {
     expect(compareCalls()).toHaveLength(0);
   });
 
-  it("keeps the old `/research/runs/compare?ids=` address working", async () => {
+  it("opens `/research/runs/compare?ids=` as a page of its own, the address kept (UX11-18)", async () => {
     open("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb");
-    await screen.findByRole("dialog", { name: "Compare runs" });
-    expect(address()).toBe("/research/runs?compare=r_aaaaaaaa%2Cr_bbbbbbbb");
+    expect(await screen.findByText("Equity, rebased to 1.00")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Compare runs" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Compare runs" })).toBeNull();
+    expect(address()).toBe("/research/runs/compare?ids=r_aaaaaaaa,r_bbbbbbbb");
   });
 });
 

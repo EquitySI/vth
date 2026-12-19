@@ -1,11 +1,22 @@
-// The old addresses of the app and where each is served now (the URL tree of UX-08c). A link, a bookmark, an alert or
-// a reply of an agent that still names an old address opens the same page: the route of the old address replaces
-// itself with the new one, its query and fragment kept.
+// The old addresses of the app and where each is served now (the URL tree of UX-08c, as UX11-16 and UX11-18 changed
+// it). A link, a bookmark, an alert or a reply of an agent that still names an old address opens the same page: the
+// route of the old address replaces itself with the new one, its query and fragment kept.
 
 /** The query of `params` as a string with its `?`, empty when it has none. */
 function queryOf(params: URLSearchParams): string {
   const text = params.toString();
   return text === "" ? "" : `?${text}`;
+}
+
+/** What `?panel=` of the old alpha studio is called now: the `?tab=` of `/research/alphas/:name`. */
+function tabOfPanel(panel: string): string {
+  if (panel === "result" || panel === "results") {
+    return "results";
+  }
+  if (panel === "request" || panel === "optimize") {
+    return "optimize";
+  }
+  return ["problems", "validate", "output", "code", "lint"].includes(panel) ? "code" : "setup";
 }
 
 /** The address an old one is now served at, with its query and fragment kept: `/alphas` became `/research/alphas`,
@@ -38,6 +49,20 @@ export function renamedAddress(address: string): string | null {
   if (path === "/research") {
     return `/research/summary${rest}`;
   }
+  if (path === "/alphas" && query.get("alpha")) {
+    // The old studio opened an alpha with ?alpha=: its page now.
+    const name = query.get("alpha") ?? "";
+    query.delete("alpha");
+    return `/research/alphas/${encodeURIComponent(name)}${queryOf(query)}${fragment}`;
+  }
+  if (path.startsWith("/alphas/") && path !== "/alphas/new" && query.has("panel")) {
+    const panel = query.get("panel") ?? "";
+    query.delete("panel");
+    if (panel !== "" && !query.has("tab")) {
+      query.set("tab", tabOfPanel(panel));
+    }
+    return `/research${path}${queryOf(query)}${fragment}`;
+  }
   for (const root of ["/alphas", "/strategies", "/runs", "/datasets", "/profiles", "/optimize"]) {
     if (word(root)) {
       return `/research${path}${rest}`;
@@ -62,6 +87,11 @@ export function renamedAddress(address: string): string | null {
   if (path === "/settings" && query.has("section")) {
     const section = query.get("section");
     query.delete("section");
+    if (section === "data") {
+      // The data of the old Settings is the Storage panel of Datasets.
+      query.set("panel", "storage");
+      return `/research/datasets${queryOf(query)}${fragment}`;
+    }
     if (section && !query.has("tab")) {
       query.set("tab", section);
     }

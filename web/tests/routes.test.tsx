@@ -50,7 +50,7 @@ import { appRoutes, areaRoutes } from "../src/routes";
 import { Renamed, redirectRoutes } from "../src/routes/redirects";
 import { researchRoutes } from "../src/routes/research";
 import { profilesRoutes } from "../src/routes/profiles";
-import { runsRoutes } from "../src/routes/runs";
+import { RunsCompare, runsRoutes } from "../src/routes/runs";
 import { schedulesRoutes } from "../src/routes/schedules";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { systemRoutes } from "../src/routes/system";
@@ -68,12 +68,14 @@ vi.mock("../src/api/desktop", () => ({
 const TREE: [string, string, ComponentType][] = [
   ["/", "/", Overview],
   ["/examples", "/examples", Examples],
+  ["/examples/generate", "/examples/generate", Examples],
   ["/research/summary", "/research/summary", ResearchSummary],
   ["/research/alphas", "/research/alphas", Alphas],
   ["/research/alphas/new", "/research/alphas/new", NewAlpha],
   ["/research/alphas/ema_cross", "/research/alphas/:name", AlphaPageRoute],
   ["/research/runs", "/research/runs", Runs],
   ["/research/runs/book", "/research/runs/book", BookForm],
+  ["/research/runs/compare", "/research/runs/compare", RunsCompare],
   ["/research/runs/r_1", "/research/runs/:id", RunDetail],
   ["/research/optimize", "/research/optimize", Optimize],
   ["/research/optimize/job_1", "/research/optimize/:id", Optimize],
@@ -128,7 +130,18 @@ const OLD: [string, string][] = [
   ["/research", "/research/summary"],
   ["/alphas", "/research/alphas"],
   ["/alphas/new", "/research/alphas/new"],
-  ["/alphas/ema_cross?panel=code", "/research/alphas/ema_cross?panel=code"],
+  // The old studio: ?alpha= opens the alpha's page, and ?panel= is the tab of the panel's content now.
+  ["/alphas?alpha=ema_cross", "/research/alphas/ema_cross"],
+  ["/alphas?alpha=ema%20cross&run=r_1#top", "/research/alphas/ema%20cross?run=r_1#top"],
+  ["/alphas?q=ema", "/research/alphas?q=ema"],
+  ["/alphas/ema_cross?panel=code", "/research/alphas/ema_cross?tab=code"],
+  ["/alphas/ema_cross?panel=lint", "/research/alphas/ema_cross?tab=code"],
+  ["/alphas/ema_cross?panel=results&run=r_1", "/research/alphas/ema_cross?run=r_1&tab=results"],
+  ["/alphas/ema_cross?panel=request", "/research/alphas/ema_cross?tab=optimize"],
+  ["/alphas/ema_cross?panel=params", "/research/alphas/ema_cross?tab=setup"],
+  ["/alphas/ema_cross?panel=code&tab=results", "/research/alphas/ema_cross?tab=results"],
+  ["/alphas/ema_cross?panel=", "/research/alphas/ema_cross"],
+  ["/alphas/ema_cross", "/research/alphas/ema_cross"],
   ["/runs", "/research/runs"],
   ["/runs?alpha=mom_demo&page=2", "/research/runs?alpha=mom_demo&page=2"],
   ["/runs/book", "/research/runs/book"],
@@ -150,7 +163,9 @@ const OLD: [string, string][] = [
   ["/connections?tab=acting", "/live/connectors?view=export&tab=acting"],
   ["/paper", "/research/alphas"],
   ["/paper?session=s1", "/research/alphas"],
-  ["/settings?section=data", "/settings?tab=data"],
+  // The Data section of the old Settings is the Storage panel of Datasets, in one step.
+  ["/settings?section=data", "/research/datasets?panel=storage"],
+  ["/settings?section=data#top", "/research/datasets?panel=storage#top"],
   ["/settings?section=general", "/settings?tab=general"],
   ["/research/boards/movers", "/plugins"],
   ["/live/boards/movers", "/plugins"],
@@ -221,7 +236,7 @@ describe("the routes", () => {
     expect(byArea.strategies?.map((route) => route.path)).toEqual(["/research/strategies", "/research/strategies/new", "/research/strategies/method", "/research/strategies/:name"]);
     expect(byArea.alerts?.map((route) => route.path)).toEqual(["/alerts"]);
     expect(byArea.trading?.map((route) => route.path)).toEqual(["/live", "/live/accounts", "/live/connectors", "/trading/orders", "/trading/positions", "/trading/logs"]);
-    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/research/optimize", "/research/optimize/:id", "/research/runs", "/research/runs/:id", "/research/runs/book"]);
+    expect(byArea.runs?.map((route) => route.path).sort()).toEqual(["/research/optimize", "/research/optimize/:id", "/research/runs", "/research/runs/:id", "/research/runs/book", "/research/runs/compare"]);
   });
 
   it("send an address nobody serves to no page", () => {
