@@ -31,6 +31,16 @@ def _local(env: Env, typed: str) -> bool:
     return runner._leads_terminal()
 
 
+def _typed_word(option: str, short: str, value: Path) -> str:
+    """The word of this process's argv that gave the path ``value`` (``-o FILE``, ``--output=FILE``
+    or ``-oFILE``; Typer keeps ``./x`` as ``x``), else ``str(value)``."""
+    for word in sys.argv[1:]:
+        for form in (word, word.removeprefix(f"{option}="), word.removeprefix(short)):
+            if form and Path(form) == value:
+                return word
+    return str(value)
+
+
 def _notice_override(env: Env, profile_id: str) -> None:
     """Print the one-line notice when a user profile replaces the built-in ``profile_id``."""
     from vector_trading.services import profiles
@@ -138,6 +148,9 @@ def add(app: typer.Typer) -> None:
         """Write a new profile file; its market_id is the file name (never overwrites)."""
         from vector_trading.services import profiles
 
+        # --output works only on a person's own terminal (common.local_file).
+        fix = "Run it on your terminal: vth profiles init -o FILE"
+        c.local_file(_typed_word("--output", "-o", output), "--output", "FILE", fix)
         data = profiles.init_profile(env.settings, output, extends)
         return Result("vt.profiles.init.v1", data, f"Wrote {data['file']}.")
 
