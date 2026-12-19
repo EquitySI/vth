@@ -145,33 +145,6 @@
   padding-inline: calc(var(--space-4) - 6px);
 }
 
-.button[data-bare][aria-busy="true"] .spinner {
-  flex: none;
-  height: 8px;
-  width: 8px;
-}
-
-.button[data-touch]:not([data-bare])[aria-busy="true"] .spinner {
-  height: 16px;
-  width: 16px;
-}
-
-.spinner {
-  animation: spin 800ms linear infinite;
-  border: 2px solid currentcolor;
-  border-block-start-color: transparent;
-  border-radius: var(--radius-pill);
-  display: inline-block;
-  height: 14px;
-  width: 14px;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -338,6 +311,17 @@
   cursor: not-allowed;
 }
 
+/* Working: the choice made shows a ring before its words, and no choice takes a second press. */
+.segmented[aria-busy="true"] .segment {
+  cursor: progress;
+}
+
+.segment:has(> [aria-hidden="true"]) {
+  align-items: center;
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
 .toggle {
   align-items: flex-start;
   display: flex;
@@ -400,12 +384,17 @@
   border-color: var(--color-action-primary);
 }
 
+/* Working: a ring on the thumb, where the person pressed; the switch takes no second press. */
 .thumb {
+  align-items: center;
   background: var(--color-text-default);
   border-radius: var(--radius-pill);
+  color: var(--color-bg-surface);
+  display: flex;
   height: var(--space-4);
   inset-block-start: 2px;
   inset-inline-start: 2px;
+  justify-content: center;
   position: absolute;
   transition: transform var(--duration-fast);
   width: var(--space-4);
@@ -413,7 +402,19 @@
 
 .switch[aria-checked="true"] .thumb {
   background: var(--color-text-on-action);
+  color: var(--color-action-primary);
   transform: translateX(calc(var(--space-4) + 2px));
+}
+
+.switch[aria-busy="true"],
+.checkbox[aria-busy="true"] {
+  cursor: progress;
+}
+
+.checkboxBusy {
+  align-items: center;
+  color: var(--color-text-muted);
+  display: inline-flex;
 }
 
 .checkbox {
@@ -491,10 +492,6 @@
 
 /* Still under reduced motion: the ring and a full, quiet bar. */
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
-
   .progressBar[data-indeterminate] {
     animation: none;
     width: 100%;

@@ -22,29 +22,18 @@
   padding: var(--space-1) var(--space-3);
 }
 
-.spinner {
-  animation: spin 800ms linear infinite;
-  border: 2px solid currentcolor;
-  border-block-start-color: transparent;
-  border-radius: var(--radius-pill);
-  height: 12px;
-  width: 12px;
-}
-
 @keyframes appear {
   from {
     opacity: 0;
   }
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation: none;
-  }
+/* The words of a control that waits: read out, not drawn. */
+.hidden {
+  block-size: 1px;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
 }

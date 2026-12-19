@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useReducer } from "react";
 import { ApiError, type ErrorView, type ScreenState } from "../../design/contract/common";
+import { startReading } from "../../design/primitives/busy";
 import { startUpdating } from "../../design/primitives/updating";
 import { SLOW_AFTER_MS, becameSlow, emptyState, errorState, fullState, loadingState, refreshing } from "./state";
 
@@ -105,6 +106,10 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, option
   // A re-read that keeps the old data on the page says so, until it answers.
   const updating = model.state.stale && !model.state.error && !model.quiet;
   useEffect(() => (updating ? startUpdating() : undefined), [updating]);
+  // A press that changed what this area shows keeps its control busy while the area reads again (primitives/busy.ts): a
+  // first load, a retry and a refresh somebody asked for count; a timed re-read does not.
+  const reading = model.state.status === "loading" || updating;
+  useEffect(() => (reading ? startReading() : undefined), [reading]);
 
   const hasData = model.state.data !== null && !model.state.stale;
   useEffect(() => {
