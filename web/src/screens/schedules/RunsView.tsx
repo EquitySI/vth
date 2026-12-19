@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { RunRange, RunsBoard } from "../../design/contract/schedules";
-import { Button, ChoiceSheet, EmptyState, Notice, RunLegend, RunTimeline, Screen, Segmented, Select, Skeleton, Stack, Tabs, Text, Toolbar, useDevice } from "../../design/primitives";
+import { Button, ChoiceSheet, EmptyState, ListToolbar, Notice, RunLegend, RunTimeline, Screen, Segmented, Skeleton, Stack, Tabs, Text, useDevice, useSectionNav } from "../../design/primitives";
 import { formatCount, plural } from "../shared/format";
 import { RUN_LABEL } from "./format";
 import { RunList } from "./RunList";
@@ -35,8 +35,13 @@ export interface RunsViewProps {
   onOpenSchedule: NonNullable<TimelineHandlers["onOpenSchedule"]>;
 }
 
-/** The two views of Schedules: what is set up, and what ran. */
+/** The two views of Schedules: what is set up, and what ran. On the PC they are the tabs of the Schedules section, under
+ * the page's title (its place in the left bar), so the page draws no second row of them. */
 export function ScheduleViews({ view, onView, children }: { view: "list" | "runs"; onView: (view: "list" | "runs") => void; children: ReactNode }) {
+  const nav = useSectionNav();
+  if (nav?.section === "schedules" && nav.tabs.length > 0) {
+    return children;
+  }
   return (
     <Tabs
       label="Schedules and runs"
@@ -60,7 +65,7 @@ function Body({ board, props }: { board: RunsBoard; props: RunsViewProps }) {
   const shownRuns = runs.slice(0, RUN_ROWS * (pages.runs + 1));
   const app = useDevice().platform === "app";
   const [filtering, setFiltering] = useState(false);
-  const bots = [{ value: "", label: "All bots" }, ...board.bots.map((bot) => ({ value: bot.id, label: bot.name }))];
+  const bots = [{ value: "", label: "All agents" }, ...board.bots.map((bot) => ({ value: bot.id, label: bot.name }))];
   const states = [{ value: "all", label: "All states" }, ...RUN_STATES.map((value) => ({ value, label: RUN_LABEL[value] }))];
   const range = <Segmented label="Range" value={filters.range} options={RANGES} onChange={(value) => props.onFilter({ range: value as RunRange })} />;
   const onBot = (bot: string) => props.onFilter({ bot: bot === "" ? null : bot });
@@ -74,16 +79,20 @@ function Body({ board, props }: { board: RunsBoard; props: RunsViewProps }) {
           <Button variant="secondary" icon="filter" label="Filter the runs" popup="dialog" pressed={filtered} onPress={() => setFiltering(true)} />
         </Stack>
       ) : (
-      <Toolbar
-        label="Filter the runs"
-        start={
-          <>
-            {range}
-            <Select label="Bot" value={filters.bot ?? ""} onChange={onBot} options={bots} />
-            <Select label="State" value={filters.state} onChange={onState} options={states} />
-          </>
-        }
-      />
+        // The bar of every list of the PC: the range first, then one Filter menu with removable chips, and the count.
+        <ListToolbar
+          label="Filter the runs"
+          lead={range}
+          filters={{
+            fields: [
+              { id: "bot", label: "Agent", options: bots.slice(1), values: filters.bot === null ? [] : [filters.bot] },
+              { id: "state", label: "State", options: states.slice(1), values: filters.state === "all" ? [] : [filters.state] },
+            ],
+            onChange: (field, values) => (field === "bot" ? onBot(values.at(-1) ?? "") : onState(values.at(-1) ?? "all")),
+            onClear: () => props.onFilter({ bot: null, state: "all" }),
+          }}
+          count={filtered ? `${formatCount(runs.length)} of ${formatCount(board.runs.length)} runs` : plural(runs.length, "run")}
+        />
       )}
       {filtering && app ? (
         <ChoiceSheet
@@ -91,7 +100,7 @@ function Body({ board, props }: { board: RunsBoard; props: RunsViewProps }) {
           onClose={() => setFiltering(false)}
           clear={filtered ? () => props.onFilter({ bot: null, state: "all" }) : undefined}
           fields={[
-            { id: "bot", label: "Bot", value: filters.bot ?? "", options: bots, onChange: onBot },
+            { id: "bot", label: "Agent", value: filters.bot ?? "", options: bots, onChange: onBot },
             { id: "state", label: "State", value: filters.state, options: states, onChange: onState },
           ]}
         />

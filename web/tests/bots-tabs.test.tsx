@@ -258,7 +258,7 @@ describe("the overview: chats and latest runs", () => {
   it("links to every run and schedule of the bot", async () => {
     renderWorkspace();
     fireEvent.click(await screen.findByRole("button", { name: "All runs and schedules" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/agents/schedules/runs?range=7d&bot=analyst");
+    expect(screen.getByTestId("location")).toHaveTextContent("/schedules/runs?range=7d&bot=analyst");
   });
 
   it("loads the runs on their own: a refused board does not touch the chats", async () => {

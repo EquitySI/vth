@@ -91,7 +91,7 @@ fi`,
       items: [
         "Chief of staff (Father): Bot đặc biệt có định danh cố định father, nắm quyền quản trị tối cao đối với toàn bộ hệ thống. Chief of staff có thể tạo, chỉnh sửa phòng ban, phân công nhiệm vụ và quản lý quyền của các bot cấp dưới.",
         "Departments (Phòng ban): Nhóm các bot theo phân hệ chuyên môn (ví dụ: Quant Research, Risk Management, Execution Operations). Trưởng bộ phận (Department Head) có quyền quản lý các bot trong nội bộ phòng ban của mình.",
-        "Biệt lập không gian làm việc: Mỗi bot sở hữu một thư mục riêng biệt tại $VT_HOME/bots/<bot_id>/ chứa các tệp AGENT.md (hướng dẫn hành vi), bot.json, skills/ (kỹ năng công cụ), memory/ (bộ nhớ dài hạn) và files/ (tệp làm việc), còn lịch trình nằm tại $VT_HOME/bots/.schedules/ (quản lý trên Web tại /agents, /agents/:id và /agents/schedules).",
+        "Biệt lập không gian làm việc: Mỗi bot sở hữu một thư mục riêng biệt tại $VT_HOME/bots/<bot_id>/ chứa các tệp AGENT.md (hướng dẫn hành vi), bot.json, skills/ (kỹ năng công cụ), memory/ (bộ nhớ dài hạn) và files/ (tệp làm việc), còn lịch trình nằm tại $VT_HOME/bots/.schedules/ (quản lý trên Web tại /agents và /agents/:id; lịch trình của mọi agent ở /schedules và các lượt chạy ở /schedules/runs).",
         "Agent Chat đa mô hình: Tương tác trực tiếp với các mô hình ngôn ngữ lớn hàng đầu thông qua các harness chuyên biệt như agy, claude, codex, omp, opencode, grok, qwen, devin (giao diện Web tại /chat).",
         "Schedules: Cơ chế lập lịch tự động kích hoạt lượt trò chuyện hoặc thực thi tác vụ không cần người điều khiển (non-interactive chat turn) theo biểu thức cron hoặc chu kỳ định kỳ.",
       ],

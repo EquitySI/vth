@@ -35,6 +35,12 @@ export interface BotInfo {
   created_at: string;
   updated_at: string;
   stats: BotStats;
+  /** `bots list` only: a turn of the agent runs on the PC. */
+  replying?: boolean;
+  /** `bots list` only: the agent has schedules and every one of them is paused. */
+  paused?: boolean;
+  /** `bots list` only: the time of its newest answer in the chat, or null. */
+  last_spoke_at?: string | null;
 }
 
 export interface BotsListResponse {

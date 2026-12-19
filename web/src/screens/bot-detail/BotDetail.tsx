@@ -230,7 +230,7 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
           (error: unknown) => setRefusal({ what: "harness", message: toErrorView(error).message }),
         );
       }}
-      onAllSchedules={() => navigate("/agents/schedules")}
+      onAllSchedules={() => navigate("/schedules")}
       onAskNow={(prompt) => askInDock({ bot: id, draft: prompt })}
     />
   );

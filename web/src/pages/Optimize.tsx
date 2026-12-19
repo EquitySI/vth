@@ -8,7 +8,7 @@ import { createOptimizeListApi } from "../screens/optimize/listClient";
 import { Optimize as OptimizeForm } from "../screens/optimize/Optimize";
 import { OptimizeList } from "../screens/optimize/OptimizeList";
 import { OptimizeRun } from "../screens/optimize/OptimizeRun";
-import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { periodFilterOf } from "../screens/research-home/periodLists";
 import { NowProvider } from "../screens/shared/clock";
 import { placementWiring } from "../screens/workers/placement/wiring";
@@ -76,7 +76,7 @@ function OptimizeListPage() {
       periodFilter={periodFilterOf(
         period,
         minute * 60_000,
-        <PeriodControl />,
+        null,
         (wider) => navigate(withPeriod(`${location.pathname}${location.search}`, wider, ["page"])),
         "optimizations",
       )}

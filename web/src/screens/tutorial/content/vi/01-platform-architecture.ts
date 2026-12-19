@@ -168,7 +168,7 @@ maker_fee_bps: 10.0`,
       kind: "bullets",
       items: [
         "vth CLI: Công cụ dòng lệnh nhanh gọn dành cho quant researcher và devops, hỗ trợ xuất định dạng bảng Markdown hoặc JSON chuẩn qua cờ --json.",
-        "Web UI & Desktop App: Ứng dụng hiện đại xây dựng bằng React và Vite, tích hợp trình soạn mã trong trang alpha (/research/alphas/:name), cùng các trang Home (/), Optimize (/research/optimize), Runs (/research/runs, cả các phiên paper), Accounts (/live/accounts), Connectors (/live/connectors), Datasets và kho OHLCV (/research/datasets), Profiles (/research/profiles), Agents (/agents, /agents/schedules) và Chat (/chat).",
+        "Web UI & Desktop App: Ứng dụng hiện đại xây dựng bằng React và Vite, tích hợp trình soạn mã trong trang alpha (/research/alphas/:name), cùng các trang Home (/), Optimize (/research/optimize), Runs (/research/runs, cả các phiên paper), Accounts (/live/accounts), Connectors (/live/connectors), Datasets và kho OHLCV (/research/datasets), Profiles (/research/profiles), Schedules (/schedules, /schedules/runs), Agents (/agents) và Chat (/chat).",
         "Mobile App: Ứng dụng di động theo dõi danh mục, giám sát phiên paper trading, cảnh báo trạng thái và tương tác với Agent Chat.",
         "Terminal TUI: Giao diện trực quan trong terminal bằng Rust, phù hợp khi thao tác trên máy chủ headless.",
       ],

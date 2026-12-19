@@ -20,14 +20,17 @@ describe("the marked entry and tab follow the address", () => {
     return rows;
   };
 
-  it("has the left bar's four entries and the tabs of the design, in order", () => {
-    expect(SECTION_IDS).toEqual(["home", "research", "live", "agents"]);
+  it("has the left bar's five entries and the tabs of the design, in order", () => {
+    expect(SECTION_IDS).toEqual(["home", "research", "live", "schedules", "agents"]);
     expect(tabsOf(sections, "research").map((view) => view.label)).toEqual(["Summary", "Alphas", "Runs", "Optimize", "Strategies", "Datasets", "Profiles"]);
     expect(tabsOf(sections, "live").map((view) => view.label)).toEqual(["Summary", "Accounts", "Connectors", "Orders", "Positions", "Logs", "Alerts"]);
-    expect(tabsOf(sections, "agents").map((view) => view.label)).toEqual(["Agents", "Schedules"]);
+    expect(tabsOf(sections, "schedules").map((view) => view.label)).toEqual(["Schedules", "Runs"]);
+    // A section with one view has no row of one tab under its title (Chat is a place of Agents, not a tab).
+    expect(tabsOf(sections, "agents")).toEqual([]);
     expect(tabsOf(sections, "home")).toEqual([]);
     expect(sections.research.address).toBe("/research/summary");
     expect(sections.live.address).toBe("/live");
+    expect(sections.schedules.address).toBe("/schedules");
     expect(sections.agents.address).toBe("/agents");
   });
 
@@ -51,11 +54,13 @@ describe("the marked entry and tab follow the address", () => {
     }
   });
 
-  it("marks the Agents list on an agent's page, Schedules on its own page and no tab on Chat", () => {
-    expect(marks("/agents/analyst")).toEqual(["entry:agents", "agents:agents"]);
-    expect(marks("/agents/schedules")).toEqual(["entry:agents", "agents:schedules"]);
-    expect(marks("/agents/schedules/runs")).toEqual(["entry:agents", "agents:schedules"]);
+  it("marks Agents on an agent's page and on Chat, and Schedules and its tabs on its own pages", () => {
+    expect(marks("/agents")).toEqual(["entry:agents"]);
+    expect(marks("/agents/analyst")).toEqual(["entry:agents"]);
     expect(marks("/chat?session=s1")).toEqual(["entry:agents"]);
+    expect(marks("/schedules")).toEqual(["entry:schedules", "schedules:schedules"]);
+    expect(marks("/schedules?schedule=analyst:morning-report")).toEqual(["entry:schedules", "schedules:schedules"]);
+    expect(marks("/schedules/runs?range=7d")).toEqual(["entry:schedules", "schedules:runs"]);
   });
 
   it("marks the list of a detail: a run, an alpha, an account", () => {

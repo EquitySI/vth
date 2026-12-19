@@ -123,7 +123,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
     <Stack gap={4}>
       {detail.status === "bot-disabled" ? (
         <Notice tone="warning" title={`${detail.bot_name} is off`}>
-          Its schedules do not fire until the bot is turned on. Missed runs follow the rule below.
+          Its schedules do not fire until the agent is turned on. Missed runs follow the rule below.
         </Notice>
       ) : null}
       {ui.refusal ? (
@@ -163,7 +163,7 @@ function Body({ detail, props }: { detail: ScheduleDetail; props: ScheduleDetail
               <KeyValue
                 columns={1}
                 items={[
-                  { label: "Bot", value: detail.bot_name },
+                  { label: "Agent", value: detail.bot_name },
                   { label: "When", value: zone && !detail.trigger_text.includes(`(${zone})`) ? `${detail.trigger_text} (${zone})` : detail.trigger_text },
                   { label: "Next run", value: nextText(detail) },
                   { label: "Last run", value: lastRunText(detail.last_run) },

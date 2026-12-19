@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useJobs } from "../api/jobs";
 import { UpdatingMark } from "../design/primitives";
 import { createResearchHomeApi } from "../screens/research-home/client";
-import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { ResearchHome } from "../screens/research-home/ResearchHome";
 import { NowProvider } from "../screens/shared/clock";
 
@@ -34,7 +34,7 @@ export function ResearchSummary() {
   return (
     <NowProvider now={minute}>
       <UpdatingMark />
-      <ResearchHome key={periodKey(period)} api={api} now={nowIso} onOpen={navigate} period={period} jobs={jobs} picker={<PeriodControl />} />
+      <ResearchHome key={periodKey(period)} api={api} now={nowIso} onOpen={navigate} period={period} jobs={jobs} />
     </NowProvider>
   );
 }

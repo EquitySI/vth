@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { I18nBridge } from "../src/i18n";
+import { Layout } from "../src/components/Layout";
 import { I18nProvider } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
 import { strategiesRoutes } from "../src/routes/strategies";
@@ -108,7 +109,10 @@ function Probe() {
 function open(address: string, data: Partial<Pc>) {
   pc = { runs: [], strategies: [], calls: [], ...data };
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, ...strategiesRoutes] }], { initialEntries: [address] });
+  // In the shell: the period picker is the shell's, at the end of the page's actions over the tabs of Research.
+  const router = createMemoryRouter([{ element: <Layout />, children: [{ element: <Probe />, children: [...runsRoutes, ...strategiesRoutes] }] }], {
+    initialEntries: [address],
+  });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -146,6 +150,29 @@ describe("the period of Runs", () => {
     expect(flag(argv, "--since")).toBe("2026-12-11T10:00:00Z");
     expect(argv).not.toContain("--until");
     expect(screen.getByRole("button", { name: /Last 7 days/ })).toBeInTheDocument();
+  });
+
+  it("has one period picker, the shell's, at the end of the page's actions above the tabs, which keep the period", async () => {
+    open("/research/runs?period=30d", { runs: [run("r_recent00", "2026-12-17T08:00:00Z")] });
+    expect(await screen.findByText("r_recent00")).toBeInTheDocument();
+    const picker = screen.getByRole("button", { name: /Last 30 days/ });
+    expect(screen.getAllByRole("button", { name: /change the period/ })).toHaveLength(1);
+    const title = screen.getByRole("heading", { level: 1, name: "Runs" });
+    const tabs = screen.getByRole("navigation", { name: "Research views" });
+    expect(title.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(picker.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The routes here are Runs, Optimize and Strategies: each tab keeps the period.
+    const links = within(tabs).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual(expect.arrayContaining(["Runs", "Strategies"]));
+    for (const link of links) {
+      expect(link.getAttribute("href"), link.textContent ?? "").toContain("period=30d");
+    }
+  });
+
+  it("draws no picker on a run's own page", async () => {
+    open("/research/runs/r_recent00?period=30d", { runs: [run("r_recent00", "2026-12-17T08:00:00Z")] });
+    await screen.findByRole("navigation", { name: "Research views" });
+    expect(screen.queryByRole("button", { name: /change the period/ })).toBeNull();
   });
 
   it("asks for a custom range with both days, the last one whole", async () => {

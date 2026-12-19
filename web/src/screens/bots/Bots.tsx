@@ -107,7 +107,7 @@ export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed,
       onQuery={(value) => dispatch({ type: "query", value })}
       onMore={() => dispatch({ type: "more" })}
       onOpen={(id) => navigate(botAddress(id))}
-      onSchedules={() => navigate("/agents/schedules")}
+      onSchedules={() => navigate("/schedules")}
       onNew={openNew}
       manage={manage}
       dialog={{

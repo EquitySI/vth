@@ -312,8 +312,8 @@ const CONTROLS: Record<string, () => ReactElement> = {
 const PARTS = new Set([
   "AppShell", "BarCopy", "BarGroup", "BarGroupText", "BarLink", "BarNote", "BarToggle", "ChatLayout", "ChoiceSheet", "Composer",
   "DockFrame", "FloatingBar", "ListDetail", "PopoverList", "PopoverNote", "PopoverRow", "ReplyBar", "RunLegend", "SideBySide",
-  "Sidebar", "SidebarBlock", "SidebarBot", "SidebarLeaf", "SidebarLink", "SidebarMore", "SidebarNote", "SidebarSection",
-  "SidebarTree", "TopBar", "Workspace",
+  "Sidebar", "SidebarAgent", "SidebarAgents", "SidebarBlock", "SidebarLink", "SidebarMore", "SidebarNote",
+  "SidebarPlugins", "TopBar", "Workspace",
 ]);
 
 // Drawn inside the control of the same row above.

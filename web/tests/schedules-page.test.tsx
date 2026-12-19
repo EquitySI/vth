@@ -96,7 +96,7 @@ function Probe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderPage(initial = "/agents/schedules", options: Options = {}) {
+function renderPage(initial = "/schedules", options: Options = {}) {
   listCount = 0;
   setTransport(transport(options));
   return render(
@@ -107,6 +107,18 @@ function renderPage(initial = "/agents/schedules", options: Options = {}) {
       </MemoryRouter>
     </DeviceProvider>,
   );
+}
+
+/** Edit from a row's menu. */
+function editRow(key: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Actions of ${key}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+}
+
+/** Turn a filter on from the toolbar's one Filter menu. */
+function filterBy(option: string) {
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: option }));
 }
 
 const listCalls = () => seen.filter((call) => starts(call.argv, "bots", "schedules", "list")).map((call) => call.argv);
@@ -122,7 +134,7 @@ afterEach(() => {
 
 describe("the schedules page", () => {
   it("draws its loading parts with their names on the first read, then the rows", async () => {
-    renderPage("/agents/schedules", { answer: (argv) => (starts(argv, "bots", "schedules", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
+    renderPage("/schedules", { answer: (argv) => (starts(argv, "bots", "schedules", "list") ? new Promise<Envelope>((resolve) => setTimeout(() => resolve(fixtureAnswer(argv, {})), 50)) : undefined) });
 
     const part = screen.getByLabelText("Loading the schedules");
     expect(part).toHaveAttribute("role", "status");
@@ -144,36 +156,64 @@ describe("the schedules page", () => {
     expect(screen.queryByText(/reuse/i)).not.toBeInTheDocument();
   });
 
-  it("keeps the bot and status filters in the address, and leaves a default out", async () => {
+  it("keeps the agent and state filters in the address as chips, and leaves a default out", async () => {
     renderPage();
     await screen.findByRole("table", { name: "Schedules" });
     expect(listCalls()).toEqual([["bots", "schedules", "list"]]);
-    expect(screen.getByTestId("location")).toHaveTextContent("/agents/schedules");
-    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules");
+    expect(screen.getByTestId("location").textContent).toBe("/schedules");
+    expect(screen.getByRole("toolbar", { name: "Filter the schedules" })).toHaveTextContent("4 schedules");
 
-    pickValue("Bot", "scout");
+    filterBy("Scout");
     await waitFor(() => expect(listCalls().at(-1)).toEqual(["bots", "schedules", "list", "--", "scout"]));
-    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout");
+    expect(screen.getByTestId("location").textContent).toBe("/schedules?bot=scout");
 
-    pickValue("State", "paused");
+    filterBy("Paused");
     await waitFor(() => expect(listCalls().at(-1)).toEqual(["bots", "schedules", "list", "--status", "paused", "--", "scout"]));
-    expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout&status=paused");
+    expect(screen.getByTestId("location").textContent).toBe("/schedules?bot=scout&state=paused");
 
-    pickValue("State", "all");
-    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/agents/schedules?bot=scout"));
+    fireEvent.click(screen.getByRole("button", { name: "State: Paused, remove filter" }));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/schedules?bot=scout"));
   });
 
-  it("reads the filters from the address", async () => {
-    renderPage("/agents/schedules?bot=scout&status=paused");
+  it("reads the filters from the address, and the status key of an older link", async () => {
+    renderPage("/schedules?bot=scout&state=paused");
     await screen.findByRole("table", { name: "Schedules" });
     expect(listCalls()[0]).toEqual(["bots", "schedules", "list", "--status", "paused", "--", "scout"]);
+    cleanup();
+    seen.length = 0;
+    renderPage("/schedules?bot=scout&status=paused");
+    await screen.findByRole("table", { name: "Schedules" });
+    expect(listCalls()[0]).toEqual(["bots", "schedules", "list", "--status", "paused", "--", "scout"]);
+    filterBy("Done");
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/schedules?bot=scout&state=done"));
+  });
+
+  it("has Columns, the State chip of each row and the total under the table", async () => {
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Schedules" });
+    expect(screen.getByRole("button", { name: "Columns" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "State" })).toBeInTheDocument();
+    expect(within(table).getAllByText("Active").length).toBeGreaterThan(0);
+    expect(screen.getByRole("group", { name: "Pages" })).toHaveTextContent("4");
+  });
+
+  it("offers Run now, Edit and Copy id in each row's menu, and copies <agent>:<name>", async () => {
+    const write = vi.fn(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    renderPage();
+    await screen.findByRole("table", { name: "Schedules" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions of analyst:morning-report" }));
+    const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items).toEqual(["OpenEnter", "Run now", "Edit", "Copy id"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy id" }));
+    expect(write).toHaveBeenCalledWith("analyst:morning-report");
   });
 
   it("keeps the rows on a second read and says Updating when it is slow; a quick one says nothing", async () => {
-    renderPage("/agents/schedules", { slowList: 700 });
+    renderPage("/schedules", { slowList: 700 });
     await screen.findByRole("table", { name: "Schedules" });
 
-    pickValue("Bot", "analyst");
+    filterBy("Analyst");
     // The old rows stay while the answer is on the way.
     expect(screen.getByRole("table", { name: "Schedules" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Loading the schedules")).not.toBeInTheDocument();
@@ -182,17 +222,16 @@ describe("the schedules page", () => {
     expect(screen.getByRole("table", { name: "Schedules" })).toBeInTheDocument();
   });
 
-  it("sends one bots schedules run for a double press on Run now", async () => {
+  it("sends one bots schedules run from the row menu", async () => {
     renderPage();
     await screen.findByRole("table", { name: "Schedules" });
-    const button = screen.getAllByRole("button", { name: "Run now Morning report" })[0]!;
+    const actions = () => screen.getByRole("button", { name: "Actions of analyst:morning-report" });
 
-    fireEvent.click(button);
-    fireEvent.click(button);
+    fireEvent.click(actions());
+    fireEvent.click(screen.getByRole("menuitem", { name: "Run now" }));
 
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(streams[0]).toEqual(["bots", "schedules", "run", "--", "analyst", "morning-report"]);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Run now Morning report" })[0]).not.toBeDisabled());
     expect(streams).toHaveLength(1);
   });
 
@@ -219,7 +258,7 @@ describe("the schedules page", () => {
     await waitFor(() => expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "pause", "--all"]));
     view.unmount();
 
-    renderPage("/agents/schedules", { scheduler: { enabled: false, running: true } });
+    renderPage("/schedules", { scheduler: { enabled: false, running: true } });
     expect(await screen.findByText("All schedules are paused.")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Resume all" })[0]!);
     const confirm = await screen.findByRole("dialog", { name: "Resume all schedules?" });
@@ -229,18 +268,18 @@ describe("the schedules page", () => {
   });
 
   it("says when no scheduler is running", async () => {
-    renderPage("/agents/schedules", { scheduler: { enabled: true, running: false } });
+    renderPage("/schedules", { scheduler: { enabled: true, running: false } });
     expect(await screen.findByText("No scheduler is running, so schedules do not fire.")).toBeInTheDocument();
     expect(screen.getByText("Start vth serve or run vth bots schedules daemon on this computer.")).toBeInTheDocument();
   });
 
   it("shows the empty text, and an error with Try again", async () => {
-    renderPage("/agents/schedules", { items: [] });
+    renderPage("/schedules", { items: [] });
     expect(await screen.findByText("No schedules yet")).toBeInTheDocument();
     cleanup();
 
     let failing = true;
-    renderPage("/agents/schedules", {
+    renderPage("/schedules", {
       answer: (argv) => {
         if (starts(argv, "bots", "schedules", "list") && failing) {
           failing = false;
@@ -255,7 +294,7 @@ describe("the schedules page", () => {
   });
 
   it("opens one schedule from its address: the words, the next runs, the runs with their chat", async () => {
-    renderPage("/agents/schedules?schedule=scout/hourly-scan");
+    renderPage("/schedules?schedule=scout:hourly-scan");
     expect(screen.getByLabelText("Loading the schedule")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { level: 1, name: "Hourly scan" })).toBeInTheDocument();
     expect(callsOf("bots", "schedules", "show").map((call) => call.argv)).toContainEqual(["bots", "schedules", "show", "--", "scout", "hourly-scan"]);
@@ -265,29 +304,42 @@ describe("the schedules page", () => {
     expect(screen.getAllByRole("button", { name: /Open chat/ }).length).toBeGreaterThan(0);
   });
 
+  it("opens a schedule from the <bot>/<id> key of an older link", async () => {
+    renderPage("/schedules?schedule=scout/hourly-scan");
+    expect(await screen.findByRole("heading", { level: 1, name: "Hourly scan" })).toBeInTheDocument();
+    expect(callsOf("bots", "schedules", "show").map((call) => call.argv)).toContainEqual(["bots", "schedules", "show", "--", "scout", "hourly-scan"]);
+  });
+
+  it("opens a schedule from its row at <agent>:<name>, keeping the filters", async () => {
+    renderPage("/schedules?bot=scout");
+    const table = await screen.findByRole("table", { name: "Schedules" });
+    fireEvent.click(within(table).getByRole("button", { name: "Open Hourly scan" }));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/schedules?schedule=scout:hourly-scan&bot=scout"));
+  });
+
   it("says the time zone once when the words of the trigger already carry it", async () => {
-    renderPage("/agents/schedules?schedule=analyst/weekly-digest");
+    renderPage("/schedules?schedule=analyst/weekly-digest");
     await screen.findByRole("heading", { level: 1, name: "Weekly digest" });
     expect(await screen.findAllByText("Every Monday and Wednesday at 09:00 (Asia/Ho_Chi_Minh)")).not.toHaveLength(0);
     expect(screen.queryByText(/\(Asia\/Ho_Chi_Minh\) \(Asia\/Ho_Chi_Minh\)/)).not.toBeInTheDocument();
   });
 
   it("opens the chat of a run at /chat?session=<id>", async () => {
-    renderPage("/agents/schedules?schedule=scout/hourly-scan");
+    renderPage("/schedules?schedule=scout/hourly-scan");
     const open = (await screen.findAllByRole("button", { name: /Open chat/ }))[0]!;
     fireEvent.click(open);
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/chat?session=s_1b2c3d4e"));
   });
 
   it("deletes a schedule after the question, and goes back to the list", async () => {
-    renderPage("/agents/schedules?schedule=scout/hourly-scan");
+    renderPage("/schedules?schedule=scout/hourly-scan");
     await screen.findByRole("heading", { level: 1, name: "Hourly scan" });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete schedule Hourly scan?" });
     expect(within(dialog).getByText("Its run history stays.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete schedule" }));
     await waitFor(() => expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "delete", "--", "scout", "hourly-scan"]));
-    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/agents/schedules"));
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/schedules"));
   });
 });
 
@@ -310,7 +362,7 @@ describe("the schedule form", () => {
 
   it("builds --repeat weekly --time 09:00 --days mon,wed and sends no id", async () => {
     const dialog = await open();
-    pickValue("Bot", "analyst", dialog);
+    pickValue("Agent", "analyst", dialog);
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Weekly digest" } });
     fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Write the digest of the week." } });
     pickValue("Repeats", "weekly", dialog);
@@ -343,7 +395,7 @@ describe("the schedule form", () => {
     fireEvent.change(within(dialog).getByLabelText("Every"), { target: { value: "2" } });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Quick" } });
     fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Go." } });
-    pickValue("Bot", "analyst", dialog);
+    pickValue("Agent", "analyst", dialog);
     expect(within(dialog).getByText("At least 5 minutes.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText("Every"), { target: { value: "5" } });
@@ -352,7 +404,7 @@ describe("the schedule form", () => {
   });
 
   it("shows a refused trigger under the picker and keeps Create off", async () => {
-    renderPage("/agents/schedules", {
+    renderPage("/schedules", {
       answer: (argv) => (starts(argv, "bots", "schedules", "preview") ? fail("SCHEDULE_INVALID", "the day of the month is not in every month") : undefined),
     });
     await screen.findByRole("table", { name: "Schedules" });
@@ -360,7 +412,7 @@ describe("the schedule form", () => {
     const dialog = await screen.findByRole("dialog", { name: "New schedule" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Bills" } });
     fireEvent.change(within(dialog).getByLabelText("Task"), { target: { value: "Pay." } });
-    pickValue("Bot", "analyst", dialog);
+    pickValue("Agent", "analyst", dialog);
     fireEvent.change(within(dialog).getByLabelText("Time zone"), { target: { value: "UTC" } });
     expect(await within(dialog).findAllByText("the day of the month is not in every month")).not.toHaveLength(0);
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
@@ -369,7 +421,7 @@ describe("the schedule form", () => {
   it("shows a cron trigger by its words, with no editor, and keeps it when only the name changes", async () => {
     renderPage();
     await screen.findByRole("table", { name: "Schedules" });
-    fireEvent.click(screen.getByRole("button", { name: "Edit Morning report" }));
+    editRow("analyst:morning-report");
     const dialog = await screen.findByRole("dialog", { name: "Edit schedule" });
 
     expect(within(dialog).getByText("Cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)")).toBeInTheDocument();
@@ -386,7 +438,7 @@ describe("the schedule form", () => {
   it("lets Change pick another kind for a cron trigger", async () => {
     renderPage();
     await screen.findByRole("table", { name: "Schedules" });
-    fireEvent.click(screen.getByRole("button", { name: "Edit Morning report" }));
+    editRow("analyst:morning-report");
     const dialog = await screen.findByRole("dialog", { name: "Edit schedule" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Change" }));
     expect(within(dialog).getByRole("radiogroup", { name: "When" })).toBeInTheDocument();

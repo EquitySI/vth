@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { DeviceProvider } from "./device";
+import { DeviceProvider, useDevice } from "./device";
 import { Icon, type IconName } from "./icons";
 import { PaneProvider } from "./layout";
 import { NavLink, type NavTarget } from "./navlink";
+import { SectionNavProvider, SectionTabs, useSectionNav, type SectionNav } from "./sectiontabs";
 import type { Tone } from "./text";
 import css from "./workspace.module.css";
 
 // The PC workspace (round 4 of Spec 16 section 14): the sidebar, a top bar of one line, one view under
-// it and the Bot Dock beside the view. Nothing opens a tab or a window: a link changes the address.
+// it and the Agent Dock beside the view. Nothing opens a tab or a window: a link changes the address.
 
 export interface WorkspaceProps {
   /** Drawn while the sidebar shows. */
@@ -20,11 +21,13 @@ export interface WorkspaceProps {
   children: ReactNode;
   /** The toast stack, drawn over the end of the view. */
   toasts?: ReactNode;
-  /** Drawn while the Bot Dock is open: beside the view, or over it in a narrow window. */
+  /** Drawn while the Agent Dock is open: beside the view, or over it in a narrow window. */
   dock?: ReactNode;
+  /** The tabs of the section the open address belongs to: the pages draw them under their title. */
+  sectionNav?: SectionNav | null | undefined;
 }
 
-export function Workspace({ sidebar, topBar, banner, viewKey, children, toasts, dock }: WorkspaceProps) {
+export function Workspace({ sidebar, topBar, banner, viewKey, children, toasts, dock, sectionNav = null }: WorkspaceProps) {
   return (
     <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
       <div className={css.workspace}>
@@ -34,11 +37,11 @@ export function Workspace({ sidebar, topBar, banner, viewKey, children, toasts, 
           {banner ? <div className={css.banner}>{banner}</div> : null}
           <div className={css.body}>
             <div key={viewKey} className={css.view}>
-              {children}
+              <SectionNavProvider value={sectionNav}>{children}</SectionNavProvider>
             </div>
             {toasts}
             {dock ? (
-              <aside className={css.dock} aria-label="Bot Dock">
+              <aside className={css.dock} aria-label="Agent Dock">
                 {dock}
               </aside>
             ) : null}
@@ -199,15 +202,28 @@ export function BarGroupText({ children }: { children: ReactNode }) {
 /** Two parts of one view: beside each other, or one under the other where the view is narrow. The screen
  * of `main` holds the page's heading. */
 export function SideBySide({ first, second, main = "first" }: { first: ReactNode; second?: ReactNode; main?: "first" | "second" }) {
+  const nav = useSectionNav();
+  const { platform } = useDevice();
+  // Two panes on the PC: the section's tabs run above both, at the whole width, so the narrower pane never cuts them.
+  const above = Boolean(second) && platform === "pc" && nav !== null && nav.tabs.length > 0 ? nav : null;
   return (
     <div className={css.sidesFrame}>
+      {above ? (
+        <div className={css.sidesTabs}>
+          <SectionTabs label={above.label} tabs={above.tabs} />
+        </div>
+      ) : null}
       <div className={css.sides} data-split={second ? "" : undefined}>
         <div className={css.side}>
-          <PaneProvider focused={!second || main === "first"}>{first}</PaneProvider>
+          <PaneProvider focused={!second || main === "first"} tabs={above === null}>
+            {first}
+          </PaneProvider>
         </div>
         {second ? (
           <div className={css.side}>
-            <PaneProvider focused={main === "second"}>{second}</PaneProvider>
+            <PaneProvider focused={main === "second"} tabs={false}>
+              {second}
+            </PaneProvider>
           </div>
         ) : null}
       </div>

@@ -178,13 +178,13 @@ export function triggerOfForm(form: ScheduleFormState): TriggerInput | null {
 export function formProblems(form: ScheduleFormState): { field: string; message: string }[] {
   const problems: { field: string; message: string }[] = [];
   if (form.mode === "add" && form.bot === "") {
-    problems.push({ field: "bot", message: "Pick the bot that runs it." });
+    problems.push({ field: "bot", message: "Pick the agent that runs it." });
   }
   if (form.name.trim() === "") {
     problems.push({ field: "name", message: "Give the schedule a name." });
   }
   if (form.prompt.trim() === "") {
-    problems.push({ field: "prompt", message: "Write what the bot should do." });
+    problems.push({ field: "prompt", message: "Write what the agent should do." });
   } else if (form.prompt.length > PROMPT_LIMIT) {
     problems.push({ field: "prompt", message: `Use at most ${PROMPT_LIMIT.toLocaleString("en-US")} characters.` });
   }
