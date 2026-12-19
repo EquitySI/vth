@@ -328,7 +328,11 @@ def leg_problems(
 
 def start_paper(settings: Settings, opts: Any, cancel: Any = None) -> VersionRun:
     """The version a paper session of ``opts`` runs, with what it pins put into ``opts`` after
-    the refusals of a paper start."""
+    the refusals of a paper start: a version that is not reproducible first (Spec 40 section
+    10.3), then those of every member."""
+    from vector_trading.services.strategies import evidence  # it imports this module
+
+    evidence.before_paper(settings, str(opts.strategy))
     run, filled = resolve(
         settings,
         {

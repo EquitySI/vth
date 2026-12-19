@@ -651,7 +651,9 @@ def test_a_run_a_worker_ran_raises_the_alert_of_a_run_ended_on_the_main(
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> Iterator[Settings]:
+def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
+    # These tests are about alerts: the pre-check of a paper start is left out.
+    monkeypatch.setattr(paper.paper_gate, "ready", lambda *args: 2)
     (tmp_path / "alphas").mkdir()
     shutil.copy(ALPHAS / "sample_momentum.py", tmp_path / "alphas" / "sample_momentum.py")
     (tmp_path / "alphas" / "broken.py").write_text(

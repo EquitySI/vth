@@ -48,7 +48,10 @@ def test_a_cancel_file_stops_a_streaming_command(tmp_path: Path, monkeypatch: An
     from typer.testing import CliRunner
 
     from vector_trading.cli.main import app
+    from vector_trading.services import paper
 
+    # This test is about the cancel file: the pre-check of a paper start is left out.
+    monkeypatch.setattr(paper.paper_gate, "ready", lambda *args: 2)
     cancel = tmp_path / "cancel"
     monkeypatch.setenv("VT_CANCEL_FILE", str(cancel))
     home = tmp_path / "home"
