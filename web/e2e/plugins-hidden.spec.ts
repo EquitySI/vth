@@ -39,7 +39,7 @@ for (const [device, width, height, touch] of [
 
       await systemMenu(page).click();
       await expect(page.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-      await expect(page.getByRole("menuitem", { name: "Plugins" })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: /^Plugin/ })).toHaveCount(0);
       await page.keyboard.press("Escape");
 
       await page.keyboard.press("Control+k");
@@ -72,9 +72,12 @@ for (const [device, width, height, touch] of [
 test.describe("PC with a mouse (1024 px)", () => {
   test.use({ viewport: { width: 1024, height: 768 }, hasTouch: false });
 
-  test("keeps the Plugins entry and the page", async ({ page }) => {
+  test("keeps the Plugin manager and the page", async ({ page }) => {
     await page.goto("/");
-    await expect(sidebar(page).getByRole("link", { name: /^Plugins/ }).or(sidebar(page).getByRole("group", { name: "Plugins" }))).toBeVisible();
+    // The left bar lists the installed JS plugins only (none here); the Plugin manager is in the System menu (UX11-17).
+    await systemMenu(page).click();
+    await expect(page.getByRole("menuitem", { name: "Plugin manager" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.goto("/plugins");
     await expect(page).toHaveURL(/\/plugins$/);
     await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
@@ -84,11 +87,11 @@ test.describe("PC with a mouse (1024 px)", () => {
 test.describe("PC (1280 px)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("the sidebar, the System menu and the Command palette still have Plugins, and /plugins opens it", async ({ page }) => {
+  test("the System menu and the Command palette still have Plugins, and /plugins opens it", async ({ page }) => {
     await page.goto("/");
-    await expect(sidebar(page).getByRole("link", { name: /^Plugins/ }).or(sidebar(page).getByRole("group", { name: "Plugins" }))).toBeVisible();
+    await expect(sidebar(page)).toBeVisible();
     await systemMenu(page).click();
-    await expect(page.getByRole("menuitem", { name: "Plugins" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Plugin manager" })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Command palette" });

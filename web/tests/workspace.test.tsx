@@ -11,6 +11,7 @@ import { useAddressState } from "../src/components/workspace/useAddressState";
 import { inEditor, isTyping, shortcutOf } from "../src/components/workspace/useShortcuts";
 import { loadSession, WORKSPACE_KEY } from "../src/components/workspace/useWorkspace";
 import { loadSidebar, SIDEBAR_KEY } from "../src/components/workspace/useSidebar";
+import { Screen } from "../src/design/primitives";
 import { I18nProvider } from "../src/lib/i18n";
 import { areaRoutes } from "../src/routes";
 import { FIXTURE_BOTS_LIST } from "./fixtures/bots";
@@ -41,10 +42,19 @@ const transport: Transport = {
   },
 };
 
-/** The app's routes with their handles and a plain page for each: the shell lists what the handles name. */
+/** The app's routes with their handles and a plain page for each: the shell lists what the handles name, and the
+ * page (a `Screen`) draws the tabs of its section under its title. */
 const pages: RouteObject[] = areaRoutes
   .filter((route) => route.path !== undefined)
-  .map((route) => ({ path: route.path, handle: route.handle, element: <p>page {route.path}</p> }));
+  .map((route) => ({
+    path: route.path,
+    handle: route.handle,
+    element: (
+      <Screen title={`Title of ${route.path}`} subtitle="the meta line" aside={<button type="button">Act</button>}>
+        <p>page {route.path}</p>
+      </Screen>
+    ),
+  }));
 const withSystem: RouteObject[] = [...pages, ...["/settings", "/devices", "/plugins", "/tutorial"].map((path) => ({ path, element: <p>page {path}</p> }))];
 
 function renderShell(initial = "/", routes: RouteObject[] = withSystem) {
@@ -71,14 +81,14 @@ beforeEach(() => {
 afterEach(() => setTransport(null));
 
 describe("the left bar", () => {
-  it("has Home, Research, Live and Schedules as links and Agents over its tree, from the route handles", () => {
+  it("has Home, Research, Live and Schedules as links and Agents over its list, from the route handles", () => {
     renderShell();
     expect(nav().getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
     expect(nav().getByRole("link", { name: "Research" })).toHaveAttribute("href", "/research/summary");
     expect(nav().getByRole("link", { name: "Live" })).toHaveAttribute("href", "/live");
     expect(nav().getByRole("link", { name: "Schedules" })).toHaveAttribute("href", "/schedules");
-    expect(header("Agents")).toHaveAttribute("aria-expanded", "true");
-    expect(nav().getByRole("link", { name: "All agents" })).toHaveAttribute("href", "/agents");
+    expect(header("Collapse Agents")).toHaveAttribute("aria-expanded", "true");
+    expect(nav().getByRole("link", { name: "Agents" })).toHaveAttribute("href", "/agents");
     const words = [...nav().getAllByRole("button"), ...nav().getAllByRole("link")].map((element) => element.textContent?.trim() ?? "");
     expect(ENTRIES.filter((entry) => words.includes(entry))).toEqual(ENTRIES);
     // The views are tabs of the pages, not rows of the left bar.
@@ -101,28 +111,41 @@ describe("the left bar", () => {
     expect(nav().getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
   });
 
-  it("opens and closes Agents on a press of its header, the address unchanged, and keeps it across a reload", () => {
+  it("opens and closes Agents on a press of its chevron, the address unchanged, and keeps it across a reload", () => {
     const first = renderShell("/");
-    fireEvent.click(header("Agents"));
-    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(header("Collapse Agents"));
+    expect(header("Expand Agents")).toHaveAttribute("aria-expanded", "false");
     expect(first.router.state.location.pathname).toBe("/");
     expect(JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? "{}").sections).toEqual({ agents: false });
     first.unmount();
     renderShell();
-    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    expect(header("Expand Agents")).toHaveAttribute("aria-expanded", "false");
     expect(loadSidebar().sections).toEqual({ agents: false });
   });
 
   it("opens a closed Agents when the address moves into it", async () => {
     localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ sections: { agents: false } }));
     const { router } = renderShell("/");
-    expect(header("Agents")).toHaveAttribute("aria-expanded", "false");
+    expect(header("Expand Agents")).toHaveAttribute("aria-expanded", "false");
     await act(async () => router.navigate("/agents/analyst"));
-    await waitFor(() => expect(header("Agents")).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(header("Collapse Agents")).toHaveAttribute("aria-expanded", "true"));
   });
 });
 
 describe("the tabs of a section", () => {
+  it("are drawn by the page under its title, its meta line and its actions", () => {
+    renderShell("/research/runs");
+    const title = screen.getByRole("heading", { level: 1, name: "Title of /research/runs" });
+    const row = screen.getByRole("navigation", { name: "Research views" });
+    const meta = screen.getByText("the meta line");
+    const act = screen.getByRole("button", { name: "Act" });
+    // In the order of the document: the title, the meta line, the actions, then the tabs, all in the page.
+    for (const [before, after] of [[title, meta], [meta, act], [act, row]] as const) {
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(title.closest("main")?.contains(row)).toBe(true);
+  });
+
   it("are drawn over the page of each view of Research, Live and Schedules, the open one marked", () => {
     renderShell("/research/runs");
     expect(tabs("Research").getAllByRole("link").map((link) => link.textContent)).toEqual(["Summary", "Alphas", "Runs", "Optimize", "Strategies", "Datasets", "Profiles"]);
@@ -155,6 +178,39 @@ describe("the tabs of a section", () => {
     agents.unmount();
     renderShell("/chat");
     expect(screen.queryByRole("navigation", { name: /views$/ })).toBeNull();
+  });
+});
+
+describe("the period of Research in the tabs", () => {
+  it("keeps ?period= on the tabs of the views that have it, not on Datasets or Profiles", () => {
+    renderShell("/research/runs?period=30d");
+    const href = (name: string) => tabs("Research").getByRole("link", { name }).getAttribute("href");
+    for (const name of ["Summary", "Alphas", "Runs", "Optimize", "Strategies"]) {
+      expect(href(name), name).toContain("period=30d");
+    }
+    expect(href("Datasets")).toBe("/research/datasets");
+    expect(href("Profiles")).toBe("/research/profiles");
+  });
+
+  it("draws the period picker at the end of the actions of Summary, Runs, Optimize and Strategies only", () => {
+    for (const [address, shown] of [
+      ["/research/summary", true],
+      ["/research/runs", true],
+      ["/research/optimize", true],
+      ["/research/strategies", true],
+      ["/research/alphas", false],
+      ["/research/datasets", false],
+      ["/research/runs/r_1", false],
+      ["/live/accounts", false],
+    ] as const) {
+      const view = renderShell(address);
+      const picker = screen.queryByRole("button", { name: /change the period/ });
+      expect(Boolean(picker), address).toBe(shown);
+      if (picker) {
+        expect(screen.getByRole("button", { name: "Act" }).compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING, address).toBeTruthy();
+      }
+      view.unmount();
+    }
   });
 });
 
@@ -219,7 +275,7 @@ describe("the System menu", () => {
     renderShell();
     open();
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
-    for (const label of ["Settings", "Devices", "Plugins", "Tutorial", "Command palette"]) {
+    for (const label of ["Settings", "Devices", "Plugin manager", "Tutorial", "Command palette"]) {
       expect(items.some((text) => text.startsWith(label)), label).toBe(true);
     }
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
@@ -236,7 +292,7 @@ describe("the System menu", () => {
   it("leaves out a page whose screen is not built", () => {
     renderShell("/", pages.filter((page) => page.path !== "/plugins"));
     open();
-    expect(screen.queryByRole("menuitem", { name: /^Plugins/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Plugin manager/ })).toBeNull();
     expect(screen.getByRole("menuitem", { name: /^Command palette/ })).toBeInTheDocument();
   });
 
@@ -253,12 +309,26 @@ describe("the System menu", () => {
   it("opens a page by its address", () => {
     const { router } = renderShell();
     open();
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Plugins/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Plugin manager/ }));
     expect(router.state.location.pathname).toBe("/plugins");
   });
 });
 
 describe("the top bar and one address per view", () => {
+  it("names the dock the Agent Dock", () => {
+    renderShell("/research/runs");
+    expect(screen.getByRole("button", { name: "Agent Dock" })).toHaveAttribute("aria-pressed");
+    expect(screen.queryByRole("button", { name: /Bot Dock/ })).toBeNull();
+  });
+
+  it("draws Halt at the default size beside the one account that trades live", async () => {
+    const live = { key: "binance:main", connector: "binance", account: "main", environment: "LIVE", halted: false, session: { present: true }, live_enabled: true };
+    setTransport({ ...transport, run: async (argv) => (argv[0] === "connectors" && argv[1] === "accounts" ? ok({ accounts: [live] }) : transport.run(argv)) });
+    renderShell();
+    const halt = await screen.findByRole("button", { name: /^Halt/ });
+    expect(halt).toHaveAttribute("data-size", "md");
+  });
+
   it("has no status bar and no bottom panel, and no language switch", () => {
     renderShell();
     expect(screen.queryByRole("status", { name: /status bar/i })).toBeNull();

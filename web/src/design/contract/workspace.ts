@@ -47,12 +47,20 @@ export interface SidebarSchedule {
 export interface SidebarBot {
   id: string;
   name: string;
+  /** What the agent is for, in a line (`description` of `bots list`): the muted second line of its row. */
+  description: string;
   enabled: boolean;
   /** The Home chat first, then the newest. */
   chats: SidebarChat[];
   schedules: SidebarSchedule[];
   /** This window streams a turn of this bot (Spec 39 section 9.4). No command says it: the client sets it. */
   busy: boolean;
+  /** A turn of the agent runs on the PC (`replying` of `bots list`). */
+  replying?: boolean | undefined;
+  /** Its schedules are all paused (`paused` of `bots list`); worked out from the schedules when left out. */
+  paused?: boolean | undefined;
+  /** The time of its newest answer in the chat (`last_spoke_at` of `bots list`). */
+  last_spoke_at?: string | null | undefined;
 }
 
 /** `localStorage` "vt-workspace", version 3: ids only, never data (Spec 16 sections 14.7 and 18.1). */

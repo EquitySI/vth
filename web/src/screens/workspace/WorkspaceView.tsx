@@ -13,21 +13,21 @@ import {
   Menu,
   Notice,
   Popover,
-  SectionTabs,
   Sidebar,
-  SidebarBot,
+  SidebarAgent,
+  SidebarAgents,
   SidebarBlock,
-  SidebarLeaf,
   SidebarLink,
   SidebarMore,
   SidebarNote,
-  SidebarSection,
-  SidebarTree,
   Skeleton,
   ToastStack,
   TopBar,
   WindowFrame,
   Workspace,
+  periodOfAddress,
+  withPeriod,
+  type SectionNav,
   type ToastItem,
   useLang,
 } from "../../design/primitives";
@@ -35,32 +35,32 @@ import { layout } from "../../design/tokens/tokens";
 import { SEVERITY_ICON, SEVERITY_WORD } from "../alerts/format";
 import { useNow } from "../shared/clock";
 import { JobsList } from "./JobsList";
-import { pathOf, placeOf, tabsOf, type SectionId, type Sections } from "./places";
+import { PERIOD_VIEWS, PICKER_VIEWS, pathOf, placeOf, tabsOf, type SectionId, type Sections } from "./places";
 import {
+  AGENT_SORTS,
   SIDEBAR_STEP,
-  ageOf,
+  agentAddress,
+  agentsOf,
+  botLine,
   botMeta,
-  botPageAddress,
-  chatAddress,
+  botState,
   entryMark,
-  markOf,
-  scheduleAddress,
-  scheduleMeta,
+  markedAgent,
   sectionOpen,
   sidebarShown,
-  treeOf,
-  type BotNode,
   type SidebarAction,
-  type SidebarMark,
   type SidebarModel,
 } from "./sidebar";
 import { systemMenu, systemPick, type ReviewAid, type ThemeChoice } from "./systemMenu";
 import { moreLine } from "./toasts";
 import { jobsButton, paperState, trading, viewCount } from "./topbar";
 
-// S-01: the workspace shell (Spec 16 section 14, as UX-08c and UX11-16 changed it): the left bar with Home, Research,
-// Live, Schedules and Agents (its tree of agents), one entry per installed plugin and the system menu at its foot; a top bar with the state
-// of the PC; the tabs of the open address's section; and one view. A pure view of the shell's data.
+// S-01: the workspace shell (Spec 16 section 14, as UX-08c, UX11-16 and UX11-17 changed it): the left bar with Home,
+// Research, Live, Schedules and Agents (the list of agents), the installed plugins and the system menu at its foot; a top
+// bar with the state of the PC; and one view, whose page draws the tabs of its section under its title. A pure view of
+// the shell's data.
+
+const SORT_WORD: Record<(typeof AGENT_SORTS)[number], string> = { manual: "Manual", recent: "Recent", name: "Name" };
 
 export interface WorkspaceViewProps {
   /** The open address: path and query, without the prototype's own parameters. */
@@ -100,13 +100,15 @@ export interface WorkspaceViewProps {
   topBarAlerts?: ReactNode;
   /** The toasts of new warning and critical alerts (Spec 16 section 18.34): at most three, and how many more. */
   toasts?: { alerts: readonly Alert[]; more: number; onOpen: (alert: Alert) => void; onDismiss: (id: string) => void } | undefined;
-  /** More of the left bar, after Agents: one entry per installed JS plugin. */
-  sidebarExtra?: ((link: (to: string) => { href: string; onPress: () => void }) => ReactNode) | undefined;
+  /** The installed JS plugins, under Agents: their own list, given the left bar's links. */
+  plugins?: ((link: (to: string) => { href: string; onPress: () => void }) => ReactNode) | undefined;
+  /** The period picker of the Research views that have one, at the end of their page's actions. */
+  periodPicker?: ReactNode;
   dock?: ReactNode;
   dockOpen: boolean;
   dockBusy?: boolean | undefined;
   onToggleDock: () => void;
-  /** A press on a bot's name in the tree, besides opening its page. */
+  /** A press on an agent's row, besides opening its page. */
   onBot?: ((id: string) => void) | undefined;
   /** Pressing "New agent" opens the dialog in place; the address `/agents?new=1` stays the link. */
   onNewBot?: (() => void) | undefined;
@@ -157,62 +159,37 @@ function haltedToast(key: string, onOpen: (address: string) => void, onDismiss: 
   };
 }
 
-interface TreeProps {
-  node: BotNode;
-  mark: SidebarMark;
-  now: Date;
-  link: (address: string) => { href: string; onPress: () => void };
-  onSidebar: (action: SidebarAction) => void;
-  /** A press on a bot's name: it opens its page, and the shell points the Bot Dock at it. */
-  onBot?: ((id: string) => void) | undefined;
-}
-
-function Tree({ node, mark, now, link, onSidebar, onBot }: TreeProps) {
-  const { bot, chats, schedules, open } = node;
-  const target = link(botPageAddress(bot.id));
-  return (
-    <SidebarBot
-      href={target.href}
-      onPress={() => {
-        target.onPress();
-        onBot?.(bot.id);
-      }}
-      name={bot.name}
-      meta={botMeta(bot, now)}
-      busy={bot.busy}
-      current={mark?.kind === "bot" && mark.id === bot.id}
-      open={open}
-      onToggle={() => onSidebar({ type: "bot", id: bot.id, open: !open })}
-    >
-      {chats.map((chat) => (
-        <SidebarLeaf
-          key={chat.id}
-          {...link(chatAddress(chat.id))}
-          icon={chat.home ? "home" : "message"}
-          kind="Chat"
-          title={chat.home ? "Home chat" : chat.title}
-          meta={ageOf(chat.updated_at, now)}
-          current={mark?.kind === "chat" && mark.id === chat.id}
-        />
-      ))}
-      {node.moreChats > 0 ? <SidebarMore label={`${node.moreChats} more chats`} onPress={() => onSidebar({ type: "whole", key: `${bot.id}:chats` })} /> : null}
-      {schedules.map((item) => (
-        <SidebarLeaf
-          key={item.id}
-          {...link(scheduleAddress(bot.id, item.id))}
-          icon="clock"
-          kind="Schedule"
-          title={item.name}
-          meta={scheduleMeta(item, now)}
-          current={mark?.kind === "schedule" && mark.id === `${bot.id}:${item.id}`}
-        />
-      ))}
-      {node.moreSchedules > 0 ? (
-        <SidebarMore label={`${node.moreSchedules} more schedules`} onPress={() => onSidebar({ type: "whole", key: `${bot.id}:schedules` })} />
-      ) : null}
-      {chats.length === 0 && schedules.length === 0 ? <SidebarNote>No chats or schedules yet</SidebarNote> : null}
-    </SidebarBot>
-  );
+/** The tabs of the section an address belongs to, as the pages draw them under their title: one link per view, the open
+ * one marked, a detail marking its list's. Home and System have none. A tab of a view that has the period keeps it in its
+ * address, and the views that have the picker get it at the end of their page's actions. */
+export function navOf(
+  sections: Sections,
+  place: { section: SectionId; view: string | null },
+  path: string,
+  data: ShellView | null,
+  link: (address: string) => { href: string; onPress: () => void },
+  period?: { address: string; picker: ReactNode } | undefined,
+): SectionNav {
+  const { section, view } = place;
+  const research = section === "research" && period !== undefined;
+  const value = period ? periodOfAddress(period.address) : null;
+  const tabs = tabsOf(sections, section).map((tab) => {
+    const to = research && value && PERIOD_VIEWS.includes(tab.id) ? withPeriod(tab.address, value) : tab.address;
+    return {
+      id: tab.id,
+      label: tab.label,
+      current: view !== tab.id ? (false as const) : path === tab.address ? ("page" as const) : ("true" as const),
+      count: viewCount(tab.id, data),
+      ...link(to),
+    };
+  });
+  return {
+    section,
+    view,
+    label: `${sections[section].label} views`,
+    ...(research && period.picker ? { trailing: { views: PICKER_VIEWS, node: period.picker } } : {}),
+    tabs,
+  };
 }
 
 const onChatPage = (path: string): boolean => path === "/chat";
@@ -226,7 +203,6 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const path = pathOf(address);
   const place = placeOf(sections, address);
   const shown = sidebarShown(sidebar, narrow);
-  const mark = markOf(address);
   // A press in the sidebar that lies over the page puts it away, so the page can be seen.
   const open = (to: string) => {
     if (narrow) {
@@ -246,27 +222,12 @@ export function WorkspaceView(props: WorkspaceViewProps) {
     />
   );
   const agentsOpen = sectionOpen(sidebar, "agents");
-  // A bot, a chat or a schedule of the tree that is marked leaves the Agents list's entry unmarked.
-  const marked = mark !== null && (bots.data ?? []).some((bot) => (mark.kind === "bot" ? bot.id === mark.id : mark.kind === "chat" && bot.chats.some((chat) => chat.id === mark.id)));
-  const agentsList = sections.agents.views.find((view) => view.id === "agents");
-  // The tabs of the open address's section, over the view: one link per view, the open one marked, a detail marking its list's.
-  const tabs = onChatPage(path) ? [] : tabsOf(sections, place.section);
-  const tabRow =
-    tabs.length > 0 ? (
-      <SectionTabs
-        label={`${sections[place.section].label} views`}
-        tabs={tabs.map((view) => ({
-          id: view.id,
-          label: view.label,
-          current: place.view !== view.id ? false : path === view.address ? "page" : "true",
-          count: viewCount(view.id, data),
-          ...link(view.address),
-        }))}
-      />
-    ) : null;
+  const markedId = markedAgent(address, bots.data ?? []);
+  // The tabs of the open address's section, for the page to draw under its title; none on the chat itself.
+  const nav = onChatPage(path) ? null : navOf(sections, place, path, data, link, { address, picker: props.periodPicker });
 
   const menu = systemMenu(data, data?.theme ?? "auto", lang, "pc", props.review, props.hasPage);
-  const tree = treeOf(bots.data ?? [], sidebar);
+  const agents = agentsOf(bots.data ?? [], sidebar);
   const offline = (data !== null && !data.server.ok) || failures.server !== undefined;
   const jobs = jobsButton(data, failures.jobs);
   const paper = paperState(data, failures.paper);
@@ -285,7 +246,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       onWidth={(width) => onSidebar({ type: "width", width })}
       onHide={() => onSidebar({ type: "toggle", narrow })}
       over={narrow}
-      pinned={props.sidebarExtra?.(link)}
+      plugins={props.plugins?.(link)}
       foot={
         <Menu
           label="System"
@@ -317,21 +278,48 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       {entry("research", "flask")}
       {entry("live", "zap")}
       {entry("schedules", "calendar")}
-      <SidebarSection
-        icon="bot"
+      <SidebarAgents
         title={sections.agents.label}
+        icon="bot"
+        current={entryMark(place, path, "agents", sections.agents.address)}
+        {...link(sections.agents.address)}
         open={agentsOpen}
         onToggle={() => onSidebar({ type: "section", id: "agents", open: !agentsOpen })}
         search={{ text: sidebar.search, label: "Search agents", onSearch: (text) => onSidebar({ type: "search", text }) }}
+        filter={
+          <Menu
+            label="Filter agents"
+            icon="sliders"
+            iconOnly
+            look="ghost"
+            align="start"
+            groups={[
+              { id: "sort", label: "Sort by", items: AGENT_SORTS.map((sort) => ({ id: `sort:${sort}`, label: SORT_WORD[sort], checked: sidebar.sort === sort })) },
+              {
+                id: "hide",
+                label: "Filters",
+                items: [
+                  { id: "hide:off", label: "Hide off agents", checked: sidebar.hideOff },
+                  { id: "hide:paused", label: "Hide paused agents", checked: sidebar.hidePaused },
+                ],
+              },
+            ]}
+            onPick={(id) => {
+              if (id === "hide:off") {
+                onSidebar({ type: "hide", which: "off", on: !sidebar.hideOff });
+              } else if (id === "hide:paused") {
+                onSidebar({ type: "hide", which: "paused", on: !sidebar.hidePaused });
+              } else {
+                const sort = AGENT_SORTS.find((one) => id === `sort:${one}`);
+                if (sort) {
+                  onSidebar({ type: "sort", sort });
+                }
+              }
+            }}
+          />
+        }
         add={{ label: "New agent", href: href("/agents?new=1"), onPress: () => (props.onNewBot ? props.onNewBot() : open("/agents?new=1")) }}
       >
-        {agentsList ? (
-          <SidebarLink
-            label="All agents"
-            current={place.section !== "agents" || place.view === "chat" || marked ? false : path === agentsList.address ? "page" : "true"}
-            {...link(agentsList.address)}
-          />
-        ) : null}
         {bots.status === "loading" ? (
           <SidebarBlock>
             <Skeleton label="Loading agents" rows={4} slow={bots.slow} />
@@ -343,15 +331,32 @@ export function WorkspaceView(props: WorkspaceViewProps) {
             </Notice>
           </SidebarBlock>
         ) : (
-          <SidebarTree>
-            {tree.nodes.map((node) => (
-              <Tree key={node.bot.id} node={node} mark={mark} now={now} link={link} onSidebar={onSidebar} onBot={props.onBot} />
-            ))}
-            {tree.more > 0 ? <SidebarMore label={`Show ${Math.min(tree.more, 50)} more agents`} onPress={() => onSidebar({ type: "more-bots" })} /> : null}
-            {tree.nodes.length === 0 ? <SidebarNote>{sidebar.search ? "No agent, chat or schedule matches" : "No agents yet"}</SidebarNote> : null}
-          </SidebarTree>
+          <>
+            {agents.rows.map((bot) => {
+              const target = link(agentAddress(bot.id));
+              return (
+                <SidebarAgent
+                  key={bot.id}
+                  href={target.href}
+                  onPress={() => {
+                    target.onPress();
+                    props.onBot?.(bot.id);
+                  }}
+                  name={bot.name}
+                  line={botLine(bot)}
+                  meta={botMeta(bot, now)}
+                  status={botState(bot)}
+                  current={markedId === bot.id}
+                />
+              );
+            })}
+            {agents.more > 0 ? <SidebarMore label={`Show ${Math.min(agents.more, 50)} more agents`} onPress={() => onSidebar({ type: "more-bots" })} /> : null}
+            {agents.rows.length === 0 ? (
+              <SidebarNote>{sidebar.search || sidebar.hideOff || sidebar.hidePaused ? "No agent matches" : "No agents yet"}</SidebarNote>
+            ) : null}
+          </>
         )}
-      </SidebarSection>
+      </SidebarAgents>
     </Sidebar>
   ) : undefined;
 
@@ -377,7 +382,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         <BarGroup label="Live trading">
           <BarGroupText>{live.length === 1 ? `${live[0]?.key} live` : `${live.length} live`}</BarGroupText>
           {live.length === 1 && live[0] ? (
-            <Button variant="danger" size="sm" icon="halt" label="Halt" context={live[0].key} popup="dialog" onPress={() => props.onHaltAsk(live[0]?.key ?? "")} />
+            <Button variant="danger" icon="halt" label="Halt" context={live[0].key} popup="dialog" onPress={() => props.onHaltAsk(live[0]?.key ?? "")} />
           ) : (
             <Menu
               label="Halt an account"
@@ -404,7 +409,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       {onChat ? null : (
         <BarToggle
           icon="panelRight"
-          label={props.dockBusy ? "Bot Dock, a bot is answering" : "Bot Dock"}
+          label={props.dockBusy ? "Agent Dock, an agent is answering" : "Agent Dock"}
           pressed={props.dockOpen}
           busy={props.dockBusy}
           onPress={props.onToggleDock}
@@ -431,6 +436,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
           ) : undefined
         }
         viewKey={props.viewKey ?? address}
+        sectionNav={nav}
         dock={props.dockOpen && !onChat ? props.dock : undefined}
         toasts={
           props.toasts || props.halted ? (
@@ -438,7 +444,6 @@ export function WorkspaceView(props: WorkspaceViewProps) {
           ) : undefined
         }
       >
-        {tabRow}
         {props.children}
       </Workspace>
     </WindowFrame>

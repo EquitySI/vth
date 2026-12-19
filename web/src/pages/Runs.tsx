@@ -8,7 +8,7 @@ import { createRunsApi } from "../screens/runs/client";
 import { appAddress, pathOf, queryOf } from "../screens/runs/links";
 import { runsPlaceOf } from "../screens/runs/address";
 import { Runs as RunsScreen } from "../screens/runs/Runs";
-import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { periodFilterOf, withRunsPeriod } from "../screens/research-home/periodLists";
 import { withPeriod } from "../design/primitives/period";
 import { NowProvider } from "../screens/shared/clock";
@@ -78,7 +78,7 @@ export function Runs() {
         now={nowIso}
         onNavigate={onNavigate}
         place={place}
-        periodFilter={periodFilterOf(period, minute.getTime(), <PeriodControl />, (wider) => navigate(withPeriod(`/research/runs?${params.toString()}`, wider, ["page"])), "runs")}
+        periodFilter={periodFilterOf(period, minute.getTime(), null, (wider) => navigate(withPeriod(`/research/runs?${params.toString()}`, wider, ["page"])), "runs")}
       />
       {ids.length > 0 ? (
         <Dialog

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Job } from "../src/api/jobs";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { UpdatingMark } from "../src/design/primitives";
+import { Layout } from "../src/components/Layout";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider, LOCALE_KEY } from "../src/lib/i18n";
 import { translate } from "../src/i18n/translate";
 import { researchRoutes } from "../src/routes/research";
+import { runsRoutes } from "../src/routes/runs";
 import { forgetEarliest } from "../src/screens/research-home/PeriodControl";
 import { ResearchHome } from "../src/screens/research-home/ResearchHome";
 import type { ResearchHomeSources } from "../src/screens/research-home/client";
@@ -130,11 +132,13 @@ const fullPc = (): Pc => ({
   datasets: [dataset("sample_panel", new Date().toISOString()), dataset("old_feed", "2026-01-01T00:00:00Z")],
 });
 
-function open(address = "/research/summary", over: Partial<Pc> = {}) {
+/** `shell`: drawn in the workspace with Runs beside Summary, whose tab row carries the period picker. */
+function open(address = "/research/summary", over: Partial<Pc> = {}, shell = false) {
   pc = { ...fullPc(), ...over };
   forgetEarliest();
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Probe />, children: [...researchRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
+  const pages = [{ element: <Probe />, children: [...researchRoutes, ...(shell ? runsRoutes : []), { path: "*", element: <p>another page</p> }] }];
+  const router = createMemoryRouter(shell ? [{ element: <Layout />, children: pages }] : pages, { initialEntries: [address] });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -271,7 +275,7 @@ describe("large", () => {
 
 describe("the period", () => {
   it("reads 30 days back for ?period=30d", async () => {
-    open("/research/summary?period=30d");
+    open("/research/summary?period=30d", {}, true);
     await waitFor(() => expect(text(strip().textContent)).toContain("last 30 days"));
     const since = flag(calls("research summary")[0] ?? [], "--since") ?? "";
     expect(Math.round((Date.now() - Date.parse(since)) / 86_400_000)).toBe(30);
@@ -303,7 +307,7 @@ describe("the period", () => {
   });
 
   it("is chosen in the picker: a quick range, then a custom range, written to the address and read again", async () => {
-    open();
+    open(undefined, {}, true);
     await waitFor(() => expect(text(strip().textContent)).toContain("Runs9"));
     fireEvent.click(screen.getByRole("button", { name: /change the period/ }));
     const popup = screen.getByRole("dialog", { name: "Period" });

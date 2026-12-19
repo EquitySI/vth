@@ -80,6 +80,7 @@ export async function readSidebarBots(): Promise<SidebarBot[]> {
   return bots.items.map((bot) => ({
     id: bot.id,
     name: bot.name,
+    description: bot.description,
     enabled: bot.enabled,
     chats: sessions
       .filter((session) => session.bot_id === bot.id)
@@ -89,5 +90,8 @@ export async function readSidebarBots(): Promise<SidebarBot[]> {
       .filter((schedule) => schedule.bot_id === bot.id)
       .map((schedule) => ({ id: schedule.id, name: schedule.name, status: schedule.status, next_run_at: schedule.next_run_at })),
     busy: false,
+    replying: bot.replying,
+    paused: bot.paused,
+    last_spoke_at: bot.last_spoke_at,
   }));
 }

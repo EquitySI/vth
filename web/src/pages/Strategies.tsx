@@ -5,7 +5,7 @@ import { UpdatingMark } from "../design/primitives";
 import { NowProvider } from "../screens/shared/clock";
 import { Strategies as StrategiesScreen } from "../screens/strategies/Strategies";
 import { createStrategiesApi } from "../screens/strategy-shared/client";
-import { PeriodControl, periodKey, usePeriod } from "../screens/research-home/PeriodControl";
+import { periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { periodFilterOf } from "../screens/research-home/periodLists";
 import { periodSentence, withPeriod } from "../design/primitives/period";
 
@@ -60,7 +60,7 @@ export function Strategies() {
         periodFilter={periodFilterOf(
           period,
           minute.getTime(),
-          <PeriodControl note="Filters strategies by when a version was saved. The metrics are those of the newest version." />,
+          null,
           (wider) => navigate(withPeriod(`${location.pathname}${location.search}`, wider)),
           "strategies",
           `No fits in the ${periodSentence(period)}`,

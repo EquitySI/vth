@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { INITIAL_SIDEBAR, keptOf, restored, sidebarReducer, type SidebarAction, type SidebarModel } from "../../screens/workspace/sidebar";
 
-// The sidebar of this device (Spec 16 section 14.2): its width, whether it shows, which sections and which bots are
-// open, in `localStorage` "vt-sidebar". A value that cannot be read gives the defaults; a browser that blocks storage
+// The sidebar of this device (Spec 16 section 14.2): its width, whether it shows, whether the agent list is open, its
+// order and its hide switches, in `localStorage` "vt-sidebar". A value that cannot be read gives the defaults; a browser that blocks storage
 // still renders. What is searched for and how many rows show are not kept.
 
 export const SIDEBAR_KEY = "vt-sidebar";
@@ -30,8 +30,11 @@ export function saveSidebar(model: SidebarModel): void {
 
 export function useSidebar(): [SidebarModel, (action: SidebarAction) => void] {
   const [model, dispatch] = useReducer(sidebarReducer, undefined, loadSidebar);
-  const { width, hidden, sections, bots } = model;
-  useEffect(() => saveSidebar({ ...INITIAL_SIDEBAR, width, hidden, sections, bots }), [width, hidden, sections, bots]);
+  const { width, hidden, sections, sort, hideOff, hidePaused } = model;
+  useEffect(
+    () => saveSidebar({ ...INITIAL_SIDEBAR, width, hidden, sections, sort, hideOff, hidePaused }),
+    [width, hidden, sections, sort, hideOff, hidePaused],
+  );
   return [model, useCallback((action: SidebarAction) => dispatch(action), [])];
 }
 

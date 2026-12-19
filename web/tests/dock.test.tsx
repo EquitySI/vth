@@ -575,19 +575,19 @@ describe("Bot Dock on every page", () => {
     expect(await dock()).toBeInTheDocument();
   });
 
-  it("marks the Bot Dock button while a turn runs in a hidden dock", async () => {
+  it("marks the Agent Dock button while a turn runs in a hidden dock", async () => {
     hold = true;
     renderApp("/research/alphas/x");
     await ready();
     type("hello");
     sendClick();
     await waitFor(() => expect(streams).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "Bot Dock" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Agent Dock" })).toBeInTheDocument();
     fireEvent.keyDown(document.body, { code: "KeyD", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(screen.queryByTestId("bot-dock")).toBeNull());
-    expect(screen.getByRole("button", { name: "Bot Dock, a bot is answering" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Agent Dock, an agent is answering" })).toBeInTheDocument();
     release?.();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Bot Dock" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Agent Dock" })).toBeInTheDocument());
   });
 });
 

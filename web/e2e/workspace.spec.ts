@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The workspace shell against a real server (Spec 16 sections 13.1, 18.1 and 20): a left bar of Home, Research, Live and Agents, the System menu,
- * the top bar, the Command palette and one address per view. Screenshots go to `test-results/workspace/`.
+ * The workspace shell against a real server (Spec 16 sections 13.1, 18.1 and 20, as UX11-17 changed it): a left bar of Home, Research,
+ * Live, Schedules and Agents (the list of agents), the System menu, the top bar, the Command palette, the tabs of a section under its
+ * page's title and one address per view. Screenshots go to `test-results/workspace/`.
  */
 
 const SHOTS = "test-results/workspace";
@@ -25,14 +26,17 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("Home, Research, Live and Agents, Agents open, and the shell's top bar without a status bar or bottom panel", async ({ page }) => {
+test("Home, Research, Live, Schedules and Agents, Agents open, and the shell's top bar without a status bar or bottom panel", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  for (const entry of ["Home", "Research", "Live"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toBeVisible();
+  for (const entry of ["Home", "Research", "Live", "Schedules", "Agents"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Collapse Agents", exact: true })).toHaveAttribute("aria-expanded", "true");
+  for (const button of ["Search agents", "Filter agents"]) await expect(nav.getByRole("button", { name: button, exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "New agent", exact: true })).toHaveAttribute("href", "/agents?new=1");
+  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy address", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Bot Dock/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Agent Dock/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Bot Dock/ })).toHaveCount(0);
   await expect(page.locator("footer")).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Language" })).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/shell-light.png` });
@@ -59,13 +63,44 @@ test("navigation by address: a view opens at its address, a reload keeps it, bac
   await expect(page).toHaveURL(/\/research\/runs$/);
 });
 
-test("the Agents section's open or closed state survives a reload", async ({ page }) => {
+test("the tabs of a section are under the page's title, and Research's period stays across its tabs", async ({ page }) => {
+  await page.goto("/research/runs?period=30d");
+  const title = page.getByRole("heading", { level: 1, name: "Runs", exact: true });
+  const tabs = page.getByRole("navigation", { name: "Research views" });
+  await expect(title).toBeVisible();
+  await expect(tabs).toBeVisible();
+  const [top, row] = [await title.boundingBox(), await tabs.boundingBox()];
+  expect((top?.y ?? 0) < (row?.y ?? 0)).toBe(true);
+  // The one period picker is the shell's, at the end of the page's actions.
+  await expect(page.getByRole("button", { name: /change the period/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /Last 30 days/ })).toBeVisible();
+  await tabs.getByRole("link", { name: "Strategies", exact: true }).click();
+  await expect(page).toHaveURL(/\/research\/strategies\?period=30d$/);
+  await tabs.getByRole("link", { name: "Datasets", exact: true }).click();
+  await expect(page).toHaveURL(/\/research\/datasets$/);
+  await expect(page.getByRole("button", { name: /change the period/ })).toHaveCount(0);
+  await page.screenshot({ path: `${SHOTS}/section-header.png` });
+});
+
+test("the Agents list's open or closed state, sort and filters survive a reload", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  await nav.getByRole("button", { name: "Agents", exact: true }).click();
-  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await nav.getByRole("button", { name: "Filter agents", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Name", exact: true }).click();
+  await nav.getByRole("button", { name: "Collapse Agents", exact: true }).click();
+  await expect(nav.getByRole("button", { name: "Expand Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
   await page.reload();
-  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByRole("button", { name: "Expand Agents", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await nav.getByRole("button", { name: "Expand Agents", exact: true }).click();
+  await nav.getByRole("button", { name: "Filter agents", exact: true }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Name", exact: true })).toHaveAttribute("aria-checked", "true");
+});
+
+test("the System menu has the Plugin manager", async ({ page }) => {
+  await page.goto("/");
+  await systemMenu(page).click();
+  await page.getByRole("menuitem", { name: /^Plugin manager/ }).click();
+  await expect(page).toHaveURL(/\/plugins$/);
 });
 
 test("the language is chosen in the System menu and kept", async ({ page }) => {

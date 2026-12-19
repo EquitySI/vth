@@ -14,6 +14,7 @@ import { placeOf, sectionsOf } from "../screens/workspace/places";
 import { nextTheme } from "../screens/workspace/theme";
 import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
+import { PeriodControl } from "../screens/research-home/PeriodControl";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
@@ -26,12 +27,14 @@ import { useDockState } from "./dock/useDockState";
 import { usePageContext } from "./dock/usePageContext";
 import { HaltAccountsContext } from "../screens/command-palette/haltAccounts";
 import { PaletteHost } from "./workspace/PaletteHost";
-import { SidebarPlugins } from "./workspace/sidebarPlugins";
+import { LeftBarPlugins } from "./workspace/sidebarPlugins";
 import { hasScreen, isPluginsPath, useRouteTable, withoutPlugins } from "./workspace/routeTable";
 import { useShell } from "./workspace/useShell";
 import { useShortcuts } from "./workspace/useShortcuts";
 import { useMinuteClock, useSidebar } from "./workspace/useSidebar";
 import { useWorkspace } from "./workspace/useWorkspace";
+
+const STRATEGIES_PERIOD_NOTE = "Filters strategies by when a version was saved. The metrics are those of the newest version.";
 
 /** Counts the moves through the history (Back and Forward) and the shell's own links: the view they show starts anew. */
 function usePopped(): [number, () => void] {
@@ -45,7 +48,7 @@ function usePopped(): [number, () => void] {
 }
 
 /** The workspace (Spec 16 section 14): the sidebar with its five sections and the system menu, the top bar, one view
- * and the Bot Dock. The sidebar and the palette list the routes of the router that have a `handle` (section 13.1). */
+ * and the Agent Dock. The sidebar and the palette list the routes of the router that have a `handle` (section 13.1). */
 function Workspace() {
   const routes = useRouteTable();
   // A phone and a tablet have no Plugins: the table they list and open from has none of its pages (`/plugins`, `/plugins/js/:name`).
@@ -80,7 +83,7 @@ function Workspace() {
   const [visit, startAnew] = usePopped();
   const narrow = useViewportWidth() < breakpoint.window;
   const sections = useMemo(() => sectionsOf(table.views), [table]);
-  const section = placeOf(sections, address).section;
+  const { section, view } = placeOf(sections, address);
 
   // The section the address moves into opens, if it was closed; a reload keeps what the person chose.
   const before = useRef(section);
@@ -163,7 +166,9 @@ function Workspace() {
           onDismissHalted={() => setHalted(null)}
           topBarAlerts={alerts.bell}
           toasts={alerts.toasts}
-          sidebarExtra={(link) => <SidebarPlugins address={address} link={link} />}
+          plugins={(link) => <LeftBarPlugins address={address} link={link} />}
+          // The period of the Research views, at the end of their page's actions; Strategies says what it filters.
+          periodPicker={<PeriodControl note={view === "strategies" ? STRATEGIES_PERIOD_NOTE : undefined} />}
           dockOpen={dock.open}
           dockBusy={busyBot !== null && !dock.open}
           onToggleDock={() => patchDock((state) => ({ open: !state.open }))}

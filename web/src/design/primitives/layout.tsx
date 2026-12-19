@@ -5,15 +5,18 @@ import { useDevice, useShellSlots } from "./device";
 import { Icon } from "./icons";
 import { Dot, type DotTone } from "./mobile";
 import css from "./layout.module.css";
+import { SectionHeader, useSectionNav } from "./sectiontabs";
 import { Heading } from "./text";
 
 export type Space = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 /** Whether the screen is in the focused pane (or the only one). Only that one is the page's main. */
-const PaneContext = createContext<{ focused: boolean }>({ focused: true });
+// `tabs`: this pane draws the section's tabs. Two panes side by side: the page (the first, three fifths) draws them,
+// whichever pane has the focus, so they are never cut by the narrow pane beside it.
+const PaneContext = createContext<{ focused: boolean; tabs: boolean }>({ focused: true, tabs: true });
 
-export function PaneProvider({ focused, children }: { focused: boolean; children: ReactNode }) {
-  return <PaneContext.Provider value={{ focused }}>{children}</PaneContext.Provider>;
+export function PaneProvider({ focused, tabs = focused, children }: { focused: boolean; tabs?: boolean | undefined; children: ReactNode }) {
+  return <PaneContext.Provider value={{ focused, tabs }}>{children}</PaneContext.Provider>;
 }
 
 export interface ScreenProps {
@@ -34,13 +37,16 @@ export interface ScreenProps {
   views?: boolean | undefined;
   /** What floats at the bottom of the screen: a FloatingBar. */
   dock?: ReactNode | undefined;
+  /** A page of one object (an agent) that has tabs of its own: the way back, the title and its line, with no tabs of the
+   * section above them. */
+  own?: boolean | undefined;
   children: ReactNode;
 }
 
 /** One screen: its title (the page's only h1 and the document title), the way back, the content.
  * In a pane that is not focused it is a region with an h2, so a page keeps one main and one h1. */
-export function Screen({ title, subtitle, back, aside, large, status, host, views, dock, children }: ScreenProps) {
-  const { focused } = useContext(PaneContext);
+export function Screen({ title, subtitle, back, aside, large, status, host, views, dock, own, children }: ScreenProps) {
+  const { focused, tabs } = useContext(PaneContext);
   const { platform, classic } = useDevice();
   const t = useT();
   useEffect(() => {
@@ -50,6 +56,9 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
   }, [focused, title, t]);
   const slots = useShellSlots();
   const big = platform === "app" && !classic && Boolean(large);
+  // On the PC a page of a section draws its title with the section's tabs under it (SectionHeader).
+  const nav = useSectionNav();
+  const tabbed = platform === "pc" && tabs && !own && nav !== null && nav.tabs.length > 0;
   const titled = focused ? <h1 className={css.title} dir="auto">{title}</h1> : <h2 className={css.title} dir="auto">{title}</h2>;
   const header = big ? (
     <header className={css.largeHeader}>
@@ -97,6 +106,14 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
       </div>
       {views ? slots.views : null}
     </header>
+  ) : tabbed ? (
+    <SectionHeader
+      title={title}
+      level={focused ? 1 : 2}
+      meta={subtitle}
+      actions={aside}
+      back={back ? <Button label={back.label} icon="chevronLeft" variant="ghost" size="sm" onPress={back.onPress} /> : undefined}
+    />
   ) : (
     <header className={css.header}>
       {back ? (

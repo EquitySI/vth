@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
+import { Layout } from "../src/components/Layout";
 import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
 import { runsRoutes } from "../src/routes/runs";
@@ -98,10 +99,12 @@ function Probe() {
   );
 }
 
-function open(address = "/research/optimize", data: Partial<Pc> = {}) {
+/** `shell`: drawn in the workspace, whose tab row carries the period picker. */
+function open(address = "/research/optimize", data: Partial<Pc> = {}, shell = false) {
   pc = { rows: [row("opt_aaaa0001"), row("opt_bbbb0002", { alpha: "mom_slow", created: "2026-12-16T08:00:00Z" })], calls: [], gate: null, failing: false, ...data };
   setTransport(transport);
-  const router = createMemoryRouter([{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }], { initialEntries: [address] });
+  const pages = [{ element: <Probe />, children: [...runsRoutes, { path: "*", element: <p>another page</p> }] }];
+  const router = createMemoryRouter(shell ? [{ element: <Layout />, children: pages }] : pages, { initialEntries: [address] });
   return render(
     <I18nProvider>
       <I18nBridge>
@@ -136,7 +139,7 @@ afterEach(() => {
 
 describe("ready", () => {
   it("reads the optimizations of the last 7 days and draws each with its best trial", async () => {
-    open();
+    open(undefined, {}, true);
     const line = await rowOf("opt_aaaa0001");
     expect(listCalls()[0]).toEqual(["runs", "list", "--kind", "optimization", "--page-size", "200", "--since", "2026-12-11T10:00:00Z"]);
     const cells = [...line.querySelectorAll("td")].map((cell) => text(cell.textContent));

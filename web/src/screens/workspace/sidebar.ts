@@ -1,19 +1,19 @@
-import type { SidebarBot, SidebarChat, SidebarSchedule } from "../../design/contract/workspace";
+import type { SidebarBot } from "../../design/contract/workspace";
 import { layout } from "../../design/tokens/tokens";
 import type { SectionId } from "./places";
 
-// What the viewer did with the sidebar: how wide it is, whether it shows, which sections and bots are open
-// and what is searched for. Pure: the prototype keeps the lasting part for the viewer.
+// What the viewer did with the sidebar: how wide it is, whether it shows, whether the agent list is open, its order and
+// filters, and what is searched for. Pure: the shell keeps the lasting part for the viewer.
 
 export const SIDEBAR_STEP = 16;
 /** Agents shown before "Show more". */
 export const BOTS_PAGE = 50;
-/** Chats, and schedules, shown under a bot before "N more". */
-export const LEAVES = 5;
-
-/** The entry of the left bar that opens and closes: Agents, over its tree of agents. */
+/** The one item that opens and closes: Agents. */
 export type GroupId = "agents";
-const GROUPS: readonly GroupId[] = ["agents"];
+
+/** The order of the agent list: as the PC gives it, the newest spoke first, or by name. */
+export type AgentSort = "manual" | "recent" | "name";
+export const AGENT_SORTS: readonly AgentSort[] = ["manual", "recent", "name"];
 
 export interface SidebarModel {
   width: number;
@@ -21,15 +21,15 @@ export interface SidebarModel {
   hidden: boolean;
   /** Opened over the page, in a narrow window. */
   over: boolean;
-  /** What the viewer chose per section; see `sectionOpen` for one not named here. */
+  /** What the viewer chose per item; see `sectionOpen` for one not named here. */
   sections: Readonly<Partial<Record<GroupId, boolean>>>;
-  /** What the viewer chose per bot; a bot not named here is open only when it is the first. */
-  bots: Readonly<Record<string, boolean>>;
+  sort: AgentSort;
+  /** Leave out the agents that are off, and those whose schedules are all paused. */
+  hideOff: boolean;
+  hidePaused: boolean;
   /** The search field's text; null while it is closed. */
   search: string | null;
   limit: number;
-  /** The cut lists shown whole: "bot:chats" or "bot:schedules". */
-  whole: readonly string[];
 }
 
 export const INITIAL_SIDEBAR: SidebarModel = {
@@ -37,10 +37,11 @@ export const INITIAL_SIDEBAR: SidebarModel = {
   hidden: false,
   over: false,
   sections: {},
-  bots: {},
+  sort: "manual",
+  hideOff: false,
+  hidePaused: false,
   search: null,
   limit: BOTS_PAGE,
-  whole: [],
 };
 
 export type SidebarAction =
@@ -49,12 +50,12 @@ export type SidebarAction =
   | { type: "close-over" }
   | { type: "width"; width: number }
   | { type: "section"; id: GroupId; open: boolean }
-  /** The address moved into a section: one that was closed opens again. */
+  /** The address moved into a section: the agent list that was closed opens again. */
   | { type: "arrive"; id: SectionId }
-  | { type: "bot"; id: string; open: boolean }
   | { type: "search"; text: string | null }
-  | { type: "more-bots" }
-  | { type: "whole"; key: string };
+  | { type: "sort"; sort: AgentSort }
+  | { type: "hide"; which: "off" | "paused"; on: boolean }
+  | { type: "more-bots" };
 
 export const clampWidth = (width: number): number => Math.min(layout.sidebarMax, Math.max(layout.sidebarMin, Math.round(width)));
 
@@ -68,36 +69,34 @@ export function sidebarReducer(model: SidebarModel, action: SidebarAction): Side
       return { ...model, width: clampWidth(action.width) };
     case "section":
       return { ...model, sections: { ...model.sections, [action.id]: action.open } };
-    case "arrive": {
-      const id = GROUPS.find((group) => group === action.id);
-      if (!id || model.sections[id] !== false) {
+    case "arrive":
+      if (action.id !== "agents" || model.sections.agents !== false) {
         return model;
       }
-      return { ...model, sections: Object.fromEntries(Object.entries(model.sections).filter(([key]) => key !== id)) };
-    }
-    case "bot":
-      return { ...model, bots: { ...model.bots, [action.id]: action.open } };
+      return { ...model, sections: {} };
     case "search":
-      // A search looks through every agent, so the entry opens with it.
+      // A search looks through every agent, so the list opens with it.
       return { ...model, search: action.text, sections: action.text === null ? model.sections : { ...model.sections, agents: true }, limit: BOTS_PAGE };
+    case "sort":
+      return { ...model, sort: action.sort, limit: BOTS_PAGE };
+    case "hide":
+      return action.which === "off" ? { ...model, hideOff: action.on, limit: BOTS_PAGE } : { ...model, hidePaused: action.on, limit: BOTS_PAGE };
     case "more-bots":
       return { ...model, limit: model.limit + BOTS_PAGE };
-    case "whole":
-      return model.whole.includes(action.key) ? model : { ...model, whole: [...model.whole, action.key] };
   }
 }
 
 /** A narrow window hides the sidebar until asked; a wide one shows it until hidden. */
 export const sidebarShown = (model: SidebarModel, narrow: boolean): boolean => (narrow ? model.over : !model.hidden);
 
-/** As the viewer chose; else Agents is open. */
+/** As the viewer chose; else the agent list is open. */
 export const sectionOpen = (model: SidebarModel, id: GroupId): boolean => model.sections[id] ?? true;
 
 /** The part that is kept for the viewer. */
-export type SidebarKept = Pick<SidebarModel, "width" | "hidden" | "sections" | "bots">;
+export type SidebarKept = Pick<SidebarModel, "width" | "hidden" | "sections" | "sort" | "hideOff" | "hidePaused">;
 
-export function keptOf({ width, hidden, sections, bots }: SidebarModel): SidebarKept {
-  return { width, hidden, sections, bots };
+export function keptOf({ width, hidden, sections, sort, hideOff, hidePaused }: SidebarModel): SidebarKept {
+  return { width, hidden, sections, sort, hideOff, hidePaused };
 }
 
 /** What was kept, as far as it can be trusted: anything unreadable is the default. */
@@ -106,59 +105,51 @@ export function restored(raw: unknown): SidebarModel {
     return INITIAL_SIDEBAR;
   }
   const kept = raw as Partial<Record<keyof SidebarKept, unknown>>;
-  const flags = (value: unknown): Record<string, boolean> =>
-    typeof value === "object" && value !== null
-      ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
-      : {};
+  const sections = typeof kept.sections === "object" && kept.sections !== null ? (kept.sections as Record<string, unknown>) : {};
   return {
     ...INITIAL_SIDEBAR,
     width: typeof kept.width === "number" && Number.isFinite(kept.width) ? clampWidth(kept.width) : INITIAL_SIDEBAR.width,
     hidden: kept.hidden === true,
-    sections: flags(kept.sections),
-    bots: flags(kept.bots),
+    sections: typeof sections.agents === "boolean" ? { agents: sections.agents } : {},
+    sort: AGENT_SORTS.find((sort) => sort === kept.sort) ?? "manual",
+    hideOff: kept.hideOff === true,
+    hidePaused: kept.hidePaused === true,
   };
-}
-
-export interface BotNode {
-  bot: SidebarBot;
-  chats: SidebarChat[];
-  schedules: SidebarSchedule[];
-  open: boolean;
-  /** How many the cut lists leave out. */
-  moreChats: number;
-  moreSchedules: number;
 }
 
 const has = (text: string, words: string) => text.toLowerCase().includes(words);
 
-/** The tree as it is drawn: filtered by the search, cut to what fits, with the open bots marked. */
-export function treeOf(bots: readonly SidebarBot[], model: SidebarModel): { nodes: BotNode[]; more: number } {
+/** An agent whose schedules are all paused: the PC says so (`paused` of `bots list`), else it has schedules and none
+ * will fire. */
+export const isPaused = (bot: SidebarBot): boolean =>
+  bot.paused ?? (bot.schedules.length > 0 && bot.schedules.every((item) => item.status === "paused" || item.status === "scheduler-paused"));
+
+/** When the agent last spoke: `last_spoke_at` of `bots list`, else its newest chat; null when nothing names a moment. */
+function lastSpoke(bot: SidebarBot): Date | null {
+  const told = momentOf(bot.last_spoke_at);
+  if (told) {
+    return told;
+  }
+  return bot.chats.reduce<Date | null>((last, chat) => {
+    const moment = momentOf(chat.updated_at);
+    return moment && (!last || moment > last) ? moment : last;
+  }, null);
+}
+
+/** The agents as the list draws them: filtered by the hide switches and the search by name, in the order chosen, cut to
+ * what fits. `found` is how many are left before the cut. */
+export function agentsOf(bots: readonly SidebarBot[], model: SidebarModel): { rows: SidebarBot[]; more: number; found: number } {
   const words = model.search?.trim().toLowerCase() ?? "";
-  const found = bots.flatMap((bot, index) => {
-    const named = !words || has(bot.name, words);
-    const chats = named ? bot.chats : bot.chats.filter((chat) => has(chat.title, words));
-    const schedules = named ? bot.schedules : bot.schedules.filter((item) => has(item.name, words));
-    if (!named && chats.length === 0 && schedules.length === 0) {
-      return [];
-    }
-    // A match among the chats or schedules opens its bot, so the match can be seen.
-    const open = (!named && words !== "") || (model.bots[bot.id] ?? index === 0);
-    return [{ bot, chats, schedules, open }];
-  });
-  const nodes = found.slice(0, model.limit).map(({ bot, chats, schedules, open }) => {
-    const cut = <T,>(rows: T[], key: string): T[] => (model.whole.includes(`${bot.id}:${key}`) ? rows : rows.slice(0, LEAVES));
-    const shownChats = cut(chats, "chats");
-    const shownSchedules = cut(schedules, "schedules");
-    return {
-      bot,
-      open,
-      chats: shownChats,
-      schedules: shownSchedules,
-      moreChats: chats.length - shownChats.length,
-      moreSchedules: schedules.length - shownSchedules.length,
-    };
-  });
-  return { nodes, more: found.length - nodes.length };
+  const kept = bots.filter((bot) => (!words || has(bot.name, words)) && !(model.hideOff && !bot.enabled) && !(model.hidePaused && isPaused(bot)));
+  const spoke = (bot: SidebarBot) => lastSpoke(bot)?.getTime() ?? 0;
+  const found =
+    model.sort === "recent"
+      ? [...kept].sort((a, b) => spoke(b) - spoke(a))
+      : model.sort === "name"
+        ? [...kept].sort((a, b) => a.name.localeCompare(b.name))
+        : kept;
+  const rows = found.slice(0, model.limit);
+  return { rows, more: found.length - rows.length, found: found.length };
 }
 
 /** "now", "4m", "2h", "3d": how long ago, or how long until, in the width of a sidebar. */
@@ -190,50 +181,31 @@ export function ageOf(time: string | number | null | undefined, now: Date): stri
   return moment && momentOf(now.getTime()) ? span(moment, now) : "";
 }
 
-/** What stands beside a bot's name: this window's turn, that it is off, else when its newest chat spoke. */
+/** What stands beside an agent's name: that it is off, else when it last spoke. A turn that runs is said by its line
+ * and the dot on its row (`botLine`, `botState`). */
 export function botMeta(bot: SidebarBot, now: Date): string {
-  if (bot.busy) {
-    return "Replying";
-  }
   if (!bot.enabled) {
     return "Off";
   }
-  const newest = bot.chats.reduce<Date | null>((last, chat) => {
-    const moment = momentOf(chat.updated_at);
-    return moment && (!last || moment > last) ? moment : last;
-  }, null);
-  return newest && momentOf(now.getTime()) ? span(newest, now) : "";
+  const last = lastSpoke(bot);
+  return last && momentOf(now.getTime()) ? span(last, now) : "";
 }
+
+/** A turn of the agent runs: this window streams one, or the PC says so (`replying` of `bots list`). */
+const isReplying = (bot: SidebarBot): boolean => bot.busy || bot.replying === true;
+
+/** The muted second line of an agent's row: what it is doing (a turn that runs), else what it is for. */
+export const botLine = (bot: SidebarBot): string => (isReplying(bot) ? "Replying" : bot.description);
+
+/** The state of the dot on an agent's row: replying wins over off. */
+export const botState = (bot: SidebarBot): "replying" | "off" | null => (isReplying(bot) ? "replying" : !bot.enabled ? "off" : null);
 
 /** The tree with the bots this window streams a turn of marked busy (Spec 39 section 9.4). */
 export function withBusy(bots: readonly SidebarBot[], busy: readonly string[]): SidebarBot[] {
   return bots.map((bot) => (bot.busy === busy.includes(bot.id) ? bot : { ...bot, busy: !bot.busy }));
 }
 
-/** When a schedule runs next, or the word for why it will not. */
-export function scheduleMeta(item: SidebarSchedule, now: Date): string {
-  if (item.status === "paused" || item.status === "scheduler-paused") {
-    return "Paused";
-  }
-  if (item.status === "done") {
-    return "Done";
-  }
-  if (item.status === "bot-disabled") {
-    return "Off";
-  }
-  if (!item.next_run_at) {
-    return "No next run";
-  }
-  if (!momentOf(now.getTime())) {
-    return "";
-  }
-  const left = span(now, new Date(item.next_run_at));
-  return left === "now" ? "due" : `in ${left}`;
-}
-
-export const chatAddress = (id: string): string => `/chat?session=${encodeURIComponent(id)}`;
-export const botPageAddress = (id: string): string => `/agents/${encodeURIComponent(id)}`;
-export const scheduleAddress = (bot: string, id: string): string => `/schedules?schedule=${encodeURIComponent(`${bot}:${id}`)}`;
+export const agentAddress = (id: string): string => `/agents/${encodeURIComponent(id)}`;
 
 /** Pages that belong to a top-level entry without being its view: Generate examples opens from Home. */
 const OWNED_PAGES: Readonly<Record<SectionId, readonly string[]>> = { home: ["/examples"], research: [], live: [], schedules: [], agents: [] };
@@ -256,22 +228,14 @@ export function entryMark(
   return path === address ? "page" : "true";
 }
 
-export type SidebarMark = { kind: "bot" | "chat" | "schedule"; id: string } | null;
-
-/** What of the tree the address shows. */
-export function markOf(address: string): SidebarMark {
+/** The agent whose page or chat the address shows. */
+export function markedAgent(address: string, bots: readonly SidebarBot[]): string | null {
   const at = address.indexOf("?");
   const path = at === -1 ? address : address.slice(0, at);
-  const query = new URLSearchParams(at === -1 ? "" : address.slice(at + 1));
   if (path === "/chat") {
-    const session = query.get("session");
-    return session ? { kind: "chat", id: session } : null;
-  }
-  if (path === "/schedules") {
-    // The key reads `<agent>:<name>`; an old link's `<bot>/<id>` marks the same schedule.
-    const schedule = query.get("schedule") ?? query.get("open");
-    return schedule ? { kind: "schedule", id: schedule.replace("/", ":") } : null;
+    const session = new URLSearchParams(at === -1 ? "" : address.slice(at + 1)).get("session");
+    return session ? (bots.find((bot) => bot.chats.some((chat) => chat.id === session))?.id ?? null) : null;
   }
   const bot = /^\/agents\/([^/]+)$/.exec(path)?.[1];
-  return bot ? { kind: "bot", id: decodeURIComponent(bot) } : null;
+  return bot ? decodeURIComponent(bot) : null;
 }
