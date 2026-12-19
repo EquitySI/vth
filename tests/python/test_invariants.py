@@ -100,6 +100,39 @@ def vth(home: Path, *args: str, **extra_env: str) -> subprocess.CompletedProcess
     )
 
 
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a person's own call (``runs export
+# --out`` works only there). What the child prints is passed on.
+TERMINAL = """\
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    os.write(1, chunk)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+def vth_typed(home: Path, *args: str, **extra_env: str) -> subprocess.CompletedProcess[str]:
+    """One ``vth`` command typed on a new terminal (:data:`TERMINAL`)."""
+    main = [sys.executable, "-c", "from vector_trading.cli.main import main; main()"]
+    return subprocess.run(
+        [sys.executable, "-c", TERMINAL, *main, *args],
+        capture_output=True,
+        text=True,
+        env=cli_env(home, **extra_env),
+        timeout=300,
+        check=False,
+    )
+
+
 def vth_json(home: Path, *args: str, **extra_env: str) -> Any:
     out = vth(home, *args, "--json", **extra_env)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -1192,7 +1225,10 @@ def cli_backtest(home: Path, alpha: str, **env: str) -> tuple[dict[str, Any], di
     tables: dict[str, bytes] = {}
     for what in ("equity", "trades", "positions"):
         target = home / f"{data['run_id']}_{what}.parquet"
-        vth_json(home, "runs", "export", data["run_id"], "--what", what, "-o", str(target), **env)
+        out = vth_typed(
+            home, "runs", "export", data["run_id"], "--what", what, "-o", str(target), **env
+        )
+        assert out.returncode == 0, out.stdout + out.stderr
         tables[what] = target.read_bytes()
     return data_of(data), tables
 

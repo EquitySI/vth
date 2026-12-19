@@ -42,6 +42,16 @@ def _remote(env: Env) -> bool:
     return gateway == "remote" or origin_of(os.environ) == "remote"
 
 
+def _typed_word(option: str, short: str, value: Path) -> str:
+    """The word of this process's argv that gave the path ``value`` (``-o FILE``, ``--out=FILE``
+    or ``-oFILE``; Typer keeps ``./x`` as ``x``), else ``str(value)``."""
+    for word in sys.argv[1:]:
+        for form in (word, word.removeprefix(f"{option}="), word.removeprefix(short)):
+            if form and Path(form) == value:
+                return word
+    return str(value)
+
+
 def _ended_dead_runs(env: Env) -> Any:
     """The store, once every run whose process died is marked interrupted (Spec 12 section
     5.1). Only ``runs list`` and ``runs show`` of the ``runs`` commands do this."""
@@ -365,6 +375,9 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Write one table of a run (or the whole result) to a file or stdout."""
+        if out is not None:  # a file only on a person's own terminal; stdout for every caller
+            fix = "Leave out --out to get it on stdout, or run: vth runs export RUN_ID -o FILE"
+            c.local_file(_typed_word("--out", "-o", out), "--out", "FILE", fix)
         if fmt is None:
             suffix = out.suffix.lstrip(".").lower() if out is not None else ""
             fmt = suffix if suffix in FORMATS else "csv"

@@ -238,9 +238,9 @@ def work(home: Path, tmp_path: Path) -> tuple[Path, Path]:
 def test_the_user_writes_the_file_with_minus_o(home: Path, work: tuple[Path, Path]) -> None:
     cwd, out = work
 
-    done = _vth(home, _argv(["-o", "OUT"], str(out / "a.json")), bot=None, cwd=cwd)
+    done = _vth(home, _argv(["-o", "OUT"], str(out / "a.json")), bot=None, cwd=cwd, typed=True)
 
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 0, done.stdout + done.stderr
     assert _files(out) == [out / "a.json"]
 
 

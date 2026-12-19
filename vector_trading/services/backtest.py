@@ -20,6 +20,8 @@ from vector_trading.services import instruments as instruments_service
 from vector_trading.services import ohlcv, parity, universe
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
+from vector_trading.services.run_reuse import never_reuse as never_reuse
+from vector_trading.services.run_reuse import unsafe_run
 from vector_trading.services.series import downsample
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store, new_run_id
@@ -251,12 +253,6 @@ def operators_problem(inputs: dict[str, Any] | None) -> str | None:
     return str(value["unidentified"]) if isinstance(value, dict) else None
 
 
-def never_reuse(run: dict[str, Any] | None) -> bool:
-    """A stored run with the never-reuse mark or without readable diagnostics (fail closed)."""
-    diagnostics = (run or {}).get("diagnostics")
-    return not isinstance(diagnostics, dict) or "reuse" in diagnostics
-
-
 def _iso(value: Any) -> Any:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(value, datetime) else value
 
@@ -439,6 +435,7 @@ def run_backtest(
 
     With ``reuse`` a stored run is looked up by ``config_hash`` first, and when a succeeded one
     exists its result is returned with ``reused: True`` and nothing runs (Spec 12 section 5.2).
+    A run with ``unsafe_imports`` always runs and is stored with the never-reuse mark.
     A ``results`` mapping receives the ``BacktestResult`` as ``"main"`` (the public
     ``backtest()``); the returned dict is the same with or without it.
     """
@@ -479,7 +476,7 @@ def run_backtest(
         key = config_key({**inputs, "params": params, "split": None})
     except Exception as exc:  # recorded as the run's failure below
         failure = exc
-    if reuse and save and key is not None:
+    if reuse and save and key is not None and unsafe_run(request) is None:
         found = _reused(store, key[0], params)
         if found is not None:
             report("done", 100.0, f"reused run {found['run_id']}")
@@ -533,7 +530,7 @@ def run_backtest(
         report("store", 90.0, "")
         warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
-        changed = operators_changed((inputs or {}).get("operators"), run_id)
+        changed = operators_changed((inputs or {}).get("operators"), run_id) or unsafe_run(request)
         if changed:
             diagnostics["reuse"] = f"never: {changed}"
         texts: dict[int, _Texts] = {}
