@@ -24,6 +24,8 @@ from vector_trading.services import data as data_service
 from vector_trading.services import downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources.base import Bar, Source, StreamBar
+from vector_trading.services.sources.synthetic import SyntheticSource
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -279,6 +281,69 @@ def test_sync_puts_older_datasets_into_the_store(settings: Settings) -> None:
     assert ohlcv.catalog(settings)["rows"] == 0
     out = downloads.sync_ohlcv(settings)
     assert out["datasets"] == ["syn"] and ohlcv.catalog(settings)["rows"] == out["rows_added"] > 0
+
+
+class _Pushed(Source):
+    """A vendor that pushes the given batches of 1d bars."""
+
+    id = "synthetic"
+    streams = True
+    markets = SyntheticSource.markets
+
+    def __init__(self, batches: list[list[StreamBar]]) -> None:
+        super().__init__()
+        self.batches = batches
+
+    def stream(self, market: Any, symbols: list[str], interval: str, cancel: Any) -> Any:
+        yield from self.batches
+
+
+def test_the_live_feed_writes_through_append_bars_and_never_before_the_first_bar(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading import _core
+    from vector_trading.extensions import contracts
+
+    downloads.run_download(
+        settings,
+        {"source": "synthetic", "market": "random-walk", "symbols": ["ALPHA"], "interval": "1d",
+         "start": "2024-01-10", "end": "2024-02-01", "dataset_id": "feed"},
+    )  # fmt: skip
+    target = settings.data_dir / "feed.parquet"
+    before = data_service._read(target)
+    first, last = before["datetime"].min(), before["datetime"].max()
+    assert isinstance(first, datetime) and isinstance(last, datetime)
+
+    def push(end: datetime, close: float) -> StreamBar:
+        return StreamBar("ALPHA", "1d", Bar(end, close, close + 1, close - 1, close, 7.0))
+
+    early, closed = push(first - timedelta(days=3), 50.0), push(last + timedelta(days=1), 60.0)
+    forming = push(last + timedelta(days=2), 70.0)
+    written: list[str] = []
+    real = contracts.append_bars
+
+    def spy(dataset_id: str, updates: Any, **options: Any) -> int:
+        written.append(dataset_id)
+        return real(dataset_id, updates, **options)
+
+    monkeypatch.setattr(contracts, "append_bars", spy)
+    events: list[tuple[str, dict[str, Any]]] = []
+    out = downloads.run_stream(
+        settings, "feed", downloads.read_meta(settings, "feed") or {},
+        _Pushed([[early, closed, forming]]), _core.CancelToken(),
+        lambda kind, payload: events.append((kind, payload)), flush_every=0.0,
+        quote_every=60.0, clock=lambda: last + timedelta(days=1, hours=1), max_batches=1,
+    )  # fmt: skip
+
+    assert written == ["feed"]
+    after = data_service._read(target)
+    assert after.height == before.height + 1 and out["new_bars"] == 1
+    assert after["datetime"].min() == first  # the early update did not extend it backwards
+    assert after.filter(pl.col("datetime") == closed.bar.end)["close"].to_list() == [60.0]
+    assert forming.bar.end not in after["datetime"].to_list()
+    store = ohlcv.select(settings, {"instruments": ["ALPHA"], "interval": "1d"}).collect()
+    assert closed.bar.end in store["datetime"].to_list()
+    assert forming.bar.end not in store["datetime"].to_list()
 
 
 # ---- routes ----------------------------------------------------------------------------------
