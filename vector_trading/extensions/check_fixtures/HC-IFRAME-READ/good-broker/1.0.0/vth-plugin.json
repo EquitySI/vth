@@ -1,0 +1,17 @@
+{
+  "schema": "vth.plugin.v1",
+  "name": "demo",
+  "title": "Demo chart",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "icon": "chart",
+  "host_api": 3,
+  "permissions": [
+    "market.read",
+    "broker.read",
+    "system.read",
+    "usage.read"
+  ],
+  "connect": [],
+  "sends": "Nothing: it reads the numbers of this computer and keeps them here."
+}

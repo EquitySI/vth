@@ -1,4 +1,5 @@
-"""The worker plugin rules of the community checker (``check.py``, Spec 41 section 8.8).
+"""The runtime rules of a plugin in the community checker (``check.py``, Spec 41 sections 8.6 to
+8.8).
 
 A version whose ``vth-plugin.json`` says ``runtime: worker`` is one classic script the host runs in
 a Web Worker with no document. The hard-code step reads it without running it (``HC-WORKER-BUNDLE``:
@@ -10,6 +11,10 @@ it in the worker mock host (``check_worker_host.HOST_SOURCE``, Node ``worker_thr
 when those rules pass: the host's findings are ``CON-PLUGIN`` and every view it draws is
 validated against ``vth.view.v1`` (``view.validate_view``), a refused one being ``HC-VIEW``.
 ``--static`` runs no author code, so it skips the mock host.
+
+An iframe version (the default runtime) of an owner other than the official one may not list
+``system.read``, ``usage.read`` or ``broker.read`` (``HC-IFRAME-READ``): the host serves them to
+such a plugin only as a worker, and ``broker.read`` only to the official owner.
 """
 
 from __future__ import annotations
@@ -48,6 +53,8 @@ __all__ = [
 #: the entry alone.
 _LOADED: Final = (".js", ".mjs", ".cjs", ".html", ".htm", ".css", ".wasm")
 _HOST_TIMEOUT: Final = 30
+#: The permissions an iframe plugin holds only when its owner is the official one (HC-IFRAME-READ).
+_IFRAME_OFFICIAL: Final = ("system.read", "usage.read", "broker.read")
 #: The ``HC-VIEW`` findings kept per version: a broken tree usually repeats on every render.
 _VIEW_ISSUES_MAX: Final = 10
 _GLOBAL = r"(?<![\w$.])(?:(?:self|globalThis)\s*\.\s*)?"
@@ -134,8 +141,7 @@ def worker_findings(path: str, text: str, *, connect: bool) -> list[Finding]:
     return sorted(set(out))
 
 
-def worker_versions(subject: Subject) -> dict[str, JsPluginManifest]:
-    """The versions of a plugin entry whose manifest parses and says ``runtime: worker``."""
+def _versions(subject: Subject, runtime: str) -> dict[str, JsPluginManifest]:
     if subject.type != "plugin":
         return {}
     out: dict[str, JsPluginManifest] = {}
@@ -144,9 +150,14 @@ def worker_versions(subject: Subject) -> dict[str, JsPluginManifest]:
             manifest = parse_js_manifest(subject.files.text(f"{version}/vth-plugin.json") or "")
         except ConfigError:
             continue
-        if manifest.runtime == "worker":
+        if manifest.runtime == runtime:
             out[version] = manifest
     return out
+
+
+def worker_versions(subject: Subject) -> dict[str, JsPluginManifest]:
+    """The versions of a plugin entry whose manifest parses and says ``runtime: worker``."""
+    return _versions(subject, "worker")
 
 
 def worker_file(subject: Subject, path: str) -> bool:
@@ -195,13 +206,40 @@ def _broker(subject: Subject, version: str, manifest: JsPluginManifest) -> list[
     ]  # fmt: skip
 
 
+def _iframe_read(subject: Subject, version: str, manifest: JsPluginManifest) -> list[Finding]:
+    """``HC-IFRAME-READ``: ``system.read``, ``usage.read`` or ``broker.read`` in an iframe plugin
+    of another owner than the official one (Spec 41 sections 8.6 and 8.7). The host serves these
+    to such a plugin only when it runs as a worker (``broker.read``: to the official owner only),
+    so the checker refuses the version rather than let it install and get ``PERMISSION``."""
+    if subject.official:
+        return []
+    out: list[Finding] = []
+    for permission in _IFRAME_OFFICIAL:
+        if permission not in manifest.permissions:
+            continue
+        fix = (
+            "it is for official plugins only; remove it."
+            if permission == "broker.read"
+            else "an iframe plugin holds it only when its owner is the official one; make the "
+            "plugin a worker (runtime worker, host API 4) or remove it."
+        )
+        out.append(
+            Finding(f"{version}/vth-plugin.json", 0, "HC-IFRAME-READ",
+                    f"lists {permission} in an iframe plugin of {subject.owner}: {fix}")
+        )  # fmt: skip
+    return out
+
+
 def worker_hardcode(subject: Subject) -> list[Finding]:
-    """``HC-WORKER-BUNDLE``, ``HC-WORKER-DOM``, ``HC-WORKER-BROKER`` and the worker half of
-    ``HC-NET``."""
+    """The runtime rules of a plugin's manifest and code: ``HC-WORKER-BUNDLE``,
+    ``HC-WORKER-DOM``, ``HC-WORKER-BROKER`` and the worker half of ``HC-NET`` for a worker
+    version, ``HC-IFRAME-READ`` for an iframe version."""
     out: list[Finding] = []
     for version, manifest in sorted(worker_versions(subject).items()):
         out.extend(_version_hardcode(subject, version, manifest))
         out.extend(_broker(subject, version, manifest))
+    for version, manifest in sorted(_versions(subject, "iframe").items()):
+        out.extend(_iframe_read(subject, version, manifest))
     return out
 
 
