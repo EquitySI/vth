@@ -792,3 +792,43 @@ def test_json_prints_exactly_one_document_and_no_json_on_stderr(
     if (SCHEMAS / f"{schema_id}.json").exists():
         problems = _problems(schema_id, document)
         assert not problems, f"{name}: {problems}"
+
+
+#: An alpha that prints while it runs (BACK-39): what it prints goes to stderr.
+LOUD = "loud: evaluating the alpha"
+LOUD_SOURCE = f'''from vector_trading import DataFrame, Series, register_alpha
+
+
+@register_alpha("loud_momentum", description="Prints while it runs")
+def loud_momentum(df: DataFrame, lookback: int = 20) -> Series:
+    print("{LOUD}")
+    return (df["close"].pct_change(lookback) > 0.0) * 1.0
+'''
+LOUD_RUNS: dict[str, tuple[str, ...]] = {
+    "backtest": ("-a", "loud_momentum", "-d", "sample_panel"),
+    "check": ("-a", "loud_momentum", "-d", "sample_panel"),
+    "compare": ("-a", "loud_momentum", "-d", "sample_panel"),
+    "optimize": ("-a", "loud_momentum", "-d", "sample_panel", "-g", "lookback=10..30:5", "-j", "2"),
+    "signal": ("-a", "loud_momentum", "-d", "sample_panel"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(LOUD_RUNS))
+def test_an_alpha_that_prints_leaves_one_json_document(name: str, fresh: Cli) -> None:
+    (fresh.home / "alphas" / "loud_momentum.py").write_text(LOUD_SOURCE, encoding="utf-8")
+    result = fresh(*name.split(), *LOUD_RUNS[name])
+    assert result.stdout.count("\n") == 1, f"{name}: {result.stdout[:300]}"
+    document = json.loads(result.stdout)
+    assert document["ok"] is True, result.stdout[:300] + result.stderr[-300:]
+    assert document["schema"] == REGISTRY[name].schema
+    assert LOUD not in result.stdout
+
+
+def test_ndjson_of_a_threaded_sweep_stays_json_when_the_alpha_prints(fresh: Cli) -> None:
+    (fresh.home / "alphas" / "loud_momentum.py").write_text(LOUD_SOURCE, encoding="utf-8")
+    argv = ["optimize", *LOUD_RUNS["optimize"], "--ndjson", "--home", str(fresh.home)]
+    result = fresh.runner.invoke(app, argv)
+    assert result.exit_code == 0, result.stdout[-300:] + result.stderr[-300:]
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    assert events[-1]["event"] == "result"
+    assert LOUD in result.stderr

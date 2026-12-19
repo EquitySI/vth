@@ -16,19 +16,24 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.errors import ConnectorNotFound
-from vector_trading.connectors.service import AccountRef, ConnectorService
+from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.context import Context, get_context
 from vector_trading.services import connector_venues
+from vector_trading.services.alert_check import connector_alerts
+from vector_trading.services.alerts import AlertStore
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
 
 
 def get_service(request: Request, ctx: Context = Depends(get_context)) -> ConnectorService:
-    """The one service of the application; built on first use from the application home."""
+    """The one service of the application; built on first use from the application home. A halt
+    or a lost sign-in it meets is recorded as an alert of the home (Spec 30 section 14.5), for
+    these routes and for the plugin broker reads, which share it."""
     service: ConnectorService | None = getattr(request.app.state, "connectors", None)
     if service is None:
-        service = ConnectorService(ctx.settings.home)
+        on_alert = connector_alerts(AlertStore(ctx.settings.db_path, utc_now))
+        service = ConnectorService(ctx.settings.home, on_alert=on_alert)
         request.app.state.connectors = service
     return service
 
