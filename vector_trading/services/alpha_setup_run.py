@@ -151,7 +151,8 @@ def _dataset(settings: Settings, spec: dict[str, Any], setup: dict[str, Any]) ->
     """The dataset a cell reads: the named one, else the recipe's panel built at the setup's bar
     when it is not the recipe's own (``None``: the backtest builds the recipe's own)."""
     if spec["dataset"] is not None or setup["bar"] == spec["time"]["bar"] or spec["legs"]:
-        return spec["dataset"]  # type: ignore[no-any-return]
+        named: str | None = spec["dataset"]
+        return named
     from vector_trading.services import alpha_setup_align
 
     return alpha_setup_align.dataset_at(settings, spec["name"], setup["bar"])

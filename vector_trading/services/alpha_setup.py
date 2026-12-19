@@ -453,7 +453,8 @@ def _start(spec: dict[str, Any], bar: str) -> str | None:
     """The first start at ``bar``: the later of the SPEC's and the first with the warmup filled."""
     time = spec["time"]
     if bar == time["bar"] or not time["data_start"]:
-        return time["start"]  # type: ignore[no-any-return]
+        start: str | None = time["start"]
+        return start
     first = first_start(time["data_start"], time["warmup_bars"], bar)
     return max(time["start"] or first, first)
 
