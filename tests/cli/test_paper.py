@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from vector_trading import _core, ta
+from vector_trading.cli.commands.paper import evidence_text
 from vector_trading.errors import CancelledError, PaperError
 from vector_trading.host import registry
 from vector_trading.services import paper
@@ -340,3 +341,32 @@ def test_paper_start_needs_the_lookback_in_the_history_and_the_buffer(
     message = history.json()["error"]["message"]
     assert "obv_declared needs 272 bars of history and 'short' has 120" in message
     assert not (home / "data" / "paper.sqlite3").exists()
+
+
+# -- what a paper start of a strategy version shows first (Spec 40 section 10.3) -----------------
+
+
+def test_a_version_start_prints_its_three_blocks_and_every_warning() -> None:
+    block = {"total_return": 0.12, "sharpe_ratio": 1.1, "max_drawdown": -0.08}
+    shown = {
+        "strategy": {"name": "blend", "version": 3},
+        "reproducible": "reproduced on engine 1.0.0 by run r_1, 2026-12-01T00:00:00Z",
+        "metrics": {
+            "out_of_sample": block,
+            "in_sample": {**block, "sharpe_ratio": 2.0},
+            "equal_weight": {**block, "sharpe_ratio": 0.9},
+        },
+        "warnings": [
+            {"severity": "warning", "code": "oos_below_half", "message": "half of in-sample"},
+            {"severity": "note", "code": "short_oos", "message": "a short period"},
+        ],
+    }
+
+    text = evidence_text(shown)
+
+    assert "blend@3" in text and "reproduced on engine 1.0.0" in text
+    for name in ("out of sample", "in sample", "equal weight"):
+        assert name in text
+    assert "Sharpe 2.00" in text and "Sharpe 0.90" in text
+    assert "oos_below_half: half of in-sample" in text and "short_oos: a short period" in text
+    assert "Warnings: none" in evidence_text({**shown, "warnings": []})

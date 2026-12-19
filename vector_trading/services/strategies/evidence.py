@@ -21,7 +21,8 @@ from typing import Any
 import vector_trading
 from vector_trading.services import alpha_sources, paper, strategy_run
 from vector_trading.services.settings import Settings
-from vector_trading.services.strategies import db, decide
+from vector_trading.services.strategies import db, decide, versions
+from vector_trading.services.strategies.errors import StrategyGate
 
 #: The gate numbers of section 12. A home may raise them, never lower them.
 DEFAULTS: dict[str, float] = {
@@ -132,6 +133,30 @@ def reproducible(conn: sqlite3.Connection, ref: str) -> tuple[bool, str]:
         f"Reproducible: {ref} was reproduced on engine {found} (run {run_id}), "
         f"and today's engine is {engine}. {how}"
     )
+
+
+#: The metric blocks a paper start shows, in this order (Spec 40 section 10.3).
+BLOCKS = ("out_of_sample", "in_sample", "equal_weight")
+
+
+def before_paper(settings: Settings, ref: str) -> dict[str, Any]:
+    """What a paper session of ``NAME@V`` shows before it starts (Spec 40 section 10.3): its
+    ``reproducible`` gate, its out-of-sample, in-sample and equal-weight blocks and every
+    warning. A version that is not reproducible on today's engine is refused."""
+    name, number = versions.parse_ref(ref)
+    with db.connect(settings) as conn:
+        row = db.version(conn, name, number)
+        ok, words = reproducible(conn, f"{name}@{number}")
+    if not ok:
+        raise StrategyGate(f"A gate fails: {words}", [("reproducible", words)])
+    pins = row["pins"]
+    metrics = pins["metrics"] or {}
+    return {
+        "strategy": {"name": name, "version": number},
+        "reproducible": words,
+        "metrics": {key: metrics[key] for key in BLOCKS if metrics.get(key) is not None},
+        "warnings": list(pins["warnings"]),
+    }
 
 
 # -- stages ------------------------------------------------------------------------------------
