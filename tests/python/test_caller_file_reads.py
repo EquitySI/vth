@@ -763,6 +763,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("worker", "stdio"): "a switch for its own stdin and stdout; opens no file; gateway=False (NEXT-26)",
     ("alphas new", "data"): "@FILE: common._option_file (issue 456)",
     ("alphas setup", "profile"): "a listed profile id only; any other value is a refused check (UX-08g)",
+    ("alphas setup", "leg_profile"): "LEG=ID, a listed profile id only; any other is a refused check (UX11-04)",
     ("alphas save", "data"): "@FILE: common._option_file (NEXT-27; tests/python/test_alpha_universe.py)",
     ("data query", "filters"): "@FILE: common._option_file (issue 456)",
     ("data download", "legs"): "@FILE: common._option_file (issue 456)",

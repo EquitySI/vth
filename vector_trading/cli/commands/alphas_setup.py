@@ -14,17 +14,31 @@ from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+from vector_trading.intervals import seconds as bar_seconds
 
 __all__ = ["add"]
 
 SCHEMA = "vt.alphas.setup.v1"
 MODES = ("one", "grid")
+#: The value of ``--grid`` and ``--profile`` that sends an empty grid or no profile.
+NONE = "none"
+
+
+def _none(option: str, items: list[str] | None) -> bool:
+    """Whether ``items`` is the one word ``none``; ``none`` beside another value is refused."""
+    if not items or NONE not in items:
+        return False
+    if len(items) > 1:
+        raise ConfigError(f"{option} none takes no other {option}.")
+    return True
 
 
 def _grid(items: list[str] | None) -> dict[str, tuple[float, float]] | None:
-    """``name=from..to`` options as a dict; ``None`` when none is given."""
+    """``name=from..to`` options as a dict; ``None`` when none is given, empty for ``none``."""
     if not items:
         return None
+    if _none("--grid", items):
+        return {}
     out: dict[str, tuple[float, float]] = {}
     for item in items:
         name, sep, span = item.partition("=")
@@ -51,6 +65,28 @@ def _values(items: list[str] | None) -> dict[str, str]:
     return out
 
 
+def _legs(profiles: list[str] | None, leverages: list[str] | None) -> dict[str, dict[str, Any]]:
+    """``--leg-profile LEG=ID`` and ``--leg-leverage LEG=X`` as leg id to what replaces."""
+    out: dict[str, dict[str, Any]] = {}
+    for option, key, items in (
+        ("--leg-profile", "profile", profiles),
+        ("--leg-leverage", "leverage", leverages),
+    ):
+        for item in items or []:
+            leg, sep, raw = item.partition("=")
+            word = "ID" if key == "profile" else "X"
+            if not sep or not leg.strip() or not raw.strip():
+                raise ConfigError(f"{option} takes LEG={word}, got {item!r}.")
+            value: Any = raw.strip()
+            if key == "leverage":
+                try:
+                    value = float(value)
+                except ValueError:
+                    value = math.nan
+            out.setdefault(leg.strip(), {})[key] = value
+    return out
+
+
 def _bounds(param: dict[str, Any]) -> str:
     if param["min"] is None:
         return "-"
@@ -66,7 +102,8 @@ def _spec_text(data: dict[str, Any]) -> str:
             ("alpha", spec["name"]),
             ("declared", "yes" if spec["declared"] else "no (parameters and data only)"),
             ("data", ", ".join(d["name"] for d in spec["datasets"]) or "none"),
-            ("period", f"{time['start']} to {time['end']} ({time['bar']} bars)"),
+            ("period", f"{data['setup']['start']} to {data['setup']['end']}"),
+            ("bar", f"{data['setup']['bar']} (bars: {', '.join(time['bars'])})"),
             ("warmup", f"{time['warmup_bars']} bars"),
             ("profiles", ", ".join(data["setup"]["profiles"]) or "none"),
             ("symbols", ", ".join(data["setup"]["symbols"])),
@@ -127,16 +164,30 @@ def add(alphas_app: typer.Typer) -> None:
         param: c.Param = None,
         grid: Annotated[
             list[str] | None,
-            typer.Option("--grid", help="A parameter's grid, name=from..to (repeat)."),
+            typer.Option(
+                "--grid", help="A parameter's grid, name=from..to (repeat); none: no grid."
+            ),
         ] = None,
         profile: Annotated[
-            list[str] | None, typer.Option("--profile", "-p", help="A profile (repeat).")
+            list[str] | None,
+            typer.Option("--profile", "-p", help="A profile (repeat); none: no profile."),
         ] = None,
         symbol: Annotated[
             list[str] | None, typer.Option("--symbol", help="A symbol of the matrix (repeat).")
         ] = None,
         start: c.From = None,
         end: c.To = None,
+        bar: Annotated[
+            str | None, typer.Option("--bar", help="The bar of the run, one of the spec's bars.")
+        ] = None,
+        leg_profile: Annotated[
+            list[str] | None,
+            typer.Option("--leg-profile", help="A leg's profile id, LEG=ID (repeat)."),
+        ] = None,
+        leg_leverage: Annotated[
+            list[str] | None,
+            typer.Option("--leg-leverage", help="A leg's leverage, LEG=X (repeat)."),
+        ] = None,
         mode: Annotated[str, typer.Option("--mode", help="one (the values) or grid.")] = "one",
         run: Annotated[bool, typer.Option("--run", help="Run the matrix.")] = False,
         confirm: Annotated[
@@ -148,15 +199,19 @@ def add(alphas_app: typer.Typer) -> None:
 
         if mode not in MODES:
             raise ConfigError("--mode must be one or grid.")
-        spec = alpha_setup.resolve(env.settings, name, dataset)
+        if bar is not None:
+            bar_seconds(bar)
+        spec = alpha_setup.resolve(env.settings, name, dataset, bar)
         setup = alpha_setup.setup_of(
             spec,
             values=_values(param),
             grid=_grid(grid),
             start=start,
             end=end,
-            profiles=profile,
+            profiles=[] if _none("--profile", profile) else profile,
             symbols=symbol,
+            bar=bar,
+            legs=_legs(leg_profile, leg_leverage),
         )
         plan = alpha_setup.plan(spec, setup, mode)
         checks = alpha_setup_checks.checks(spec, setup, mode)

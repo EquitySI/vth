@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vector_trading.errors import ConfigError
+from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.services.alpha_setup import HARD_CAP, SOFT_CAP, first_start, plan
 
 
@@ -31,8 +32,11 @@ class _Checks:
     def __init__(self) -> None:
         self.out: list[dict[str, str]] = []
 
-    def refuse(self, check_id: str, kind: str, text: str) -> None:
-        self.out.append({"id": check_id, "kind": kind, "severity": "refused", "text": text})
+    def refuse(self, check_id: str, kind: str, text: str, reason: str | None = None) -> None:
+        check = {"id": check_id, "kind": kind, "severity": "refused", "text": text}
+        if reason is not None:
+            check["reason"] = reason
+        self.out.append(check)
 
     def flag(self, check_id: str, kind: str, text: str) -> None:
         self.out.append({"id": check_id, "kind": kind, "severity": "flagged", "text": text})
@@ -83,6 +87,28 @@ def _data(spec: dict[str, Any], found: _Checks) -> None:
             )
 
 
+def _coarser(size: Any, bar: str) -> bool:
+    return INTERVAL_SECONDS.get(size, 0) > INTERVAL_SECONDS.get(bar, 0) > 0
+
+
+def _bar(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> None:
+    bar, bars = setup["bar"], spec["time"]["bars"]
+    if bar not in bars:
+        found.refuse(
+            "bar", "bar", f"Bar {bar} is not one this data can run at. Bars: {', '.join(bars)}."
+        )
+        return
+    for dataset in spec["datasets"]:
+        if dataset["alignment"] is None and _coarser(dataset["bar"], bar):
+            found.refuse(
+                f"alignment:{dataset['name']}",
+                "alignment",
+                f"{dataset['name']} has no alignment rule for the {bar} bars: "
+                f"{dataset['dropped_bars']} bars would be dropped, never filled forward. "
+                "Declare a clock (align_to) in the code.",
+            )
+
+
 def _dates(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> None:
     time = spec["time"]
     if setup["start"] is None and setup["end"] is None and not spec["datasets"]:
@@ -106,7 +132,7 @@ def _dates(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> None:
         )
         return
     if time["data_start"]:
-        first = first_start(time["data_start"], time["warmup_bars"], time["bar"])
+        first = first_start(time["data_start"], time["warmup_bars"], setup["bar"])
         if setup["start"] < first:
             found.refuse(
                 "warmup",
@@ -119,7 +145,9 @@ def _dates(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> None:
 def _profiles(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> None:
     by_name = {p["name"]: p for p in spec["profiles"]}
     targets = {t["id"]: t for t in spec["targets"]}
-    for leg in spec["legs"]:
+    chosen = {leg["id"]: leg for leg in setup["legs"]}
+    for declared in spec["legs"]:
+        leg = {**declared, **chosen.get(declared["id"], {})}
         target = targets[leg["target"]]
         if target["kind"] == "perp" and leg["funding"] is None:
             found.refuse(
@@ -141,6 +169,7 @@ def _profiles(spec: dict[str, Any], setup: dict[str, Any], found: _Checks) -> No
                 "leverage",
                 f"Leverage {_fmt(leg['leverage'])}x on {leg['side']} {target['symbol']} is above "
                 f"the {_fmt(profile['leverage_cap'])}x cap of profile {profile['name']}.",
+                "above_cap",
             )
     if spec["legs"]:
         return
@@ -191,6 +220,7 @@ def checks(spec: dict[str, Any], setup: dict[str, Any], mode: str) -> list[dict[
     """Every refusal and flag of ``setup``, in the order the Setup tab lists them."""
     found = _Checks()
     _data(spec, found)
+    _bar(spec, setup, found)
     _dates(spec, setup, found)
     _profiles(spec, setup, found)
     _bounds(spec, setup, found)

@@ -49,8 +49,9 @@ def _record(
         "params": params,
         "start": setup["start"],
         "end": setup["end"],
-        "bar": spec["time"]["bar"],
+        "bar": setup["bar"],
         "warmup_bars": spec["time"]["warmup_bars"],
+        "legs": setup["legs"],
     }
 
 
@@ -70,12 +71,13 @@ def _backtest(
     cell: dict[str, str],
     params: dict[str, Any],
     cancel: Any,
+    dataset: str | None,
 ) -> dict[str, Any]:
     from vector_trading.services import backtest as backtest_service
 
     request = {
         "alpha": spec["name"],
-        "dataset": spec["dataset"],
+        "dataset": dataset,
         "profile": cell["profile"],
         "params": params,
         "config": {},
@@ -102,6 +104,7 @@ def _book(
     from vector_trading.services import book_run, ohlcv
 
     recipe_dataset = spec["dataset"]
+    profiles = {leg["id"]: leg["profile"] for leg in setup["legs"]}
     legs = []
     for leg in spec["legs"]:
         dataset = leg["dataset"] or recipe_dataset
@@ -113,7 +116,7 @@ def _book(
         legs.append(
             {
                 "id": leg["id"],
-                "profile": leg["profile"],
+                "profile": profiles[leg["id"]],
                 "dataset": dataset,
                 "alpha": spec["name"],
                 "params": params,
@@ -121,7 +124,7 @@ def _book(
             }
         )
     currency = next(
-        (p["currency"] for p in spec["profiles"] if p["name"] == spec["legs"][0]["profile"]), None
+        (p["currency"] for p in spec["profiles"] if p["name"] == legs[0]["profile"]), None
     )
     mapping = {
         "name": spec["name"],
@@ -144,6 +147,16 @@ def _book_end(end: str, data_end: str | None) -> str:
     return last.strftime("%Y-%m-%d")
 
 
+def _dataset(settings: Settings, spec: dict[str, Any], setup: dict[str, Any]) -> str | None:
+    """The dataset a cell reads: the named one, else the recipe's panel built at the setup's bar
+    when it is not the recipe's own (``None``: the backtest builds the recipe's own)."""
+    if spec["dataset"] is not None or setup["bar"] == spec["time"]["bar"] or spec["legs"]:
+        return spec["dataset"]  # type: ignore[no-any-return]
+    from vector_trading.services import alpha_setup_align
+
+    return alpha_setup_align.dataset_at(settings, spec["name"], setup["bar"])
+
+
 def run(
     settings: Settings,
     store: Store,
@@ -161,6 +174,7 @@ def run(
     alpha_setup_checks.refusal(spec, setup, mode, confirm)
     cells = alpha_setup.cells(spec, setup)
     sets = alpha_setup.trials(spec, setup, mode)
+    dataset = _dataset(settings, spec, setup)
     total = len(cells) * len(sets)
     done = 0
     out: list[dict[str, Any]] = []
@@ -183,7 +197,7 @@ def run(
                 if spec["legs"]:
                     result = _book(settings, store, spec, setup, params, cancel)
                 else:
-                    result = _backtest(settings, store, spec, setup, cell, params, cancel)
+                    result = _backtest(settings, store, spec, setup, cell, params, cancel, dataset)
             except CancelledError:
                 raise
             except VectorTradingError as exc:
