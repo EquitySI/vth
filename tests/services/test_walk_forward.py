@@ -495,3 +495,58 @@ def test_api_stores_walk_forward_only_when_given(home: Path, settings: Settings)
         assert job["result"]["summary"]["folds"] == 4
         steps = client.get(f"/api/v1/optimizations/{walked['run_id']}/results").json()
         assert steps["total"] == 2 and steps["steps"][0]["rank"] == 1
+
+
+def _spy_prechecks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, str | None]]:
+    """Record ``(params, last bar of the panel)`` of every pre-check; the real one still runs.
+    The last bar is ``None`` when the pre-check reads the run's whole window itself."""
+    from vector_trading.services import check as check_service
+
+    real = check_service.precheck
+    seen: list[tuple[Any, str | None]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        names = ("settings", "request", "config", "panel", "fingerprint", "cancel", "keep")
+        given = {**dict(zip(names, args, strict=False)), **kwargs}
+        panel = given.get("panel")
+        last = None
+        if panel is not None:
+            last = max(panel["datetime"].to_list()).strftime("%Y-%m-%dT%H:%M:%SZ")
+        seen.append((given["request"].get("params"), last))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(check_service, "precheck", spy)
+    return seen
+
+
+@pytest.mark.integration
+def test_every_fold_s_choice_is_prechecked_on_its_own_test_fold(
+    settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _spy_prechecks(monkeypatch)
+    out = opt.run_optimization(settings, store, _request(grid={"window": [3, 5, 10, 20]}))
+    folds = out["summary"]["walk_forward"]["folds"]
+    assert len({json.dumps(f["params"]) for f in folds}) > 1, "the folds choose different sets"
+
+    assert seen[0] == ({"window": 3}, None), "the first combination, on the whole window"
+    assert seen[1:] == [(f["params"], f["test_end"]) for f in folds]
+    run = store.get_run(out["run_id"])
+    prechecks = run["diagnostics"]["prechecks"]
+    assert [(c.get("fold"), c["index"], c["params"]) for c in prechecks] == [
+        (None, 0, {"window": 3}),
+        *[(f["fold"], f["index"], f["params"]) for f in folds],
+    ]
+    assert all(c["bars"] for c in prechecks)
+
+
+@pytest.mark.integration
+def test_a_fold_without_a_choice_or_a_run_without_the_check_prechecks_no_fold(
+    settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _spy_prechecks(monkeypatch)
+    opt.run_optimization(settings, store, _request(min_trades=10**9))
+    assert seen == [({"window": 3}, None)]
+    seen.clear()
+    out = opt.run_optimization(settings, store, _request(config={"check": False}))
+    assert seen == []
+    assert store.get_run(out["run_id"])["diagnostics"]["prechecks"] == []
