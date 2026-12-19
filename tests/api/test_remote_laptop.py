@@ -8,12 +8,20 @@ idle token never reaches the UI or a command.
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
+import re
+import socket
 import sqlite3
+import ssl
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -22,6 +30,7 @@ from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.server.remote_access import COOKIE_NAME, MARK_MSG
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.settings import load_settings
+from vector_trading.version import __version__
 
 INDEX = "<!doctype html><title>vth web ui</title>"
 MARK = {"X-Requested-By": "vth-web"}
@@ -44,12 +53,12 @@ def _state(app: Any) -> RemoteState:
 
 
 def _pair_laptop(client: TestClient, app: Any, name: str = "Kim's laptop") -> tuple[str, Any]:
-    """Pairs on the sign-in form; returns the cookie's token and the 303 answer."""
+    """Pairs on the sign-in form; returns the cookie's token and the paired page."""
     code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
     resp = client.post(
         "/pair/laptop", data={"code": code.code, "device_name": name}, follow_redirects=False
     )
-    assert resp.status_code == 303, resp.text
+    assert resp.status_code == 200, resp.text
     client.cookies.clear()  # every test names the cookie it sends
     cookie = resp.headers["set-cookie"]
     token = cookie.split(";", 1)[0].removeprefix(f"{COOKIE_NAME}=")
@@ -149,19 +158,21 @@ def test_a_laptop_pairs_on_the_sign_in_page_and_gets_the_ui(tmp_path: Path) -> N
     with TestClient(app) as client:
         page = client.get("/", headers=PAGE)
         assert page.status_code == 401
-        assert "Pair this browser with main" in page.text
+        assert "Pair this laptop with main" in page.text
         assert "default-src 'none'" in page.headers["content-security-policy"]
         assert "<script" not in page.text
         assert page.headers["referrer-policy"] == "same-origin"  # no-referrer sends Origin: null
 
         token, resp = _pair_laptop(client, app)
-        assert resp.headers["location"] == "/"
-        assert resp.content == b""
+        assert "location" not in resp.headers
+        assert "This laptop is paired with main" in resp.text
+        assert "as Kim&#x27;s laptop" in resp.text
+        assert '<a class="button" href="/">Open main</a>' in resp.text
+        assert token not in resp.text and "<script" not in resp.text
         attributes = [part.strip() for part in resp.headers["set-cookie"].split(";")]
         assert attributes[0] == f"{COOKIE_NAME}={token}"
         assert {"HttpOnly", "SameSite=Strict", "Path=/"} <= set(attributes)
         assert "Secure" not in attributes  # plain http here; a TLS server adds it
-        assert token not in resp.headers["location"]
 
         assert client.get("/", headers=_cookie(token)).text == INDEX
         assert client.get("/runs/r_1", headers=_cookie(token)).text == INDEX
@@ -271,7 +282,7 @@ def test_a_revoked_or_idle_laptop_gets_the_sign_in_page_again(tmp_path: Path) ->
         for token in (revoked, idle):
             page = client.get("/", headers={**_cookie(token), **PAGE})
             assert page.status_code == 401
-            assert "Pair this browser with main" in page.text
+            assert "Pair this laptop with main" in page.text
             assert INDEX not in page.text
             call = client.post(
                 "/api/v1/cli", json={"argv": ["version"]}, headers={**_cookie(token), **MARK}
@@ -290,7 +301,8 @@ def test_a_wrong_or_phone_code_pairs_nothing_and_is_rate_limited(tmp_path: Path)
         )
         assert resp.status_code == 401
         assert "set-cookie" not in resp.headers
-        assert "the pairing code is wrong; 4 tries left" in resp.text
+        assert "The code is wrong" in resp.text
+        assert "4 tries left before main stops taking codes" in resp.text
         statuses = [
             client.post(
                 "/pair/laptop",
@@ -336,7 +348,7 @@ def test_no_token_or_code_reaches_the_audit_log(tmp_path: Path) -> None:
         client.get("/", headers=_cookie("y" * 43))
     text = _audit_text(tmp_path)
     lines = [json.loads(line) for line in text.splitlines()]
-    assert {"route": "pair", "status": 303, "ok": True}.items() <= lines[0].items()
+    assert {"route": "pair", "status": 200, "ok": True}.items() <= lines[0].items()
     assert lines[-1]["status"] == 401
     assert token not in text
     assert code.code not in text
@@ -384,14 +396,14 @@ def test_the_sign_in_page_says_whether_the_code_was_used_or_expired(tmp_path: Pa
     with TestClient(app) as client:
         code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
         form = {"code": code.code, "device_name": "x"}
-        assert client.post("/pair/laptop", data=form, follow_redirects=False).status_code == 303
+        assert client.post("/pair/laptop", data=form, follow_redirects=False).status_code == 200
         client.cookies.clear()
         used = client.post("/pair/laptop", data=form, follow_redirects=False)
         with sqlite3.connect(_state(app).store.path) as conn:
             conn.execute("UPDATE pair_codes SET used = 0, expires = '2020-01-01T00:00:00Z'")
         expired = client.post("/pair/laptop", data=form, follow_redirects=False)
-    assert used.status_code == 401 and "was used already" in used.text
-    assert expired.status_code == 401 and "the pairing code expired" in expired.text
+    assert used.status_code == 401 and "The code was used already" in used.text
+    assert expired.status_code == 401 and "The code expired" in expired.text
     audit = [json.loads(line)["code"] for line in _audit_text(tmp_path).splitlines()]
     assert audit[-2:] == ["PAIR_CODE_USED", "PAIR_CODE_EXPIRED"]
 
@@ -423,3 +435,137 @@ def test_a_revoked_laptop_is_told_when_and_its_refusal_is_kept(tmp_path: Path) -
         (device.id, "DEVICE_REVOKED"),
         (device.id, "DEVICE_REVOKED"),
     ]
+
+
+# -- the pairing page: fingerprint, They match / They differ, Pair off, paired (UX11-30) -----------
+
+
+def _tls_app(tmp_path: Path) -> tuple[Any, str, int]:
+    """A remote app over the certificate ``vth serve --remote --tls`` makes, with its
+    ``server.json``; returns the app, the certificate file and a free loopback port."""
+    from vector_trading.services.remote.server_json import write_server_json
+    from vector_trading.services.remote.tls import ensure_tls
+
+    home = tmp_path / "home"
+    cert = ensure_tls(home, ["127.0.0.1"])
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    served = {"host": "127.0.0.1", "port": port, "scheme": "https", "fp": cert.fingerprint}
+    write_server_json(home, served)
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    remote = RemoteConfig(name="main", host="127.0.0.1", port=port)
+    return create_app(settings, remote=remote), str(cert.cert_path), port
+
+
+def _shown_fingerprint(page: str) -> str:
+    found = re.search(r'<span class="whole" translate="no">([0-9A-F:]+)</span>', page)
+    assert found is not None, page
+    return found.group(1)
+
+
+def test_the_shown_fingerprint_is_the_served_certificates(tmp_path: Path) -> None:
+    app, cert_path, port = _tls_app(tmp_path)
+    key_path = str(Path(cert_path).with_name("key.pem"))
+    config = uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="warning",
+        ssl_certfile=cert_path, ssl_keyfile=key_path,
+    )  # fmt: skip
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15.0
+        while not server.started:
+            assert thread.is_alive() and time.monotonic() < deadline
+            time.sleep(0.05)
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE  # the test reads the certificate it is served
+        conn = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=10.0)
+        conn.request("GET", "/", headers=PAGE)
+        resp = conn.getresponse()
+        page = resp.read().decode()
+        assert conn.sock is not None
+        served = conn.sock.getpeercert(binary_form=True)
+        conn.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=15.0)
+    assert resp.status == 401
+    digest = hashlib.sha256(served or b"").hexdigest().upper()
+    assert _shown_fingerprint(page) == ":".join(digest[at : at + 2] for at in range(0, 64, 2))
+    assert f"https://127.0.0.1:{port}" in page
+    assert "Network</dt><dd>This computer, encrypted (TLS)" in page
+
+
+def test_they_differ_sends_nothing_and_only_they_match_opens_the_form(tmp_path: Path) -> None:
+    from vector_trading.server.laptop_page import LAPTOP_PAGE_HEADERS
+
+    with TestClient(_app(tmp_path)) as client:
+        resp = client.get("/runs", headers=PAGE)
+    page = resp.text
+    assert resp.status_code == 401
+    assert [(k, resp.headers[k]) for k, _ in LAPTOP_PAGE_HEADERS] == list(LAPTOP_PAGE_HEADERS)
+    assert "<script" not in page and 'src="' not in page and 'href="http' not in page
+    assert '<a class="button danger" href="#differ">They differ</a>' in page
+    assert '<a class="button" href="#match">They match</a>' in page
+    parts = {
+        name: page.split(f'<div id="{name}">', 1)[1].split('</div>\n<div id="', 1)[0]
+        for name in ("differ", "match")
+    }
+    assert "Stop: do not pair" in parts["differ"] and "Nothing was sent" in parts["differ"]
+    assert "<form" not in parts["differ"] and "<form" not in page.split('<div id="match">')[0]
+    assert page.count("<form") == 1 and '<form method="post" action="/pair/laptop">' in page
+    # The compare step opens the page; the other two show only while targeted.
+    assert "#differ, #match { display: none; }" in page
+    assert "#differ:target ~ #compare, #match:target ~ #compare { display: none; }" in page
+    # Plain HTTP: no fingerprint, and the page says so.
+    assert "No fingerprint to compare" in page and 'class="whole"' not in page
+    assert "Address</dt><dd>http://127.0.0.1:8765</dd>" in page
+    assert f"Version</dt><dd>{__version__}</dd>" in page
+
+
+def test_pair_is_off_until_retry_after_then_a_code_pairs(tmp_path: Path) -> None:
+    from vector_trading.services.remote.pairing import RateLimiter
+
+    now = [1000.0]
+    app = _app(tmp_path)
+    _state(app).rate_limiter = RateLimiter(clock=lambda: now[0])
+    wrong = {"code": "AAAA-AAAA", "device_name": "Desk <b>"}
+    with TestClient(app) as client:
+        answers = [client.post("/pair/laptop", data=wrong) for _ in range(5)]
+        reload = client.get("/", headers=PAGE)
+        refused = client.post("/pair/laptop", data=wrong)
+        now[0] += 61
+        after = client.get("/", headers=PAGE)
+        token, paired = _pair_laptop(client, app)
+    assert "1 try left" in answers[3].text and '<button type="submit">Pair' in answers[3].text
+    last = answers[4]
+    assert (last.status_code, last.headers["retry-after"]) == (401, "60")
+    assert "Too many tries: wait 60 s" in last.text and "Pair is off for 60 s." in last.text
+    assert '<button type="submit" disabled>Pair</button>' in last.text
+    assert '<meta http-equiv="refresh" content="60; url=/pair/laptop#match">' in last.text
+    assert 'value="Desk &lt;b&gt;"' in last.text  # the typed name, escaped
+    assert "#differ, #compare { display: none; }" in last.text  # opens on the code step
+    assert reload.status_code == 401 and "disabled>Pair</button>" in reload.text
+    assert '<meta http-equiv="refresh" content="60; url=/pair/laptop">' in reload.text
+    assert refused.status_code == 429 and "disabled>Pair</button>" in refused.text
+    assert "disabled>Pair" not in after.text and "http-equiv" not in after.text
+    assert paired.status_code == 200 and token
+
+
+def test_the_pages_escape_the_main_name(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(INDEX)
+    settings = load_settings({"VT_HOME": str(tmp_path / "home")}).ensure()
+    remote = RemoteConfig(name='<script>"x"</script>', host="fd7a:115c:a1e0::1", port=8765)
+    app = create_app(settings, web_dist=dist, remote=remote)
+    with TestClient(app) as client:
+        page = client.get("/", headers=PAGE).text
+        code = _state(app).store.create_code(ttl_seconds=300, scope="operator")
+        paired = client.post("/pair/laptop", data={"code": code.code, "device_name": "x"}).text
+    for text in (page, paired):
+        assert "<script" not in text and "&lt;script&gt;&quot;x&quot;&lt;/script&gt;" in text
+    assert "http://[fd7a:115c:a1e0::1]:8765" in page and "VPN, not encrypted" in page

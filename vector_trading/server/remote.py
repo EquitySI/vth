@@ -257,7 +257,7 @@ class RemoteAuthMiddleware:
         note = remote_access.revoked_message(revoked) if revoked else None
         kind = "DEVICE_REVOKED" if revoked else "UNAUTHORIZED"
         if scope["type"] == "http" and page:
-            await remote_access.send_sign_in(send, self.state.config.name, note)
+            await remote_access.send_sign_in(send, self.state, note, client_ip)
         else:
             bearer = [(b"www-authenticate", b"Bearer")]
             details = {"revoked_at": revoked["revoked_at"]} if revoked else None
