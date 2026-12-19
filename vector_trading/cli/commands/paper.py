@@ -80,6 +80,19 @@ def _status_text(data: dict[str, Any]) -> str:
     return render.join(head, members, "Positions\n" + positions, "Recent events\n" + events)
 
 
+def evidence_text(shown: dict[str, Any]) -> str:
+    """What a paper start of a version prints before it starts: the ``reproducible`` gate, the
+    out-of-sample, in-sample and equal-weight blocks and every warning."""
+    from vector_trading.cli.commands.strategies import _blocks_text, _warnings_text
+
+    ref = f"{shown['strategy']['name']}@{shown['strategy']['version']}"
+    return render.join(
+        render.record([("version", ref), ("reproducible", shown["reproducible"])]),
+        _blocks_text(shown["metrics"]),
+        _warnings_text(shown["warnings"]) or "Warnings: none",
+    )
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(paper_app, name="paper")
 
@@ -215,6 +228,14 @@ def add(app: typer.Typer) -> None:
             else:
                 env.event(kind_, **payload)
 
+        if strategy is not None:
+            from vector_trading.services.strategies import evidence
+
+            shown = evidence.before_paper(env.settings, strategy)
+            if env.mode == "text":
+                typer.echo(evidence_text(shown))
+            else:
+                env.event("evidence", **shown)
         stop_live = None
         if live_spec is not None:
             stop_live = paper.start_live_feed(env.settings, live_spec, env.http(), env.notice, poll)

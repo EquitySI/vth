@@ -22,8 +22,10 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services import paper, strategy_run
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
-from vector_trading.services.strategies import versions
+from vector_trading.services.strategies import evidence, versions
+from vector_trading.services.strategies.errors import StrategyGate
 from vector_trading.services.strategies.fit import Job, run_fit
+from vector_trading.services.strategies.reproduce import reproduce
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -74,12 +76,14 @@ def test_the_residual_is_what_the_contributions_leave_of_the_total() -> None:
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A home with version 1 of ``blend`` saved from a fit of the test alphas."""
+    """A home with version 1 of ``blend`` saved from a fit of the test alphas and reproduced."""
     registry.clear()
     root = tmp_path_factory.mktemp("run")
     settings, store = make_home(root)
     fit = run_fit(settings, store, Job(small_request(end="2024-08-20")))
     versions.save(settings, store, fit["run"], "blend", "", "terminal:t")
+    registry.clear()
+    assert reproduce(settings, store, "blend@1")["reproduced"]["ok"] is True
     store.close()
     registry.clear()
     return root
@@ -220,12 +224,46 @@ def test_another_version_needs_a_new_session(saved: tuple[Any, Store]) -> None:
     db = settings.data_dir / "paper.sqlite3"
     fit_run = versions.row_of(settings, "blend@1")["fit_run"]
     versions.save(settings, store, fit_run, "blend", "", "terminal:t")
+    registry.clear()
+    assert reproduce(settings, store, "blend@2")["reproduced"]["ok"] is True
     _session(settings, db)
 
     with pytest.raises(PaperError, match="new-session"):
         _session(settings, db, strategy="blend@2")
     with pytest.raises(ConfigError, match="raise --buffer-bars"):
         _session(settings, settings.data_dir / "small.sqlite3", buffer_bars=3)
+
+
+def test_a_paper_session_needs_a_version_reproduced_on_this_engine(
+    saved: tuple[Any, Store], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, store = saved
+    fit_run = versions.row_of(settings, "blend@1")["fit_run"]
+    versions.save(settings, store, fit_run, "blend", "", "terminal:t")
+    db = settings.data_dir / "paper.sqlite3"
+
+    with pytest.raises(StrategyGate, match="never reproduced") as never:
+        _session(settings, db, strategy="blend@2")
+    assert never.value.problems[0]["field"] == "reproducible"
+    monkeypatch.setattr("vector_trading.__version__", "0.0.0-other")
+    with pytest.raises(StrategyGate, match=r"today's engine is 0\.0\.0-other"):
+        _session(settings, db)
+    assert not db.exists()
+
+
+def test_a_paper_start_shows_the_three_blocks_and_every_warning(
+    saved: tuple[Any, Store],
+) -> None:
+    settings, _ = saved
+    pins = versions.row_of(settings, "blend@1")["pins"]
+
+    shown = evidence.before_paper(settings, "blend@1")
+
+    assert shown["strategy"] == {"name": "blend", "version": 1}
+    assert shown["reproducible"].startswith("reproduced on engine")
+    assert list(shown["metrics"]) == ["out_of_sample", "in_sample", "equal_weight"]
+    assert shown["metrics"] == {key: pins["metrics"][key] for key in shown["metrics"]}
+    assert shown["warnings"] == pins["warnings"]
 
 
 def test_a_state_file_from_before_versions_still_opens(tmp_path: Path) -> None:
@@ -293,7 +331,23 @@ def test_cli_a_version_in_a_backtest_and_a_paper_session(tmp_path: Path) -> None
 
     start = ("paper", "start", "--strategy", "pair@1", "--feed", "dataset:daily")
     limit = ("--max-order-value", "1000000", "--quiet")
-    ok(*start, *limit)
+    refused = pbt(*start, *limit, "--json")
+    assert refused.exit_code == 1, refused.stdout
+    error = json.loads(refused.stdout)["error"]
+    assert error["code"] == "STRATEGY_GATE" and "strategies reproduce pair@1" in error["message"]
+    assert not (tmp_path / "data" / "paper.sqlite3").exists()
+    assert ok("strategies", "reproduce", "pair@1")["reproduced"]["ok"] is True
+    text = pbt(*start, *limit)
+    assert text.exit_code == 0, text.stdout + text.stderr
+    before = text.stdout.split("bar  ")[0]
+    for shown in ("reproduced on engine", "out of sample", "in sample", "equal weight"):
+        assert shown in before
+    pins = versions.row_of(load_settings({"VT_HOME": str(tmp_path)}), "pair@1")["pins"]
+    for warning in pins["warnings"]:
+        assert warning["code"] in before
+    if not pins["warnings"]:
+        assert "Warnings: none" in before
+    ok(*start, *limit, "--new-session")
     status = ok("paper", "status")
     assert status["session"]["strategy"] == {"name": "pair", "version": 1}
     assert sorted(m["alpha"] for m in status["members"]) == sorted(SAMPLES)
