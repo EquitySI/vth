@@ -370,9 +370,13 @@ def codex_events(ev_type: str, item: dict[str, Any]) -> Iterator[dict[str, Any]]
             for c in (listed if isinstance(listed, list) else [])
             if isinstance(c, dict)
         ]
-        state = _codex_state(item, started)
-        yield {"event": "tool", "key": key, "name": "edit", "input": ", ".join(changes),
-               "state": state}  # fmt: skip
+        yield {
+            "event": "tool",
+            "key": key,
+            "name": "edit",
+            "input": ", ".join(changes),
+            "state": _codex_state(item, started),
+        }
     elif kind == "mcp_tool_call":
         name = f"{item.get('server', 'mcp')}.{item.get('tool', 'tool')}"
         yield {
@@ -384,6 +388,10 @@ def codex_events(ev_type: str, item: dict[str, Any]) -> Iterator[dict[str, Any]]
             "output": _mcp_output(item),
         }
     elif kind == "web_search":
-        state = _codex_state(item, started)
-        yield {"event": "tool", "key": key, "name": "web_search", "input": item.get("query"),
-               "state": state}  # fmt: skip
+        yield {
+            "event": "tool",
+            "key": key,
+            "name": "web_search",
+            "input": item.get("query"),
+            "state": _codex_state(item, started),
+        }
