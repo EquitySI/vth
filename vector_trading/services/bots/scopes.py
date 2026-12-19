@@ -601,6 +601,10 @@ FATHER_DENY: frozenset[str] = frozenset(
         "strategies method-templates",
         "strategies returns",
         "live slot",
+        # UX11-38: attached files go to a model provider only when a person attaches them; a
+        # bot reads its own pictures as files.
+        "chat files add",
+        "chat pictures",
     }
 )
 
@@ -842,6 +846,8 @@ _FATHER_BLOCKED_PARAMS: Mapping[str, frozenset[str]] = {
     "paper stop": frozenset({"db"}),
     "paper table": frozenset({"db"}),
     "live drift": frozenset({"db"}),
+    # UX11-38: only a person attaches files, which go to a model provider.
+    "chat send": frozenset({"files"}),
 }
 
 
