@@ -2051,8 +2051,9 @@ class _Real:
 
 def _pip_venv(venv: Path) -> Path:
     """The throwaway venv the real-pip tests install into, with pip in it: ``python -m venv``
-    (it needs ``ensurepip``, which a uv-managed Python may lack), else ``uv venv --seed --offline``. The
-    failure names both, so a machine without either says what setup it needs."""
+    (it needs ``ensurepip``, which a uv-managed Python may lack), else
+    ``uv venv --seed --offline``. The failure names both, so a machine without either says what
+    setup it needs."""
     tried = []
     commands = [[sys.executable, "-m", "venv", str(venv)]]
     uv = shutil.which("uv")
