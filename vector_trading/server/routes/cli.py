@@ -29,7 +29,7 @@ from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.server.routes import cli_jobs
 from vector_trading.server.running import RunningCalls
 from vector_trading.services.job_registry import JOB_ID_RE, REQUEST_ID_RE
-from vector_trading.services.remote import scopes, scopes_nodes
+from vector_trading.services.remote import audit_command, scopes, scopes_nodes
 from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
 
@@ -180,7 +180,7 @@ def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
                     "cli",
                     device_id,
                     client_ip,
-                    command=exc.command or None,
+                    command=audit_command.audit_command(exc.command),
                     status=403,
                     ok=False,
                     code="FORBIDDEN_COMMAND",

@@ -8,6 +8,7 @@ from typing import Literal
 
 from vector_trading.cli import runner
 from vector_trading.services.remote import scopes_refused as refused
+from vector_trading.services.remote.audit_command import resolve
 from vector_trading.services.remote.errors import CommandForbidden
 
 OptionKind = Literal["flag", "int", "str"]
@@ -477,26 +478,11 @@ def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
     if len(argv) > 64 or any(len(elem) > 65536 for elem in argv):
         raise CommandForbidden("", "size")
 
-    # 2. Command path
-    words: list[str] = []
-    for elem in argv:
-        if elem.startswith("-") or any(ch.isspace() for ch in elem):
-            break
-        words.append(elem)
-        if len(words) == 3:
-            break
-
-    matched_path: str | None = None
-    k = 0
-    for length in range(len(words), 0, -1):
-        candidate = " ".join(words[:length])
-        if candidate in runner.REGISTRY:
-            matched_path = candidate
-            k = length
-            break
-
-    if matched_path is None:
-        raise CommandForbidden(" ".join(words), "command")
+    # 2. Command path; an argv that names no command is refused without its words
+    resolved = resolve(argv)
+    if resolved is None:
+        raise CommandForbidden("", "command")
+    matched_path, k = resolved
 
     # 3. Scope
     if matched_path not in rules:
