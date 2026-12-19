@@ -604,7 +604,7 @@ function Footer({ footer, shown, windowed }: { footer: DataFooter; shown: number
   const to = paged ? from + shown - 1 : shown;
   const pages = paged ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const count = new Intl.NumberFormat("en-US");
-  const text = total === 0 ? "No rows" : paged ? `Rows ${count.format(from)} to ${count.format(to)} of ${count.format(total)}` : `${count.format(total)} rows`;
+  const text = total === 0 ? "No rows" : paged ? `Rows ${count.format(from)} to ${count.format(to)} of ${count.format(total)}` : total === 1 ? "1 row" : `${count.format(total)} rows`;
   return (
     <div className={css.footer} role="group" aria-label={t("Pages")}>
       <span className={css.count} aria-live="polite">
@@ -641,9 +641,9 @@ export function CellLine({ children }: { children: ReactNode }) {
 }
 
 /** One line of text cut with an ellipsis. */
-export function CellText({ children, tone, mono, strong, number, icon }: { children: ReactNode; tone?: "muted" | "success" | "danger" | "warning" | undefined; mono?: boolean | undefined; strong?: boolean | undefined; number?: boolean | undefined; icon?: IconName | undefined }) {
+export function CellText({ children, tone, mono, code, strong, number, icon }: { children: ReactNode; tone?: "muted" | "success" | "danger" | "warning" | undefined; mono?: boolean | undefined; /** A command or a path: monospaced, never translated, its whole text said on hover. */ code?: boolean | undefined; strong?: boolean | undefined; number?: boolean | undefined; icon?: IconName | undefined }) {
   return (
-    <span className={css.text} data-tone={tone} data-mono={mono || undefined} data-strong={strong || undefined} data-number={number || undefined} data-icon={icon ? true : undefined}>
+    <span className={css.text} data-tone={tone} data-mono={mono || code || undefined} translate={code ? "no" : undefined} title={code && typeof children === "string" ? children : undefined} data-strong={strong || undefined} data-number={number || undefined} data-icon={icon ? true : undefined}>
       {icon ? <Icon name={icon} size={14} /> : null}
       {icon ? <span className={css.iconText}>{children}</span> : children}
     </span>
@@ -652,9 +652,9 @@ export function CellText({ children, tone, mono, strong, number, icon }: { child
 
 /** A small button in a cell: the row's own action ("Add connection"). Its name is the label and the row's name read after it.
  * Like a name it is a tab stop only when the row has the focus (`tab`), and the arrow keys reach it. */
-export function CellButton({ label, context, icon, onPress, tab = -1, disabled }: { label: string; /** What it is about, read after the label. */ context?: string | undefined; icon?: IconName | undefined; onPress: () => void; tab?: 0 | -1 | undefined; disabled?: boolean | undefined }) {
+export function CellButton({ label, context, icon, onPress, tab = -1, disabled, popup }: { label: string; /** What it is about, read after the label. */ context?: string | undefined; icon?: IconName | undefined; onPress: () => void; tab?: 0 | -1 | undefined; disabled?: boolean | undefined; /** It opens a dialog: said before it is pressed. */ popup?: "dialog" | undefined }) {
   return (
-    <button type="button" className={css.cellButton} tabIndex={tab} disabled={disabled} aria-label={context ? `${label} ${context}` : undefined} onClick={onPress}>
+    <button type="button" className={css.cellButton} tabIndex={tab} disabled={disabled} aria-label={context ? `${label} ${context}` : undefined} aria-haspopup={popup} onClick={onPress}>
       {icon ? <Icon name={icon} size={14} /> : null}
       <span className={css.cellButtonText}>{label}</span>
     </button>

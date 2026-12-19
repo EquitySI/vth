@@ -74,6 +74,11 @@
   padding: 0;
 }
 
+/* The PC scrolls the line sideways only: the line height of the figures made a few pixels of vertical scroll in it. */
+.line[data-platform="pc"] {
+  overflow-y: hidden;
+}
+
 .line[data-size="sm"] {
   gap: var(--space-3);
 }

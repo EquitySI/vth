@@ -8,6 +8,7 @@ import { Icon, type IconName } from "./icons";
 import { returnFocus, useLayer } from "./layers";
 import { Spinner } from "./spinner";
 import css from "./menu.module.css";
+import chipCss from "./statuschip.module.css";
 
 // Every dropdown of the app has one look and one behaviour, from this file: Select (pick a value), Menu (pick an
 // action) and the popup under both. On a phone the popup is a sheet from the bottom edge.
@@ -22,6 +23,8 @@ export interface Option {
   group?: string | undefined;
   /** At the end of the row: how long ago, a short state. */
   hint?: string | undefined;
+  /** At the end of the row: a state chip (a worker's state in "Run on"), its word always written. */
+  chip?: { label: string; tone: "success" | "danger" | "warning" | "info" | "muted"; icon: IconName } | undefined;
 }
 
 /** A search the caller runs (over more than the labels, or on the server): the Select shows what it is given. */
@@ -156,7 +159,7 @@ export interface SelectProps {
   /** ghost: no border until it is pointed at, as a Menu's. */
   look?: "button" | "ghost" | undefined;
   /** The options' names are somebody's own and may be any length (a plugin's): a label shows two lines and the rest is cut; the
-   * whole label stays the option's name. */
+   * whole label stays the option's name. The field is as wide as a popover, not as the page. */
   fit?: boolean | undefined;
 }
 
@@ -288,6 +291,14 @@ export function Select(props: SelectProps) {
               {option.detail ? <span className={css.itemDetail}>{option.detail}</span> : null}
             </span>
             {option.hint ? <span className={css.itemHint}>{option.hint}</span> : null}
+            {option.chip ? (
+              <span className={css.itemChip}>
+                <span className={chipCss.chip} data-tone={option.chip.tone}>
+                  <Icon name={option.chip.icon} size={14} />
+                  <span className={chipCss.word}>{option.chip.label}</span>
+                </span>
+              </span>
+            ) : null}
             {option.value === value ? <Icon name="check" size={14} /> : null}
           </div>
         </div>
@@ -295,7 +306,7 @@ export function Select(props: SelectProps) {
     </div>
   );
   return (
-    <div className={css.field} data-inline={inline || undefined}>
+    <div className={css.field} data-inline={inline || undefined} data-fit={fit || undefined}>
       {inline ? null : (
         <label id={`${id}-label`} className={bare ? css.hidden : css.label} htmlFor={id}>
           {label}

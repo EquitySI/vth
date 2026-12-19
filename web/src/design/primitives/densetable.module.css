@@ -47,6 +47,12 @@
   text-align: end;
 }
 
+/* The PC: 8 px each side of a cell, as every table of the PC; 4 px set the figures of two columns against each other. */
+:global([data-platform="pc"]) .head:not([data-pick]),
+:global([data-platform="pc"]) .cell:not([data-pick]) {
+  padding-inline: var(--space-3);
+}
+
 /* A right-aligned number next to a left-aligned word would read as one: "5 No". */
 .head[data-align="end"] + .head:not([data-align="end"]),
 .cell[data-align="end"] + .cell:not([data-align="end"]) {

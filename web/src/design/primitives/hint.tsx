@@ -16,12 +16,16 @@ export interface HintButtonProps {
   className?: string | undefined;
   /** A press does this as well (a column header that sorts). */
   onPress?: (() => void) | undefined;
+  /** The button is an action that is off: `aria-disabled`, still focusable so the reason is reached. */
+  disabled?: boolean | undefined;
+  /** Data attributes for the look of the button it stands for. */
+  attrs?: Readonly<Record<`data-${string}`, string | boolean | undefined>> | undefined;
 }
 
 /** How long the explanation stays after the pointer leaves, so the pointer can move onto it (WCAG 1.4.13). */
 const GRACE_MS = 120;
 
-export function HintButton({ lines, children, label, className, onPress }: HintButtonProps) {
+export function HintButton({ lines, children, label, className, onPress, disabled, attrs }: HintButtonProps) {
   const id = useId();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -99,6 +103,8 @@ export function HintButton({ lines, children, label, className, onPress }: HintB
         ref={setAnchor}
         type="button"
         className={`${css.trigger} ${className ?? ""}`}
+        {...attrs}
+        aria-disabled={disabled || undefined}
         aria-describedby={id}
         aria-label={label}
         onFocus={show}
