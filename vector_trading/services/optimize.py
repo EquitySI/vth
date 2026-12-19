@@ -30,7 +30,7 @@ from vector_trading.host import evaluate
 from vector_trading.host.registry import AlphaSpec, ParamSpec
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import check as check_service
-from vector_trading.services import check_process, parity
+from vector_trading.services import check_process, fold_check, parity
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
@@ -794,6 +794,7 @@ def _walk_forward(
     token: Any,
     report: Progress,
     parity: _Parity | None = None,
+    check: Callable[[dict[str, Any], Any], None] | None = None,
 ) -> dict[str, Any]:
     """Walk-forward over ``folds`` (Spec 12 section 3.2).
 
@@ -802,7 +803,8 @@ def _walk_forward(
     the ledger or the choice. Its first eligible step is its choice. Then each choice is tested
     on its fold's test period with a panel cut at the period's last bar, the folds in time order
     on chained cash: a fold starts with the equity the fold before it ended with. A fold with no
-    eligible step, or whose choice raises on the test period, holds no position there."""
+    eligible step, or whose choice raises on the test period, holds no position there. ``check``
+    pre-checks each choice on a copy of its test period's panel before the test."""
     parity = parity or _Parity(False, spec, token)
     total = len(combos) * len(folds)
     seconds = dict.fromkeys(range(len(combos)), 0.0)
@@ -899,6 +901,8 @@ def _walk_forward(
         panel = df.slice_time(None, times[fold["test_end"] - 1])
         weights = None
         if record["params"] is not None:
+            if check is not None:
+                check(record, panel.slice_time())
             pristine = parity.pristine(panel)
             try:
                 weights = evaluate(spec, panel, record["params"])
@@ -989,15 +993,10 @@ def _finish_walk_forward(
     report: Progress,
     inputs: Any = None,
 ) -> dict[str, Any]:
-    """Pre-check the last fold's choice, then store a walk-forward run: its summary with the
-    folds, the steps of the last fold's ranking, and the stitched out-of-sample ``equity`` and
-    ``trades`` series. No step artifacts are stored."""
+    """Store a walk-forward run: its summary with the folds, the steps of the last fold's
+    ranking, and the stitched out-of-sample ``equity`` and ``trades`` series. No step artifacts
+    are stored. Each fold's choice was pre-checked before its test (:mod:`fold_check`)."""
     steps: list[dict[str, Any]] = walked["steps"]
-    best = steps[0] if steps and steps[0]["rank"] == 1 else None
-    if best is not None and not any(c["index"] == best["index"] for c in prechecks):
-        token.check()
-        report("check", 100.0, "look-ahead pre-check of the best step")
-        _precheck(settings, request, whole, best["index"], best["params"], prechecks, token)
     best_train, best_test = walked["best_train"], walked["best_test"]
     warning = None
     if (
@@ -1074,12 +1073,14 @@ def run_optimization(
     Each step keeps the full metric set of both periods. A combination that raises is stored
     with its ``error`` and the sweep goes on. The prefix pre-check runs on the first combination
     before the sweep and on the best-ranked one after it (once when they are the same); a
-    failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. Equity
-    and trades of the top ``top_k_artifacts`` steps are stored as artifacts. Each step is written
-    as a ``run_steps`` row as it ends (:meth:`Store.add_step`), so the trials can be read while
-    the run runs; the run's end update stores every step in the ``steps`` series that the readers
-    read and writes the ranked rows again, one per parameter set with the seconds it took (Spec 12
-    section 5.3, :func:`_step_rows`). A walk-forward run writes its rows at the end only.
+    failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. A
+    walk-forward run pre-checks each fold's choice on its test period instead of the best-ranked
+    one (:mod:`fold_check`). Equity and trades of the top ``top_k_artifacts`` steps are stored as
+    artifacts. Each step is written as a ``run_steps`` row as it ends (:meth:`Store.add_step`), so
+    the trials can be read while the run runs; the run's end update stores every step in the
+    ``steps`` series that the readers read and writes the ranked rows again, one per parameter set
+    with the seconds it took (Spec 12 section 5.3, :func:`_step_rows`). A walk-forward run writes
+    its rows at the end only.
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
@@ -1235,9 +1236,15 @@ def run_optimization(
                     sectors=sectors,
                 )
 
+            def check(fold: dict[str, Any], panel: Any) -> None:
+                fold_check.precheck_fold(
+                    settings, request, whole, info["fingerprint"], fold, panel, prechecks, token,
+                    report,
+                )  # fmt: skip
+
             walked = _walk_forward(
                 folds, times, df, spec, combos, base_config, whole.initial_cash, simulate,
-                objective, min_trades, threads, token, report, parity,
+                objective, min_trades, threads, token, report, parity, check,
             )  # fmt: skip
             return _finish_walk_forward(
                 settings, store, request, run_id, spec, walk, walked, prechecks, whole, combos,

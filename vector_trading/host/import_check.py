@@ -125,15 +125,34 @@ def _resolve(module: str) -> Any:
 
 
 def _member(owner: Any, name: str) -> Any:
-    """``owner.name`` read without running code, or a submodule of a package; None when
-    absent."""
+    """``owner.name`` read without running code, a name the package imports on first use, or a
+    submodule of a package; None when absent."""
     try:
         return inspect.getattr_static(owner, name)
     except AttributeError:
         pass
     if isinstance(owner, types.ModuleType):
-        return _resolve(f"{owner.__name__}.{name}")
+        lazy = _lazy_member(owner, name)
+        return lazy if lazy is not None else _resolve(f"{owner.__name__}.{name}")
     return None
+
+
+def _lazy_member(owner: types.ModuleType, name: str) -> Any:
+    """The object a name of ``owner``'s ``_LAZY`` map stands for (``vector_trading`` imports its
+    names on first use), found from the map and not by reading the name, so the result is the
+    same in a fresh process as after the name was read once."""
+    table = vars(owner).get("_LAZY")
+    found = table.get(name) if isinstance(table, dict) else None
+    if not (isinstance(found, tuple) and len(found) == 2):
+        return None
+    module, attribute = found
+    held = _resolve(str(module))
+    if held is None or not attribute:
+        return held
+    try:
+        return inspect.getattr_static(held, str(attribute))
+    except AttributeError:
+        return None
 
 
 def _evaluates(value: Any) -> bool:

@@ -303,6 +303,29 @@ def resolve(settings: Settings, request: Mapping[str, Any]) -> tuple[VersionRun,
     return run, filled
 
 
+def leg_problems(
+    run: VersionRun, profile_id: str, dataset_id: str, risk: Any
+) -> list[tuple[str, str]]:
+    """``(leg field, message)`` of each pin a book leg that runs ``run`` would change (Spec 10
+    section 13.2): the leg's profile and dataset must be the version's, and a ``risk`` it gives
+    must be the version's own."""
+    found = []
+    if profile_id and profile_id != run.profile_id:
+        found.append(
+            (
+                "profile",
+                f"must be the profile of {run.name}, '{run.profile_id}', not '{profile_id}'.",
+            )
+        )
+    if dataset_id and dataset_id != run.dataset:
+        found.append(
+            ("dataset", f"must be the dataset of {run.name}, '{run.dataset}', not '{dataset_id}'.")
+        )
+    if risk is not None and risk != run.risk:
+        found.append(("risk", f"{run.name} pins its risk settings: take out the leg's risk."))
+    return found
+
+
 def start_paper(settings: Settings, opts: Any, cancel: Any = None) -> VersionRun:
     """The version a paper session of ``opts`` runs, with what it pins put into ``opts`` after
     the refusals of a paper start."""

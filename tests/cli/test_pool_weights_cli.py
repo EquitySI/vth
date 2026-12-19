@@ -183,3 +183,37 @@ def test_the_old_spelling_of_inverse_vol_still_works(two: Callable[..., Any]) ->
     new = _ok(two(*argv, "--weights", "inverse_vol"))["data"]["portfolio"]
     assert old["method"] == new["method"] == "inverse_vol"
     assert old["weights"] == new["weights"]
+
+
+def test_an_alpha_named_d_is_pooled_like_any_other(tmp_path: Path) -> None:
+    """``d`` was the name of the pool's date column: ``vth alphas pool`` failed on such an alpha."""
+    runner = CliRunner()
+
+    def run(*args: str) -> Out:
+        result = runner.invoke(app, [*args, "--home", str(tmp_path)])
+        return Out(result.exit_code, result.stdout, result.stderr)
+
+    registry.clear()
+    try:
+        for argv in (
+            ("data", "sample", "--bars", "200"),
+            ("alphas", "new", "d", "--template", "momentum"),
+            ("alphas", "new", "pool", "--template", "momentum"),
+            ("backtest", "-a", "d", "-d", "sample_panel"),
+            ("backtest", "-a", "pool", "-d", "sample_panel", "-P", "lookback=30"),
+        ):
+            assert run(*argv, "--json").code == 0, argv
+        validator = Draft202012Validator(json.loads(SCHEMA.read_text("utf-8")))
+        for extra in ([], ["--weights", "equal"]):
+            envelope = _ok(run("alphas", "pool", "d", "pool", *extra, "--json"))
+            assert not [e.message for e in validator.iter_errors(envelope)]
+            data = envelope["data"]
+            assert data["alphas"] == ["d", "pool"] and data["missing"] == []
+            assert set(data["curves"]) == {"d", "pool"}
+            assert data["pool"]["curve"] != data["curves"]["pool"]
+            assert len(data["dates"]) == len(data["pool"]["curve"]) > 2
+        text = run("alphas", "pool", "d", "pool", "--weights", "equal")
+        assert text.code == 0, text.stderr
+        assert "combined (equal)" in text.stdout
+    finally:
+        registry.clear()

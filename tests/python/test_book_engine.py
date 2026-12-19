@@ -625,3 +625,17 @@ def test_backtest_book_reports_progress(user_home: Path) -> None:
     vector_trading.backtest_book(user_book(), progress=lambda *step: seen.append(step))
     assert seen[0][0] == "load"
     assert seen[-1][:2] == ("done", 100.0)
+
+
+def test_backtest_book_refuses_a_strategy_leg_of_an_unknown_version(user_home: Path) -> None:
+    import vector_trading
+
+    book = user_book()
+    del book["legs"][0]["alpha"], book["legs"][0]["params"]
+    book["legs"][0]["strategy"] = "blend@1"
+    with pytest.raises(errors.ConfigError) as caught:
+        vector_trading.backtest_book(book)
+    problems = caught.value.problems  # type: ignore[attr-defined]
+    assert problems == [
+        {"field": "legs[0].strategy", "message": "Strategy 'blend' does not exist."}
+    ]
