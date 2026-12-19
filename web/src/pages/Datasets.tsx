@@ -7,6 +7,7 @@ import { useAddressState } from "../components/workspace/useAddressState";
 import { UpdatingMark } from "../design/primitives";
 import { Datasets as DatasetsScreen } from "../screens/datasets/Datasets";
 import { cleanView, LIST_DEFAULTS } from "../screens/datasets/list";
+import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 
 /** The `source` of a dataset downloaded from several sources or markets (its legs). */
 export const COMPOSITE = "composite";
@@ -26,7 +27,7 @@ export function Datasets() {
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <DatasetsScreen api={datasetsApi} jobs={jobs} now={now} view={view} onView={(change, options) => setAddress(change, options)} navigate={(to) => navigate(to)} storage={storage} />
+      <DatasetsScreen api={datasetsApi} jobs={jobs} now={now} view={view} onView={(change, options) => setAddress(change, options)} navigate={(to) => navigate(to)} storage={storage} installs={pluginInstallApi} />
     </>
   );
 }

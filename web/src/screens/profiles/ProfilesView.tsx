@@ -71,6 +71,8 @@ export interface ProfilesViewProps {
   onText: (text: string) => void;
   onValidate: () => void;
   onRetry: () => void;
+  /** The profile plugins to install in place, under the list (UX11-19). */
+  plugins?: ReactNode | undefined;
 }
 
 const SOURCE_OPTIONS = [
@@ -195,6 +197,7 @@ export function ProfilesView(props: ProfilesViewProps) {
           ) : null
         }
       />
+      {props.plugins}
       {props.validatorOpen ? (
         <Validator validator={props.validator} onText={props.onText} onValidate={props.onValidate} onClose={props.onCloseValidator} />
       ) : null}

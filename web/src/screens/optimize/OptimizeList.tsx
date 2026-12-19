@@ -2,6 +2,7 @@ import { useReducer, useRef, useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { PeriodFilter } from "../research-home/periodLists";
 import { useAddressSync } from "../shared/addressSync";
+import { OptimizerMethods } from "../shared/PluginInstalls";
 import { useResource } from "../shared/resource";
 import { listAddressOf, listQueryOf } from "./address";
 import { freshRows, initialListLocal, listReducer, type ListAction, type ListModel } from "./list";
@@ -81,6 +82,7 @@ export function OptimizeList({ api, now, query, periodSearch = "", periodFilter,
       onCancelNew={() => dispatch({ type: "cancelNew" })}
       onRetry={resource.retry}
       onOpen={onNavigate}
+      plugins={<OptimizerMethods />}
     />
   );
 }

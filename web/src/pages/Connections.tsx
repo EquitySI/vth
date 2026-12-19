@@ -8,6 +8,7 @@ import { connectionsTabOf } from "../screens/connections/connections";
 import { connectorVenuesApi } from "../screens/connectors/venues/api";
 import { ConnectorVenues } from "../screens/connectors/venues/ConnectorVenues";
 import { ConnectorsSwitch, connectorsAddress, connectorsPartOf, type ConnectorsPart } from "../screens/connectors/venues/ConnectorsSwitch";
+import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 
 const now = () => new Date().toISOString();
 
@@ -42,7 +43,15 @@ export function Connections() {
       {part === "export" ? (
         <ExportAccess onPart={onPart} />
       ) : (
-        <ConnectorVenues api={connectorVenuesApi} now={now} adding={query.get("add")} onPart={onPart} navigate={(to, options) => navigate(to, options)} />
+        <ConnectorVenues
+          api={connectorVenuesApi}
+          now={now}
+          adding={query.get("add")}
+          onPart={onPart}
+          navigate={(to, options) => navigate(to, options)}
+          installs={pluginInstallApi}
+          installing={query.get("install")}
+        />
       )}
     </>
   );

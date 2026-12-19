@@ -55,6 +55,8 @@ export interface OptimizeListViewProps {
   onRetry: () => void;
   /** Go to an address of this app. */
   onOpen: (address: string) => void;
+  /** The optimizer methods, under the list (UX11-19). */
+  plugins?: ReactNode | undefined;
 }
 
 const STATUS_ICON: Record<OptimizeState, "play" | "check" | "alert" | "stop"> = {
@@ -149,6 +151,7 @@ export function OptimizeListView(props: OptimizeListViewProps) {
           </Text>
         ) : null}
         <ListTable {...props} data={data} loading={loading} banner={banner} />
+        {props.plugins}
       </Stack>
       {dialog}
     </Screen>
