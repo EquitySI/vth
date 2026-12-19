@@ -204,6 +204,7 @@ def test_interval_title_uses_the_default_timezone(
 ) -> None:
     _record_file, home = setup
     ScheduleStore(home, lambda: datetime.now(UTC)).set_settings(default_timezone=HANOI)
+    before = _title("Other report")
 
     res = pbt(
         "chat",
@@ -222,7 +223,7 @@ def test_interval_title_uses_the_default_timezone(
 
     assert res.code == 0, res.stderr
     title = _start_session(res.lines())["session"]["title"]
-    assert title in _title("Other report")
+    assert title in before | _title("Other report")
 
 
 def test_repeat_title_uses_the_zone_of_the_trigger(
@@ -239,6 +240,7 @@ def test_repeat_title_uses_the_zone_of_the_trigger(
         harness="claude",
     )
     assert store.settings()["default_timezone"] == "UTC"
+    before = _title("Weekly report")
 
     res = pbt(
         "chat",
@@ -257,7 +259,7 @@ def test_repeat_title_uses_the_zone_of_the_trigger(
 
     assert res.code == 0, res.stderr
     title = _start_session(res.lines())["session"]["title"]
-    assert title in _title("Weekly report")
+    assert title in before | _title("Weekly report")
 
 
 @pytest.mark.parametrize(
