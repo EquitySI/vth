@@ -188,3 +188,91 @@ def test_a_named_worker_that_does_not_answer_is_refused_not_swapped(homes: TwoHo
     assert "cannot take this backtest: unverifiable" in message
     assert "it was not checked, so nothing is known missing there" in message
     assert job_rows(homes.main_home) == []  # nothing was placed
+
+
+# -- the job page's data: log tail, result hash, starts (UX11-03) ----------------------------------
+
+
+def test_jobs_show_has_the_workers_log_and_the_imported_hash(homes: TwoHomes) -> None:
+    data = ok(homes.main(*RUN, "--on", "worker-box", "--json"))
+    job_id = data["dispatch"]["job_id"]
+    shown = ok(homes.main("jobs", "show", job_id, "--log", "--json"))
+    assert (shown["starts"], shown["failed_starts"], shown["start_error"]) == (1, 0, None)
+    assert shown["result_sha256"] is not None and len(shown["result_sha256"]) == 64
+    assert shown["imported_at"] is not None
+    log = shown["log"]
+    assert log and all(set(x) == {"at", "text", "error"} for x in log)
+    assert len(log) <= 200
+    assert not any(x["error"] for x in log)
+    plain = ok(homes.main("jobs", "show", job_id, "--json"))
+    assert "log" not in plain and plain["result_sha256"] == shown["result_sha256"]
+    text = homes.main("jobs", "show", job_id, "--log").stdout
+    assert shown["result_sha256"] in text and log[-1]["text"] in text
+    listed = ok(
+        homes.main("jobs", "list", "--worker", "worker-box", "--kind", "backtest", "--json")
+    )
+    assert [j["id"] for j in listed["items"]] == [job_id]
+    assert ok(homes.main("jobs", "list", "--worker", "main", "--json"))["items"] == []
+    assert ok(homes.main("jobs", "list", "--kind", "optimize", "--json"))["items"] == []
+
+
+def test_a_start_the_worker_does_not_take_is_sent_again(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services.remote import node_client
+
+    monkeypatch.setattr(dispatcher.Hooks, "start_wait", 0.0)
+    submit = client.submit
+    tries: list[str] = []
+
+    def flaky(home: Path, node: dict[str, Any], job_id: str, spec: dict[str, Any]) -> Any:
+        tries.append(job_id)
+        if len(tries) == 1:
+            raise node_client.NodeUnreachable("worker did not answer (ConnectError)")
+        if len(tries) == 2:
+            raise client.WorkerRefused("BUSY", "the worker runs another job", 409)
+        return submit(home, node, job_id, spec)
+
+    monkeypatch.setattr(client, "submit", flaky)
+    data = ok(homes.main(*RUN, "--on", "worker-box", "--json"))
+    job_id = data["dispatch"]["job_id"]
+    shown = ok(homes.main("jobs", "show", job_id, "--json"))
+    assert (shown["state"], shown["starts"], shown["failed_starts"]) == ("succeeded", 3, 2)
+    assert shown["start_error"]["code"] == "BUSY"
+    assert tries == [job_id] * 3
+
+
+def test_a_job_that_fails_three_starts_fails(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services.remote import node_client
+
+    monkeypatch.setattr(dispatcher.Hooks, "start_wait", 0.0)
+
+    def down(home: Path, node: dict[str, Any], job_id: str, spec: dict[str, Any]) -> Any:
+        raise node_client.NodeUnreachable("worker did not answer (ConnectError)")
+
+    monkeypatch.setattr(client, "submit", down)
+    out = homes.main(*RUN, "--on", "worker-box", "--json")
+    assert out.code == 1
+    assert "did not take job" in out.json()["error"]["message"]
+    (row,) = job_rows(homes.main_home)
+    shown = ok(homes.main("jobs", "show", row["id"], "--json"))
+    assert (shown["state"], shown["error"]["code"]) == ("failed", "START_FAILED")
+    assert (shown["starts"], shown["failed_starts"]) == (3, 3)
+
+
+def test_a_refusal_a_new_start_would_get_too_is_not_sent_again(
+    homes: TwoHomes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def full(home: Path, node: dict[str, Any], job_id: str, spec: dict[str, Any]) -> Any:
+        calls.append(job_id)
+        raise client.WorkerRefused("SPOOL_FULL", "results wait in the worker's spool", 507)
+
+    monkeypatch.setattr(client, "submit", full)
+    out = homes.main(*RUN, "--on", "worker-box", "--json")
+    assert out.code == 1 and len(calls) == 1
+    shown = ok(homes.main("jobs", "show", calls[0], "--json"))
+    assert (shown["starts"], shown["failed_starts"]) == (1, 1)

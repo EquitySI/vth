@@ -1,7 +1,8 @@
 """The jobs a worker runs for its main, and the spool that keeps their results (DIST-04).
 
 Each job has a folder ``<home>/node/spool/<job id>/`` with ``state.json``, ``job.json``, the alpha
-files it loads, ``result.json`` and, for a stored run or a downloaded dataset, ``result.tar``. A job
+files it loads, ``result.json``, ``log.json`` (its last lines, UX11-03) and, for a stored run or a
+downloaded dataset, ``result.tar``. A job
 runs in a child process (``job_child``) with a data limit of :data:`JOB_MEMORY_MIB` and is killed
 after :data:`JOB_SECONDS`; its events give the progress, and the worker's heartbeat of a job is the
 last time it saw the process alive. The child gets the worker's environment less every ``VT_``
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
+from vector_trading.services import job_log
 from vector_trading.services.job_registry import JOB_ID_RE
 
 JOB_SECONDS = 6 * 3600
@@ -213,16 +215,26 @@ class NodeJobs:
             )
 
     def _follow(self, job_id: str) -> None:
-        """Read the child's events until it ends; then record its result."""
+        """Read the child's events until it ends; then record its result and its log."""
         proc = self._procs[job_id]
         timer = threading.Timer(self.seconds, self._stop, args=(job_id, "TIME_LIMIT"))
         timer.daemon = True
         timer.start()
+        lines: list[dict[str, Any]] = []
+        stage: str | None = None
         for line in proc.stdout or ():
             try:
                 event = json.loads(line)
             except ValueError:
                 continue
+            made = (
+                job_log.event_line(event, _stamp(self.clock()), stage)
+                if isinstance(event, dict)
+                else None
+            )
+            if made is not None:
+                lines = [*lines[-job_log.MAX_LINES :], made]
+                stage = str(event.get("stage")) if event.get("event") == "progress" else stage
             if isinstance(event, dict) and event.get("event") == "progress":
                 percent = event.get("percent")
                 with self._lock:
@@ -232,7 +244,28 @@ class NodeJobs:
                     job["heartbeat"] = _stamp(self.clock())
         code = proc.wait()
         timer.cancel()
+        self._keep_log(job_id, lines, code)
         self._settle(job_id, code)
+
+    def _keep_log(self, job_id: str, lines: list[dict[str, Any]], code: int) -> None:
+        """Write the job's last lines beside its result: its events, then what it wrote to
+        stderr (as errors when it failed)."""
+        folder = self.folder / job_id
+        now = _stamp(self.clock())
+        try:
+            errors = (folder / "stderr.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            errors = ""
+        tail = errors.splitlines()[-job_log.MAX_LINES :]
+        lines = [*lines, *(job_log.line(t, now, error=code != 0) for t in tail if t.strip())]
+        (folder / "log.json").write_text(json.dumps(job_log.tail(lines)), encoding="utf-8")
+
+    def _log(self, job_id: str) -> list[dict[str, Any]]:
+        try:
+            kept = json.loads((self.folder / job_id / "log.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return []
+        return job_log.tail(kept if isinstance(kept, list) else [])
 
     def _settle(self, job_id: str, code: int) -> None:
         folder = self.folder / job_id
@@ -312,6 +345,7 @@ class NodeJobs:
             view["heartbeat"] = _stamp(self.clock())  # this worker sees the process alive now
         if job["state"] in TERMINAL:
             view["envelope"] = self._envelope(job["job_id"])
+            view["log"] = self._log(job["job_id"])
         return view
 
     def _envelope(self, job_id: str) -> dict[str, Any] | None:
