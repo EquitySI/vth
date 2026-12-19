@@ -122,6 +122,10 @@ export interface Review {
   widened: { permissions: string[]; hosts: string[] } | null;
   /** A profile: the market it holds the rules of. */
   market: string | null;
+  /** A package: the name pip knows it by, the module it imports as, and the contract revision it was built for. */
+  distribution: string | null;
+  imports_as: string | null;
+  contract_revision: number | null;
 }
 
 export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: string): Review {
@@ -152,6 +156,9 @@ export function reviewOf(prepared: ChangePrepared, action: ChangeAction, id: str
     // What an update adds over the installed version; a first install has nothing to widen.
     widened: review.from_version !== null && added && (added.permissions.length > 0 || added.hosts.length > 0) ? added : null,
     market: typeof manifest.market_id === "string" ? manifest.market_id : null,
+    distribution: review.distribution ?? null,
+    imports_as: review.imports_as ?? null,
+    contract_revision: review.contract_revision ?? null,
   };
 }
 
@@ -285,6 +292,9 @@ const stagesOfKind = (kind: ChangeKind | undefined, action: ChangeAction | undef
 
 export type StageState = "waiting" | "running" | "done" | "failed";
 
+/** Whether a cancel can still stop the job: `requested` waits for its next stage, `too_late` once it installs. */
+export type JobCancel = "open" | "requested" | "too_late";
+
 /** A change that was applied, as the page follows it. */
 export interface Job {
   id: string;
@@ -294,6 +304,12 @@ export interface Job {
   state: ChangeJobState["state"];
   stage: ChangeStage | null;
   error: string | null;
+  /** 0 to 100, and the last lines of its log, as the server reads them. */
+  percent?: number | null | undefined;
+  log?: readonly string[] | undefined;
+  cancel?: JobCancel | undefined;
+  /** A package that changed: it loads after a restart. */
+  restart?: boolean | undefined;
 }
 
 export function stagesOf(job: Pick<Job, "state" | "stage"> & Partial<Pick<Job, "kind" | "request">>): { id: ChangeStage; state: StageState }[] {

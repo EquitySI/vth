@@ -1,20 +1,20 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
-import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type PluginsApi } from "../../api/plugins";
-import type { ErrorView } from "../../design/contract/common";
-import { Button, EmptyState, Notice, Screen, Skeleton, Stack, Text } from "../../design/primitives";
+import { jsPluginAddress, reasonOf, type CatalogItem, type CatalogListing, type ChangeAction, type ChangeOffers, type JsPluginItem, type PluginsApi } from "../../api/plugins";
+import { Button, Screen, Skeleton, Stack } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { useTicker } from "../devices/useTicker";
-import { NowProvider, useNow } from "../shared/clock";
+import { NowProvider } from "../shared/clock";
 import { toErrorView, useResource } from "../shared/resource";
 import { marketAddress, pluginsAddress, type PluginsAddress } from "./address";
 import { CreatePlugin } from "./CreatePlugin";
-import { MarketBody } from "./Market";
-import { INITIAL, pluginsUi, withPairing, type Ui } from "./pageState";
+import { Loaded, marketLine } from "./Loaded";
+import { INITIAL, pluginsUi, withPairing } from "./pageState";
 import { ChangeDialog } from "./ChangeDialog";
-import { changeText, clockText, refusalOf, reviewOf, secondsLeft, type ChangeAddress, type Job } from "./change";
-import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Family, type Offer } from "./model";
-import { PAIR_NOTE, type PairingAction } from "./pairing";
-import { PluginList, type PluginListProps } from "./PluginList";
+import { changeText, refusalOf, reviewOf, type ChangeAddress, type Job } from "./change";
+import { changeLine, familyOf, isClickable, itemsOfTab, offerOf, type Offer } from "./model";
+import { latestOf, needsRestart, newVersions, NEWS_POLL_MS } from "./news";
+import { type PairingAction } from "./pairing";
+import { type PluginListProps } from "./PluginList";
 
 // S-27: Plugins (PLG-15; Spec 41 sections 15 and 16; the PLG-05, PLG-29 and UX-07e designs). Two pages over one
 // catalog: `/plugins` lists the JS plugins only, each with its own tab in the left bar, with the Create a plugin
@@ -56,17 +56,13 @@ export interface PluginsContext {
   onPin: (item: CatalogItem, pinned: boolean) => void;
   onCopy: (text: string) => void;
   onDismissJob: (id: string) => void;
+  /** The installed JS plugins the host cannot load, by id, with why. */
+  broken: ReadonlyMap<string, string | null>;
   dialog: ReactNode;
 }
 
 /** How often a running change is looked at. */
 export const JOB_POLL_MS = 1_000;
-
-/** The families each page lists: the JS plugins on the list, everything in the marketplace. */
-const FAMILIES: Record<PluginsAddress["page"], readonly Family[]> = {
-  list: ["js"],
-  market: ["js", "python", "profile", "dataset"],
-};
 
 /** The installed JS plugins of a listing, by id. */
 const installedJs = (listing: CatalogListing | null): Map<string, string> =>
@@ -79,17 +75,28 @@ export function Plugins(props: PluginsProps) {
   const catalog = useResource<CatalogListing>((signal) => api.catalog(signal), { now: props.now });
   const offers = useResource<ChangeOffers>((signal) => api.offers(signal), { now: props.now });
   const offersData = offers.state.data;
+  // The JS plugins of this PC as the host reads them: one that does not load says so in its row.
+  const hosted = useResource<JsPluginItem[]>(() => api.installedJs(), { now: props.now });
+  const broken = new Map((hosted.state.data ?? []).filter((one) => one.status === "broken").map((one) => [one.id, one.error]));
   const items = catalog.state.data?.entries ?? [];
   const offerFor = (item: CatalogItem): Offer => offerOf(offersData, familyOf(item.kind));
   const itemOf = (id: string) => items.find((item) => item.id === id) ?? null;
 
   // ---- a read that finds a JS plugin installed elsewhere (a terminal) says so; one this page installed does not ----
   const seen = useRef<Map<string, string> | null>(null);
+  const latest = useRef<Map<string, string> | null>(null);
+  const [news, setNews] = useState<string[]>([]);
   const listing = catalog.state.data;
   const compare = useEffectEvent((next: CatalogListing) => {
     const now = installedJs(next);
     const before = seen.current;
     seen.current = now;
+    // A version that came out since the last read: the page says so until it is dismissed.
+    const came = latest.current === null ? [] : newVersions(latest.current, next);
+    latest.current = latestOf(next);
+    if (came.length > 0) {
+      setNews((shown) => [...shown, ...came.filter((id) => !shown.includes(id))]);
+    }
     if (before !== null) {
       const arrived = [...now.entries()].filter(([id]) => !before.has(id) && !ui.jobs[id]).map(([, title]) => title);
       if (arrived.length > 0) {
@@ -102,6 +109,12 @@ export function Plugins(props: PluginsProps) {
       compare(listing);
     }
   }, [listing]);
+  // The catalog is read again every few minutes, to find a new version while the page is open.
+  const poll = useEffectEvent(() => catalog.refresh());
+  useEffect(() => {
+    const timer = setInterval(() => poll(), NEWS_POLL_MS);
+    return () => clearInterval(timer);
+  }, []);
   const stale = catalog.state.stale;
   useEffect(() => {
     if (!stale) {
@@ -253,9 +266,13 @@ export function Plugins(props: PluginsProps) {
     for (const job of Object.values(ui.jobs).filter((candidate) => candidate.state === "running")) {
       try {
         const next = await api.job(job.id);
-        dispatch({ type: "job", job: { ...job, state: next.state, stage: next.stage, error: next.error } });
+        dispatch({
+          type: "job",
+          job: { ...job, state: next.state, stage: next.stage, error: next.error, percent: next.percent ?? job.percent, log: next.log ?? job.log, restart: needsRestart(next) },
+        });
         if (next.state !== "running") {
           catalog.refresh();
+          hosted.refresh();
           props.onChanged?.();
         }
       } catch {
@@ -296,6 +313,20 @@ export function Plugins(props: PluginsProps) {
     dispatch({ type: "copied", text });
   };
   const onDismissJob = (id: string) => dispatch({ type: "dismiss-job", id });
+  /** Stop the modal's job: it stops at its next stage, or it is too late once it installs. */
+  const onCancelJob = () => {
+    const phase = ui.flow?.phase;
+    if (phase?.step !== "job" || phase.job.state !== "running") {
+      return;
+    }
+    const id = phase.job.request.id;
+    dispatch({ type: "job-cancel", id, cancel: "requested" });
+    api.cancel(phase.job.id).then(
+      () => undefined,
+      // `too_late`: it is installing. `job_done`: it ended first, and the next look reads how.
+      (error: unknown) => dispatch({ type: "job-cancel", id, cancel: reasonOf(toErrorView(error)) === "too_late" ? "too_late" : "open" }),
+    );
+  };
   const onOpen = (id: string) => navigate(jsPluginAddress(id));
   const dialog =
     ui.flow && change && target ? (
@@ -331,6 +362,9 @@ export function Plugins(props: PluginsProps) {
           }
         }}
         pairedUntil={familyOf(target.kind) === "js" ? null : pairedUntil}
+        item={target}
+        onGo={(to) => navigate(to)}
+        onCancelJob={onCancelJob}
       />
     ) : null;
   const context: PluginsContext = {
@@ -344,6 +378,7 @@ export function Plugins(props: PluginsProps) {
     onPin,
     onCopy,
     onDismissJob,
+    broken,
     dialog,
   };
   if (props.detail) {
@@ -355,6 +390,7 @@ export function Plugins(props: PluginsProps) {
   const refresh = () => {
     catalog.refresh();
     offers.refresh();
+    hosted.refresh();
   };
   const check = () => {
     dispatch({ type: "checking", on: true });
@@ -402,6 +438,8 @@ export function Plugins(props: PluginsProps) {
               context={context}
               staleError={catalog.state.stale ? catalog.state.error : null}
               offersError={offers.state.error}
+              news={news}
+              onDismissNews={() => setNews([])}
               onRefresh={catalog.refresh}
               onDismissProblem={() => dispatch({ type: "problem", error: null })}
               onDismissRefreshed={() => dispatch({ type: "refreshed", titles: [] })}
@@ -413,140 +451,5 @@ export function Plugins(props: PluginsProps) {
         {dialog}
       </Screen>
     </NowProvider>
-  );
-}
-
-/** "30 entries, 6 installed, 1 update". */
-export function marketLine(items: readonly CatalogItem[]): string {
-  const held = items.filter((item) => item.installed).length;
-  const updates = items.filter((item) => item.update_available && !item.pinned).length;
-  return [`${items.length} entries`, `${held} installed`, ...(updates > 0 ? [`${updates} ${updates === 1 ? "update" : "updates"}`] : [])].join(", ");
-}
-
-interface LoadedProps extends PluginsProps {
-  listing: CatalogListing;
-  ui: Ui;
-  context: PluginsContext;
-  staleError: ErrorView | null;
-  offersError: ErrorView | null;
-  onRefresh: () => void;
-  onDismissProblem: () => void;
-  onDismissRefreshed: () => void;
-  onToggleYanked: () => void;
-  onOpen: (item: CatalogItem) => void;
-}
-
-function Loaded(props: LoadedProps) {
-  const { listing, ui, context, address } = props;
-  const market = address.page === "market";
-  const all = market ? listing.entries : itemsOfTab(listing.entries, "js");
-  // Why a kind of this tab does not change by click here, or that it asks for a pairing first, said once each above
-  // the list.
-  const notes = new Map<string, Offer>();
-  let paired = false;
-  for (const family of FAMILIES[address.page]) {
-    if (all.some((item) => familyOf(item.kind) === family)) {
-      const offer = offerOf(context.offers, family);
-      if (offer.state === "pair") {
-        notes.set("pair", offer);
-      } else if (offer.state !== "click") {
-        notes.set(offer.reason, offer);
-      } else if (family !== "js") {
-        paired = true;
-      }
-    }
-  }
-  const pairedUntil = paired && context.offers?.ui_session?.paired ? context.offers.ui_session.expires_at : null;
-  const listed = new Set(listing.entries.map((item) => item.id));
-  return (
-    <Stack gap={4}>
-      {props.staleError ? <ErrorNotice tone="warning" title="The plugins could not be read again" error={props.staleError} onRetry={props.onRefresh} /> : null}
-      {listing.reason ? (
-        <Notice tone="warning" icon="wifiOff" title="The catalog is the last copy this PC read">
-          {listing.reason}
-        </Notice>
-      ) : null}
-      {props.offersError ? <ErrorNotice tone="warning" title="What this PC can change did not load" error={props.offersError} /> : null}
-      {ui.problem ? (
-        <Notice tone="warning" title="The pin did not change" action={{ label: "Dismiss", onPress: props.onDismissProblem, variant: "secondary" }}>
-          {ui.problem.message}
-        </Notice>
-      ) : null}
-      <Stack direction="row" gap={1} wrap align="baseline">
-        <Text size="sm" tone="muted">
-          Plugins come from the default repository at commit
-        </Text>
-        <Text size="sm" variant="mono">
-          {listing.revision.slice(0, 7)}
-        </Text>
-        <Text size="sm" tone="muted">
-          and a click changes one only after you review it.
-        </Text>
-      </Stack>
-      {pairedUntil !== null ? <PairedNote until={pairedUntil} /> : null}
-      {[...notes.values()].map((offer) =>
-        offer.state === "pair" ? (
-          <Notice key="pair" tone="info" icon="terminal" title="Packages, profiles and datasets ask for a code first">
-            {PAIR_NOTE}
-          </Notice>
-        ) : offer.state === "none" ? (
-          <Notice key={offer.reason} tone="warning" icon="lock" title="This page cannot change plugins">
-            {offer.reason}
-          </Notice>
-        ) : offer.state === "command" ? (
-          <Notice key={offer.reason} tone="info" icon="terminal" title="Install from a terminal">
-            {offer.reason}
-          </Notice>
-        ) : null,
-      )}
-      {ui.refreshed.length > 0 ? (
-        <Notice tone="success" icon="refresh" title={`Refreshed: ${ui.refreshed.join(", ")} ${ui.refreshed.length === 1 ? "is" : "are"} installed`} action={{ label: "Dismiss", onPress: props.onDismissRefreshed, variant: "secondary" }}>
-          {ui.refreshed.length === 1 ? "It was installed outside this page and has its own tab in the left bar." : "They were installed outside this page and have their own tabs in the left bar."}
-        </Notice>
-      ) : null}
-      {all.length === 0 ? (
-        <EmptyState title={market ? "The repository lists no entries" : "The repository lists no plugins"} icon="puzzle" headingLevel={2}>
-          <Text tone="muted">{market ? "Press Refresh to read the repository again." : "Press Check for updates to read the repository again."}</Text>
-        </EmptyState>
-      ) : market ? (
-        <MarketBody
-          items={all}
-          address={address}
-          context={context}
-          navigate={props.navigate}
-          onToggleYanked={props.onToggleYanked}
-          onOpen={props.onOpen}
-        />
-      ) : (
-        <PluginList
-          label="Plugins"
-          items={all}
-          offerOf={context.offerOf}
-          jobs={context.jobs}
-          showYanked={address.yanked}
-          pinning={context.pinning}
-          copied={context.copied}
-          cover={props.list?.cover}
-          onDetail={props.list?.onDetail}
-          onChange={context.onChange}
-          onPin={context.onPin}
-          onToggleYanked={props.onToggleYanked}
-          onOpen={props.onOpen}
-          onCopy={context.onCopy}
-          onDismissJob={context.onDismissJob}
-        />
-      )}
-      {!market && props.others ? props.others(listed) : null}
-    </Stack>
-  );
-}
-
-/** How long the pairing of this page lasts: the 15 minutes the server granted, counted down. */
-function PairedNote({ until }: { until: string }) {
-  const now = useNow();
-  return (
-    <Notice tone="success" icon="link" title="This page is paired with the terminal">
-      {`Packages, profiles and datasets change by click. The pairing ends in ${clockText(secondsLeft({ expires_at: until }, now))}, then the page asks for a new code.`}
-    </Notice>
   );
 }

@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { CatalogItem, CatalogListing, ChangeOffers, ChangePrepared, ChangeRequest, PluginsApi } from "../../api/plugins";
+import type { CatalogItem, CatalogListing, ChangeJobState, ChangeOffers, ChangePrepared, ChangeRequest, JsPluginItem, PluginsApi } from "../../api/plugins";
 import { ApiError } from "../../design/contract/common";
 
 // Test data of the Plugins screens: a catalog of every kind (an official plugin, a community plugin with a withdrawn
@@ -156,11 +156,12 @@ export function fakeApi(data: { catalog?: CatalogListing; offers?: ChangeOffers;
     entry: vi.fn(async (id: string) => ({ id, kind: "js" as const, title: "x", description: null, changelog: null, cover: null, screenshots: [] })),
     prepare: vi.fn(async (request: ChangeRequest) => (data.review ? data.review(request) : prepared(request))),
     apply: vi.fn(async (_confirm: string) => ({ job_id: "job-1" })),
-    job: vi.fn(async (_id: string) => ({ state: "succeeded" as const, stage: "verify" as const, result: null, error: null })),
+    job: vi.fn(async (_id: string): Promise<ChangeJobState> => ({ state: "succeeded", stage: "verify", result: null, error: null })),
+    cancel: vi.fn(async (_id: string): Promise<ChangeJobState> => ({ state: "running", stage: "stage", cancel: "requested", result: null, error: null })),
     pin: vi.fn(async (_name: string, version: string | null, _kind?: string) => ({ pinned: version !== null, version })),
     pair: vi.fn(async () => ({ pairing: "terminal" as const, expires_at: "2099-01-01T00:02:00Z" })),
     confirm: vi.fn(async (_code: string) => ({ paired: true as const, expires_at: "2099-01-01T00:15:00Z", can_pair: true })),
-    installedJs: vi.fn(async () => []),
+    installedJs: vi.fn(async (): Promise<JsPluginItem[]> => []),
   } satisfies PluginsApi;
   return api;
 }

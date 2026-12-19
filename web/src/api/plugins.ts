@@ -306,6 +306,7 @@ export interface PluginsApi {
   prepare: typeof prepareChange;
   apply: typeof applyChange;
   job: typeof readJob;
+  cancel: typeof cancelJob;
   pin: typeof pinPlugin;
   pair: typeof pairSession;
   confirm: typeof confirmSession;
@@ -319,6 +320,7 @@ export const pluginsApi: PluginsApi = {
   prepare: prepareChange,
   apply: applyChange,
   job: readJob,
+  cancel: (jobId) => cancelJob(jobId),
   pin: pinPlugin,
   pair: pairSession,
   confirm: confirmSession,

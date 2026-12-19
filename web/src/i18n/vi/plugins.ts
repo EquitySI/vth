@@ -28,4 +28,30 @@ export const plugins: Readonly<Record<string, string>> = {
   "The plugin threw an error, sent a message the host dropped, or sent nothing for 30 seconds.":
     "Plugin đã báo lỗi, gửi một thông điệp mà host bỏ qua, hoặc không gửi gì trong 30 giây.",
   "This plugin does not load": "Plugin này không tải được",
+  // The plugins page around its list (UX11-20): the repository line, git, a new version, a plugin that does not load.
+  "Plugins come from the default repository, and a click changes one only after you review it.":
+    "Plugin đến từ kho mặc định, và một cú nhấp chỉ thay đổi plugin sau khi bạn xem lại.",
+  "Checked just now from": "Vừa kiểm tra từ",
+  "Checked {n} min ago from": "Đã kiểm tra {} phút trước từ",
+  "Checked {n} h ago from": "Đã kiểm tra {} giờ trước từ",
+  "Checked {n} days ago from": "Đã kiểm tra {} ngày trước từ",
+  "Checked {n} min ago": "Đã kiểm tra {} phút trước",
+  "Checked {n} h ago": "Đã kiểm tra {} giờ trước",
+  "Checked {n} days ago": "Đã kiểm tra {} ngày trước",
+  "at commit": "tại commit",
+  "Not checked for updates yet.": "Chưa kiểm tra bản cập nhật.",
+  "Command that shows the git version": "Lệnh hiện phiên bản git",
+  "Does not load": "Không tải được",
+  "Cancelled: nothing was changed.": "Đã hủy: không có gì thay đổi.",
+  "The change was cancelled: nothing was changed.": "Thay đổi đã bị hủy: không có gì thay đổi.",
+  // The change modal on the install machine: the cancel, the restart, where it was added.
+  "Cancel the change": "Hủy thay đổi",
+  "Closing this window leaves it running: its row shows the step.": "Đóng cửa sổ này thì việc cài vẫn chạy: hàng của nó hiện bước đang làm.",
+  "Nothing was changed: the change stopped before it installed.": "Không có gì thay đổi: thay đổi đã dừng trước khi cài.",
+  "Restart needed": "Cần khởi động lại",
+  "Added to Datasets: {} is in the list as a dataset.": "Đã thêm vào Datasets: {} có trong danh sách dưới dạng dataset.",
+  "Added to Datasets: {} is in the list as a community dataset.": "Đã thêm vào Datasets: {} có trong danh sách dưới dạng dataset cộng đồng.",
+  "Added to Profiles: {} is in the list as a profile.": "Đã thêm vào Profiles: {} có trong danh sách dưới dạng profile.",
+  "Added to Profiles: {} is in the list as a community profile.": "Đã thêm vào Profiles: {} có trong danh sách dưới dạng profile cộng đồng.",
+  "Open Profiles": "Mở Profiles",
 };

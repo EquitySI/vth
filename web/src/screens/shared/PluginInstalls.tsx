@@ -118,7 +118,7 @@ export function progressView(job: ChangeJobState): InstallProgressView {
   const lines = (job.log ?? []).map((text) => ({ text }));
   return {
     stage: stageOf(job.stage),
-    percent: job.percent ?? 0,
+    percent: Math.round(job.percent ?? 0),
     log: failed && job.error ? [...lines, { text: job.error, error: true }] : lines,
   };
 }

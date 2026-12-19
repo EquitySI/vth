@@ -120,7 +120,7 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
         <Stack direction="row" gap={2} align="center" wrap>
           <OwnerBadge tier={item.tier} />
           <KindChip kind={item.kind} />
-          <Standing item={item} />
+          <Standing item={item} broken={context.broken.has(item.id)} />
         </Stack>
         <Text variant="mono" size="lg">
           <PluginId owner={ownerOf(item.id)} name={slugOf(item.id)} />
@@ -164,17 +164,18 @@ function Loaded(props: DetailProps & { item: CatalogItem }) {
   );
 }
 
-const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; tone: "success" | "info" | "default" | "warning" | "muted" }> => ({
+const STANDING_TEXT = (item: CatalogItem): Record<ItemStatus, { label: string; tone: "success" | "info" | "default" | "warning" | "danger" | "muted" }> => ({
   built_in: { label: "Built in", tone: "default" },
   not_installed: { label: "Not installed", tone: "muted" },
+  broken: { label: "Does not load", tone: "danger" },
   current: { label: `Installed ${item.current ?? ""}`, tone: "success" },
   update: { label: `Update available (to ${item.latest})`, tone: "info" },
   pinned: { label: `Pinned (at ${item.current ?? ""})`, tone: "default" },
   yanked: { label: "Withdrawn", tone: "warning" },
 });
 
-function Standing({ item }: { item: CatalogItem }) {
-  const { label, tone } = STANDING_TEXT(item)[statusOf(item)];
+function Standing({ item, broken }: { item: CatalogItem; broken: boolean }) {
+  const { label, tone } = STANDING_TEXT(item)[statusOf(item, broken)];
   return <Badge label={label} tone={tone} />;
 }
 
@@ -222,7 +223,7 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
       <Card title="Install this entry" headingLevel={2}>
         <Stack gap={3}>
           <Stack direction="row" gap={2} align="center" wrap>
-            <Standing item={item} />
+            <Standing item={item} broken={context.broken.has(item.id)} />
           </Stack>
           {row.built_in !== null ? (
             <Text tone="muted">Part of vth. Nothing to install.</Text>
@@ -240,7 +241,7 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
                 </Text>
               ) : job ? (
                 <Stack gap={2} align="start">
-                  <Text announce>{job.state === "running" ? "A change of this item is running." : job.state === "succeeded" ? "The change is done." : `The change failed: ${job.error ?? ""}`}</Text>
+                  <Text announce>{job.state === "running" ? "A change of this item is running." : job.state === "succeeded" ? "The change is done." : job.state === "cancelled" ? "The change was cancelled: nothing was changed." : `The change failed: ${job.error ?? ""}`}</Text>
                   {job.state === "running" ? null : <Button variant="ghost" size="sm" label="Dismiss" context={name} onPress={() => context.onDismissJob(item.id)} />}
                 </Stack>
               ) : (
@@ -254,6 +255,8 @@ function Side(props: DetailProps & { item: CatalogItem; row: CatalogVersion; cli
                       disabled={pinnedUpdate}
                       onPress={() => context.onChange(action, item, row.version)}
                     />
+                  ) : context.broken.has(item.id) ? (
+                    <Button fill variant="secondary" label="Install again" context={name} onPress={() => context.onChange("install", item, row.version)} />
                   ) : (
                     <Text size="sm" tone="muted">{`Version ${item.current ?? ""} is installed.`}</Text>
                   )}
