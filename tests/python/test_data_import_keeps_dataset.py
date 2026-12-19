@@ -32,7 +32,7 @@ pytest.importorskip(
 )
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.services import data, data_cache
+from vector_trading.services import data, data_cache, data_read
 from vector_trading.services.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -372,7 +372,7 @@ def test_an_interrupt_during_the_check_keeps_the_dataset(
 
 
 @pytest.mark.parametrize(
-    ("owner", "name"), [(os, "replace"), (data, "fingerprint_file"), (data, "_utc_ns")]
+    ("owner", "name"), [(os, "replace"), (data_read, "fingerprint_file"), (data_read, "_utc_ns")]
 )
 def test_a_failure_before_the_file_is_in_place_keeps_the_dataset(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, owner: Any, name: str
