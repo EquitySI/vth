@@ -165,6 +165,7 @@ class DnseSource(Source):
     )
     streams = True
     min_delay = 0.1
+    hosts = ("api.dnse.com.vn", "datafeed-krx.dnse.com.vn")
     markets = (
         Market(
             "hose",
