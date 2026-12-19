@@ -57,8 +57,10 @@ def switch_to_wal(conn: sqlite3.Connection) -> None:
 
 
 def lock_dir(db_path: Path) -> Path:
-    """The folder of the run locks of a store file: ``.<name>.runs`` next to it."""
-    return db_path.with_name(f".{db_path.name}.runs")
+    """The folder of the run locks of a store file: ``.<name>.runs`` next to the file itself, so
+    a link to it and its own path name the same locks."""
+    real = db_path.resolve()
+    return real.with_name(f".{real.name}.runs")
 
 
 def lock_path(db_path: Path, run_id: str) -> Path:

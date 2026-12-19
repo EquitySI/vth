@@ -629,3 +629,22 @@ def test_the_run_lock_module_loads_no_heavy_library() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=True
     )
     assert done.stdout.strip() == "[]"
+
+
+def test_a_store_opened_through_a_link_locks_its_runs_next_to_the_file(tmp_path: Path) -> None:
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    Store(disk / "vt.sqlite").close()
+    link = tmp_path / "home" / "vt.sqlite"
+    link.parent.mkdir()
+    link.symlink_to(disk / "vt.sqlite")
+    store = Store(link)
+    store.create_run("0123456789abcdef", "backtest", {})
+    assert (
+        store_recover.lock_path(link, "0123456789abcdef").parent
+        == disk.resolve() / ".vt.sqlite.runs"
+    )
+    assert store_recover.interrupt_dead_runs(disk / "vt.sqlite") == []
+    store.finish_run("0123456789abcdef", "succeeded", 1)
+    store.close()
+    assert sorted(p.name for p in link.parent.iterdir()) == ["vt.sqlite"]
