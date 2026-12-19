@@ -357,6 +357,80 @@ def _bot(env: PageEnv, url: Url, bot_id: str) -> Parts:
     return parts
 
 
+MAX_SCHEDULES = 20
+
+
+def _schedules(env: PageEnv, _url: Url, _name: str = "") -> Parts:
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.errors import BotError
+    from vector_trading.services.bots.schedule_store import ScheduleStore
+
+    parts = Parts()
+    try:
+        items = ScheduleStore(env.settings.home, lambda: datetime.now(UTC)).list()
+    except (BotError, OSError, ValueError):
+        return missing()
+    parts.core(f"schedules ({len(items)}):")
+    parts.capped(
+        [
+            f"  {one_line(i['bot_id'])}:{one_line(i['id'])} · {one_line(i['status'])} · "
+            f"{one_line(i['trigger_text'])} · next {one_line(i['next_run_at'] or 'none')}"
+            for i in items
+        ],
+        MAX_SCHEDULES,
+        "schedules",
+    )
+    parts.summary.append(f"schedules: {len(items)}")
+    return parts
+
+
+def _job(env: PageEnv, _url: Url, job_id: str) -> Parts:
+    from vector_trading.services.job_registry import JobRegistry
+
+    if not OBJECT_ID.fullmatch(job_id) or not (env.settings.data_dir / "jobs.sqlite3").is_file():
+        return missing()
+    try:
+        job = JobRegistry(env.settings.data_dir).get(job_id)
+    except (OSError, sqlite3.Error, ConfigError):
+        return missing()
+    if job is None:
+        return missing()
+    parts = Parts()
+    parts.ids["job"] = str(job["id"])
+    parts.core(f"job: {one_line(job['id'])}")
+    for key in ("command", "state", "worker_id", "created", "started", "finished", "attempts"):
+        parts.core(f"{key}: {one_line(job.get(key)) if job.get(key) is not None else 'none'}")
+    error = job.get("error") or {}
+    if error:
+        parts.core(f"error: {one_line(error.get('code'))}")  # its message may name a host
+    parts.summary.append(f"job: {job['id']} · {one_line(job['command'])} · {job['state']}")
+    return parts
+
+
+def _worker(env: PageEnv, _url: Url, node_id: str) -> Parts:
+    from vector_trading.services.remote import remote_dir
+    from vector_trading.services.remote.nodes import node_store
+
+    home = env.settings.home
+    if not OBJECT_ID.fullmatch(node_id) or not (remote_dir(home) / "remote.sqlite3").is_file():
+        return missing()
+    try:
+        node = node_store(home).get(node_id)
+    except (OSError, sqlite3.Error, ConfigError):
+        return missing()
+    if node is None:
+        return missing()
+    parts = Parts()
+    parts.ids["worker"] = str(node["id"])
+    parts.core(f"worker: {one_line(node['id'])}")
+    for key in ("name", "state", "version", "checked", "revoked"):
+        value = node.get(key)
+        parts.core(f"{key}: {one_line(value) if value is not None else 'none'}")
+    parts.summary.append(f"worker: {node['id']} · {one_line(node.get('state'))}")
+    return parts
+
+
 Reader = Callable[[PageEnv, Url, str], Parts]
 
 
@@ -369,12 +443,20 @@ class Route:
     read: Reader
 
 
+#: The page tree (``/research/...``, ``/agents/<id>``, ``/schedules``, ``/jobs/<id>``,
+#: ``/workers/<id>``) and the addresses from before it, which old links still use.
 ROUTES: tuple[Route, ...] = (
-    Route(re.compile(r"^/alphas/(?!new$)([^/]+)$"), "alpha", _alpha),
+    Route(re.compile(r"^/(?:research/)?alphas/(?!new$)([^/]+)$"), "alpha", _alpha),
+    Route(re.compile(r"^/research/runs/(?!book$|compare$)([^/]+)$"), "run", read_run),
+    Route(re.compile(r"^/research/optimize/(?!new$)([^/]+)$"), "run", read_run),
     Route(re.compile(r"^/(?:runs|optimize)/([^/]+)$"), "run", read_run),
-    Route(re.compile(r"^/datasets/(?!download$)([^/]+)$"), "dataset", read_dataset),
+    Route(re.compile(r"^/(?:research/)?datasets/(?!download$)([^/]+)$"), "dataset", read_dataset),
     Route(re.compile(r"^/(paper)$"), "paper", _paper),
+    Route(re.compile(r"^/agents/(?!schedules$|templates$|new$|hire$)([^/]+)$"), "bot", _bot),
     Route(re.compile(r"^/bots/(?!schedules$)([^/]+)$"), "bot", _bot),
+    Route(re.compile(r"^/(?:agents/)?(schedules)$"), "schedules", _schedules),
+    Route(re.compile(r"^/jobs/([^/]+)$"), "job", _job),
+    Route(re.compile(r"^/workers/(?!add$)([^/]+)$"), "worker", _worker),
 )
 
 

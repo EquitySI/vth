@@ -154,6 +154,24 @@ def _alone(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _targets(
+    ctx: evidence.Context, pins: Mapping[str, Any], seen: dict[str, list[str]]
+) -> dict[str, Any]:
+    """Where a version trades: the symbols of the dataset it pins, as this machine holds it
+    (``[]`` when the dataset is not here). ``seen`` keeps each dataset's symbols for one call."""
+    from vector_trading.errors import ConfigError, DataError
+    from vector_trading.services import data as data_service
+
+    dataset = str((pins.get("data") or {}).get("dataset") or "")
+    if dataset and dataset not in seen:
+        try:
+            found = data_service.dataset_info(ctx.settings, dataset).get("symbols") or []
+        except (ConfigError, DataError, OSError):
+            found = []
+        seen[dataset] = [str(symbol) for symbol in found]
+    return {"mode": "fixed", "symbols": list(seen.get(dataset, [])), "futures": False}
+
+
 def _choice(
     ctx: evidence.Context,
     conn: sqlite3.Connection,
@@ -162,6 +180,7 @@ def _choice(
     name: str,
     row: Mapping[str, Any] | None,
     fallback: Mapping[str, Any] | None = None,
+    seen: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     if row is None:
         return {
@@ -188,7 +207,7 @@ def _choice(
         "description": row.get("note") or "",
         "members": len(pins["members"]),
         "metrics": _metrics(pins["metrics"]["out_of_sample"]),
-        "targets": {"mode": "fixed", "symbols": [], "futures": False},
+        "targets": _targets(ctx, pins, {} if seen is None else seen),
         "research_only": False,
         "gates": gates(ctx, conn, row["strategy"], row["version"], view),
     }
@@ -204,15 +223,18 @@ def choices(
     latest: Mapping[str, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """The strategies or the alphas whose name holds ``query``, each with its gates on the
-    account. ``alphas`` are the library's names, ``latest`` their newest backtest's metrics."""
+    account and its target symbols (those of the dataset its version pins; read only, the change
+    stays ``strategies assign``). ``alphas`` are the library's names, ``latest`` their newest
+    backtest's metrics."""
     words = query.strip().lower()
+    seen: dict[str, list[str]] = {}
     if source == "strategy":
         rows = [r for r in _newest(conn) if words in r["strategy"].lower()]
-        return [_choice(ctx, conn, view, "strategy", r["strategy"], r) for r in rows]
+        return [_choice(ctx, conn, view, "strategy", r["strategy"], r, seen=seen) for r in rows]
     alone = _alone(conn)
     names = sorted({*alphas, *alone})
     return [
-        _choice(ctx, conn, view, "alpha", name, alone.get(name), latest.get(name))
+        _choice(ctx, conn, view, "alpha", name, alone.get(name), latest.get(name), seen)
         for name in names
         if words in name.lower()
     ]

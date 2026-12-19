@@ -86,6 +86,48 @@ def _venues_text(info: dict[str, Any]) -> str:
     return ", ".join(f"{v['source']} {v['market']}" for v in venues) or "Unknown venue"
 
 
+def _plan_text(plan: dict[str, Any]) -> str:
+    """``data download --check`` as text: the requests, then the totals and the refusals."""
+    rows = [
+        {
+            "source": f"{r['source']}/{r['market']}",
+            "symbols": ", ".join(r["symbols"][:6]) + (" ..." if len(r["symbols"]) > 6 else ""),
+            "period": f"{r['start'][:10]} to {r['end'][:10]}",
+            "chunks": r["chunks"],
+        }
+        for r in plan["requests"]
+    ]
+    table = render.table(
+        rows,
+        [
+            ("source", "Source", "l"),
+            ("symbols", "Symbols", "l"),
+            ("period", "Period", "l"),
+            ("chunks", "Requests", "r"),
+        ],
+    )
+    pairs: list[tuple[str, Any]] = [
+        ("dataset", plan["dataset_id"]),
+        ("mode", plan["mode"]),
+        ("held", len(plan["held"])),
+        ("missing", ", ".join(plan["missing"]) or "none"),
+        ("requests", plan["chunks"]),
+        ("rows", f"at most {plan['rows']}"),
+    ]
+    pairs += [("warning", text) for text in plan["warnings"]]
+    pairs += [(f"refused ({r['field']})", r["message"]) for r in plan["refusals"]]
+    note = "Nothing was written." if not plan["refusals"] else "The download would be refused."
+    return render.join(table if rows else "", render.record(pairs), note)
+
+
+def _held_info(env: Env, dataset_id: str) -> dict[str, Any]:
+    from vector_trading.services import data as data_service
+
+    info = data_service.dataset_info(env.settings, dataset_id)
+    keys = ("rows", "symbols", "start", "end", "size_bytes")
+    return {"dataset_id": dataset_id, **{k: info.get(k) for k in keys}}
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(sources_app, name="sources")
     app.add_typer(data_app, name="data")
@@ -632,13 +674,30 @@ def add(app: typer.Typer) -> None:
                 '"scale":..}] as JSON, @file or - (stdin).'
             ),
         ] = None,
+        check: Annotated[
+            bool,
+            typer.Option(
+                "--check",
+                help="Only say what the download would do: the symbols held and missing, the "
+                "requests, the rows and the refusals. Writes nothing and sends nothing.",
+            ),
+        ] = False,
+        missing_only: Annotated[
+            bool,
+            typer.Option(
+                "--missing-only",
+                help="Download only the symbols the dataset does not hold, merged into it.",
+            ),
+        ] = False,
         on: On = None,
     ) -> Result:
         """Download history into a dataset (and the bar store). The id of a broker market's
         dataset (<market>_<bar>, such as binance_spot_1d) alone downloads its symbol list."""
+        if check and on is not None:
+            raise ConfigError("--check reads this machine's data: leave out --on.")
         if on is not None:
             return run_on(env, "data download", on, locals())
-        from vector_trading.services import downloads, markets
+        from vector_trading.services import download_plan, downloads, markets
 
         period = {"start": start, "end": end, "dataset_id": dataset_id, "mode": mode}
         if markets.of_dataset(dataset_id):
@@ -672,6 +731,15 @@ def add(app: typer.Typer) -> None:
                 "interval": interval or "1d",
                 "scale": scale,
             }
+        if check:
+            planned = download_plan.plan(env.settings, body, missing_only=missing_only)
+            return Result("vt.data.download.v1", planned, lambda: _plan_text(planned))
+        if missing_only:
+            narrowed = download_plan.missing_body(env.settings, body)
+            if narrowed is None:
+                info = {**_held_info(env, dataset_id), "downloaded_rows": 0, "skipped": []}
+                return Result("vt.data.download.v1", info, "Nothing is missing: nothing ran.")
+            body = narrowed
         result = downloads.run_download(
             env.settings,
             body,

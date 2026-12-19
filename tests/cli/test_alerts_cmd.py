@@ -93,6 +93,7 @@ def test_the_badge_call_has_counts_and_no_items(pbt: Callable[..., Any], two: Pa
         "total": 2,
         "worst": "critical",
         "newest": "al_2",
+        "by_severity": {"info": 1, "warning": 0, "critical": 1},
         "next": None,
         "items": [],
     }
@@ -120,6 +121,7 @@ def test_an_empty_home(pbt: Callable[..., Any], home: Path) -> None:
         "total": 0,
         "worst": None,
         "newest": None,
+        "by_severity": {"info": 0, "warning": 0, "critical": 0},
         "next": None,
         "items": [],
     }
@@ -174,3 +176,11 @@ def test_a_backtest_leaves_an_alert_the_commands_show(pbt: Callable[..., Any], h
         run_id,
         f"/runs/{run_id}",
     )
+
+
+def test_list_json_counts_the_unread_by_severity(pbt: Callable[..., Any], two: Path) -> None:
+    data = ok(pbt("alerts", "list", "--limit", "1", "--json"))
+    assert data["by_severity"] == {"info": 1, "warning": 0, "critical": 1}
+    ok(pbt("alerts", "read", "al_1", "--json"))
+    data = ok(pbt("alerts", "list", "--unread", "--json"))
+    assert data["by_severity"] == {"info": 1, "warning": 0, "critical": 0}

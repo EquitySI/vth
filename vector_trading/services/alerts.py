@@ -184,6 +184,15 @@ def _item(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _by_severity(conn: sqlite3.Connection) -> dict[str, int]:
+    """The unread alerts of the home by severity, each of the three named (0 when none)."""
+    rows = conn.execute(
+        "SELECT severity, COUNT(*) AS n FROM alerts WHERE read_at IS NULL GROUP BY severity"
+    ).fetchall()
+    found = {row["severity"]: int(row["n"]) for row in rows}
+    return {severity: found.get(severity, 0) for severity in SEVERITIES}
+
+
 def _counts(conn: sqlite3.Connection) -> dict[str, Any]:
     """``unread``, ``worst`` and ``newest`` of the whole home."""
     rows = conn.execute(
@@ -342,12 +351,14 @@ class AlertStore:
     def list(
         self, *, unread: bool = False, limit: int = PAGE_DEFAULT, before: str | None = None
     ) -> dict[str, Any]:
-        """``vt.alerts.list.v1``: newest first by the order of recording (section 14.7)."""
+        """``vt.alerts.list.v1``: newest first by the order of recording (section 14.7), with the
+        unread counts by severity (``by_severity``, UX11-09) whatever the filter."""
         if not 0 <= limit <= PAGE_MAX:
             raise ConfigError(f"--limit is 0 to {PAGE_MAX}, not {limit}.")
         upper = None if before is None else _seq(before)
         with self._transaction("BEGIN") as conn:
             counts = _counts(conn)
+            by_severity = _by_severity(conn)
             total = counts["unread"]
             if not unread:
                 total = conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
@@ -364,6 +375,7 @@ class AlertStore:
             "total": total,
             "worst": counts["worst"],
             "newest": counts["newest"],
+            "by_severity": by_severity,
             "next": items[-1]["id"] if len(rows) > limit and items else None,
             "items": items,
         }
