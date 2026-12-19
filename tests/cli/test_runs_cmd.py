@@ -913,3 +913,22 @@ def test_another_runs_command_marks_nothing(vth: Callable[..., Any], db: Path) -
     finally:
         conn.close()
 
+
+# ---- BACK-05: a prefix that names two runs is the caller's error ---------------------------------
+
+
+def test_a_prefix_that_names_two_runs_is_a_user_error(
+    vth: Callable[..., Any], store: Store
+) -> None:
+    store.create_run("aaaa9999bbbb0000", "backtest", {})
+    store.finish_run("aaaa9999bbbb0000", "succeeded", 1)
+    for args in (("show", "aaaa"), ("delete", "aaaa", "--yes"), ("export", "aaaa")):
+        result = vth(*args, "--json")
+        assert result.exit_code == 1, (args, result.stdout)
+        error = _error(result)
+        assert error["code"] == "STORE_ERROR"
+        assert error["message"] == (
+            f"run id 'aaaa' matches more than one run ({BACKTEST}, aaaa9999bbbb0000). "
+            "Type more of the id."
+        )
+    assert _ids(store) >= {BACKTEST, "aaaa9999bbbb0000"}

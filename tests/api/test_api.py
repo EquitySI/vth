@@ -209,3 +209,44 @@ def test_compare_aligns_runs(client: TestClient, sample: str) -> None:
     assert set(out["metrics"]) == set(ids) and len(out["equity"][ids[0]]) == len(
         out["equity"]["datetime"]
     )
+
+
+def test_a_run_prefix_that_names_two_runs_is_a_request_error(client: TestClient, home: Any) -> None:
+    from vector_trading.services.settings import load_settings
+    from vector_trading.services.store import Store
+
+    store = Store(load_settings({"VT_HOME": str(home)}).db_path)
+    for run_id in ("abcd000000000001", "abcd000000000002"):
+        store.create_run(run_id, "backtest", {})
+        store.finish_run(run_id, "succeeded", 1)
+    store.close()
+    for method, path in (
+        ("GET", "/api/v1/runs/abcd"),
+        ("GET", "/api/v1/runs/abcd/trades"),
+        ("DELETE", "/api/v1/runs/abcd"),
+    ):
+        answer = client.request(method, path)
+        assert answer.status_code == 422, (method, path, answer.text)
+        error = answer.json()["error"]
+        assert error["kind"] == "StoreError"
+        assert error["message"] == (
+            "run id 'abcd' matches more than one run (abcd000000000001, abcd000000000002). "
+            "Type more of the id."
+        )
+    assert client.get("/api/v1/runs/abcd0000000000011").status_code == 404
+    assert client.get("/api/v1/runs/abcd000000000001").json()["state"] == "succeeded"
+    assert client.get("/api/v1/runs", params={"page_size": 10}).json()["total"] == 2
+
+
+def test_any_other_store_error_stays_an_internal_error(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    from vector_trading.errors import StoreError
+
+    def broken(run_id: str) -> None:
+        raise StoreError("database error: disk I/O error. Check the database file.")
+
+    monkeypatch.setattr(client.app.state.ctx.store, "find_run", broken)  # type: ignore[attr-defined]
+    answer = client.get("/api/v1/runs/abcd")
+    assert answer.status_code == 500
+    assert answer.json()["error"] == {**answer.json()["error"], "message": "internal error"}
