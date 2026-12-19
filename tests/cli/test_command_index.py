@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -174,9 +175,29 @@ def run_main(mode: str, argv: list[str], tmp_path: Path) -> tuple[int, str, str]
     return done.returncode, done.stdout.replace(str(home), "HOME"), done.stderr
 
 
+#: The times a run stamps on what it creates (the father bot of ``bots list``), to the second:
+#: the two runs may fall on either side of one.
+STAMPED = re.compile(r'"(created_at|updated_at)":"[^"]*"')
+
+
+def unstamped(answer: tuple[int, str, str]) -> tuple[int, str, str]:
+    code, out, err = answer
+    return code, STAMPED.sub(r'"\1":"TIME"', out), err
+
+
 @pytest.mark.parametrize("argv", MAIN_ARGVS, ids=lambda a: " ".join(a) or "no-arguments")
 def test_the_entry_point_answers_as_the_whole_tree(argv: list[str], tmp_path: Path) -> None:
-    assert run_main("lazy", argv, tmp_path) == run_main("whole", argv, tmp_path)
+    lazy = unstamped(run_main("lazy", argv, tmp_path))
+    assert lazy == unstamped(run_main("whole", argv, tmp_path))
+
+
+def test_only_the_times_are_left_out_of_the_comparison() -> None:
+    out = '{"id":"father","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:01Z"}'
+    assert unstamped((0, out, "")) == (
+        0,
+        '{"id":"father","created_at":"TIME","updated_at":"TIME"}',
+        "",
+    )
 
 
 @pytest.mark.parametrize("extra", [[], ["--json"]])
