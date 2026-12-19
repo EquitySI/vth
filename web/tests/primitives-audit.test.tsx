@@ -224,7 +224,7 @@ describe("the smaller options the audited screens use", () => {
   });
 
   it("writes a step's note and its own word", () => {
-    render(<Steps label="Job" steps={[{ label: "Started", state: "done", note: "at 09:10", word: "Now" }]} />);
+    render(<Steps label="Job" steps={[{ id: "started", label: "Started", state: "done", note: "at 09:10", word: "Now" }]} />);
     expect(screen.getByText("at 09:10")).toBeInTheDocument();
     expect(screen.getByText("Now")).toBeInTheDocument();
   });
