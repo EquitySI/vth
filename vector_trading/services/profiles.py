@@ -16,10 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from vector_trading import _core
 from vector_trading.errors import ConfigError, ProfileValidationError
+from vector_trading.lazy import yaml
 from vector_trading.services.settings import Settings
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "profiles"

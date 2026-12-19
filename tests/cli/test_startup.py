@@ -1,4 +1,5 @@
-"""Start-up of the command line: nothing heavy loads before a command needs it (Spec 13 §7).
+"""Start-up of the command line: nothing heavy loads before a command needs it (Spec 13 §7,
+BACK-01, BACK-02).
 
 Every check runs a fresh interpreter in its own temporary home and working folder, so a module
 that an earlier test imported cannot hide an eager import.
@@ -9,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -135,3 +137,120 @@ def test_version_json_exits_zero(tmp_path: Path, child_env: dict[str, str]) -> N
     assert res.returncode == 0, res.stdout + res.stderr
     envelope = json.loads(res.stdout)
     assert envelope["ok"] is True, envelope
+
+
+#: Every library a cheap command must not load (BACK-02).
+LIBRARIES = (
+    "cryptography",
+    "duckdb",
+    "fastapi",
+    "httpx",
+    "jedi",
+    "polars",
+    "psutil",
+    "pydantic",
+    "uvicorn",
+    "yaml",
+)
+
+#: Command -> the libraries of ``LIBRARIES`` it may load (its own work needs them).
+MAY_LOAD: dict[str, frozenset[str]] = {
+    "version": frozenset(),
+    "runs list": frozenset(),
+    "jobs list": frozenset(),
+    "alerts list": frozenset(),
+    "alphas list": frozenset(),
+    "bots list": frozenset(),
+    "profiles list": frozenset({"yaml"}),
+    "data list": frozenset({"polars"}),
+    "connectors list": frozenset({"httpx"}),
+}
+
+_COMMAND_PROBE = """
+import json, sys
+import vector_trading.cli.main as cli_main
+sys.argv = [{prog!r}, *sys.argv[1:]]
+code = 0
+try:
+    cli_main.main()
+except SystemExit as stop:
+    code = stop.code or 0
+loaded = sorted(m for m in {libraries!r} if m in sys.modules)
+sys.stderr.write("\\nPROBE=" + json.dumps({{"code": code, "loaded": loaded}}))
+"""
+
+
+@pytest.mark.parametrize("mode", [[], ["--json"]], ids=["text", "json"])
+@pytest.mark.parametrize("command", list(MAY_LOAD))
+def test_a_cheap_command_loads_only_the_libraries_it_needs(
+    command: str, mode: list[str], tmp_path: Path, child_env: dict[str, str]
+) -> None:
+    """Each command, in a new interpreter with the sample alphas in its home, exits 0 and loads
+    none of ``LIBRARIES`` but those ``MAY_LOAD`` names for it."""
+    shutil.copytree(REPO_ROOT / "alphas", Path(child_env["VT_HOME"]) / "alphas")
+    probe = _COMMAND_PROBE.format(prog=PROG, libraries=LIBRARIES)
+    res = subprocess.run(
+        [sys.executable, "-c", probe, *command.split(), *mode],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = [line for line in res.stderr.splitlines() if line.startswith("PROBE=")]
+    assert marker, f"the probe did not report: {res.stderr!r}"
+    report = json.loads(marker[-1].removeprefix("PROBE="))
+    assert report["code"] == 0, res.stdout + res.stderr
+    extra = set(report["loaded"]) - MAY_LOAD[command]
+    assert extra == set(), f"{command} loaded {sorted(extra)}"
+
+
+# -- the helper that loads a library on first use (vector_trading/lazy.py) -------------------------
+
+_LAZY_PROBE = """
+import json, sys
+from vector_trading.lazy import httpx, lazy, polars, yaml
+before = [m for m in ("httpx", "polars", "yaml", "json") if m in sys.modules and m != "json"]
+proxy = lazy("json")
+dumped = proxy.dumps([1])
+print(json.dumps({"before": before, "dumped": dumped, "yaml": "yaml" in sys.modules,
+                  "repr": repr(polars)}))
+"""
+
+
+def test_the_lazy_helper_imports_nothing_until_a_name_is_read(
+    tmp_path: Path, child_env: dict[str, str]
+) -> None:
+    res = subprocess.run(
+        [sys.executable, "-c", _LAZY_PROBE],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    report = json.loads(res.stdout)
+    assert report == {
+        "before": [],
+        "dumped": "[1]",
+        "yaml": False,
+        "repr": "<lazy module 'polars'>",
+    }
+
+
+def test_the_lazy_helper_answers_with_the_library_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    import string
+
+    from vector_trading.lazy import LazyModule, lazy
+
+    proxy = lazy("string")
+    assert isinstance(proxy, LazyModule)
+    assert proxy.ascii_lowercase == string.ascii_lowercase
+    monkeypatch.setattr(string, "capwords", lambda text: "patched")
+    assert proxy.capwords("a b") == "patched"
+    assert "Template" in dir(proxy)
+    with pytest.raises(AttributeError):
+        proxy.no_such_name  # noqa: B018 - the lookup is the test
+    with pytest.raises(AttributeError):
+        proxy.__wrapped__  # noqa: B018 - dunder probes never import

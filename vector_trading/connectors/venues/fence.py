@@ -7,11 +7,10 @@ scan changes with it.
 
 from __future__ import annotations
 
-import httpx
-
 from vector_trading.connectors.base import Connector, hostname
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import Environment
+from vector_trading.lazy import httpx
 
 __all__ = ["require_sandbox_host"]
 

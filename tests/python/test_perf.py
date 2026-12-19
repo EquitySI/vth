@@ -343,6 +343,28 @@ def test_startup_version_under_85_ms(home: Home, factor: float) -> None:
     check_budget("vth version start-up", seconds, 0.085, "BACK-01", factor)
 
 
+#: Command -> its start-up budget in seconds (BACK-02).
+STARTUP_BUDGETS = {
+    "runs list": 0.130,
+    "jobs list": 0.100,
+    "alerts list": 0.100,
+    "alphas list": 0.160,
+    "profiles list": 0.200,
+    "data list": 0.300,
+    "connectors list": 0.320,
+}
+
+
+@pytest.mark.perf
+@pytest.mark.slow
+@pytest.mark.parametrize("command", list(STARTUP_BUDGETS), ids=lambda c: c.replace(" ", "_"))
+def test_startup_of_a_cheap_command_within_its_budget(
+    command: str, home: Home, factor: float
+) -> None:
+    seconds = best_of(timed_vth(home, *command.split()))
+    check_budget(f"vth {command} start-up", seconds, STARTUP_BUDGETS[command], "BACK-02", factor)
+
+
 @pytest.mark.perf
 @pytest.mark.slow
 def test_vth_backtest_of_the_sample_end_to_end_under_1_s(home: Home, factor: float) -> None:

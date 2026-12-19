@@ -15,9 +15,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-import polars as pl
-
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.lazy import polars as pl
 from vector_trading.services import data as data_service
 from vector_trading.services import dataset_meta, markets, symbol_lists
 from vector_trading.services import profiles as profile_service
