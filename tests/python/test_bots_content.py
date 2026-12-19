@@ -1096,3 +1096,286 @@ def test_profile_show_refuses_a_link_and_an_unknown_bot(tmp_path: Path) -> None:
         content.profile_show("nobody")
     with pytest.raises(BotInvalid):
         content.profile_show("Bad Id")
+
+
+# -- UX11-12: the skill switch, share requests, needs and the list status ----------------------------
+
+
+def _skill_text(name: str, description: str = "Check the risk limits.") -> str:
+    return f"---\nname: {name}\ndescription: {description}\n---\n\n# Rules\nKeep drawdown low.\n"
+
+
+def _copied(content: BotContent) -> list[str]:
+    base = content.root / "analyst" / ".vt" / "skills"
+    return sorted(path.name for path in base.iterdir())
+
+
+def _tail_skills(content: BotContent) -> str:
+    text = (content.root / "analyst" / "AGENTS.md").read_text(encoding="utf-8")
+    return text.split("## Skills\n", 1)[1].split("\n\n", 1)[0]
+
+
+def _names(content: BotContent) -> list[str]:
+    return [item["name"] for item in content.skills_list("analyst")["items"]]
+
+
+def test_a_disabled_skill_is_not_copied_into_the_turn_and_comes_back_when_enabled(
+    tmp_path: Path,
+) -> None:
+    from vector_trading.services.bots import skill_switch
+    from vector_trading.services.bots.instructions import materialize
+    from vector_trading.services.bots.shared import SharedSkills
+
+    content = _content(tmp_path)
+    SharedSkills(content._store).set("risk-rules", _skill_text("risk-rules"))
+    content.skills_set("analyst", "notes", _skill_text("notes", "My notes."))
+    materialize(content.root, "analyst", "CLAUDE.md")
+    assert _copied(content) == ["risk-rules", "schedules"]
+    assert "- notes: My notes." in _tail_skills(content)
+
+    for name in ("schedules", "risk-rules", "notes"):
+        assert skill_switch.set_switch(content.root, "analyst", name, False, _names(content))
+    materialize(content.root, "analyst", "CLAUDE.md")
+
+    assert _copied(content) == []
+    assert "notes" not in _tail_skills(content)
+    assert "risk-rules" not in _tail_skills(content)
+    assert skill_switch.disabled(content.root, "analyst") == {"schedules", "risk-rules", "notes"}
+
+    assert skill_switch.set_switch(content.root, "analyst", "schedules", True, _names(content))
+    materialize(content.root, "analyst", "CLAUDE.md")
+    assert _copied(content) == ["schedules"]
+
+
+def test_the_switch_refuses_an_unknown_skill_and_a_repeat_changes_nothing(tmp_path: Path) -> None:
+    from vector_trading.services.bots import skill_switch
+
+    content = _content(tmp_path)
+    with pytest.raises(BotInvalid) as caught:
+        skill_switch.set_switch(content.root, "analyst", "nope", False, _names(content))
+    assert caught.value.reason == "missing"
+    with pytest.raises(BotInvalid):
+        skill_switch.set_switch(content.root, "analyst", "../x", False, _names(content))
+
+    assert skill_switch.set_switch(content.root, "analyst", "schedules", False, _names(content))
+    assert not skill_switch.set_switch(content.root, "analyst", "schedules", False, _names(content))
+    path = skill_switch.switch_path(content.root, "analyst")
+    assert path == content.root / "analyst" / ".vt" / "skill-switch.json"
+    assert path.read_text(encoding="utf-8").count("schedules") == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symbolic links")
+def test_a_linked_platform_folder_reads_as_all_on_and_refuses_a_switch(tmp_path: Path) -> None:
+    from vector_trading.services.bots import skill_switch
+
+    content = _content(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "skill-switch.json").write_text(
+        '{"schema": "vt.bots.skill_switch.v1", "off": ["schedules"]}', encoding="utf-8"
+    )
+    base = content.root / "analyst" / ".vt"
+    shutil.rmtree(base, ignore_errors=True)
+    base.symlink_to(outside, target_is_directory=True)
+
+    assert skill_switch.disabled(content.root, "analyst") == frozenset()
+    with pytest.raises(BotForbidden):
+        skill_switch.set_switch(content.root, "analyst", "schedules", False, ["schedules"])
+
+
+def test_decorate_marks_enabled_blocked_and_new_skills() -> None:
+    from vector_trading.services.bots import skill_switch
+
+    items = [
+        {"name": "fresh", "source": "own", "valid": True, "updated_at": "2026-11-22T04:00:00Z"},
+        {"name": "old", "source": "own", "valid": True, "updated_at": "2026-11-20T04:00:00Z"},
+        {"name": "broken", "source": "own", "valid": False, "problem": "no name"},
+        {"name": "schedules", "source": "builtin", "valid": True, "updated_at": None},
+    ]
+
+    skill_switch.decorate(items, frozenset({"old"}), FIXED)
+
+    rows = {item["name"]: (item["enabled"], item["blocked_reason"], item["new"]) for item in items}
+    assert rows == {
+        "fresh": (True, None, True),
+        "old": (False, None, False),
+        "broken": (False, "no name", False),
+        "schedules": (True, None, False),
+    }
+
+
+def test_an_approved_share_writes_the_text_that_was_requested(tmp_path: Path) -> None:
+    from vector_trading.services.bots.share_requests import ShareRequests
+    from vector_trading.services.bots.shared import SharedSkills
+
+    content = _content(tmp_path)
+    requests = ShareRequests(content._store)
+    asked = _skill_text("risk-rules", "As asked.")
+    content.skills_set("analyst", "risk-rules", asked)
+
+    made = requests.request("analyst", "risk-rules")
+    content.skills_set("analyst", "risk-rules", _skill_text("risk-rules", "Edited later."))
+    again = requests.request("analyst", "risk-rules")
+
+    assert again["id"] == made["id"] and again["replaced"] is True
+    assert made["state"] == "pending" and "text" not in made
+    assert [item["id"] for item in requests.pending("analyst")["items"]] == [made["id"]]
+
+    answered = requests.answer(made["id"], approve=True)
+
+    assert answered["state"] == "approved"
+    assert SharedSkills(content._store).show("risk-rules")["description"] == "Edited later."
+    assert requests.pending()["total"] == 0
+    assert requests.answered_count("analyst") == 1
+    with pytest.raises(BotInvalid) as caught:
+        requests.answer(made["id"], approve=False)
+    assert caught.value.reason == "answered"
+
+
+def test_a_denied_share_and_a_delete_request(tmp_path: Path) -> None:
+    from vector_trading.services.bots.share_requests import ShareRequests
+    from vector_trading.services.bots.shared import SharedSkills
+
+    content = _content(tmp_path)
+    shared = SharedSkills(content._store)
+    requests = ShareRequests(content._store)
+    content.skills_set("analyst", "notes", _skill_text("notes"))
+    shared.set("old-rules", _skill_text("old-rules"))
+
+    denied = requests.answer(requests.request("analyst", "notes")["id"], approve=False)
+    assert denied["state"] == "denied" and denied["shared"] is None
+    assert [item["name"] for item in shared.list()["items"]] == ["old-rules"]
+
+    removal = requests.request("analyst", "old-rules", delete=True)
+    assert removal["action"] == "delete"
+    requests.answer(removal["id"], approve=True)
+    assert shared.list()["items"] == []
+
+    with pytest.raises(BotInvalid):
+        requests.request("analyst", "nope")
+    with pytest.raises(BotInvalid):
+        requests.request("analyst", "nope", delete=True)
+    with pytest.raises(BotInvalid):
+        requests.answer("sr_000000000000", approve=True)
+
+
+def _schedules(content: BotContent) -> object:
+    from vector_trading.services.bots.schedule_store import ScheduleStore
+
+    return ScheduleStore(content._store.home, Clock())
+
+
+def _failed_run(schedules: object, bot_id: str = "analyst") -> None:
+    schedules.append_run(  # type: ignore[attr-defined]
+        {
+            "run_id": "daily.20261122T040000Z",
+            "bot_id": bot_id,
+            "schedule_id": "daily",
+            "trigger": "schedule",
+            "actor": "scheduler",
+            "due_at": "2026-11-22T04:00:00Z",
+            "started_at": "2026-11-22T04:00:00Z",
+            "finished_at": "2026-11-22T04:01:00Z",
+            "status": "failed",
+            "reason": None,
+            "late_seconds": 0,
+            "missed_count": 0,
+            "session_id": None,
+            "message_id": None,
+            "error": {"code": "HARNESS_FAILED", "message": "the harness stopped"},
+            "duration_ms": 60000,
+        }
+    )
+
+
+def test_needs_lists_failed_runs_confirmations_and_shares_and_seen_closes(tmp_path: Path) -> None:
+    from vector_trading.services.bots.needs import needs
+    from vector_trading.services.bots.share_requests import ShareRequests
+
+    content = _content(tmp_path)
+    schedules = _schedules(content)
+    _failed_run(schedules)
+    content._store.audit.write(
+        kind="refused",
+        actor="bot:analyst",
+        command="data download",
+        target=None,
+        ok=False,
+        code="BOT_CONFIRM_REQUIRED",
+    )
+    content._store.audit.write(
+        kind="refused", actor="bot:analyst", command="alerts list", ok=False, code="BOT_FORBIDDEN"
+    )
+    content.skills_set("analyst", "notes", _skill_text("notes", "My notes."))
+    ShareRequests(content._store).request("analyst", "notes")
+
+    data = needs(schedules, "analyst")  # type: ignore[arg-type]
+
+    assert sorted(item["kind"] for item in data["items"]) == ["confirmation", "failed", "share"]
+    by_kind = {item["kind"]: item for item in data["items"]}
+    assert by_kind["failed"]["detail"] == "the harness stopped"
+    assert by_kind["confirmation"]["command"] == "data download"
+    assert by_kind["share"]["title"] == "Share skill notes"
+    assert (data["total"], data["closed"], data["marked"]) == (3, 0, 0)
+
+    closed = needs(schedules, "analyst", seen=True)  # type: ignore[arg-type]
+
+    assert [item["kind"] for item in closed["items"]] == ["share"]
+    assert (closed["closed"], closed["marked"]) == (2, 2)
+    assert needs(schedules, "analyst")["closed"] == 2  # type: ignore[arg-type]
+    assert needs(schedules, "father")["items"] == []  # type: ignore[arg-type]
+    with pytest.raises(BotNotFound):
+        needs(schedules, "nobody")  # type: ignore[arg-type]
+
+
+def test_agent_status_reads_the_chat_store_the_jobs_and_the_schedules(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+
+    from vector_trading.services.bots.needs import agent_status
+
+    content = _content(tmp_path)
+    schedules = _schedules(content)
+    chat_db = tmp_path / "chat.sqlite3"
+    with sqlite3.connect(chat_db) as conn:
+        conn.execute("CREATE TABLE sessions (id TEXT, bot_id TEXT)")
+        conn.execute("CREATE TABLE messages (session_id TEXT, role TEXT, created_at TEXT)")
+        conn.execute("INSERT INTO sessions VALUES ('s_1', 'analyst'), ('s_2', 'father')")
+        conn.executemany(
+            "INSERT INTO messages VALUES (?, ?, ?)",
+            [
+                ("s_1", "assistant", "2026-11-21T10:00:00+00:00"),
+                ("s_1", "assistant", "2026-11-22T03:00:00+00:00"),
+                ("s_1", "user", "2026-11-22T04:30:00+00:00"),
+            ],
+        )
+    jobs_db = tmp_path / "jobs.sqlite3"
+    with sqlite3.connect(jobs_db) as conn:
+        conn.execute(
+            "CREATE TABLE jobs (command TEXT, state TEXT, argv TEXT, heartbeat TEXT, started TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO jobs VALUES ('chat send', 'running', ?, ?, ?)",
+            [
+                (json.dumps(["chat", "send", "s_2", "hi"]), "2026-11-22T04:59:50+00:00", None),
+                (
+                    json.dumps(["chat", "send", "--bot", "analyst"]),
+                    "2026-11-22T04:00:00+00:00",
+                    None,
+                ),
+            ],
+        )
+    infos = content._store.list()
+
+    status = agent_status(schedules, infos, chat_db=chat_db, jobs_db=jobs_db, clock=Clock())  # type: ignore[arg-type]
+
+    assert status["analyst"] == {
+        "replying": False,
+        "paused": False,
+        "last_spoke_at": "2026-11-22T03:00:00+00:00",
+    }
+    assert status["father"]["replying"] is True
+    missing = agent_status(  # type: ignore[arg-type]
+        schedules, infos, chat_db=tmp_path / "no.db", jobs_db=tmp_path / "no.db", clock=Clock()
+    )
+    assert missing["analyst"] == {"replying": False, "paused": False, "last_spoke_at": None}

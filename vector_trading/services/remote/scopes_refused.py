@@ -1,4 +1,4 @@
-"""Commands of distributed mode that no paired phone runs (Spec 30 section 4.2, Spec 28 3.2).
+"""Commands no paired phone runs: distributed mode and the agent page (Spec 30 4.2, Spec 28 3.2).
 
 Kept apart from ``scopes.py`` so that module stays within its size and imports nothing new.
 """
@@ -27,4 +27,17 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
     }
 )
 
-__all__ = ["DISTRIBUTED_REFUSED"]
+#: The agent page's needs, skill switches and share requests stay at the PC (UX11-12).
+AGENTS_REFUSED: frozenset[str] = frozenset(
+    {
+        "bots needs",
+        "bots skills enable",
+        "bots skills disable",
+        "bots shared-skills request",
+        "bots shared-skills pending",
+        "bots shared-skills approve",
+        "bots shared-skills deny",
+    }
+)
+
+__all__ = ["AGENTS_REFUSED", "DISTRIBUTED_REFUSED"]

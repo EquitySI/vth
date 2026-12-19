@@ -47,6 +47,7 @@ from vector_trading.services.bots.layout import (
 )
 from vector_trading.services.bots.model import Bot, load_bot
 from vector_trading.services.bots.paths import AGENTS_FILE, bot_dir
+from vector_trading.services.bots.skill_switch import without_disabled
 
 MAX_MEMORY_RENDER_LINES: Final = 200
 MAX_MEMORY_RENDER_BYTES: Final = 25_600
@@ -345,18 +346,16 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
             shared = []
             notices.append(".shared in the bots directory is a link; shared skills are not copied")
         try:
-            effective = sync(
-                root,
-                bot_id,
-                [
-                    *builtins_for(
-                        info.role,
-                        bot_id,
-                        info.department if info.role == "head" else None,
-                    ),
-                    *shared,
-                ],
-            )
+            copies = [
+                *builtins_for(
+                    info.role,
+                    bot_id,
+                    info.department if info.role == "head" else None,
+                ),
+                *shared,
+            ]
+            # A skill switched off (``bots skills disable``) is not copied into the turn.
+            effective = sync(root, bot_id, without_disabled(root, bot_id, copies, _name))
         except BotForbidden:
             effective = []
             notices.append(f".vt in bot '{bot_id}' is a link; built-in skills are not written")
@@ -365,7 +364,7 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
         tail = render_tail(
             bot,
             read_soul_text(root, bot_id),
-            scan_skills(root, bot_id),
+            without_disabled(root, bot_id, scan_skills(root, bot_id), _name),
             read_memory_text(root, bot_id, missing_ok=True),
             role=info.role,
             department=department,
@@ -376,6 +375,10 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
         if copy_target is not None and not hand_written:
             _write_if_changed(copy_target, f"{MARKER}\n{agents}".encode())
         return "; ".join(notices) or None
+
+
+def _name(skill: BuiltinSkill | SkillInfo) -> str:
+    return skill.name
 
 
 __all__ = [
