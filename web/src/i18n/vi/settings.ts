@@ -72,6 +72,7 @@ export const settings: Readonly<Record<string, string>> = {
     "Plugin JS cần git 2.43 trở lên, và không tìm thấy git trên PC này. Hãy cài git rồi tải lại trang.",
   "JS plugins need git 2.43 or newer; this PC has git {n}. Update git, then reload this page.":
     "Plugin JS cần git 2.43 trở lên; PC này có git {}. Hãy cập nhật git rồi tải lại trang.",
+  "The desktop app changes no plugin: run this command in a terminal on this PC.": "App máy tính không thay đổi plugin nào: hãy chạy lệnh này trong terminal trên PC này.",
   "The desktop app cannot install Python packages. Run this command in a terminal on this PC.":
     "App máy tính không cài được gói Python. Hãy chạy lệnh này trong terminal trên PC này.",
   "On Windows, Python packages are installed with pip by hand, as docs/cli/14_plugins.md shows.":

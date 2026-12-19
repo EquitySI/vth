@@ -1,5 +1,6 @@
 """Commands no paired phone runs: distributed mode, research commands the phone has no screen
-for and the agent page (Spec 30 section 4.2, Spec 28 3.2).
+for, the agent page (Spec 30 section 4.2, Spec 28 3.2) and the plugin reads of the desktop app (a
+phone has no Plugins page and no JS plugin tab).
 
 Kept apart from ``scopes.py`` so that module stays within its size and imports nothing new.
 """
@@ -56,4 +57,18 @@ AGENTS_REFUSED: frozenset[str] = frozenset(
     }
 )
 
-__all__ = ["AGENTS_REFUSED", "DISTRIBUTED_REFUSED"]
+#: The reads of the Plugins page and of a JS plugin's tab (``cli/commands/plugins_catalog.py``,
+#: ``plugins_desktop.py``).
+PLUGIN_READS_REFUSED: frozenset[str] = frozenset(
+    {
+        "plugins asset",
+        "plugins catalog",
+        "plugins entry",
+        "plugins js-datasets",
+        "plugins js-file",
+        "plugins js-history",
+        "plugins offers",
+    }
+)
+
+__all__ = ["AGENTS_REFUSED", "DISTRIBUTED_REFUSED", "PLUGIN_READS_REFUSED"]

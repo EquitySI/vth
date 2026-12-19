@@ -776,7 +776,27 @@
     "stream": false
   },
   {
+    "name": "plugins asset",
+    "stream": false
+  },
+  {
     "name": "plugins catalog",
+    "stream": false
+  },
+  {
+    "name": "plugins entry",
+    "stream": false
+  },
+  {
+    "name": "plugins js-datasets",
+    "stream": false
+  },
+  {
+    "name": "plugins js-file",
+    "stream": false
+  },
+  {
+    "name": "plugins js-history",
     "stream": false
   },
   {
@@ -785,6 +805,10 @@
   },
   {
     "name": "plugins list",
+    "stream": false
+  },
+  {
+    "name": "plugins offers",
     "stream": false
   },
   {

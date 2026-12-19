@@ -81,6 +81,10 @@ export const NOT_LOCAL = "This page is not the one on the PC that runs vth, so i
 export const NO_TERMINAL =
   "vth serve does not run in the foreground of a terminal, so it cannot show a pairing code: run this command in a terminal on this PC.";
 
+/** Why the desktop app offers no click change (`plugins offers`): a command it runs cannot be told from another program's,
+ *  and it has no terminal to show a pairing code on. */
+export const DESKTOP_APP = "The desktop app changes no plugin: run this command in a terminal on this PC.";
+
 function gitReason(offers: ChangeOffers): string {
   return offers.git === null
     ? "JS plugins need git 2.43 or newer, and no git was found on this PC. Install git, then reload this page."
@@ -93,6 +97,8 @@ function reasonOf(offer: KindOffer, offers: ChangeOffers): string {
       return gitReason(offers);
     case "frozen_bundle":
       return "The desktop app cannot install Python packages. Run this command in a terminal on this PC.";
+    case "desktop_app":
+      return DESKTOP_APP;
     case "windows_python":
       return "On Windows, Python packages are installed with pip by hand, as docs/cli/14_plugins.md shows.";
     default:

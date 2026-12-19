@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 // A laptop on the main (DIST-03). One temporary home runs two servers: the main's own UI (`vth serve`, local, the
 // console where pairing is managed) and `vth serve --remote`, which serves the same web UI to a paired laptop only.
 // The main's Devices screen makes an operator code (Pair a new device, the kind Laptop); a second browser context (the laptop, its own cookie jar) opens
-// the remote address, gets the sign-in page, types the code and gets the workspace. The token lives in an HttpOnly
+// the remote address, gets the pairing page, compares the fingerprint (They differ sends nothing; They match opens the
+// form), types the code, ends on the paired page and opens the workspace. The token lives in an HttpOnly
 // cookie no script reads; every gateway call carries X-Requested-By; the operator scope refuses live trading and
 // device management; without the cookie every route family is 401; revoking on the main sends the laptop back to
 // the sign-in page. Both servers' web requests go to a closed port, so nothing leaves this computer.
@@ -118,7 +119,7 @@ async function refusedWithoutToken(request: APIRequestContext) {
   for (const path of ["/", "/runs", asset]) {
     const page = await request.get(`${remote}${path}`, { headers: { Accept: "text/html" } });
     expect(page.status(), path).toBe(401);
-    expect(await page.text()).toContain("Pair this browser with e2e-main");
+    expect(await page.text()).toContain("Pair this laptop with e2e-main");
     const other = await request.get(`${remote}${path}`);
     expect(other.status(), path).toBe(401);
     expect(((await other.json()) as { error: { kind: string } }).error.kind).toBe("UNAUTHORIZED");
@@ -155,12 +156,29 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.startsWith("/api/")) sent.push({ url: request.url(), headers: request.headers() });
   });
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
   const first = await page.goto(remote);
   expect(first?.status()).toBe(401);
-  await expect(page.getByRole("heading", { name: "Pair this browser with e2e-main" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair this laptop with e2e-main" })).toBeVisible();
+  // Plain http on loopback: no fingerprint, and the page says so; the code form waits for They match.
+  await expect(page.getByText("No fingerprint to compare")).toBeVisible();
+  await expect(page.getByLabel("Pairing code")).toBeHidden();
+  // They differ: the page stops and sends nothing, no request at all.
+  const before = requests.length;
+  await page.getByRole("link", { name: "They differ" }).click();
+  await expect(page.getByText("Stop: do not pair")).toBeVisible();
+  await expect(page.getByLabel("Pairing code")).toBeHidden();
+  expect(requests.length).toBe(before);
+  await page.getByRole("link", { name: "Compare again" }).click();
+  await page.getByRole("link", { name: "They match" }).click();
+  expect(requests.length).toBe(before);
   await page.getByLabel("Pairing code").fill(code.toLowerCase().replace("-", ""));
   await page.getByLabel("Name of this laptop").fill("E2E laptop");
   await page.getByRole("button", { name: "Pair" }).click();
+  await expect(page.getByRole("heading", { name: "This laptop is paired with e2e-main" })).toBeVisible();
+  await expect(page.getByText("e2e-main lists it under Devices as E2E laptop.")).toBeVisible();
+  await page.getByRole("link", { name: "Open e2e-main" }).click();
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).pathname).toBe("/");
   const isGateway = (one: { url: string }) => new URL(one.url).pathname.startsWith("/api/v1/cli");
@@ -194,16 +212,19 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   vth("remote", "revoke", row?.id ?? "");
   const again = await page.reload();
   expect(again?.status()).toBe(401);
-  await expect(page.getByRole("heading", { name: "Pair this browser with e2e-main" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair this laptop with e2e-main" })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("this device was revoked on");
   // The sign-in page's CSP lets no script fetch; the revoked cookie, sent by the laptop's own context, is refused.
   const revoked = await laptop.request.post(`${remote}/api/v1/cli`, { data: { argv: ["version"] }, headers: { "X-Requested-By": "vth-web" } });
   expect(revoked.status()).toBe(401);
   expect((await laptop.cookies(remote)).map((cookie) => cookie.name)).toEqual(["vth_operator"]);
 
-  // A wrong code pairs nothing.
+  // A wrong code pairs nothing and says how many tries are left.
+  await page.getByRole("link", { name: "They match" }).click();
   await page.getByLabel("Pairing code").fill("AAAA-AAAA");
   await page.getByRole("button", { name: "Pair" }).click();
-  await expect(page.getByRole("alert")).toContainText("the pairing code is wrong, used or expired");
+  await expect(page.getByRole("alert")).toContainText("The code is wrong");
+  await expect(page.getByRole("alert")).toContainText("4 tries left before e2e-main stops taking codes");
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
   await laptop.close();
   await desk.close();
