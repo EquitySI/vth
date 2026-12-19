@@ -369,15 +369,20 @@ def test_an_equity_that_reaches_zero_is_refused_with_its_date(kw: dict[str, Any]
         pool.build(store, ["aa", "bb"], **kw)
 
 
-def test_the_old_call_on_an_equity_that_reaches_zero_is_main_s() -> None:
-    """Main gives NaN there (``members[1].total_return``); the old call keeps it. The golden was
-    written by main 9effd6e's ``pool.py`` and is compared as JSON text, NaN included."""
+def test_the_old_call_on_an_equity_that_reaches_zero_cleans_the_member_s_total_return() -> None:
+    """Main gave NaN as ``members[1].total_return``; it is now null, like every other figure that
+    is not defined. The rest is main's: the golden was written by main 9effd6e's ``pool.py`` and is
+    compared as JSON text."""
     store: Any = Wiped(RETURNS)
     path = Path(__file__).resolve().parents[1] / "golden" / "pool_main" / "wiped.json"
     expected = json.loads(path.read_text("utf-8"))
+    assert math.isnan(expected["members"][1]["total_return"])
+    expected["members"][1]["total_return"] = None
     actual = pool.build(store, ["aa", "bb"])
     assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
-    assert "NaN" in json.dumps(actual)
+    assert actual["members"][0]["total_return"] == pytest.approx(
+        math.prod(1 + r for r in RETURNS["aa"][1]) - 1
+    )
 
 
 FLAT = {**RETURNS, "ff": (0, [0.001] * 8)}  # constant non-zero: its std is rounding noise
@@ -398,11 +403,18 @@ def test_rounding_noise_gives_no_sharpe_or_vol_in_the_table() -> None:
     _finite_json(port)
 
 
-def test_the_old_call_keeps_main_s_sharpe_on_constant_returns() -> None:
-    """``_sharpe`` is unchanged for the old call: main reports the noise Sharpe of ``ff``."""
+def test_rounding_noise_gives_no_sharpe_in_the_old_call() -> None:
+    """Main reported a Sharpe above 1e6 for ``ff``, whose std is float rounding; a std at most
+    ``NOISE`` of the mean absolute return now gives none, for a member and for the pool."""
     old = _build(["aa", "ff"], returns=FLAT, suggest=False)
-    ff = next(m for m in old["members"] if m["alpha"] == "ff")
-    assert ff["sharpe"] is not None and abs(ff["sharpe"]) > 1e6
+    members = {m["alpha"]: m for m in old["members"]}
+    assert members["ff"]["sharpe"] is None
+    assert members["aa"]["sharpe"] == pytest.approx(_sharpe(RETURNS["aa"][1]))
+    both = {"f1": FLAT["ff"], "f2": FLAT["ff"]}
+    assert _build(["f1", "f2"], returns=both, suggest=False)["pool"]["sharpe"] is None
+    low = _build(["lo", "ti"], returns=LOW, suggest=False)
+    for member in low["members"]:
+        assert member["sharpe"] == pytest.approx(_sharpe(LOW[member["alpha"]][1]), rel=1e-6)
 
 
 def test_a_perfect_hedge_has_no_ratio_sharpe_or_vol_from_noise() -> None:
@@ -455,3 +467,44 @@ def test_the_old_spelling_inverse_vol_with_a_hyphen_is_an_alias() -> None:
 def test_an_unknown_method_names_the_unified_spellings() -> None:
     with pytest.raises(ConfigError, match="use equal, inverse_vol, custom"):
         _build(["aa", "bb"], weights="inverse vol")
+
+
+ZERO = {"z1": (0, [0.0] * 8), "z2": (0, [0.0] * 8)}  # neither alpha trades
+
+
+def test_alphas_that_do_not_trade_are_not_said_to_offset_each_other() -> None:
+    port = _build(["z1", "z2"], returns=ZERO, weights="equal", suggest=False)["portfolio"]
+    div = port["diversification"]
+    assert div["ratio"] is None and div["portfolio_vol"] is None
+    assert "offset each other" not in div["reason"]
+    assert "no alpha's return varies" in div["reason"] and "trades" in div["reason"]
+    assert port["stats"]["sharpe"] is None
+    hedged = _build(["aa", "nn"], returns=HEDGE, weights="equal", suggest=False)
+    assert "offset each other" in hedged["portfolio"]["diversification"]["reason"]
+
+
+# -- alpha names that are also the pool's own column names -----------------------------------
+
+
+@pytest.mark.parametrize("name", ["d", "pool", "r", "name"])
+@pytest.mark.parametrize("kw", [{}, {"weights": "equal"}, {"weights": "inverse_vol"}])
+def test_an_alpha_may_have_the_name_of_a_column_of_the_pool(name: str, kw: dict[str, Any]) -> None:
+    """``d`` was the date column of the pivot and ``pool`` the pool's own column: an alpha of
+    either name failed or gave the wrong curve. It now gives what ``aa`` gives under its name."""
+    renamed = {name: RETURNS["aa"], "bb": RETURNS["bb"], "ee": RETURNS["ee"]}
+    got = _build([name, "bb"], returns=renamed, **kw)
+    want = _build(["aa", "bb"], returns={k: RETURNS[k] for k in ("aa", "bb", "ee")}, **kw)
+
+    assert got["alphas"] == [name, "bb"]
+    assert got["matrix"] == want["matrix"] and got["dates"] == want["dates"]
+    assert got["curves"] == {name: want["curves"]["aa"], "bb": want["curves"]["bb"]}
+    assert got["pool"] == want["pool"]
+    assert [m["alpha"] for m in got["members"]] == [name, "bb"]
+    for g, w in zip(got["members"], want["members"], strict=True):
+        assert {**g, "alpha": "", "run": ""} == {**w, "alpha": "", "run": ""}
+    assert got["suggestions"] == want["suggestions"]
+    if kw:
+        port, ref = got["portfolio"], want["portfolio"]
+        assert port["weights"] == {name: ref["weights"]["aa"], "bb": ref["weights"]["bb"]}
+        assert port["equity"] == ref["equity"] and port["stats"] == ref["stats"]
+        assert port["diversification"] == ref["diversification"]

@@ -236,3 +236,18 @@ def test_pool_takes_inverse_vol_in_both_spellings(client: TestClient, seeded: st
         assert r.status_code == 200, r.text
         answers.append(r.json()["portfolio"])
     assert answers[0] == answers[1] and answers[0]["method"] == "inverse_vol"
+
+
+def test_pool_takes_an_alpha_named_d(client: TestClient, seeded: str) -> None:
+    """``d`` was the name of the pool's date column: the pool of such an alpha failed."""
+    client.post("/api/v1/alphas", json={"name": "d", "template": "momentum"}).raise_for_status()
+    run(client, "d", seeded, lookback=20)
+    for extra in ({}, {"weights": "equal"}, {"weights": "inverse_vol"}):
+        r = client.post("/api/v1/alphas/pool", json={"alphas": ["d", NAMES[0]], **extra})
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["alphas"] == ["d", NAMES[0]] and out["missing"] == []
+        assert len(out["dates"]) == len(out["curves"]["d"]) == len(out["pool"]["curve"]) > 10
+        assert [m["alpha"] for m in out["members"]] == ["d", NAMES[0]]
+        if extra:
+            assert set(out["portfolio"]["weights"]) == {"d", NAMES[0]}
