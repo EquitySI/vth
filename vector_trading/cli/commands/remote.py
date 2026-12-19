@@ -5,9 +5,11 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import render, runner
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+
+runner.ERROR_CODES["CodesTooOften"] = ("PAIR_RATE_LIMITED", runner.EXIT_USER)
 
 remote_app = typer.Typer(help="Manage remote companion devices and pairing.", no_args_is_help=True)
 
@@ -15,6 +17,24 @@ __all__ = ["add"]
 
 #: The scopes ``remote pair`` makes codes for; ``worker`` codes come from ``vth nodes pair-code``.
 PAIR_SCOPES = ("mobile", "operator")
+
+
+def _item(device: Any, refused_at: str | None, idle: str | None) -> dict[str, Any]:
+    """One row of ``remote devices``; ``refused_at``: a revoked device dialed in and was refused."""
+    return {
+        "id": device.id,
+        "name": device.name,
+        "platform": device.platform,
+        "scope": device.scope,
+        "label": device.label,
+        "created": device.created,
+        "last_seen": device.last_seen,
+        "last_ip": device.last_ip,
+        "revoked": bool(device.revoked == 1),
+        "revoked_at": device.revoked_at,
+        "refused_at": refused_at,
+        "idle_expires": idle,
+    }
 
 
 def add(app: typer.Typer) -> None:
@@ -39,7 +59,7 @@ def add(app: typer.Typer) -> None:
         ] = "mobile",
     ) -> Result:
         """Create a pairing code and show the link a phone or a laptop opens."""
-        from vector_trading.services.remote import pairing, remote_dir
+        from vector_trading.services.remote import pairing, remote_dir, store_v3
         from vector_trading.services.remote.address import classify
         from vector_trading.services.remote.link import build_link, build_short_link
         from vector_trading.services.remote.server_json import is_server_live, read_server_json
@@ -100,6 +120,9 @@ def add(app: typer.Typer) -> None:
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
+        wait = store_v3.code_retry_after(store)
+        if wait:
+            raise store_v3.CodesTooOften(wait)
         code_rec = store.create_code(ttl_seconds=ttl, label=label, scope=scope)
         code_display = pairing.format_code(code_rec.code)
 
@@ -147,29 +170,15 @@ def add(app: typer.Typer) -> None:
     @cmd(remote_app, "devices", "vt.remote.devices.v1", group="remote", gateway=True)
     def devices_cmd(env: Env) -> Result:
         """List all paired devices, newest first."""
-        from vector_trading.services.remote import remote_dir
+        from vector_trading.services.remote import remote_dir, store_v3
         from vector_trading.services.remote.store import RemoteStore, idle_expires
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
         dev_list = store.devices()
+        refused = store_v3.refused_times(store)
 
-        items = [
-            {
-                "id": d.id,
-                "name": d.name,
-                "platform": d.platform,
-                "scope": d.scope,
-                "label": d.label,
-                "created": d.created,
-                "last_seen": d.last_seen,
-                "last_ip": d.last_ip,
-                "revoked": bool(d.revoked == 1),
-                "revoked_at": d.revoked_at,
-                "idle_expires": idle_expires(d),
-            }
-            for d in dev_list
-        ]
+        items = [_item(d, refused.get(d.id), idle_expires(d)) for d in dev_list]
 
         if not dev_list:
             text_out = "No paired devices. Pair one with: vth remote pair"
@@ -202,6 +211,25 @@ def add(app: typer.Typer) -> None:
             )
 
         return Result("vt.remote.devices.v1", {"items": items}, text_out)
+
+    # -- rename -----------------------------------------------------------------------------------
+
+    @cmd(remote_app, "rename", "vt.remote.rename.v1", group="remote", gateway=True)
+    def rename_cmd(
+        env: Env,
+        device_id: Annotated[str, typer.Argument(help="Device ID to rename.")],
+        name: Annotated[str, typer.Option(help="The new name: 1 to 64 characters.")],
+    ) -> Result:
+        """Give a paired device a new name; answers the changed device row."""
+        from vector_trading.services.remote import remote_dir, store_v3
+        from vector_trading.services.remote.store import RemoteStore, idle_expires
+
+        store = RemoteStore(remote_dir(env.settings.home) / "remote.sqlite3")
+        renamed = store_v3.rename_device(store, device_id, name)
+        device = next(d for d in store.devices() if d.id == device_id)
+        refused = store_v3.refused_times(store).get(device_id)
+        text = f"Renamed {device_id}: {renamed['was']} -> {renamed['name']}."
+        return Result("vt.remote.rename.v1", _item(device, refused, idle_expires(device)), text)
 
     # -- revoke -----------------------------------------------------------------------------------
 

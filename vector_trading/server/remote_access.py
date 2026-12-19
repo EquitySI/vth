@@ -21,13 +21,14 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs
 
 from starlette.types import Receive, Scope, Send
 
+from vector_trading.server import remote_pair_answers
 from vector_trading.server.laptop_page import LAPTOP_PAGE_HEADERS, render_laptop_page
-from vector_trading.services.remote import pairing
+from vector_trading.services.remote import pairing, store_v3
 
 if TYPE_CHECKING:
     from vector_trading.server.remote import RemoteState
@@ -42,6 +43,8 @@ __all__ = [
     "is_web_route",
     "laptop_pair",
     "marked",
+    "revoked",
+    "revoked_message",
     "send_sign_in",
     "wants_page",
 ]
@@ -55,10 +58,7 @@ OPERATOR_SCOPE = "operator"
 MAX_FORM_BYTES = 4096
 
 MARK_MSG = "a call of /api/ from the web UI needs the header X-Requested-By (any value)"
-PAIR_INVALID_MSG = (
-    "the pairing code is wrong, used or expired; make a new one on the main with: "
-    "vth remote pair --scope operator"
-)
+MAKE_CODE = "vth remote pair --scope operator"
 NAME_INVALID_MSG = "the name of this laptop must be 1 to 64 characters, with no control character"
 FORM_INVALID_MSG = "the pairing form could not be read; reload this page and try again"
 
@@ -137,9 +137,38 @@ async def _send_page(
     await send({"type": "http.response.body", "body": payload})
 
 
-async def send_sign_in(send: Send, name: str) -> None:
-    """401 with the sign-in page: a browser without a valid token sees the form, not the UI."""
-    await _send_page(send, 401, render_laptop_page(name), [(b"www-authenticate", b"Bearer")])
+async def send_sign_in(send: Send, name: str, note: str | None = None) -> None:
+    """401 with the sign-in page: a browser without a valid token sees the form, not the UI;
+    ``note`` says why (a revoked laptop)."""
+    page = render_laptop_page(name, note) if note else render_laptop_page(name)
+    await _send_page(send, 401, page, [(b"www-authenticate", b"Bearer")])
+
+
+def laptop_message(found: dict[str, Any]) -> str:
+    """The sign-in page's line for a code that did not redeem (UX11-02)."""
+    if found["kind"] == "PAIR_CODE_USED":
+        return "the pairing code was used already; make a new one on the main with: " + MAKE_CODE
+    if found["kind"] == "PAIR_CODE_EXPIRED":
+        return "the pairing code expired; make a new one on the main with: " + MAKE_CODE
+    left = int(found["tries_left"])
+    tries = "1 try" if left == 1 else f"{left} tries"
+    return (
+        f"the pairing code is wrong; {tries} left before the main stops taking codes for a "
+        "minute. Read it again on the main, or make a new one with: " + MAKE_CODE
+    )
+
+
+def revoked(state: RemoteState, cred: Credential | None) -> dict[str, Any] | None:
+    """The revoked device whose token ``cred`` carries (its ``refused_at`` set now), else None."""
+    if cred is None:
+        return None
+    return store_v3.refuse_revoked(state.store, cred.token)
+
+
+def revoked_message(revoked: dict[str, Any]) -> str:
+    """What a revoked device is told."""
+    day = str(revoked.get("revoked_at") or "")[:10] or "an earlier day"
+    return f"this device was revoked on {day}; pair it again with a new code"
 
 
 async def _read_form(receive: Receive) -> bytes | None:
@@ -238,9 +267,9 @@ async def laptop_pair(
             code=norm, device_name=device_name, platform="laptop", client=client
         )
     if redeemed is None:
-        state.rate_limiter.failure(client)
-        audit(401, "PAIR_CODE_INVALID")
-        await _send_page(send, 401, render_laptop_page(name, PAIR_INVALID_MSG))
+        found = remote_pair_answers.answer_of(state, code, "laptop", client)
+        audit(401, found["kind"])
+        await _send_page(send, 401, render_laptop_page(name, laptop_message(found)))
         return
 
     state.rate_limiter.success(client)

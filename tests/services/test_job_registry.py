@@ -335,3 +335,110 @@ def test_progress_is_written_with_the_heartbeat_and_ends_at_100(tmp_path: Path) 
     assert registry.get(job_id)["progress"] == 37.5  # type: ignore[index]
     registry.finish(job_id, OK)
     assert registry.get(job_id)["progress"] == 100  # type: ignore[index]
+
+
+# -- the log tail, starts and the imported result (UX11-03) ---------------------------------------
+
+
+def test_the_job_log_keeps_starts_the_last_200_lines_and_the_import(tmp_path: Path) -> None:
+    from vector_trading.services import job_log
+
+    clock = Clock()
+    log = job_log.JobLog(tmp_path, clock=clock)
+    registry = JobRegistry(tmp_path, clock=clock)
+    job_id = _open(registry)
+    job = registry.get(job_id)
+    assert job is not None
+    assert job_log.facts(job, None) == {
+        "starts": 0,
+        "failed_starts": 0,
+        "start_error": None,
+        "result_sha256": None,
+        "imported_at": None,
+    }
+    for _ in range(2):
+        log.started(job_id)
+    log.start_failed(job_id, "UNREACHABLE", "worker n_1 did not answer")
+    lines = [{"at": f"t{i}", "text": f"line {i}" + " " * 3, "error": i == 249} for i in range(250)]
+    lines.append("not a line")
+    log.keep(job_id, lines)
+    log.keep(job_id, None)  # a worker of an older vth sends no log: the kept one stays
+    clock.now += timedelta(minutes=2)
+    log.imported(job_id, "ab" * 32)
+    kept = log.log(job_id)
+    assert len(kept) == job_log.MAX_LINES
+    assert kept[0] == {"at": "t50", "text": "line 50", "error": False}
+    assert kept[-1] == {"at": "t249", "text": "line 249", "error": True}
+    facts = job_log.facts(job, log.many([job_id])[job_id])
+    assert facts == {
+        "starts": 2,
+        "failed_starts": 1,
+        "start_error": {
+            "code": "UNREACHABLE",
+            "message": "worker n_1 did not answer",
+            "at": "2026-12-18T09:00:00Z",
+        },
+        "result_sha256": "ab" * 32,
+        "imported_at": "2026-12-18T09:02:00Z",
+    }
+    assert log.log("jb_000000000000") == []
+    with sqlite3.connect(tmp_path / "jobs.sqlite3") as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"jobs", "job_log"} <= tables
+
+
+def test_events_make_log_lines(tmp_path: Path) -> None:
+    from vector_trading.services import job_log
+
+    events = [
+        {"event": "start", "command": "backtest"},
+        {"event": "notice", "message": "sending dataset sample_panel"},
+        {"event": "progress", "stage": "load", "label": "bars", "percent": 5.0},
+        {"event": "progress", "stage": "load", "label": "bars", "percent": 9.0},
+        {"event": "progress", "stage": "simulate", "label": "", "percent": 40.0},
+        {"event": "cancelled", "message": "cancelled"},
+        {"event": "error", "error": {"code": "X", "message": "it broke"}},
+        "not an event",
+    ]
+    path = tmp_path / "jb.ndjson"
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n{broken\n")
+    assert job_log.events_log(path, "T") == [
+        {"at": "T", "text": "sending dataset sample_panel", "error": False},
+        {"at": "T", "text": "load: bars", "error": False},
+        {"at": "T", "text": "simulate", "error": False},
+        {"at": "T", "text": "cancelled", "error": True},
+        {"at": "T", "text": "it broke", "error": True},
+    ]
+    assert job_log.events_log(tmp_path / "none.ndjson", "T") == []
+    assert job_log.line("x" * 900, "T")["text"] == "x" * job_log.MAX_LINE_CHARS
+
+
+def test_jobs_are_listed_by_worker_and_kind(tmp_path: Path) -> None:
+    from vector_trading.services import job_log
+
+    clock = Clock()
+    registry = JobRegistry(tmp_path, clock=clock)
+    here = _open(registry)
+    clock.now += timedelta(seconds=1)
+    there = _open(registry, command="optimize")
+    registry.place(there, "n_0000000000000001", "named by you: box")
+    clock.now += timedelta(seconds=1)
+    other = _open(registry)
+    registry.place(other, "n_0000000000000002", "named by you: gpu")
+
+    def ids(**kw: Any) -> list[str]:
+        return [j["id"] for j in job_log.list_jobs(registry, **kw)]
+
+    assert ids() == [other, there, here]
+    assert ids(worker="main") == [here]
+    assert ids(worker="n_0000000000000001") == [there]
+    assert ids(worker="n_0000000000000002", command="optimize") == []
+    assert ids(worker="n_0000000000000001", state="placed") == [there]
+    assert ids(worker="main", limit=1, command="backtest") == [here]
+    with pytest.raises(ConfigError, match="--state must be one of"):
+        ids(worker="main", state="nope")
+    assert job_log.kind_command("data_download") == "data download"
+    assert job_log.kind_command("alpha_check") == "check"
+    assert job_log.kind_command("optimize") == "optimize"
+    with pytest.raises(ConfigError, match="--kind must be one of"):
+        job_log.kind_command("live")

@@ -911,3 +911,61 @@ def test_remote_commands_are_refused_in_remote_mode(home: Path) -> None:
     # The phone made no code and revoked nobody.
     assert pending == 0
     assert len(active) == 1
+
+
+# -- pbt remote rename, refused_at (UX11-01) ------------------------------------------------------
+
+
+def test_remote_rename_answers_the_device_row(pbt: Callable[..., Out], home: Path) -> None:
+    store = RemoteStore(remote_dir(home) / "remote.sqlite3")
+    code = store.create_code(scope="operator")
+    found = store.redeem(code.code, "Laptop", "laptop", "192.168.1.50")
+    assert found is not None
+    device, _ = found
+
+    row = ok(pbt("remote", "rename", device.id, "--name", "Kim's laptop", "--json"))
+    listed = ok(pbt("remote", "devices", "--json"))["items"]
+    assert row == listed[0]
+    assert (row["id"], row["name"], row["scope"], row["refused_at"]) == (
+        device.id,
+        "Kim's laptop",
+        "operator",
+        None,
+    )
+    assert "Renamed" in pbt("remote", "rename", device.id, "--name", "Desk").stdout
+    for bad in ("", "x" * 65):
+        out = pbt("remote", "rename", device.id, "--name", bad, "--json")
+        assert out.code == 1 and "1 to 64" in out.json()["error"]["message"]
+    missing = pbt("remote", "rename", "d_nope", "--name", "x", "--json")
+    assert missing.code == 1 and "not found" in missing.json()["error"]["message"]
+
+
+def test_remote_devices_show_when_a_revoked_device_was_refused(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    from vector_trading.services.remote import store_v3
+
+    store = RemoteStore(remote_dir(home) / "remote.sqlite3")
+    code = store.create_code()
+    found = store.redeem(code.code, "Phone", "ios", "192.168.1.50")
+    assert found is not None
+    device, token = found
+    store.revoke(device.id)
+    refused = store_v3.refuse_revoked(store, token)
+    assert refused is not None
+    item = ok(pbt("remote", "devices", "--json"))["items"][0]
+    assert (item["revoked"], item["refused_at"]) == (True, refused["refused_at"])
+
+
+def test_remote_pair_makes_at_most_five_codes_a_minute(pbt: Callable[..., Out]) -> None:
+    from vector_trading.services.remote import store_v3
+
+    args = ("remote", "pair", "--host", "192.168.1.10", "--port", "8765", "--json")
+    for _ in range(store_v3.CODE_LIMIT):
+        ok(pbt(*args))
+    refused = pbt(*args)
+    assert refused.code == 1
+    error = refused.json()["error"]
+    assert error["code"] == "PAIR_RATE_LIMITED"
+    assert 1 <= error["details"]["retry_after"] <= 60
+    assert "try again in" in error["message"]

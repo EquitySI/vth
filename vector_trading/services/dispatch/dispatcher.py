@@ -29,12 +29,17 @@ from vector_trading.errors import ConfigError
 from vector_trading.services import data_fingerprint
 from vector_trading.services.dispatch import client, importer
 from vector_trading.services.dispatch.facts import Facts
+from vector_trading.services.job_log import MAX_STARTS, JobLog
 from vector_trading.services.job_registry import JobRegistry
 from vector_trading.services.remote import node_client
 
 POLL_SECONDS = 1.0
 LOST_SECONDS = 90.0
+#: The wait before the second start of a job the worker did not take, doubled for the third.
+START_WAIT_SECONDS = 2.0
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "lost"})
+#: Refusals a later start may get past: the worker runs another job, or answered with an error.
+RESTARTABLE = frozenset({"BUSY"})
 
 
 class WorkerJobFailed(ConfigError):  # type: ignore[misc]
@@ -53,6 +58,12 @@ class ImportFailed(ConfigError):  # type: ignore[misc]
     """The result did not match the hash the worker announced: not imported, kept there."""
 
     code = "IMPORT_FAILED"
+
+
+class StartFailed(ConfigError):  # type: ignore[misc]
+    """The worker did not take the job in :data:`job_log.MAX_STARTS` starts."""
+
+    kind = "START_FAILED"
 
 
 class ResultWaiting(ConfigError):  # type: ignore[misc]
@@ -75,6 +86,7 @@ class Hooks:
     clock: Callable[[], float] = time.monotonic
     poll: float = POLL_SECONDS
     lost_after: float = LOST_SECONDS
+    start_wait: float = START_WAIT_SECONDS
 
     def cancelled(self) -> bool:
         return bool(self.cancel is not None and self.cancel.cancelled)
@@ -84,6 +96,40 @@ class Hooks:
             self.cancel.wait(seconds)
         else:
             time.sleep(seconds)
+
+
+def submit(
+    home: Path,
+    node: dict[str, Any],
+    registry: JobRegistry,
+    job_id: str,
+    spec: dict[str, Any],
+    hooks: Hooks,
+) -> dict[str, Any]:
+    """Start the job at the worker; a start the worker does not take (no answer, or it runs
+    another job) is sent again, up to :data:`job_log.MAX_STARTS` starts. The same job id makes
+    a start idempotent at the worker. Each start and failed start is counted in ``job_log``."""
+    log = JobLog(registry.path.parent)
+    for start in range(1, MAX_STARTS + 1):
+        log.started(job_id)
+        try:
+            return client.submit(home, node, job_id, spec)
+        except node_client.NodeUnreachable as exc:
+            code, message = "UNREACHABLE", str(exc)
+        except client.WorkerRefused as exc:
+            again = exc.kind in RESTARTABLE or (exc.status >= 500 and exc.status != 507)
+            if not again:  # a refusal a later start would get too (a full spool, a bad spec)
+                log.start_failed(job_id, exc.kind, str(exc))
+                raise
+            code, message = exc.kind, str(exc)
+        log.start_failed(job_id, code, message)
+        if start == MAX_STARTS or hooks.cancelled():
+            break
+        hooks.notice(f"start {start} of {MAX_STARTS} on {node['name']} failed ({code}); again")
+        hooks.sleep(hooks.start_wait * start)
+    raise StartFailed(
+        f"worker {node['id']} did not take job {job_id} in {MAX_STARTS} starts: {message}"
+    )
 
 
 def follow(
@@ -147,6 +193,7 @@ def _follow(
         if isinstance(percent, int | float) and state == "running":
             hooks.progress("worker", float(percent), f"on {node['name']}")
         if state in TERMINAL:
+            JobLog(registry.path.parent).keep(job_id, view.get("log"))
             return view
         hooks.sleep(hooks.poll)
 
@@ -191,9 +238,12 @@ def take_result(
     expected: str | None,
     hooks: Hooks,
 ) -> dict[str, Any] | None:
-    """Download, check and import the job's bundle, then free the worker's spool."""
+    """Download, check and import the job's bundle, then free the worker's spool; the job's
+    log, the bundle's hash and the time of the import are kept in ``job_log``."""
     bundle = view.get("bundle")
     imported: dict[str, Any] | None = None
+    log = JobLog(settings.data_dir)
+    log.keep(job_id, view.get("log"))
     if isinstance(bundle, dict):
         size = int(bundle["size"])
         part = settings.data_dir / "dispatch" / f"{job_id}.tar.part"
@@ -231,6 +281,7 @@ def take_result(
         finally:
             whole.unlink()
         facts.imported(job_id)
+        log.imported(job_id, got)
     with contextlib.suppress(node_client.NodeUnreachable):
         client.acknowledge(home, node, job_id)
     return imported
@@ -243,8 +294,10 @@ __all__ = [
     "ImportFailed",
     "JobLost",
     "ResultWaiting",
+    "StartFailed",
     "WorkerJobFailed",
     "expected_fingerprint",
     "follow",
+    "submit",
     "take_result",
 ]

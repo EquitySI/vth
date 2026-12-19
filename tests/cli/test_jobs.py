@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -237,3 +238,43 @@ def test_cancel_asks_a_running_job_and_reports_an_ended_one(
     ended = pbt("jobs", "cancel", job_id)
     assert ended.code == 0
     assert "already ended: cancelled" in ended.stdout
+
+
+# -- the job page's data (UX11-03) -----------------------------------------------------------------
+
+
+def test_a_main_job_shows_its_log_from_its_events(home: Path, pbt: Callable[..., Out]) -> None:
+    ok(pbt("data", "sample", "--bars", "300", "--json"))
+    shutil.copy(
+        Path(__file__).resolve().parents[2] / "alphas" / "sample_momentum.py", home / "alphas"
+    )
+    client, _ = _client(home)
+    argv = ["backtest", "-a", "sample_momentum", "-d", "sample_panel"]
+    with client:
+        resp = client.post("/api/v1/cli/stream", json={"argv": argv, "durable": True})
+    job_id = _lines(resp.text)[0]["job_id"]
+    shown = ok(pbt("jobs", "show", job_id, "--log", "--json"))
+    assert shown["state"] == "succeeded" and shown["worker_id"] is None
+    assert (shown["starts"], shown["failed_starts"]) == (1, 0)
+    assert (shown["result_sha256"], shown["imported_at"]) == (None, None)
+    log = shown["log"]
+    assert log, "a backtest reports its stages"
+    assert all(x["at"] == shown["finished"] and x["error"] is False for x in log)
+    assert len({x["text"] for x in log}) == len(log)  # one line per stage, not per percent
+    assert "log" not in ok(pbt("jobs", "show", job_id, "--json"))
+    text = pbt("jobs", "show", job_id, "--log").stdout
+    assert "Starts" in text and log[0]["text"] in text
+
+    listed = ok(pbt("jobs", "list", "--worker", "main", "--kind", "backtest", "--json"))
+    assert [j["id"] for j in listed["items"]] == [job_id]
+    assert listed["items"][0]["starts"] == 1
+    assert ok(pbt("jobs", "list", "--kind", "alpha_check", "--json"))["items"] == []
+
+
+def test_jobs_list_refuses_an_unknown_worker_or_kind(pbt: Callable[..., Out]) -> None:
+    worker = pbt("jobs", "list", "--worker", "nope", "--json")
+    assert worker.code == 1 and "no worker 'nope'" in worker.json()["error"]["message"]
+    kind = pbt("jobs", "list", "--kind", "live", "--json")
+    assert kind.code == 1 and "--kind must be one of" in kind.json()["error"]["message"]
+    both = pbt("jobs", "list", "--kind", "optimize", "--command", "backtest", "--json")
+    assert both.code == 1 and "different commands" in both.json()["error"]["message"]

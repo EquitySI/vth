@@ -49,15 +49,44 @@ def _state(job: dict[str, Any]) -> str:
 
 
 def _with_facts(env: Env, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each job with its ``dispatch`` block: what the main knows of a job placed on a worker."""
+    """Each job with its ``dispatch`` block (what the main knows of a job placed on a worker),
+    its starts and the hash and time of its imported result (``job_log``)."""
+    from vector_trading.services import job_log
     from vector_trading.services.dispatch.facts import Facts, public
 
     placed = [j["id"] for j in jobs if j.get("worker_id")]
     found = Facts(env.settings.data_dir).many(placed) if placed else {}
+    logged = job_log.JobLog(env.settings.data_dir).many(j["id"] for j in jobs) if jobs else {}
     return [
-        {**j, "dispatch": (found.get(j["id"]) or public(None)) if j.get("worker_id") else None}
+        {
+            **j,
+            **job_log.facts(j, logged.get(j["id"])),
+            "dispatch": (found.get(j["id"]) or public(None)) if j.get("worker_id") else None,
+        }
         for j in jobs
     ]
+
+
+def _log(env: Env, job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The job's last lines: kept from its worker, or read from its event file on the main."""
+    from vector_trading.services import job_log
+
+    if job.get("worker_id"):
+        return job_log.JobLog(env.settings.data_dir).log(job["id"])
+    at = str(job.get("finished") or job.get("started") or job["created"])
+    return job_log.events_log(_registry(env).event_path(job["id"]), at)
+
+
+def _worker_id(env: Env, worker: str) -> str:
+    """A worker's node id from its id or name; ``main`` stays ``main``."""
+    from vector_trading.services.remote.nodes import node_store
+
+    if worker == "main":
+        return worker
+    for node in node_store(env.settings.home).list_nodes():
+        if worker in (node["id"], node["name"]) or worker.lower() == node["name"].lower():
+            return str(node["id"])
+    raise ConfigError(f"no worker '{worker}'; list them with: vth nodes list")
 
 
 def _main(env: Env) -> Any:
@@ -85,7 +114,10 @@ def _record(job: dict[str, Any]) -> str:
         ("Started", job["started"] or "-"),
         ("Finished", job["finished"] or "-"),
         ("Heartbeat", job["heartbeat"] or "-"),
+        ("Starts", f"{job.get('starts', 0)} ({job.get('failed_starts', 0)} failed)"),
         ("Result", job["result_ref"] or "-"),
+        ("Result hash", job.get("result_sha256") or "-"),
+        ("Imported", job.get("imported_at") or "-"),
     ]
     if error:
         pairs.append(("Error", f"{error.get('code')}: {error.get('message') or ''}".rstrip(": ")))
@@ -103,15 +135,31 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option(help="Only this command, e.g. backtest.")
         ] = None,
         limit: Annotated[int, typer.Option(help="At most this many, newest first (1..500).")] = 50,
+        worker: Annotated[
+            str | None,
+            typer.Option(help="Only the jobs placed on this worker (node id or name), or main."),
+        ] = None,
+        kind: Annotated[
+            str | None,
+            typer.Option(help="Only this kind: backtest, optimize, data_download, alpha_check."),
+        ] = None,
     ) -> Result:
         """List the jobs, newest first."""
+        from vector_trading.services import job_log
         from vector_trading.services.job_registry import public
 
         if not 1 <= limit <= 500:
             raise ConfigError("--limit must be between 1 and 500")
-        items = _with_facts(
-            env, [public(j) for j in _registry(env).list_jobs(state, command, limit)]
+        if kind is not None:
+            wanted = job_log.kind_command(kind)
+            if command is not None and command != wanted:
+                raise ConfigError("--kind and --command name different commands")
+            command = wanted
+        target = _worker_id(env, worker) if worker is not None else None
+        found = job_log.list_jobs(
+            _registry(env), state=state, command=command, worker=target, limit=limit
         )
+        items = _with_facts(env, [public(j) for j in found])
 
         def text() -> str:
             if not items:
@@ -148,15 +196,28 @@ def add(app: typer.Typer) -> None:
         env: Env,
         job_id: Annotated[str, typer.Argument(help="The job id (jb_...).")],
         result: Annotated[bool, typer.Option("--result", help="Add the kept envelope.")] = False,
+        log: Annotated[
+            bool, typer.Option("--log", help="Add the job's last 200 lines (time, text, error).")
+        ] = False,
     ) -> Result:
-        """Show one job: state, placement, heartbeat, attempts and result reference."""
+        """Show one job: state, placement, heartbeat, attempts, starts and its imported result."""
         from vector_trading.services.job_registry import kept_result, public
 
         job = _with_facts(env, [_job(env, job_id)])[0]
         data = public(job)
         if result:
             data["envelope"] = kept_result(job)
-        return Result("vt.jobs.show.v1", data, lambda: _record(job))
+        lines = _log(env, job) if log else []
+        if log:
+            data["log"] = lines
+
+        def text() -> str:
+            if not log:
+                return _record(job)
+            shown = [f"{x['at']}  {'! ' if x['error'] else ''}{x['text']}" for x in lines]
+            return render.join(_record(job), "\n".join(shown) if shown else "No log lines.")
+
+        return Result("vt.jobs.show.v1", data, text)
 
     @cmd(jobs_app, "cancel", "vt.jobs.cancel.v1", group="jobs")
     def cancel_cmd(
