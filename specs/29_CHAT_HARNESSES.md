@@ -596,6 +596,49 @@ result carry `{url, kind, summary, bytes, truncated, redacted, sent_to}`. The op
 for `chat send`, so a remote token that uses it is refused with 403; the option sets of a worker bot and of a head do not list it either.
 The block is bounded by the 12,288-byte cap, well inside the command-line limit of a harness process.
 
+### 6.4 Attached files and pictures
+
+**Folder.** A session's files live in `<home>/chat/files/<session_id>/` (mode 0700): `attached/` holds the files
+the person attached (mode 0600), `pictures/` the pictures the agent writes. `chat sessions delete` removes the folder.
+Nothing in it is ever run.
+
+**Attaching.** `vth chat files add SESSION --name NAME -` copies standard input (base64 with `--base64`, which is how
+the web app sends a file through the gateway) into `attached/NAME`, read in 64 KiB pieces:
+- at most 10 files a session and 10 MiB a file; reading stops at the first piece past the cap
+  (`CHAT_FILE_LIMIT`, `CHAT_FILE_TOO_LARGE`);
+- the type comes from the bytes: PNG, JPEG, GIF and WebP by their signature (`image`), PDF by `%PDF-` (`pdf`), and
+  UTF-8 text with no control characters but tab, line feed, form feed and carriage return (`text` for `.txt`, `.log`,
+  `.md`, `.py`, `.yaml`, `.yml`, `.toml`, `.js`, `.ts`, `.tsx`, `.sql` and `.json`, which must start with `{` or `[`;
+  `data` for `.csv` and `.tsv`).
+  The name's extension must name the type the bytes prove; any other file is refused (`CHAT_FILE_TYPE`);
+- a name is 2 to 128 letters, digits, spaces, `.`, `_` or `-`, starts and ends with a letter or digit and has no
+  `..`; a separator, an absolute path, a NUL or a leading dot is refused (`CHAT_FILE_NAME`). A folder of the path
+  that is a symlink is refused (`CHAT_FILE_FOLDER`), and a file is opened with `O_NOFOLLOW`;
+- the bytes go to a temporary file first and are hard-linked to the name, so a name never replaces other bytes: the
+  same name with the same bytes answers `added: false`, with other bytes `CHAT_FILE_EXISTS`.
+
+**Sending.** `vth chat send SESSION TEXT --file NAME` (repeat, at most 10) checks each file again (a regular file, not a
+symlink, of its type, within the cap) before any message is stored. A new session has no files (`CHAT_FILE_NOT_FOUND`).
+Only `claude` and `codex` take files; any other harness is refused with `CHAT_FILES_NOT_SUPPORTED`. The harness
+prompt gets, after the typed text, one line per file with its name, type, size and absolute path; `claude` gets
+`--add-dir` for the folder so its Read tool opens them, and `codex` gets each picture as `--image=<path>` (a path with a
+comma is refused, since codex splits the value at commas) and reads the other files by their path. The stored
+message stays as typed; the `start` event and the result carry `attachments` (`{name, kind, mime, bytes, sha256}`).
+
+**Outbound data.** The content of the attached files goes to the harness, which sends it to its model provider. That is
+the only data this adds; vth itself sends nothing. No file's content is logged or put in an error, a stored message,
+its items or page context.
+
+**Pictures.** Every turn's harness gets `VT_CHAT_PICTURES_DIR`, the absolute path of `pictures/`. A picture the agent
+saves there as `<id>.png|jpg|jpeg|gif|webp` (`id` matching `[a-z0-9_-]{1,64}`) is drawn by a reply that names
+`img:<id>`. `vth chat pictures SESSION ID...` serves each as `{id, ref, state, mime, bytes, width, height, base64}`;
+a file over 2 MiB is refused with `CHAT_PICTURE_TOO_LARGE`, bytes that are not one of those four types with
+`CHAT_PICTURE_TYPE`, a symlink or a missing file with `CHAT_PICTURE_NOT_FOUND`. With no id the pictures are listed
+without bytes, each with `state` `ready`, `too_large` or `not_picture`.
+
+**Scopes.** `chat files add`, `chat pictures` and `chat send --file` are not in the phone's or an operator's scope and
+are denied to every bot (the Father included); a bot reads its own pictures as files.
+
 ---
 
 ## 7. Command Inventory

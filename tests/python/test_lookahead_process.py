@@ -415,6 +415,7 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
         "VT_EXAMPLES_RUN",  # read by the process that ends a run, never by the check's child
         "VT_NODE",  # set by `serve --node` for its own app, never needed by the check's child
         "VT_DATA_CACHE_MB", "VT_SQL_MEMORY_MB", "VT_SQL_TIMEOUT_S",  # the child is given its panel
+        "VT_CHAT_PICTURES_DIR",  # set for a chat harness, never read by the app (UX11-38)
     }  # fmt: skip
     package = Path(check_process.__file__).resolve().parents[1]
     found: set[str] = set()

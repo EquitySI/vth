@@ -88,6 +88,9 @@ class SendRequest:
     cancel_token: Any = None
     cwd: Path | None = None
     env: Mapping[str, str] | None = None
+    #: Files the person attached to this message (absolute paths, already checked); only a
+    #: driver whose ``accepts_files`` is true gets any.
+    files: list[Path] = field(default_factory=list)
 
 
 @dataclass
@@ -264,6 +267,9 @@ class Driver(ABC):
 
     #: True when the default model is read from the CLI's own model list at run time.
     live_default: bool = False
+
+    #: True when the driver hands ``SendRequest.files`` to its harness.
+    accepts_files: bool = False
 
     @abstractmethod
     def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:

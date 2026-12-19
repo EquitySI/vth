@@ -385,7 +385,9 @@ def _native(value: Any) -> Any:
     return str(value)
 
 
-_DECLARING = frozenset({"ActRefused", "ConnectorError", "DispatchError", "ExecutionError"})
+_DECLARING = frozenset(
+    {"ActRefused", "ChatFileError", "ConnectorError", "DispatchError", "ExecutionError"}
+)
 
 
 def _declared_code(exc: BaseException) -> tuple[str, int] | None:

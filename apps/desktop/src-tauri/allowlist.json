@@ -308,6 +308,10 @@
     "stream": false
   },
   {
+    "name": "chat files add",
+    "stream": false
+  },
+  {
     "name": "chat harnesses",
     "stream": false
   },
@@ -321,6 +325,10 @@
   },
   {
     "name": "chat models",
+    "stream": false
+  },
+  {
+    "name": "chat pictures",
     "stream": false
   },
   {

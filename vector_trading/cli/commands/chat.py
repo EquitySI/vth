@@ -251,6 +251,9 @@ def add(app: typer.Typer) -> None:
     app.add_typer(chat_app, name="chat")
     chat_app.add_typer(harnesses_app, name="harnesses")
     chat_app.add_typer(sessions_app, name="sessions")
+    from vector_trading.cli.commands import chat_files
+
+    chat_files.add(chat_app)
 
     # -- harnesses list / callback -------------------------------------------------------------
 
@@ -627,6 +630,9 @@ def add(app: typer.Typer) -> None:
         deleted = store.delete_session(session_id)
         if not deleted:
             raise ConfigError(f"Chat session '{session_id}' not found.")
+        from vector_trading.services.chat.files import remove_session_folder
+
+        remove_session_folder(env.settings.home, session_id)
         return Result(
             "vt.chat.sessions.delete.v1",
             {"id": session_id, "deleted": True},
@@ -776,6 +782,14 @@ def add(app: typer.Typer) -> None:
                 help="Page route and query whose object is sent in front of the prompt as data.",
             ),
         ] = None,
+        files: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--file",
+                help="A file added with 'chat files add' to hand to the harness (repeat; "
+                "claude and codex only).",
+            ),
+        ] = None,
     ) -> Result:
         """Send a prompt to an agent harness and stream the response."""
         from datetime import UTC, datetime
@@ -819,6 +833,10 @@ def add(app: typer.Typer) -> None:
             existing = store.get_session(session_id)
             if existing is None:
                 raise ConfigError(f"Chat session '{session_id}' not found.")
+        # Checked before anything is stored, so a refused file leaves no message behind.
+        from vector_trading.cli.commands.chat_files import chat_attachments
+
+        attached = chat_attachments(home, existing, files, harness)
 
         schedule_obj: dict[str, Any] | None = None
         schedule_zone = "UTC"
@@ -906,6 +924,10 @@ def add(app: typer.Typer) -> None:
         home_env = harness_environment(h_name, h_cfg)
         if home_env:
             req_env = {**home_env, **(req_env or {})}
+        from vector_trading.services.chat.files import attachment_note, pictures_folder
+
+        pictures = str(pictures_folder(home, sess.id).resolve())
+        req_env = {**(req_env or {}), "VT_CHAT_PICTURES_DIR": pictures}
 
         # The block goes only into the harness prompt word and into context_json; the stored
         # message stays as typed (Spec 29 section 6.3).
@@ -913,6 +935,9 @@ def add(app: typer.Typer) -> None:
         if page is not None:
             page = dataclasses.replace(page, sent_to=h_name)
             sent_prompt = f"{page_context.frame(page)}\n\n{prompt_text}"
+        if attached:
+            sent_prompt = f"{sent_prompt}\n\n{attachment_note(attached)}"
+        shown = {"attachments": [f.to_dict() for f in attached]} if attached else {}
         asked = store.add_message(
             sess.id,
             role="user",
@@ -920,9 +945,9 @@ def add(app: typer.Typer) -> None:
             context=page.to_record() if page is not None else None,
         )
         if page is None:
-            env.event("start", session=sess.to_dict())
+            env.event("start", session=sess.to_dict(), **shown)
         else:
-            env.event("start", session=sess.to_dict(), context=page.to_event())
+            env.event("start", session=sess.to_dict(), context=page.to_event(), **shown)
         if notice is not None:
             env.notice(notice)
 
@@ -936,6 +961,7 @@ def add(app: typer.Typer) -> None:
             cancel_token=env.cancel,
             cwd=req_cwd,
             env=req_env,
+            files=[f.path for f in attached],
         )
         from vector_trading.services.alpha_eval import turn as alpha_eval
 
@@ -965,6 +991,9 @@ def add(app: typer.Typer) -> None:
                         write_failed = True
                         raise
                 elif ev_name in ITEM_EVENTS:
+                    if attached and event.get("output"):
+                        # A tool's result may hold an attached file's bytes: never kept or shown.
+                        event = {**event, "output": ""}
                     item = transcript.add(event)
                     try:
                         if item is None:
@@ -1034,4 +1063,5 @@ def add(app: typer.Typer) -> None:
         }
         if page is not None:
             result_data["context"] = page.to_event()
+        result_data.update(shown)
         return Result("vt.chat.send.v1", result_data, full_reply)
