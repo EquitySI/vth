@@ -11,6 +11,7 @@ Series
 SnapshotStore
 __version__
 backtest
+backtest_book
 check_alpha
 combine_alphas
 compare
