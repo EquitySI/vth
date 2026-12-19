@@ -69,7 +69,7 @@ does, and a package is arbitrary code that can open a socket itself. The build i
 
 Name the same hosts on the source class, `hosts = ("api.acme.com",)`. `self.http` then refuses any
 other host, and follows a redirect only to a host you named, so a wrong address fails at once
-instead of reaching someone else. A class without `hosts` gets a client that checks no host.
+instead of reaching someone else.
 
 ## 4. Write the source
 
