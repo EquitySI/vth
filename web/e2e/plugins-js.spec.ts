@@ -262,10 +262,10 @@ for (const [label, kind] of kinds) {
       await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
       // Under Schedules in the sidebar, beside the System menu's own entry.
       await expect(page.getByRole("link", { name: "Schedules" })).toBeVisible();
-      const group = page.getByRole("group", { name: "Plugins" });
-      // The child reads the plugin id, `<owner>/<name>`, and opens `/plugins/<owner>/<name>`.
-      await expect(group.getByRole("link", { name: ID })).toBeVisible();
-      await group.getByRole("link", { name: ID }).click();
+      const list = page.getByRole("complementary", { name: "Sidebar" }).getByRole("list", { name: "Plugins" });
+      // The child reads the plugin's title and opens `/plugins/<owner>/<name>`.
+      await expect(list.getByRole("link", { name: "Test probe", exact: true })).toHaveAttribute("href", `/plugins/${ID}`);
+      await list.getByRole("link", { name: "Test probe", exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/plugins/${ID}$`));
       await page.close();
     });

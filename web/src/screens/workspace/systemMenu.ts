@@ -52,7 +52,7 @@ export function systemMenu(
           { id: "open:/devices", label: "Devices", icon: "phone" as const, hint: code ? "Pairing code" : undefined },
           { id: "open:/workers", label: "Workers", icon: "server" as const },
           { id: "open:/jobs", label: "Jobs", icon: "layers" as const },
-          { id: "open:/plugins", label: "Plugins", icon: "puzzle" as const },
+          { id: "open:/plugins", label: "Plugin manager", icon: "puzzle" as const },
           { id: "open:/tutorial", label: "Tutorial", icon: "book" as const },
         ]
       : []),

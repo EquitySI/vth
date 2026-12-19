@@ -19,21 +19,22 @@ const browserZone = (): string => {
 
 const nowIso = (): string => new Date().toISOString();
 
-/** The schedules (Spec 16 section 18.23, `/agents/schedules`): the design's screen over the calls of `api/schedules.ts`.
- * The bot and status filters and the open schedule live in the address (section 13.2). */
+/** The schedules (Spec 16 section 18.23, `/schedules`): the design's screen over the calls of `api/schedules.ts`.
+ * The agent and state filters and the open schedule live in the address (section 13.2): `bot`, `state` and
+ * `schedule=<agent>:<name>`. An older link's `status` is read, and written back as `state` at the next change. */
 export function Schedules() {
   const api = useMemo(() => createSchedulesApi(), []);
   const navigate = useNavigate();
   const location = useLocation();
   const clock = useClock();
-  const [address, set] = useAddressState({ bot: "", status: "all", schedule: "" });
+  const [address, set] = useAddressState({ bot: "", state: "all", status: "all", schedule: "" });
   const filters = filtersOf(new URLSearchParams(location.search));
 
   const onFilter = useCallback(
     (change: Partial<SchedulesFilters>) => {
       set({
         ...(change.bot !== undefined ? { bot: change.bot ?? "" } : {}),
-        ...(change.status !== undefined ? { status: change.status } : {}),
+        ...(change.status !== undefined ? { state: change.status, status: "all" } : {}),
       });
     },
     [set],
@@ -50,13 +51,13 @@ export function Schedules() {
       }
       const query = new URLSearchParams(at === -1 ? "" : to.slice(at));
       const current = new URLSearchParams(location.search);
-      for (const key of ["bot", "status"]) {
+      for (const key of ["bot", "state", "status"]) {
         const value = current.get(key);
         if (value !== null && !query.has(key)) {
           query.set(key, value);
         }
       }
-      const text = query.toString().replace(/%2F/gi, "/");
+      const text = query.toString().replace(/%3A/gi, ":");
       navigate(text ? `${path}?${text}` : path);
     },
     [navigate, location.search],

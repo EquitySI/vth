@@ -89,9 +89,8 @@
 }
 
 .entry,
-.view,
-.leaf,
-.botLink {
+.sectionLink,
+.agent {
   border-radius: var(--radius-md);
   color: var(--color-text-default);
   display: flex;
@@ -100,33 +99,60 @@
 }
 
 .entry,
-.view,
-.sectionToggle {
+.sectionLink {
   align-items: center;
   gap: var(--space-3);
   min-height: var(--target-row);
   padding: 0 var(--space-3);
 }
 
-/* A view's words start where its section's do. */
-.view {
-  min-height: var(--target-control);
-  padding-inline-start: calc(var(--space-3) * 2 + var(--space-5));
+/* An agent's row: its avatar under the icon of the items above, its name and its muted line where their words start,
+   and when it last spoke at the end. */
+.agent {
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
+}
+
+.agentText {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agentName,
+.agentLine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent[aria-current] .agentName {
+  font-weight: var(--font-weight-bold);
+}
+
+.agentLine {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
 }
 
 .entry:hover,
-.view:hover,
-.sectionToggle:hover,
-.leaf:hover,
-.bot:hover {
+.sectionLink:hover,
+.agent:hover {
   background: var(--color-bg-hover);
 }
 
 .entry[aria-current],
-.view[aria-current],
-.leaf[aria-current="page"],
-.bot[data-current] {
+.sectionLink[aria-current],
+.agent[aria-current] {
   background: var(--color-bg-highlight);
+}
+
+.entry[aria-current],
+.sectionLink[aria-current] {
   font-weight: var(--font-weight-medium);
 }
 
@@ -145,39 +171,22 @@
   position: relative;
 }
 
-.pinned {
-  border-block-start: var(--border-width-thin) solid var(--color-border-default);
-  list-style: none;
-  margin: 0;
-  padding: var(--space-1) var(--space-2);
-}
-
+/* Stays at the top of the list while the rows scroll under it, so Search, Filter and New agent stay in reach. */
 .sectionHead {
   align-items: center;
+  background: var(--color-bg-sidebar);
   display: flex;
   gap: var(--space-1);
+  inset-block-start: 0;
+  position: sticky;
+  z-index: var(--z-sticky);
 }
 
-.sectionToggle {
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-text-default);
-  cursor: pointer;
-  display: flex;
+.sectionLink {
   flex: 1 1 auto;
-  font: inherit;
-  min-width: 0;
-  text-align: start;
 }
 
-.sectionToggle svg:last-child {
-  color: var(--color-text-muted);
-  flex: none;
-}
-
-.sectionBody,
-.tree {
+.sectionBody {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -226,34 +235,13 @@
   width: calc(100% - 2 * var(--space-3));
 }
 
-.bot {
-  align-items: center;
-  border-radius: var(--radius-md);
-  display: flex;
-  gap: var(--space-1);
-  padding-inline-end: var(--space-1);
-}
-
-.botLink {
-  align-items: center;
-  flex: 1 1 auto;
-  gap: var(--space-3);
-  min-height: var(--target-row);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-}
-
-.botName,
 .leafTitle {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.botName,
-.leafTitle {
-  flex: 1 1 auto;
-  text-align: start;
 }
 
 .meta {
@@ -267,47 +255,6 @@
 .meta[data-busy] {
   color: var(--color-status-info);
   font-weight: var(--font-weight-medium);
-}
-
-.chevron {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  display: inline-flex;
-  flex: none;
-  height: var(--target-min);
-  justify-content: center;
-  padding: 0;
-  width: var(--target-min);
-}
-
-.leaves {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  list-style: none;
-  margin: 1px 0 var(--space-2);
-  padding: 0;
-}
-
-.leaves[hidden] {
-  display: none;
-}
-
-.leaf {
-  align-items: center;
-  /* The icon sits under the bot's avatar and the words start where the bot's name does. */
-  gap: var(--space-4);
-  min-height: var(--target-control);
-  padding: 0 var(--space-3) 0 var(--space-5);
-}
-
-.leaf svg {
-  color: var(--color-text-muted);
-  flex: none;
 }
 
 .hidden {
@@ -328,7 +275,7 @@
   font: inherit;
   font-size: var(--font-size-sm);
   min-height: var(--target-control);
-  padding: 0 var(--space-3) 0 calc(var(--space-7) + var(--space-3) + var(--space-1) / 2);
+  padding: 0 var(--space-3) 0 calc(var(--space-3) * 2 + 28px);
   text-align: start;
   width: 100%;
 }
@@ -341,7 +288,35 @@
 .note {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
-  padding: var(--space-1) var(--space-3) var(--space-1) calc(var(--space-7) + var(--space-3) + var(--space-1) / 2);
+  padding: var(--space-1) var(--space-3) var(--space-1) calc(var(--space-3) * 2 + 28px);
+}
+
+/* The installed plugins: their own list between the entries and the system menu, so it stays in reach however long the
+   agent list is. Six rows and a half show, so a longer list shows it scrolls; the rest scroll inside it (the list is a focusable region). */
+.plugins {
+  border-block-start: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding-block: var(--space-2) 0;
+}
+
+.pluginsLabel {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: 0 calc(var(--space-2) + var(--space-3)) var(--space-1);
+}
+
+.pluginList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  list-style: none;
+  margin: 0;
+  max-height: calc(var(--target-row) * 6.5 + 6px);
+  overflow-y: auto;
+  padding: 0 var(--space-2) var(--space-2);
 }
 
 .foot {

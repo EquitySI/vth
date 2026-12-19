@@ -5,7 +5,6 @@ import {
   Badge,
   Button,
   ChoiceSheet,
-  DenseTable,
   Dialog,
   Dot,
   EmptyState,
@@ -14,22 +13,19 @@ import {
   Notice,
   Parts,
   RowSwitch,
-  RunStrip,
   Screen,
-  Select,
   Skeleton,
   Stack,
   Text,
-  Toolbar,
   useDevice,
-  type DenseColumn,
   type DotTone,
   type GroupRow,
 } from "../../design/primitives";
 import { formatCount } from "../shared/format";
-import { RUN_LABEL, RUN_TONE, STATUS_LABEL, STATUS_TONE, nextText, utcText, zoneOf } from "./format";
+import { RUN_LABEL, STATUS_LABEL, nextText, zoneOf } from "./format";
 import { ScheduleViews } from "./RunsView";
 import { ScheduleForm, type ScheduleFormProps } from "./ScheduleForm";
+import { SchedulesTable, scheduleKey as keyOf } from "./SchedulesTable";
 import { PAGE, countsText, isFiltered, type SchedulesUi } from "./schedules";
 
 // S-23: the schedules of every bot (Spec 16 section 18.23, Spec 32 section 12.5): when each runs, whether it is on,
@@ -83,91 +79,6 @@ const STATUS_FILTERS: { value: SchedulesFilters["status"]; label: string }[] = [
 ];
 
 const DOT: Record<ScheduleItem["status"], DotTone> = { active: "success", paused: "warning", done: "muted", "bot-disabled": "muted", "scheduler-paused": "warning" };
-
-const keyOf = (item: ScheduleItem): string => `${item.bot_id}:${item.id}`;
-
-const stripOf = (item: ScheduleItem) => item.recent_runs.map((run) => ({ id: run.run_id, state: run.status, label: `${RUN_LABEL[run.status]}, ${utcText(run.started_at)}` }));
-
-/** "Every weekday at 09:00" and, under it, the zone that time is in. */
-function When({ item }: { item: ScheduleItem }) {
-  const zone = zoneOf(item.trigger);
-  return (
-    <Stack gap={0} align="start">
-      <Text size="sm">{item.trigger_text}</Text>
-      {zone ? <Text size="xs" tone="muted">{zone}</Text> : null}
-    </Stack>
-  );
-}
-
-function columns(props: SchedulesViewProps): DenseColumn<ScheduleItem>[] {
-  return [
-    {
-      key: "on",
-      header: "On",
-      control: true,
-      cell: (item) => <RowSwitch label={`${item.name} is on`} checked={item.enabled && item.status !== "done"} disabled={item.status === "done"} onChange={(on) => props.onToggle(item, on)} />,
-    },
-    {
-      key: "name",
-      header: "Name",
-      primary: true,
-      cell: (item) => (
-        <Stack direction="row" gap={2} align="center" wrap>
-          <Text weight="medium">{item.name}</Text>
-          {item.status === "active" || item.status === "paused" ? null : <Badge label={STATUS_LABEL[item.status]} tone={STATUS_TONE[item.status]} />}
-        </Stack>
-      ),
-    },
-    { key: "bot", header: "Bot", drop: 2, cell: (item) => <Text size="sm">{item.bot_name}</Text> },
-    { key: "when", header: "When", cell: (item) => <When item={item} /> },
-    {
-      key: "next",
-      header: "Next run",
-      drop: 1,
-      cell: (item) => (
-        <Text size="sm" variant="number" tone={item.next_run_at ? "default" : "muted"}>
-          {item.status === "paused" ? "Paused" : nextText(item)}
-        </Text>
-      ),
-    },
-    {
-      key: "last",
-      header: "Last run",
-      drop: 1,
-      cell: (item) =>
-        item.last_run ? (
-          <Stack gap={0} align="start">
-            <Badge label={RUN_LABEL[item.last_run.status]} tone={RUN_TONE[item.last_run.status]} dot={item.last_run.status === "running"} />
-            <Text size="xs" variant="number" tone="muted">{utcText(item.last_run.started_at)}</Text>
-          </Stack>
-        ) : (
-          <Text size="sm" tone="muted">Never run</Text>
-        ),
-    },
-    { key: "recent", header: "Latest runs", drop: 2, cell: (item) => <RunStrip runs={stripOf(item)} /> },
-    {
-      key: "actions",
-      header: "Actions",
-      control: true,
-      cell: (item) => (
-        <Stack direction="row" gap={1}>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="zap"
-            iconOnly
-            label="Run now"
-            context={item.name}
-            busy={props.ui.running === keyOf(item)}
-            disabled={props.ui.running !== null || item.status === "bot-disabled"}
-            onPress={() => props.onRun(item)}
-          />
-          {props.compact ? null : <Button size="sm" variant="ghost" icon="edit" iconOnly label="Edit" context={item.name} onPress={() => props.onEdit(item)} />}
-        </Stack>
-      ),
-    },
-  ];
-}
 
 /** The app lists a schedule as a grouped row: its state, who runs it and when, and a switch that pauses and resumes
  * it, as the PC's row has. */
@@ -229,38 +140,13 @@ function FilterSheet({ data, ui, onFilter, onClear, onClose }: { data: Schedules
       fields={[
         {
           id: "bot",
-          label: "Bot",
+          label: "Agent",
           value: filters.bot ?? "",
-          options: [{ value: "", label: "All bots" }, ...data.bots.map((bot) => ({ value: bot.id, label: bot.name }))],
+          options: [{ value: "", label: "All agents" }, ...data.bots.map((bot) => ({ value: bot.id, label: bot.name }))],
           onChange: (value) => onFilter({ bot: value === "" ? null : value }),
         },
         { id: "status", label: "State", value: filters.status, options: STATUS_FILTERS, onChange: (value) => onFilter({ status: value as SchedulesFilters["status"] }) },
       ]}
-    />
-  );
-}
-
-function Filters({ data, ui, onFilter }: { data: SchedulesData; ui: SchedulesUi; onFilter: SchedulesViewProps["onFilter"] }) {
-  const { filters } = ui;
-  return (
-    <Toolbar
-      label="Filter the schedules"
-      start={
-        <>
-          <Select
-            label="Bot"
-            value={filters.bot ?? ""}
-            onChange={(value) => onFilter({ bot: value === "" ? null : value })}
-            options={[{ value: "", label: "All bots" }, ...data.bots.map((bot) => ({ value: bot.id, label: bot.name }))]}
-          />
-          <Select
-            label="State"
-            value={filters.status}
-            onChange={(value) => onFilter({ status: value as SchedulesFilters["status"] })}
-            options={STATUS_FILTERS}
-          />
-        </>
-      }
     />
   );
 }
@@ -304,28 +190,32 @@ export function SchedulesView(props: SchedulesViewProps) {
   }
   const shown = data.items.slice(0, ui.limit);
   const filtered = isFiltered(ui.filters);
-  const list = (
+  const nothing =
+    data.items.length === 0 && !filtered ? (
+      <EmptyState icon="calendar" title="No schedules yet">
+        {pc ? "Create one with New schedule, or ask the chief of staff in chat." : "Create schedules on the PC, or ask the chief of staff in chat."}
+      </EmptyState>
+    ) : (
+      <EmptyState icon="filter" title="No schedule matches the filters" action={{ label: "Clear filters", onPress: props.onClearFilters, variant: "secondary" }}>
+        <Text tone="muted">Change the agent or the state.</Text>
+      </EmptyState>
+    );
+  const list = pc ? (
+    <SchedulesTable
+      data={data}
+      ui={ui}
+      compact={compact}
+      empty={nothing}
+      onFilter={props.onFilter}
+      onClearFilters={props.onClearFilters}
+      onOpen={props.onOpen}
+      onToggle={props.onToggle}
+      onRun={props.onRun}
+      onEdit={props.onEdit}
+    />
+  ) : (
     <Stack gap={4}>
-      {data.items.length === 0 && !filtered ? (
-        <EmptyState icon="calendar" title="No schedules yet">
-          {pc ? "Create one with New schedule, or ask the chief of staff in chat." : "Create schedules on the PC, or ask the chief of staff in chat."}
-        </EmptyState>
-      ) : (
-        <>
-          {pc ? <Filters data={data} ui={ui} onFilter={props.onFilter} /> : null}
-          {data.items.length === 0 ? (
-            <EmptyState icon="filter" title="No schedule matches the filters" action={{ label: "Clear filters", onPress: props.onClearFilters, variant: "secondary" }}>
-              <Text tone="muted">Change the bot or the state.</Text>
-            </EmptyState>
-          ) : (
-            pc ? (
-              <DenseTable label="Schedules" columns={columns(props)} rows={shown} rowKey={keyOf} onOpen={props.onOpen} openLabel={(item) => `Open ${item.name}`} />
-            ) : (
-              <GroupList label="Schedules" rows={shown.map((item) => rowOf(item, props))} />
-            )
-          )}
-        </>
-      )}
+      {data.items.length === 0 ? nothing : <GroupList label="Schedules" rows={shown.map((item) => rowOf(item, props))} />}
       {data.items.length > shown.length ? (
         <Stack direction="row" gap={3} align="center" wrap>
           <Text tone="muted" announce>{`Showing ${formatCount(shown.length)} of ${formatCount(data.items.length)} schedules`}</Text>

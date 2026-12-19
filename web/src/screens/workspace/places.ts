@@ -1,17 +1,18 @@
-// Where everything lives: the left bar's four entries (Home, Research, Live, Agents), then one entry per installed JS
-// plugin, and the system menu at its foot. Research, Live and Agents have views, drawn as the tabs of their pages; an
+// Where everything lives: the left bar's five entries (Home, Research, Live, Schedules, Agents), then one entry per
+// installed JS plugin, and the system menu at its foot. Research, Live and Schedules have views, drawn as the tabs of their pages; an
 // address belongs to one view, so the left bar and the tabs can mark it and a detail marks its list. The views are not
 // written here: each route of the app that has a `handle` (Spec 16 section 13.1) is one, in the place its `order`
 // gives, so a package that adds a route adds its tab and its palette entry with it.
 
-export type SectionId = "home" | "research" | "live" | "agents";
+export type SectionId = "home" | "research" | "live" | "schedules" | "agents";
 
-export const SECTION_IDS: readonly SectionId[] = ["home", "research", "live", "agents"];
+export const SECTION_IDS: readonly SectionId[] = ["home", "research", "live", "schedules", "agents"];
 
 export const SECTION_LABELS: Record<SectionId, string> = {
   home: "Home",
   research: "Research",
   live: "Live",
+  schedules: "Schedules",
   agents: "Agents",
 };
 
@@ -52,12 +53,22 @@ export function sectionsOf(views: readonly (ViewHandle & { address: string })[])
       .map((view): Place => ({ id: view.view, label: view.label, address: view.address, ...(view.tab === false ? { tab: false } : {}) }));
     return { id, label: SECTION_LABELS[id], address: own[0]?.address ?? "/", views: own };
   };
-  return { home: make("home"), research: make("research"), live: make("live"), agents: make("agents") };
+  return { home: make("home"), research: make("research"), live: make("live"), schedules: make("schedules"), agents: make("agents") };
 }
 
-/** The views drawn as tabs: the section's views that are not marked `tab: false`. Home has none. */
-export const tabsOf = (sections: Sections, id: SectionId): readonly Place[] =>
-  id === "home" ? [] : sections[id].views.filter((view) => view.tab !== false);
+/** The views of Research whose tabs keep `?period=` in their address, so the period follows the person across them. */
+export const PERIOD_VIEWS: readonly string[] = ["summary", "alphas", "runs", "optimize", "strategies"];
+
+/** The views of Research whose page has the period picker at the end of its header's actions (not Datasets, not
+ * Profiles). Alphas carries the period but draws no picker: its list does not read it yet. */
+export const PICKER_VIEWS: readonly string[] = ["summary", "runs", "optimize", "strategies"];
+
+/** The views drawn as tabs: the section's views that are not marked `tab: false`. Home has none, and a section with one
+ * view (Agents, whose Chat is no tab) has no row of one tab under its title. */
+export function tabsOf(sections: Sections, id: SectionId): readonly Place[] {
+  const tabs = id === "home" ? [] : sections[id].views.filter((view) => view.tab !== false);
+  return tabs.length > 1 ? tabs : [];
+}
 
 export function pathOf(address: string): string {
   const at = address.indexOf("?");
@@ -66,8 +77,8 @@ export function pathOf(address: string): string {
 
 const under = (path: string, root: string): boolean => path === root || (root !== "/" && path.startsWith(`${root}/`));
 
-/** The section and the view an address belongs to. The longest match wins, so /agents/schedules is Schedules
- * and not an agent of the Agents list. An address of no view is nobody's: Home, with nothing marked. */
+/** The section and the view an address belongs to. The longest match wins, so /schedules/runs is Runs and not
+ * the Schedules list. An address of no view is nobody's: Home, with nothing marked. */
 export function placeOf(sections: Sections, address: string): { section: SectionId; view: string | null } {
   const path = pathOf(address);
   let found: { section: SectionId; view: string; length: number } | null = null;

@@ -17,8 +17,8 @@ import { SchedulesView, type ScheduleChange } from "./SchedulesView";
 import { NO_PREVIEW, emptyForm, formOf, formProblems, initialSchedulesUi, inputOfForm, isFiltered, previewOk, schedulesReducer, triggerOfForm } from "./schedules";
 import { runsAddress, scheduleAddress, splitSchedule, SCHEDULES_ADDRESS as LIST } from "./addresses";
 
-// The container of S-23: the schedules (`/agents/schedules`, filters in the query), their runs (`/agents/schedules/runs`)
-// and one schedule (`?schedule=<bot>/<id>`, Spec 16 section 13.2). It loads what the view needs, applies the runs the scheduler reports while the page is open,
+// The container of S-23: the schedules (`/schedules`, filters in the query), their runs (`/schedules/runs`)
+// and one schedule (`?schedule=<agent>:<name>`, Spec 16 section 13.2). It loads what the view needs, applies the runs the scheduler reports while the page is open,
 // and runs Pause, Resume, Run now, Pause all and the New and Edit form. It gets the API and the clock as props, so
 // it never imports a mock.
 
@@ -27,7 +27,7 @@ export interface SchedulesProps {
   now: () => string;
   /** Go to an address of this app. */
   navigate: (address: string) => void;
-  /** The open schedule, `<bot>/<id>`. */
+  /** The open schedule, `<agent>:<name>` (or `<bot>/<id>` of an older link). */
   selected?: string | undefined;
   /** The filters of the address; a filter at its default is left out of it. */
   filters?: SchedulesFilters | undefined;

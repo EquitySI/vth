@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The URL tree on a real `vth serve` (UX-08c): every address of the tree opens its page inside the layout, every old
- * address lands on its new one with its query and fragment, and the left bar holds Home, Research, Live and Agents with
+ * address lands on its new one with its query and fragment, and the left bar holds Home, Research, Live, Schedules and Agents with
  * the section's views as tabs. The ids in the detail addresses need not exist: such a page says so itself, never the
  * catch-all "Page not found".
  */
@@ -10,12 +10,14 @@ import { expect, test, type Page } from "@playwright/test";
 const TREE = [
   "/",
   "/examples",
+  "/examples/generate",
   "/research/summary",
   "/research/alphas",
   "/research/alphas/new",
   "/research/alphas/ema_cross",
   "/research/runs",
   "/research/runs/book",
+  "/research/runs/compare",
   "/research/runs/r_1",
   "/research/optimize",
   "/research/optimize/job_1",
@@ -34,9 +36,9 @@ const TREE = [
   "/trading/positions",
   "/trading/logs",
   "/alerts",
+  "/schedules",
+  "/schedules/runs",
   "/agents",
-  "/agents/schedules",
-  "/agents/schedules/runs",
   "/agents/ada",
   "/chat",
   "/plugins",
@@ -53,13 +55,17 @@ const OLD: [string, string][] = [
   ["/trading?x=1#top", "/live?x=1#top"],
   ["/bots", "/agents"],
   ["/bots/ada?tab=skills", "/agents/ada?tab=skills"],
-  ["/bots/schedules", "/agents/schedules"],
-  ["/bots/schedules/runs", "/agents/schedules/runs"],
-  ["/schedules", "/agents/schedules"],
+  ["/bots/schedules", "/schedules"],
+  ["/bots/schedules/runs?state=failed", "/schedules/runs?state=failed"],
+  ["/agents/schedules", "/schedules"],
+  ["/agents/schedules?schedule=ada%3Amorning", "/schedules?schedule=ada%3Amorning"],
+  ["/agents/schedules/runs?range=7d&bot=ada#top", "/schedules/runs?range=7d&bot=ada#top"],
   ["/research", "/research/summary"],
   ["/alphas", "/research/alphas"],
   ["/alphas/new", "/research/alphas/new"],
-  ["/alphas/ema_cross?panel=code", "/research/alphas/ema_cross?panel=code"],
+  ["/alphas?alpha=ema_cross", "/research/alphas/ema_cross"],
+  ["/alphas/ema_cross?panel=code", "/research/alphas/ema_cross?tab=code"],
+  ["/alphas/ema_cross?panel=results", "/research/alphas/ema_cross?tab=results"],
   ["/runs", "/research/runs"],
   ["/runs/book", "/research/runs/book"],
   ["/runs/r_1", "/research/runs/r_1"],
@@ -133,12 +139,13 @@ test("an address no route has shows Page not found inside the layout", async ({ 
   await expect(sidebar(page)).toBeVisible();
 });
 
-test("the left bar: Home, Research, Live and Agents, the tabs of a section and the system menu at the foot", async ({ page }) => {
+test("the left bar: Home, Research, Live, Schedules and Agents, the tabs of a section and the system menu at the foot", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  for (const entry of ["Home", "Research", "Live"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toBeVisible();
+  for (const entry of ["Home", "Research", "Live", "Schedules", "Agents"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
+  // Agents opens the list of agents and folds it from its chevron (UX11-17): no All agents row.
+  await expect(nav.getByRole("button", { name: "Collapse Agents", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^System/ })).toBeVisible();
 
   await nav.getByRole("link", { name: "Research", exact: true }).click();
@@ -159,4 +166,12 @@ test("the left bar: Home, Research, Live and Agents, the tabs of a section and t
   }
   // The Alerts tab carries its unread count in its name.
   await expect(live.getByRole("link", { name: /^Alerts\b/ })).toBeVisible();
+
+  await nav.getByRole("link", { name: "Schedules", exact: true }).click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  const schedules = page.getByRole("navigation", { name: "Schedules views" });
+  await expect(schedules.getByRole("link", { name: "Schedules", exact: true })).toHaveAttribute("aria-current", "page");
+  await schedules.getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(page).toHaveURL(/\/schedules\/runs$/);
+  await expect(nav.getByRole("link", { name: "Schedules", exact: true })).toHaveAttribute("aria-current", "true");
 });

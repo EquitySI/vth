@@ -145,13 +145,13 @@ async function textUnder(page: Page, box: Box): Promise<string[]> {
   }, box);
 }
 
-// The phone pages with text at the bottom right under the old floating button: it is not drawn there (the top bar has the Bot Dock button).
+// The phone pages with text at the bottom right under the old floating button: it is not drawn there (the top bar has the Agent Dock button).
 for (const [name, address] of [["New alpha", "/research/alphas/new"], ["Settings", "/settings"], ["Download data", "/research/datasets/download"]] as const) {
   test(`phone width: ${name} has no Open Bot Dock button over its text, and the top bar button opens the dock`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 380, bot: "father", sessionByBot: {}, sendContext: true })));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(address);
-    const toggle = page.getByRole("button", { name: "Bot Dock", exact: true });
+    const toggle = page.getByRole("button", { name: "Agent Dock", exact: true });
     await expect(toggle).toBeVisible();
     for (const floating of await page.getByRole("button", { name: "Open Bot Dock" }).all()) {
       expect(await textUnder(page, (await floating.boundingBox())!), "text under the Open Bot Dock button").toEqual([]);

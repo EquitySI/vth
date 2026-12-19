@@ -158,7 +158,7 @@ export { HarnessSelect, type HarnessChoiceRow, type HarnessSelectProps } from ".
 export { HeatGrid, type HeatGridProps } from "./heatgrid";
 export { HintButton, type HintButtonProps } from "./hint";
 export { HostChips, type HostChipsProps, type HostOrigin } from "./hostchip";
-export { Icon, type IconName, type IconProps } from "./icons";
+export { Icon, isIconName, type IconName, type IconProps } from "./icons";
 export { InstallMethod, type InstallMethodProps, type ManualLine } from "./installmethod";
 export { InstallList, InstallProgress, InstallRow, type InstallItemView, type InstallListProps, type InstallProgressProps, type InstallRowProps } from "./installrow";
 export {
@@ -300,19 +300,18 @@ export { Facts, Sheet, SplitPanel, type FactGroup, type FactRow, type SheetProps
 export { ShotViewer, type ShotItem, type ShotViewerProps } from "./shotviewer";
 export {
   Sidebar,
-  SidebarBot,
-  SidebarLink,
+  SidebarAgent,
+  SidebarAgents,
   SidebarBlock,
-  SidebarLeaf,
+  SidebarLink,
   SidebarMore,
   SidebarNote,
-  SidebarSection,
-  SidebarTree,
+  SidebarPlugins,
+  type SidebarAgentProps,
+  type SidebarAgentsProps,
   type SidebarLinkProps,
-  type SidebarBotProps,
-  type SidebarLeafProps,
+  type SidebarPluginItem,
   type SidebarProps,
-  type SidebarSectionProps,
 } from "./sidebar";
 export { SkillFile, type SkillFileProps } from "./skillfile";
 export { Slider, type SliderProps } from "./slider";

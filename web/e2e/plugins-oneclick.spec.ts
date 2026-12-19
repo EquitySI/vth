@@ -81,7 +81,8 @@ async function plugins(browser: Browser) {
   const seen = watch(page);
   await page.goto(`${base}/plugins`);
   await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
-  await expect(page.getByText("Yahoo chart", { exact: true })).toBeVisible({ timeout: 30_000 });
+  // The left bar lists the installed plugin by its title too: the catalog is in the page.
+  await expect(page.getByRole("main").getByText("Yahoo chart", { exact: true })).toBeVisible({ timeout: 30_000 });
   return { page, seen };
 }
 

@@ -60,7 +60,7 @@ export function actionEntries(table: RouteTable): PaletteItem[] {
     make({ id: "action:toggle_theme", kind: "action", group: "run", label: "Change theme", detail: "Auto, light, dark", action: "toggle_theme" }),
     make({ id: "action:show_jobs", kind: "action", group: "run", label: "Show jobs", detail: "Running, queued and finished jobs", action: "show_jobs", keys: ["Ctrl", "J"] }),
     make({ id: "action:toggle_sidebar", kind: "action", group: "run", label: "Show or hide the sidebar", action: "toggle_sidebar", keys: ["Ctrl", "B"] }),
-    make({ id: "action:toggle_dock", kind: "action", group: "help", label: "Ask a bot", detail: "Show or hide the Bot Dock", action: "toggle_dock", keys: ["Ctrl", "Shift", "D"] }),
+    make({ id: "action:toggle_dock", kind: "action", group: "help", label: "Ask an agent", detail: "Show or hide the Agent Dock", action: "toggle_dock", keys: ["Ctrl", "Shift", "D"] }),
   ];
 }
 

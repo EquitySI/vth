@@ -6,11 +6,11 @@ import { routeTableOf } from "./routeTable";
 import { areaRoutes } from "../../routes";
 import { screenEntries } from "./paletteEntries";
 import { withoutPlugins, hasScreen } from "./routeTable";
-import { SidebarPlugins } from "./sidebarPlugins";
+import { LeftBarPlugins } from "./sidebarPlugins";
 import { systemMenu } from "../../screens/workspace/systemMenu";
 
 const link = (to: string) => ({ href: to, onPress: () => undefined });
-const ITEM = { id: "equitysi/yahoo-chart", name: "yahoo-chart", title: "Yahoo chart", status: "ok", error: null };
+const ITEM = { id: "equitysi/yahoo-chart", name: "yahoo-chart", title: "Yahoo chart", icon: "chart", status: "ok", error: null };
 
 function sidebar(width: number) {
   vi.stubGlobal("innerWidth", width);
@@ -19,7 +19,7 @@ function sidebar(width: number) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <SidebarPlugins address="/" link={link} />
+        <LeftBarPlugins address="/" link={link} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -29,10 +29,10 @@ beforeEach(() => window.dispatchEvent(new Event("resize")));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the left bar's plugin entries", () => {
-  it("are drawn at 1280 px, one per installed JS plugin, opening its own page", async () => {
+  it("are drawn at 1280 px under a Plugins label, one per installed JS plugin by its title, opening its own page", async () => {
     sidebar(1280);
-    expect(await screen.findByRole("link", { name: "equitysi/yahoo-chart" })).toHaveAttribute("href", "/plugins/equitysi/yahoo-chart");
-    expect(screen.queryByRole("group", { name: "Plugins" })).toBeNull();
+    expect(await screen.findByRole("link", { name: "Yahoo chart" })).toHaveAttribute("href", "/plugins/equitysi/yahoo-chart");
+    expect(screen.getByRole("list", { name: "Plugins" })).toBeInTheDocument();
   });
 
   for (const [label, width] of [["phone", 390], ["tablet", 820]] as const) {
@@ -66,10 +66,10 @@ describe("the route table without Plugins", () => {
     expect(labels).toEqual(expect.arrayContaining(["Settings", "Devices", "Tutorial", "Connectors"]));
   });
 
-  it("gives the system menu no Plugins item", () => {
+  it("gives the system menu no Plugin manager item", () => {
     const labels = (has: (address: string) => boolean) =>
       systemMenu(null, "auto", "en", "pc", undefined, has).groups.flatMap((group) => group.items.map((item) => item.label));
-    expect(labels((address) => hasScreen(table, address))).toContain("Plugins");
-    expect(labels((address) => hasScreen(withoutPlugins(table), address))).not.toContain("Plugins");
+    expect(labels((address) => hasScreen(table, address))).toContain("Plugin manager");
+    expect(labels((address) => hasScreen(withoutPlugins(table), address))).not.toContain("Plugin manager");
   });
 });

@@ -3,8 +3,8 @@ import type { ViewHandle } from "../components/workspace/routeTable";
 import { ScheduleRuns } from "../pages/ScheduleRuns";
 import { Schedules } from "../pages/Schedules";
 
-// The schedules are the second tab of Agents; their runs are a page of that tab.
+// Schedules is its own place in the left bar (UX11-16): the schedules of every agent, and what ran, as its two tabs.
 export const schedulesRoutes: RouteObject[] = [
-  { path: "/agents/schedules", element: <Schedules />, handle: { section: "agents", view: "schedules", label: "Schedules", order: 2 } satisfies ViewHandle },
-  { path: "/agents/schedules/runs", element: <ScheduleRuns /> },
+  { path: "/schedules", element: <Schedules />, handle: { section: "schedules", view: "schedules", label: "Schedules", order: 1 } satisfies ViewHandle },
+  { path: "/schedules/runs", element: <ScheduleRuns />, handle: { section: "schedules", view: "runs", label: "Runs", order: 2 } satisfies ViewHandle },
 ];

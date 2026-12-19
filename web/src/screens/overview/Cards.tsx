@@ -187,7 +187,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { label: "Positions", icon: "layers", address: "/trading/positions" },
   { label: "Bots", icon: "bot", address: "/agents" },
   { label: "Chat", icon: "message", address: "/chat" },
-  { label: "Schedules", icon: "calendar", address: "/agents/schedules" },
+  { label: "Schedules", icon: "calendar", address: "/schedules" },
   { label: "New alpha", icon: "plus", address: "/research/alphas/new" },
   { label: "Download data", icon: "download", address: "/research/datasets/download" },
 ];

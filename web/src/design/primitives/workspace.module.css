@@ -275,6 +275,11 @@
   min-height: 100%;
 }
 
+/* The section's tabs above two panes: the page's side padding, which the tab strip takes back to run edge to edge. */
+.sidesTabs {
+  padding-inline: var(--space-4);
+}
+
 .sides {
   display: flex;
   flex: 1 0 auto;

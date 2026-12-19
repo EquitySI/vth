@@ -292,8 +292,8 @@ describe("the nav item", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^System/ }));
     const items = screen.getAllByRole("menuitem").map((one) => one.textContent);
-    expect(items.findIndex((text) => text?.startsWith("Plugins"))).toBe(items.findIndex((text) => text?.startsWith("Connections")) + 1);
-    fireEvent.click(screen.getByRole("menuitem", { name: "Plugins" }));
+    expect(items.findIndex((text) => text?.startsWith("Plugin manager"))).toBe(items.findIndex((text) => text?.startsWith("Connections")) + 1);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Plugin manager" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Plugins" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/plugins");
     await flush();

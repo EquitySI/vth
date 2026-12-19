@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../index.html?raw";
 import { setTransport, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
+import { Screen } from "../src/design/primitives";
 import { LanguageContext } from "../src/i18n/context";
 import { I18nProvider, LOCALE_KEY, translate, useI18n, type MessageKey } from "../src/lib/i18n";
 import { en } from "../src/locales/en";
@@ -53,8 +54,17 @@ function renderApp(initial = "/") {
         { path: "/", element: <Overview />, handle: areaRoutes.find((route) => route.path === "/")?.handle },
         { path: "/tutorial", element: <Tutorial /> },
         { path: "/setup", element: <Setup /> },
-        // The sidebar lists the routes that have a handle: the other views are here for their entries only.
-        ...areaRoutes.filter((route) => route.handle && route.path && route.path !== "/").map((route) => ({ path: route.path, handle: route.handle, element: <p>view</p> })),
+        // The sidebar lists the routes that have a handle: the other views are here for their entries only, each a page
+        // that draws the tabs of its section under its title.
+        ...areaRoutes.filter((route) => route.handle && route.path && route.path !== "/").map((route) => ({
+          path: route.path,
+          handle: route.handle,
+          element: (
+            <Screen title="view">
+              <p>view</p>
+            </Screen>
+          ),
+        })),
       ],
     }],
     { initialEntries: [initial] },
@@ -308,10 +318,11 @@ describe("System menu EN | VI switcher", () => {
     expect(document.documentElement.lang).toBe("vi");
   });
 
-  it("keeps the product names in English in the Vietnamese tabs", () => {
+  it("keeps the product names in English in the Vietnamese tabs", async () => {
     localStorage.setItem(LOCALE_KEY, "vi");
     renderApp("/research/runs");
-    const tabs = within(screen.getByRole("navigation", { name: /Research/ }));
+    // The page draws the tabs of Research under its title, once it is drawn.
+    const tabs = within(await screen.findByRole("navigation", { name: /Research/ }));
     for (const label of ["Alphas", "Optimize", "Runs", "Profiles"]) {
       expect(tabs.getAllByRole("link", { name: new RegExp(label) }).length, label).toBeGreaterThan(0);
     }

@@ -91,7 +91,7 @@ fi`,
       items: [
         "Chief of staff (Father): a special bot with the fixed id father, with the highest authority over the whole system. The chief of staff can create and edit departments, assign work and manage the permissions of the bots below it.",
         "Departments: groups of bots by area of work (for example Quant Research, Risk Management, Execution Operations). A Department Head manages the bots inside the department.",
-        "Isolated workspaces: each bot has its own folder at $VT_HOME/bots/<bot_id>/ with the files AGENT.md (behaviour instructions), bot.json, skills/ (tool skills), memory/ (long-term memory) and files/ (working files), and the schedules are at $VT_HOME/bots/.schedules/ (managed in the app at /agents, /agents/:id and /agents/schedules).",
+        "Isolated workspaces: each bot has its own folder at $VT_HOME/bots/<bot_id>/ with the files AGENT.md (behaviour instructions), bot.json, skills/ (tool skills), memory/ (long-term memory) and files/ (working files), and the schedules are at $VT_HOME/bots/.schedules/ (managed in the app at /agents and /agents/:id; the schedules of every agent are at /schedules and their runs at /schedules/runs).",
         "Multi-model Agent Chat: talk straight to the leading large language models through harnesses made for them, such as agy, claude, codex, omp, opencode, grok, qwen and devin (in the app at /chat).",
         "Schedules: automatic scheduling that starts a chat turn or a task with nobody at the controls (a non-interactive chat turn) from a cron expression or a repeating cycle.",
       ],

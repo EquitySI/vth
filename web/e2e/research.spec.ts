@@ -2,8 +2,9 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 import { cli } from "./cli";
 
 // Research (UX-08e) on the real server of `make web-e2e`: its temporary home holds the sample dataset and
-// `sample_momentum`. The summary with the period control, the run page with its three curves on one axis, the Optimize
-// list and one optimization with its trials and the curves of its best five, and the period of Runs.
+// `sample_momentum`. The summary with the period control (the shell's, at the end of the page's actions over the tabs),
+// the run page with its three curves on one axis, the Optimize list and one optimization with its trials and the curves
+// of its best five, and the period of Runs.
 
 interface Listed {
   items: { id: string }[];
@@ -34,6 +35,13 @@ test("the summary counts the runs of the period, and the period control writes t
   await popup.getByRole("button", { name: "Last 30 days" }).click();
   await expect(page).toHaveURL(/\/research\/summary\?period=30d$/);
   await expect(page.getByRole("button", { name: /Last 30 days/ })).toBeVisible();
+  // The picker is the one at the end of the page's actions, over the tabs of Research, which keep the period.
+  await expect(page.getByRole("button", { name: /change the period/ })).toHaveCount(1);
+  const tabs = page.getByRole("navigation", { name: "Research views" });
+  for (const name of ["Summary", "Alphas", "Runs", "Optimize", "Strategies"]) {
+    await expect(tabs.getByRole("link", { name, exact: true })).toHaveAttribute("href", /period=30d/);
+  }
+  await expect(tabs.getByRole("link", { name: "Datasets", exact: true })).toHaveAttribute("href", "/research/datasets");
 
   // A custom range that ends before it starts is refused.
   await page.getByRole("button", { name: /change the period/ }).click();

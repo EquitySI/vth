@@ -118,7 +118,7 @@ describe("the agent's page", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/analyst?tab=schedules"));
     expect(await screen.findByRole("button", { name: "All schedules" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "All schedules" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/agents/schedules"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/schedules"));
   });
 
   it("draws the agent's harness as its coloured mark", async () => {

@@ -103,7 +103,7 @@ export const KIND_WORDS: Record<PaletteKind, string> = {
   alpha: "Alpha",
   run: "Run",
   dataset: "Dataset",
-  bot: "Bot",
+  bot: "Agent",
   action: "Command",
 };
 

@@ -81,7 +81,7 @@ export function CommandPaletteView(props: CommandPaletteViewProps) {
       label="Command palette"
       query={ui.query}
       onQuery={props.onQuery}
-      placeholder="Search screens, commands, alphas, runs, datasets and bots"
+      placeholder="Search screens, commands, alphas, runs, datasets and agents"
       groups={shown}
       selected={selected}
       onSelect={props.onSelect}
@@ -93,14 +93,14 @@ export function CommandPaletteView(props: CommandPaletteViewProps) {
         <>
           <Text weight="medium">{`No result for "${query}"`}</Text>
           <Text size="sm" tone="muted">
-            Try part of a name. The palette searches the screens, the commands, and the alphas, runs, datasets and bots you opened before.
+            Try part of a name. The palette searches the screens, the commands, and the alphas, runs, datasets and agents you opened before.
           </Text>
         </>
       }
       note={
         hasObjects || query !== ""
           ? undefined
-          : "Alphas, runs, datasets and bots show up here after you open their pages. Nothing is cached yet."
+          : "Alphas, runs, datasets and agents show up here after you open their pages. Nothing is cached yet."
       }
       hints={HINTS}
     />
