@@ -35,6 +35,8 @@ from vector_trading.services import instruments as instruments_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import snapshot_api
+from vector_trading.services.optimize_config import DEFAULTS as OPTIMIZE_DEFAULTS
+from vector_trading.services.optimize_config import OptimizeConfig
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 
@@ -421,12 +423,29 @@ class OptimizationResult:
         }
 
 
+def _search(
+    grid: Mapping[str, Any] | OptimizeConfig, text: str | None, options: dict[str, Any]
+) -> OptimizeConfig:
+    """The search of an ``optimize()`` call: ``grid`` itself when it is an ``OptimizeConfig``,
+    whose options are then not given again as keywords."""
+    if not isinstance(grid, OptimizeConfig):
+        return OptimizeConfig(grid=grid, constraint=text, **options)
+    given = {"constraint": text, **options}
+    twice = [name for name, value in given.items() if value != OPTIMIZE_DEFAULTS[name]]
+    if twice:
+        raise ConfigError(
+            f"give {', '.join(twice)} in the OptimizeConfig or as a keyword of optimize(), "
+            "not both."
+        )
+    return grid
+
+
 def optimize(
     data: _core.DataFrame,
     alpha: Alpha,
-    grid: Mapping[str, Any],
+    grid: Mapping[str, Any] | OptimizeConfig,
     *,
-    constraint: str | None = None,
+    constraint: str | Callable[[dict[str, Any]], Any] | None = None,
     profile: Profile = DEFAULT_PROFILE,
     config: _core.BacktestConfig | Config = None,
     risk: _core.RiskConfig | Config = None,
@@ -442,25 +461,39 @@ def optimize(
 ) -> OptimizationResult:
     """A grid search through ``run_optimization``. The run is stored in the temporary home and
     removed with it, so the user's database is not written. ``progress`` is called with
-    ``(stage, percent, label)``."""
+    ``(stage, percent, label)``.
+
+    ``grid`` is a mapping of parameters to values, or an :class:`OptimizeConfig` that holds the
+    grid and the options. ``constraint`` is an expression in text (Spec 12 section 2.2) or a
+    callable that gets each combination as a dict of every parameter and keeps it when it
+    answers true, after the text constraint of an ``OptimizeConfig``."""
     _not_from_alpha("optimize()")
+    allow = None if constraint is None or isinstance(constraint, str) else constraint
+    if allow is not None and not callable(allow):
+        raise ConfigError(
+            f"constraint must be an expression in text or a callable, got "
+            f"{type(constraint).__name__}."
+        )
+    options = {
+        "objective": objective,
+        "min_trades": min_trades,
+        "test_frac": test_frac,
+        "test_start": test_start,
+        "no_split": no_split,
+        "max_combos": max_combos,
+        "top_k_artifacts": top_k_artifacts,
+    }
+    text = constraint if isinstance(constraint, str) else None
+    search = _search(grid, text, options)
     with _home(data, profile) as (settings, profile_id):
         request = {
             **_request(profile_id, alpha, None, config, risk, None),
-            "grid": dict(grid),
-            "constraint": constraint,
-            "objective": objective,
-            "min_trades": min_trades,
-            "test_frac": test_frac,
-            "test_start": test_start,
-            "no_split": no_split,
-            "max_combos": max_combos,
-            "top_k_artifacts": top_k_artifacts,
+            **search.to_dict(),
         }
         store = Store(settings.db_path)
         try:
             out = optimize_service.run_optimization(
-                settings, store, request, progress=progress, jobs=jobs
+                settings, store, request, progress=progress, jobs=jobs, allow=allow
             )
             steps: list[dict[str, Any]] = store.get_series(out["run_id"], "steps") or []
         finally:
@@ -468,7 +501,7 @@ def optimize(
     best = next((step for step in steps if step["eligible"]), None)
     return OptimizationResult(
         alpha=out["alpha"],
-        objective=objective,
+        objective=search.objective,
         steps=steps,
         best=best,
         overfit=out["summary"],

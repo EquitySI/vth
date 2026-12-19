@@ -35,6 +35,7 @@ from vector_trading.services import compare as compare_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import snapshot_api
+from vector_trading.services.optimize_config import OptimizeConfig
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
 
@@ -391,6 +392,61 @@ def test_optimize_returns_the_ranked_steps(home: Path, panel: Any) -> None:
     assert len(lines) == 4
     assert found.to_dict()["best"] == found.best
     assert not (home / "data" / "vt.sqlite").exists()
+
+
+def _windows(found: Any) -> list[int]:
+    return sorted(step["params"]["window"] for step in found.steps)
+
+
+def test_optimize_takes_a_callable_constraint(home: Path, panel: Any) -> None:
+    found = vector_trading.optimize(
+        panel,
+        "trend",
+        {"window": [5, 10, 20]},
+        constraint=lambda params: params["window"] != 10,
+        min_trades=1,
+    )
+    assert _windows(found) == [5, 20]
+    assert found.overfit["combinations"] == 2
+
+
+def test_optimize_takes_a_text_constraint(home: Path, panel: Any) -> None:
+    found = vector_trading.optimize(
+        panel, "trend", {"window": [5, 10, 20]}, constraint="window >= 10", min_trades=1
+    )
+    assert _windows(found) == [10, 20]
+
+
+def test_optimize_takes_an_optimize_config(home: Path, panel: Any) -> None:
+    search = OptimizeConfig(
+        grid={"window": [5, 10, 20]},
+        constraint="window >= 10",
+        objective="total_return",
+        min_trades=1,
+    )
+    found = vector_trading.optimize(panel, "trend", search)
+    both = vector_trading.optimize(
+        panel, "trend", search, constraint=lambda params: params["window"] < 20
+    )
+    assert _windows(found) == [10, 20]
+    assert found.objective == "total_return"
+    assert _windows(both) == [10]
+    assert OptimizeConfig.from_dict(search.to_dict()) == search
+
+
+def test_optimize_refuses_an_option_given_twice(home: Path, panel: Any) -> None:
+    search = OptimizeConfig(grid={"window": [5, 10]})
+    with pytest.raises(ConfigError, match="objective, min_trades in the OptimizeConfig"):
+        vector_trading.optimize(panel, "trend", search, objective="cagr", min_trades=1)
+    with pytest.raises(ConfigError, match="constraint in the OptimizeConfig"):
+        vector_trading.optimize(panel, "trend", search, constraint="window > 5")
+
+
+def test_optimize_refuses_a_constraint_that_is_neither_text_nor_callable(
+    home: Path, panel: Any
+) -> None:
+    with pytest.raises(ConfigError, match="text or a callable, got int"):
+        vector_trading.optimize(panel, "trend", {"window": [5]}, constraint=5)  # type: ignore[arg-type]
 
 
 def test_snapshot_store_opens_a_run_database(tmp_path: Path) -> None:
