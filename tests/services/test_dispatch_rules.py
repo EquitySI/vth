@@ -25,7 +25,8 @@ def _given(**values: Any) -> dict[str, Any]:
 
 
 def test_only_the_named_compute_commands_are_dispatchable() -> None:
-    assert set(rules.DISPATCHABLE) == {"backtest", "optimize", "data download"}
+    assert set(rules.DISPATCHABLE) == {"backtest", "optimize", "data download", "alphas setup"}
+    assert rules.DISPATCHABLE["alphas setup"] == "vt.alphas.setup.v1"
     for kind in ("live run", "connectors submit", "paper start", "bots schedules add", "check"):
         with pytest.raises(ConfigError, match=r"main only|not a dispatchable"):
             rules.options(kind)
@@ -168,6 +169,75 @@ def test_a_worker_checks_the_spec_it_gets() -> None:
     ):
         with pytest.raises(ConfigError):
             rules.check_spec(bad)
+
+
+# -- an alpha's setup on a worker (UX11-27) --------------------------------------------------------
+
+
+def _setup(**values: Any) -> dict[str, Any]:
+    return {"name": "sample_momentum", "dataset": "d1", "run": True, "on": "w1", **values}
+
+
+def test_a_setup_travels_with_its_name_first_and_its_whole_matrix() -> None:
+    given = _setup(
+        grid=["lookback=10..12"],
+        profile=["binance_spot", "vn_stock"],
+        mode="grid",
+        confirm=True,
+        bar="1d",
+        start="2024-01-01",
+        leg_leverage=["t1=2"],
+    )
+    argv = rules.build_argv("alphas setup", given)
+    assert argv[:3] == ["alphas", "setup", "sample_momentum"]
+    pairs = list(zip(argv[3::2], argv[4::2], strict=False))
+    assert ("--grid", "lookback=10..12") in pairs and ("--mode", "grid") in pairs
+    assert argv.count("--profile") == 2 and ("--from", "2024-01-01") in pairs
+    assert "--run" in argv and "--confirm" in argv
+    for never in ("--on", "--json", "--home", "--source"):
+        assert never not in argv
+    found = rules.check_argv("alphas setup", argv)
+    assert found["name"] == ["sample_momentum"] and found["--profile"] == [
+        "binance_spot",
+        "vn_stock",
+    ]
+
+
+def test_a_setup_without_run_or_with_a_bad_name_does_not_travel() -> None:
+    with pytest.raises(ConfigError, match="only with --run"):
+        rules.build_argv("alphas setup", _setup(run=False))
+    for argv in (
+        ["alphas", "setup"],
+        ["alphas", "setup", "--run"],
+        ["alphas", "setup", "../evil", "--run"],
+        ["alphas", "setup", "Sample", "--run"],
+        ["alphas", "setup", "a", "b", "--run"],
+        ["alphas", "setup", "a", "--run", "--home", "/elsewhere"],
+        ["alphas", "setup", "a", "--run", "--source", "x.py"],
+        ["alphas", "setup", "a", "--run", "--on", "w1"],
+    ):
+        with pytest.raises(ConfigError):
+            rules.check_argv("alphas setup", argv)
+    with pytest.raises(ConfigError, match="takes the alpha's name first"):
+        rules.build_argv("alphas setup", _setup(name="../x"))
+
+
+def test_a_setup_spec_holds_the_alpha_file_and_the_dataset_and_no_credential(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    (home / "connectors").mkdir()
+    (home / "connectors" / "key").write_text("SECRET-KEY-BYTES")
+    argv = rules.build_argv("alphas setup", _setup(grid=["lookback=10..12"], mode="grid"))
+    spec = rules.job_spec(settings, "alphas setup", argv)
+    assert spec["kind"] == "alphas setup" and list(spec["files"]) == ["sample_momentum.py"]
+    assert [d["id"] for d in spec["datasets"]] == ["d1"]
+    assert "SECRET" not in json.dumps(spec) and "connectors" not in json.dumps(spec)
+    assert rules.check_spec(spec)["argv"] == argv
+    with pytest.raises(ConfigError, match="name a dataset with --dataset"):
+        rules.job_spec(settings, "alphas setup", ["alphas", "setup", "sample_momentum", "--run"])
+    with pytest.raises(ConfigError, match="not in a file of the main's alphas folder"):
+        rules.job_spec(
+            settings, "alphas setup", ["alphas", "setup", "ghost", "--dataset", "d1", "--run"]
+        )
 
 
 # -- placement ------------------------------------------------------------------------------------

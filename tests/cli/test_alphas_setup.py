@@ -640,3 +640,90 @@ def test_a_recipe_with_no_data_counts_no_dropped_bars(home: Path, vth: Callable[
     _write(home, "setup_mom", unaligned)
     data = _data(vth("alphas", "setup", "setup_mom", "--bar", "1m", "--json"))
     assert [d["dropped_bars"] for d in data["spec"]["datasets"]] == [0, 0]
+
+
+# ---- UX11-27: --run --on NAME|auto|main ----------------------------------------------------------
+
+GRID = ("alphas", "setup", "setup_mom", "-d", "panel", "--mode", "grid", "--run", "--confirm")
+
+
+def _events(text: str) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize(
+    ("on", "placement"), [("main", "main: named by you"), ("auto", "main: no worker added")]
+)
+def test_run_on_the_main_keeps_a_job_and_streams_each_cell(
+    home: Path, symbol: str, vth: Callable[..., Any], on: str, placement: str
+) -> None:
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol).rsplit("raise", 1)[0])
+    lines = _events(vth(*GRID, "--on", on, "--ndjson").stdout)
+    cells = [x for x in lines if x.get("event") == "cell"]
+    assert cells[0]["cell"]["status"] == "queued" and cells[-1]["cell"]["status"] == "done"
+    assert [x["event"] for x in lines if x.get("event") == "finished"] == ["finished"]
+    data = lines[-1]["data"]
+    assert data["run"]["trials"] == 3 and len(data["run"]["runs"]) == 3
+    where = data["dispatch"]
+    assert (where["where"], where["worker_id"], where["imported"]) == ("main", None, None)
+    assert where["placement"].startswith(placement)
+    from vector_trading.services.job_registry import JobRegistry
+
+    settings = load_settings({"VT_HOME": str(home)})
+    job = JobRegistry(settings.data_dir).get(where["job_id"])
+    assert job is not None and (job["command"], job["state"]) == ("alphas setup", "succeeded")
+    assert job["argv"][:3] == ["alphas", "setup", "setup_mom"] and "--on" not in job["argv"]
+    store = Store(settings.db_path)
+    try:
+        assert store.list_runs()[0] == 3
+    finally:
+        store.close()
+    text = vth(*GRID, "--on", on)
+    assert text.exit_code == 0, text.stdout
+    assert "3 trials, 3 runs stored" in text.stdout and "ran on main" in text.stdout
+
+
+def test_on_needs_run_and_a_refused_setup_is_never_placed(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
+    error = _error(vth("alphas", "setup", "setup_mom", "-d", "panel", "--on", "main", "--json"))
+    assert error["code"] == "CONFIG_ERROR" and "give --run too" in error["message"]
+    refused = _error(vth(*GRID, "-P", "window=99", "--on", "main", "--json"))
+    assert [c["kind"] for c in refused["details"]["checks"]] == ["bounds"]
+    none = _error(vth(*GRID, "--profile", "none", "--on", "auto", "--json"))
+    assert none["code"] == "CONFIG_ERROR"
+    unloadable = _error(vth(*GRID, "--on", "ghost", "--json"))
+    assert "not in a file of the main's alphas folder" in unloadable["message"]
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol).rsplit("raise", 1)[0])
+    unknown = _error(vth(*GRID, "--on", "ghost", "--json"))
+    assert "no worker 'ghost'" in unknown["message"]
+    from vector_trading.services.job_registry import JobRegistry
+
+    settings = load_settings({"VT_HOME": str(home)})
+    assert JobRegistry(settings.data_dir).list_jobs() == []
+
+
+def test_the_api_runs_a_setup_on_the_main_and_streams_its_cells(
+    home: Path, symbol: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.services import completion
+
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol).rsplit("raise", 1)[0])
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    with TestClient(create_app(settings, scheduler=False)) as client:
+        answer = client.post(
+            "/api/v1/cli/stream", json={"argv": [*GRID, "--on", "main"]}, headers=headers
+        )
+    assert answer.status_code == 200, answer.text
+    lines = _events(answer.text)
+    cells = [x for x in lines if x.get("event") == "cell"]
+    assert cells and cells[-1]["cell"]["status"] == "done"
+    (result,) = [x for x in lines if x.get("event") == "result"]
+    data = result["data"]
+    assert data["run"]["trials"] == 3 and data["dispatch"]["where"] == "main"

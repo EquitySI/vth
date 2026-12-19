@@ -1,5 +1,7 @@
 """``alphas setup NAME`` (Spec 28 section 4.2): the run setup of an alpha, read from its source
 without running it, and, with ``--run``, the run of its matrix (``services/alpha_setup*.py``).
+``--run --on NAME|auto|main`` sends the whole matrix as one job (``dispatch_on``, UX11-27) once
+the setup passes its checks here.
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects.
@@ -12,6 +14,7 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
+from vector_trading.cli.commands.dispatch_on import On, run_on
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 from vector_trading.intervals import seconds as bar_seconds
@@ -193,12 +196,16 @@ def add(alphas_app: typer.Typer) -> None:
         confirm: Annotated[
             bool, typer.Option("--confirm", help="Start a run above 200 trials.")
         ] = False,
+        on: On = None,
     ) -> Result:
         """The run setup the alpha declares (read without running it); --run runs its matrix."""
         from vector_trading.services import alpha_setup, alpha_setup_checks, alpha_setup_run
 
         if mode not in MODES:
             raise ConfigError("--mode must be one or grid.")
+        if on is not None and not run:
+            raise ConfigError("--on places the run of the matrix: give --run too.")
+        given = dict(locals())
         if bar is not None:
             bar_seconds(bar)
         spec = alpha_setup.resolve(env.settings, name, dataset, bar)
@@ -225,6 +232,9 @@ def add(alphas_app: typer.Typer) -> None:
         }
         if not run:
             return Result(SCHEMA, data, lambda: _spec_text(data))
+        if on is not None:
+            alpha_setup_checks.refusal(spec, setup, mode, confirm)
+            return run_on(env, "alphas setup", on, given, lambda d: _run_text(d["run"]))
 
         def emit(payload: dict[str, Any]) -> None:
             event = dict(payload)
