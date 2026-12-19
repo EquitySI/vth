@@ -370,3 +370,58 @@ def test_a_version_start_prints_its_three_blocks_and_every_warning() -> None:
     assert "Sharpe 2.00" in text and "Sharpe 0.90" in text
     assert "oos_below_half: half of in-sample" in text and "short_oos: a short period" in text
     assert "Warnings: none" in evidence_text({**shown, "warnings": []})
+
+
+# -- --db names a paper state file or a new one --------------------------------------------------
+
+
+@pytest.fixture
+def typed(ready: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """``ready``, with every ``--db`` taken as typed by a person on their own terminal."""
+    from vector_trading.cli import runner
+
+    monkeypatch.setattr(runner, "_typed_local", lambda _values: True)
+    return ready
+
+
+def test_db_with_a_file_that_is_not_paper_state_gives_a_user_error(
+    typed: Callable[..., Any], home: Path
+) -> None:
+    notes = home / "notes.txt"
+    notes.write_text("my notes, not a database\n" * 40)
+    other = home / "other.sqlite3"
+    with sqlite3.connect(other) as conn:
+        conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, token TEXT)")
+        conn.execute("INSERT INTO sessions VALUES ('s1', 'kept')")
+    store = home / "data" / "vt.sqlite"
+    assert typed("runs", "list").code == 0 and store.exists()  # the home's own database
+    commands = [
+        ("paper", "status"),
+        ("paper", "pause"),
+        ("paper", "stop"),
+        ("paper", "table", "fills"),
+        (*START, *LIMIT),
+        (*START, *LIMIT, "--new-session"),
+    ]
+    for path in (notes, other, store):
+        before = path.read_bytes()
+        for command in commands:
+            out = typed(*command, "--db", str(path), "--json")
+            assert out.code == 1, (command, path, out.stdout)
+            error = out.json()["error"]
+            assert error["code"] == "PAPER_ERROR", (command, path, error)
+            assert f"{path} is not a paper state file" in error["message"]
+        assert path.read_bytes() == before
+        assert not path.with_name("STOP").exists()
+    assert sorted(p.name for p in home.iterdir() if p.name.endswith(".old")) == []
+
+
+def test_db_with_a_new_or_a_paper_state_file_still_works(
+    typed: Callable[..., Any], home: Path
+) -> None:
+    db = home / "mine" / "paper.sqlite3"
+    assert typed(*START, *LIMIT, "--db", str(db)).code == 0
+    assert typed("paper", "status", "--db", str(db), "--json").json()["data"]["counts"]["fills"]
+    empty = home / "empty.sqlite3"
+    empty.touch()
+    assert typed("paper", "status", "--db", str(empty), "--json").code == 0

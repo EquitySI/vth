@@ -1,9 +1,12 @@
 """Every error class maps to its error code and exit code (Spec 13 section 3.4)."""
 
+from pathlib import Path
+
 import pytest
 
 from vector_trading import errors
 from vector_trading.cli.runner import error_info
+from vector_trading.services import paper
 
 CASES = [
     (errors.ConfigError, "CONFIG_ERROR", 1),
@@ -34,3 +37,14 @@ def test_each_error_class_has_its_code_and_exit_code(
 def test_an_unknown_exception_is_internal() -> None:
     error, code = error_info(RuntimeError("boom"))
     assert (error["code"], code) == ("INTERNAL", 2)
+
+
+def test_a_paper_db_that_is_not_paper_state_is_a_user_error(tmp_path: Path) -> None:
+    notes = tmp_path / "notes.txt"
+    notes.write_text("not a database\n" * 40)
+
+    with pytest.raises(errors.PaperError) as caught:
+        paper.status(notes)
+
+    error, code = error_info(caught.value)
+    assert (error["code"], code) == ("PAPER_ERROR", 1)

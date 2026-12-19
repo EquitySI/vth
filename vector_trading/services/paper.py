@@ -74,6 +74,17 @@ CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), json 
 #: before versions: its name, its number and its members' weights as JSON.
 ADDED_COLUMNS = (("strategy", "TEXT"), ("version", "INTEGER"), ("members", "TEXT"))
 
+#: The tables a paper state file holds; SQLite's own tables start with ``sqlite_``.
+TABLES = frozenset(
+    ("sessions", "member_targets", "bars", "decisions", "fills", "equity", "events", "control",
+     "account")
+)  # fmt: skip
+#: The columns of ``sessions`` that every paper state file has had.
+SESSION_COLUMNS = frozenset(
+    ("id", "started_at", "alpha", "params", "profile", "feed", "interval", "config", "risk",
+     "max_order_value", "max_orders_per_bar")
+)  # fmt: skip
+
 #: Alpha errors in a row that pause the session (Spec 15 section 6).
 MAX_ALPHA_ERRORS = 3
 
@@ -92,11 +103,54 @@ def default_db(settings: Settings) -> Path:
     return settings.data_dir / "paper.sqlite3"
 
 
+def _not_state(path: Path, why: str) -> PaperError:
+    return PaperError(
+        f"{path} is not a paper state file ({why}). Name another --db, or leave --db out to "
+        "use the default state file."
+    )
+
+
+def _open(path: Path) -> sqlite3.Connection:
+    try:
+        return sqlite3.connect(path, timeout=30)
+    except sqlite3.OperationalError as exc:  # a directory, or a path SQLite cannot open
+        raise _not_state(path, str(exc)) from exc
+
+
+def _require_state(conn: sqlite3.Connection, path: Path) -> None:
+    """Refuse a file that is not paper state, before anything is written to it: one that is not
+    SQLite, or one with a table a state file does not have or without its ``sessions`` table.
+    A file without tables (a new or an empty one) becomes a new state file."""
+    try:
+        found = conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
+        tables = {row[0] for row in found if not row[0].startswith("sqlite_")}
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError as exc:  # not an SQLite file
+        raise _not_state(path, str(exc)) from exc
+    if not tables:
+        return
+    other = sorted(tables - TABLES)
+    if other:
+        raise _not_state(path, f"it has the tables {', '.join(other)}")
+    if not SESSION_COLUMNS.issubset(columns):
+        raise _not_state(path, "its sessions table is not that of a paper session")
+
+
+def check_state(path: Path) -> None:
+    """Raise :class:`PaperError` unless ``path`` is a paper state file or has no tables."""
+    with closing(_open(path)) as conn:
+        _require_state(conn, path)
+
+
 @contextmanager
 def connect(path: Path) -> Iterator[sqlite3.Connection]:
-    """A connection with the schema in place; it commits on success."""
+    """A connection with the schema in place; it commits on success. A file that is not paper
+    state is refused before anything is written to it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=30)) as conn:
+    with closing(_open(path)) as conn:
+        _require_state(conn, path)
         conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA)
         have = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
@@ -580,6 +634,7 @@ def _run_session(
     interval_s = int(_core.panel_seconds(interval)) if interval else 86_400
 
     if opts.new_session and db_path.exists():
+        check_state(db_path)
         archive = db_path.with_name(
             f"{db_path.stem}.{_iso(datetime.now(UTC)).replace(':', '')}.old"
         )
