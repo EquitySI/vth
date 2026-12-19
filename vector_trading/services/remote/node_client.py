@@ -24,6 +24,7 @@ import httpx
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.remote import audit, nodes, remote_dir
+from vector_trading.services.remote.store_v3 import NameTaken, check_name
 from vector_trading.version import __version__
 
 TIMEOUT_SECONDS = 10.0
@@ -160,9 +161,17 @@ def _audit(home: Path, node_id: str | None, route: str, target: Target, **fields
     )
 
 
-def add(home: Path, url: str, code: str, fingerprint: str | None) -> dict[str, Any]:
-    """Pair with the worker at ``url`` using the code its console showed; keep it as a node."""
+def add(
+    home: Path, url: str, code: str, fingerprint: str | None, name: str | None = None
+) -> dict[str, Any]:
+    """Pair with the worker at ``url`` using the code its console showed; keep it as a node,
+    named ``name`` (else the worker's own name)."""
     target = parse_target(url)
+    if name is not None:
+        name = check_name(name)
+        for other in nodes.node_store(home).list_nodes():
+            if not other["revoked"] and other["name"].lower() == name.lower():
+                raise NameTaken(name, other["id"])
     if fingerprint is not None:
         fingerprint = fingerprint.strip().lower().replace(":", "")
         if not nodes.fingerprint_ok(fingerprint):
@@ -211,19 +220,21 @@ def add(home: Path, url: str, code: str, fingerprint: str | None) -> dict[str, A
             home, None, "node_add", target, status=200, ok=False, code="REFUSED", started=started
         )
         raise
-    stored = nodes.node_store(home).add(
-        {
-            "id": found,
-            "name": data["server"]["name"],
-            "url": target.url,
-            "fingerprint": fingerprint,
-            "public_key": node["public_key"],
-            "device_id": data["device_id"],
-            "version": node["version"],
-            "protocol": int(node["protocol"]),
-        },
-        token,
-    )
+    keep = {
+        "id": found,
+        "name": name or str(data["server"]["name"]),
+        "url": target.url,
+        "fingerprint": fingerprint,
+        "public_key": node["public_key"],
+        "device_id": data["device_id"],
+        "version": node["version"],
+        "protocol": int(node["protocol"]),
+    }
+    try:
+        stored = nodes.node_store(home).add(keep, token, named=name is not None)
+    except NameTaken:
+        _unpair(target, fingerprint, token)
+        raise
     _audit(home, found, "node_add", target, started=started)
     return stored
 

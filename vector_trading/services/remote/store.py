@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from vector_trading.errors import ConfigError
-from vector_trading.services.remote import pairing
+from vector_trading.services.remote import pairing, store_v3
 
 #: The life of a pairing code in seconds (Spec 30 section 5.6).
 MIN_CODE_TTL = 60
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     revoked_at  TEXT
 );
 """
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = store_v3.SCHEMA_VERSION
 
 #: The scope a pairing grants to each platform; a code redeems only for its own scope.
 PLATFORM_SCOPE = {
@@ -207,7 +207,8 @@ class RemoteStore:
             conn.execute("BEGIN IMMEDIATE;")
             row = conn.execute("PRAGMA user_version;").fetchone()
             user_ver = int(row[0]) if row else 0
-            steps = {0: (SCHEMA, MIGRATION_2), 1: (MIGRATION_2,)}.get(user_ver, ())
+            v3 = store_v3.MIGRATION_3
+            steps = {0: (SCHEMA, MIGRATION_2, v3), 1: (MIGRATION_2, v3), 2: (v3,)}.get(user_ver, ())
             for script in steps:
                 for statement in script.split(";"):
                     if statement.strip():

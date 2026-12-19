@@ -138,6 +138,7 @@ def test_ready_reports_credentials(tmp_path: Path) -> None:
     assert data["node_id"] == nodes.identity(home).node_id
     assert (data["ready"], data["holds_credentials"], data["reasons"]) == (True, False, [])
     assert data["protocol"] == nodes.PROTOCOL
+    assert (data["os"], data["capacity"]) == (nodes.os_name(), 1)
     (home / "connectors").mkdir()
     (home / "connectors" / "key").write_text("k")
     data = ok(run("nodes", "ready", "--json"))
@@ -273,6 +274,88 @@ def test_urls_and_fingerprints_are_checked(tmp_path: Path) -> None:
     bad_fp = run("nodes", "add", "https://192.168.1.20:8765", "--code", "X", "--fp", "zz", "--json")
     assert "64 hex digits" in fail(bad_fp)
     assert "not found" in fail(run("nodes", "status", "n_0000000000000000", "--json"))
+
+
+# -- names and the facts of the last ready report (UX11-01) ---------------------------------------
+
+
+def _other_worker(home: Path, name: str) -> str:
+    """A second active worker in the main's store, as if added earlier."""
+    other = {
+        "id": "n_00000000000000aa",
+        "name": name,
+        "url": "http://127.0.0.1:9999",
+        "fingerprint": None,
+        "public_key": "k",
+        "device_id": "d_other",
+        "version": "1.0",
+        "protocol": 1,
+    }
+    return str(nodes.node_store(home).add(other, "t" * 43)["id"])
+
+
+def test_a_worker_is_added_with_a_name_and_renamed(pair: Pair) -> None:
+    other = _other_worker(pair.main_home, "gpu-box")
+    code = pair.code()
+    taken = pair.main(
+        "nodes", "add", WORKER_URL, "--code", code["code"], "--name", "GPU-box", "--json"
+    )
+    assert taken.code == 1 and taken.json()["error"]["code"] == "NAME_TAKEN"
+    assert taken.json()["error"]["details"] == {"name": "GPU-box", "node_id": other}
+    assert pair.state.store.pending_codes() == 1  # refused before the worker was dialed
+    added = ok(
+        pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--name", "lab", "--json")
+    )
+    assert added["name"] == "lab"
+
+    renamed = ok(pair.main("nodes", "rename", added["id"], "--name", " lab 2 ", "--json"))
+    assert (renamed["id"], renamed["name"]) == (added["id"], "lab 2")
+    assert "public_key" not in renamed and "last_ready" not in renamed
+    assert "Renamed" in pair.main("nodes", "rename", added["id"], "--name", "lab 3").stdout
+    clash = pair.main("nodes", "rename", added["id"], "--name", "GPU-BOX", "--json")
+    assert clash.json()["error"]["code"] == "NAME_TAKEN"
+    names = {n["id"]: n["name"] for n in ok(pair.main("nodes", "list", "--json"))["items"]}
+    assert names == {added["id"]: "lab 3", other: "gpu-box"}
+    assert "1 to 64" in fail(pair.main("nodes", "rename", added["id"], "--name", "", "--json"))
+    assert "not found" in fail(
+        pair.main("nodes", "rename", "n_0000000000000000", "--name", "x", "--json")
+    )
+    ok(pair.main("nodes", "revoke", added["id"], "--json"))
+    assert "revoked" in fail(pair.main("nodes", "rename", added["id"], "--name", "y", "--json"))
+    # A revoked worker's name is free again.
+    assert ok(pair.main("nodes", "rename", other, "--name", "lab 3", "--json"))["name"] == "lab 3"
+
+
+def test_a_worker_whose_host_name_is_taken_gets_the_end_of_its_id(pair: Pair) -> None:
+    _other_worker(pair.main_home, "worker-box")
+    added = pair.add()
+    assert added["name"] == f"worker-box-{added['id'][-4:]}"
+
+
+def test_the_list_keeps_the_facts_of_the_last_ready_report(pair: Pair) -> None:
+    added = pair.add()
+    fresh = ok(pair.main("nodes", "list", "--json"))["items"][0]
+    assert (fresh["facts"], fresh["facts_current"], fresh["spool"]) == (None, False, None)
+    assert (fresh["os"], fresh["capacity"], fresh["last_ready_at"]) == (None, 1, None)
+
+    checked = ok(pair.main("nodes", "status", added["id"], "--json"))["items"][0]
+    facts = checked["facts"]
+    assert facts["version"] == checked["version"]
+    assert facts["protocol"] == {"min": nodes.MIN_PROTOCOL, "max": nodes.MAX_PROTOCOL}
+    assert facts["os"] == nodes.os_name() == checked["os"]
+    assert isinstance(facts["datasets"], int) and isinstance(facts["plugins"], int)
+    assert checked["spool"] == {"count": 0, "bytes": 0, "cap": 4 << 30}
+    assert checked["facts_current"] is True and checked["capacity"] == 1
+    seen = checked["last_ready_at"]
+    assert seen is not None
+
+    pair.reachable = False
+    down = ok(pair.main("nodes", "status", added["id"], "--json"))["items"][0]
+    assert down["state"] == "unverifiable"
+    assert (down["facts"], down["last_ready_at"]) == (facts, seen)
+    assert down["facts_current"] is False
+    listed = ok(pair.main("nodes", "list", "--json"))["items"][0]
+    assert (listed["facts"], listed["facts_current"], listed["os"]) == (facts, False, facts["os"])
 
 
 # -- the TLS pin ----------------------------------------------------------------------------------

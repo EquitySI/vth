@@ -1,7 +1,8 @@
 """``nodes`` commands: pair compute workers with the main (Spec 28 section 3.2).
 
 ``pair-code`` and ``ready`` run at a worker's own console; ``add``, ``list``, ``status``,
-``revoke`` and ``ready NODE`` run at the main. None of them is open to a paired device.
+``rename``, ``revoke`` and ``ready NODE`` run at the main; ``self`` at either. None of them is
+open to a paired phone or laptop.
 """
 
 import os
@@ -9,9 +10,11 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import render, runner
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+
+runner.ERROR_CODES["NameTaken"] = ("NAME_TAKEN", runner.EXIT_USER)
 
 nodes_app = typer.Typer(
     help="Distributed mode: pair compute workers with this main.", no_args_is_help=True
@@ -30,7 +33,9 @@ def _node(env: Env, node_id: str) -> dict[str, Any]:
 
 
 def _public(node: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in node.items() if k != "public_key"}
+    from vector_trading.services.remote.nodes import view
+
+    return view(node)
 
 
 def ready_report(env: Env) -> dict[str, Any]:
@@ -49,6 +54,8 @@ def ready_report(env: Env) -> dict[str, Any]:
         "version": __version__,
         "protocol": nodes.PROTOCOL,
         "protocol_range": [nodes.MIN_PROTOCOL, nodes.MAX_PROTOCOL],
+        "os": nodes.os_name(),
+        "capacity": nodes.CAPACITY,
         "holds_credentials": credentials,
         "ready": not credentials,
         "reasons": reasons,
@@ -81,6 +88,8 @@ def check_node(env: Env, node: dict[str, Any]) -> dict[str, Any]:
         state, reason = "unverifiable", str(exc)
     version = report.get("version") if isinstance(report, dict) else None
     nodes.node_store(home).checked(node["id"], state, reason, version)
+    if state == "connected" and isinstance(report, dict):
+        nodes.node_store(home).ready_seen(node["id"], report)
     checked = nodes.node_store(home).get(node["id"]) or node
     return {**_public(checked), "report": report if state == "connected" else None}
 
@@ -93,6 +102,7 @@ def _rows(items: list[dict[str, Any]]) -> str:
             "url": n["url"],
             "state": n["state"],
             "version": n["version"],
+            "os": n.get("os") or "-",
             "verified": n["verified"] or "-",
             "reason": n.get("reason") or "-",
         }
@@ -106,6 +116,7 @@ def _rows(items: list[dict[str, Any]]) -> str:
             ("url", "Address", "l"),
             ("state", "State", "l"),
             ("version", "Version", "l"),
+            ("os", "OS", "l"),
             ("verified", "Last verified", "l"),
             ("reason", "Reason", "l"),
         ],
@@ -178,11 +189,15 @@ def add(app: typer.Typer) -> None:
         fp: Annotated[
             str | None, typer.Option("--fp", help="The worker's certificate fingerprint.")
         ] = None,
+        name: Annotated[
+            str | None,
+            typer.Option(help="What to call the worker (else its host name); unique."),
+        ] = None,
     ) -> Result:
         """At the main: pair with a worker and keep it, its pinned fingerprint and its token."""
         from vector_trading.services.remote import node_client
 
-        node = node_client.add(env.settings.home, url, code, fp)
+        node = node_client.add(env.settings.home, url, code, fp, name)
         text = f"Added worker {node['id']} ({node['name']}) at {node['url']}."
         return Result("vt.nodes.add.v1", _public(node), text)
 
@@ -208,9 +223,61 @@ def add(app: typer.Typer) -> None:
             targets = [_node(env, node_id)]
         else:
             targets = [n for n in node_store(env.settings.home).list_nodes() if not n["revoked"]]
-        items = [n if n["revoked"] else check_node(env, n) for n in targets]
+        items = [_public(n) if n["revoked"] else check_node(env, n) for n in targets]
         text = _rows(items) if items else "No workers."
         return Result("vt.nodes.status.v1", {"items": items}, text)
+
+    @cmd(nodes_app, "rename", "vt.nodes.rename.v1", group="nodes")
+    def rename_cmd(
+        env: Env,
+        node_id: Annotated[str, typer.Argument(help="The worker's node id.")],
+        name: Annotated[str, typer.Option(help="The new name: 1 to 64 characters, unique.")],
+    ) -> Result:
+        """At the main: give a worker a name no other active worker has."""
+        from vector_trading.services.remote.nodes import node_store
+
+        was = _node(env, node_id)["name"]
+        node = _public(node_store(env.settings.home).rename(node_id, name))
+        return Result("vt.nodes.rename.v1", node, f"Renamed {node_id}: {was} -> {node['name']}.")
+
+    @cmd(nodes_app, "self", "vt.nodes.self.v1", group="nodes")
+    def self_cmd(env: Env) -> Result:
+        """This home as a node: its role, node id, name, version, protocol range and workers."""
+        from vector_trading.services.remote import nodes, remote_dir
+        from vector_trading.services.remote.store import RemoteStore
+        from vector_trading.version import __version__
+
+        home = env.settings.home
+        me = nodes.identity(home)
+        workers = [n for n in nodes.node_store(home).list_nodes() if not n["revoked"]]
+        store = RemoteStore(remote_dir(home) / "remote.sqlite3")
+        mains = [d for d in store.devices() if d.scope == "worker" and not d.revoked]
+        role = "worker" if mains and not workers else "main"
+        data = {
+            "role": role,
+            "node_id": me.node_id,
+            "name": nodes.node_name(),
+            "version": __version__,
+            "protocol": nodes.PROTOCOL,
+            "protocol_range": {"min": nodes.MIN_PROTOCOL, "max": nodes.MAX_PROTOCOL},
+            "os": nodes.os_name(),
+            "capacity": nodes.CAPACITY,
+            "workers": len(workers),
+            "mains": len(mains),
+        }
+        text = render.record(
+            [
+                ("Role", role),
+                ("Node", me.node_id),
+                ("Name", data["name"]),
+                ("Version", __version__),
+                ("Protocol", f"{nodes.MIN_PROTOCOL} to {nodes.MAX_PROTOCOL}"),
+                ("OS", data["os"]),
+                ("Workers", str(len(workers))),
+                ("Paired mains", str(len(mains))),
+            ]
+        )
+        return Result("vt.nodes.self.v1", data, text)
 
     @cmd(nodes_app, "revoke", "vt.nodes.revoke.v1", group="nodes")
     def revoke_cmd(
