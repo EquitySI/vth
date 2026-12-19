@@ -1095,10 +1095,10 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.share_requests import ShareRequests
 
-        requests = ShareRequests(_services(env).store)
+        asks = ShareRequests(_services(env).store)
         command = "bots shared-skills request"
         with authorized(env.settings.home, command, bot_id, "self-or-member"):
-            data = requests.request(bot_id, skill, delete=delete)
+            data = asks.request(bot_id, skill, delete=delete)
         return Result(
             "vt.bots.shared_skills.request.v1",
             data,
@@ -1117,7 +1117,7 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option("--bot", help="Only the requests of this bot.")
         ] = None,
     ) -> Result:
-        """List the share requests that wait for an answer."""
+        """List the share requests that wait for an answer, each with the text it would share."""
         from vector_trading.services.bots.share_requests import ShareRequests
 
         data = ShareRequests(_services(env).store).pending(bot_id)

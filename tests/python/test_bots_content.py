@@ -1209,26 +1209,26 @@ def test_an_approved_share_writes_the_text_that_was_requested(tmp_path: Path) ->
     from vector_trading.services.bots.shared import SharedSkills
 
     content = _content(tmp_path)
-    requests = ShareRequests(content._store)
+    asks = ShareRequests(content._store)
     asked = _skill_text("risk-rules", "As asked.")
     content.skills_set("analyst", "risk-rules", asked)
 
-    made = requests.request("analyst", "risk-rules")
+    made = asks.request("analyst", "risk-rules")
     content.skills_set("analyst", "risk-rules", _skill_text("risk-rules", "Edited later."))
-    again = requests.request("analyst", "risk-rules")
+    again = asks.request("analyst", "risk-rules")
 
     assert again["id"] == made["id"] and again["replaced"] is True
     assert made["state"] == "pending" and "text" not in made
-    assert [item["id"] for item in requests.pending("analyst")["items"]] == [made["id"]]
+    assert [item["id"] for item in asks.pending("analyst")["items"]] == [made["id"]]
 
-    answered = requests.answer(made["id"], approve=True)
+    answered = asks.answer(made["id"], approve=True)
 
     assert answered["state"] == "approved"
     assert SharedSkills(content._store).show("risk-rules")["description"] == "Edited later."
-    assert requests.pending()["total"] == 0
-    assert requests.answered_count("analyst") == 1
+    assert asks.pending()["total"] == 0
+    assert asks.answered_count("analyst") == 1
     with pytest.raises(BotInvalid) as caught:
-        requests.answer(made["id"], approve=False)
+        asks.answer(made["id"], approve=False)
     assert caught.value.reason == "answered"
 
 
@@ -1238,25 +1238,25 @@ def test_a_denied_share_and_a_delete_request(tmp_path: Path) -> None:
 
     content = _content(tmp_path)
     shared = SharedSkills(content._store)
-    requests = ShareRequests(content._store)
+    asks = ShareRequests(content._store)
     content.skills_set("analyst", "notes", _skill_text("notes"))
     shared.set("old-rules", _skill_text("old-rules"))
 
-    denied = requests.answer(requests.request("analyst", "notes")["id"], approve=False)
+    denied = asks.answer(asks.request("analyst", "notes")["id"], approve=False)
     assert denied["state"] == "denied" and denied["shared"] is None
     assert [item["name"] for item in shared.list()["items"]] == ["old-rules"]
 
-    removal = requests.request("analyst", "old-rules", delete=True)
+    removal = asks.request("analyst", "old-rules", delete=True)
     assert removal["action"] == "delete"
-    requests.answer(removal["id"], approve=True)
+    asks.answer(removal["id"], approve=True)
     assert shared.list()["items"] == []
 
     with pytest.raises(BotInvalid):
-        requests.request("analyst", "nope")
+        asks.request("analyst", "nope")
     with pytest.raises(BotInvalid):
-        requests.request("analyst", "nope", delete=True)
+        asks.request("analyst", "nope", delete=True)
     with pytest.raises(BotInvalid):
-        requests.answer("sr_000000000000", approve=True)
+        asks.answer("sr_000000000000", approve=True)
 
 
 def _schedules(content: BotContent) -> object:

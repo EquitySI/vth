@@ -107,9 +107,12 @@ def _write(root: Path, items: list[dict[str, Any]]) -> None:
     atomic_write(path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
 
 
-def public(entry: dict[str, Any]) -> dict[str, Any]:
-    """A request as the commands show it: without the skill text."""
-    return {key: entry.get(key) for key in _PUBLIC}
+def public(entry: dict[str, Any], *, text: bool = False) -> dict[str, Any]:
+    """A request as the commands show it; ``text`` adds the skill text that would be shared."""
+    shown = {key: entry.get(key) for key in _PUBLIC}
+    if text:
+        shown["text"] = entry.get("text")
+    return shown
 
 
 class ShareRequests:
@@ -193,11 +196,12 @@ class ShareRequests:
         return {**public(entry), "replaced": same is not None}
 
     def pending(self, bot_id: str | None = None) -> dict[str, Any]:
-        """The requests that wait, oldest first; ``bot_id`` keeps one bot's."""
+        """The requests that wait, oldest first, with the text each would share (so the person
+        reads what they approve); ``bot_id`` keeps one bot's."""
         if bot_id is not None:
             check_bot_id(bot_id, creating=False)
         items = [
-            public(item)
+            public(item, text=True)
             for item in read_requests(self.root)
             if item["state"] == "pending" and (bot_id is None or item["bot_id"] == bot_id)
         ]

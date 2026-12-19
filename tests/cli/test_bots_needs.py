@@ -117,7 +117,8 @@ def test_request_pending_approve_and_deny(pbt: Callable[..., Out], home: Path) -
     assert made["id"].startswith("sr_")
     pending = _ok(pbt("bots", "shared-skills", "pending", "--bot", "analyst", "--json"))
     assert [item["id"] for item in pending["items"]] == [made["id"]]
-    assert "text" not in pending["items"][0]
+    assert pending["items"][0]["text"] == _skill("notes")
+    assert "text" not in made
     assert made["id"] in pbt("bots", "shared-skills", "pending").stdout
 
     approved = _ok(pbt("bots", "shared-skills", "approve", made["id"], "--json"))
