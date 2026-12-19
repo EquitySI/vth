@@ -161,9 +161,15 @@ def js_outdated(
     return {"checked_at": _stamp(clock()), "sources": rows, "items": items}
 
 
-def _python_state(name: str) -> tuple[bool, str | None]:
-    dist = _pm()._distribution(name)
-    return (dist is not None), (dist.version if dist is not None else None)
+def _python_state(name: str) -> tuple[bool, str | None, dict[str, Any] | None]:
+    """``(installed, current, installed_from)`` of the package ``name``: ``installed_from`` is the
+    ``source`` of its ``vt.plugins.list.v1`` item (CCR-41-15), read from this machine only."""
+    pm = _pm()
+    dist = pm._distribution(name)
+    if dist is None:
+        return False, None, None
+    source: dict[str, Any] | None = pm._source(dist)
+    return True, dist.version, source
 
 
 def _python_pinned(name: str) -> bool:
@@ -255,12 +261,13 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
     """One entry of the listing: the catalog line, its entry fields and what is installed."""
     entry = listing.entry
     have: tuple[str, ...] = ()
+    installed_from: dict[str, Any] | None = None
     if entry.kind == "js":
         installed, current, pinned, have = _state(listing.id)
     elif entry.kind in ("profile", "dataset"):
         installed, current, pinned = _copy_state(entry.kind, listing.id)
     else:
-        installed, current = _python_state(entry.name)
+        installed, current, installed_from = _python_state(entry.name)
         pinned = _python_pinned(entry.name)
     shown = entry.listing
     cover = listing.cover
@@ -290,6 +297,7 @@ def _listed(source: PluginSource, catalog: SourceCatalog, listing: Any) -> dict[
         "update_available": installed and not pinned and _newer(entry.latest, current),
         "adds": _adds(entry, listing.id), "icon": _icon(entry, listing.id, current),
         "restart_pending": entry.kind in PACKAGE_KINDS and restart_pending(entry.name),
+        "installed_from": installed_from,
     }  # fmt: skip
 
 
@@ -298,7 +306,7 @@ def catalog_listing(kind: str, *, sources: Sequence[PluginSource] | None = None)
     ``connector``, ``profile``, ``dataset`` or ``all``: the catalog's items next to what is
     installed, with the id, the owner, the tier and the entry fields, as the Plugins page lists
     them, and what the place that installs it needs (CCR-41-14): ``adds``, ``icon`` and
-    ``restart_pending``.
+    ``restart_pending``; ``installed_from`` says how an installed package came here (CCR-41-15).
 
     ``revision`` and ``checked_at`` are those of the first source's catalog; ``reason`` says
     ``as of <time>, offline`` when that catalog is the last good copy of a failed read."""
