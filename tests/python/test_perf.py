@@ -543,11 +543,12 @@ def test_vth_runs_list_json_with_1000_stored_runs_under_0_5_s(
 
 @pytest.fixture
 def one_gb_file(tmp_path: Path) -> Iterator[Path]:
-    """A panel file of at least 1 GB (10^9 bytes), written here and deleted after the test."""
+    """A panel file of at least 1 GB (10^9 bytes), written here and deleted after the test. It
+    is streamed to the file, so the test runs within 2 GB of memory."""
     target = tmp_path / "one_gb.parquet"
     rows = 27_000_000
-    frame = (
-        pl.DataFrame({"i": pl.int_range(0, rows, eager=True, dtype=pl.Int64)})
+    (
+        pl.LazyFrame({"i": pl.int_range(0, rows, eager=True, dtype=pl.Int64)})
         .with_columns(
             datetime=(pl.col("i") // 200 * HOUR_NS + FIRST_BAR_END_NS)
             .cast(pl.Datetime("ns"))
@@ -561,9 +562,8 @@ def one_gb_file(tmp_path: Path) -> Iterator[Path]:
             volume=pl.col("i").hash(5).cast(pl.Float64),
         )
         .drop("i")
+        .sink_parquet(target)
     )
-    frame.write_parquet(target)
-    del frame
     try:
         assert target.stat().st_size >= GB, f"only {target.stat().st_size} bytes"
         yield target

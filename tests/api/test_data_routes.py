@@ -173,3 +173,32 @@ def test_cancelling_a_download_discards_it(api: TestClient) -> None:
     assert job["state"] in ("cancelled", "succeeded")
     if job["state"] == "cancelled":
         assert api.get("/api/v1/datasets").json() == []
+
+
+def test_bars_say_what_each_bucket_holds_and_preview_pages_through_the_cli(
+    api: TestClient,
+) -> None:
+    assert wait_job(api, download(api, dataset_id="syn")["job_id"])["state"] == "succeeded"
+    every = api.get("/api/v1/datasets/syn/bars", params={"symbol": "ALPHA"}).json()
+    thinned = api.get(
+        "/api/v1/datasets/syn/bars", params={"symbol": "ALPHA", "max_points": 10}
+    ).json()
+    assert set(every["count"]) == {1} and every["first"] == every["last"] == every["datetime"]
+    assert len(thinned["count"]) == 10 and sum(thinned["count"]) == len(every["datetime"]) == 91
+    at = 0
+    for first, last, count in zip(thinned["first"], thinned["last"], thinned["count"], strict=True):
+        assert (first, last) == (every["datetime"][at], every["datetime"][at + count - 1])
+        at += count
+    assert thinned["last"] == thinned["datetime"]
+
+    def preview(*extra: str) -> dict[str, Any]:
+        argv = ["data", "preview", "syn", "--symbol", "ALPHA", *extra, "--json"]
+        body: dict[str, Any] = api.post("/api/v1/cli", json={"argv": argv}).json()
+        assert body["ok"] is True, body
+        return dict(body["data"])
+
+    whole = preview("--limit", "91")
+    page = preview("--limit", "4", "--offset", "87")
+    assert page["rows"] == whole["rows"][87:] and len(page["rows"]) == 4
+    assert (page["offset"], page["total"]) == (87, 91)
+    assert preview("--offset", "91")["rows"] == []
