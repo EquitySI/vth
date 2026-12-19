@@ -2,19 +2,22 @@
 
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vector_trading import _core
+from vector_trading import _core, ta
 from vector_trading.errors import CancelledError, PaperError
+from vector_trading.host import registry
 from vector_trading.services import paper
 from vector_trading.services.settings import load_settings
 
 ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
-BARS = "240"
+#: Enough bars for the check to measure the lookback of ``sample_momentum`` (64 bars), which a
+#: paper start needs; on 240 bars no window it tests reproduces the whole history.
+BARS = "300"
 
 
 @pytest.fixture
@@ -26,6 +29,49 @@ def ready(pbt: Callable[..., Any], home: Path) -> Callable[..., Any]:
 
 START = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:sample_panel")
 LIMIT = ("--max-order-value", "1000000", "--buffer-bars", "5000", "--quiet")
+
+
+HEADER = "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+#: Alphas the pre-check of a paper start refuses, and one it lets start.
+GATED = {
+    "leaky": HEADER
+    + (
+        "def row_count(x: Series) -> Series:\n"
+        "    return x * 0.0 + float(len(x))\n\n"
+        "if 'ts_row_count' not in ta.CUSTOM:\n"
+        "    ta.register_ta('ts_row_count')(row_count)\n\n"
+        "@register_alpha(name='leaky')\n"
+        "def leaky(df: DataFrame) -> Series:\n"
+        "    return ta.ts_row_count(df['close'])\n"
+    ),
+    "obv_raw": HEADER
+    + (
+        "@register_alpha(name='obv_raw')\n"
+        "def obv_raw(df: DataFrame) -> Series:\n"
+        "    return ta.cs_rank(ta.ts_obv(df['close'], df['volume']))\n"
+    ),
+    # On 300 bars the check tests windows up to 256 bars, so 270 is a declared lookback it
+    # cannot find too small.
+    "obv_declared": HEADER
+    + (
+        "@register_alpha(name='obv_declared', lookback=270)\n"
+        "def obv_declared(df: DataFrame) -> Series:\n"
+        "    return ta.cs_rank(ta.ts_obv(df['close'], df['volume']))\n"
+    ),
+}
+
+
+@pytest.fixture
+def gated(ready: Callable[..., Any], home: Path) -> Iterator[Callable[..., Any]]:
+    for name, source in GATED.items():
+        (home / "alphas" / f"{name}.py").write_text(source)
+    yield ready
+    ta.clear_custom()
+    registry.clear()
+
+
+def start_of(alpha: str, dataset: str = "sample_panel") -> tuple[str, ...]:
+    return ("paper", "start", "-a", alpha, "--feed", f"dataset:{dataset}")
 
 
 def fills(db: Path) -> list[tuple[Any, ...]]:
@@ -249,3 +295,48 @@ def test_a_csv_import_then_paper_start_trades_its_bars(
     paper_fills = [(s, side) for _, s, side, _, _ in fills(home / "data" / "paper.sqlite3")]
     assert len(paper_fills) > 10
     assert paper_fills == backtest
+
+
+# -- the pre-check of a paper start (Spec 15 section 9, Spec 06 section 4.2) ----------------------
+
+
+def test_paper_start_refuses_an_alpha_that_uses_future_data(
+    gated: Callable[..., Any], home: Path
+) -> None:
+    out = gated(*start_of("leaky"), *LIMIT, "--json")
+
+    assert out.code == 3, out.stdout
+    error = out.json()["error"]
+    assert error["code"] == "LOOKAHEAD" and "future data" in error["message"]
+    assert not (home / "data" / "paper.sqlite3").exists()
+
+
+def test_paper_start_needs_a_declared_lookback_for_an_unbounded_alpha(
+    gated: Callable[..., Any], home: Path
+) -> None:
+    out = gated(*start_of("obv_raw"), *LIMIT, "--json")
+
+    assert out.code == 1, out.stdout
+    error = out.json()["error"]
+    assert error["code"] == "CONFIG_ERROR"
+    assert "Unbounded lookback" in error["message"] and "lookback=" in error["message"]
+    assert not (home / "data" / "paper.sqlite3").exists()
+    declared = gated(*start_of("obv_declared"), *LIMIT, "--json")
+    assert declared.code == 0, declared.stdout
+    assert declared.json()["data"]["bars_processed"] > 0
+
+
+def test_paper_start_needs_the_lookback_in_the_history_and_the_buffer(
+    gated: Callable[..., Any], home: Path
+) -> None:
+    small = ("--max-order-value", "1000000", "--buffer-bars", "100", "--quiet", "--json")
+    buffer = gated(*start_of("obv_declared"), *small)
+    assert buffer.code == 1, buffer.stdout
+    assert "obv_declared needs 272 bars: raise --buffer-bars" in buffer.json()["error"]["message"]
+
+    assert gated("data", "sample", "short", "--bars", "120").code == 0
+    history = gated(*start_of("obv_declared", "short"), *LIMIT, "--json")
+    assert history.code == 1, history.stdout
+    message = history.json()["error"]["message"]
+    assert "obv_declared needs 272 bars of history and 'short' has 120" in message
+    assert not (home / "data" / "paper.sqlite3").exists()

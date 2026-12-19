@@ -122,9 +122,12 @@ class ScriptedFeed(paper.DatasetFeed):
 
 
 def test_the_buffer_skips_repeated_and_earlier_batches_and_keeps_its_capacity(
-    home: Path,
+    home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = settings_with_sample(home, 3, 40)
+    # The probe reads how many rows it was given, which the prefix test of a paper start
+    # refuses as future data; this test is about the buffer, so that check is left out.
+    monkeypatch.setattr(paper.paper_gate, "ready", lambda *args: 2)
     # The probe's raw weight is the number of panel rows the alpha saw, over 1000.
     write_alpha(home, "acceptance_buffer_probe", "    return df['close'] * 0.0 + len(df) / 1000\n")
     # Bar 3 comes only after bar 5 (out of order); 5, 0 and 2 come twice (repeats). Bar 0 is
@@ -265,7 +268,7 @@ def test_no_secret_like_value_reaches_the_state_file_or_the_logs(
     ):
         monkeypatch.setenv(name, f"{name.lower()}-{MARKER}")
     shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
-    assert pbt("data", "sample", "--bars", "240").code == 0
+    assert pbt("data", "sample", "--bars", "300").code == 0
     caplog.set_level(logging.DEBUG)
     start = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:sample_panel")
     limits = ("--max-order-value", "1000000", "--buffer-bars", "5000")

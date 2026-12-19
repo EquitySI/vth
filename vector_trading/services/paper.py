@@ -39,7 +39,7 @@ from vector_trading.host import evaluate
 from vector_trading.services import alerts as alerts_service
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
-from vector_trading.services import paper_history
+from vector_trading.services import paper_gate, paper_history
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
 
@@ -557,6 +557,16 @@ def _run_session(
         from vector_trading.services import strategy_run
 
         version_run = strategy_run.start_paper(settings, opts, cancel)
+    else:
+        paper_gate.ready(
+            settings,
+            opts.alpha,
+            opts.dataset,
+            opts.params,
+            opts.symbols,
+            opts.buffer_bars,
+            cancel,
+        )
     spec = version_run or backtest_service.resolve_alpha(settings, {"alpha": opts.alpha})
     db_path = opts.db or default_db(settings)
     opts.profile = opts.profile or "binance_spot"
