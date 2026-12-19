@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -25,10 +27,12 @@ pytest.importorskip(
 )
 
 from vector_trading import _core, api
-from vector_trading.errors import ConfigError, DataError
-from vector_trading.services import data, data_migrate, dataset_meta, downloads
+from vector_trading.errors import ConfigError, DataError, StoreError
+from vector_trading.services import data, data_migrate, dataset_meta, downloads, store_recover
+from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http
+from vector_trading.services.store import Store
 
 pytestmark = pytest.mark.integration
 
@@ -551,3 +555,77 @@ def test_lock_files_are_not_datasets(settings: Settings) -> None:
     assert [d["id"] for d in data.list_datasets(settings)] == ["panel"]
     names = {os.path.splitext(f)[1] for f in os.listdir(settings.data_dir / ".lock")}
     assert names == {".lock"}
+
+
+# -- the lock of a running run (Spec 12 section 5.1) ----------------------------------------------
+
+
+def _run_state(db: Path, run_id: str) -> tuple[str, str | None]:
+    conn = sqlite3.connect(db)
+    try:
+        row = conn.execute("SELECT state, error FROM runs WHERE id=?", (run_id,)).fetchone()
+    finally:
+        conn.close()
+    return row[0], row[1]
+
+
+def test_a_running_run_holds_its_lock_until_its_end_update(settings: Settings) -> None:
+    store = Store(settings.db_path)
+    store.create_run("0123456789abcdef", "backtest", {})
+    lock = store_recover.lock_path(settings.db_path, "0123456789abcdef")
+    assert is_locked(lock)
+    store.finish_run("0123456789abcdef", "succeeded", 1)
+    assert not is_locked(lock)
+    assert not lock.exists()
+    store.close()
+
+
+def test_a_run_of_a_live_store_is_not_interrupted_in_its_own_process(settings: Settings) -> None:
+    store = Store(settings.db_path)
+    store.create_run("0123456789abcdef", "backtest", {})
+    assert store_recover.interrupt_dead_runs(settings.db_path) == []
+    assert _run_state(settings.db_path, "0123456789abcdef") == ("running", None)
+    store.close()
+    assert store_recover.interrupt_dead_runs(settings.db_path) == ["0123456789abcdef"]
+    assert _run_state(settings.db_path, "0123456789abcdef") == ("failed", "interrupted")
+
+
+def test_a_running_row_with_no_lock_file_is_interrupted_and_gets_none(settings: Settings) -> None:
+    Store(settings.db_path).close()
+    conn = sqlite3.connect(settings.db_path)
+    conn.execute(
+        "INSERT INTO runs (id, kind, state, created, request_json) VALUES (?,?,?,?,?)",
+        ("fedcba9876543210", "backtest", "running", "2026-01-01T00:00:00Z", "{}"),
+    )
+    conn.commit()
+    conn.close()
+    assert store_recover.interrupt_dead_runs(settings.db_path) == ["fedcba9876543210"]
+    assert not store_recover.lock_path(settings.db_path, "fedcba9876543210").exists()
+
+
+def test_a_run_whose_row_cannot_be_written_keeps_no_lock(settings: Settings) -> None:
+    store = Store(settings.db_path)
+    store.create_run("0123456789abcdef", "backtest", {})
+    store.finish_run("0123456789abcdef", "succeeded", 1)
+    with pytest.raises(StoreError):
+        store.create_run("0123456789abcdef", "backtest", {})
+    assert not is_locked(store_recover.lock_path(settings.db_path, "0123456789abcdef"))
+    store.close()
+
+
+def test_the_lock_file_name_is_plain_for_any_run_id(settings: Settings) -> None:
+    lock = store_recover.lock_path(settings.db_path, "../a b/c")
+    assert lock.parent == store_recover.lock_dir(settings.db_path)
+    assert re.fullmatch(r"[0-9a-f]{32}\.lock", lock.name)
+
+
+def test_the_run_lock_module_loads_no_heavy_library() -> None:
+    code = (
+        "import sys\n"
+        "import vector_trading.services.store_recover\n"
+        "print(sorted({'polars', 'httpx', 'pydantic', 'yaml', 'numpy', 'pandas'} & set(sys.modules)))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=True
+    )
+    assert done.stdout.strip() == "[]"

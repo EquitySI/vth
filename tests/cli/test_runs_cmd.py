@@ -867,3 +867,49 @@ def test_reading_where_runs_ran_creates_no_file(home: Path, vth: Callable[..., A
     _data(vth("show", BACKTEST, "--json"))
     assert not (settings.data_dir / "jobs.sqlite3").exists()
     assert not (home / "remote").exists()
+
+
+# ---- BACK-04: only a run with no live owner is marked interrupted ---------------------------------
+
+DEAD = "0dead0dead0dead0"
+
+
+def _plant_running(db: Path, run_id: str) -> None:
+    """A ``running`` row whose process is gone: no process holds its lock."""
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO runs (id, kind, state, created, request_json) VALUES (?,?,?,?,?)",
+        (run_id, "backtest", "running", "2026-03-01T00:00:00Z", "{}"),
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("args", [("list", "--json"), ("show", DEAD, "--json")])
+def test_list_and_show_mark_a_run_with_no_owner_interrupted(
+    vth: Callable[..., Any], db: Path, args: tuple[str, ...]
+) -> None:
+    _plant_running(db, DEAD)
+    _data(vth(*args))
+    run = _data(vth("show", DEAD, "--json"))["run"]
+    assert (run["state"], run["error"]) == ("failed", "interrupted")
+
+
+def test_list_and_show_leave_a_run_whose_store_is_open_running(
+    vth: Callable[..., Any], store: Store
+) -> None:
+    store.create_run(DEAD, "backtest", {})
+    listed = {r["id"]: r for r in _data(vth("list", "--json"))["items"]}
+    assert (listed[DEAD]["state"], listed[DEAD]["error"]) == ("running", None)
+    assert _data(vth("show", DEAD, "--json"))["run"]["state"] == "running"
+
+
+def test_another_runs_command_marks_nothing(vth: Callable[..., Any], db: Path) -> None:
+    _plant_running(db, DEAD)
+    assert vth("delete", BACKTEST, "--yes", "--json").exit_code == 0
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute("SELECT state FROM runs WHERE id=?", (DEAD,)).fetchone() == ("running",)
+    finally:
+        conn.close()
+

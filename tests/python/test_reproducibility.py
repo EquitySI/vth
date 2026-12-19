@@ -36,6 +36,7 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services import compare as compare_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
+from vector_trading.services import store_recover
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 from vector_trading.ta import clear_custom
@@ -380,8 +381,10 @@ def test_a_still_running_run_is_never_reused(settings: Settings, store: Store) -
 def test_an_interrupted_run_is_never_reused(settings: Settings, store: Store) -> None:
     config_hash, config_json = _stored_hash(settings, store)
     _plant(store, "2" * 16, config_hash, config_json)
+    store.close()  # its process no longer owns the run
     reopened = Store(settings.db_path)
     try:
+        assert store_recover.interrupt_dead_runs(settings.db_path) == ["2" * 16]
         assert _row(settings, "2" * 16)["error"] == "interrupted"
         run = _backtest(settings, reopened)
         assert "reused" not in run and run["run_id"] != "2" * 16
