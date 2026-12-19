@@ -11,7 +11,9 @@ the home is a temporary one.
 from __future__ import annotations
 
 import copy
+import os
 import struct
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -512,3 +514,114 @@ def test_an_unknown_profile_field_is_a_problem_of_that_leg() -> None:
     legs[1]["profile"] = {**FUTURE, "contract_multiplier": None}
     found = problems_of(book, legs)
     assert any(field.startswith("legs[1].profile") for field in found)
+
+
+# ---------------------------------------------------------------------------- backtest_book()
+
+TREND = (
+    "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+    "@register_alpha(name='trend')\n"
+    "def trend(df: DataFrame, window: int = 5) -> Series:\n"
+    "    return (df['close'] > ta.ts_sma(df['close'], window)) * 0.5\n"
+)
+
+
+@pytest.fixture
+def user_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A ``VT_HOME`` with a daily dataset of two symbols and one alpha file."""
+    from vector_trading.host import registry
+    from vector_trading.services import data as data_service
+    from vector_trading.services.settings import load_settings
+
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+    home = tmp_path / "vt"
+    monkeypatch.setenv("VT_HOME", str(home))
+    settings = load_settings().ensure()
+    data_service.generate_sample(settings, "daily", symbols=2, bars_per_symbol=80, interval="1d")
+    (settings.alphas_dir / "trend.py").write_text(TREND)
+    registry.clear()
+    yield home
+    registry.clear()
+
+
+def user_book(**extra: Any) -> dict[str, Any]:
+    """A book of one spot leg on the dataset of :func:`user_home`."""
+    book: dict[str, Any] = {
+        "name": "api_book",
+        "currency": "USDT",
+        "initial_cash": 10_000.0,
+        "interval": "1d",
+        "start": "2024-01-20",
+        "end": "2024-03-15",
+        "legs": [
+            {
+                "id": "crypto",
+                "profile": "binance_spot",
+                "dataset": "daily",
+                "alpha": "trend",
+                "params": {"window": 3},
+                "weight": 1.0,
+            }
+        ],
+    }
+    book.update(extra)
+    return book
+
+
+def test_backtest_book_runs_the_book_and_returns_its_result(user_home: Path) -> None:
+    import vector_trading
+
+    result = vector_trading.backtest_book(user_book())
+    assert isinstance(result, _core.BookResult)
+    assert result.legs == ["crypto"]
+    assert set(result.summary) >= BOOK_KEYS
+    assert result.summary["currency"] == "USDT"
+    assert result.summary["legs"][0]["alpha"] == "trend"
+    assert result.summary["legs"][0]["params"] == {"window": 3}
+    assert len(result.equity["equity"]) == result.summary["common_days"] > 0
+    assert result.leg("crypto").metrics["trades"] > 0
+
+
+def test_backtest_book_stores_nothing(user_home: Path) -> None:
+    import vector_trading
+
+    vector_trading.backtest_book(user_book())
+    assert not (user_home / "data" / "vt.sqlite").exists()
+
+
+def test_backtest_book_reads_the_book_key_and_a_book_file(user_home: Path) -> None:
+    import yaml
+
+    import vector_trading
+
+    plain = vector_trading.backtest_book(user_book())
+    wrapped = vector_trading.backtest_book({"book": user_book()})
+    file = user_home / "book.yaml"
+    file.write_text(yaml.safe_dump({"book": user_book()}))
+    from_file = vector_trading.backtest_book(file)
+    assert plain.summary == wrapped.summary == from_file.summary
+    assert plain.equity == from_file.equity
+
+
+def test_backtest_book_refuses_a_book_with_every_problem(user_home: Path) -> None:
+    import vector_trading
+
+    book = user_book()
+    book["legs"][0]["dataset"] = "missing"
+    book["legs"][0]["colour"] = "red"
+    with pytest.raises(errors.ConfigError) as caught:
+        vector_trading.backtest_book(book)
+    fields = {p["field"] for p in caught.value.problems}  # type: ignore[attr-defined]
+    assert {"legs[0].dataset", "legs[0].colour"} <= fields
+    assert not (user_home / "data" / "vt.sqlite").exists()
+
+
+def test_backtest_book_reports_progress(user_home: Path) -> None:
+    import vector_trading
+
+    seen: list[tuple[str, float, str]] = []
+    vector_trading.backtest_book(user_book(), progress=lambda *step: seen.append(step))
+    assert seen[0][0] == "load"
+    assert seen[-1][:2] == ("done", 100.0)

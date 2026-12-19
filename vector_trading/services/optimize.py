@@ -219,10 +219,15 @@ def expand_grid(
     grid: Mapping[str, Any],
     constraint: str | None = None,
     max_combos: int = 5000,
+    allow: Callable[[Combo], Any] | None = None,
 ) -> list[Combo]:
     """The combinations in the order of the alpha's signature (so step indexes are stable);
     parameters not in the grid keep their defaults. Raises when there are more than
-    ``max_combos`` (the count is in the message)."""
+    ``max_combos`` (the count is in the message).
+
+    ``allow`` is the callable constraint of the Python API (Spec 12 section 2.2): it gets each
+    combination that passed the text ``constraint``, with every parameter, and a false answer
+    drops it."""
     known = {p.name: p for p in spec.params}
     unknown = [n for n in grid if n not in known]
     if unknown:
@@ -249,7 +254,7 @@ def expand_grid(
     out: list[Combo] = []
     for chosen in itertools.product(*axes):
         combo = {**spec.defaults, **dict(zip(names, chosen, strict=True))}
-        if predicate is None or predicate(combo):
+        if (predicate is None or predicate(combo)) and (allow is None or allow(dict(combo))):
             out.append({n: combo[n] for n in names} or {})
     if not out:
         raise ConfigError("the constraint removes every combination. Relax it or widen the grid.")
@@ -1062,6 +1067,7 @@ def run_optimization(
     run_id: str | None = None,
     reuse: bool = False,
     jobs: int = 1,
+    allow: Callable[[Combo], Any] | None = None,
 ) -> dict[str, Any]:
     """Run a grid search and store it as a run of kind ``optimization`` (Spec 12 section 4).
 
@@ -1082,6 +1088,9 @@ def run_optimization(
     process (D-44); what is stored does not depend on it. Each combination gets its own shallow
     copy of the sweep's own panel (:func:`sweep_window`), which no evaluation outside the sweep
     can have written to. ``progress`` is called from the calling thread only.
+
+    ``allow`` is the callable constraint of the Python API (:func:`expand_grid`); the request
+    holds only the text one. The combinations it keeps go into ``config_hash``.
     """
     threads = effective_jobs(settings, _jobs(jobs))
     report: Progress = progress or (lambda stage, percent, label: None)
@@ -1111,6 +1120,7 @@ def run_optimization(
         request.get("grid") or {},
         request.get("constraint"),
         max_combos,
+        allow,
     )
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"

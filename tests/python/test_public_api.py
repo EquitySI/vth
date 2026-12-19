@@ -13,6 +13,7 @@ import subprocess
 import sys
 import types
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,13 +26,16 @@ pytest.importorskip(
 
 import vector_trading
 from vector_trading import _core
-from vector_trading.errors import ConfigError, DataError
+from vector_trading.errors import ConfigError, DataError, StoreError
 from vector_trading.host import registry
 from vector_trading.host.import_check import import_problems
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import check as check_service
 from vector_trading.services import compare as compare_service
 from vector_trading.services import data as data_service
+from vector_trading.services import optimize as optimize_service
+from vector_trading.services import snapshot_api
+from vector_trading.services.optimize_config import OptimizeConfig
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
 
@@ -55,6 +59,7 @@ SPEC_03_SECTION_8 = [
     "RiskConfig",
     "BacktestConfig",
     "backtest",
+    "backtest_book",  # Spec 10 section 13.2
     "compare",
     "check_alpha",
     "optimize",
@@ -64,6 +69,9 @@ SPEC_03_SECTION_8 = [
     "CheckReport",
     "OptimizationResult",
     "SnapshotStore",
+    "RunRecord",  # Spec 12 section 5.4
+    "StepRecord",
+    "Page",
     "errors",
     "__version__",
 ]
@@ -78,6 +86,7 @@ GUARDED = {
     "list_profiles": "list_profiles()",
     "load_profile_file": "load_profile_file('x.yaml')",
     "backtest": "backtest(df, 'trend')",
+    "backtest_book": "backtest_book({})",
     "compare": "compare(df, 'trend')",
     "check_alpha": "check_alpha(df, 'trend')",
     "optimize": "optimize(df, 'trend', {'window': [5]})",
@@ -191,7 +200,10 @@ def test_no_other_public_name() -> None:
 def test_the_classes_are_the_service_classes() -> None:
     assert vector_trading.CheckReport is check_service.CheckReport
     assert vector_trading.BacktestResult is _core.BacktestResult
-    assert issubclass(vector_trading.SnapshotStore, Store)
+    assert issubclass(vector_trading.SnapshotStore, snapshot_api.SnapshotStore)
+    assert vector_trading.RunRecord is snapshot_api.RunRecord
+    assert vector_trading.StepRecord is snapshot_api.StepRecord
+    assert vector_trading.Page is snapshot_api.Page
 
 
 # -- import cost and cycles -----------------------------------------------------------------------
@@ -382,12 +394,179 @@ def test_optimize_returns_the_ranked_steps(home: Path, panel: Any) -> None:
     assert not (home / "data" / "vt.sqlite").exists()
 
 
+def _windows(found: Any) -> list[int]:
+    return sorted(step["params"]["window"] for step in found.steps)
+
+
+def test_optimize_takes_a_callable_constraint(home: Path, panel: Any) -> None:
+    found = vector_trading.optimize(
+        panel,
+        "trend",
+        {"window": [5, 10, 20]},
+        constraint=lambda params: params["window"] != 10,
+        min_trades=1,
+    )
+    assert _windows(found) == [5, 20]
+    assert found.overfit["combinations"] == 2
+
+
+def test_optimize_takes_a_text_constraint(home: Path, panel: Any) -> None:
+    found = vector_trading.optimize(
+        panel, "trend", {"window": [5, 10, 20]}, constraint="window >= 10", min_trades=1
+    )
+    assert _windows(found) == [10, 20]
+
+
+def test_optimize_takes_an_optimize_config(home: Path, panel: Any) -> None:
+    search = OptimizeConfig(
+        grid={"window": [5, 10, 20]},
+        constraint="window >= 10",
+        objective="total_return",
+        min_trades=1,
+    )
+    found = vector_trading.optimize(panel, "trend", search)
+    both = vector_trading.optimize(
+        panel, "trend", search, constraint=lambda params: params["window"] < 20
+    )
+    assert _windows(found) == [10, 20]
+    assert found.objective == "total_return"
+    assert _windows(both) == [10]
+    assert OptimizeConfig.from_dict(search.to_dict()) == search
+
+
+def test_optimize_refuses_an_option_given_twice(home: Path, panel: Any) -> None:
+    search = OptimizeConfig(grid={"window": [5, 10]})
+    with pytest.raises(ConfigError, match="objective, min_trades in the OptimizeConfig"):
+        vector_trading.optimize(panel, "trend", search, objective="cagr", min_trades=1)
+    with pytest.raises(ConfigError, match="constraint in the OptimizeConfig"):
+        vector_trading.optimize(panel, "trend", search, constraint="window > 5")
+
+
+def test_optimize_refuses_a_constraint_that_is_neither_text_nor_callable(
+    home: Path, panel: Any
+) -> None:
+    with pytest.raises(ConfigError, match="text or a callable, got int"):
+        vector_trading.optimize(panel, "trend", {"window": [5]}, constraint=5)  # type: ignore[arg-type]
+
+
 def test_snapshot_store_opens_a_run_database(tmp_path: Path) -> None:
-    store = vector_trading.SnapshotStore(tmp_path / "runs.sqlite")
+    with vector_trading.SnapshotStore(tmp_path / "runs.sqlite") as store:
+        found = store.list_runs()
+    assert found == vector_trading.Page([], 1, 20, 0)
+    assert found.pages == 0
+
+
+@pytest.fixture
+def stored(home: Path) -> dict[str, str]:
+    """Two backtests and an optimization of ``trend``, stored in the home's run database."""
+    settings = load_settings()
+    store = Store(settings.db_path)
+    ids: dict[str, str] = {}
     try:
-        assert store.list_runs() == (0, [])
+        for window in (5, 10):
+            request = {"alpha": "trend", "dataset": "sample_panel", "params": {"window": window}}
+            ids[f"backtest{window}"] = backtest_service.run_backtest(settings, store, request)[
+                "run_id"
+            ]
+        request = {
+            "alpha": "trend",
+            "dataset": "sample_panel",
+            "grid": {"window": [5, 10, 20]},
+            "min_trades": 1,
+        }
+        ids["optimization"] = optimize_service.run_optimization(settings, store, request)["run_id"]
     finally:
         store.close()
+    return ids
+
+
+def test_snapshot_store_lists_runs_as_records_on_pages(stored: dict[str, str]) -> None:
+    with vector_trading.SnapshotStore(load_settings().db_path) as store:
+        every = store.list_runs()
+        backtests = store.list_runs(kind="backtest", page_size=1)
+        second = store.list_runs(kind="backtest", page=2, page_size=1)
+        later = store.list_runs(since=datetime.now(UTC) + timedelta(days=1))
+        today = store.list_runs(alpha="trend", since=datetime.now(UTC).date())
+    assert every.total == 3
+    assert {run.id for run in every.items} == set(stored.values())
+    assert all(isinstance(run, vector_trading.RunRecord) for run in every.items)
+    assert (backtests.total, backtests.page, backtests.page_size, backtests.pages) == (2, 1, 1, 2)
+    assert {backtests.items[0].id, second.items[0].id} == {
+        stored["backtest5"],
+        stored["backtest10"],
+    }
+    assert later.total == 0
+    assert today.total == 3
+
+
+def test_snapshot_store_reads_one_run_by_a_prefix(stored: dict[str, str]) -> None:
+    run_id = stored["backtest5"]
+    with vector_trading.SnapshotStore(load_settings().db_path) as store:
+        run = store.get_run(run_id[:8])
+        with pytest.raises(StoreError, match="not found"):
+            store.get_run("ffffffffffffffff")
+    assert run.id == run_id
+    assert (run.kind, run.state, run.alpha, run.dataset) == (
+        "backtest",
+        "succeeded",
+        "trend",
+        "sample_panel",
+    )
+    assert run.request["params"] == {"window": 5}
+    assert run.metrics is not None and "sharpe_ratio" in run.metrics
+    assert run.to_dict()["id"] == run_id
+
+
+def test_snapshot_store_finds_a_run_by_its_config_hash(stored: dict[str, str]) -> None:
+    with vector_trading.SnapshotStore(load_settings().db_path) as store:
+        hashes = {name: store.get_run(run_id).config_hash for name, run_id in stored.items()}
+        found = {name: store.find_by_config_hash(str(h)) for name, h in hashes.items()}
+        missing = store.find_by_config_hash("0" * 64)
+    assert found == stored
+    assert missing is None
+
+
+def test_snapshot_store_lists_the_steps_of_an_optimization(stored: dict[str, str]) -> None:
+    run_id = stored["optimization"]
+    with vector_trading.SnapshotStore(load_settings().db_path) as store:
+        ranked = store.list_steps(run_id)
+        by_window = store.list_steps(run_id[:8], order_by="idx", descending=True, page_size=2)
+        with pytest.raises(ConfigError, match="not a step column"):
+            store.list_steps(run_id, order_by="params; DROP TABLE runs")
+        with pytest.raises(StoreError, match="not found"):
+            store.list_steps("ffffffffffffffff")
+    assert ranked.total == 3
+    assert all(isinstance(step, vector_trading.StepRecord) for step in ranked.items)
+    assert [step.rank for step in ranked.items] == [1, 2, 3]
+    assert sorted(step.params["window"] for step in ranked.items) == [5, 10, 20]
+    assert (by_window.total, len(by_window.items)) == (3, 2)
+    assert [step.index for step in by_window.items] == [2, 1]
+    assert by_window.items[0].params == {"window": 20}
+
+
+def test_snapshot_store_lists_the_steps_of_a_running_optimization(home: Path) -> None:
+    settings = load_settings()
+    store = Store(settings.db_path)
+    try:
+        store.create_run("a1b2c3d4e5f60718", "optimization", {"objective": "cagr"})
+        for index, value in enumerate((0.1, 0.3)):
+            step = {
+                "index": index,
+                "params": {"window": 5 * (index + 1)},
+                "eligible": True,
+                "train_metrics": {"cagr": value, "trades": 4},
+            }
+            row = optimize_service.step_row(step, f"hash{index}", f'{{"window": {index}}}', 0.1)
+            store.add_step("a1b2c3d4e5f60718", row)
+    finally:
+        store.close()
+    with vector_trading.SnapshotStore(settings.db_path) as snapshots:
+        found = snapshots.list_steps("a1b2c3d4e5f60718", order_by="train", descending=True)
+    assert found.total == 2
+    assert [(step.index, step.train, step.rank) for step in found.items] == [
+        (1, 0.3, None),
+        (0, 0.1, None),
+    ]
 
 
 # -- alpha code cannot call them ------------------------------------------------------------------

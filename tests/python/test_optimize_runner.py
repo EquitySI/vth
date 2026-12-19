@@ -860,3 +860,113 @@ def test_a_step_of_a_run_that_is_not_running_is_not_written(
         optimize_service.step_row(step, tag, backtest_service.canonical_json(step["params"]), 1),
     )
     assert _table(settings, out["run_id"]) == before
+
+
+# ---- the callable constraint and OptimizeConfig (Spec 12 section 2.2, Spec 03 section 7) -----
+
+
+def test_a_callable_constraint_keeps_the_combinations_it_answers_true_for(
+    settings: Settings, store: Store
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def keep(params: dict[str, Any]) -> bool:
+        seen.append(params)
+        return bool(params["window"] != 10)
+
+    out = optimize_service.run_optimization(
+        settings,
+        store,
+        _request(grid={"window": [5, 10, 20]}, constraint="window > 4"),
+        allow=keep,
+    )
+    assert sorted(s["params"]["window"] for s in _steps(store, out["run_id"])) == [5, 20]
+    assert seen == [
+        {"window": 5, "mode": "fast"},
+        {"window": 10, "mode": "fast"},
+        {"window": 20, "mode": "fast"},
+    ]
+    assert _config_json(settings, out["run_id"])["combinations"] == [
+        {"window": 5},
+        {"window": 20},
+    ]
+    assert store.get_run(out["run_id"])["request"]["constraint"] == "window > 4"
+
+
+def test_a_callable_constraint_runs_after_the_text_one(settings: Settings) -> None:
+    from vector_trading.services.backtest import resolve_alpha
+
+    spec = resolve_alpha(settings, {"alpha": "probe"})
+    seen: list[int] = []
+
+    def keep(params: dict[str, Any]) -> bool:
+        seen.append(params["window"])
+        return True
+
+    combos = optimize_service.expand_grid(spec, {"window": [5, 10, 20]}, "window >= 10", allow=keep)
+    assert combos == [{"window": 10}, {"window": 20}]
+    assert seen == [10, 20]
+    with pytest.raises(ConfigError, match="removes every combination"):
+        optimize_service.expand_grid(spec, {"window": [5, 10]}, allow=lambda params: False)
+
+
+def test_optimize_config_round_trips_through_its_dict() -> None:
+    from vector_trading.services.optimize_config import OptimizeConfig
+
+    config = OptimizeConfig(
+        grid={"window": (5, 10), "mode": "[fast,slow]"},
+        constraint="window > 5",
+        objective="cagr",
+        walk_forward={"mode": "rolling", "window_bars": 120, "step_bars": 40},
+    )
+    data = config.to_dict()
+    assert list(data) == [
+        "grid",
+        "constraint",
+        "objective",
+        "min_trades",
+        "test_frac",
+        "test_start",
+        "no_split",
+        "max_combos",
+        "top_k_artifacts",
+        "walk_forward",
+    ]
+    assert data["grid"] == {"window": [5, 10], "mode": "[fast,slow]"}
+    assert (data["min_trades"], data["test_frac"], data["max_combos"]) == (10, 0.3, 5000)
+    assert json.loads(json.dumps(data)) == data
+    again = OptimizeConfig.from_dict(json.loads(json.dumps(data)))
+    assert again == config
+    assert hash(again) == hash(config)
+
+
+def test_optimize_config_is_frozen() -> None:
+    import dataclasses
+
+    from vector_trading.services.optimize_config import OptimizeConfig
+
+    grid = {"window": [5, 10]}
+    config = OptimizeConfig(grid=grid)
+    grid["window"].append(20)
+    assert config.to_dict()["grid"] == {"window": [5, 10]}
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        config.objective = "cagr"  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        config.grid["window"] = (1,)  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"grid": {}, "colour": "red"}, "no key colour"),
+        ({"objective": "cagr"}, "needs grid"),
+        ({"grid": [1, 2]}, "grid must map"),
+        ({"grid": {}, "constraint": 3}, "expression in text"),
+        ({"grid": {}, "walk_forward": "rolling"}, "walk_forward must be a mapping"),
+    ],
+)
+def test_optimize_config_refuses_what_it_cannot_hold(data: dict[str, Any], message: str) -> None:
+    from vector_trading.services.optimize_config import OptimizeConfig
+
+    with pytest.raises(ConfigError, match=message):
+        OptimizeConfig.from_dict(data)

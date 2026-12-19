@@ -34,10 +34,16 @@ from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import profiles as profile_service
+from vector_trading.services import snapshot_api
+from vector_trading.services.optimize_config import DEFAULTS as OPTIMIZE_DEFAULTS
+from vector_trading.services.optimize_config import OptimizeConfig
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 
 CheckReport = check_service.CheckReport
+Page = snapshot_api.Page
+RunRecord = snapshot_api.RunRecord
+StepRecord = snapshot_api.StepRecord
 
 #: The dataset id of the panel a run is given, inside its temporary home.
 PANEL_ID = "panel"
@@ -257,6 +263,41 @@ def backtest(
     return BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)
 
 
+def backtest_book(
+    config: Mapping[str, Any] | str | Path,
+    *,
+    progress: Callable[[str, float, str], None] | None = None,
+) -> _core.BookResult:
+    """Run a book (Spec 10 section 13) through ``run_book``; nothing is stored.
+
+    ``config`` is the book mapping of section 13.2 (under a ``book`` key or not) or the path of a
+    book YAML file. Its legs name datasets, profiles and alphas of the user's home. A refused
+    book raises one :class:`ConfigError` that lists every problem in ``problems``. ``progress``
+    is called with ``(stage, percent, label)``.
+    """
+    _not_from_alpha("backtest_book()")
+    from vector_trading.services import book as book_service
+    from vector_trading.services import book_run
+
+    if isinstance(config, Mapping):
+        mapping = book_service.mapping_of(config, "the book")
+    else:
+        file = Path(config).expanduser()
+        if not file.is_file():
+            raise ConfigError(f"book file '{file}' was not found.")
+        mapping = book_service.parse_book_text(file.read_text("utf-8"), file.name)
+    results: dict[str, Any] = {}
+    book_run.run_book(
+        load_settings(),
+        cast(Store, None),
+        mapping,
+        progress=progress,
+        save=False,
+        results=results,
+    )
+    return cast(_core.BookResult, results["book"])
+
+
 def _number(value: Any) -> str:
     return "null" if value is None else f"{value:.6g}"
 
@@ -382,12 +423,29 @@ class OptimizationResult:
         }
 
 
+def _search(
+    grid: Mapping[str, Any] | OptimizeConfig, text: str | None, options: dict[str, Any]
+) -> OptimizeConfig:
+    """The search of an ``optimize()`` call: ``grid`` itself when it is an ``OptimizeConfig``,
+    whose options are then not given again as keywords."""
+    if not isinstance(grid, OptimizeConfig):
+        return OptimizeConfig(grid=grid, constraint=text, **options)
+    given = {"constraint": text, **options}
+    twice = [name for name, value in given.items() if value != OPTIMIZE_DEFAULTS[name]]
+    if twice:
+        raise ConfigError(
+            f"give {', '.join(twice)} in the OptimizeConfig or as a keyword of optimize(), "
+            "not both."
+        )
+    return grid
+
+
 def optimize(
     data: _core.DataFrame,
     alpha: Alpha,
-    grid: Mapping[str, Any],
+    grid: Mapping[str, Any] | OptimizeConfig,
     *,
-    constraint: str | None = None,
+    constraint: str | Callable[[dict[str, Any]], Any] | None = None,
     profile: Profile = DEFAULT_PROFILE,
     config: _core.BacktestConfig | Config = None,
     risk: _core.RiskConfig | Config = None,
@@ -403,25 +461,39 @@ def optimize(
 ) -> OptimizationResult:
     """A grid search through ``run_optimization``. The run is stored in the temporary home and
     removed with it, so the user's database is not written. ``progress`` is called with
-    ``(stage, percent, label)``."""
+    ``(stage, percent, label)``.
+
+    ``grid`` is a mapping of parameters to values, or an :class:`OptimizeConfig` that holds the
+    grid and the options. ``constraint`` is an expression in text (Spec 12 section 2.2) or a
+    callable that gets each combination as a dict of every parameter and keeps it when it
+    answers true, after the text constraint of an ``OptimizeConfig``."""
     _not_from_alpha("optimize()")
+    allow = None if constraint is None or isinstance(constraint, str) else constraint
+    if allow is not None and not callable(allow):
+        raise ConfigError(
+            f"constraint must be an expression in text or a callable, got "
+            f"{type(constraint).__name__}."
+        )
+    options = {
+        "objective": objective,
+        "min_trades": min_trades,
+        "test_frac": test_frac,
+        "test_start": test_start,
+        "no_split": no_split,
+        "max_combos": max_combos,
+        "top_k_artifacts": top_k_artifacts,
+    }
+    text = constraint if isinstance(constraint, str) else None
+    search = _search(grid, text, options)
     with _home(data, profile) as (settings, profile_id):
         request = {
             **_request(profile_id, alpha, None, config, risk, None),
-            "grid": dict(grid),
-            "constraint": constraint,
-            "objective": objective,
-            "min_trades": min_trades,
-            "test_frac": test_frac,
-            "test_start": test_start,
-            "no_split": no_split,
-            "max_combos": max_combos,
-            "top_k_artifacts": top_k_artifacts,
+            **search.to_dict(),
         }
         store = Store(settings.db_path)
         try:
             out = optimize_service.run_optimization(
-                settings, store, request, progress=progress, jobs=jobs
+                settings, store, request, progress=progress, jobs=jobs, allow=allow
             )
             steps: list[dict[str, Any]] = store.get_series(out["run_id"], "steps") or []
         finally:
@@ -429,7 +501,7 @@ def optimize(
     best = next((step for step in steps if step["eligible"]), None)
     return OptimizationResult(
         alpha=out["alpha"],
-        objective=objective,
+        objective=search.objective,
         steps=steps,
         best=best,
         overfit=out["summary"],
@@ -437,9 +509,10 @@ def optimize(
     )
 
 
-class SnapshotStore(Store):
-    """The run database (Spec 12 section 5.4): today's ``Store`` methods, under its spec name."""
+class SnapshotStore(snapshot_api.SnapshotStore):
+    """The run database (Spec 12 section 5.4): runs as :class:`RunRecord`, optimization steps as
+    :class:`StepRecord`, listings as a :class:`Page`."""
 
     def __init__(self, path: str | Path) -> None:
         _not_from_alpha("SnapshotStore()")
-        super().__init__(Path(path))
+        super().__init__(path)
