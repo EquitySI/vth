@@ -480,12 +480,13 @@ describe("the reads of Home", () => {
 describe("the routes of Home", () => {
   const table = routeTableOf(areaRoutes);
 
-  it("gives `/` the handle of Home's one view and `/examples` none: it is an address of that view", () => {
-    expect(homeRoutes.map((route) => route.path)).toEqual(["/", "/examples"]);
+  it("gives `/` the handle of Home's one view and `/examples` and `/examples/generate` none: they are addresses of that view", () => {
+    expect(homeRoutes.map((route) => route.path)).toEqual(["/", "/examples", "/examples/generate"]);
     expect(homeRoutes[0]?.handle).toEqual({ section: "home", view: "overview", label: "Overview", order: 1 });
     expect(homeRoutes[1]?.handle).toBeUndefined();
+    expect(homeRoutes[2]?.handle).toBeUndefined();
     expect(table.views.filter((view) => view.section === "home")).toEqual([{ section: "home", view: "overview", label: "Overview", order: 1, address: "/" }]);
-    expect(table.paths).toContain("/examples");
+    expect(table.paths).toEqual(expect.arrayContaining(["/examples", "/examples/generate"]));
   });
 
   it("keeps Home the one entry of its section and marks it on /examples", () => {
