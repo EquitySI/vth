@@ -336,3 +336,90 @@ def test_setup_cli_lines_run_with_the_built_cli(tmp_path: Path) -> None:
     assert (home / sample_panel.group(1)).is_file(), (
         f"vth data sample wrote no {sample_panel.group(1)}, the file step 5 checks"
     )
+
+
+# ------------------------------------------------------------------ pip in a uv venv (BACK-32)
+
+FAKE_UV = """#!/usr/bin/env bash
+echo "uv $*" >> "$SETUP_LOG"
+if [ "$1" = "venv" ]; then
+    mkdir -p .venv/bin
+    printf 'export VIRTUAL_ENV="%s/.venv"\\nexport PATH="%s/.venv/bin:$PATH"\\n' "$PWD" "$PWD" \\
+        > .venv/bin/activate
+fi
+exit 0
+"""
+FAKE_VTH = '#!/usr/bin/env bash\necho "vth $*" >> "$SETUP_LOG"\nexit 0\n'
+
+
+def _script(path: Path, text: str) -> None:
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def _setup_copy(tmp_path: Path, venv_python: str | None) -> tuple[Path, dict[str, str]]:
+    """A copy of setup.sh in its own folder, with a fake ``uv`` and ``vth`` first on PATH; with
+    ``venv_python`` an existing ``.venv`` whose ``python`` runs that script body."""
+    work = tmp_path / "work"
+    work.mkdir()
+    shutil.copy(SETUP_SH, work / "setup.sh")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    _script(tools / "uv", FAKE_UV)
+    _script(tools / "vth", FAKE_VTH)
+    if venv_python is not None:
+        bin_dir = work / ".venv" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "activate").write_text(f'export PATH="{bin_dir}:$PATH"\n')
+        _script(bin_dir / "python", venv_python)
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    env["PATH"] = f"{tools}{os.pathsep}{env['PATH']}"
+    env["SETUP_LOG"] = str(tmp_path / "calls.log")
+    return work, env
+
+
+def _run_copy(work: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [BASH_PATH, str(work / "setup.sh"), "--no-data"], cwd=str(work), capture_output=True,
+        text=True, env=env, timeout=120, check=False,
+    )  # fmt: skip
+
+
+def _calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "calls.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_setup_makes_the_uv_venv_with_pip(tmp_path: Path) -> None:
+    """With uv, step 2 runs uv venv --seed, so the venv has the pip vth plugins install runs."""
+    work, env = _setup_copy(tmp_path, None)
+    result = _run_copy(work, env)
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines[1] == "[2/8] Created virtual environment (.venv)"
+    calls = _calls(tmp_path)
+    assert calls[0] == "uv venv --seed .venv"
+    assert "uv pip install pip" not in calls
+
+
+def test_setup_adds_pip_to_an_existing_uv_venv_without_it(tmp_path: Path) -> None:
+    """A .venv made by plain uv venv has no pip: step 2 adds it with uv pip install pip."""
+    no_pip = '#!/usr/bin/env bash\nif [ "$1 $2" = "-m pip" ]; then exit 1; fi\nexec python3 "$@"\n'
+    work, env = _setup_copy(tmp_path, no_pip)
+    result = _run_copy(work, env)
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines[1] == "[2/8] Virtual environment already exists (.venv), pip added"
+    calls = _calls(tmp_path)
+    assert calls[0] == "uv pip install pip"
+    assert not [call for call in calls if call.startswith("uv venv")]
+
+
+def test_setup_leaves_an_existing_venv_with_pip_alone(tmp_path: Path) -> None:
+    has_pip = '#!/usr/bin/env bash\nif [ "$1 $2" = "-m pip" ]; then exit 0; fi\nexec python3 "$@"\n'
+    work, env = _setup_copy(tmp_path, has_pip)
+    result = _run_copy(work, env)
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    assert lines[1] == "[2/8] Virtual environment already exists (.venv)"
+    assert "uv pip install pip" not in _calls(tmp_path)
