@@ -1,6 +1,6 @@
 /** The plugin catalog and the one-click change API (Spec 41 sections 15 to 17, docs/api/plugins-changes.md).
  *
- *  The page reads the catalog (`GET /api/v1/plugins/catalog?kind=all`), what this machine offers by click
+ *  The page reads the catalog (`GET /api/v1/plugins/catalog?kind=all`, or one kind for a place that installs in place), what this machine offers by click
  *  (`GET /api/v1/plugins/changes`) and the entry text of one item (`GET /api/v1/plugins/entry?id=`). A change is two
  *  calls: `prepare` shows and keeps the plan, `apply` runs exactly that plan, and the page calls `apply` only from the
  *  confirm button of its review. Every call, read or change, sends `X-Requested-By: vth-ui`, and a change call JSON:
@@ -14,6 +14,7 @@
  *  The desktop app has no REST API: there every read runs as a read-only `plugins` command (`plugins-desktop.ts`) and
  *  every change call is refused before it reaches anything, as `plugins offers` tells the page. */
 import { ApiError, type ErrorView } from "../design/contract/common";
+import { ApiError as CliError, run } from "./cli";
 import { isDesktop } from "./desktop";
 import * as desktop from "./plugins-desktop";
 
@@ -66,6 +67,12 @@ export interface CatalogItem {
   current: string | null;
   pinned: boolean;
   update_available: boolean;
+  /** What installing it adds to its place's list (a dataset, profile or venue id), or null (CCR-41-14). */
+  adds?: string | null | undefined;
+  /** An icon name: the installed JS plugin's own, else its kind's. */
+  icon?: string | undefined;
+  /** A package that changed on disk after the server started: it loads after a restart. */
+  restart_pending?: boolean | undefined;
 }
 
 /** `vt.plugins.catalog.v1` */
@@ -147,6 +154,10 @@ export interface ChangeReview {
   runs_code: boolean;
   files: number;
   size_bytes: number;
+  /** A Python package: its pip name, the module it imports as and its manifest's contract revision (CCR-41-14). */
+  distribution?: string | null | undefined;
+  imports_as?: string | null | undefined;
+  contract_revision?: number | null | undefined;
 }
 
 export interface ChangePrepared {
@@ -157,10 +168,14 @@ export interface ChangePrepared {
 
 export type ChangeStage = "resolve" | "inspect" | "stage" | "check" | "install" | "verify";
 
-/** `changeJob` */
+/** `changeJob` (CCR-41-13): `percent` 0 to 100, the last lines of its log, and whether a cancel can still stop it:
+ *  `open`, `requested` (it ends `cancelled` at its next stage) or `closed` (it ended, or it is installing). */
 export interface ChangeJobState {
-  state: "running" | "succeeded" | "failed";
+  state: "running" | "succeeded" | "failed" | "cancelled";
   stage: ChangeStage | null;
+  percent?: number | null | undefined;
+  log?: string[] | undefined;
+  cancel?: "open" | "requested" | "closed" | undefined;
   result: unknown;
   error: string | null;
 }
@@ -214,6 +229,23 @@ const post = <T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
 export const readCatalog = (signal?: AbortSignal): Promise<CatalogListing> =>
   isDesktop() ? desktop.desktopCatalog() : call<CatalogListing>("/api/v1/plugins/catalog?kind=all", null, signal);
 
+/** The kinds a place lists: `python` is every package kind. */
+export type ListingKind = "js" | "python" | "connector" | "profile" | "dataset";
+
+/** A refused command of the desktop app, as the screens show errors. */
+const desktopError = (error: unknown, command: string): ApiError =>
+  error instanceof CliError
+    ? new ApiError({ code: error.kind, message: error.message, problems: [], retryable: error.kind === "NETWORK" || error.kind === "UNAVAILABLE", command })
+    : new ApiError({ code: "NETWORK", message: "Cannot reach vth.", problems: [], retryable: true, command });
+
+/** The items of one kind (`GET /api/v1/plugins/catalog?kind=`; `plugins catalog --kind` in the desktop app). */
+export const readCatalogKind = (kind: ListingKind, signal?: AbortSignal): Promise<CatalogListing> =>
+  isDesktop()
+    ? run<CatalogListing>(["plugins", "catalog", "--kind", kind]).catch((error: unknown) => {
+        throw desktopError(error, "plugins catalog");
+      })
+    : call<CatalogListing>(`/api/v1/plugins/catalog?kind=${encodeURIComponent(kind)}`, null, signal);
+
 /** What this machine offers by click, per kind. */
 export const readOffers = (signal?: AbortSignal): Promise<ChangeOffers> =>
   isDesktop() ? desktop.desktopOffers() : call<ChangeOffers>("/api/v1/plugins/changes", null, signal);
@@ -232,6 +264,10 @@ export const applyChange = (confirmId: string): Promise<{ job_id: string }> =>
 
 export const readJob = (jobId: string, signal?: AbortSignal): Promise<ChangeJobState> =>
   isDesktop() ? desktop.refuseChange() : call<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}`, null, signal);
+
+/** Asks a running change to stop at its next stage. `BUSY` `too_late` once it is installing, `job_done` once it ended. */
+export const cancelJob = (jobId: string): Promise<ChangeJobState> =>
+  isDesktop() ? desktop.refuseChange() : post<ChangeJobState>(`/api/v1/plugins/changes/jobs/${encodeURIComponent(jobId)}/cancel`, {});
 
 /** The media types the asset route serves: a `blob:` address of anything else (an SVG, a page) would be a document of
  *  this page's origin. */

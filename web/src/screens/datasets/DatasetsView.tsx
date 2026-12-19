@@ -44,6 +44,8 @@ export interface DatasetsViewProps extends DatasetsHandlers {
   busy: readonly string[];
   /** The Storage panel (`?panel=storage`), drawn above the table while it is open. */
   storage?: ReactNode;
+  /** The dataset plugins to install in place, under the list. */
+  plugins?: ReactNode;
   /** The dialog or the row action that sits over the list. */
   children?: ReactNode;
 }
@@ -319,6 +321,7 @@ export function DatasetsView(props: DatasetsViewProps) {
         ) : (
           <Table rows={rows} props={props} />
         )}
+        {props.plugins}
         {props.children}
       </Stack>
     </Screen>

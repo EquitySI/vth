@@ -1,5 +1,6 @@
 import { useReducer, useState } from "react";
 import type { ProfilesApi, ProfilesContent } from "../../design/contract/profiles";
+import { PluginInstalls, type PluginInstallApi } from "../shared/PluginInstalls";
 import { toErrorView, useResource } from "../shared/resource";
 import { canValidate, initialLocal, profilesReducer, type ProfilesAddress } from "./model";
 import { ProfilesView } from "./ProfilesView";
@@ -18,9 +19,11 @@ export interface ProfilesProps {
   onSearchTyped: (address: ProfilesAddress) => void;
   /** Start a backtest with this profile. */
   onBacktest: (id: string) => void;
+  /** The profile plugins of the catalog, installed in place under the list (UX11-19). */
+  installs?: PluginInstallApi | undefined;
 }
 
-export function Profiles({ api, now, address, onAddress, onSearchTyped, onBacktest }: ProfilesProps) {
+export function Profiles({ api, now, address, onAddress, onSearchTyped, onBacktest, installs }: ProfilesProps) {
   const resource = useResource<ProfilesContent>((signal) => api.list(signal), { now, isEmpty: (content) => content.items.length === 0 });
   const [local, dispatch] = useReducer(profilesReducer, undefined, initialLocal);
   // The search follows what is typed; a new address (Back, a link) puts its own text in the field.
@@ -65,6 +68,19 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
       onText={(text) => dispatch({ type: "text", text })}
       onValidate={() => (canValidate(local.validator) ? validate(local.validator.text) : dispatch({ type: "attempt" }))}
       onRetry={resource.retry}
+      plugins={
+        installs ? (
+          <PluginInstalls
+            api={installs}
+            kind="profile"
+            now={now}
+            title="Profile plugins"
+            subtitle="A profile plugin adds a profile to the list above, ready for a backtest."
+            doneNote={(item) => `${item.adds ?? item.title} is listed with the profiles.`}
+            onInstalled={resource.refresh}
+          />
+        ) : undefined
+      }
     />
   );
 }

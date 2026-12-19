@@ -160,6 +160,31 @@ export { HintButton, type HintButtonProps } from "./hint";
 export { HostChips, type HostChipsProps, type HostOrigin } from "./hostchip";
 export { Icon, type IconName, type IconProps } from "./icons";
 export { InstallMethod, type InstallMethodProps, type ManualLine } from "./installmethod";
+export { InstallList, InstallProgress, InstallRow, type InstallItemView, type InstallListProps, type InstallProgressProps, type InstallRowProps } from "./installrow";
+export {
+  IDLE as INSTALL_IDLE,
+  INSTALL_STAGES,
+  PAIR_CODE_LENGTH,
+  STAGE_LONG,
+  STAGE_SHORT,
+  cleanCode,
+  codeComplete,
+  installReducer,
+  isWorking,
+  panelOpen,
+  stageOf,
+  stageText,
+  stagesOf as installStagesOf,
+  type CancelState,
+  type InstallConfirmView,
+  type InstallEvent,
+  type InstallLog,
+  type InstallProgressView,
+  type InstallStageId,
+  type InstallState,
+  type InstallStep,
+  type PairProblem,
+} from "./installstate";
 export { ChipFilter, KindChip, KindFilter, MarketKindChip, marketKindOption, type ChipFilterOption, type ChipFilterProps, type KindChipProps, type KindFilterProps, type MarketKindChipProps } from "./kindchip";
 export {
   AppPage,
@@ -192,6 +217,7 @@ export {
 } from "./listtoolbar";
 export { LiveTable, type LiveColumn, type LiveTableProps } from "./livetable";
 export { Skeleton, type LoadingShape, type SkeletonProps } from "./loading";
+export { LogPanel, type LogLine, type LogPanelProps } from "./logpanel";
 export { Mark, type MarkProps } from "./mark";
 export { MarkdownReply, type MarkdownReplyProps, type ReplyPicture, type ReplyView } from "./markdownreply";
 export { MarkdownTable, COLLAPSED_ROWS, sortRows, figureOf, type MarkdownTableProps } from "./markdowntable";

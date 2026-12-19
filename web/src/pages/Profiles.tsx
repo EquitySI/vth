@@ -4,6 +4,7 @@ import { useAddressState } from "../components/workspace/useAddressState";
 import { UpdatingMark } from "../design/primitives";
 import { Profiles as ProfilesScreen } from "../screens/profiles/Profiles";
 import { ADDRESS_DEFAULTS, addressOf, queryOf, type ProfilesAddress } from "../screens/profiles/model";
+import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 
 const now = () => new Date().toISOString();
 
@@ -25,6 +26,7 @@ export function Profiles() {
         onAddress={(next: ProfilesAddress) => set(queryOf(next))}
         onSearchTyped={(next: ProfilesAddress) => set(queryOf(next), { replace: true })}
         onBacktest={(id) => navigate(`/research/runs/book?profile=${encodeURIComponent(id)}`)}
+        installs={pluginInstallApi}
       />
     </>
   );

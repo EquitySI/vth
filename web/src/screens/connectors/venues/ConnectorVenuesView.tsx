@@ -43,6 +43,8 @@ export interface ConnectorVenuesViewProps {
   onInstall: (venue: ConnectorVenue | null) => void;
   /** The Add connection dialog, when the address asks for it. */
   dialog?: ReactNode | undefined;
+  /** The connector plugins to install in place, under the table (UX11-19). */
+  plugins?: ReactNode | undefined;
 }
 
 const COLUMNS = [
@@ -214,6 +216,7 @@ export function ConnectorVenuesView(props: ConnectorVenuesViewProps) {
           copyId={(venue) => venue.id}
           footer={{ total: shown.length, noun: "venues" }}
         />
+        {props.plugins}
       </Stack>
       {props.dialog}
     </Screen>

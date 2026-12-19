@@ -2,6 +2,7 @@ import { useReducer, useState } from "react";
 import type { DatasetRow } from "../../design/contract/datasets";
 import type { DatasetsCalls } from "../../api/datasets-types";
 import type { Job } from "../../api/jobs";
+import { PluginInstalls, type PluginInstallApi } from "../shared/PluginInstalls";
 import { toErrorView, useResource } from "../shared/resource";
 import { DatasetsView } from "./DatasetsView";
 import { DeleteDialog } from "./DeleteDialog";
@@ -27,6 +28,8 @@ export interface DatasetsProps {
   navigate: (address: string) => void;
   /** The data cache of the Storage panel (`data cache status|set|clear`, `config show`). */
   storage?: StorageApi | undefined;
+  /** The dataset plugins of the catalog, installed in place under the list (UX11-19). */
+  installs?: PluginInstallApi | undefined;
 }
 
 type Dialog = { kind: "start" | "delete"; id: string } | { kind: "import" } | null;
@@ -44,7 +47,7 @@ function jobsOver(items: DatasetRow[], jobs: readonly Job[]): DatasetRow[] {
   });
 }
 
-export function Datasets({ api, jobs, now, view, onView, navigate, storage }: DatasetsProps) {
+export function Datasets({ api, jobs, now, view, onView, navigate, storage, installs }: DatasetsProps) {
   const resource = useResource<DatasetsData>(async (signal) => ({ items: await api.list(signal) }), { now, isEmpty: isEmptyData });
   const [model, dispatch] = useReducer(listReducer, undefined, initialListModel);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -123,6 +126,19 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage }: Da
       onRetry={resource.retry}
       onDismiss={() => dispatch({ type: "dismiss" })}
       storage={storage ? <Storage api={storage} now={now} onClose={() => onView({ panel: "" })} /> : undefined}
+      plugins={
+        installs ? (
+          <PluginInstalls
+            api={installs}
+            kind="dataset"
+            now={now}
+            title="Dataset plugins"
+            subtitle="A dataset plugin adds a dataset to the list above; download its data from there."
+            doneNote={(item) => `${item.adds ?? item.title} is listed with the datasets.`}
+            onInstalled={refresh}
+          />
+        ) : undefined
+      }
     >
       {dialog?.kind === "start" && open ? (
         <StartDialog dataset={open} now={now} onStart={(id, start) => api.download(id, start, ended(id, "download"))} onClose={() => setDialog(null)} />
