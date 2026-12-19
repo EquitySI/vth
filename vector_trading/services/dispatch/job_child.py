@@ -57,6 +57,12 @@ def _bundle(
             return False
         importer.export_run(store, run_id, out)
         return True
+    if kind == "alphas setup":  # the setup's matrix: 1 to N stored runs (UX11-27)
+        run_ids = (data.get("run") or {}).get("runs") or []
+        if not run_ids:
+            return False
+        importer.export_runs(store, [str(r) for r in run_ids], out)
+        return True
     dataset_id = argv[argv.index("--id") + 1]
     path = data_fingerprint.dataset_file(settings, dataset_id)
     if path is None:

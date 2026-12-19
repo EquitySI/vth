@@ -6,6 +6,8 @@ name a file or text on the main, another home, a saved strategy of the main's st
 check turned off. A value that reads a file or standard input (``@FILE``, ``-``) never travels.
 A download travels only from a core source that needs no login (decision 1 of the plan: a source
 with a login stays on the main); a broker market's dataset stays on the main with its symbol list.
+``alphas setup NAME --run`` (UX11-27) travels as one job with its whole matrix: the alpha name is
+its one positional argument, and a setup that is only read (no ``--run``) never travels.
 
 The job spec holds the argv, the alpha source files the command loads, the datasets it reads (id
 and fingerprint) and the plugin versions its alphas import. It never holds a credential.
@@ -24,12 +26,16 @@ from typing import Any
 from vector_trading.errors import ConfigError
 
 #: The commands a main may dispatch, each added by name after a check that it cannot touch an
-#: account: a backtest, an optimization and a download from a source that needs no login.
+#: account: a backtest, an optimization, a download from a source that needs no login and the
+#: run of an alpha's setup (stored backtests only).
 DISPATCHABLE: Mapping[str, str] = {
     "backtest": "vt.backtest.v1",
     "optimize": "vt.optimize.v1",
     "data download": "vt.data.download.v1",
+    "alphas setup": "vt.alphas.setup.v1",
 }
+#: The positional arguments of a dispatchable command, by parameter name, in order.
+ARGUMENTS: Mapping[str, tuple[str, ...]] = {"alphas setup": ("name",)}
 
 #: Options that never travel, by command.
 REFUSED_OPTIONS: Mapping[str, frozenset[str]] = {
@@ -46,6 +52,7 @@ REFUSED_OPTIONS: Mapping[str, frozenset[str]] = {
     ),
     "optimize": frozenset({"--source", "--experiment", "--instruments", "--unsafe-imports"}),
     "data download": frozenset(),
+    "alphas setup": frozenset({"--source", "--unsafe-imports"}),
 }
 #: Never part of a dispatched argv: the output form, the home and the placement itself.
 NEVER_OPTIONS = frozenset({"--json", "--ndjson", "--quiet", "--home", "--on"})
@@ -55,6 +62,7 @@ JSON_OPTIONS = frozenset({"--config", "--risk", "--sectors", "--legs"})
 NO_LOGIN_SOURCES = frozenset({"binance", "dnse", "synthetic", "tradingview", "yahoo"})
 
 ALPHA_FILE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}\.py$")
+ALPHA_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_FILE_BYTES = 1 << 20
 MAX_FILES = 16
 
@@ -114,6 +122,8 @@ def build_argv(kind: str, given: Mapping[str, Any]) -> list[str]:
         if names and names[0] in refused and value not in (None, False, [], param.default):
             raise ConfigError(f"{names[0]} cannot be used with --on: it runs on the main only")
     argv = kind.split()
+    for param in ARGUMENTS.get(kind, ()):
+        argv.append(str(given.get(param) or ""))
     for option in table.values():
         value = given.get(option.param)
         if value is None or value == option.default or (option.multiple and not value):
@@ -142,6 +152,12 @@ def parse_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
     table = options(kind)
     found: dict[str, list[str] | bool] = {}
     rest = argv[len(words) :]
+    for param in ARGUMENTS.get(kind, ()):
+        value = rest[0] if rest else ""
+        if not ALPHA_NAME_RE.fullmatch(value):
+            raise ConfigError(f"{kind} takes the alpha's name first, got {value!r}")
+        found[param] = [value]
+        rest = rest[1:]
     i = 0
     while i < len(rest):
         name = rest[i]
@@ -175,6 +191,8 @@ def _one(found: Mapping[str, list[str] | bool], name: str) -> str | None:
 def check_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
     """``parse_argv`` plus the rules of a download: a core source with no login, no market list."""
     found = parse_argv(kind, argv)
+    if kind == "alphas setup" and found.get("--run") is not True:
+        raise ConfigError("alphas setup runs on a worker only with --run; a setup read stays here")
     if kind != "data download":
         return found
     from vector_trading.services import markets
@@ -214,7 +232,7 @@ def check_argv(kind: str, argv: list[str]) -> dict[str, list[str] | bool]:
 
 def _alpha_names(found: Mapping[str, list[str] | bool]) -> list[str]:
     names: list[str] = []
-    alpha = _one(found, "--alpha")
+    alpha = _one(found, "--alpha") or _one(found, "name")
     combine = _one(found, "--combine")
     if combine is not None:
         for part in combine.split(","):
@@ -296,7 +314,7 @@ def job_spec(settings: Any, kind: str, argv: list[str]) -> dict[str, Any]:
     found = check_argv(kind, argv)
     files: dict[str, str] = {}
     wanted: list[str] = []
-    if kind in ("backtest", "optimize"):
+    if kind in ("backtest", "optimize", "alphas setup"):
         dataset = _one(found, "--dataset")
         if dataset is None:
             raise ConfigError(
@@ -357,6 +375,7 @@ def check_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 __all__ = [
+    "ARGUMENTS",
     "DISPATCHABLE",
     "NO_LOGIN_SOURCES",
     "REFUSED_OPTIONS",
