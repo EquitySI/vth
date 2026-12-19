@@ -61,6 +61,13 @@
   text-align: end;
 }
 
+/* On the PC a figure in the table's columns stays on one line: it never breaks inside its digits. */
+@container (min-width: 640px) {
+  .table:not([data-touch]) .cell[data-align="end"] {
+    white-space: nowrap;
+  }
+}
+
 .sortButton {
   align-items: center;
   background: transparent;
@@ -352,6 +359,14 @@
   grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
 }
 
+.keyValue[data-columns="fit"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+}
+
+.keyValue[data-columns="auto"][data-platform="pc"] .pair[data-wide] {
+  grid-column: span 2;
+}
+
 /* The app: two short facts share a line of a phone's card. */
 .keyValue[data-columns="auto"][data-platform="app"] {
   grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
@@ -397,6 +412,18 @@
 .keyValue[data-columns="1"] .definition {
   flex: 1 1 10rem;
   min-width: 0;
+}
+
+/* The PC: one label column as wide as its longest label (at most 10rem), shared by every row, so a narrow card gives
+   its room to the values and the values of every row start on one line. */
+.keyValue[data-columns="1"][data-platform="pc"] {
+  align-items: baseline;
+  grid-template-columns: fit-content(10rem) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+}
+
+.keyValue[data-columns="1"][data-platform="pc"] .pair {
+  display: contents;
 }
 
 .keyValue[data-columns="line"] {

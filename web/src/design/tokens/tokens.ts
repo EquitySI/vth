@@ -62,6 +62,9 @@ export const layout = {
   panelDefault: 220,
   sheet: 560,
   dialog: 520,
+  // A form on a wide page of the PC: its fields stop here, on the page's left edge, so a short value is not a field
+  // across the page.
+  form: 640,
 } as const;
 // The phone and tablet look (below the desktop width): what a large title, a grouped list, a sheet and the floating
 // controls measure. `dockBottom` is where the floating search bar and add button stop: the shell sets it to the

@@ -130,3 +130,8 @@
     animation-duration: 3s;
   }
 }
+
+.note {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}

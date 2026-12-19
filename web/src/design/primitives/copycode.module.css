@@ -34,6 +34,16 @@
   flex: 0 0 auto;
 }
 
+/* The PC: a one-line command is a 28 px box with its 28 px Copy button beside it, on one line and one height. */
+:global([data-platform="pc"]) .code {
+  min-height: var(--target-control);
+  padding-block: var(--space-1);
+}
+
+:global([data-platform="pc"]) .row > button {
+  min-height: var(--target-control);
+}
+
 /* The status line is read out, never drawn: its words are in the button and the text above. */
 .live {
   block-size: 1px;

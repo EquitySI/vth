@@ -97,7 +97,18 @@
         }, true);
         addEventListener("unhandledrejection", fail);
         setTimeout(function () {
-          if (!failed && document.getElementById("boot")) note(words.slow, "status");
+          if (failed || !document.getElementById("boot")) return;
+          note(words.slow, "status");
+          // The app came after all: the note goes with the shapes it stood over.
+          var root = document.getElementById("root");
+          if (!root || !window.MutationObserver) return;
+          var watch = new MutationObserver(function () {
+            if (document.getElementById("boot")) return;
+            watch.disconnect();
+            var left = document.getElementById("boot-note");
+            if (left && left.getAttribute("role") === "status") left.remove();
+          });
+          watch.observe(root, { childList: true });
         }, 15000);
         window.bootWord = words.loading;
       })();

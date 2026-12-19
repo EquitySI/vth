@@ -21,6 +21,19 @@
   min-height: var(--target-control);
 }
 
+/* On the PC the way back is a line of its own above the title, as on the pages of a section (SectionHeader), so the title
+   starts on the page's left edge with the content under it; the chevron stands on that edge, its padding in the gutter. */
+.back {
+  display: inline-flex;
+}
+
+.screen[data-platform="pc"] .back {
+  display: flex;
+  flex: 1 0 100%;
+  margin-block-end: calc(-1 * var(--space-2));
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
 .titles {
   align-items: baseline;
   column-gap: var(--space-3);
@@ -51,6 +64,17 @@
   gap: var(--space-2);
 }
 
+/* The PC's page has one header, as the pages of a section draw it (SectionHeader): the title, the meta line under it,
+   the actions at the end. */
+.screen[data-platform="pc"] .titles {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.screen[data-platform="pc"] .title {
+  font-size: var(--font-size-xl);
+}
+
 .body {
   display: flex;
   flex-direction: column;
@@ -61,6 +85,10 @@
 .stack {
   display: flex;
   min-width: 0;
+}
+
+.stack[data-readable] {
+  max-width: var(--layout-form);
 }
 
 .spacer {

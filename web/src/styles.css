@@ -92,6 +92,7 @@
   --layout-panel-default: 220px;
   --layout-sheet: 560px;
   --layout-dialog: 520px;
+  --layout-form: 640px;
   --elevation-popover: 0 8px 24px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2);
   --elevation-dialog: 0 16px 48px rgba(0, 0, 0, 0.36);
   --elevation-sheet: 0 -8px 32px rgba(0, 0, 0, 0.3);

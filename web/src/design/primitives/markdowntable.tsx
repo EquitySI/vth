@@ -1,11 +1,13 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { useDevice } from "./device";
 import { Icon } from "./icons";
 import css from "./markdowntable.module.css";
 import type { Span } from "./richparse";
 
 // A table in a reply: compact, one line a row, a sideways scroll inside its own box (never the page). A table of more
 // than 8 rows shows the first 8 and "Show all 40 rows"; opened, it keeps its header while it scrolls inside a box of
-// its own. A header sorts its column (ascending, descending, as written) and says which in `aria-sort`.
+// its own on the phone and the tablet; on the PC it grows with the transcript, the one region that scrolls. A header
+// sorts its column (ascending, descending, as written) and says which in `aria-sort`.
 
 export const COLLAPSED_ROWS = 8;
 
@@ -62,6 +64,7 @@ export interface MarkdownTableProps {
 
 export function MarkdownTable({ head, rows, numeric, cell, collapsedRows = COLLAPSED_ROWS, expanded = false, label }: MarkdownTableProps) {
   const [open, setOpen] = useState(expanded);
+  const { platform } = useDevice();
   const [sort, setSort] = useState<{ column: number; direction: Direction } | null>(null);
   const id = useId();
   const ordered = useMemo(
@@ -76,7 +79,7 @@ export function MarkdownTable({ head, rows, numeric, cell, collapsedRows = COLLA
   const name = label ?? `Table: ${head.join(", ")}`;
   return (
     <div className={css.table}>
-      <div className={css.box} role="group" aria-label={name} {...scrollable} data-tall={(long && open) || undefined}>
+      <div className={css.box} role="group" aria-label={name} {...scrollable} data-tall={(long && open && platform !== "pc") || undefined}>
         <table className={css.grid} aria-rowcount={rows.length + 1}>
           <thead>
             <tr>

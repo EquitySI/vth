@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useT } from "../../i18n";
 import { FilterChips } from "./chips";
 import { Button } from "./controls";
+import { useDevice } from "./device";
 import css from "./listtoolbar.module.css";
 import { Menu, type MenuGroup } from "./menu";
 import { ToolbarSearch } from "./toolbarsearch";
@@ -98,6 +99,7 @@ function isTyping(target: EventTarget | null): boolean {
 export function ListToolbar(props: ListToolbarProps) {
   const { search, filters, sort, columns, view, selection } = props;
   const t = useT();
+  const { platform } = useDevice();
   const root = useRef<HTMLDivElement>(null);
 
   // `/` goes to the search field, as long as the person is not typing somewhere.
@@ -185,7 +187,7 @@ export function ListToolbar(props: ListToolbarProps) {
 
   const on = filters ? chips.length : 0;
   return (
-    <div className={css.root} ref={root}>
+    <div className={css.root} ref={root} data-platform={platform}>
       <div className={css.bar} role="toolbar" aria-label={props.label}>
         {props.lead}
         {search ? (

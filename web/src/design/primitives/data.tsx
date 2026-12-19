@@ -199,11 +199,13 @@ export function Table<T>(props: TableProps<T>) {
 }
 
 export interface KeyValueProps {
-  items: { label: string; value: ReactNode; mono?: boolean }[];
+  /** `wide`: a long unbroken value (a fingerprint) takes two columns of "auto" on the PC rather than break mid-group. */
+  items: { label: string; value: ReactNode; mono?: boolean; wide?: boolean }[];
   /** 1: a row per pair, label beside value (under it when there is no room). "line": every pair on one
    * wrapping line, and a grid of rows on the app. "auto": as many 220 px columns as the container
-   * holds, label over value. */
-  columns?: 1 | "auto" | "line" | undefined;
+   * holds, label over value. "fit": the same, but the pairs share out the whole width, so a few facts stay on one
+   * row (an account's head on the PC). */
+  columns?: 1 | "auto" | "fit" | "line" | undefined;
 }
 
 /** Labels and values: a definition list. */
@@ -212,7 +214,7 @@ export function KeyValue({ items, columns = "auto" }: KeyValueProps) {
   return (
     <dl className={css.keyValue} data-columns={columns} data-platform={platform}>
       {items.map((item) => (
-        <div key={item.label} className={css.pair}>
+        <div key={item.label} className={css.pair} data-wide={item.wide || undefined}>
           <dt className={css.term}>{item.label}</dt>
           <dd className={css.definition} data-mono={item.mono || undefined}>
             {item.value}

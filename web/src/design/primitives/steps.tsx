@@ -9,6 +9,10 @@ export interface StepItem {
   state: StepState;
   /** What went wrong, for a failed step: its code and message, shown under the label. */
   error?: string | undefined;
+  /** A muted line under the label: when the step was reached. */
+  note?: string | undefined;
+  /** The written state, when the default word would not fit the step ("Now" for a job's current state). */
+  word?: string | undefined;
 }
 
 export interface StepsProps {
@@ -50,8 +54,9 @@ export function Steps({ label, steps, dense = false }: StepsProps) {
           <span className={css.text}>
             <span className={css.label}>{step.label}</span>
             {step.error ? <span className={css.error}>{step.error}</span> : null}
+            {step.note ? <span className={css.note}>{step.note}</span> : null}
           </span>
-          <span className={css.state}>{WORD[step.state]}</span>
+          <span className={css.state}>{step.word ?? WORD[step.state]}</span>
         </li>
       ))}
     </ol>

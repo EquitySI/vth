@@ -33,6 +33,18 @@
   position: relative;
 }
 
+/* The PC: the days share the whole width of the axis, each bar at most 44 px wide in the middle of its day. A capped
+   day left the right part of the axis empty. */
+:global([data-platform="pc"]) .bar,
+:global([data-platform="pc"]) .name {
+  max-width: none;
+}
+
+:global([data-platform="pc"]) .fill {
+  margin-inline: auto;
+  max-width: 44px;
+}
+
 .bar:hover,
 .bar:focus-visible {
   background: var(--color-bg-hover);

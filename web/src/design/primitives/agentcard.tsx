@@ -1,6 +1,7 @@
 import type { AvatarArt } from "../contract/agents";
 import type { HarnessId } from "../contract/chatStream";
 import { Avatar } from "./avatar";
+import { useDevice } from "./device";
 import { HarnessIcon, HARNESS_LABELS } from "./harnessicon";
 import { Icon } from "./icons";
 import css from "./agentcard.module.css";
@@ -38,6 +39,7 @@ export interface AgentCardProps {
 
 export function AgentCard(props: AgentCardProps) {
   const { name, job, department, art, harness, model, skills, head, available = true, reason, look = "card", mode = "none", selected = false, onSelect, note } = props;
+  const { platform } = useDevice();
   const shown = skills.slice(0, MOST_SKILLS);
   const more = skills.length - shown.length;
   const pick =
@@ -107,7 +109,7 @@ export function AgentCard(props: AgentCardProps) {
   );
   if (mode === "none" || !available) {
     return (
-      <div className={css.card} data-look={look} data-unavailable={available ? undefined : ""} role="group" aria-label={name}>
+      <div className={css.card} data-look={look} data-platform={platform} data-unavailable={available ? undefined : ""} role="group" aria-label={name}>
         {body}
         {available ? null : <span className={css.soon}>Not available yet</span>}
       </div>
@@ -118,6 +120,7 @@ export function AgentCard(props: AgentCardProps) {
       type="button"
       className={css.card}
       data-look={look}
+      data-platform={platform}
       data-selected={selected || undefined}
       role={mode === "radio" ? "radio" : undefined}
       aria-checked={mode === "radio" ? selected : undefined}

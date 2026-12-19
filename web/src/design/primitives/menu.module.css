@@ -12,6 +12,11 @@
   align-items: center;
 }
 
+/* A select of a plugin's view stands in a column the width of the page: it keeps the width of its list. */
+.field[data-fit]:not([data-inline]) {
+  max-width: var(--layout-popover-width);
+}
+
 .label {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
@@ -320,6 +325,12 @@
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   white-space: nowrap;
+}
+
+/* A state chip at the end of an option keeps its whole word: the label and the detail beside it wrap instead. */
+.itemChip {
+  display: inline-flex;
+  flex: none;
 }
 
 /* Read as the control's name, never drawn. */

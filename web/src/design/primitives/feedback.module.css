@@ -163,15 +163,20 @@
   overflow: hidden;
 }
 
+.dialog[data-size="medium"] {
+  max-width: calc(var(--layout-dialog) * 1.4);
+  overflow: hidden;
+}
+
 /* A wide dialog keeps its title and its buttons in view and scrolls its body. */
-.dialog[data-size="wide"] .dialogBody {
+.dialog[data-size] .dialogBody {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: var(--space-1);
 }
 
-.dialog[data-size="wide"] .dialogBody:focus-visible {
+.dialog[data-size] .dialogBody:focus-visible {
   outline-offset: calc(-1 * var(--border-width-focus));
 }
 

@@ -99,7 +99,11 @@ export function Screen({ title, subtitle, back, aside, large, status, host, view
     </header>
   ) : (
     <header className={css.header}>
-      {back ? <Button label={back.label} icon="chevronLeft" variant="ghost" onPress={back.onPress} /> : null}
+      {back ? (
+        <span className={css.back}>
+          <Button label={back.label} icon="chevronLeft" variant="ghost" size={platform === "pc" ? "sm" : undefined} onPress={back.onPress} />
+        </span>
+      ) : null}
       <div className={css.titles}>
         {focused ? <h1 className={css.title}>{title}</h1> : <h2 className={css.title}>{title}</h2>}
         {subtitle ? <span className={css.subtitle}>{subtitle}</span> : null}
@@ -130,6 +134,8 @@ export interface StackProps {
   align?: "start" | "center" | "end" | "stretch" | "baseline" | undefined;
   justify?: "start" | "center" | "end" | "between" | undefined;
   wrap?: boolean | undefined;
+  /** A form: on the PC the column is no wider than `layout.form` (640 px), on the start edge. The app keeps the full width. */
+  readable?: boolean | undefined;
   children: ReactNode;
 }
 
@@ -144,10 +150,12 @@ const flex = {
 
 /** Flex layout, the same model as React Native: a column by default. */
 export function Stack(props: StackProps) {
-  const { gap = 3, direction = "column", align = "stretch", justify = "start", wrap = false, children } = props;
+  const { gap = 3, direction = "column", align = "stretch", justify = "start", wrap = false, readable = false, children } = props;
+  const { platform } = useDevice();
   return (
     <div
       className={css.stack}
+      data-readable={(readable && platform === "pc") || undefined}
       style={{
         gap: `var(--space-${gap})`,
         flexDirection: direction,

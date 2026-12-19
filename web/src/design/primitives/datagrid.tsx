@@ -22,11 +22,12 @@ export interface DataGridProps {
   sort?: { key: string; asc: boolean } | null | undefined;
   /** Sort by a column; without it no header is a button. */
   onSort?: ((key: string) => void) | undefined;
-  /** Show this many rows and scroll the rest inside the grid, with the header kept in view. */
+  /** On the app: show this many rows and scroll the rest inside the grid, with the header kept in view. The PC's page
+   * scrolls instead, so a page of rows is never a box that scrolls inside a page that scrolls too. */
   visibleRows?: number | undefined;
 }
 
-/** The rows of a dataset or of a query: dense, sortable, scrolling inside itself on every width. */
+/** The rows of a dataset or of a query: dense, sortable, scrolling sideways inside itself on every width. */
 export function DataGrid({ label, columns, rows, sort, onSort, visibleRows }: DataGridProps) {
   const { platform } = useDevice();
   return (
@@ -35,7 +36,7 @@ export function DataGrid({ label, columns, rows, sort, onSort, visibleRows }: Da
         className={css.scroll}
         role="region"
         aria-label={label}
-        style={visibleRows ? { maxHeight: `calc(var(--target-row) * ${visibleRows + 1})` } : undefined}
+        style={visibleRows && platform === "app" ? { maxHeight: `calc(var(--target-row) * ${visibleRows + 1})` } : undefined}
         {...scrollable}
       >
         <table className={css.table} data-touch={platform === "app" || undefined}>
