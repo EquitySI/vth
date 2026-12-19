@@ -46,6 +46,44 @@ def test_annualizing_operators_require_the_keyword() -> None:
     assert len(out.to_list()) == 180
 
 
+def test_a_leading_required_parameter_is_taken_by_position() -> None:
+    df = _panel()
+    by_name = ta.ref(df["close"], symbol="B").to_list()
+    assert ta.ref(df["close"], "B").to_list() == by_name
+    assert ta.cs_top_n(df["close"], 2).to_list() == ta.cs_top_n(df["close"], n=2).to_list()
+    with pytest.raises(TypeError):
+        ta.ref(df["close"], "B", symbol="B")
+    with pytest.raises(TypeError):
+        ta.cs_top_n(df["close"])
+
+
+def test_only_a_required_parameter_before_every_optional_one_is_positional() -> None:
+    for spec in (s for s in _core.ta.list_operators() if "inputs" in s):
+        sig = inspect.signature(getattr(ta, spec["name"]))
+        seen_optional = False
+        for p in spec["params"]:
+            kind = sig.parameters[p["name"]].kind
+            if p["required"] and seen_optional:
+                assert kind is inspect.Parameter.KEYWORD_ONLY, (spec["name"], p["name"])
+            else:
+                assert kind is inspect.Parameter.POSITIONAL_OR_KEYWORD, (spec["name"], p["name"])
+            seen_optional = seen_optional or not p["required"]
+
+
+def test_the_stub_signature_matches_the_runtime_one() -> None:
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(ta.__file__).with_suffix(".pyi").read_text())
+    stubs = {node.name: node.args for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for name in ("ref", "cs_top_n", "ts_realized_vol", "ts_ema"):
+        params = inspect.signature(getattr(ta, name)).parameters.values()
+        keyword_only = [p.name for p in params if p.kind is inspect.Parameter.KEYWORD_ONLY]
+        positional = [p.name for p in params if p.kind is not inspect.Parameter.KEYWORD_ONLY]
+        assert [a.arg for a in stubs[name].args] == positional, name
+        assert [a.arg for a in stubs[name].kwonlyargs] == keyword_only, name
+
+
 def test_unknown_and_misspelled_parameters_raise_config_error_with_the_valid_names() -> None:
     df = _panel()
     with pytest.raises(TypeError):
