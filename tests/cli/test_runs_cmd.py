@@ -778,3 +778,92 @@ def test_cli_delete_refuses_without_yes_then_deletes_with_it(home: Path, db: Pat
         assert conn.execute("SELECT COUNT(*) FROM runs WHERE id=?", (BACKTEST,)).fetchone() == (0,)
     finally:
         conn.close()
+
+
+# ---- UX11-05: runs list --query and where a run ran (ran_on) -------------------------------------
+
+
+def test_list_query_matches_the_id_alpha_dataset_and_profile(
+    vth: Callable[..., Any], db: Path
+) -> None:
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE runs SET alpha='Mom_x', profile='binance_spot' WHERE id=?", (COMPARE,))
+    conn.commit()
+    conn.close()
+    assert [r["id"] for r in _data(vth("list", "--query", "cccc", "--json"))["items"]] == [
+        OPTIMIZATION
+    ]
+    found = _data(vth("list", "--query", "mom_X", "--json"))
+    assert (found["total"], [r["id"] for r in found["items"]]) == (1, [COMPARE])
+    assert _data(vth("list", "--query", "BINANCE", "--json"))["total"] == 1
+    assert _data(vth("list", "--query", "d1", "--json"))["total"] == 3
+    both = _data(vth("list", "--query", "a1", "--kind", "backtest", "--json"))
+    assert [r["id"] for r in both["items"]] == [BACKTEST]
+
+
+@pytest.mark.parametrize("text", ["%", "_", "a%1", "\\"])
+def test_list_query_takes_wildcards_as_plain_text(vth: Callable[..., Any], text: str) -> None:
+    assert _data(vth("list", "--query", text, "--json"))["total"] == 0
+
+
+def test_store_query_is_bound_not_spliced(store: Store) -> None:
+    total, _rows = store.list_runs(query="' OR 1=1 --")
+    assert total == 0
+
+
+def _worker_ran(home: Path, run_id: str, job_id: str, worker: str, name: str | None) -> None:
+    from vector_trading.services.job_registry import JobRegistry
+
+    settings = load_settings({"VT_HOME": str(home)})
+    registry = JobRegistry(settings.data_dir)
+    conn = sqlite3.connect(registry.path)
+    conn.execute(
+        "INSERT INTO jobs (id, caller, origin, command, kind, target, worker_id, placement, "
+        "state, created, result_ref) VALUES (?, 'terminal', 'local', 'backtest', 'stream', ?, "
+        "?, 'named', 'succeeded', '2026-01-01T00:00:00Z', ?)",
+        (job_id, worker, worker, run_id),
+    )
+    conn.commit()
+    conn.close()
+    if name is None:
+        return
+    from vector_trading.services.remote.nodes import node_store
+
+    node = {
+        "id": worker, "name": name, "url": "https://worker.test:8443", "fingerprint": "ab" * 32,
+        "public_key": "key", "device_id": "dev1", "version": "0.1.0", "protocol": 1,
+    }  # fmt: skip
+    node_store(home).add(node, "token")
+
+
+def test_a_run_a_worker_ran_says_where_in_list_and_show(
+    home: Path, vth: Callable[..., Any]
+) -> None:
+    _worker_ran(home, BACKTEST, "jb_0123456789ab", "nd_one", "gpu box")
+    listed = {r["id"]: r for r in _data(vth("list", "--json"))["items"]}
+    expected = {"worker_id": "nd_one", "name": "gpu box", "job_id": "jb_0123456789ab"}
+    assert listed[BACKTEST]["ran_on"] == expected
+    assert "ran_on" not in listed[OPTIMIZATION]  # it ran on the main
+    shown = _data(vth("show", BACKTEST, "--json"))
+    assert shown["run"]["ran_on"] == expected
+    assert "ran_on" not in _data(vth("show", COMPARE, "--json"))["run"]
+    text = vth("show", BACKTEST)
+    assert text.exit_code == 0 and "gpu box (nd_one, job jb_0123456789ab)" in text.stdout
+
+
+def test_a_worker_no_longer_known_is_named_by_its_id(home: Path, vth: Callable[..., Any]) -> None:
+    _worker_ran(home, OPTIMIZATION, "jb_aaaaaaaaaaaa", "nd_gone", None)
+    shown = _data(vth("show", OPTIMIZATION, "--json"))["run"]
+    assert shown["ran_on"] == {
+        "worker_id": "nd_gone",
+        "name": "nd_gone",
+        "job_id": "jb_aaaaaaaaaaaa",
+    }
+
+
+def test_reading_where_runs_ran_creates_no_file(home: Path, vth: Callable[..., Any]) -> None:
+    settings = load_settings({"VT_HOME": str(home)})
+    _data(vth("list", "--json"))
+    _data(vth("show", BACKTEST, "--json"))
+    assert not (settings.data_dir / "jobs.sqlite3").exists()
+    assert not (home / "remote").exists()

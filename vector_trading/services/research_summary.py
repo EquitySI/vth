@@ -123,13 +123,43 @@ def _strategies(conn: sqlite3.Connection, since: str | None, until: str | None) 
     return {"total": total, "created": created, "versions": versions}
 
 
+def _profiles(
+    conn: sqlite3.Connection, since: str | None, until: str | None
+) -> list[dict[str, Any]]:
+    """Each profile in use: the runs of the window that used it and the strategies whose newest
+    version pins it; most runs first."""
+    clause, args = _where(since, until)
+    runs = {
+        row["profile"]: row["n"]
+        for row in conn.execute(
+            f"SELECT profile, COUNT(*) AS n FROM runs WHERE {clause} "  # noqa: S608 - fixed text
+            "AND profile IS NOT NULL AND profile != '' GROUP BY profile",
+            args,
+        ).fetchall()
+    }
+    strategies: dict[str, int] = {}
+    for row in conn.execute(
+        "SELECT json_extract(v.pins_json, '$.profile.id') AS profile FROM strategy_versions v "
+        "WHERE v.version = (SELECT MAX(version) FROM strategy_versions w "
+        "WHERE w.strategy = v.strategy)"
+    ).fetchall():
+        if isinstance(row["profile"], str) and row["profile"]:
+            strategies[row["profile"]] = strategies.get(row["profile"], 0) + 1
+    rows = [
+        {"id": name, "runs": runs.get(name, 0), "strategies": strategies.get(name, 0)}
+        for name in set(runs) | set(strategies)
+    ]
+    return sorted(rows, key=lambda r: (-r["runs"], -r["strategies"], r["id"]))
+
+
 def summary(settings: Settings, since: str | None, until: str | None) -> dict[str, Any]:
     """``vt.research.summary.v1``: the runs, alphas and strategies of the window.
 
     ``since`` and ``until`` are ``created`` texts (``YYYY-MM-DDTHH:MM:SSZ``, both included);
     None leaves that side open. ``alphas.items`` holds each alpha that ran inside the window,
     newest first, with its latest succeeded backtest there (``latest``, null when it has none).
-    ``days`` holds each UTC day with a run, oldest first.
+    ``days`` holds each UTC day with a run, oldest first. ``profiles`` holds each profile a
+    run of the window or a strategy's newest version uses.
     """
     with db.connect(settings) as conn:
         alphas = _alphas(conn, since, until)
@@ -140,4 +170,5 @@ def summary(settings: Settings, since: str | None, until: str | None) -> dict[st
             "alphas": {"ran": len(alphas), "items": alphas},
             "strategies": _strategies(conn, since, until),
             "days": _days(conn, since, until),
+            "profiles": _profiles(conn, since, until),
         }

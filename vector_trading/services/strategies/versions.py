@@ -157,32 +157,58 @@ def _due(pins: Mapping[str, Any]) -> bool:
     return db.now().date() > date.fromisoformat(pins["windows"]["refit_due"])
 
 
-def listing(settings: Settings, paper: list[dict[str, Any]]) -> dict[str, Any]:
-    """``vt.strategies.list.v1``. ``paper`` are the paper sessions of versions."""
+def _head(row: Mapping[str, Any]) -> dict[str, Any]:
+    """What the list shows of one version."""
+    pins = row["pins"]
+    return {
+        "version": row["version"],
+        "created": row["created"],
+        "dataset": pins["data"]["dataset"],
+        "interval": pins["data"]["interval"],
+        "profile": pins["profile"]["id"],
+        "members": len(pins["members"]),
+        "method": pins["settings"]["weights"]["method"],
+        "metrics": pins["metrics"]["out_of_sample"],
+        "warnings": sum(w["severity"] == "warning" for w in pins["warnings"]),
+        "due": _due(pins),
+        "refit_due": pins["windows"]["refit_due"],
+    }
+
+
+def listing(
+    settings: Settings,
+    paper: list[dict[str, Any]],
+    since: str | None = None,
+    until: str | None = None,
+) -> dict[str, Any]:
+    """``vt.strategies.list.v1``. ``paper`` are the paper sessions of versions. Each item's
+    ``fit_in_window`` is its newest version created from ``since`` to ``until`` (``created``
+    texts, both included; ``None`` leaves that side open), or null; ``warnings`` are that fit's
+    and ``refit_due`` the newest version's."""
     items = []
     at = db.stamp(db.now())
     with db.connect(settings) as conn:
         for name, created in db.names(conn):
             found = db.versions(conn, name)
-            newest = found[0]
-            pins = newest["pins"]
+            newest = _head(found[0])
+            inside = next(
+                (
+                    _head(row)
+                    for row in found
+                    if (since is None or row["created"] >= since)
+                    and (until is None or row["created"] <= until)
+                ),
+                None,
+            )
             items.append(
                 {
                     "name": name,
                     "created": created,
                     "versions": len(found),
-                    "newest": {
-                        "version": newest["version"],
-                        "created": newest["created"],
-                        "dataset": pins["data"]["dataset"],
-                        "interval": pins["data"]["interval"],
-                        "profile": pins["profile"]["id"],
-                        "members": len(pins["members"]),
-                        "method": pins["settings"]["weights"]["method"],
-                        "metrics": pins["metrics"]["out_of_sample"],
-                        "warnings": sum(w["severity"] == "warning" for w in pins["warnings"]),
-                        "due": _due(pins),
-                    },
+                    "newest": newest,
+                    "fit_in_window": inside,
+                    "warnings": inside["warnings"] if inside else 0,
+                    "refit_due": newest["refit_due"],
                     "accounts": [
                         {k: a[k] for k in ("account", "environment", "version", "since")}
                         for a in db.accounts_of(conn, name, at)
@@ -195,7 +221,7 @@ def listing(settings: Settings, paper: list[dict[str, Any]]) -> dict[str, Any]:
                     ],
                 }
             )
-    return {"items": items}
+    return {"since": since, "until": until, "items": items}
 
 
 def show(

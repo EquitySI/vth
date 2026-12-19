@@ -134,11 +134,12 @@ def _person_turns_on(env: Env) -> None:
 
 
 def add(app: typer.Typer) -> None:
-    from vector_trading.cli.commands import alphas_setup
+    from vector_trading.cli.commands import alphas_archive, alphas_setup
 
     app.add_typer(alphas_app, name="alphas")
     app.add_typer(editor_app, name="editor")
     alphas_setup.add(alphas_app)
+    alphas_archive.add(alphas_app)
 
     @cmd(alphas_app, "list", "vt.alphas.list.v1", group="alphas")
     def alphas_list(env: Env) -> Result:
@@ -350,11 +351,13 @@ def add(app: typer.Typer) -> None:
         return result
 
     @cmd(alphas_app, "library", "vt.alphas.library.v1", group="alphas")
-    def alphas_library(env: Env) -> Result:
+    def alphas_library(env: Env, since: c.Since = None, until: c.Until = None) -> Result:
         """Every alpha with its run counts and the metrics of its newest backtest."""
         from vector_trading.services import library
 
-        rows = library.library(env.settings, env.store)
+        low = c.created_bound(since, "--since") if since is not None else None
+        high = c.created_bound(until, "--until", end=True) if until is not None else None
+        rows = library.library(env.settings, env.store, low, high)
         shown = []
         for r in rows:
             m = r.get("metrics") or {}
@@ -379,7 +382,8 @@ def add(app: typer.Typer) -> None:
                 ("trades", "Trades", "r"),
             ],
         )
-        return Result("vt.alphas.library.v1", {"items": rows}, text)
+        data = {"since": low, "until": high, "items": rows}
+        return Result("vt.alphas.library.v1", data, text)
 
     @cmd(alphas_app, "pool", "vt.alphas.pool.v1", group="alphas")
     def alphas_pool(

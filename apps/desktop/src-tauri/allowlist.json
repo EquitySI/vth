@@ -8,11 +8,19 @@
     "stream": false
   },
   {
+    "name": "alphas archive",
+    "stream": false
+  },
+  {
     "name": "alphas auto-eval",
     "stream": false
   },
   {
     "name": "alphas delete",
+    "stream": false
+  },
+  {
+    "name": "alphas duplicate",
     "stream": false
   },
   {
@@ -57,6 +65,10 @@
   },
   {
     "name": "alphas suggest-name",
+    "stream": false
+  },
+  {
+    "name": "alphas unarchive",
     "stream": false
   },
   {
@@ -881,6 +893,10 @@
   },
   {
     "name": "strategies method-check",
+    "stream": false
+  },
+  {
+    "name": "strategies method-templates",
     "stream": false
   },
   {

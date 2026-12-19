@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 from typer.testing import CliRunner
 
@@ -399,3 +401,242 @@ def test_a_refused_setup_runs_nothing(home: Path, symbol: str, vth: Callable[...
     )
     assert error["code"] == "CONFIG_ERROR"
     assert [c["kind"] for c in error["details"]["checks"]] == ["bounds"]
+
+
+# ---- UX11-04: the bar, the legs' profile and leverage, no grid, no profile ------------------------
+
+LEGS = """from vector_trading import DataFrame, Series, register_alpha
+
+
+@register_alpha(
+    name="setup_mom",
+    targets=[{{"venue": "binance", "kind": "spot", "symbol": "{symbol}"}}],
+    legs=[{{"target": "t1", "side": "long", "profile": "binance_spot", "leverage": 1}}],
+)
+def setup_mom(df: DataFrame, window: int = 10) -> Series:
+    return df["close"] * 0.0
+"""
+
+RECIPE = """from vector_trading import DataFrame, Series, register_alpha
+
+
+@register_alpha(
+    name="setup_mom",
+    lookback=2,
+    data={{"instruments": ["CLK", "SLOW"], "interval": "60m", {clock}}},
+)
+def setup_mom(df: DataFrame, window: int = 10) -> Series:
+    return df["close"] * 0.0
+"""
+
+
+def _ends(first: datetime, step: timedelta, count: int) -> list[datetime]:
+    return [first + step * (i + 1) for i in range(count)]
+
+
+def _put(home: Path, symbol: str, ends: list[datetime], interval: str) -> None:
+    from vector_trading.services import ohlcv
+
+    close = [100.0 + i * 0.01 for i in range(len(ends))]
+    frame = pl.DataFrame(
+        {
+            "datetime": ends,
+            "symbol": [symbol] * len(ends),
+            "open": close,
+            "high": [c + 1 for c in close],
+            "low": [c - 1 for c in close],
+            "close": close,
+            "volume": [10.0] * len(ends),
+        }
+    )
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    ohlcv.ingest(settings, frame, source="binance", market="spot-usdt", interval=interval)
+
+
+@pytest.fixture
+def clocked(home: Path) -> Path:
+    """CLK: minute bars over three days, 72 bars at 60m. SLOW: daily bars that end at 00:00 of
+    the second, third and fourth day: the first 23 hourly bars have no SLOW bar before them."""
+    day = datetime(2024, 1, 1, tzinfo=UTC)
+    _put(home, "CLK", _ends(day, timedelta(minutes=1), 3 * 1440), "1m")
+    _put(home, "SLOW", _ends(day, timedelta(days=1), 3), "1d")
+    return home
+
+
+def _slow(data: dict[str, Any]) -> dict[str, Any]:
+    return next(d for d in data["spec"]["datasets"] if d["name"] == "SLOW")
+
+
+def test_dropped_bars_are_counted_from_the_clock_and_the_tolerance(
+    clocked: Path, vth: Callable[..., Any]
+) -> None:
+    clock = '"align_to": "CLK", "tolerance_hours": 24'
+    _write(clocked, "setup_mom", RECIPE.format(clock=clock))
+    data = _data(vth("alphas", "setup", "setup_mom", "--json"))
+    slow = _slow(data)
+    assert (slow["alignment"], slow["bar"], slow["dropped_bars"]) == ("as of", "1d", 23)
+    clk = next(d for d in data["spec"]["datasets"] if d["name"] == "CLK")
+    assert clk["dropped_bars"] == 0
+    assert "alignment" not in _kinds(data)
+    tight = '"align_to": "CLK", "tolerance_hours": 4'
+    _write(clocked, "setup_mom", RECIPE.format(clock=tight))
+    # from the second day on, only the 5 hourly bars at most 4 hours after a SLOW bar keep it:
+    # 5 + 5 + 1 of the last 49
+    assert _slow(_data(vth("alphas", "setup", "setup_mom", "--json")))["dropped_bars"] == 23 + 38
+
+
+def test_a_coarser_series_with_no_clock_is_refused_with_its_dropped_bars(
+    clocked: Path, vth: Callable[..., Any]
+) -> None:
+    _write(clocked, "setup_mom", RECIPE.format(clock='"tolerance_hours": 24'))
+    data = _data(vth("alphas", "setup", "setup_mom", "--json"))
+    slow = _slow(data)
+    # 72 hourly bars; the 3 SLOW bar ends fall on 3 of them, the other 69 are dropped
+    assert (slow["alignment"], slow["bar"], slow["dropped_bars"]) == (None, "1d", 69)
+    assert _kinds(data) == ["alignment"]
+    assert data["checks"][0]["text"] == (
+        "SLOW has no alignment rule for the 60m bars: 69 bars would be dropped, never filled "
+        "forward. Declare a clock (align_to) in the code."
+    )
+
+
+def test_bar_lists_the_bars_of_the_data_and_moves_the_warmup(
+    clocked: Path, vth: Callable[..., Any]
+) -> None:
+    clock = '"align_to": "CLK", "tolerance_hours": 12'
+    _write(clocked, "setup_mom", RECIPE.format(clock=clock))
+    data = _data(vth("alphas", "setup", "setup_mom", "--json"))
+    time = data["spec"]["time"]
+    assert time["bar"] == "60m"
+    assert time["bars"] == ["60m", "1m", "5m", "15m", "30m", "120m", "240m", "1d"]
+    assert data["setup"]["bar"] == "60m"
+    coarse = _data(vth("alphas", "setup", "setup_mom", "--bar", "1d", "--json"))
+    assert coarse["setup"]["bar"] == "1d"
+    assert coarse["setup"]["start"] == alpha_setup.first_start(time["data_start"], 2, "1d")
+    assert "warmup" not in _kinds(coarse)
+    wrong = _error(vth("alphas", "setup", "setup_mom", "--bar", "7m", "--json"))
+    assert wrong["code"] == "CONFIG_ERROR" and "7m" in wrong["message"]
+
+
+def test_a_named_dataset_takes_its_own_bar_only(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
+    data = _data(vth("alphas", "setup", "setup_mom", "-d", "panel", "--bar", "60m", "--json"))
+    assert data["spec"]["time"]["bars"] == ["1d"]
+    assert _kinds(data) == ["bar"]
+    assert data["checks"][0]["text"] == "Bar 60m is not one this data can run at. Bars: 1d."
+    assert data["spec"]["datasets"][0]["dropped_bars"] == 0
+
+
+def test_leg_profile_and_leverage_replace_the_declared_ones(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", LEGS.format(symbol=symbol))
+    base = ("alphas", "setup", "setup_mom", "-d", "panel")
+    data = _data(vth(*base, "--json"))
+    assert data["setup"]["legs"] == [{"id": "leg1", "profile": "binance_spot", "leverage": 1.0}]
+    assert _kinds(data) == [] and data["plan"]["cells"] == 1
+    cap = next(p for p in data["spec"]["profiles"] if p["name"] == "binance_spot")["leverage_cap"]
+    high = _data(vth(*base, "--leg-leverage", f"leg1={cap + 1}", "--json"))
+    assert _kinds(high) == ["leverage"]
+    check = high["checks"][0]
+    assert check["reason"] == "above_cap" and check["id"] == "leverage:leg1"
+    moved = _data(vth(*base, "--leg-profile", "leg1=binance_perp", "--json"))
+    assert moved["setup"]["legs"][0]["profile"] == "binance_perp"
+    assert moved["setup"]["profiles"] == ["binance_perp"]
+    assert moved["plan"]["cells"] == 1
+    unknown = _data(vth(*base, "--leg-profile", "leg1=nope", "--json"))
+    assert _kinds(unknown) == ["profile"] and "nope" in unknown["checks"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    ("option", "text"),
+    [
+        (("--leg-profile", "leg9=binance_spot"), "no leg leg9"),
+        (("--leg-leverage", "leg1=0"), "above 0"),
+        (("--leg-leverage", "leg1=inf"), "above 0"),
+        (("--leg-leverage", "leg1"), "LEG=X"),
+    ],
+)
+def test_a_wrong_leg_option_is_a_config_error(
+    home: Path, symbol: str, vth: Callable[..., Any], option: tuple[str, ...], text: str
+) -> None:
+    _write(home, "setup_mom", LEGS.format(symbol=symbol))
+    error = _error(vth("alphas", "setup", "setup_mom", "-d", "panel", *option, "--json"))
+    assert error["code"] == "CONFIG_ERROR" and text in error["message"]
+
+
+def test_a_leg_option_on_an_alpha_without_legs_is_a_config_error(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
+    args = ("alphas", "setup", "setup_mom", "-d", "panel", "--leg-leverage", "leg1=2", "--json")
+    error = _error(vth(*args))
+    assert error["code"] == "CONFIG_ERROR" and "no leg leg1" in error["message"]
+
+
+def test_grid_none_sends_an_empty_grid_and_profile_none_is_refused(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", MOMENTUM.format(symbol=symbol))
+    base = ("alphas", "setup", "setup_mom", "-d", "panel")
+    empty = _data(vth(*base, "--grid", "none", "--mode", "grid", "--json"))
+    assert empty["setup"]["grid"] == {} and empty["plan"]["trials_per_cell"] == 1
+    none = _data(vth(*base, "--profile", "none", "--json"))
+    assert none["setup"]["profiles"] == [] and _kinds(none) == ["profile"]
+    assert none["checks"][0]["text"].startswith("No profile: a run needs at least one.")
+    error = _error(vth(*base, "--profile", "none", "--run", "--json"))
+    assert [c["kind"] for c in error["details"]["checks"]] == ["profile"]
+    mixed = _error(vth(*base, "--grid", "none", "--grid", "window=5..10", "--json"))
+    assert mixed["code"] == "CONFIG_ERROR" and "none" in mixed["message"]
+    mixed = _error(vth(*base, "--profile", "none", "-p", "binance_spot", "--json"))
+    assert mixed["code"] == "CONFIG_ERROR" and "none" in mixed["message"]
+
+
+def test_a_run_at_another_bar_builds_the_recipe_at_that_bar(
+    clocked: Path, vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = '"align_to": "CLK", "tolerance_hours": 12'
+    _write(clocked, "setup_mom", RECIPE.format(clock=clock))
+    sent: list[dict[str, Any]] = []
+
+    def fake(settings: Any, store: Any, request: dict[str, Any], cancel: Any) -> dict[str, Any]:
+        sent.append(request)
+        return {"run_id": f"r{len(sent)}", "metrics": {"sharpe_ratio": 1.0}}
+
+    monkeypatch.setattr("vector_trading.services.backtest.run_backtest", fake)
+    data = _data(vth("alphas", "setup", "setup_mom", "--bar", "120m", "--run", "--json"))
+    assert data["run"]["trials"] == 1 and len(sent) == 1
+    dataset = sent[0]["dataset"]
+    assert dataset == "data_setup_mom" and sent[0]["setup"]["bar"] == "120m"
+    from vector_trading.services import data as data_service
+
+    info = data_service.dataset_info(load_settings({"VT_HOME": str(clocked)}), dataset)
+    assert info["interval"] == "120m"
+
+
+def test_a_leg_profile_path_is_refused_and_never_read(
+    home: Path, symbol: str, vth: Callable[..., Any]
+) -> None:
+    _write(home, "setup_mom", LEGS.format(symbol=symbol))
+    secret = home.parent / "secret.yaml"
+    secret.write_text("market_id: secret_profile\nmax_leverage: 99\n", encoding="utf-8")
+    base = ("alphas", "setup", "setup_mom", "-d", "panel", "--leg-profile", f"leg1={secret}")
+    data = _data(vth(*base, "--json"))
+    assert _kinds(data) == ["profile"] and "secret_profile" not in json.dumps(data)
+    error = _error(vth(*base, "--run", "--json"))
+    assert error["code"] == "CONFIG_ERROR" and "secret_profile" not in json.dumps(error)
+
+
+def test_a_recipe_with_no_data_counts_no_dropped_bars(home: Path, vth: Callable[..., Any]) -> None:
+    clock = '"align_to": "CLK", "tolerance_hours": 4'
+    _write(home, "setup_mom", RECIPE.format(clock=clock))
+    data = _data(vth("alphas", "setup", "setup_mom", "--json"))
+    assert [d["dropped_bars"] for d in data["spec"]["datasets"]] == [0, 0]
+    assert _kinds(data)[:2] == ["installed", "installed"]
+    assert data["spec"]["time"]["bars"] == ["60m"]
+    unaligned = RECIPE.format(clock='"tolerance_hours": 4')
+    _write(home, "setup_mom", unaligned)
+    data = _data(vth("alphas", "setup", "setup_mom", "--bar", "1m", "--json"))
+    assert [d["dropped_bars"] for d in data["spec"]["datasets"]] == [0, 0]

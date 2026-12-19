@@ -1,4 +1,5 @@
-"""Commands no paired phone runs: distributed mode and the agent page (Spec 30 4.2, Spec 28 3.2).
+"""Commands no paired phone runs: distributed mode, research commands the phone has no screen
+for and the agent page (Spec 30 section 4.2, Spec 28 3.2).
 
 Kept apart from ``scopes.py`` so that module stays within its size and imports nothing new.
 """
@@ -24,6 +25,12 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         "nodes reset-id",
         "nodes self",
         "remote rename",
+        # UX11-05: alpha files and strategy texts; strategies never reach the phone (Spec 40
+        # section 10.4).
+        "alphas archive",
+        "alphas duplicate",
+        "alphas unarchive",
+        "strategies method-templates",
     }
 )
 

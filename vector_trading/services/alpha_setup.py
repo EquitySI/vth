@@ -125,13 +125,22 @@ def _dataset(
     }
 
 
-def _instrument_datasets(settings: Settings, recipe: dict[str, Any]) -> list[dict[str, Any]]:
+def _series(settings: Settings) -> list[dict[str, Any]]:
     from vector_trading.services import ohlcv
 
     try:
-        series = ohlcv.catalog(settings)["series"]
+        series: list[dict[str, Any]] = ohlcv.catalog(settings)["series"]
     except Exception:
         series = []
+    return series
+
+
+def _instrument_datasets(
+    settings: Settings, recipe: dict[str, Any], run_bar: str | None
+) -> list[dict[str, Any]]:
+    from vector_trading.services import alpha_setup_align
+
+    series = _series(settings)
     bar = recipe.get("interval", "1d")
     out = []
     for name in recipe["instruments"]:
@@ -147,8 +156,10 @@ def _instrument_datasets(settings: Settings, recipe: dict[str, Any]) -> list[dic
                 max((s["last"] for s in held), default=None),
             )
         )
+    found = alpha_setup_align.dropped(settings, recipe, run_bar or bar, series)
     for row in out:
         row["alignment"] = "as of" if recipe.get("align_to") else None
+        row.update(found.get(row["name"], {}))
     return out
 
 
@@ -171,9 +182,10 @@ def _universe_datasets(settings: Settings, universe: dict[str, Any]) -> list[dic
 
 
 def datasets_of(
-    settings: Settings, declared: dict[str, Any], dataset: str | None
+    settings: Settings, declared: dict[str, Any], dataset: str | None, bar: str | None = None
 ) -> list[dict[str, Any]]:
-    """The data a run reads: the named dataset, else the recipe's instruments or universe."""
+    """The data a run reads: the named dataset, else the recipe's instruments or universe. The
+    instruments' ``dropped_bars`` are counted at ``bar``, the recipe's own when ``None``."""
     recipe = declared["data"]
     if dataset:
         return [_named_dataset(settings, dataset)]
@@ -181,7 +193,7 @@ def datasets_of(
         return []
     if "universe" in recipe:
         return _universe_datasets(settings, recipe["universe"])
-    return _instrument_datasets(settings, recipe)
+    return _instrument_datasets(settings, recipe, bar)
 
 
 # ---- the profiles and targets -----------------------------------------------------------------
@@ -286,9 +298,18 @@ def first_start(data_start: str, warmup_bars: int, bar: str) -> str:
     return day.strftime("%Y-%m-%d")
 
 
-def _time(declared: dict[str, Any], datasets: list[dict[str, Any]]) -> dict[str, Any]:
+def _time(
+    settings: Settings, declared: dict[str, Any], datasets: list[dict[str, Any]], named: bool
+) -> dict[str, Any]:
+    from vector_trading.services import alpha_setup_align
+
     recipe = declared["data"] or {}
-    bar = next((d["bar"] for d in datasets if d["bar"]), None) or recipe.get("interval") or "1d"
+    instruments = not named and "instruments" in recipe
+    bar = (recipe.get("interval") or "1d") if instruments else None
+    bar = bar or next((d["bar"] for d in datasets if d["bar"]), None) or "1d"
+    bars = [bar]
+    if instruments and not declared["legs"]:
+        bars = alpha_setup_align.bars_of(recipe, _series(settings))
     starts = [d["first"] for d in datasets if d["first"]]
     ends = [d["last"] for d in datasets if d["last"]]
     data_start, data_end = (max(starts) if starts else None), (min(ends) if ends else None)
@@ -299,7 +320,7 @@ def _time(declared: dict[str, Any], datasets: list[dict[str, Any]]) -> dict[str,
         "data_end": data_end,
         "start": _day(start),
         "end": _day(recipe.get("end")) or data_end,
-        "bars": [bar],
+        "bars": bars,
         "bar": bar,
         "warmup_bars": warmup,
         "warmup_derived": declared["lookback"] is not None,
@@ -321,11 +342,14 @@ def _param(param: registry.ParamSpec) -> dict[str, Any]:
     }
 
 
-def resolve(settings: Settings, name: str, dataset: str | None = None) -> dict[str, Any]:
+def resolve(
+    settings: Settings, name: str, dataset: str | None = None, bar: str | None = None
+) -> dict[str, Any]:
     """The SPEC of the alpha ``name`` (``vt.alphas.setup.v1``'s ``spec``), read without running
-    it. ``dataset`` names the data of an alpha that has no ``data=`` recipe, or replaces it."""
+    it. ``dataset`` names the data of an alpha that has no ``data=`` recipe, or replaces it;
+    ``bar`` is the bar the datasets' dropped bars are counted at."""
     path, source, declared = locate(settings, name)
-    datasets = datasets_of(settings, declared, dataset)
+    datasets = datasets_of(settings, declared, dataset, bar)
     targets = targets_of(declared, datasets)
     profiles = profiles_of(settings, declared)
     known = [p["name"] for p in profiles]
@@ -350,7 +374,7 @@ def resolve(settings: Settings, name: str, dataset: str | None = None) -> dict[s
         "datasets": datasets,
         "dataset": dataset,
         "targets": targets,
-        "time": _time(declared, datasets),
+        "time": _time(settings, declared, datasets, dataset is not None),
         "legs": list(declared["legs"]),
         "profiles": sorted(profiles, key=lambda p: order.index(p["name"])),
         "chosen_profiles": chosen,
@@ -404,6 +428,37 @@ def _axis(param: dict[str, Any], low: float, high: float) -> list[Any]:
     return [round(v, 12) for v in values]
 
 
+def _legs(spec: dict[str, Any], given: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each leg's id, profile and leverage: the declared ones with what was given."""
+    ids = [leg["id"] for leg in spec["legs"]]
+    unknown = sorted(set(given) - set(ids))
+    if unknown:
+        raise ConfigError(
+            f"alpha '{spec['name']}' has no leg {', '.join(unknown)}. "
+            f"Legs: {', '.join(ids) or 'none'}."
+        )
+    out = []
+    for leg in spec["legs"]:
+        mine = given.get(leg["id"], {})
+        leverage = float(mine.get("leverage", leg["leverage"]))
+        if not math.isfinite(leverage) or leverage <= 0:
+            raise ConfigError(f"leg {leg['id']}: leverage must be a number above 0.")
+        out.append(
+            {"id": leg["id"], "profile": mine.get("profile", leg["profile"]), "leverage": leverage}
+        )
+    return out
+
+
+def _start(spec: dict[str, Any], bar: str) -> str | None:
+    """The first start at ``bar``: the later of the SPEC's and the first with the warmup filled."""
+    time = spec["time"]
+    if bar == time["bar"] or not time["data_start"]:
+        start: str | None = time["start"]
+        return start
+    first = first_start(time["data_start"], time["warmup_bars"], bar)
+    return max(time["start"] or first, first)
+
+
 def setup_of(
     spec: dict[str, Any],
     *,
@@ -413,9 +468,12 @@ def setup_of(
     end: str | None = None,
     profiles: list[str] | None = None,
     symbols: list[str] | None = None,
+    bar: str | None = None,
+    legs: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A setup of ``spec``: the defaults with what was given. ``grid`` maps a parameter to its
-    range; a parameter the code gives a grid starts with that one when ``grid`` is ``None``."""
+    range; a parameter the code gives a grid starts with that one when ``grid`` is ``None``.
+    ``legs`` maps a leg id to a ``profile`` or ``leverage`` that replaces the declared one."""
     if grid is None:
         grid = {
             p["name"]: (p["grid_from"], p["grid_to"])
@@ -425,15 +483,20 @@ def setup_of(
     unknown = sorted(set(grid) - {p["name"] for p in spec["params"]})
     if unknown:
         raise ConfigError(f"--grid names {', '.join(unknown)}, which is not a parameter.")
+    if bar is not None:
+        bar_seconds(bar)
+    bar = bar or spec["time"]["bar"]
+    leg_setup = _legs(spec, legs or {})
+    chosen = list(dict.fromkeys(leg["profile"] for leg in leg_setup)) or spec["chosen_profiles"]
     return {
         "values": _values(spec, values or {}),
         "grid": {k: (float(v[0]), float(v[1])) for k, v in grid.items()},
-        "start": start or spec["time"]["start"],
+        "start": start or _start(spec, bar),
         "end": end or spec["time"]["end"],
-        "profiles": list(dict.fromkeys(profiles))
-        if profiles is not None
-        else list(spec["chosen_profiles"]),
+        "bar": bar,
+        "profiles": list(dict.fromkeys(profiles)) if profiles is not None else list(chosen),
         "symbols": list(symbols) if symbols else list(spec["symbols"]),
+        "legs": leg_setup,
     }
 
 
@@ -480,7 +543,7 @@ def cells(spec: dict[str, Any], setup: dict[str, Any]) -> list[dict[str, str]]:
     """The cells of the matrix, ``{key, symbol, profile}``: each symbol under each profile; an
     alpha with legs is one cell whose profile joins the legs' own."""
     if spec["legs"]:
-        profile = " + ".join(leg["profile"] for leg in spec["legs"])
+        profile = " + ".join(leg["profile"] for leg in setup.get("legs") or spec["legs"])
         return [
             {
                 "key": f"{setup['symbols'][0]}|{profile}",
