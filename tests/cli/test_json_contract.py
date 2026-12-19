@@ -563,6 +563,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "chat sessions harness": (("nope", "--harness", "claude"), None),
     "chat search": (("momentum",), None),
     "chat send": (("nope", "hello"), None),
+    "chat files add": (("nope", "-", "--name", "a.txt"), "hello"),
+    "chat pictures": (("nope",), None),
     "remote pair": (("--ttl", "60"), None),
     "remote devices": ((), None),
     "remote revoke": (("nope",), None),

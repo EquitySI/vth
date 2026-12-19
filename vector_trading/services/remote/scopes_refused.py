@@ -33,6 +33,11 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         "strategies method-templates",
         # UX11-14: a sign-in with typed credentials stays at the main's own console.
         "connectors test",
+        # UX11-38: attaching a file sends its content to a model provider, and the agent's
+        # pictures stay on the PC; both are a person's act at the PC (`chat send --file` is
+        # outside the phone's `chat send` options too).
+        "chat files add",
+        "chat pictures",
     }
 )
 

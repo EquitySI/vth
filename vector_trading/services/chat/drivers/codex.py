@@ -138,6 +138,24 @@ def _window(value: Any) -> int | None:
 
 
 ASSISTANT_ITEM_TYPES = frozenset({"agent_message", "AgentMessage", "assistant_text", "assistant"})
+#: Attached files codex takes as ``--image``: the picture types of ``services/chat/files.py``.
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+
+
+def _image_words(files: list[Path]) -> list[str]:
+    """``--image=<path>`` for each attached picture; codex reads other files by their path.
+
+    The ``=`` form keeps the prompt from being read as one more image, and codex splits the
+    value at commas, so a path with a comma is refused.
+    """
+    words = []
+    for path in files:
+        if path.suffix.lower() not in _IMAGE_SUFFIXES:
+            continue
+        if "," in str(path):
+            raise ConfigError(f"codex cannot take a picture whose path has a comma: {path.name}")
+        words.append(f"--image={path}")
+    return words
 
 
 def _get_configured_default_model() -> str | None:
@@ -157,6 +175,8 @@ def _get_configured_default_model() -> str | None:
 
 class CodexDriver(Driver):
     """Driver for the Codex (codex) coding agent CLI."""
+
+    accepts_files = True
 
     def __init__(self, timeout: float | None = None) -> None:
         self.name = "codex"
@@ -458,12 +478,14 @@ class CodexDriver(Driver):
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt via codex exec / codex exec resume."""
         model = request.model or self.default_model
+        images = _image_words(request.files)
 
         if request.conversation_id:
             argv = [
                 binary_path,
                 "exec",
                 "resume",
+                *images,
                 "--json",
                 "--skip-git-repo-check",
             ]
@@ -475,7 +497,7 @@ class CodexDriver(Driver):
                 argv.extend(request.extra_args)
             argv.extend([request.conversation_id, prompt_word(request.prompt)])
         else:
-            argv = [binary_path, "exec", "--json", "--skip-git-repo-check"]
+            argv = [binary_path, "exec", *images, "--json", "--skip-git-repo-check"]
             if model:
                 argv.extend(["-m", model])
             if request.reasoning:

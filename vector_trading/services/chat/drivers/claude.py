@@ -99,6 +99,7 @@ class ClaudeDriver(Driver):
     """Driver for the Claude Code (claude) agent CLI."""
 
     instruction_file = "CLAUDE.md"
+    accepts_files = True
 
     def __init__(self) -> None:
         self.name = "claude"
@@ -238,6 +239,9 @@ class ClaudeDriver(Driver):
             argv.extend(["--effort", request.reasoning])
         if request.conversation_id:
             argv.extend(["--resume", request.conversation_id])
+        # The folder of the attached files, so the Read tool may open the paths the prompt names.
+        for folder in sorted({str(path.parent) for path in request.files}):
+            argv.extend(["--add-dir", folder])
         argv.extend(["--verbose", "--output-format", "stream-json", "--include-partial-messages"])
         if request.extra_args:
             argv.extend(request.extra_args)
