@@ -173,3 +173,76 @@ def test_line_one_names_the_side_of_the_resolved_position_mode(
     assert _side(assumptions) == side, assumptions[0]
     resolved = "LONG_ONLY" if mode else "LONG_SHORT"
     assert f"position mode {resolved} and" in _risk_line(assumptions)
+
+
+# -- an alpha that prints (BACK-39) -------------------------------------------------------------
+
+LOUD = "loud: evaluating the alpha"
+LOUD_SOURCE = f'''from vector_trading import DataFrame, Series, register_alpha
+
+
+@register_alpha("loud_momentum", description="Prints while it runs")
+def loud_momentum(df: DataFrame, lookback: int = 20) -> Series:
+    print("{LOUD}")
+    return (df["close"].pct_change(lookback) > 0.0) * 1.0
+'''
+LOUD_ARGS = ("backtest", "-a", "loud_momentum", "-d", "sample_panel")
+
+
+@pytest.fixture
+def loud(ready: Callable[..., Out], vt_home: Path) -> Callable[..., Out]:
+    (vt_home / "alphas" / "loud_momentum.py").write_text(LOUD_SOURCE, encoding="utf-8")
+    return ready
+
+
+def test_what_the_alpha_prints_goes_to_stderr_and_json_stays_one_document(
+    loud: Callable[..., Out],
+) -> None:
+    out = loud(*LOUD_ARGS, "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    assert out.stdout.count("\n") == 1 and out.json()["ok"] is True
+    assert LOUD not in out.stdout
+    assert LOUD in out.stderr
+
+
+def test_ndjson_lines_stay_json_when_the_alpha_prints(loud: Callable[..., Out]) -> None:
+    out = loud(*LOUD_ARGS, "--ndjson")
+    assert out.code == 0, out.stderr + out.stdout
+    events = out.lines()
+    assert events[-1]["event"] == "result"
+    assert LOUD in out.stderr
+
+
+def test_the_text_output_has_no_printed_line(loud: Callable[..., Out]) -> None:
+    out = loud(*LOUD_ARGS, "--no-save")
+    assert out.code == 0, out.stderr + out.stdout
+    assert LOUD not in out.stdout
+    assert out.stdout.rstrip("\n").split("\n")[-1] == "run (not saved)"
+
+
+def test_stdout_is_restored_after_the_alpha_ran(loud: Callable[..., Out]) -> None:
+    import sys
+
+    before = sys.stdout
+    assert loud(*LOUD_ARGS, "--json").code == 0
+    assert sys.stdout is before
+
+
+def test_a_real_process_prints_one_json_document(vt_home: Path, loud: Callable[..., Out]) -> None:
+    """The whole command in its own process, so file descriptor 1 is the real stdout."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    env["VT_HOME"] = str(vt_home)
+    done = subprocess.run(
+        [sys.executable, "-c", "from vector_trading.cli.main import main; main()",
+         *LOUD_ARGS, "--json"],
+        capture_output=True, text=True, env=env, timeout=600, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count("\n") == 1
+    assert json.loads(done.stdout)["schema"] == "vt.backtest.v1"
+    assert LOUD in done.stderr
