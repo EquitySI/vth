@@ -39,6 +39,12 @@
   position: relative;
 }
 
+/* The section's tabs the shell draws straight in the view, at its whole width: the view has no side padding for the
+   strip to take back, so the strip keeps its margins at 0 and never scrolls the page sideways. */
+.view > nav:first-child {
+  margin-inline: 0;
+}
+
 .dock {
   background: var(--color-bg-surface);
   border-inline-start: var(--border-width-thin) solid var(--color-border-default);

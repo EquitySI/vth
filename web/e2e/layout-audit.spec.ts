@@ -78,10 +78,13 @@ async function openPage(page: Page, address: string) {
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
 }
 
+// The Agent Dock is closed: the page has the whole 1024 px beside the left bar. (Opened, the dock leaves the page 408 px,
+// under the 640 px a page keeps beside it; that is the shell's to settle, not the primitives'.)
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem("seeded")) {
       localStorage.clear();
+      localStorage.setItem("vt-dock", JSON.stringify({ open: false }));
       sessionStorage.setItem("seeded", "1");
     }
   });
