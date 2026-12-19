@@ -23,6 +23,8 @@ from vector_trading.services.settings import Settings
 #: A dataset id. ``\Z`` ends it, so ``match`` also refuses a trailing newline; use ``fullmatch``.
 ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 REQUIRED = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
+#: How a text time starts: an ISO 8601 day, ``YYYY-MM-DD``.
+_ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 
 
 def _migrate(settings: Settings) -> None:
@@ -54,9 +56,49 @@ def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
             # One read of the whole file: Polars opens a path twice (footer, then data), and a
             # live feed may replace the file in between.
             return pl.read_parquet(io.BytesIO(path.read_bytes()))
-        return pl.read_csv(path)
+        frame = pl.read_csv(path)
     except Exception as exc:
         raise data_errors.unreadable(shown, path, exc, "Check that it is a valid file.") from exc
+    return with_utc_times(frame)
+
+
+def with_utc_times(frame: pl.DataFrame) -> pl.DataFrame:
+    """``frame`` with a text ``datetime`` column read as UTC times, as the Rust panel reads it.
+
+    A CSV holds its times as text. One format for the whole column is read by Polars; a column
+    that mixes formats is read cell by cell (ISO 8601: a date, or a date and a time; without an
+    offset a time is UTC). A column with a cell that is not a time stays text, so the rules that
+    check a panel still name that cell.
+    """
+    if "datetime" not in frame.columns or frame["datetime"].dtype != pl.String:
+        return frame
+    column = frame["datetime"]
+    try:
+        times = column.str.to_datetime(time_zone="UTC").cast(pl.Datetime("ns", "UTC"))
+    except pl.exceptions.PolarsError:
+        texts = column.to_list()
+        cells = [_cell_time(text) for text in texts]
+        if any(cell is None and text for cell, text in zip(cells, texts, strict=True)):
+            return frame
+        try:
+            times = pl.Series("datetime", cells, dtype=pl.Datetime("ns", "UTC"))
+        except (OverflowError, pl.exceptions.PolarsError):
+            return frame  # past the years nanoseconds hold: the panel rules say so
+    if times.null_count() != column.null_count():
+        return frame
+    return frame.with_columns(times)
+
+
+def _cell_time(text: str | None) -> datetime | None:
+    """One text time as UTC, or ``None`` when it is empty or not an ISO 8601 date or time."""
+    text = (text or "").strip()
+    if not _ISO_DAY.match(text):
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
 
 
 #: A file up to this size is hashed whole (Spec 14 section 5).
@@ -284,10 +326,33 @@ def load_panel(
     try:
         panel = data_cache.load(path, symbols or None, first, last)
     except DataError as exc:
-        if "python_only" not in exc.details:  # else a type only Python's Polars holds
+        if "python_only" in exc.details:  # a type only Python's Polars holds
+            panel = to_panel(read_frame(settings, dataset_id, symbols, start, end))
+        elif path.suffix == ".csv" and str(exc).startswith(_MIXED_TIMES):
+            panel = _mixed_times(exc, settings, dataset_id, symbols, start, end)
+        else:
             raise
-        panel = to_panel(read_frame(settings, dataset_id, symbols, start, end))
     return panel.slice_time()
+
+
+#: How the Rust read starts its error for text times that are not of one format.
+_MIXED_TIMES = "cannot read column 'datetime' as times"
+
+
+def _mixed_times(
+    refused: DataError,
+    settings: Settings,
+    dataset_id: str,
+    symbols: list[str] | None,
+    start: str | None,
+    end: str | None,
+) -> Any:
+    """The panel of a CSV whose times the Rust read refused, read here cell by cell; when this
+    read fails too, the Rust error stands."""
+    try:
+        return to_panel(read_frame(settings, dataset_id, symbols, start, end))
+    except Exception:
+        raise refused from None
 
 
 def _at(text: str) -> datetime:

@@ -716,3 +716,79 @@ def test_a_csv_beside_a_parquet_answers_the_parquet_facts(settings: Settings) ->
         "keep.parquet": GOOD[".parquet"],
         **_beside(settings.home),
     }
+
+
+# ---- BACK-10: the text times of a CSV read as UTC ------------------------------------------
+
+TEXT_CSV = "datetime,symbol,open,high,low,close,volume\n" + "".join(
+    f"{when},AAA,1,2,0.5,1.5,{n}\n"
+    for n, when in enumerate(
+        [
+            "2026-03-02",  # a day: its midnight in UTC
+            "2026-03-02T01:00:00Z",
+            "2026-03-02 02:00:00",  # no offset: UTC
+            "2026-03-02T10:00:00+07:00",
+            "2026-03-02T04:00:00.5Z",
+        ]
+    )
+)
+TEXT_TIMES = [
+    datetime(2026, 3, 2, 0, 0, tzinfo=UTC),
+    datetime(2026, 3, 2, 1, 0, tzinfo=UTC),
+    datetime(2026, 3, 2, 2, 0, tzinfo=UTC),
+    datetime(2026, 3, 2, 3, 0, tzinfo=UTC),
+    datetime(2026, 3, 2, 4, 0, 0, 500_000, tzinfo=UTC),
+]
+
+
+def test_a_csv_of_one_text_format_reads_as_utc_times(settings: Settings) -> None:
+    data.save_upload(settings, "d", "x.csv", GOOD[".csv"])
+    frame = data.read_frame(settings, "d")
+    assert frame["datetime"].dtype == pl.Datetime("ns", "UTC")
+    assert frame["datetime"].to_list() == _panel(30)["datetime"].to_list()
+
+
+def test_a_csv_that_mixes_text_formats_is_read_cell_by_cell(settings: Settings) -> None:
+    info = data.save_upload(settings, "d", "x.csv", TEXT_CSV.encode())
+    assert (info["rows"], info["start"], info["end"]) == (
+        5, "2026-03-02T00:00:00Z", "2026-03-02T04:00:00Z"
+    )  # fmt: skip
+    frame = data.read_frame(settings, "d")
+    assert frame["datetime"].dtype == pl.Datetime("ns", "UTC")
+    assert frame["datetime"].to_list() == TEXT_TIMES
+    cut = data.read_frame(settings, "d", start="2026-03-02T01:30:00Z", end="2026-03-02T03:00:00Z")
+    assert cut["volume"].to_list() == [2, 3]
+    data_cache.clear()
+    panel = data.load_panel(settings, "d")  # the Rust read refuses the mix; this read takes it
+    assert len(panel) == 5
+    assert data.bars(settings, "d", "AAA")["datetime"][-1] == "2026-03-02T04:00:00Z"
+
+
+def test_a_csv_with_a_cell_that_is_not_a_time_is_still_refused(settings: Settings) -> None:
+    bad = TEXT_CSV.replace("2026-03-02T01:00:00Z", "yesterday").encode()
+    with pytest.raises(pl.exceptions.PolarsError, match="yesterday"):
+        data.save_upload(settings, "d", "x.csv", bad)
+    assert not (settings.data_dir / "d.csv").exists()
+    (settings.data_dir / "d.csv").write_bytes(bad)  # placed by hand: the text stays text
+    frame = data.read_frame(settings, "d")
+    assert frame["datetime"].dtype == pl.String
+    assert "yesterday" in frame["datetime"].to_list()
+    data_cache.clear()
+    with pytest.raises(DataError, match="cannot read column 'datetime' as times"):
+        data.load_panel(settings, "d")  # the Rust error stands
+
+
+def test_integer_times_of_a_csv_stay_nanoseconds(settings: Settings) -> None:
+    ns = int(START.timestamp()) * 1_000_000_000
+    content = f"datetime,symbol,open,high,low,close,volume\n{ns},AAA,1,1,1,1,1\n".encode()
+    data.save_upload(settings, "d", "x.csv", content)
+    frame = data.read_frame(settings, "d")
+    assert frame["datetime"].dtype == pl.Int64
+    assert frame["datetime"].to_list() == [ns]
+    assert data.dataset_info(settings, "d")["start"] == "2026-01-01T00:01:00Z"
+
+
+def test_a_preview_of_a_csv_gives_times_not_text(settings: Settings) -> None:
+    data.save_upload(settings, "d", "x.csv", TEXT_CSV.encode())
+    rows = data.preview(settings, "d", None, 2)["rows"]
+    assert [row[0] for row in rows] == TEXT_TIMES[:2]
