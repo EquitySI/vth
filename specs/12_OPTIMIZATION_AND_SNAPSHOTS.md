@@ -225,7 +225,7 @@ def optimize(
 | Eligibility | A step with fewer than `min_trades` fills in the training period, or with a `null` objective, is `eligible = false` and ranked after all eligible steps. |
 | Ties | Broken by step index, so ranking is deterministic. |
 | Errors | An exception inside one combination is caught, stored in the step's `error` field, and the sweep continues. |
-| Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. |
+| Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. A walk-forward run checks the first combination and every set a fold chooses, each on its own test fold (the panel up to the fold's last test bar) before that fold's test. |
 | Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (the Python bytecode holds the GIL; every `Series` method releases it) and runs the ledger (no GIL). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Scaling is limited by the share of time spent in Python bytecode ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Artifacts | Equity and trades are stored for the top `top_k_artifacts` steps (both periods). |
 | Progress | The callback receives `(done, total, step_summary)`. The CLI turns it into a progress bar or NDJSON events. |

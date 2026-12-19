@@ -3,6 +3,7 @@ changes, reproduce and refit, the source store and the runs a version names."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 from collections.abc import Iterator
@@ -13,11 +14,16 @@ from typing import Any
 import polars as pl
 import pytest
 from test_strategy_fit import ALPHAS, alone, make_home, small_request, write_alpha
+from typer.testing import CliRunner
 
+from vector_trading.cli.main import app
 from vector_trading.errors import StoreError
 from vector_trading.host import registry
-from vector_trading.services import alpha_sources
+from vector_trading.services import alpha_sources, book_run, strategy_run
 from vector_trading.services import alphas as alpha_service
+from vector_trading.services import backtest as backtest_service
+from vector_trading.services import book as book_service
+from vector_trading.services import check as check_service
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 from vector_trading.services.strategies import panel, versions
@@ -287,3 +293,117 @@ def test_the_rows_fingerprint_covers_each_number_column(saved: tuple[Any, ...]) 
     )
 
     assert panel.rows_fingerprint(changed) != panel.rows_fingerprint(bars)
+
+
+# -- a version as the leg of a book (Spec 10 section 13.2) --------------------------------------
+
+
+def _strategy_book(settings: Settings, **leg: Any) -> dict[str, Any]:
+    """A book of one leg that runs ``blend@1`` on its pinned dataset and profile, with the
+    simulation settings the version pins, over every bar of the dataset (a daily bar ends at
+    midnight after its day)."""
+    pins = versions.row_of(settings, "blend@1")["pins"]
+    ends = sorted(set(pl.read_parquet(_data(settings))["datetime"].to_list()))
+    days = [end - timedelta(days=1) for end in (ends[0], ends[-1])]
+    pinned = pins["backtest"]
+    return {
+        "name": "strategy_book",
+        "currency": pins["profile"]["content"]["currency"],
+        "initial_cash": pinned["initial_cash"],
+        "interval": "1d",
+        "start": days[0].date().isoformat(),
+        "end": days[-1].date().isoformat(),
+        **{k: pinned[k] for k in book_service.SETTING_KEYS if pinned.get(k) is not None},
+        "legs": [
+            {
+                "id": "core",
+                "profile": "binance_spot",
+                "dataset": "daily",
+                "strategy": "blend@1",
+                "weight": 1.0,
+                **leg,
+            }
+        ],
+    }
+
+
+def test_a_version_runs_as_the_leg_of_a_book_as_it_runs_alone(
+    saved: tuple[Any, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, store, _, version = saved
+    checked: list[str] = []
+    real = check_service.precheck
+
+    def precheck(*args: Any, **kwargs: Any) -> Any:
+        checked.append(args[1]["alpha"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(check_service, "precheck", precheck)
+    booked = book_run.run_book(settings, store, _strategy_book(settings))
+    members = [m["alpha"] for m in version["members"]]
+    assert checked == sorted(members), "every member is pre-checked on the leg's bars"
+    checked.clear()
+    alone = backtest_service.run_backtest(settings, store, {"strategy": "blend@1"})
+
+    assert checked == sorted(members)
+    leg = booked["book"]["legs"][0]
+    assert leg["alpha"] == "blend@1" and leg["profile"] == "binance_spot"
+    assert leg["dataset"] == "daily" and leg["metrics"] == booked["book"]["metrics"]
+    assert booked["diagnostics"]["checked"] is True
+    assert booked["diagnostics"]["check_bars"] == alone["diagnostics"]["check_bars"]
+    assert leg["fills"] == alone["trades_count"] > 0
+    for key, value in alone["metrics"].items():
+        assert booked["metrics"][key] == pytest.approx(value, rel=1e-9, abs=1e-12), key
+    inputs = (store.run_inputs(booked["run_id"]) or {})["legs"][0]
+    assert inputs["alpha"] == "blend@1"
+    assert inputs["source_sha"] == strategy_run.load(settings, "blend@1").source_hash
+
+
+STRATEGY_REFUSALS = [
+    ("profile", {"profile": "vn_stock_hose"}, "legs[0].profile",
+     "must be the profile of blend@1, 'binance_spot'"),
+    ("dataset", {"dataset": "other"}, "legs[0].dataset",
+     "must be the dataset of blend@1, 'daily'"),
+    ("version", {"strategy": "blend@9"}, "legs[0].strategy", "has no version 9"),
+    ("risk", {"risk": {"max_gross_leverage": 0.5}}, "legs[0].risk", "pins its risk settings"),
+    ("params", {"params": {"n": 1}}, "legs[0].params", "takes no params"),
+    ("alpha", {"alpha": "fit_trend"}, "legs[0].strategy", "one of alpha, strategy and hedge"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("change", "field", "message"),
+    [pytest.param(c, f, m, id=i) for i, c, f, m in STRATEGY_REFUSALS],
+)
+def test_a_strategy_leg_may_not_change_what_its_version_pins(
+    saved: tuple[Any, ...], change: dict[str, Any], field: str, message: str
+) -> None:
+    settings = saved[0]
+    _, problems = book_service.check(settings, _strategy_book(settings, **change))
+    assert any(p["field"] == field and message in p["message"] for p in problems), problems
+
+
+def test_a_strategy_leg_takes_its_version_s_risk(saved: tuple[Any, ...]) -> None:
+    settings = saved[0]
+    pinned = versions.row_of(settings, "blend@1")["pins"]["risk"]
+    risk = {k: v for k, v in pinned.items() if v is not None}
+    for book in (_strategy_book(settings), _strategy_book(settings, risk=risk)):
+        prepared, problems = book_service.check(settings, book)
+        assert problems == []
+        assert book_service.core_legs(prepared, {})[0]["risk"] == risk
+
+
+def test_backtest_book_json_runs_a_strategy_leg(saved: tuple[Any, ...]) -> None:
+    settings = saved[0]
+    book = json.dumps(_strategy_book(settings))
+    home = str(settings.home)
+    result = CliRunner().invoke(
+        app, ["backtest", "--book-json", book, "--validate", "--json", "--home", home]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"] == {"ok": True, "problems": []}
+    result = CliRunner().invoke(app, ["backtest", "--book-json", book, "--json", "--home", home])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["saved"] is True and data["book"]["legs"][0]["alpha"] == "blend@1"
+    assert data["dataset"] == "daily" and data["profile"] == "binance_spot"

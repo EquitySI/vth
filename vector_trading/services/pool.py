@@ -23,29 +23,33 @@ from vector_trading.services.store import Store
 
 YEAR = 252  # trading days a year used for the pool's Sharpe and annual return
 MAX_POOL = 40
+#: The pool's own column names: the date and the pool's return. An alpha name is lower case
+#: (``registry.NAME_RE``), so it is never one of them.
+DAY = "#day"
+POOL = "#pool"
 
 
 def _daily(store: Store, run_id: str) -> pl.DataFrame | None:
-    """``d`` (UTC date) and ``r`` (daily return) of a run's equity curve."""
+    """``DAY`` (UTC date) and ``r`` (daily return) of a run's equity curve."""
     series = store.get_series(run_id, "equity")
     if not series or not series.get("datetime"):
         return None
     frame = (
         pl.DataFrame({"t": series["datetime"], "e": series["equity"]})
-        .with_columns(pl.col("t").str.to_datetime(time_zone="UTC").dt.date().alias("d"))
-        .group_by("d", maintain_order=True)
+        .with_columns(pl.col("t").str.to_datetime(time_zone="UTC").dt.date().alias(DAY))
+        .group_by(DAY, maintain_order=True)
         .agg(pl.col("e").last())
-        .sort("d")
+        .sort(DAY)
         .with_columns(pl.col("e").pct_change().alias("r"))
         .drop_nulls("r")
     )
-    return frame.select("d", "r") if frame.height else None
+    return frame.select(DAY, "r") if frame.height else None
 
 
 def _wide(frames: dict[str, pl.DataFrame]) -> pl.DataFrame:
     long = pl.concat([f.with_columns(pl.lit(name).alias("name")) for name, f in frames.items()])
-    wide = long.pivot(on="name", index="d", values="r").sort("d")
-    return wide.select("d", *frames)
+    wide = long.pivot(on="name", index=DAY, values="r").sort(DAY)
+    return wide.select(DAY, *frames)
 
 
 def _pairs(wide: pl.DataFrame, left: list[str], right: list[str]) -> list[list[Any]]:
@@ -71,10 +75,11 @@ def _clean(value: Any) -> float | None:
 
 
 def _sharpe(ret: pl.Series) -> float | None:
-    mean, std = ret.mean(), ret.std()
-    if mean is None or std is None or float(std) == 0.0:  # type: ignore[arg-type]
+    """The annual Sharpe; None when the std is 0 or float rounding (``_vol``)."""
+    mean, std = ret.mean(), _vol(ret)
+    if mean is None or not std:
         return None
-    return _clean(float(mean) / float(std) * math.sqrt(YEAR))  # type: ignore[arg-type]
+    return _clean(float(mean) / std * math.sqrt(YEAR))  # type: ignore[arg-type]
 
 
 def _stats(ret: pl.Series, curve: pl.Series, dates: pl.Series) -> dict[str, Any]:
@@ -128,18 +133,18 @@ def build(
     rivals = {n: r for n, r in latest.items() if n not in members} if suggest else {}
     rival_frames = {n: f for n in rivals if (f := _daily(store, rivals[n]["id"])) is not None}
     wide = _wide({**frames, **rival_frames})
-    inner = wide.select("d", *members)
-    pooled = inner.select(pl.mean_horizontal(*members).alias("pool"), "d").drop_nulls("pool")
-    ret = pooled["pool"]
+    inner = wide.select(DAY, *members)
+    pooled = inner.select(pl.mean_horizontal(*members).alias(POOL), DAY).drop_nulls(POOL)
+    ret = pooled[POOL]
     curve = (1 + ret).cum_prod() - 1
     result_curves = inner.with_columns(
         *[((1 + pl.col(m).fill_null(0.0)).cum_prod() - 1).alias(m) for m in members]
     ).join(
-        pooled.with_columns(((1 + pl.col("pool")).cum_prod() - 1).alias("pool")),
-        on="d",
+        pooled.with_columns(((1 + pl.col(POOL)).cum_prod() - 1).alias(POOL)),
+        on=DAY,
         how="left",
     )
-    result_curves = result_curves.with_columns(pl.col("pool").forward_fill().fill_null(0.0))
+    result_curves = result_curves.with_columns(pl.col(POOL).forward_fill().fill_null(0.0))
     matrix = _pairs(inner, members, members)
     own = {m: frames[m] for m in members}
     out: dict[str, Any] = {
@@ -148,18 +153,18 @@ def build(
         "missing": missing,
         "matrix": [[c["r"] for c in row] for row in matrix],
         "counts": [[c["n"] for c in row] for row in matrix],
-        "dates": [str(d) for d in result_curves["d"]],
+        "dates": [str(d) for d in result_curves[DAY]],
         "curves": {m: [_clean(v) for v in result_curves[m]] for m in members},
         "pool": {
-            "curve": [_clean(v) for v in result_curves["pool"]],
-            **_stats(ret, curve, pooled["d"]),
+            "curve": [_clean(v) for v in result_curves[POOL]],
+            **_stats(ret, curve, pooled[DAY]),
         },
         "members": [
             {
                 "alpha": m,
                 "run": chosen[m],
                 "days": own[m].height,
-                "total_return": float((1 + own[m]["r"]).product() - 1),
+                "total_return": _clean((1 + own[m]["r"]).product() - 1),
                 "sharpe": _sharpe(own[m]["r"]),
                 "mean_abs_corr": _mean_abs(matrix, i),
             }
@@ -168,10 +173,10 @@ def build(
         "suggestions": [],
     }
     if rival_frames and ret.len() > 1:
-        wide_pool = wide.join(pooled.select("d", "pool"), on="d", how="left")
+        wide_pool = wide.join(pooled.select(DAY, POOL), on=DAY, how="left")
         rv = list(rival_frames)
         against = _pairs(wide_pool, rv, members)
-        with_pool = _pairs(wide_pool, rv, ["pool"])
+        with_pool = _pairs(wide_pool, rv, [POOL])
         rows = []
         for k, name in enumerate(rv):
             rs = [c["r"] for c in against[k] if c["r"] is not None]
@@ -351,7 +356,13 @@ def _diversification(wide: pl.DataFrame, w: dict[str, float]) -> dict[str, Any]:
     stds = [_vol(both[m]) for m in members]
     pstd = _vol(port, float(size.mean()))  # type: ignore[arg-type]
     if any(s is None for s in stds) or pstd is None:
-        out["reason"] = "the combined return does not move on the shared days (volatility 0)"
+        out["reason"] = "a volatility is not defined on the shared days"
+        return out
+    if not any(stds):
+        out["reason"] = (
+            "no alpha's return varies on the shared days (volatility 0), as when none of them "
+            "trades there"
+        )
         return out
     if pstd == 0.0:
         out["reason"] = (
@@ -380,7 +391,7 @@ def _check_equity(frames: dict[str, pl.DataFrame]) -> None:
         bad = f.filter(~pl.col("r").is_finite() | (pl.col("r") <= -1))
         if bad.height:
             raise ConfigError(
-                f"the equity of {m} falls to 0 or below on {bad['d'][0]}: its daily returns "
+                f"the equity of {m} falls to 0 or below on {bad[DAY][0]}: its daily returns "
                 "after that day are not defined. Leave it out of the weighted pool."
             )
 
@@ -406,7 +417,7 @@ def _portfolio(
         *[a.cast(pl.Float64) * w[m] for a, m in zip(active, members, strict=True)]
     )
     daily = wide.select(
-        "d",
+        DAY,
         (pl.sum_horizontal(*[pl.col(m) * w[m] for m in members]) / weight).alias("r"),
         (pl.sum_horizontal(*[pl.col(m).abs() * w[m] for m in members]) / weight).alias("a"),
         pl.sum_horizontal(*[a.cast(pl.Int32) for a in active]).alias("n"),
@@ -423,18 +434,18 @@ def _portfolio(
         "weights": w,
         "rule": RULE,
         "in_sample": method == "inverse_vol",
-        "dates": [str(d) for d in daily["d"]],
+        "dates": [str(d) for d in daily[DAY]],
         "equity": [_clean(v) for v in curve],
         "drawdown": [_clean(v) for v in drawdown],
         "alphas_per_day": [int(n) for n in daily["n"]],
         "stats": {
-            **_row(ret, daily["d"], float(daily["a"].mean())),  # type: ignore[arg-type]
+            **_row(ret, daily[DAY], float(daily["a"].mean())),  # type: ignore[arg-type]
             "alphas": len(members),
             "overlap_days": int((daily["n"] == len(members)).sum()),
         },
         "diversification": _diversification(wide, w),
         "table": [
-            {"alpha": m, "weight": w[m], **_row(frames[m]["r"], frames[m]["d"])} for m in members
+            {"alpha": m, "weight": w[m], **_row(frames[m]["r"], frames[m][DAY])} for m in members
         ],
         "turnover": {"value": None, "reason": TURNOVER},
         "notes": notes,

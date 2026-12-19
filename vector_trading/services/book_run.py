@@ -1,5 +1,5 @@
-"""Run a book: evaluate each alpha leg, simulate the book through the core and store one run
-(Spec 10 section 13.6).
+"""Run a book: evaluate each alpha and strategy leg, simulate the book through the core and store
+one run (Spec 10 section 13.6).
 
 ``book`` reads and checks the book file; this module runs a book that passed the check. Every rule
 of a book is the core's: nothing is recomputed here.
@@ -17,6 +17,7 @@ from vector_trading.services import book as book_service
 from vector_trading.services.book import (
     JOINER,
     SETTING_KEYS,
+    Leg,
     Prepared,
     Progress,
     book_name,
@@ -38,7 +39,8 @@ def _config(mapping: Mapping[str, Any]) -> Any:
 
 def _inputs(prepared: Prepared, run_id: str) -> dict[str, Any]:
     """What goes into ``config_hash`` of a book run: the book, each leg's profile (whole), data
-    and alpha, the engine and the custom operators."""
+    and alpha (a strategy leg's version and the hash of its pinned members), the engine and the
+    custom operators."""
     return {
         "kind": "book",
         "book": prepared.mapping,
@@ -50,8 +52,8 @@ def _inputs(prepared: Prepared, run_id: str) -> dict[str, Any]:
                 "profile_hash": backtest_service.params_hash(leg.profile.to_dict()),
                 "dataset": leg.dataset_id,
                 "data_fingerprint": leg.fingerprint,
-                "alpha": leg.alpha,
-                "source_sha": leg.spec.source_hash if leg.spec is not None else None,
+                "alpha": leg.alpha_name,
+                "source_sha": _source_sha(leg),
                 "params": leg.params if leg.alpha else None,
             }
             for leg in prepared.legs
@@ -59,6 +61,39 @@ def _inputs(prepared: Prepared, run_id: str) -> dict[str, Any]:
         "engine_version": backtest_service.engine_version(),
         "operators": backtest_service.operator_identity(run_id)[0],
     }
+
+
+def _source_sha(leg: Leg) -> str | None:
+    if leg.version is not None:
+        return str(leg.version.source_hash)
+    return leg.spec.source_hash if leg.spec is not None else None
+
+
+def _weigh(
+    settings: Settings,
+    leg: Leg,
+    mapping: Mapping[str, Any],
+    config: Any,
+    token: Any,
+    report: Progress,
+) -> tuple[int | None, Any, int]:
+    """``(check_bars, weights, alpha_ms)`` of an alpha or strategy leg: the look-ahead pre-check
+    and the parity proof of its alpha, or of every member of its version, on the leg's own bars."""
+    request: dict[str, Any] = {
+        "dataset": leg.dataset_id,
+        "config": {k: mapping[k] for k in SETTING_KEYS if k in mapping},
+    }
+    report("check", 15.0, f"look-ahead pre-check of {leg.id}")
+    if leg.version is not None:
+        bars, weights, took, _parts = leg.version.weigh(
+            settings, request, config, leg.df, leg.fingerprint or "", token
+        )
+        return bars, weights, took
+    request.update(alpha=leg.alpha, params=leg.params)
+    return backtest_service.leg_weights(
+        settings, leg.spec, request, config, leg.df, leg.fingerprint or "", leg.params,
+        token, report,
+    )  # fmt: skip
 
 
 def _events(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -141,20 +176,10 @@ def run_book(
         checked_bars: list[int] = []
         alpha_ms = 0
         for leg in legs:
-            if not leg.alpha:
+            if not leg.evaluated:
                 continue
             token.check()
-            request = {
-                "alpha": leg.alpha,
-                "dataset": leg.dataset_id,
-                "params": leg.params,
-                "config": {k: mapping[k] for k in SETTING_KEYS if k in mapping},
-            }
-            report("check", 15.0, f"look-ahead pre-check of {leg.id}")
-            bars, weights[leg.index], took = backtest_service.leg_weights(
-                settings, leg.spec, request, config, leg.df, leg.fingerprint or "", leg.params,
-                token, report,
-            )  # fmt: skip
+            bars, weights[leg.index], took = _weigh(settings, leg, mapping, config, token, report)
             alpha_ms += took
             if bars is not None:
                 checked_bars.append(bars)
