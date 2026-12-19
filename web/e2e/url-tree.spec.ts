@@ -142,9 +142,10 @@ test("an address no route has shows Page not found inside the layout", async ({ 
 test("the left bar: Home, Research, Live, Schedules and Agents, the tabs of a section and the system menu at the foot", async ({ page }) => {
   await page.goto("/");
   const nav = sidebar(page);
-  for (const entry of ["Home", "Research", "Live", "Schedules"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Agents", exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toBeVisible();
+  for (const entry of ["Home", "Research", "Live", "Schedules", "Agents"]) await expect(nav.getByRole("link", { name: entry, exact: true })).toBeVisible();
+  // Agents opens the list of agents and folds it from its chevron (UX11-17): no All agents row.
+  await expect(nav.getByRole("button", { name: "Collapse Agents", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "All agents", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^System/ })).toBeVisible();
 
   await nav.getByRole("link", { name: "Research", exact: true }).click();
