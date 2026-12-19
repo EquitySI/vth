@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import css from "./livetable.module.css";
 
 // A compact table for numbers that change under the eye (PLG-05): one line per row, the head kept in view while the rows
@@ -37,14 +37,38 @@ export interface LiveTableProps<T> {
   foot?: readonly ReactNode[] | undefined;
 }
 
+/** The height of the head, the first `count` rows and the totals row as drawn: a row of two lines is taller than one. null
+ * before the first draw (or where nothing is laid out), and then the box is sized as if every row were one line. */
+function useShownHeight(count: number | undefined, deps: readonly unknown[]) {
+  const box = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (count === undefined || element === null) {
+      setHeight(null);
+      return;
+    }
+    const shown = [...element.querySelectorAll("tbody > tr")].slice(0, count);
+    const rows = shown.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
+    const head = element.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+    const total = element.querySelector("tfoot")?.getBoundingClientRect().height ?? 0;
+    const frame = element.offsetHeight - element.clientHeight;
+    setHeight(rows > 0 ? Math.ceil(head + rows + total + frame) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- measured again whenever the rows or the columns change
+  }, [count, ...deps]);
+  return { box, height };
+}
+
 export function LiveTable<T>({ label, columns, rows, rowKey, visibleRows, marked, stale = false, foot }: LiveTableProps<T>) {
+  const { box, height } = useShownHeight(visibleRows, [rows, columns, foot]);
   return (
     <div className={css.wrap} data-stale={stale || undefined}>
       <div
+        ref={box}
         className={css.scroll}
         role="region"
         aria-label={label}
-        style={visibleRows ? { maxHeight: `calc(var(--target-row) * ${visibleRows + (foot ? 2 : 1)})` } : undefined}
+        style={visibleRows ? { maxHeight: height === null ? `calc(var(--target-row) * ${visibleRows + (foot ? 2 : 1)})` : `${height}px` } : undefined}
         {...scrollable}
       >
         <table className={css.table}>

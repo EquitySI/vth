@@ -7,9 +7,19 @@
   min-height: var(--target-control);
 }
 
+/* The way back is a line of its own above the title, so the title starts on the page's left edge with the tabs and the
+   content under it. Its icon sits on that edge too: the button's own padding is taken back. */
+.back {
+  display: flex;
+  flex: 1 0 100%;
+  margin-block-end: calc(-1 * var(--space-2));
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
 .titles {
   display: flex;
-  flex: 1 1 auto;
+  /* A long meta line wraps under the title rather than push the actions under it: they stay at the end of the row. */
+  flex: 1 1 18rem;
   flex-direction: column;
   min-width: 0;
 }
@@ -107,6 +117,22 @@
   border-block-end-color: var(--color-text-default);
   color: var(--color-text-default);
   font-weight: var(--font-weight-medium);
+}
+
+/* On the PC the name of the first tab starts on the page's left edge, under the title and over the content: the tab has
+   no start padding, so the line under the open one starts on that edge too. Its ring slot moves after the name and
+   takes no room (the ring, while the page of that tab is on its way, is drawn over the space before the next tab), so
+   a press still changes no width. The 2 px end padding keeps the space between the names as it is between the others,
+   and the tab is never under a 24 px target. */
+.tabs[data-platform="pc"] .list > li:first-child .tab {
+  min-inline-size: var(--target-min);
+  padding-inline: 0 var(--space-half);
+}
+
+.tabs[data-platform="pc"] .list > li:first-child .tab .slot {
+  inline-size: 0;
+  justify-content: flex-start;
+  order: 1;
 }
 
 .tab:focus-visible {

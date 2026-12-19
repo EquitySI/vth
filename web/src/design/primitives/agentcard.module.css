@@ -167,6 +167,11 @@ button.card:focus-visible {
   flex: none;
 }
 
+/* On the PC the name is at body size, semibold, as every card title of the page. */
+.card[data-look="card"][data-platform="pc"] .name {
+  font-size: var(--font-size-md);
+}
+
 .mark[data-radio] {
   border-radius: 50%;
 }

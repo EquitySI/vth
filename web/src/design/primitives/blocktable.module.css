@@ -72,6 +72,14 @@
   text-align: end;
 }
 
+/* The PC: every row 30 px, as every table of the PC; a figure with its hint button made some rows taller than the
+   others. */
+:global([data-platform="pc"]) .rowHead,
+:global([data-platform="pc"]) .value {
+  height: var(--target-row);
+  padding-block: 0;
+}
+
 .value[data-marked] {
   font-weight: var(--font-weight-bold);
 }

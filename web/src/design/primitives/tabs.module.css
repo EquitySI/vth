@@ -42,6 +42,22 @@
   justify-content: center;
 }
 
+/* On the PC the name of the first tab starts on the edge of what holds the tabs, under its title and over its panel:
+   the tab has no start padding, so the line under the open one starts on that edge too. Its ring slot moves after the
+   name and takes no room (the ring, while that tab is on its way, is drawn over the space before the next tab), so a
+   press still changes no width. The 2 px end padding keeps the space between the names as it is between the others,
+   and the tab is never under a 24 px target. */
+.list:not([data-touch]) > .tab:first-child {
+  min-inline-size: var(--target-min);
+  padding-inline: 0 var(--space-half);
+}
+
+.list:not([data-touch]) > .tab:first-child .slot {
+  inline-size: 0;
+  justify-content: flex-start;
+  order: 1;
+}
+
 .tab[aria-disabled="true"] {
   cursor: progress;
 }

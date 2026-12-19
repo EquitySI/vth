@@ -105,6 +105,18 @@
   }
 }
 
+/* The PC: the label takes what it needs up to 24rem and the control starts right after it, on one line for every row
+   of the list. A control pushed to the far end of a wide card left a gap of half a page between a name and its field. */
+@container (min-width: 760px) {
+  :global([data-platform="pc"]) .row {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  }
+
+  :global([data-platform="pc"]) .control {
+    align-items: flex-start;
+  }
+}
+
 .bare {
   min-width: 0;
 }

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBusy, useSlowTitle } from "./busy";
+import { useDevice } from "./device";
 import { NavLink, type NavTarget } from "./navlink";
 import { Spinner } from "./spinner";
 import type { Tone } from "./text";
@@ -56,6 +57,7 @@ export interface SectionTabsProps {
 /** A row of links, one per view: arrow keys, Home and End move the focus, Enter opens. One tab is in the Tab order
  * (the open one), so the row is a single stop. It scrolls sideways, with a fade at the end that has more. */
 export function SectionTabs({ label, tabs, pending, slow = false }: SectionTabsProps) {
+  const { platform } = useDevice();
   const { busy, slow: waitedLong, detail, press } = useBusy({ key: `section-tabs:${label}`, supersede: true });
   const waiting = pending ?? (busy ? detail : undefined);
   const slowTitle = useSlowTitle(waiting !== undefined && (slow || waitedLong));
@@ -117,7 +119,7 @@ export function SectionTabs({ label, tabs, pending, slow = false }: SectionTabsP
     return () => box?.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <nav className={css.tabs} aria-label={label} data-fade-start={fade.start || undefined} data-fade-end={fade.end || undefined}>
+    <nav className={css.tabs} aria-label={label} data-platform={platform} data-fade-start={fade.start || undefined} data-fade-end={fade.end || undefined}>
       <ul ref={scroller} className={css.list} aria-busy={waiting !== undefined || undefined} onScroll={measure}>
         {tabs.map((tab) => (
           <li key={tab.id}>
@@ -194,7 +196,7 @@ export function SectionHeader({ title, meta, actions, section, view, back, level
   return (
     <>
       <header className={css.header}>
-        {back}
+        {back ? <div className={css.back}>{back}</div> : null}
         <div className={css.titles}>
           <Heading className={css.title} dir="auto">
             {title}

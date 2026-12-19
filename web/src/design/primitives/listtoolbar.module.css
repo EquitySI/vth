@@ -24,6 +24,23 @@
   min-width: 160px;
 }
 
+/* The PC's search box fills its slot: a box narrower than the slot left a wide gap before the Filter menu. */
+.search > :not([data-touch]) {
+  width: 100%;
+}
+
+/* A wide PC toolbar stays one line: the search gives up its room (down to its least) before a control wraps, as it does
+   under about 1280 px of window, where the Sort menu joins the bar. */
+@container (min-width: 960px) {
+  .root[data-platform="pc"] .bar {
+    flex-wrap: nowrap;
+  }
+
+  .root[data-platform="pc"] .bar > :not(.search):not(.spacer) {
+    flex-shrink: 0;
+  }
+}
+
 .spacer {
   flex: 1 1 0;
 }
@@ -58,5 +75,10 @@
 @container (max-width: 1030px) {
   .sort {
     display: inline-flex;
+  }
+
+  /* The PC's search gives the Sort menu its room, so the toolbar stays on one line at 1280 px. */
+  .search:not(:has([data-touch])) {
+    flex-basis: 200px;
   }
 }
