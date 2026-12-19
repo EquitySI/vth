@@ -233,11 +233,35 @@ def _import_one(conn: sqlite3.Connection, run: dict[str, Any], body: dict[str, A
     return True
 
 
+def _alert(store: Any, run: dict[str, Any]) -> None:
+    """The ``run_finished`` or ``run_failed`` alert of a run a worker ran, worded as if it had
+    ended on the main (Spec 30 section 14.5). It never raises into the import."""
+    from vector_trading.services import alerts
+
+    try:
+        metrics = json.loads(run.get("metrics_json") or "null")
+    except (TypeError, ValueError):
+        metrics = None
+    duration = run.get("duration_ms")
+    alerts.run_ended(
+        store._alerts,
+        str(run["id"]),
+        str(run.get("state")),
+        run_kind=str(run.get("kind")),
+        alpha=run.get("alpha") if isinstance(run.get("alpha"), str) else None,
+        dataset=run.get("dataset") if isinstance(run.get("dataset"), str) else None,
+        duration_ms=duration if isinstance(duration, int) and duration >= 0 else 0,
+        metrics=metrics if isinstance(metrics, dict) else None,
+        error=run.get("error") if isinstance(run.get("error"), str) else None,
+    )
+
+
 def import_run(store: Any, bundle: Path) -> dict[str, Any]:
     """Write the runs of ``bundle`` into the main's ``store``, all or none. A one-run bundle
     returns ``{run_id, imported}``; a bundle of the kind ``runs`` returns ``{runs: [{run_id,
     imported}], imported}`` (``imported``: any run was new). A run already there with the same
-    rows is not written again."""
+    rows is not written again. Once the runs are committed, each new one raises its alert, so a
+    run imported again raises none."""
     found = manifest(bundle)
     with tarfile.open(bundle, "r:") as tar:
         body = json.loads(_member(tar, "run.json", MAX_RUN_JSON_BYTES))
@@ -272,6 +296,9 @@ def import_run(store: Any, bundle: Path) -> dict[str, Any]:
                 raise ConfigError("the run's alpha source clashes with another source of the main")
         for run in runs:
             done.append({"run_id": str(run["id"]), "imported": _import_one(conn, run, body)})
+    for run, item in zip(runs, done, strict=True):
+        if item["imported"]:
+            _alert(store, run)
     if hashes is None:
         return done[0]
     return {"runs": done, "imported": any(x["imported"] for x in done)}

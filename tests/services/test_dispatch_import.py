@@ -6,13 +6,16 @@ import io
 import json
 import shutil
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.services.two_homes import ALPHAS, clean_env, cli, ok
 from vector_trading.errors import ConfigError
 from vector_trading.services import data_fingerprint
+from vector_trading.services.alerts import AlertStore
 from vector_trading.services.dispatch import importer
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
@@ -53,9 +56,60 @@ def test_a_run_moves_with_its_series_steps_and_source(worker: Path, tmp_path: Pa
         assert importer.import_run(main, bundle)["imported"] is False
     finally:
         main.close()
+    (alert,) = _alerts(main_home)
+    assert (alert["kind"], alert["ref"], alert["count"]) == ("run_finished", data["run_id"], 1)
+    assert alert["subject"] == "Optimization of sample_momentum finished"
     on_main = ok(cli(main_home)("runs", "show", data["run_id"], "--json"))
     on_worker = ok(run("runs", "show", data["run_id"], "--json"))
     assert on_main == on_worker
+
+
+def _alerts(home: Path) -> list[dict[str, Any]]:
+    path = load_settings({"VT_HOME": str(home)}).db_path
+    items: list[dict[str, Any]] = AlertStore(path, lambda: datetime.now(UTC)).list()["items"]
+    return items
+
+
+def test_a_failed_run_a_worker_ran_raises_run_failed_once(worker: Path, tmp_path: Path) -> None:
+    store = _store(worker)
+    try:
+        store.create_run("f00df00df00df00d", "backtest", {}, alpha="sample_momentum")
+        store.finish_run("f00df00df00df00d", "failed", 3_000, error="DataError: no bars.")
+        importer.export_runs(store, ["f00df00df00df00d"], tmp_path / "runs.tar")
+    finally:
+        store.close()
+    main_home = tmp_path / "main"
+    main = _store(main_home)
+    try:
+        for _ in range(2):
+            importer.import_run(main, tmp_path / "runs.tar")
+    finally:
+        main.close()
+    (alert,) = _alerts(main_home)
+    assert (alert["kind"], alert["severity"], alert["count"]) == ("run_failed", "warning", 1)
+    assert alert["subject"] == "Backtest of sample_momentum failed"
+    assert alert["message"] == "After 3 s: DataError: no bars."
+
+
+def test_a_refused_bundle_raises_no_alert(worker: Path, tmp_path: Path) -> None:
+    data = ok(cli(worker)("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json"))
+    store = _store(worker)
+    try:
+        importer.export_run(store, data["run_id"], tmp_path / "run.tar")
+    finally:
+        store.close()
+    main_home = tmp_path / "main"
+    main = _store(main_home)
+    try:
+        importer.import_run(main, tmp_path / "run.tar")
+        with main._tx() as conn:
+            conn.execute("DELETE FROM runs")
+            conn.execute("UPDATE alpha_sources SET sha256 = 'other'")
+        with pytest.raises(ConfigError, match="clashes"):
+            importer.import_run(main, tmp_path / "run.tar")
+    finally:
+        main.close()
+    assert [(a["ref"], a["count"]) for a in _alerts(main_home)] == [(data["run_id"], 1)]
 
 
 def test_a_clashing_run_is_refused(worker: Path, tmp_path: Path) -> None:

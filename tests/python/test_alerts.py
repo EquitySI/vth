@@ -628,6 +628,25 @@ def test_a_producer_that_cannot_word_its_alert_does_not_fail(path: Path) -> None
     assert box.list()["items"][0]["message"] == "A backtest took 0 s."
 
 
+def test_a_run_a_worker_ran_raises_the_alert_of_a_run_ended_on_the_main(
+    tmp_path: Path, path: Path, clock: Clock, box: AlertStore
+) -> None:
+    from vector_trading.services.dispatch import importer
+
+    worker = Store(tmp_path / "worker" / "vt.sqlite", clock)
+    end_run(worker, "5c1e9a07", metrics={"total_return": 0.1834, "sharpe_ratio": 1.42})
+    end_run(worker, "c0ffee00", "cancelled")
+    importer.export_runs(worker, ["5c1e9a07", "c0ffee00"], tmp_path / "runs.tar")
+    worker.close()
+    local = AlertStore(tmp_path / "worker" / "vt.sqlite", clock).list()["items"]
+    main = Store(path, clock)
+    for _ in range(2):
+        importer.import_run(main, tmp_path / "runs.tar")
+    main.close()
+    assert box.list()["items"] == local
+    assert [(a["kind"], a["ref"], a["count"]) for a in local] == [("run_finished", "5c1e9a07", 1)]
+
+
 # -- the paper producers --------------------------------------------------------------------------
 
 
