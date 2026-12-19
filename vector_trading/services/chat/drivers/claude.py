@@ -28,9 +28,11 @@ from vector_trading.services.chat.drivers.base import (
     spawn_options,
     terminate_process_tree,
 )
+from vector_trading.services.chat.items import claude_events
 from vector_trading.services.chat.redact import error_detail
 
 __all__ = [
+    "CLAUDE_CONTEXT_WINDOW",
     "CLAUDE_FAMILY_REASONING",
     "DEFAULT_CLAUDE_MODELS",
     "DEFAULT_CLAUDE_REASONING",
@@ -51,24 +53,35 @@ CLAUDE_FAMILY_REASONING: dict[str, list[str]] = {
     "haiku": list(DEFAULT_CLAUDE_REASONING),
 }
 
+#: The tokens a model behind each alias reads at most (the window without the 1M option).
+CLAUDE_CONTEXT_WINDOW = 200_000
+
 # Smartest first. The aliases always point at the latest model of the family.
 DEFAULT_CLAUDE_MODELS = [
     ModelInfo(
-        "fable", "Claude Fable (smartest)", reasoning_levels=list(CLAUDE_FAMILY_REASONING["fable"])
+        "fable",
+        "Claude Fable (smartest)",
+        reasoning_levels=list(CLAUDE_FAMILY_REASONING["fable"]),
+        context_window=CLAUDE_CONTEXT_WINDOW,
     ),
     ModelInfo(
-        "opus", "Claude Opus (powerful)", reasoning_levels=list(CLAUDE_FAMILY_REASONING["opus"])
+        "opus",
+        "Claude Opus (powerful)",
+        reasoning_levels=list(CLAUDE_FAMILY_REASONING["opus"]),
+        context_window=CLAUDE_CONTEXT_WINDOW,
     ),
     ModelInfo(
         "sonnet",
         "Claude Sonnet (balanced)",
         reasoning_levels=list(CLAUDE_FAMILY_REASONING["sonnet"]),
+        context_window=CLAUDE_CONTEXT_WINDOW,
     ),
     ModelInfo(
         "haiku",
         "Claude Haiku (fast and cheap)",
         is_default=True,
         reasoning_levels=list(CLAUDE_FAMILY_REASONING["haiku"]),
+        context_window=CLAUDE_CONTEXT_WINDOW,
     ),
 ]
 
@@ -192,6 +205,7 @@ class ClaudeDriver(Driver):
                     description=m.description,
                     is_default=(m.id == self.default_model),
                     reasoning_levels=list(m.reasoning_levels),
+                    context_window=m.context_window,
                 )
                 for m in DEFAULT_CLAUDE_MODELS
             ],
@@ -272,6 +286,7 @@ class ClaudeDriver(Driver):
         watcher_thread.start()
 
         conversation_id: str | None = request.conversation_id
+        agents: set[str] = set()
         accumulated_text = ""
         deltas_emitted = 0
         final_usage: dict[str, Any] | None = None
@@ -310,7 +325,10 @@ class ClaudeDriver(Driver):
                                     accumulated_text += text
                                     deltas_emitted += 1
                                     yield {"event": "delta", "text": text}
+                    elif ev_type == "user":
+                        yield from claude_events(data, agents)
                     elif ev_type == "assistant":
+                        yield from claude_events(data, agents)
                         msg = data.get("message")
                         if isinstance(msg, dict):
                             content = msg.get("content")

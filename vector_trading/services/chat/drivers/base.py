@@ -45,6 +45,8 @@ class ModelInfo:
     description: str = ""
     is_default: bool = False
     reasoning_levels: list[str] = field(default_factory=list)
+    #: The tokens the model reads at most; None when the harness does not say.
+    context_window: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +55,7 @@ class ModelInfo:
             "description": self.description,
             "is_default": self.is_default,
             "reasoning_levels": list(self.reasoning_levels),
+            "context_window": self.context_window,
         }
 
 

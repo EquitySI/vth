@@ -14,6 +14,7 @@ import pytest
 
 from tests.cli.conftest import Out
 from tests.cli.test_harness_program_caller import as_person, seed_harness
+from tests.python.test_chat_items import BEARER, CLAUDE_STREAM, CODEX_STREAM, SECRET
 
 
 def _make_fake_agy(directory: Path) -> Path:
@@ -359,6 +360,7 @@ mode=$(cat "$here/mode" 2>/dev/null)
 for a in "$@"; do last="$a"; done
 case "$mode" in
   sleep) sleep 5; exit 0 ;;
+  recorded) cat "$here/stream.jsonl"; exit 0 ;;
   paced)
     echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first "}}}'
     n=0
@@ -655,3 +657,107 @@ def test_harness_rows_read_cached_models_and_a_default_effort_starts_new_session
     assert session["reasoning"] == "high"
     given = pbt("chat", "sessions", "new", "--harness", "agy", "-r", "low", "--json").json()
     assert given["data"]["reasoning"] == "low"
+
+
+# -- transcript items: reasoning, tool calls, agent messages and notices (UX11-21) --------------
+
+
+def _recorded(home: Path, name: str, stream: list[dict[str, Any]]) -> Path:
+    """A fake harness that prints a recorded stream of its harness."""
+    fake = _fake_cli(home, name, "recorded")
+    lines = "".join(json.dumps(frame) + "\n" for frame in stream)
+    (fake.parent / "stream.jsonl").write_text(lines, encoding="utf-8")
+    return fake
+
+
+def _chat_files(home: Path) -> bytes:
+    return b"".join(p.read_bytes() for p in sorted((home / "chat").rglob("*")) if p.is_file())
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("name", "stream", "kinds"),
+    [
+        ("claude", CLAUDE_STREAM, ["reasoning", "tool", "agent"]),
+        ("codex", CODEX_STREAM, ["reasoning", "tool", "tool", "tool", "notice", "agent"]),
+    ],
+)
+def test_a_turn_streams_and_stores_its_items_redacted(
+    pbt: Callable[..., Out], home: Path, name: str, stream: list[dict[str, Any]], kinds: list[str]
+) -> None:
+    seed_harness(home, name, _recorded(home, name, stream))
+
+    sent = pbt("chat", "send", "--harness", name, "--new", "--ndjson", "new", "hi")
+
+    assert sent.code == 0, sent.stderr
+    events = sent.lines()
+    streamed = [e for e in events if e["event"] in ("reasoning", "tool", "agent", "notice")]
+    assert streamed, "no item event was streamed"
+    for event in streamed:
+        if event["event"] != "notice":
+            assert event["item"]["kind"] == event["event"]
+    result = events[-1]["data"]
+    assert [i["kind"] for i in result["items"]] == kinds
+    assert result["message"]["content"] == "Done."
+    session_id = result["session"]["id"]
+    shown = pbt("chat", "sessions", "show", session_id, "--json").json()["data"]
+    asked = shown["messages"][0]
+    assert asked["role"] == "user"
+    assert shown["items"] == result["items"]
+    assert {i["message_id"] for i in shown["items"]} == {asked["id"]}
+    assert [i["id"] for i in shown["items"]] == [str(n) for n in range(1, len(kinds) + 1)]
+    for text in (sent.stdout, json.dumps(shown)):
+        assert SECRET not in text
+        assert BEARER not in text
+    assert SECRET.encode() not in _chat_files(home)
+    assert BEARER.encode() not in _chat_files(home)
+
+
+@posix_only
+def test_a_stopped_turn_keeps_its_items_and_says_stopped_by_you(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.errors import CancelledError
+    from vector_trading.services.chat.drivers.claude import ClaudeDriver
+    from vector_trading.services.chat.items import claude_events
+
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+
+    def stopped(self: ClaudeDriver, binary_path: str, request: Any) -> Any:
+        agents: set[str] = set()
+        for frame in CLAUDE_STREAM[:5]:  # thinking, then a shell call and its output
+            yield from claude_events(frame, agents)
+        raise CancelledError("Chat send was cancelled")
+
+    monkeypatch.setattr(ClaudeDriver, "send", stopped)
+    sent = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", "hi")
+
+    events = sent.lines()
+    assert events[-1]["error"]["code"] == "CANCELLED"
+    session_id = next(e for e in events if "session" in e)["session"]["id"]
+    shown = pbt("chat", "sessions", "show", session_id, "--json").json()["data"]
+    assert [m["role"] for m in shown["messages"]] == ["user"]
+    assert [(i["kind"], i.get("state")) for i in shown["items"]] == [
+        ("reasoning", None),
+        ("tool", "done"),
+        ("notice", None),
+    ]
+    assert shown["items"][-1]["text"] == "Stopped by you"
+    assert SECRET not in json.dumps(shown)
+
+
+def test_a_session_without_items_shows_an_empty_list(pbt: Callable[..., Out], home: Path) -> None:
+    seed_harness(home, "agy", _make_fake_agy(home))
+    sent = pbt("chat", "send", "--new", "--harness", "agy", "hello", "--json").json()["data"]
+    assert sent["items"] == []
+    shown = pbt("chat", "sessions", "show", sent["session"]["id"], "--json").json()["data"]
+    assert shown["items"] == []
+
+
+def test_harness_models_carry_their_context_window(pbt: Callable[..., Out], home: Path) -> None:
+    seed_harness(home, "claude", _fake_cli(home, "claude"))
+    claude = pbt("chat", "models", "claude", "--json").json()["data"]["items"]
+    assert {m["context_window"] for m in claude} == {200_000}
+    seed_harness(home, "agy", _make_fake_agy(home))
+    agy = pbt("chat", "models", "agy", "--json").json()["data"]["items"]
+    assert {m["context_window"] for m in agy} == {None}
