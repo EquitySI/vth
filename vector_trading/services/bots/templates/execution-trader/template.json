@@ -1,0 +1,21 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "execution-trader",
+  "version": 1,
+  "name": "Execution Trader",
+  "description": "Places and changes orders.",
+  "platform_access": "read",
+  "skills": [],
+  "role": "Execution Trader",
+  "department": "investment",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [],
+  "avatar": {
+    "style": 6,
+    "tint": 3
+  },
+  "available": false,
+  "reason": "An agent cannot place or change an order: money paths stay with you."
+}

@@ -5,5 +5,25 @@
   "name": "Quant Researcher",
   "description": "Finds, writes and tunes alphas; explains runs.",
   "platform_access": "read",
-  "skills": ["alpha-ideas", "explain-run"]
+  "skills": [
+    "alpha-ideas",
+    "explain-run"
+  ],
+  "role": "Quant Researcher",
+  "department": "research",
+  "harness": "codex",
+  "model": "GPT Codex",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "backtests",
+    "alphas"
+  ],
+  "avatar": {
+    "style": 6,
+    "tint": 3
+  },
+  "available": true,
+  "reason": null
 }

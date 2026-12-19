@@ -5,5 +5,22 @@
   "name": "Paper Trader",
   "description": "Watches paper trading sessions and proposes commands for the person to run.",
   "platform_access": "read",
-  "skills": ["paper-status"]
+  "skills": [
+    "paper-status"
+  ],
+  "role": "Paper Trader",
+  "department": "investment",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [
+    "runs",
+    "alerts"
+  ],
+  "avatar": {
+    "style": 5,
+    "tint": 4
+  },
+  "available": true,
+  "reason": null
 }

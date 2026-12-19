@@ -100,6 +100,10 @@
     "stream": false
   },
   {
+    "name": "bots avatar",
+    "stream": false
+  },
+  {
     "name": "bots create",
     "stream": false
   },
@@ -164,6 +168,10 @@
     "stream": false
   },
   {
+    "name": "bots needs",
+    "stream": false
+  },
+  {
     "name": "bots profile show",
     "stream": false
   },
@@ -220,11 +228,27 @@
     "stream": false
   },
   {
+    "name": "bots shared-skills approve",
+    "stream": false
+  },
+  {
     "name": "bots shared-skills delete",
     "stream": false
   },
   {
+    "name": "bots shared-skills deny",
+    "stream": false
+  },
+  {
     "name": "bots shared-skills list",
+    "stream": false
+  },
+  {
+    "name": "bots shared-skills pending",
+    "stream": false
+  },
+  {
+    "name": "bots shared-skills request",
     "stream": false
   },
   {
@@ -241,6 +265,14 @@
   },
   {
     "name": "bots skills delete",
+    "stream": false
+  },
+  {
+    "name": "bots skills disable",
+    "stream": false
+  },
+  {
+    "name": "bots skills enable",
     "stream": false
   },
   {

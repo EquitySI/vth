@@ -5,5 +5,24 @@
   "name": "Data Steward",
   "description": "Checks datasets for gaps and bad values and proposes downloads.",
   "platform_access": "read",
-  "skills": ["dataset-check", "download-data"]
+  "skills": [
+    "dataset-check",
+    "download-data"
+  ],
+  "role": "Data Steward",
+  "department": "data",
+  "harness": "codex",
+  "model": "GPT Codex",
+  "head": false,
+  "reach": [
+    "data",
+    "downloads",
+    "alerts"
+  ],
+  "avatar": {
+    "style": 4,
+    "tint": 3
+  },
+  "available": true,
+  "reason": null
 }

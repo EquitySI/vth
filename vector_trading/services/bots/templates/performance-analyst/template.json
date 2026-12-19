@@ -1,0 +1,30 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "performance-analyst",
+  "version": 1,
+  "name": "Performance Analyst",
+  "description": "Compares runs and writes reports with tables and charts.",
+  "platform_access": "read",
+  "skills": [
+    "explain-run",
+    "visualize",
+    "query-data",
+    "rank-alphas"
+  ],
+  "role": "Performance Analyst",
+  "department": "research",
+  "harness": "claude",
+  "model": "Haiku 5.5",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "alphas"
+  ],
+  "avatar": {
+    "style": 0,
+    "tint": 1
+  },
+  "available": true,
+  "reason": null
+}

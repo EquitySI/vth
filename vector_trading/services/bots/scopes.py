@@ -84,6 +84,10 @@ BOT_SELF: Mapping[str, Rule] = {
     "bots templates show": Rule("bots templates show", 1, 1, {}),
     "bots shared-skills list": Rule("bots shared-skills list", 0, 0, {}),
     "bots shared-skills show": Rule("bots shared-skills show", 1, 1, {}),
+    "bots shared-skills request": Rule(
+        "bots shared-skills request", 2, 2, {"--delete": "flag"}, bound_positional=0
+    ),
+    "bots needs": Rule("bots needs", 1, 1, {}, bound_positional=0),
     "bots skills list": Rule("bots skills list", 1, 1, {}, bound_positional=0),
     "bots skills show": Rule("bots skills show", 2, 2, {}, bound_positional=0),
     "bots skills set": Rule(
@@ -623,6 +627,7 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "update install",
         "bots shared-skills set",
         "bots shared-skills delete",
+        "bots shared-skills approve",
         "jobs cancel",
         "jobs import",
     }
@@ -697,10 +702,17 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
+        "bots avatar",
+        "bots needs",
+        "bots shared-skills deny",
         "bots shared-skills list",
+        "bots shared-skills pending",
+        "bots shared-skills request",
         "bots shared-skills show",
         "bots show",
         "bots skills delete",
+        "bots skills disable",
+        "bots skills enable",
         "bots skills list",
         "bots skills set",
         "bots skills show",

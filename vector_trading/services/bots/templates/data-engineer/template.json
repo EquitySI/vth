@@ -1,0 +1,31 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "data-engineer",
+  "version": 1,
+  "name": "Data Engineer",
+  "description": "Looks after datasets: downloads, gaps and checks.",
+  "platform_access": "read",
+  "skills": [
+    "get-data",
+    "query-data",
+    "read-alerts",
+    "schedule-task"
+  ],
+  "role": "Data Engineer",
+  "department": "data",
+  "harness": "codex",
+  "model": "GPT Codex",
+  "head": false,
+  "reach": [
+    "data",
+    "downloads",
+    "alerts",
+    "schedules"
+  ],
+  "avatar": {
+    "style": 4,
+    "tint": 4
+  },
+  "available": true,
+  "reason": null
+}

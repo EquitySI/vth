@@ -1,0 +1,28 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "research-analyst",
+  "version": 1,
+  "name": "Research Analyst",
+  "description": "Finds ideas and writes alphas.",
+  "platform_access": "read",
+  "skills": [
+    "query-data",
+    "rank-alphas",
+    "visualize"
+  ],
+  "role": "Research Analyst",
+  "department": "research",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [
+    "data",
+    "alphas"
+  ],
+  "avatar": {
+    "style": 1,
+    "tint": 2
+  },
+  "available": true,
+  "reason": null
+}

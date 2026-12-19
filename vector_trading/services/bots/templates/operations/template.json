@@ -1,0 +1,28 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "operations",
+  "version": 1,
+  "name": "Operations",
+  "description": "Keeps jobs, schedules, devices, connections and updates in order.",
+  "platform_access": "read",
+  "skills": [
+    "read-alerts",
+    "schedule-task"
+  ],
+  "role": "Operations",
+  "department": "operations",
+  "harness": "pi",
+  "model": "Pi large",
+  "head": false,
+  "reach": [
+    "alerts",
+    "schedules",
+    "downloads"
+  ],
+  "avatar": {
+    "style": 7,
+    "tint": 0
+  },
+  "available": true,
+  "reason": null
+}
