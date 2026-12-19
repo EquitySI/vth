@@ -114,8 +114,12 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(page.getByText(`Run of ${SCHEDULE_NAME}`, { exact: false }).first()).toBeVisible();
   await expect(page.getByText("echo:", { exact: false }).first()).toBeVisible();
 
-  // The list: the schedule in words with the strip of its latest runs.
+  // The list: the schedule in words with the strip of its latest runs. The strip is a column the table leaves out when it
+  // has no room for it, so the window is wide and the Agent Dock closed here.
+  await page.setViewportSize({ width: 1920, height: 1000 });
   await page.goto("/schedules");
+  const dock = page.getByRole("button", { name: /^Agent Dock/ });
+  if ((await dock.getAttribute("aria-pressed")) === "true") await dock.click();
   const row = page.getByRole("table", { name: "Schedules" }).locator("tr", { hasText: SCHEDULE_NAME });
   await expect(row).toContainText("Every day at 09:00 (UTC)");
   await expect(row.getByRole("switch", { name: `${SCHEDULE_NAME} is on` })).toBeVisible();
