@@ -1,0 +1,30 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "portfolio-manager",
+  "version": 1,
+  "name": "Portfolio Manager",
+  "description": "Combines alphas into strategies and proposes allocations and versions; only proposes.",
+  "platform_access": "read",
+  "skills": [
+    "rank-alphas",
+    "explain-run",
+    "query-data",
+    "visualize"
+  ],
+  "role": "Portfolio Manager",
+  "department": "research",
+  "harness": "claude",
+  "model": "Sonnet 5.5",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "alphas"
+  ],
+  "avatar": {
+    "style": 5,
+    "tint": 1
+  },
+  "available": true,
+  "reason": null
+}

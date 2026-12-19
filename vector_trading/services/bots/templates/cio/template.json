@@ -1,0 +1,32 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "cio",
+  "version": 1,
+  "name": "Chief Investment Officer",
+  "description": "Heads the team: hands out work, reads status, sets schedules.",
+  "platform_access": "read",
+  "skills": [
+    "read-alerts",
+    "schedule-task",
+    "explain-run",
+    "query-data"
+  ],
+  "role": "CIO",
+  "department": "investment",
+  "harness": "claude",
+  "model": "Opus 5.5",
+  "head": true,
+  "reach": [
+    "data",
+    "runs",
+    "alphas",
+    "alerts",
+    "schedules"
+  ],
+  "avatar": {
+    "style": 2,
+    "tint": 0
+  },
+  "available": true,
+  "reason": null
+}

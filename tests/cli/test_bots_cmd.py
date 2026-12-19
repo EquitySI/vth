@@ -66,6 +66,18 @@ def make_bot(pbt: Callable[..., Out], bot_id: str, **options: str) -> dict[str, 
 # -- list -----------------------------------------------------------------------------------------
 
 
+def test_bots_list_items_gain_the_status_fields(pbt: Callable[..., Out]) -> None:
+    make_bot(pbt, "analyst", description="Reads runs.")
+
+    items = ok(pbt("bots", "list", "--json"))["items"]
+
+    for item in items:
+        assert BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"} == set(item)
+        assert (item["replying"], item["paused"], item["last_spoke_at"]) == (False, False, None)
+    assert items[1]["description"] == "Reads runs."
+    assert "Status" in pbt("bots", "list").stdout.splitlines()[0]
+
+
 def test_bots_list_on_an_empty_home_has_only_the_father(pbt: Callable[..., Out]) -> None:
     data = ok(pbt("bots", "list", "--json"))
 
@@ -78,7 +90,7 @@ def test_bots_list_on_an_empty_home_has_only_the_father(pbt: Callable[..., Out])
     assert father["platform_access"] == "read"
     assert father["dir"] == "bots/father"
     assert father["stats"]["skills"] == 0
-    assert set(father) == BOT_INFO_FIELDS
+    assert set(father) == BOT_INFO_FIELDS | {"replying", "paused", "last_spoke_at"}
 
 
 def test_bots_list_text_has_the_columns_of_the_spec(pbt: Callable[..., Out]) -> None:

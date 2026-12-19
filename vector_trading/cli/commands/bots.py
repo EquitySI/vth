@@ -11,6 +11,7 @@ annotation objects, so an optional positional stays a positional.
 """
 
 import os
+import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from vector_trading.cli.runner import EXIT_USER, Env, Result, cmd
 if TYPE_CHECKING:
     from vector_trading.services.bots.content import BotContent
     from vector_trading.services.bots.departments import Departments
+    from vector_trading.services.bots.schedule_store import ScheduleStore
     from vector_trading.services.bots.shared import SharedSkills
     from vector_trading.services.bots.store import BotStore
 
@@ -136,6 +138,68 @@ def _stdin(env: Env, marker: str) -> str:
         raise BotInvalid("standard input is not valid UTF-8 text", reason="content") from exc
 
 
+def _stdin_bytes(env: Env, limit: int) -> bytes:
+    """At most ``limit + 1`` bytes of standard input (the gateway's ``stdin`` as UTF-8 text)."""
+    if env.call.stdin is not None:
+        return env.call.stdin.encode("utf-8")[: limit + 1]
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is None:
+        return sys.stdin.read(limit + 1).encode("utf-8")
+    data = buffer.read(limit + 1)
+    return data if isinstance(data, bytes) else bytes(data)
+
+
+def _avatar_text(data: dict[str, Any]) -> str:
+    """The text form of ``vt.bots.avatar.v1``."""
+    picture = data["picture"] or {}
+    return render.record(
+        [
+            ("bot", data["bot_id"]),
+            ("style", data["style"]),
+            ("tint", data["tint"]),
+            ("picture", picture.get("mime")),
+            ("bytes", picture.get("bytes")),
+        ]
+    )
+
+
+def _status(env: Env, infos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``replying``, ``paused`` and ``last_spoke_at`` of each bot of ``infos``, by bot id."""
+    from vector_trading.services.bots.needs import agent_status
+    from vector_trading.services.chat.harnesses import get_chat_dir
+
+    return agent_status(
+        _schedules(env),
+        infos,
+        chat_db=get_chat_dir(env.settings.home) / "chat.sqlite3",
+        jobs_db=env.settings.data_dir / "jobs.sqlite3",
+        clock=_clock,
+    )
+
+
+def _status_word(info: dict[str, Any]) -> str:
+    """One word for the list: off, replying, paused or idle."""
+    if not info["enabled"]:
+        return "off"
+    if info["replying"]:
+        return "replying"
+    return "paused" if info["paused"] else "idle"
+
+
+def _schedules(env: Env) -> "ScheduleStore":
+    """The schedule store of the home of this call."""
+    from vector_trading.services.bots.schedule_store import ScheduleStore
+
+    services = _services(env)
+    return ScheduleStore(
+        env.settings.home,
+        _clock,
+        departments=services.departments,
+        actor=_actor(),
+        origin=_origin(env),
+    )
+
+
 def _bot_record(info: dict[str, Any]) -> str:
     """The text form of one bot."""
     harness = info.get("harness") or {}
@@ -202,6 +266,8 @@ def _templates_text(data: dict[str, Any]) -> str:
             ("id", "ID", "l"),
             ("name", "Name", "l"),
             ("version", "Version", "r"),
+            ("department", "Department", "l"),
+            ("available", "Available", "l"),
             ("skills", "Skills", "l"),
             ("description", "Description", "l"),
         ],
@@ -217,6 +283,14 @@ def _template_text(data: dict[str, Any]) -> str:
             ("version", data["version"]),
             ("description", data["description"]),
             ("skills", ", ".join(data["skills"])),
+            ("role", data["role"]),
+            ("department", data["department"]),
+            ("harness", data["harness"]),
+            ("model", data["model"]),
+            ("head", data["head"]),
+            ("reach", ", ".join(data["reach"])),
+            ("available", data["available"]),
+            ("reason", data["reason"]),
         ]
     )
     files = (("AGENTS.md", "agents_md"), ("SOUL.md", "soul_md"), ("MEMORY.md", "memory_md"))
@@ -292,6 +366,9 @@ def add(app: typer.Typer) -> None:
                 ids.extend(member for member in dept.members if member in infos)
             ids.extend(rest)
         items = [infos[bot_id] for bot_id in ids]
+        status = _status(env, items)
+        for info in items:
+            info.update(status[info["id"]])
         rows = [
             {
                 "id": info["id"],
@@ -300,6 +377,8 @@ def add(app: typer.Typer) -> None:
                 "harness": info["harness"]["name"],
                 "model": info["harness"]["model"],
                 "enabled": info["enabled"],
+                "status": _status_word(info),
+                "last_spoke_at": info["last_spoke_at"],
             }
             for info in items
         ]
@@ -312,6 +391,8 @@ def add(app: typer.Typer) -> None:
                 ("harness", "Harness", "l"),
                 ("model", "Model", "l"),
                 ("enabled", "Enabled", "l"),
+                ("status", "Status", "l"),
+                ("last_spoke_at", "Last spoke", "l"),
             ],
         )
         return Result(
@@ -329,6 +410,86 @@ def add(app: typer.Typer) -> None:
         store = _services(env).store
         info = store.info(store.get(bot_id))
         return Result("vt.bots.show.v1", info, _bot_record(info))
+
+    # -- avatar -------------------------------------------------------------------------------
+
+    @cmd(bots_app, "avatar", "vt.bots.avatar.v1", group="bots")
+    def bots_avatar(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        style: Annotated[
+            int | None, typer.Option("--style", help="Generated mark, 0 to 7 (drops a picture).")
+        ] = None,
+        tint: Annotated[
+            int | None,
+            typer.Option("--tint", help="Colour behind the mark, 0 to 5 (drops a picture)."),
+        ] = None,
+        picture: Annotated[
+            str | None,
+            typer.Option(
+                "--file",
+                help="'-' reads a PNG, JPEG or WebP picture, or its base64, from standard input.",
+            ),
+        ] = None,
+        read: Annotated[bool, typer.Option("--read", help="Add the picture as base64.")] = False,
+    ) -> Result:
+        """Show or change the picture of a bot: a generated mark or a picture of at most 256 KiB."""
+        from vector_trading.services.bots import avatar
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import BotInvalid
+
+        store = _services(env).store
+        store.get(bot_id)
+        if picture is not None and (style is not None or tint is not None):
+            raise BotInvalid("use either --file or --style and --tint", reason="options")
+        if picture is not None and picture != "-":
+            raise BotInvalid(
+                "--file takes '-': the picture comes on standard input", reason="stdin"
+            )
+        if picture is not None or style is not None or tint is not None:
+            with authorized(env.settings.home, "bots avatar", bot_id, "self-or-member"):
+                if picture is not None:
+                    raw = _stdin_bytes(env, 2 * avatar.MAX_PICTURE_BYTES)
+                    avatar.set_picture(store.root, bot_id, raw)
+                else:
+                    avatar.set_mark(store.root, bot_id, style=style, tint=tint)
+            store.audit.write(
+                kind="mutation",
+                actor=store.actor,
+                origin=store.origin,
+                command="bots avatar",
+                target=bot_id,
+                ok=True,
+            )
+        data = avatar.read_avatar(store.root, bot_id, data=read)
+        return Result("vt.bots.avatar.v1", data, lambda: _avatar_text(data))
+
+    # -- needs --------------------------------------------------------------------------------
+
+    @cmd(bots_app, "needs", "vt.bots.needs.v1", group="bots")
+    def bots_needs(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        seen: Annotated[
+            bool,
+            typer.Option("--seen", help="Close the failed runs and confirmations listed now."),
+        ] = False,
+    ) -> Result:
+        """What a bot needs from you: failed runs, confirmations and share requests."""
+        from vector_trading.services.bots.needs import needs
+
+        data = needs(_schedules(env), bot_id, seen=seen)
+        table = render.table(
+            data["items"],
+            [
+                ("kind", "Kind", "l"),
+                ("title", "Title", "l"),
+                ("detail", "Detail", "l"),
+                ("at", "At", "l"),
+            ],
+        )
+        head = render.record([("open", data["total"]), ("closed", data["closed"])])
+        return Result("vt.bots.needs.v1", data, render.join(head, table))
 
     # -- create -------------------------------------------------------------------------------
 
@@ -373,7 +534,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.errors import BotInvalid
         from vector_trading.services.bots.ids import id_from_name
-        from vector_trading.services.bots.template_store import load_template
+        from vector_trading.services.bots.template_store import hireable
 
         if extra_args is not None:
             local_program_setting(
@@ -382,7 +543,7 @@ def add(app: typer.Typer) -> None:
                 f"vth bots edit {bot_id or '<bot_id>'} --arg FLAG",
             )  # fmt: skip
 
-        started_from = None if template is None else load_template(template)
+        started_from = None if template is None else hireable(template)
         services = _services(env)
         guard = (
             authorized(env.settings.home, "bots create", department, "department")
@@ -411,6 +572,15 @@ def add(app: typer.Typer) -> None:
                 extra_args=extra_args,
                 template=started_from,
             )
+            if started_from is not None:
+                from vector_trading.services.bots.avatar import set_mark
+
+                set_mark(
+                    services.store.root,
+                    bot_id,
+                    style=started_from.avatar_style,
+                    tint=started_from.avatar_tint,
+                )
         info = services.store.info(services.store.get(bot_id))
         return Result("vt.bots.create.v1", info, _bot_record(info))
 
@@ -745,14 +915,20 @@ def add(app: typer.Typer) -> None:
     def bots_skills_list(
         env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]
     ) -> Result:
-        """List the skills of a bot."""
-        data = _content(env).skills_list(bot_id)
+        """List the skills of a bot, each with its switch."""
+        from vector_trading.services.bots import skill_switch
+
+        content = _content(env)
+        data = content.skills_list(bot_id)
+        skill_switch.decorate(data["items"], skill_switch.disabled(content.root, bot_id), _clock())
         rows = [
             {
                 "name": item["name"],
                 "description": item["description"],
                 "bytes": item["bytes"],
                 "valid": item["valid"],
+                "enabled": item["enabled"],
+                "new": item["new"],
             }
             for item in data["items"]
         ]
@@ -763,6 +939,8 @@ def add(app: typer.Typer) -> None:
                 ("description", "Description", "l"),
                 ("bytes", "Bytes", "r"),
                 ("valid", "Valid", "l"),
+                ("enabled", "On", "l"),
+                ("new", "New", "l"),
             ],
         )
         return Result("vt.bots.skills.list.v1", data, table)
@@ -809,6 +987,39 @@ def add(app: typer.Typer) -> None:
         with authorized(env.settings.home, "bots skills delete", bot_id, "self-or-member"):
             data = content.skills_delete(bot_id, skill)
         return Result("vt.bots.skills.delete.v1", data, f"Deleted skill {skill} of {bot_id}")
+
+    def _switch(env: Env, bot_id: str, skill: str, on: bool) -> Result:
+        from vector_trading.services.bots import skill_switch
+        from vector_trading.services.bots.authority import authorized
+
+        command = "bots skills enable" if on else "bots skills disable"
+        content = _content(env)
+        names = [item["name"] for item in content.skills_list(bot_id)["items"]]
+        with authorized(env.settings.home, command, bot_id, "self-or-member"):
+            changed = skill_switch.set_switch(content.root, bot_id, skill, on, names)
+        if changed:
+            content._audit(command, bot_id)
+        data = {"bot_id": bot_id, "name": skill, "enabled": on, "changed": changed}
+        word = "on" if on else "off"
+        return Result("vt.bots.skills.switch.v1", data, f"Skill {skill} of {bot_id} is {word}")
+
+    @cmd(skills_app, "enable", "vt.bots.skills.switch.v1", group="bots skills")
+    def bots_skills_enable(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        skill: Annotated[str, typer.Argument(help="Skill name.")],
+    ) -> Result:
+        """Switch one skill of a bot on: it is copied into the bot's turns again."""
+        return _switch(env, bot_id, skill, True)
+
+    @cmd(skills_app, "disable", "vt.bots.skills.switch.v1", group="bots skills")
+    def bots_skills_disable(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        skill: Annotated[str, typer.Argument(help="Skill name.")],
+    ) -> Result:
+        """Switch one skill of a bot off: it is not copied into the bot's turns."""
+        return _switch(env, bot_id, skill, False)
 
     # -- shared skills ------------------------------------------------------------------------
 
@@ -865,6 +1076,97 @@ def add(app: typer.Typer) -> None:
         """Delete one shared skill."""
         data = _shared(env).delete(skill)
         return Result("vt.bots.shared_skills.delete.v1", data, f"Deleted shared skill {skill}")
+
+    @cmd(
+        shared_skills_app,
+        "request",
+        "vt.bots.shared_skills.request.v1",
+        group="bots shared-skills",
+    )
+    def bots_shared_skills_request(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id that asks.")],
+        skill: Annotated[str, typer.Argument(help="Own skill of the bot to share.")],
+        delete: Annotated[
+            bool, typer.Option("--delete", help="Ask to delete the shared skill instead.")
+        ] = False,
+    ) -> Result:
+        """Ask the person to share a bot's own skill with every bot, or to delete a shared one."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.share_requests import ShareRequests
+
+        asks = ShareRequests(_services(env).store)
+        command = "bots shared-skills request"
+        with authorized(env.settings.home, command, bot_id, "self-or-member"):
+            data = asks.request(bot_id, skill, delete=delete)
+        return Result(
+            "vt.bots.shared_skills.request.v1",
+            data,
+            f"Asked to {data['action']} shared skill {skill} (request {data['id']})",
+        )
+
+    @cmd(
+        shared_skills_app,
+        "pending",
+        "vt.bots.shared_skills.pending.v1",
+        group="bots shared-skills",
+    )
+    def bots_shared_skills_pending(
+        env: Env,
+        bot_id: Annotated[
+            str | None, typer.Option("--bot", help="Only the requests of this bot.")
+        ] = None,
+    ) -> Result:
+        """List the share requests that wait for an answer, each with the text it would share."""
+        from vector_trading.services.bots.share_requests import ShareRequests
+
+        data = ShareRequests(_services(env).store).pending(bot_id)
+        table = render.table(
+            data["items"],
+            [
+                ("id", "ID", "l"),
+                ("bot_id", "Bot", "l"),
+                ("action", "Action", "l"),
+                ("skill", "Skill", "l"),
+                ("requested_at", "Requested", "l"),
+            ],
+        )
+        return Result("vt.bots.shared_skills.pending.v1", data, table)
+
+    def _answer(env: Env, request_id: str, approve: bool) -> Result:
+        from vector_trading.services.bots.share_requests import ShareRequests
+
+        data = ShareRequests(_services(env).store).answer(request_id, approve=approve)
+        word = "Approved" if approve else "Denied"
+        return Result(
+            "vt.bots.shared_skills.answer.v1",
+            data,
+            f"{word} request {request_id}: {data['action']} shared skill {data['skill']}",
+        )
+
+    @cmd(
+        shared_skills_app,
+        "approve",
+        "vt.bots.shared_skills.answer.v1",
+        group="bots shared-skills",
+    )
+    def bots_shared_skills_approve(
+        env: Env, request_id: Annotated[str, typer.Argument(help="Share request id.")]
+    ) -> Result:
+        """Approve a share request: write or delete the shared skill as it was asked."""
+        return _answer(env, request_id, True)
+
+    @cmd(
+        shared_skills_app,
+        "deny",
+        "vt.bots.shared_skills.answer.v1",
+        group="bots shared-skills",
+    )
+    def bots_shared_skills_deny(
+        env: Env, request_id: Annotated[str, typer.Argument(help="Share request id.")]
+    ) -> Result:
+        """Deny a share request: the shared skills stay as they are."""
+        return _answer(env, request_id, False)
 
     # -- memory -------------------------------------------------------------------------------
 

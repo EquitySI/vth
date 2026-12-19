@@ -5,5 +5,25 @@
   "name": "Backtester",
   "description": "Runs backtests, optimizations and robustness checks, and reports what they show.",
   "platform_access": "read",
-  "skills": ["run-backtest", "walk-forward"]
+  "skills": [
+    "run-backtest",
+    "walk-forward"
+  ],
+  "role": "Backtester",
+  "department": "research",
+  "harness": "codex",
+  "model": "GPT Codex",
+  "head": false,
+  "reach": [
+    "data",
+    "runs",
+    "backtests",
+    "alphas"
+  ],
+  "avatar": {
+    "style": 6,
+    "tint": 2
+  },
+  "available": true,
+  "reason": null
 }

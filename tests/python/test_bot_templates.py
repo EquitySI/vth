@@ -23,14 +23,34 @@ REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = REPO / "vector_trading" / "services" / "bots" / "templates"
 FIXED = datetime(2026, 12, 2, 5, 0, 0, tzinfo=UTC)
 
-SKILLS = {
+#: The templates whose skills sit in their own folder.
+OWN_SKILLS = {
     "quant-researcher": ["alpha-ideas", "explain-run"],
     "backtester": ["run-backtest", "walk-forward"],
     "risk-officer": ["risk-review"],
     "paper-trader": ["paper-status"],
     "data-steward": ["dataset-check", "download-data"],
 }
-MANIFEST_KEYS = {"schema", "id", "version", "name", "description", "platform_access", "skills"}
+#: The roles of the design (UX11-13): their skills come from the skill library.
+ROLE_SKILLS = {
+    "cio": ["read-alerts", "schedule-task", "explain-run", "query-data"],
+    "portfolio-manager": ["rank-alphas", "explain-run", "query-data", "visualize"],
+    "research-analyst": ["query-data", "rank-alphas", "visualize"],
+    "data-engineer": ["get-data", "query-data", "read-alerts", "schedule-task"],
+    "risk-manager": ["query-data", "explain-run", "read-alerts", "visualize"],
+    "operations": ["read-alerts", "schedule-task"],
+    "performance-analyst": ["explain-run", "visualize", "query-data", "rank-alphas"],
+    "execution-trader": [],
+    "compliance": [],
+}
+SKILLS = {**OWN_SKILLS, **ROLE_SKILLS}
+LIBRARY = TEMPLATES / "_library" / "skills"
+LIBRARY_SKILLS = {"explain-run", "get-data", "query-data", "rank-alphas", "read-alerts",
+                  "schedule-task", "visualize"}  # fmt: skip
+MANIFEST_KEYS = {
+    "schema", "id", "version", "name", "description", "platform_access", "skills", "role",
+    "department", "harness", "model", "head", "reach", "avatar", "available", "reason",
+}  # fmt: skip
 
 
 def _clock() -> datetime:
@@ -73,7 +93,7 @@ def _globs() -> list[re.Pattern[str]]:
 # ----- the shipped templates -----
 
 
-def test_the_five_templates_ship_and_load_in_id_order() -> None:
+def test_the_fourteen_templates_ship_and_load_in_id_order() -> None:
     loaded = list_templates()
 
     assert [t.id for t in loaded] == sorted(SKILLS)
@@ -94,7 +114,7 @@ def test_a_template_folder_holds_exactly_the_files_of_the_format(tid: str) -> No
     assert manifest["skills"] == SKILLS[tid]
     found = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
     expected = {"template.json", "AGENTS.md", "SOUL.md"}
-    expected |= {f"skills/{name}/SKILL.md" for name in SKILLS[tid]}
+    expected |= {f"skills/{name}/SKILL.md" for name in OWN_SKILLS.get(tid, [])}
     assert found == expected
 
 
@@ -120,7 +140,9 @@ def test_every_template_file_matches_a_maturin_include_glob() -> None:
     assert len(globs) == 3
 
     files = [p for p in TEMPLATES.rglob("*") if p.is_file()]
-    assert len(files) == 5 * 3 + sum(len(names) for names in SKILLS.values())
+    own = sum(len(names) for names in OWN_SKILLS.values())
+    assert len(files) == len(SKILLS) * 3 + own + len(LIBRARY_SKILLS)
+    assert {p.name for p in LIBRARY.iterdir()} == LIBRARY_SKILLS
     for path in files:
         relative = (
             "vector_trading/services/bots/templates/" + path.relative_to(TEMPLATES).as_posix()
@@ -211,6 +233,21 @@ def _write_manifest(folder: Path, **changes: Any) -> None:
         {"skills": ["run-backtest", "Walk-Forward"]},
         {"skills": ["run-backtest"]},
         {"skills": ["run-backtest", "walk-forward", "missing-skill"]},
+        {"role": ""},
+        {"role": "two\nlines"},
+        {"department": "Bad Dept"},
+        {"harness": "nope"},
+        {"harness": None},
+        {"model": ""},
+        {"head": "yes"},
+        {"reach": ["data", "data"]},
+        {"reach": ["orders"]},
+        {"avatar": {"style": 8, "tint": 0}},
+        {"avatar": {"style": 1}},
+        {"avatar": {"style": 1, "tint": 6}},
+        {"available": "yes"},
+        {"reason": "An available role gives no reason."},
+        {"available": False, "reason": None},
     ],
     ids=lambda c: next(iter(c)) + "=" + str(next(iter(c.values()))),
 )
@@ -367,7 +404,8 @@ def test_create_writes_the_exact_bytes_of_the_template(store: BotStore, tid: str
     assert files["SOUL.md"] == (TEMPLATES / tid / "SOUL.md").read_bytes()
     assert files["MEMORY.md"] == MEMORY_INDEX.encode()
     for name in SKILLS[tid]:
-        expected = (TEMPLATES / tid / "skills" / name / "SKILL.md").read_bytes()
+        own = TEMPLATES / tid / "skills" / name / "SKILL.md"
+        expected = (own if own.exists() else LIBRARY / name / "SKILL.md").read_bytes()
         assert files[f".agents/skills/{name}/SKILL.md"] == expected
     assert json.loads(files[".vt/origin.json"]) == {
         "schema": "vt.bot_origin.v1",
@@ -499,3 +537,94 @@ def test_the_template_commands_are_classified_in_every_scope() -> None:
     # the phone refuses all three
     assert {*paths, "bots create"} <= set(REFUSED)
     assert not {*paths, "bots create"} & (set(MOBILE) | set(REMOTE_ALLOWED))
+
+
+# ----- the roles of the design (UX11-13) -----
+
+
+DESIGN_ROLES = {
+    "cio": ("Chief Investment Officer", "investment", "claude", "Opus 5.5", True),
+    "portfolio-manager": ("Portfolio Manager", "research", "claude", "Sonnet 5.5", False),
+    "research-analyst": ("Research Analyst", "research", "claude", "Sonnet 5.5", False),
+    "quant-researcher": ("Quant Researcher", "research", "codex", "GPT Codex", False),
+    "data-engineer": ("Data Engineer", "data", "codex", "GPT Codex", False),
+    "risk-manager": ("Risk Manager", "risk", "claude", "Sonnet 5.5", False),
+    "operations": ("Operations", "operations", "pi", "Pi large", False),
+    "performance-analyst": ("Performance Analyst", "research", "claude", "Haiku 5.5", False),
+}
+
+
+@pytest.mark.parametrize("tid", sorted(DESIGN_ROLES))
+def test_the_eight_roles_of_the_design_can_be_hired(tid: str) -> None:
+    from vector_trading.services.bots.template_store import hireable
+
+    template = hireable(tid)
+    summary = template.summary()
+
+    assert (summary["name"], summary["department"], summary["harness"]) == DESIGN_ROLES[tid][:3]
+    assert (summary["model"], summary["head"]) == DESIGN_ROLES[tid][3:]
+    assert summary["available"] is True and summary["reason"] is None
+    assert summary["reach"] and summary["role"]
+    assert 0 <= summary["avatar"]["style"] <= 7 and 0 <= summary["avatar"]["tint"] <= 5
+
+
+@pytest.mark.parametrize(
+    ("tid", "reason"),
+    [
+        (
+            "execution-trader",
+            "An agent cannot place or change an order: money paths stay with you.",
+        ),
+        (
+            "compliance",
+            "The app has no audit log, no restricted lists and no limit checks to read yet.",
+        ),
+    ],
+)
+def test_the_two_roles_that_are_not_available_say_why_and_cannot_be_hired(
+    tid: str, reason: str
+) -> None:
+    from vector_trading.services.bots.template_store import hireable
+
+    template = load_template(tid)
+    assert (template.available, template.reason, template.skill_names) == (False, reason, [])
+    with pytest.raises(BotInvalid) as caught:
+        hireable(tid)
+    assert caught.value.reason == "unavailable"
+    assert reason in str(caught.value)
+
+
+def test_a_skill_missing_from_the_folder_comes_from_the_library(copy_root: Path) -> None:
+    library = copy_root / "_library" / "skills" / "query-data" / "SKILL.md"
+    assert load_template("research-analyst", copy_root).skills[0] == (
+        "query-data",
+        library.read_text(encoding="utf-8"),
+    )
+
+    own = copy_root / "research-analyst" / "skills" / "query-data"
+    own.mkdir(parents=True)
+    text = "---\nname: query-data\ndescription: The role's own copy.\n---\n\n# Own\n"
+    (own / "SKILL.md").write_text(text, encoding="utf-8")
+    assert dict(load_template("research-analyst", copy_root).skills)["query-data"] == text
+
+    shutil.rmtree(own.parent)
+    library.unlink()
+    with pytest.raises(BotInvalid, match="exactly SKILL"):
+        load_template("research-analyst", copy_root)
+
+
+def test_the_library_is_not_a_template_and_cannot_be_loaded_as_one() -> None:
+    assert "_library" not in {template.id for template in list_templates()}
+    with pytest.raises(BotInvalid):
+        load_template("_library")
+
+
+def test_an_available_role_needs_a_skill_and_one_that_is_not_may_have_none(
+    copy_root: Path,
+) -> None:
+    folder = copy_root / "cio"
+    _write_manifest(folder, skills=[])
+    with pytest.raises(BotInvalid, match="1 to"):
+        load_template("cio", copy_root)
+    _write_manifest(folder, available=False, reason="Not yet.")
+    assert load_template("cio", copy_root).skill_names == []

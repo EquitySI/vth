@@ -17,7 +17,28 @@ from vector_trading.server.remote import RemoteConfig, RemoteState
 from vector_trading.services.bots import store as store_module
 from vector_trading.services.settings import load_settings
 
-IDS = ["backtester", "data-steward", "paper-trader", "quant-researcher", "risk-officer"]
+IDS = [
+    "backtester",
+    "cio",
+    "compliance",
+    "data-engineer",
+    "data-steward",
+    "execution-trader",
+    "operations",
+    "paper-trader",
+    "performance-analyst",
+    "portfolio-manager",
+    "quant-researcher",
+    "research-analyst",
+    "risk-manager",
+    "risk-officer",
+]
+UNAVAILABLE = ["compliance", "execution-trader"]
+HIREABLE = [tid for tid in IDS if tid not in UNAVAILABLE]
+ITEM_KEYS = {
+    "id", "version", "name", "description", "skills", "role", "department", "harness", "model",
+    "head", "reach", "avatar", "available", "reason",
+}  # fmt: skip
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ROOT / "vector_trading" / "services" / "bots" / "templates"
 
@@ -44,15 +65,16 @@ def _bot_dirs(home: Path) -> list[str]:
 # ----- bots templates -----
 
 
-def test_templates_list_returns_the_five_templates(pbt: Callable[..., Out]) -> None:
+def test_templates_list_returns_every_template(pbt: Callable[..., Out]) -> None:
     out = pbt("bots", "templates", "list", "--json")
 
     data = _ok(out)
     assert out.json()["schema"] == "vt.bots.templates.v1"
     assert [item["id"] for item in data["items"]] == IDS
-    assert data["total"] == 5
+    assert data["total"] == len(IDS)
     for item in data["items"]:
-        assert set(item) == {"id", "version", "name", "description", "skills"}
+        assert set(item) == ITEM_KEYS
+        assert item["available"] is (item["id"] not in UNAVAILABLE)
     quant = next(item for item in data["items"] if item["id"] == "quant-researcher")
     assert quant == {
         "id": "quant-researcher",
@@ -60,7 +82,20 @@ def test_templates_list_returns_the_five_templates(pbt: Callable[..., Out]) -> N
         "name": "Quant Researcher",
         "description": "Finds, writes and tunes alphas; explains runs.",
         "skills": ["alpha-ideas", "explain-run"],
+        "role": "Quant Researcher",
+        "department": "research",
+        "harness": "codex",
+        "model": "GPT Codex",
+        "head": False,
+        "reach": ["data", "runs", "backtests", "alphas"],
+        "avatar": {"style": 6, "tint": 3},
+        "available": True,
+        "reason": None,
     }
+    trader = next(item for item in data["items"] if item["id"] == "execution-trader")
+    assert trader["reason"] == (
+        "An agent cannot place or change an order: money paths stay with you."
+    )
 
 
 def test_templates_list_text_is_a_table(pbt: Callable[..., Out]) -> None:
@@ -141,7 +176,7 @@ def test_create_from_a_template_returns_template_and_writes_the_profile(
     assert _ok(pbt("bots", "show", "qr", "--json"))["template"] == "quant-researcher"
 
 
-@pytest.mark.parametrize("tid", IDS)
+@pytest.mark.parametrize("tid", HIREABLE)
 def test_every_template_makes_a_bot(pbt: Callable[..., Out], home: Path, tid: str) -> None:
     data = _ok(pbt("bots", "create", "made", "--template", tid, "--json"))
 
@@ -381,3 +416,35 @@ def test_the_desktop_allow_list_has_the_template_commands() -> None:
     names = {row["name"] for row in rows}
 
     assert {"bots templates list", "bots templates show", "bots create"} <= names
+
+
+# ----- roles that cannot be hired and the mark of a hired role (UX11-13) -----
+
+
+@pytest.mark.parametrize("tid", UNAVAILABLE)
+def test_a_role_that_is_not_available_is_refused_and_leaves_nothing(
+    pbt: Callable[..., Out], home: Path, tid: str
+) -> None:
+    before = _bot_dirs(home)
+
+    error = _err(pbt("bots", "create", "x", "--template", tid, "--json"))
+
+    assert error["code"] == "BOT_INVALID"
+    assert error["details"]["reason"] == "unavailable"
+    assert _bot_dirs(home) == before
+
+
+def test_a_hired_role_starts_with_the_mark_of_its_template(pbt: Callable[..., Out]) -> None:
+    _ok(pbt("bots", "create", "boss", "--template", "cio", "--json"))
+
+    mark = _ok(pbt("bots", "avatar", "boss", "--json"))
+
+    assert (mark["style"], mark["tint"], mark["picture"]) == (2, 0, None)
+
+
+def test_templates_show_and_the_table_carry_the_role_fields(pbt: Callable[..., Out]) -> None:
+    shown = pbt("bots", "templates", "show", "compliance")
+    assert shown.code == 0
+    assert "available" in shown.stdout and "no restricted lists" in shown.stdout
+    header = pbt("bots", "templates", "list").stdout.splitlines()[0]
+    assert "Department" in header and "Available" in header
