@@ -1,6 +1,7 @@
 //! A small blocking HTTP/1.1 client for the one main the app is paired with (DIST-07).
 //!
-//! It only POSTs JSON: the pairing, the unpairing and the gateway's `/api/v1/cli` calls. How the
+//! It POSTs JSON (the pairing, the unpairing and the gateway's `/api/v1/cli` calls) and GETs one
+//! path, `/api/v1/remote/me`, the check of the link (UX11-26). How the
 //! bytes travel is a `Dial`: TLS that trusts only the pinned leaf (`pin.rs`), or plain TCP, which
 //! is refused for any host but this computer's loopback.
 
@@ -18,6 +19,9 @@ use super::pin;
 /// The port of `vth serve --remote` when the address names none.
 pub const DEFAULT_PORT: u16 = 8765;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a check of the link waits for each read and write: a main that takes the connection
+/// and then says nothing is not answering.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// An answer read whole is at most this big; a stream is read line by line.
 const MAX_BODY: usize = 64 << 20;
 const MAX_LINE: usize = 16 << 20;
@@ -116,12 +120,18 @@ impl<T: Read + Write + Send> Stream for T {}
 
 /// How the app reaches its main: pinned TLS, or plain TCP to this computer only.
 pub trait Dial: Send + Sync {
-    /// A new connection, and a handle that closes its socket from another thread (a cancel).
-    fn open(&self) -> Result<(Box<dyn Stream>, TcpStream), String>;
+    /// A new connection whose reads and writes, the handshake included, give up after `limit`
+    /// (none: they wait), and a handle that closes its socket from another thread (a cancel).
+    fn open_within(&self, limit: Option<Duration>) -> Result<(Box<dyn Stream>, TcpStream), String>;
     fn address(&self) -> &Address;
+
+    /// A new connection that waits as long as the main takes.
+    fn open(&self) -> Result<(Box<dyn Stream>, TcpStream), String> {
+        self.open_within(None)
+    }
 }
 
-fn connect(address: &Address) -> Result<TcpStream, String> {
+fn connect(address: &Address, limit: Option<Duration>) -> Result<TcpStream, String> {
     let target = address.host_port();
     let addrs = target
         .to_socket_addrs()
@@ -131,6 +141,10 @@ fn connect(address: &Address) -> Result<TcpStream, String> {
         match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
             Ok(stream) => {
                 let _ = stream.set_nodelay(true);
+                stream
+                    .set_read_timeout(limit)
+                    .and_then(|_| stream.set_write_timeout(limit))
+                    .map_err(|e| e.to_string())?;
                 return Ok(stream);
             }
             Err(e) => last = format!("cannot reach the main at {target}: {e}"),
@@ -145,8 +159,8 @@ struct Pinned {
 }
 
 impl Dial for Pinned {
-    fn open(&self) -> Result<(Box<dyn Stream>, TcpStream), String> {
-        let tcp = connect(&self.address)?;
+    fn open_within(&self, limit: Option<Duration>) -> Result<(Box<dyn Stream>, TcpStream), String> {
+        let tcp = connect(&self.address, limit)?;
         let handle = tcp.try_clone().map_err(|e| e.to_string())?;
         let name = ServerName::try_from(self.address.host.clone()).map_err(|e| e.to_string())?;
         let mut conn =
@@ -169,8 +183,8 @@ struct Loopback {
 }
 
 impl Dial for Loopback {
-    fn open(&self) -> Result<(Box<dyn Stream>, TcpStream), String> {
-        let tcp = connect(&self.address)?;
+    fn open_within(&self, limit: Option<Duration>) -> Result<(Box<dyn Stream>, TcpStream), String> {
+        let tcp = connect(&self.address, limit)?;
         let handle = tcp.try_clone().map_err(|e| e.to_string())?;
         Ok((Box::new(tcp), handle))
     }
@@ -195,18 +209,31 @@ pub fn dialer(address: &Address, pin: Option<[u8; 32]>) -> Result<Box<dyn Dial>,
     }
 }
 
-fn request(path: &str, host: &str, token: Option<&str>, body: &[u8], accept: &str) -> Vec<u8> {
+/// A request: a POST of `body` as JSON, or a GET when `body` is `None`.
+fn request(
+    path: &str,
+    host: &str,
+    token: Option<&str>,
+    body: Option<&[u8]>,
+    accept: &str,
+) -> Vec<u8> {
+    let method = if body.is_some() { "POST" } else { "GET" };
     let mut head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: vth-desktop\r\nAccept: {accept}\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        body.len()
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: vth-desktop\r\nAccept: {accept}\r\n\
+         Connection: close\r\n"
     );
+    if let Some(body) = body {
+        head.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
     if let Some(token) = token {
         head.push_str(&format!("Authorization: Bearer {token}\r\n"));
     }
     head.push_str("\r\n");
     let mut bytes = head.into_bytes();
-    bytes.extend_from_slice(body);
+    bytes.extend_from_slice(body.unwrap_or_default());
     bytes
 }
 
@@ -330,11 +357,32 @@ pub fn post_json(
     token: Option<&str>,
     body: &Value,
 ) -> Result<(u16, Value), String> {
-    let (mut stream, _) = dial.open()?;
     let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+    exchange(dial, path, token, Some(&bytes), None)
+}
+
+/// GETs `path` and reads the JSON answer whole, each read and write within `limit`. A body that
+/// is not JSON is `null`.
+pub fn get_json(
+    dial: &dyn Dial,
+    path: &str,
+    token: Option<&str>,
+    limit: Duration,
+) -> Result<(u16, Value), String> {
+    exchange(dial, path, token, None, Some(limit))
+}
+
+fn exchange(
+    dial: &dyn Dial,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&[u8]>,
+    limit: Option<Duration>,
+) -> Result<(u16, Value), String> {
+    let (mut stream, _) = dial.open_within(limit)?;
     let host = dial.address().host_port();
     stream
-        .write_all(&request(path, &host, token, &bytes, "application/json"))
+        .write_all(&request(path, &host, token, body, "application/json"))
         .map_err(|e| pin::explain(&e))?;
     stream.flush().map_err(|e| e.to_string())?;
     let (status, body) = answer(stream)?;
@@ -364,7 +412,13 @@ pub fn post_lines(
     let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
     let host = dial.address().host_port();
     stream
-        .write_all(&request(path, &host, token, &bytes, "application/x-ndjson"))
+        .write_all(&request(
+            path,
+            &host,
+            token,
+            Some(&bytes),
+            "application/x-ndjson",
+        ))
         .map_err(|e| pin::explain(&e))?;
     stream.flush().map_err(|e| e.to_string())?;
     let (status, body) = answer(stream)?;
@@ -465,9 +519,26 @@ mod tests {
 
     #[test]
     fn the_token_goes_in_the_header_only() {
-        let bytes = request("/api/v1/cli", "h:1", Some("tok"), b"{}", "application/json");
+        let bytes = request(
+            "/api/v1/cli",
+            "h:1",
+            Some("tok"),
+            Some(b"{}"),
+            "application/json",
+        );
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("Authorization: Bearer tok\r\n"));
         assert!(text.ends_with("\r\n\r\n{}"));
+        let get = request(
+            "/api/v1/remote/me",
+            "h:1",
+            Some("tok"),
+            None,
+            "application/json",
+        );
+        let text = String::from_utf8_lossy(&get);
+        assert!(text.starts_with("GET /api/v1/remote/me HTTP/1.1\r\n"));
+        assert!(!text.contains("Content-Length"));
+        assert!(text.ends_with("Authorization: Bearer tok\r\n\r\n"));
     }
 }

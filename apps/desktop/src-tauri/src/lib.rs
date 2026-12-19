@@ -390,6 +390,7 @@ pub fn run() {
             app_status,
             app_set_config,
             remote::commands::remote_status,
+            remote::commands::remote_check,
             remote::commands::remote_pair,
             remote::commands::remote_unpair,
             notify::app_notify,
