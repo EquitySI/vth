@@ -5,9 +5,11 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import render, runner
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+
+runner.ERROR_CODES["CodesTooOften"] = ("PAIR_RATE_LIMITED", runner.EXIT_USER)
 
 remote_app = typer.Typer(help="Manage remote companion devices and pairing.", no_args_is_help=True)
 
@@ -57,7 +59,7 @@ def add(app: typer.Typer) -> None:
         ] = "mobile",
     ) -> Result:
         """Create a pairing code and show the link a phone or a laptop opens."""
-        from vector_trading.services.remote import pairing, remote_dir
+        from vector_trading.services.remote import pairing, remote_dir, store_v3
         from vector_trading.services.remote.address import classify
         from vector_trading.services.remote.link import build_link, build_short_link
         from vector_trading.services.remote.server_json import is_server_live, read_server_json
@@ -118,6 +120,9 @@ def add(app: typer.Typer) -> None:
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
+        wait = store_v3.code_retry_after(store)
+        if wait:
+            raise store_v3.CodesTooOften(wait)
         code_rec = store.create_code(ttl_seconds=ttl, label=label, scope=scope)
         code_display = pairing.format_code(code_rec.code)
 

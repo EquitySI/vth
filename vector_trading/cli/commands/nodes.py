@@ -14,7 +14,16 @@ from vector_trading.cli import render, runner
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
-runner.ERROR_CODES["NameTaken"] = ("NAME_TAKEN", runner.EXIT_USER)
+for _name, _code in (
+    ("NameTaken", "NAME_TAKEN"),
+    ("PairCodeWrong", "PAIR_CODE_WRONG"),
+    ("PairCodeUsed", "PAIR_CODE_USED"),
+    ("PairCodeExpired", "PAIR_CODE_EXPIRED"),
+    ("PairRateLimited", "PAIR_RATE_LIMITED"),
+    ("NodeIdClash", "NODE_ID_CLASH"),
+    ("AlreadyPaired", "ALREADY_PAIRED"),
+):
+    runner.ERROR_CODES[_name] = (_code, runner.EXIT_USER)
 
 nodes_app = typer.Typer(
     help="Distributed mode: pair compute workers with this main.", no_args_is_help=True
@@ -65,32 +74,10 @@ def ready_report(env: Env) -> dict[str, Any]:
 
 def check_node(env: Env, node: dict[str, Any]) -> dict[str, Any]:
     """Ask a worker for its ready report and record what came back."""
-    from vector_trading.services.remote import node_client, nodes
+    from vector_trading.services.remote import node_watch
 
-    home = env.settings.home
-    state, reason, report = "connected", None, None
-    try:
-        envelope = node_client.call(home, node, ["nodes", "ready"])
-        report = envelope.get("data") if envelope.get("ok") else None
-        if not isinstance(report, dict):
-            state, reason = "incompatible", "the worker did not give a ready report"
-        elif report.get("node_id") != node["id"]:
-            state, reason = "incompatible", "another node answers at this address"
-        else:
-            nodes.check_protocol(int(report.get("protocol") or 0), "worker", "main")
-    except node_client.NodeRevoked as exc:
-        state, reason = "revoked", str(exc)
-    except node_client.NodeUnreachable as exc:
-        state, reason = "unverifiable", str(exc)
-    except nodes.VersionRefused as exc:
-        state, reason = "incompatible", str(exc)
-    except ConfigError as exc:
-        state, reason = "unverifiable", str(exc)
-    version = report.get("version") if isinstance(report, dict) else None
-    nodes.node_store(home).checked(node["id"], state, reason, version)
-    if state == "connected" and isinstance(report, dict):
-        nodes.node_store(home).ready_seen(node["id"], report)
-    checked = nodes.node_store(home).get(node["id"]) or node
+    state, reason, report = node_watch.ask(env.settings.home, node)
+    checked = node_watch.record(env.settings.home, node["id"], state, reason, report) or node
     return {**_public(checked), "report": report if state == "connected" else None}
 
 
@@ -193,10 +180,31 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option(help="What to call the worker (else its host name); unique."),
         ] = None,
+        check: Annotated[
+            bool,
+            typer.Option(
+                "--check",
+                help="Only ask the worker who it is and how long the code lasts; keep nothing.",
+            ),
+        ] = False,
     ) -> Result:
         """At the main: pair with a worker and keep it, its pinned fingerprint and its token."""
         from vector_trading.services.remote import node_client
 
+        if check:
+            seen = node_client.probe(env.settings.home, url, code, fp)
+            text = render.record(
+                [
+                    ("Node", seen["node_id"]),
+                    ("Host", seen["hostname"]),
+                    ("Address", seen["url"]),
+                    ("Version", seen["version"]),
+                    ("OS", seen["os"] or "-"),
+                    ("Fingerprint", seen["fingerprint"] or "-"),
+                    ("Code", f"{seen['code_seconds_left']} s left"),
+                ]
+            )
+            return Result("vt.nodes.add.v1", seen, render.join(text, "Nothing was stored."))
         node = node_client.add(env.settings.home, url, code, fp, name)
         text = f"Added worker {node['id']} ({node['name']}) at {node['url']}."
         return Result("vt.nodes.add.v1", _public(node), text)
@@ -278,6 +286,31 @@ def add(app: typer.Typer) -> None:
             ]
         )
         return Result("vt.nodes.self.v1", data, text)
+
+    @cmd(nodes_app, "reset-id", "vt.nodes.reset_id.v1", group="nodes", gateway=False)
+    def reset_id_cmd(env: Env) -> Result:
+        """At a worker's own console: a new node id for a copied home; refused while paired."""
+        from vector_trading.services.remote import nodes, remote_dir
+        from vector_trading.services.remote.store import RemoteStore
+
+        home = env.settings.home
+        mains = [
+            d
+            for d in RemoteStore(remote_dir(home) / "remote.sqlite3").devices()
+            if d.scope == "worker" and not d.revoked
+        ]
+        if mains:
+            raise ConfigError(
+                "a main is paired with this home: revoke it first (at the main: vth nodes revoke "
+                f"ID; or here: vth remote revoke {mains[0].id}), then reset the id"
+            )
+        if any(not n["revoked"] for n in nodes.node_store(home).list_nodes()):
+            raise ConfigError("this home is a main with workers: it keeps its node id")
+        old = nodes.identity(home).node_id
+        (remote_dir(home) / nodes.KEY_FILE).unlink(missing_ok=True)
+        new = nodes.identity(home).node_id
+        data = {"node_id": new, "was": old}
+        return Result("vt.nodes.reset_id.v1", data, f"New node id {new} (was {old}).")
 
     @cmd(nodes_app, "revoke", "vt.nodes.revoke.v1", group="nodes")
     def revoke_cmd(

@@ -38,7 +38,7 @@ MIN_PROTOCOL = 1
 MAX_PROTOCOL = 1
 KEY_FILE = "node_key.pem"
 NODE_ID_PREFIX = "n_"
-STATES = ("connected", "incompatible", "revoked", "unverifiable")
+STATES = ("checking", "connected", "reconnecting", "incompatible", "revoked", "unverifiable")
 #: How many jobs a worker runs at once (``node_server.MAX_RUNNING``): one in v1.
 CAPACITY = 1
 

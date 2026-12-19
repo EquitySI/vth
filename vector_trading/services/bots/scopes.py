@@ -532,6 +532,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "nodes revoke",
         "nodes ready",
         "nodes rename",
+        "nodes reset-id",
         "nodes self",
         "jobs retry",
         "export keys create",

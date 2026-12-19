@@ -21,6 +21,7 @@ DISTRIBUTED_REFUSED: frozenset[str] = frozenset(
         "nodes revoke",
         "nodes ready",
         "nodes rename",
+        "nodes reset-id",
         "nodes self",
         "remote rename",
     }

@@ -577,6 +577,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "nodes ready": ((), None),
     "nodes rename": (("n_0000000000000000", "--name", "box"), None),
     "nodes self": ((), None),
+    "nodes reset-id": ((), None),
     "bots list": ((), None),
     "bots show": (("analyst",), None),
     "bots create": (("helper",), None),

@@ -955,3 +955,17 @@ def test_remote_devices_show_when_a_revoked_device_was_refused(
     assert refused is not None
     item = ok(pbt("remote", "devices", "--json"))["items"][0]
     assert (item["revoked"], item["refused_at"]) == (True, refused["refused_at"])
+
+
+def test_remote_pair_makes_at_most_five_codes_a_minute(pbt: Callable[..., Out]) -> None:
+    from vector_trading.services.remote import store_v3
+
+    args = ("remote", "pair", "--host", "192.168.1.10", "--port", "8765", "--json")
+    for _ in range(store_v3.CODE_LIMIT):
+        ok(pbt(*args))
+    refused = pbt(*args)
+    assert refused.code == 1
+    error = refused.json()["error"]
+    assert error["code"] == "PAIR_RATE_LIMITED"
+    assert 1 <= error["details"]["retry_after"] <= 60
+    assert "try again in" in error["message"]

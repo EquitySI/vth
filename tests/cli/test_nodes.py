@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import json
 import shutil
+import sqlite3
 import ssl
 import threading
 from collections.abc import Callable, Iterator
@@ -218,12 +219,20 @@ def test_a_worker_revoked_at_its_console_shows_revoked(pair: Pair) -> None:
     assert "no longer accepts" in item["reason"]
 
 
+def _error(out: Out) -> dict[str, Any]:
+    assert out.code == 1, out.stdout
+    error: dict[str, Any] = out.json()["error"]
+    return error
+
+
 def test_a_wrong_code_and_a_phone_code_are_refused(pair: Pair) -> None:
-    message = fail(pair.main("nodes", "add", WORKER_URL, "--code", "ABCD-EFGH", "--json"))
-    assert "wrong, used or expired" in message
+    wrong = _error(pair.main("nodes", "add", WORKER_URL, "--code", "ABCD-EFGH", "--json"))
+    assert (wrong["code"], wrong["details"]) == ("PAIR_CODE_WRONG", {"tries_left": 4})
+    assert "4 tries left" in wrong["message"]
     phone = pair.state.store.create_code(ttl_seconds=300)
-    message = fail(pair.main("nodes", "add", WORKER_URL, "--code", phone.code, "--json"))
-    assert "wrong, used or expired" in message
+    # A code of another scope reads as wrong: it says no more about the code.
+    other = _error(pair.main("nodes", "add", WORKER_URL, "--code", phone.code, "--json"))
+    assert (other["code"], other["details"]) == ("PAIR_CODE_WRONG", {"tries_left": 3})
     assert pair.state.store.devices() == []
 
 
@@ -274,6 +283,82 @@ def test_urls_and_fingerprints_are_checked(tmp_path: Path) -> None:
     bad_fp = run("nodes", "add", "https://192.168.1.20:8765", "--code", "X", "--fp", "zz", "--json")
     assert "64 hex digits" in fail(bad_fp)
     assert "not found" in fail(run("nodes", "status", "n_0000000000000000", "--json"))
+
+
+# -- the check, the answers of a refused code, clashes and reset-id (UX11-02) ----------------------
+
+
+def test_add_check_reads_the_worker_and_keeps_nothing(pair: Pair) -> None:
+    code = pair.code()
+    seen = ok(pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--check", "--json"))
+    assert seen == {
+        "url": WORKER_URL,
+        "node_id": nodes.identity(pair.worker_home).node_id,
+        "hostname": "worker-box",
+        "version": seen["version"],
+        "os": nodes.os_name(),
+        "fingerprint": None,
+        "code_seconds_left": seen["code_seconds_left"],
+        "stored": False,
+    }
+    assert 0 < seen["code_seconds_left"] <= 300
+    assert ok(pair.main("nodes", "list", "--json"))["items"] == []
+    assert (pair.state.store.pending_codes(), pair.state.store.devices()) == (1, [])
+    text = pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--check").stdout
+    assert "Nothing was stored." in text and "worker-box" in text
+    routes = [line["route"] for line in _audit(pair.main_home)]
+    assert routes == ["node_check", "node_check"]
+    assert pair.add()["id"] == seen["node_id"]  # a new code; the checked one still pairs too
+
+
+def test_a_used_or_expired_code_and_the_lock_have_their_own_codes(pair: Pair) -> None:
+    code = pair.code()
+    ok(pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--json"))
+    ok(pair.main("nodes", "revoke", nodes.identity(pair.worker_home).node_id, "--json"))
+    used = _error(pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--json"))
+    assert used["code"] == "PAIR_CODE_USED"
+    late = pair.state.store.create_code(ttl_seconds=60, scope="worker")
+    with sqlite3.connect(pair.state.store.path) as conn:
+        conn.execute(
+            "UPDATE pair_codes SET expires = '2020-01-01T00:00:00Z' WHERE id = ?", (late.id,)
+        )
+    expired = _error(
+        pair.main("nodes", "add", WORKER_URL, "--code", late.code, "--check", "--json")
+    )
+    assert expired["code"] == "PAIR_CODE_EXPIRED"
+    for _ in range(3):
+        _error(pair.main("nodes", "add", WORKER_URL, "--code", "ABCD-EFGH", "--json"))
+    locked = _error(pair.main("nodes", "add", WORKER_URL, "--code", "ABCD-EFGH", "--json"))
+    assert (locked["code"], locked["details"]) == ("PAIR_RATE_LIMITED", {"retry_after": 60})
+
+
+def test_clashing_node_ids_are_refused_with_their_codes(pair: Pair) -> None:
+    added = pair.add()
+    code = pair.code()
+    twice = _error(pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--json"))
+    assert twice["code"] == "ALREADY_PAIRED"
+    assert twice["details"] == {"node_id": added["id"], "worker": added["name"], "url": WORKER_URL}
+    with sqlite3.connect(nodes.node_store(pair.main_home)._store.path) as conn:
+        conn.execute("UPDATE nodes SET url = 'http://127.0.0.1:9999'")
+    code = pair.code()
+    check = _error(
+        pair.main("nodes", "add", WORKER_URL, "--code", code["code"], "--check", "--json")
+    )
+    assert check["code"] == "NODE_ID_CLASH"
+    assert check["details"]["url"] == "http://127.0.0.1:9999"
+    assert "vth nodes reset-id" in check["message"]
+
+
+def test_reset_id_is_refused_while_paired_and_gives_a_new_id(pair: Pair) -> None:
+    added = pair.add()
+    refused = fail(pair.worker("nodes", "reset-id", "--json"))
+    assert "a main is paired with this home" in refused
+    assert "is a main with workers" in fail(pair.main("nodes", "reset-id", "--json"))
+    ok(pair.main("nodes", "revoke", added["id"], "--json"))
+    changed = ok(pair.worker("nodes", "reset-id", "--json"))
+    assert changed["was"] == added["id"]
+    assert changed["node_id"] == nodes.identity(pair.worker_home).node_id != added["id"]
+    assert pair.add()["id"] == changed["node_id"]
 
 
 # -- names and the facts of the last ready report (UX11-01) ---------------------------------------
