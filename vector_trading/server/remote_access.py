@@ -27,8 +27,16 @@ from urllib.parse import parse_qs
 from starlette.types import Receive, Scope, Send
 
 from vector_trading.server import remote_pair_answers
-from vector_trading.server.laptop_page import LAPTOP_PAGE_HEADERS, render_laptop_page
-from vector_trading.services.remote import pairing, store_v3
+from vector_trading.server.laptop_page import (
+    DEFAULT_NAME,
+    LAPTOP_PAGE_HEADERS,
+    MainFacts,
+    PageNotice,
+    render_laptop_page,
+    render_paired_page,
+)
+from vector_trading.services.remote import address, pairing, store_v3
+from vector_trading.version import __version__
 
 if TYPE_CHECKING:
     from vector_trading.server.remote import RemoteState
@@ -42,6 +50,7 @@ __all__ = [
     "is_api",
     "is_web_route",
     "laptop_pair",
+    "main_facts",
     "marked",
     "revoked",
     "revoked_message",
@@ -61,6 +70,13 @@ MARK_MSG = "a call of /api/ from the web UI needs the header X-Requested-By (any
 MAKE_CODE = "vth remote pair --scope operator"
 NAME_INVALID_MSG = "the name of this laptop must be 1 to 64 characters, with no control character"
 FORM_INVALID_MSG = "the pairing form could not be read; reload this page and try again"
+NETWORKS = {
+    "vpn": "VPN",
+    "lan": "LAN",
+    "loopback": "This computer",
+    "public": "Public address",
+    "any": "All interfaces",
+}
 
 
 @dataclass(frozen=True)
@@ -137,25 +153,69 @@ async def _send_page(
     await send({"type": "http.response.body", "body": payload})
 
 
-async def send_sign_in(send: Send, name: str, note: str | None = None) -> None:
-    """401 with the sign-in page: a browser without a valid token sees the form, not the UI;
-    ``note`` says why (a revoked laptop)."""
-    page = render_laptop_page(name, note) if note else render_laptop_page(name)
-    await _send_page(send, 401, page, [(b"www-authenticate", b"Bearer")])
+def main_facts(state: RemoteState) -> MainFacts:
+    """What the pairing page says of this main: all from its own configuration, none from the
+    request. The fingerprint is the one of the certificate this server serves (``server.json``)."""
+    config = state.config
+    clean = config.host.removeprefix("[").removesuffix("]")
+    host = f"[{clean}]" if ":" in clean else clean
+    scheme = "https" if state.fingerprint else "http"
+    kind = NETWORKS.get(address.classify(clean), "Host name")
+    sealed = "encrypted (TLS)" if state.fingerprint else "not encrypted"
+    return MainFacts(
+        name=config.name,
+        version=__version__,
+        address=f"{scheme}://{host}:{config.port}",
+        network=f"{kind}, {sealed}",
+        fingerprint=state.fingerprint,
+    )
 
 
-def laptop_message(found: dict[str, Any]) -> str:
-    """The sign-in page's line for a code that did not redeem (UX11-02)."""
+def lock_notice(seconds: int, main: str) -> PageNotice:
+    """What the page says while the main takes no code from this address."""
+    return PageNotice(
+        f"Too many tries: wait {seconds} s",
+        f"{main} takes no code until the wait is over; this page loads again then. Make a new "
+        f"code on {main} and type it here.",
+    )
+
+
+def refusal_notice(found: dict[str, Any], main: str) -> PageNotice:
+    """The page's words for a code that did not redeem (UX11-02's answers)."""
     if found["kind"] == "PAIR_CODE_USED":
-        return "the pairing code was used already; make a new one on the main with: " + MAKE_CODE
+        return PageNotice(
+            "The code was used already",
+            f"A code works once. Make a new one on {main}'s Devices page, or with: {MAKE_CODE}",
+        )
     if found["kind"] == "PAIR_CODE_EXPIRED":
-        return "the pairing code expired; make a new one on the main with: " + MAKE_CODE
+        return PageNotice(
+            "The code expired",
+            f"A code works once and for a few minutes. Make a new one on {main}'s Devices "
+            f"page, or with: {MAKE_CODE}",
+        )
     left = int(found["tries_left"])
     tries = "1 try" if left == 1 else f"{left} tries"
-    return (
-        f"the pairing code is wrong; {tries} left before the main stops taking codes for a "
-        "minute. Read it again on the main, or make a new one with: " + MAKE_CODE
+    return PageNotice(
+        "The code is wrong",
+        f"{tries} left before {main} stops taking codes for a minute. Read the code again on "
+        f"{main}'s Devices page, or make a new one with: {MAKE_CODE}",
     )
+
+
+async def send_sign_in(
+    send: Send, state: RemoteState, note: str | None = None, client: str | None = None
+) -> None:
+    """401 with the pairing page: a browser without a valid token sees it, not the UI; ``note``
+    says why (a revoked laptop). While ``client`` may send no code, Pair is off."""
+    facts = main_facts(state)
+    locked = state.rate_limiter.retry_after(client) if client is not None else 0
+    notice = None
+    if note:
+        notice = PageNotice("This laptop must pair again", note, "danger")
+    elif locked > 0:
+        notice = lock_notice(locked, facts.name)
+    page = render_laptop_page(facts, notice=notice, locked=locked)
+    await _send_page(send, 401, page, [(b"www-authenticate", b"Bearer")])
 
 
 def revoked(state: RemoteState, cred: Credential | None) -> dict[str, Any] | None:
@@ -214,11 +274,32 @@ async def laptop_pair(
     client: str,
     t0: float,
 ) -> None:
-    """``POST /pair/laptop``: redeem an ``operator`` code typed on the sign-in page.
+    """``POST /pair/laptop``: redeem an ``operator`` code typed on the pairing page.
 
     The rate limit, the one-use code and the audit line are those of ``POST /api/v1/remote/pair``.
-    On success the answer is 303 to ``/`` with the cookie; the token is in no body and no URL."""
-    name = state.config.name
+    On success the answer is the paired page with the cookie; the token is in no body and no URL.
+    A refusal answers the page again on its code step (the person pressed They match to reach the
+    form), with Pair off while the address may send no code."""
+    facts = main_facts(state)
+
+    async def page(
+        status: int,
+        notice: PageNotice,
+        locked: int = 0,
+        device_name: str | None = None,
+    ) -> None:
+        body = render_laptop_page(
+            facts,
+            notice=notice,
+            matched=True,
+            locked=locked,
+            device_name=device_name or DEFAULT_NAME,
+        )
+        retry = [(b"retry-after", str(locked).encode("ascii"))] if locked > 0 else []
+        await _send_page(send, status, body, retry)
+
+    def invalid(message: str) -> PageNotice:
+        return PageNotice("Nothing was paired", message)
 
     def audit(status: int, code: str | None, device_id: str | None = None) -> None:
         state.audit_log.write(
@@ -242,21 +323,19 @@ async def laptop_pair(
     fields = _parse_form(body) if body is not None else None
     if fields is None:
         audit(400, "VALIDATION_ERROR")
-        await _send_page(send, 400, render_laptop_page(name, FORM_INVALID_MSG))
+        await page(400, invalid(FORM_INVALID_MSG))
         return
 
     retry_after = state.rate_limiter.retry_after(client)
     if retry_after > 0:
         audit(429, "PAIR_RATE_LIMITED")
-        message = f"too many wrong pairing codes; try again in {retry_after} s"
-        retry = [(b"retry-after", str(retry_after).encode("ascii"))]
-        await _send_page(send, 429, render_laptop_page(name, message), retry)
+        await page(429, lock_notice(retry_after, facts.name), retry_after)
         return
 
     device_name = _device_name(_field(fields, "device_name"))
     if device_name is None:
         audit(400, "VALIDATION_ERROR")
-        await _send_page(send, 400, render_laptop_page(name, NAME_INVALID_MSG))
+        await page(400, invalid(NAME_INVALID_MSG))
         return
 
     code = _field(fields, "code")
@@ -269,18 +348,16 @@ async def laptop_pair(
     if redeemed is None:
         found = remote_pair_answers.answer_of(state, code, "laptop", client)
         audit(401, found["kind"])
-        await _send_page(send, 401, render_laptop_page(name, laptop_message(found)))
+        locked = state.rate_limiter.retry_after(client)
+        if locked > 0:
+            await page(401, lock_notice(locked, facts.name), locked, device_name)
+        else:
+            await page(401, refusal_notice(found, facts.name), device_name=device_name)
         return
 
     state.rate_limiter.success(client)
     device, token = redeemed
-    audit(303, None, device.id)
+    audit(200, None, device.id)
     secure = scope.get("scheme") == "https"
-    headers_out = [
-        (b"location", b"/"),
-        (b"set-cookie", session_cookie(token, secure)),
-        (b"cache-control", b"no-store"),
-        (b"content-length", b"0"),
-    ]
-    await send({"type": "http.response.start", "status": 303, "headers": headers_out})
-    await send({"type": "http.response.body", "body": b""})
+    cookie = [(b"set-cookie", session_cookie(token, secure))]
+    await _send_page(send, 200, render_paired_page(facts, device_name), cookie)

@@ -483,3 +483,34 @@ def test_a_main_checks_a_worker_code_and_nothing_is_used(tmp_path: Path) -> None
         assert phone.status_code == 422
         # The checked code still pairs.
         assert _post(client, code.code, "worker").status_code == 200
+
+
+# -- the laptop's pairing page shares the answers and the rate limit (UX11-30) ----------------------
+
+
+def test_the_laptop_page_and_the_pair_api_count_one_rate_limit(tmp_path: Path) -> None:
+    now = [datetime(2026, 12, 19, 8, 0, 0, tzinfo=UTC)]
+    app = _clocked_app(tmp_path, now)
+    st: RemoteState = app.state.remote
+    code = st.store.create_code(ttl_seconds=300, scope="operator")
+    form = {"code": "AAAA-AAAA", "device_name": "Desk"}
+    with TestClient(app) as client:
+        api = [_post(client, "AAAA-AAAA", "desktop").json()["error"] for _ in range(3)]
+        page = client.post("/pair/laptop", data=form)
+        locked = client.post("/pair/laptop", data=form)
+        refused_api = _post(client, code.code, "desktop")
+        now[0] += timedelta(seconds=30)
+        later = client.post("/pair/laptop", data={**form, "code": code.code})
+        now[0] += timedelta(seconds=31)
+        paired = client.post("/pair/laptop", data={**form, "code": code.code})
+    assert [error["details"]["tries_left"] for error in api] == [4, 3, 2]
+    assert page.status_code == 401 and "1 try left before workstation stops" in page.text
+    assert locked.status_code == 401 and locked.headers["retry-after"] == "60"
+    assert "Pair is off for 60 s." in locked.text
+    assert refused_api.status_code == 429
+    assert refused_api.json()["error"]["kind"] == "PAIR_RATE_LIMITED"
+    assert later.status_code == 429 and "Pair is off for 30 s." in later.text
+    assert paired.status_code == 200 and "This laptop is paired with workstation" in paired.text
+    assert [device.name for device in st.store.devices()] == ["Desk"]
+    statuses = [line["status"] for line in _audit(tmp_path) if line["route"] == "pair"]
+    assert statuses == [401, 401, 401, 401, 401, 429, 429, 200]
