@@ -51,6 +51,12 @@ GATED = {
         "def obv_raw(df: DataFrame) -> Series:\n"
         "    return ta.cs_rank(ta.ts_obv(df['close'], df['volume']))\n"
     ),
+    "raising": HEADER
+    + (
+        "@register_alpha(name='raising')\n"
+        "def raising(df: DataFrame) -> Series:\n"
+        "    raise ValueError('raising fails on every bar')\n"
+    ),
     # On 300 bars the check tests windows up to 256 bars, so 270 is a declared lookback it
     # cannot find too small.
     "obv_declared": HEADER
@@ -309,6 +315,17 @@ def test_paper_start_refuses_an_alpha_that_uses_future_data(
     assert out.code == 3, out.stdout
     error = out.json()["error"]
     assert error["code"] == "LOOKAHEAD" and "future data" in error["message"]
+    assert not (home / "data" / "paper.sqlite3").exists()
+
+
+def test_paper_start_refuses_an_alpha_that_raises_on_every_bar(
+    gated: Callable[..., Any], home: Path
+) -> None:
+    out = gated(*start_of("raising"), *LIMIT, "--json")
+
+    assert out.code == 1, out.stdout
+    error = out.json()["error"]
+    assert error["code"] == "ALPHA_ERROR" and "raising fails on every bar" in error["message"]
     assert not (home / "data" / "paper.sqlite3").exists()
 
 
