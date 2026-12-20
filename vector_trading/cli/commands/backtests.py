@@ -530,6 +530,9 @@ def add(app: typer.Typer) -> None:
         benchmark: Annotated[
             str | None, typer.Option(help="equal_weight, buy_hold:SYMBOL or none.")
         ] = None,
+        no_check: Annotated[
+            bool, typer.Option("--no-check", help="Skip the look-ahead pre-check.")
+        ] = False,
     ) -> Result:
         """Run the alpha raw and with its risk controls, next to a benchmark."""
         from vector_trading.services import compare as compare_service
@@ -552,6 +555,8 @@ def add(app: typer.Typer) -> None:
             instruments=instruments,
             interval=interval,
         )
+        if no_check:
+            request["config"]["check"] = False
         data = compare_service.compare_backtest(
             env.settings,
             request,

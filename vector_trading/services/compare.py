@@ -1,4 +1,8 @@
-"""``compare``: raw, risk-managed and benchmark backtests on the same data (Spec 09 section 7)."""
+"""``compare``: raw, risk-managed and benchmark backtests on the same data (Spec 09 section 7).
+
+The alpha gets the look-ahead pre-check and the parity check of ``backtest`` (Spec 06 sections 3
+and 3.6) before anything is simulated, unless ``check`` is off in the config (``--no-check``).
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ import polars as pl
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError
-from vector_trading.host import evaluate, resolve_params
+from vector_trading.host import resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
@@ -54,7 +58,8 @@ def compare_backtest(
     results: dict[str, Any] | None = None,
     spec: Any = None,
 ) -> dict[str, Any]:
-    """Run the alpha raw and managed, and a benchmark, on one panel.
+    """Run the alpha raw and managed, and a benchmark, on one panel, after the look-ahead
+    pre-check of ``backtest`` (``LookaheadBiasError`` when it fails; skipped with ``check`` off).
 
     With a ``store`` the comparison is stored as one run of kind ``compare``: its ``raw``,
     ``managed`` and ``benchmark`` variants are artifacts (Spec 12 section 5.3), each a ``result``
@@ -83,9 +88,9 @@ def compare_backtest(
     run_id: str | None = None
     params = resolve_params(spec, request.get("params"))
     tag = backtest_service.params_hash(params)
+    info = data_service.dataset_info(settings, dataset_id)
     if store is not None:
         run_id = new_run_id()
-        info = data_service.dataset_info(settings, dataset_id)
         inputs = backtest_service.run_inputs(
             "compare", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
             config, _core.RiskConfig.from_dict(user_risk), run_id,
@@ -100,9 +105,14 @@ def compare_backtest(
             config_json=key[1], engine_version=inputs["engine_version"],
         )  # fmt: skip
     try:
+        token.check()
+        report("check", 10.0, "look-ahead pre-check")
+        check_bars, weights, _ = backtest_service.leg_weights(
+            settings, spec, request, config, df, info["fingerprint"], params, token, report
+        )
         variants, tables = _simulate_variants(
-            df, request, spec, profile, config, user_risk, raw_risk, sectors, chosen, token,
-            report, results,
+            df, request, weights, check_bars, profile, config, user_risk, raw_risk, sectors,
+            chosen, token, report, results,
         )  # fmt: skip
         result: dict[str, Any] = {
             "alpha": spec.name,
@@ -153,7 +163,8 @@ def compare_backtest(
 def _simulate_variants(
     df: Any,
     request: dict[str, Any],
-    spec: Any,
+    weights: Any,
+    check_bars: int | None,
     profile: Any,
     config: Any,
     user_risk: dict[str, Any],
@@ -164,9 +175,8 @@ def _simulate_variants(
     report: Progress,
     results: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, dict[str, list[Any]]]]]:
-    """``(variants, tables)``: each variant's metrics, diagnostics and events, and its tables."""
-    report("alpha", 20.0, spec.name)
-    weights = evaluate(spec, df, request.get("params"))
+    """``(variants, tables)``: each variant's metrics, diagnostics and events, and its tables.
+    ``weights`` are the alpha's checked weights; ``check_bars`` goes to the alpha's variants."""
     sizes = instruments_service.size_rules(request)
     variants: dict[str, Any] = {}
     tables: dict[str, dict[str, dict[str, list[Any]]]] = {}
@@ -188,6 +198,7 @@ def _simulate_variants(
             instruments=sizes,
             cancel=token,
             sectors=sectors if name != "benchmark" else None,
+            check_bars=check_bars if name != "benchmark" else None,
         )
         if results is not None:
             results[name] = result

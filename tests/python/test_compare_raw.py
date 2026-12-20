@@ -243,3 +243,107 @@ def test_compare_refuses_a_callable_with_the_check_on(api_home: Settings) -> Non
     df = data_service.load_panel(api_home, DATASET)
     with pytest.raises(ConfigError, match=r"check=False"):
         vt.compare(df, golden_weight, benchmark="none")
+
+
+# -- the look-ahead pre-check of compare (Spec 06 sections 3 and 3.6) -----------------------------
+
+HEADER = "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+CAUSAL = HEADER + (
+    "@register_alpha(name='sma_ratio')\n"
+    "def sma_ratio(df: DataFrame) -> Series:\n"
+    "    return df['close'] / ta.ts_sma(df['close'], 20) - 1\n"
+)
+# The weight is the number of rows the operator sees, so it changes when later bars exist.
+LEAKY = HEADER + (
+    "def row_count(x: Series) -> Series:\n"
+    "    return x * 0.0 + float(len(x))\n\n"
+    "if 'ts_row_count' not in ta.CUSTOM:\n"
+    "    ta.register_ta('ts_row_count')(row_count)\n\n"
+    "@register_alpha(name='leaky')\n"
+    "def leaky(df: DataFrame) -> Series:\n"
+    "    return ta.ts_row_count(df['close'])\n"
+)
+
+
+@pytest.fixture
+def sample(tmp_path: Path) -> Any:
+    """A home with a sample panel and a causal and a leaky alpha; registries cleared after."""
+    from vector_trading import ta
+    from vector_trading.host import registry
+    from vector_trading.services import data as data_service
+    from vector_trading.services.settings import load_settings
+
+    (tmp_path / "alphas").mkdir()
+    (tmp_path / "alphas" / "sma_ratio.py").write_text(CAUSAL)
+    (tmp_path / "alphas" / "leaky.py").write_text(LEAKY)
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_service.generate_sample(settings, symbols=2, bars_per_symbol=300)
+    yield settings
+    ta.clear_custom()
+    registry.clear()
+
+
+@pytest.fixture
+def simulated(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Every result of the Rust simulation during the test."""
+    seen: list[Any] = []
+    simulate = _core.simulate
+
+    def keep(*args: Any, **kwargs: Any) -> Any:
+        result = simulate(*args, **kwargs)
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(_core, "simulate", keep)
+    return seen
+
+
+def compare_of(settings: Settings, alpha: str, store: Store | None = None, **config: Any) -> Any:
+    body = {"alpha": alpha, "dataset": "sample_panel", "config": config}
+    return compare_service.compare_backtest(settings, body, store=store)
+
+
+def test_compare_refuses_a_leaky_alpha_before_simulating(
+    sample: Settings, simulated: list[Any]
+) -> None:
+    from vector_trading.errors import LookaheadBiasError
+
+    store = Store(sample.db_path)
+    try:
+        with pytest.raises(LookaheadBiasError, match="Look-ahead pre-check: FAIL"):
+            compare_of(sample, "leaky", store)
+        _, runs = store.list_runs()
+    finally:
+        store.close()
+    assert simulated == []
+    assert [run["state"] for run in runs] == ["failed"]
+
+
+def test_compare_records_the_pre_check_on_the_alpha_variants(sample: Settings) -> None:
+    out = compare_of(sample, "sma_ratio")
+    checked = {name: body["diagnostics"]["check_bars"] for name, body in out["variants"].items()}
+    assert checked == {"raw": 5, "managed": 5, "benchmark": 0}
+
+
+def test_compare_with_the_check_off_runs_a_leaky_alpha(sample: Settings) -> None:
+    out = compare_of(sample, "leaky", check=False)
+    assert out["variants"]["managed"]["diagnostics"]["check_bars"] == 0
+    assert out["variants"]["managed"]["metrics"]["trades"] > 0
+
+
+def test_the_compare_command_honours_no_check(sample: Settings) -> None:
+    from typer.testing import CliRunner
+
+    from vector_trading.cli.main import app
+
+    def run(*args: str) -> Any:
+        argv = ["compare", "-a", "leaky", "-d", "sample_panel", *args, "--json"]
+        return CliRunner().invoke(app, [*argv, "--home", str(sample.home)])
+
+    refused = run()
+    assert refused.exit_code == 3, refused.stdout + refused.stderr
+    assert '"LOOKAHEAD"' in refused.stdout
+    passed = run("--no-check")
+    assert passed.exit_code == 0, passed.stdout + passed.stderr
+    data = json.loads(passed.stdout)["data"]
+    assert data["variants"]["managed"]["diagnostics"]["check_bars"] == 0
