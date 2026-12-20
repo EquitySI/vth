@@ -118,6 +118,13 @@ impl PyBacktestResult {
         columns_to_py(py, self.0.positions_columns())
     }
 
+    /// Run weights frame (Spec 03, section 4.1): `datetime, symbol, quantity, market_value,
+    /// weight`, one row per bar and held symbol after the bar's fills; `None` when not recorded.
+    #[getter]
+    fn weights<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        columns_to_py(py, self.0.weights_columns())
+    }
+
     /// Every reduced or dropped trade.
     #[getter]
     fn rejections<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {

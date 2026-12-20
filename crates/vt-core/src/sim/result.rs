@@ -17,6 +17,7 @@ use crate::profile::MarketProfile;
 use crate::risk::config::RiskConfig;
 use crate::schema::{COL_DATETIME, COL_SYMBOL};
 use crate::sim::config::BacktestConfig;
+use crate::sim::weights::WeightRow;
 use crate::types::{DateTimeNs, Fill, FillAt, Rejection, RuleCode};
 
 /// One row of the equity table: the account after the close of one bar.
@@ -98,6 +99,8 @@ pub struct BacktestResult {
     pub trades: Vec<TradeRow>,
     /// The positions frame, when `record_positions` is on.
     pub positions: Option<Vec<PositionRow>>,
+    /// The run weights frame (Spec 03, section 4.1), when the run recorded it.
+    pub weights: Option<Vec<WeightRow>>,
     /// Every reduced or dropped trade.
     pub rejections: Vec<Rejection>,
     /// Section 5 metrics.
@@ -144,23 +147,27 @@ fn frame_err(table: &str, e: impl std::fmt::Display) -> VtError {
     VtError::internal(format!("cannot build the {table} table: {e}."))
 }
 
-fn f64_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> f64) -> Column {
+pub(crate) fn f64_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> f64) -> Column {
     Series::new(name.into(), rows.iter().map(f).collect::<Vec<f64>>()).into()
 }
 
-fn str_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> &str) -> Column {
+pub(crate) fn str_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> &str) -> Column {
     Series::new(name.into(), rows.iter().map(f).collect::<Vec<&str>>()).into()
 }
 
-fn time_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> DateTimeNs) -> VtResult<Column> {
+pub(crate) fn time_column<T>(
+    name: &str,
+    rows: &[T],
+    f: impl Fn(&T) -> DateTimeNs,
+) -> VtResult<Column> {
     Ok(datetime_series(name, rows.iter().map(f).collect())?.into())
 }
 
-fn frame(table: &str, height: usize, columns: Vec<Column>) -> VtResult<DataFrame> {
+pub(crate) fn frame(table: &str, height: usize, columns: Vec<Column>) -> VtResult<DataFrame> {
     DataFrame::new(height, columns).map_err(|e| frame_err(table, e))
 }
 
-fn column<T>(rows: &[T], f: impl Fn(&T) -> Value) -> Value {
+pub(crate) fn column<T>(rows: &[T], f: impl Fn(&T) -> Value) -> Value {
     Value::Array(rows.iter().map(f).collect())
 }
 
@@ -410,6 +417,7 @@ mod tests {
             }],
             trades,
             positions,
+            weights: None,
             rejections: Vec::new(),
             metrics: Metrics::compute(&metrics),
             diagnostics: Diagnostics {
