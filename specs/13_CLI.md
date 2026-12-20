@@ -90,15 +90,26 @@ same commands in process through `runner.run_in_process` ([Spec 28](28_CLI_CORE_
 
 ### 3.1 Global options
 
+`runner.cmd` gives every command these four options:
+
 | Option | Env variable | Default | Meaning |
 |---|---|---|---|
 | `--json` | - | off | Print exactly one JSON document on stdout instead of text. |
 | `--ndjson` | - | off | For long commands: print one JSON event per line on stdout, ending with a `result` or `error` event. |
-| `--database PATH` | `VT_DATABASE` | `./alpha.sqlite3` | Snapshot store |
-| `--alphas-dir PATH` | `VT_ALPHAS_DIR` | `./alphas` | Where alphas are discovered |
-| `--profiles-dir PATH` | `VT_PROFILES_DIR` | `./profiles` | Where user profiles are found |
+| `--home PATH` | `VT_HOME` | the current directory | Data directory. With `--home`, the four variables below are ignored. |
 | `--quiet` | - | off | Suppress progress output on stderr |
-| `--no-color` | `NO_COLOR` | off | No colours on stderr (stdout never has colours) |
+
+`vector_trading/services/settings.py` reads the other paths from the environment. Each one
+defaults to a place under the home:
+
+| Env variable | Default | Meaning |
+|---|---|---|
+| `VT_DATA_DIR` | `<home>/data` | Datasets |
+| `VT_ALPHAS_DIR` | `<home>/alphas` | Where alphas are discovered |
+| `VT_PROFILES_DIR` | `<home>/profiles` | Where user profiles are found |
+| `VT_DB_PATH` | `<home>/data/vt.sqlite` | Snapshot store |
+
+The CLI writes no colour codes, on stdout or on stderr.
 
 ### 3.2 Output rules
 
@@ -132,32 +143,37 @@ Failure:
 |---|---|---|
 | 0 | Success | - |
 | 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR`; `SqlError` (of `data sql`, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13.4) -> `SQL_ERROR` |
-| 2 | Unexpected failure (bug) | any other exception -> `INTERNAL` (traceback on stderr, or in `details.traceback` with `--json --debug`) |
+| 2 | Unexpected failure (bug) | any other exception -> `INTERNAL`; `details.type` names the exception class, and `details.traceback` holds the traceback when `VT_DEBUG` is set |
 | 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; a `vth check` that is not ok exits 3 with its report (`data.ok` is false) and no error code: `CHECK_FAILED` is not emitted |
 | 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |
 
 ### 3.5 NDJSON events
 
-Used by `backtest`, `check`, `optimize` and `data fetch` / `data refresh` so a UI can show progress.
+Used by the commands registered with `stream=True` (among them `backtest`, `compare`, `check`,
+`optimize`, `strategies fit`, `data download` and `data refresh`) so a UI can show progress.
+`Env.progress(stage, percent, label, **info)` in `runner.py` writes the `progress` event: the
+`info` keys, then `stage`, `label` and `percent`.
 
 ```json
-{"event": "start",    "command": "optimize", "total": 60}
-{"event": "progress", "done": 12, "total": 60, "percent": 20.0, "best": {"params": {"fast_span": 8}, "sharpe_ratio": 1.1}}
-{"event": "notice",   "message": "reused run 3fa2c81e0b7d4a66"}
+{"event": "start",    "command": "optimize"}
+{"event": "progress", "stage": "search", "label": "12/60", "percent": 20.0}
+{"event": "notice",   "message": "reused run 3fa2c81e0b7d4a66 (identical inputs; --rerun runs it again)"}
 {"event": "result",   "ok": true, "schema": "vt.optimize.v1", "data": { }}
 ```
 
-Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 5.1:
+Data downloads report `(percent, label, info)` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md),
+section 5.1). The CLI sends them with the stage `download`, and `info` adds `chunks_done`,
+`chunks_total`, `rows` and `symbol`:
 
 ```json
-{"event": "start",     "command": "data.fetch", "total": 8640}
-{"event": "progress",  "stage": "download", "label": "BTCUSDT", "done": 2400, "total": 4320, "percent": 26.4}
-{"event": "cancelled", "message": "cancelled by user", "partial_output": false}
-{"event": "error",     "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}
+{"event": "start",     "command": "data download"}
+{"event": "progress",  "chunks_done": 2, "chunks_total": 8, "rows": 2400, "symbol": "BTCUSDT", "stage": "download", "label": "BTCUSDT 2024-03-01", "percent": 23.8}
+{"event": "cancelled", "message": "cancelled"}
+{"event": "error",     "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "cancelled", "details": {}}}
 ```
 
-`percent` is between 0 and 100 with one decimal, never decreases, and reaches `100.0` only in the
-`result` event. The last line is always a `result` or an `error` event with the same payload as
+`percent` is between 0 and 100 with one decimal and never decreases. A `progress` event holds
+at most `99.9`; only the `result` event means done. The last line is always a `result` or an `error` event with the same payload as
 `--json` would print (a cancelled run ends with a `cancelled` event followed by the `error` event).
 
 ### 3.6 Progress and cancellation in the terminal
@@ -182,14 +198,17 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
 | `--alpha NAME` | `-a` | - | Registered alpha name |
-| `--strategy PATH` | `-s` | - | Strategy file. One of `--alpha` / `--strategy` is required. |
-| `--data PATH` | `-d` | `data/sample_crypto_panel.parquet` | Panel file |
-| `--profile ID|PATH` | `-p` | `binance_spot` | Market profile |
-| `--instruments PATH` | | - | Instruments table |
-| `--set KEY=VALUE` | | repeatable | Parameter override |
-| `--start DATE`, `--end DATE` | | whole file | Trading period |
-| `--interval STR` | | inferred | Force the bar interval |
-| `--unsafe-imports` | | off | Disable the strategy import check |
+| `--source PATH` | `-s` | - | An alpha file, or `-` for standard input, run without saving it |
+| `--dataset ID` | `-d` | the alpha's data recipe | Dataset id |
+| `--profile ID` | `-p` | `binance_spot` | Market profile id (not on `check`) |
+| `--param KEY=VALUE` | `-P` | repeatable | Alpha parameter |
+| `--from DATE`, `--to DATE` | | whole dataset | First and last bar, `YYYY-MM-DD` or ISO |
+| `--symbols A,B` | | all | Comma-separated symbols |
+| `--interval STR` | | inferred | Bar interval of the data, such as `1d` or `60m` |
+| `--instruments PATH` | | - | Instruments table, CSV or Parquet (not on `check`) |
+| `--unsafe-imports` | | off | Turn the strategy import check off (only on a command a person types) |
+
+The options are defined once in `vector_trading/cli/commands/common.py`.
 
 ### 4.2 `vth backtest`
 
@@ -210,6 +229,11 @@ Additional flags. `vth backtest --help` is the full list; the code is
 | `--no-check` | off | Skip the look-ahead pre-check |
 | `--no-save` | off | Do not store the run |
 | `--rerun` | off | Do not reuse an identical stored run; run it again (also on `optimize`) |
+| `--combine NAME=W,...` | - | Blend registered alphas, each scaled to gross 1 ([Spec 10](10_BACKTEST_ENGINE.md) section 7), for example `a=0.4,b=0.6` |
+| `--strategy NAME@V` | - | Run a saved strategy version on its own data and settings; takes `--from`, `--to` and `--initial-cash` ([Spec 40](40_STRATEGIES.md)) |
+| `--book FILE` | - | Run a book of one or two legs from a YAML file (`-` is standard input); the file holds the profiles, datasets, alphas and settings ([Spec 10](10_BACKTEST_ENGINE.md) section 13) |
+| `--book-json JSON|@FILE|-` | - | The book as JSON |
+| `--validate` | off | With a book: check it, compute nothing and list its problems |
 
 Flags of the M1 design that do not exist:
 
@@ -217,12 +241,11 @@ Flags of the M1 design that do not exist:
 - `--stop-loss-pct`, `--take-profit-pct`, `--trailing-stop-pct`, `--max-dd-pct`: named
   `--stop-loss`, `--take-profit`, `--trailing-stop` and `--max-drawdown`.
 - `--max-volume-pct`: use `--config '{"max_volume_pct": ...}'`.
-- `--combine`: blending alphas ([Spec 10](10_BACKTEST_ENGINE.md) section 7) is not built.
 - `--compare`: use `vth compare`.
 - `--benchmark`: not built on `backtest`; `vth compare --benchmark` has it.
 - `--out`: use `vth runs export`.
 - `--curve-points`: use `vth runs series`.
-- `--note`: not built.
+- `--note`: not on `backtest`; `vth strategies save --note` has it.
 
 Examples, after `vth data sample` has written the dataset `sample_panel`:
 
@@ -238,15 +261,18 @@ See [Spec 06](06_CAUSALITY_AND_PARITY.md), section 8.
 
 ### 4.4 `vth optimize`
 
-Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
+Shared run flags, `--risk`, `--sectors`, `--rerun` and these `backtest` overrides:
+`--position-mode`, `--max-gross-leverage`, `--max-asset-weight`, `--stop-loss`, `--take-profit`,
+`--trailing-stop`, `--stop-execution` and `--max-drawdown`. Cash, fills and slippage come from
+`--config`. Plus:
 
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
 | `--grid SPEC` | `-g` | repeatable | [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md), section 2.1 |
 | `--constraint EXPR` | | - | Boolean expression |
-| `--config FILE` | `-c` | - | Experiment YAML; flags override it |
+| `--config FILE|JSON|@FILE|-` | | - | Experiment file (`.yaml` or `.yml`; flags override it), or the backtest config as JSON |
 | `--experiment -` | | - | Experiment YAML as text on standard input; the keys of an experiment file except `source` and `instruments` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md), section 2.4) |
-| `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key |
+| `--objective KEY` | | `sharpe_ratio` | Any metric key |
 | `--min-trades N` | | `10` | Eligibility threshold |
 | `--test-frac F` / `--test-start DATE` / `--no-split` | | `0.3` | Split |
 | `--max-combos N` | | `5000` | Safety limit |
@@ -258,9 +284,9 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 
 | Command | Flags |
 |---|---|
-| `runs list` | `--alpha TEXT` (substring), `--profile ID`, `--kind`, `--since DATE`, `--page N`, `--page-size N` (default 20) |
-| `runs show ID` | `--order-by COLUMN` (default `rank`), `--desc`, `--min-trades N`, `--eligible-only`, `--page`, `--page-size`, `--with-curve` (include the best step's equity curve) |
-| `runs export ID` | `--what equity|trades|positions|result`, `--step RANK` (default 1), `--variant main|train|test|raw|managed|benchmark`, `--format parquet|csv|json`, `-o FILE` (default stdout for csv and json) |
+| `runs list` | `--alpha NAME`, `--dataset ID`, `--profile ID`, `--kind`, `--state` (each an exact match), `--query TEXT` (text in the id, alpha, dataset or profile), `--since`, `--until`, `--sort` (default `created`), `--asc`, `--page N`, `--page-size N` (default 20) |
+| `runs show ID` | `--order-by COLUMN` (default `rank`), `--desc`, `--min-trades N`, `--eligible-only`, `--page`, `--page-size` (default 25), `--with-curve` (include the best step's equity curve) |
+| `runs export ID` | `--what equity|trades|positions|result`, `--step RANK` (default 1), `--variant main|train|test|raw|managed|benchmark`, `--format parquet|csv|json` (default: from the `-o` suffix, else csv), `--out`/`-o FILE` (default stdout) |
 | `runs delete ID` | `--yes` to skip the confirmation prompt |
 
 ### 4.6 `vth alphas`, `vth profiles`, `vth data`
@@ -336,7 +362,9 @@ Where today's output differs from the M1 design of this table:
 - `vt.optimize.v1` holds the overfitting summary in `summary`; it has no top-level `alpha`,
   `profile`, `objective`, `split`, `combinations` or `eligible`.
 - An item of `vt.runs.list.v1` is the stored run: `created` instead of `created_at`, `kind` is
-  `backtest`, `optimization` or `compare`, and an optimization keeps its summary in `metrics`.
+  `backtest` (also a book run), `optimization`, `compare`, `strategy_fit` or `strategy_holdout`
+  ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.2), and an optimization keeps its summary
+  in `metrics`.
 - `vt.alphas.list.v1` has no top-level `errors`: a file that fails to load is an item whose
   `error` is set.
 - An item of `vt.data.list.v1` has `id`, `file` and `modified` instead of `name`, `path` and
