@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import jsonschema
@@ -1759,3 +1759,137 @@ def test_an_update_needs_a_newer_version(latest: str, version: str, newer: bool)
 def test_the_list_item_kinds_and_fields_name_the_copies() -> None:
     assert {"profile", "dataset"} <= set(contracts.PLUGINS_LIST_ITEM_KINDS)
     assert contracts.PLUGINS_LIST_ITEM_FIELDS[-1] == "tier"
+
+
+# ------------------------------------------------------------------ BACK-51: installed_from
+
+
+WHEEL_ID = "kimnt93.ppo"
+WHEEL_FILE = f"wheels/{WHEEL_ID}/1.0.0/kimnt93_ppo-1.0.0-py3-none-any.whl"
+WHEEL_SHA = "d" * 64
+
+
+def _installed(tmp_path: Path, direct: dict[str, Any] | None) -> Any:
+    """A distribution ``kimnt93.ppo`` 1.0.0 on disk with ``direct`` as its ``direct_url.json``."""
+    from importlib import metadata
+
+    info = tmp_path / "site" / "kimnt93_ppo-1.0.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {WHEEL_ID}\nVersion: 1.0.0\n")
+    if direct is not None:
+        (info / "direct_url.json").write_text(json.dumps(direct))
+    return metadata.PathDistribution(info)
+
+
+def _wheel_direct(tmp_path: Path) -> dict[str, Any]:
+    url = (tmp_path / "stage" / PurePosixPath(WHEEL_FILE).name).as_uri()
+    return {"url": url, "archive_info": {"hashes": {"sha256": WHEEL_SHA}}}
+
+
+def _record_wheel() -> None:
+    from vector_trading.services import plugin_wheel_record
+
+    line = plugin_wheel_record.make_record(
+        package_id=WHEEL_ID, version="1.0.0", source="github",
+        repo="https://github.com/o/community", file=WHEEL_FILE, sha256=WHEEL_SHA,
+    )  # fmt: skip
+    plugin_wheel_record.write_record(line)
+
+
+def _state_of(dist: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    from vector_trading.services import plugin_manager
+    from vector_trading.services.plugin_sources import views
+
+    monkeypatch.setattr(plugin_manager, "_distribution", lambda name: dist)
+    return views._python_state(WHEEL_ID)
+
+
+def test_a_package_from_a_catalog_wheel_says_wheel_repo_file_and_sha(
+    tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record_wheel()
+    dist = _installed(tmp_path, _wheel_direct(tmp_path))
+    installed, current, installed_from = _state_of(dist, monkeypatch)
+    assert (installed, current) == (True, "1.0.0")
+    assert installed_from == {
+        "kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
+        "source": "github", "repo": "https://github.com/o/community", "file": WHEEL_FILE,
+        "sha256": WHEEL_SHA,
+    }  # fmt: skip
+
+
+def test_installed_from_is_the_source_plugins_list_gives(
+    tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_check
+
+    _record_wheel()
+    kinds = []
+    for direct in (
+        _wheel_direct(tmp_path),
+        {"url": "https://user:secret@example.com/o/r.git",
+         "vcs_info": {"vcs": "git", "commit_id": "e" * 40}, "subdirectory": "pkg"},
+        {"url": (tmp_path / "src").as_uri(), "dir_info": {"editable": True}},
+        {"url": "https://files.example.com/x.whl", "archive_info": {}},
+    ):  # fmt: skip
+        dist = _installed(tmp_path / direct["url"].rpartition("/")[2], direct)
+        *_, installed_from = _state_of(dist, monkeypatch)
+        assert installed_from == plugin_check._source(dist)
+        assert installed_from is not None and "secret" not in json.dumps(installed_from)
+        kinds.append(installed_from["kind"])
+    assert kinds == ["wheel", "git", "folder", "other"]
+    dist = _installed(tmp_path / "index", None)
+    assert _state_of(dist, monkeypatch) == (True, "1.0.0", None), "no direct_url.json"
+
+
+def test_a_wheel_with_no_record_line_is_other_and_a_missing_package_is_null(
+    tmp_path: Path, no_catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist = _installed(tmp_path, _wheel_direct(tmp_path))
+    *_, installed_from = _state_of(dist, monkeypatch)
+    assert installed_from is not None and installed_from["kind"] == "other"
+    assert _state_of(None, monkeypatch) == (False, None, None)
+
+
+def _entry_check() -> jsonschema.Draft202012Validator:
+    items = manifest.load_plugin_schema()["$defs"]["catalogListing"]["properties"]["entries"]
+    field = items["items"]["properties"]["installed_from"]
+    return jsonschema.Draft202012Validator(field)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        {"kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
+         "source": "github", "repo": "https://github.com/o/c", "file": WHEEL_FILE,
+         "sha256": WHEEL_SHA},
+        {"kind": "git", "url": "https://example.com/r.git", "commit": "e" * 40, "folder": None},
+        {"kind": "folder", "path": "/src/pkg", "editable": False},
+        {"kind": "other", "url": "https://files.example.com/x.whl"},
+    ],
+)  # fmt: skip
+def test_the_schema_takes_each_source_of_plugins_list(value: Any) -> None:
+    _entry_check().validate(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "wheel",
+        {"kind": "wheel", "repo": "https://github.com/o/c"},
+        {"kind": "wheel", "id": WHEEL_ID, "name": WHEEL_ID, "version": "1.0.0",
+         "source": "github", "repo": "https://github.com/o/c", "file": WHEEL_FILE,
+         "sha256": "D" * 64},
+        {"kind": "pypi", "url": "https://pypi.example.com"},
+        {"kind": "other", "url": "https://x.example.com", "extra": 1},
+    ],
+)  # fmt: skip
+def test_the_schema_refuses_a_source_of_another_shape(value: Any) -> None:
+    assert not _entry_check().is_valid(value)
+
+
+def test_the_spec_names_the_field_in_its_change_table_and_in_16_1() -> None:
+    assert "| CCR-41-15 | Section 16.1 (BACK-51" in SPEC
+    section = SPEC.split("### 16.1 The documents", 1)[1].split("\n### ", 1)[0]
+    assert "CCR-41-15: an entry also carries `installed_from`" in section
