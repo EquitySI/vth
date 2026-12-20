@@ -53,7 +53,7 @@ export const APP_FILLS_PAGE = 25;
 export type ConnectUi = { phase: "connecting" } | { phase: "code"; entry: CodeEntry } | { phase: "failed"; error: ErrorView };
 
 /** A health check (`connectors doctor KEY`): idle, running, or failed as a whole. */
-export type HealthUi = { phase: "idle" } | { phase: "checking" } | { phase: "failed"; error: ErrorView };
+export type HealthUi = { phase: "idle" } | { phase: "checking"; done: number; total: number } | { phase: "failed"; error: ErrorView };
 
 export interface AccountUi {
   /** The sheet that asks before an action. */
@@ -84,6 +84,8 @@ export type AccountUiAction =
   | { type: "connectFailed"; error: ErrorView }
   | { type: "closeConnect" }
   | { type: "healthStart" }
+  /** `k of n` checks are done. */
+  | { type: "healthStep"; done: number; total: number }
   | { type: "healthDone" }
   | { type: "healthFailed"; error: ErrorView };
 
@@ -120,7 +122,9 @@ export function accountReducer(ui: AccountUi, action: AccountUiAction): AccountU
       // A code on its way cannot be taken back: the dialog stays until the venue answers.
       return ui.connect?.phase === "code" && ui.connect.entry.busy ? ui : { ...ui, connect: null };
     case "healthStart":
-      return { ...ui, health: { phase: "checking" } };
+      return { ...ui, health: { phase: "checking", done: 0, total: 0 } };
+    case "healthStep":
+      return ui.health.phase === "checking" ? { ...ui, health: { phase: "checking", done: action.done, total: action.total } } : ui;
     case "healthDone":
       return { ...ui, health: { phase: "idle" } };
     case "healthFailed":
@@ -152,6 +156,14 @@ export function ordersAfter(orders: readonly OpenOrder[], event: Filled): OpenOr
 /** The fills with the new one first; a fill that is already there (a refresh got it first) is not added twice. */
 export function fillsAfter(fills: readonly AccountFill[], event: Filled): AccountFill[] {
   return fills.some((fill) => fill.fill_id === event.fill.fill_id) ? [...fills] : [event.fill, ...fills];
+}
+
+/** The fills a read found that the page had not seen: each is New, with its notice, like a fill the PC reported. */
+export function liveWithFills(live: Live, fills: readonly AccountFill[]): Live {
+  const added = fills.filter((fill) => !live.fresh.includes(fill.fill_id));
+  return added.length === 0
+    ? live
+    : { fresh: [...live.fresh, ...added.map((fill) => fill.fill_id)], notes: [...live.notes, ...added.map((fill) => ({ order: fill.client_order_id, fill }))] };
 }
 
 export function liveAfter(live: Live, event: Filled): Live {

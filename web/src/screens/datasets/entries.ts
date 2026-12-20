@@ -26,7 +26,7 @@ export const STATUS_TONE: Record<DatasetRow["state"], Tone> = {
   not_downloaded: "default",
 };
 
-export type RowAction = "cancel" | "download" | "open" | "refresh" | "symbols" | "export" | "delete";
+export type RowAction = "cancel" | "download" | "open" | "refresh" | "symbols" | "plugin" | "export" | "delete";
 
 /** What a row offers (Spec 16 section 18.12), in the order it is drawn. A market row is downloaded by its id; a dataset
  * of another kind keeps Open, Refresh, Export and Delete. */
@@ -55,6 +55,8 @@ export function actionLabel(row: DatasetRow, action: RowAction): string {
       return "Refresh";
     case "symbols":
       return "Symbols";
+    case "plugin":
+      return "Plugin";
     case "export":
       return "Export";
     case "delete":
@@ -63,6 +65,35 @@ export function actionLabel(row: DatasetRow, action: RowAction): string {
       return row.state === "failed" ? "Download again" : "Download";
   }
 }
+
+/** The row menu of the list: the actions of the row but Open (the menu's own first item), and Open its plugin for a dataset a
+ * plugin installed. */
+export function rowMenuOf(row: DatasetRow & { plugin?: string | null }): RowAction[] {
+  const actions = actionsOf(row).filter((action) => action !== "open");
+  return row.plugin ? [...actions.filter((action) => action !== "export" && action !== "delete"), "plugin", ...actions.filter((action) => action === "export" || action === "delete")] : actions;
+}
+
+/** An action as the row menu words it. */
+export function menuLabel(row: DatasetRow, action: RowAction): string {
+  switch (action) {
+    case "cancel":
+      return "Cancel download";
+    case "refresh":
+      return "Update";
+    case "symbols":
+      return "Open its symbol list";
+    case "plugin":
+      return "Open its plugin";
+    default:
+      return actionLabel(row, action);
+  }
+}
+
+/** The detail of the plugin that installed a dataset (`owner/name`), in the marketplace. */
+export const pluginAddress = (plugin: string): string => `/plugins/marketplace?item=${plugin.split("/").map(encodeURIComponent).join("/")}`;
+
+/** The download form with a dataset picked (S-14, `?dataset=`). */
+export const downloadAddress = (id: string | null): string => (id ? `${DOWNLOAD_ADDRESS}?dataset=${encodeURIComponent(id)}` : DOWNLOAD_ADDRESS);
 
 /** The symbol list of a broker's market (S-48). */
 export const symbolListAddress = (market: string): string => `/research/datasets/lists/${encodeURIComponent(market)}`;

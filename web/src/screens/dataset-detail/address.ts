@@ -4,7 +4,7 @@ import type { DataSort, FilterOp } from "../../design/contract/datasets";
 //   /datasets/:id?symbols=BTCUSDT&from=2024-03-01&to=2024-03-31&columns=datetime,close
 //                &filter=close:gt:40000&sort=volume&dir=desc&page=2        the Table view
 //   /datasets/:id?view=chart&symbols=BTCUSDT,ETHUSDT&symbol=ETHUSDT&from=2024-03-01&to=2024-03-31  the Chart view
-//   (the symbols and the period are the toolbar's, the same in Table and Chart; `symbol` is the one of the picked drawn now)
+//   (the symbols and the period are the toolbar's, the same in every view; `symbol` is the one of the picked drawn now)
 //   /datasets/:id?view=sql&sql=SELECT ...&page=2                           the SQL view (PC)
 // and facts=hidden when the side panel is closed. A reload and the Back button bring the same view back.
 
@@ -143,6 +143,9 @@ export function exploreAddress(id: string, view: ExploreAddress): string {
     set("to", view.to);
   }
   if (view.view === "sql") {
+    set("symbols", view.symbols.join(","));
+    set("from", view.from);
+    set("to", view.to);
     set("sql", view.sql);
   }
   if (view.view !== "chart" && view.page > 1) {

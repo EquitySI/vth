@@ -1,15 +1,15 @@
 import { accountStatus, commandCall, fieldsBody, type AccountView, type AuthStep, type ChangeResult, type Descriptor, type FieldSpec } from "../../../api/connectors";
 import { ApiError } from "../../../design/contract/common";
 import { connectApi, type ConnectOutcome } from "../connect";
-import type { Challenge, CodeEntry } from "../otp";
+import { challengeOf, type Challenge, type CodeEntry } from "../otp";
 
 // The calls of /live/connectors (the venues): `connectors venues` and `connectors list` for the rows, and `connectors add`,
 // `auth` and `remove` for a new connection. Secrets go to the service on stdin only (`--fields-file -`), never in the
 // arguments, the address or the browser's storage, and nothing here keeps them after the call.
 //
-// Test before save: no command checks credentials without storing them, so Test adds a draft account under a generated
-// name no account has, signs it in with the stored fields (the venue's own host, as Connect does), and removes that draft
-// at once, whatever the venue said. A draft that could not be removed is said by its name so the person can delete it.
+// Test before save: `connectors test` signs in once with the fields and keeps nothing (no account, no secret, no draft).
+// Save is `connectors add --verify`: the account is kept only once the venue accepted the credentials, with the code step
+// the venue asks for next.
 
 export type VenueKind = "stock" | "crypto_spot" | "test";
 export type VenueSource = "official" | "community";
@@ -114,46 +114,36 @@ export interface ConnectionRequest {
   values: Record<string, string>;
 }
 
-export type TestResult = { ok: boolean; message: string; draft: string; left: boolean };
+export type TestResult = { ok: boolean; message: string };
 
-/** Saved and signed in, saved while the venue refused the sign-in (the account page signs it in later), or saved while the
- * venue asks for a code. */
-export type SaveOutcome = { kind: "saved"; account: AccountView; refused: string | null } | { kind: "challenge"; challenge: Challenge; key: string };
+/** Saved and signed in, or saved while the venue asks for a code. A refused sign-in saves nothing: `save` rejects. */
+export type SaveOutcome = { kind: "saved"; account: AccountView } | { kind: "challenge"; challenge: Challenge; key: string };
 
 export interface ConnectorVenuesApi {
   venues: (signal?: AbortSignal) => Promise<ConnectorVenue[]>;
-  /** The names in use: a new connection and a draft never take one. */
+  /** The names in use: a new connection never takes one. */
   taken: (signal?: AbortSignal) => Promise<string[]>;
-  /** Test on a draft account named `draft` (see `draftName`); the draft is removed before the answer. */
-  test: (request: ConnectionRequest, draft: string) => Promise<TestResult>;
+  /** `connectors test`: signs in once with the fields and keeps nothing. Rejects with the venue's refusal. */
+  test: (request: ConnectionRequest) => Promise<TestResult>;
   save: (request: ConnectionRequest) => Promise<SaveOutcome>;
   verify: (key: string, entry: CodeEntry) => Promise<ConnectOutcome>;
   resend: (key: string, entry: CodeEntry) => Promise<Challenge>;
-  /** `connectors remove KEY --yes`: only ever a draft this page made. */
-  remove: (key: string) => Promise<void>;
 }
 
-/** A name for a test draft that no account has: `draft-` and a random part, checked against the names in use. */
-export function draftName(taken: readonly string[], connector: string, random: () => number = Math.random): string {
-  for (let tries = 0; tries < 100; tries += 1) {
-    const name = `draft-${Math.floor(random() * 36 ** 8)
-      .toString(36)
-      .padStart(8, "0")}`;
-    if (!taken.includes(`${connector}:${name}`) && !taken.includes(name)) {
-      return name;
-    }
-  }
-  throw new ApiError({ code: "DRAFT_NAME", message: "No free name for a test draft was found. Try again.", problems: [], retryable: true, command: null });
-}
-
-const add = (request: ConnectionRequest, account: string) => {
+/** `connectors add CONNECTOR --account NAME --verify`, the fields on stdin: kept only once the venue accepted them. */
+const add = (request: ConnectionRequest) => {
   const body = fieldsBody(request.values);
-  return commandCall<ChangeResult>(["connectors", "add", request.connector, "--account", account, ...(body ? ["--fields-file", "-"] : [])], body);
+  return commandCall<VerifiedAdd>(
+    ["connectors", "add", request.connector, "--account", request.name, "--verify", ...(body ? ["--fields-file", "-"] : [])],
+    body,
+  );
 };
 
-const remove = async (key: string): Promise<void> => {
-  await commandCall<ChangeResult>(["connectors", "remove", key, "--yes"]);
-};
+/** The venue's answers to a sign-in that are a failed test, not a test that did not run. */
+const REFUSALS = new Set(["CONNECTOR_AUTH_FAILED", "CONNECTOR_AUTH_REQUIRED", "CONNECTOR_RATE_LIMITED"]);
+
+/** What `connectors add --verify` answers: the account, and the code step the venue asks for next (null: signed in). */
+type VerifiedAdd = ChangeResult & { step?: AuthStep | null };
 
 async function accountsNow(): Promise<AccountView[]> {
   return (await commandCall<{ accounts: AccountView[] }>(["connectors", "accounts"])).accounts;
@@ -173,47 +163,41 @@ export const connectorVenuesApi: ConnectorVenuesApi = {
   async taken() {
     return (await accountsNow()).map((account) => account.key);
   },
-  async test(request, name) {
-    const draft = `${request.connector}:${name}`;
-    // `connectors add` refuses a name that exists, so a draft never replaces an account.
-    await add(request, name);
-    let result: { ok: boolean; message: string };
+  async test(request) {
+    const body = fieldsBody(request.values);
+    let result: { authenticated: boolean; step: AuthStep | null };
     try {
-      const outcome = await connectApi.connect(draft);
-      result =
-        outcome.kind === "connected"
-          ? { ok: true, message: "The venue accepted the credentials. Nothing was kept: save to add the connection." }
-          : { ok: true, message: "The venue accepted the credentials and asks for a code, which Save asks for. Nothing was kept." };
+      result = await commandCall<{ authenticated: boolean; step: AuthStep | null }>(
+        ["connectors", "test", request.connector, "--account", request.name, ...(body ? ["--fields-file", "-"] : [])],
+        body,
+      );
     } catch (error) {
-      result = { ok: false, message: error instanceof ApiError ? error.view.message : "The venue did not answer." };
+      // The venue's no is the test's answer; a field the command refused is said under that field.
+      if (error instanceof ApiError && REFUSALS.has(error.view.code)) {
+        return { ok: false, message: error.view.message };
+      }
+      throw error;
     }
-    try {
-      await remove(draft);
-      return { ...result, draft, left: false };
-    } catch {
-      return { ...result, draft, left: true };
-    }
+    return {
+      ok: true,
+      message: result.authenticated
+        ? "The venue accepted the credentials. Nothing was kept: save to add the connection."
+        : "The venue accepted the credentials and asks for a code, which Save asks for. Nothing was kept.",
+    };
   },
   async save(request) {
-    const done = await add(request, request.name);
-    let outcome: ConnectOutcome;
-    try {
-      outcome = await connectApi.connect(done.key);
-    } catch (error) {
-      const account = done.account ?? (await accountsNow()).find((row) => row.key === done.key);
-      if (!account) {
-        throw error;
-      }
-      return { kind: "saved", account, refused: error instanceof ApiError ? error.view.message : "The venue did not answer." };
+    const done = await add(request);
+    if (done.step && done.step.kind === "challenge") {
+      return { kind: "challenge", challenge: challengeOf(done.step), key: done.key };
     }
-    if (outcome.kind === "challenge") {
-      return { kind: "challenge", challenge: outcome.challenge, key: done.key };
+    const account = done.account ?? (await accountsNow()).find((row) => row.key === done.key);
+    if (!account) {
+      throw new ApiError({ code: "NOT_FOUND", message: `${done.key} was saved but is not listed. Refresh the page.`, problems: [], retryable: true, command: "connectors accounts" });
     }
-    return { kind: "saved", account: outcome.account, refused: null };
+    return { kind: "saved", account };
   },
   verify: (key, entry) => connectApi.verify(key, entry),
   resend: (key, entry) => connectApi.resend(key, entry),
-  remove,
 };
 
 /** Whether a saved account signed in (its status reads as on the accounts page). */

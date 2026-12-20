@@ -4,31 +4,61 @@ import type { DatasetRow } from "../../design/contract/datasets";
 import {
   Badge,
   Button,
-  DenseTable,
+  CellLine,
+  CellLink,
+  CellText,
+  DataTable,
   EmptyState,
   ListToolbar,
+  Menu,
   Notice,
-  ProgressBar,
   Screen,
-  Skeleton,
-  StatusChip,
   Stack,
   StateDot,
+  StatusChip,
   Text,
-  type DenseColumn,
+  useColumnChoice,
+  type DataColumn,
+  type MenuGroup,
+  type MenuItem,
+  type StatusTone,
 } from "../../design/primitives";
 import { formatCount } from "../shared/format";
-import { actionLabel, actionsOf, STATUS_TONE, statusText, type RowAction } from "./entries";
+import { menuLabel, rowMenuOf, statusText, type RowAction } from "./entries";
 import { formatBytes, formatMegabytes, formatRange, missingOf, venueFull, venueLabel } from "./format";
-import { countsOf, emptyText, filtered, KINDS, NO_FILTERS, optionsOf, shown, STATES, symbolsText, tierOf, TIERS, type ListView, type SortColumn, type Sourced, type SourceTier } from "./list";
+import {
+  countsOf,
+  emptyText,
+  filtered,
+  KINDS,
+  NO_FILTERS,
+  optionsOf,
+  PAGE_SIZES,
+  pageOf,
+  shown,
+  sortChoice,
+  sortOf,
+  STATES,
+  symbolsText,
+  tierOf,
+  TIERS,
+  type ListView,
+  type SortColumn,
+  type Sourced,
+  type SourceTier,
+} from "./list";
 import type { DatasetsData, ListModel } from "./model";
 
-// S-12: one list of every dataset file and every broker market at 1m and 1d, downloaded or not (D-122, D-131), with its
-// venue, state and memory. Its filters and sort are the address's. The PC downloads, refreshes, exports and deletes.
+// S-12: one list of every dataset file and every broker market at 1m and 1d, downloaded or not (D-122, D-131), in the list
+// pattern: search, filters, Sort, Columns, the symbol lists, a row menu and a pager. Its filters, sort and page are the
+// address's. The PC downloads (on the download form), updates, exports and deletes.
 
 export interface DatasetsHandlers {
   onView: (change: Partial<ListView>, options?: { replace?: boolean }) => void;
   onRow: (action: RowAction, row: DatasetRow) => unknown;
+  onOpen: (row: DatasetRow) => void;
+  /** Open the symbol list of a broker's market. */
+  onList: (market: string) => void;
   onDownloadNew: () => void;
   onImport: () => void;
   onSample: () => unknown;
@@ -40,228 +70,268 @@ export interface DatasetsViewProps extends DatasetsHandlers {
   state: ScreenState<DatasetsData>;
   model: ListModel;
   view: ListView;
-  /** What is working: "<action> <id>" of a row whose button is busy. */
+  /** What is working: "<action> <id>" of a row whose action is on its way. */
   busy: readonly string[];
   /** The Storage panel (`?panel=storage`), drawn above the table while it is open. */
   storage?: ReactNode;
   /** The dataset plugins to install in place, under the list. */
   plugins?: ReactNode;
-  /** The dialog or the row action that sits over the list. */
+  /** The dialog that sits over the list. */
   children?: ReactNode;
 }
 
-const dash = (text: string | null) => text ?? "-";
-
-function Symbols({ row }: { row: DatasetRow }) {
-  const missing = row.kind === "market" && row.file !== null ? missingOf(row).length : 0;
-  return (
-    <Stack direction="row" gap={2} align="center" wrap>
-      <Text size="sm" variant="number" nowrap>
-        {row.kind === "market" && row.listed.length === 0 && row.file === null ? "-" : symbolsText(row)}
-      </Text>
-      {missing > 0 ? <Badge label={`${missing} missing`} tone="warning" quiet /> : null}
-    </Stack>
-  );
-}
-
-function State({ row, fresh }: { row: DatasetRow; fresh: boolean }) {
-  return (
-    <Stack gap={1} align={row.state === "downloading" ? undefined : "start"}>
-      <Stack direction="row" gap={2} align="center">
-        {row.state === "downloaded" || row.state === "failed" ? (
-          <Badge label={statusText(row)} tone={STATUS_TONE[row.state]} quiet={row.state === "downloaded"} />
-        ) : (
-          <Text size="sm" variant="number" tone={row.state === "not_downloaded" ? "muted" : "default"} nowrap>
-            {statusText(row)}
-          </Text>
-        )}
-        {row.live ? <Badge label="Live" tone="success" dot quiet /> : null}
-        {fresh ? <Badge label="New" tone="info" quiet /> : null}
-      </Stack>
-      {row.state === "downloading" ? <ProgressBar label={`Download of ${row.id}`} value={(row.job?.percent ?? 0) / 100} /> : null}
-    </Stack>
-  );
-}
-
 export const TIER_WORD: Record<SourceTier, string> = { official: "Official", community: "Community" };
+export const KIND_WORD: Record<string, string> = { market: "Market", venue: "Venue", panel: "Panel", import: "Import", sample: "Sample" };
+const KIND_FILTER_WORDS: Record<string, string> = { market: "Broker market", venue: "One venue", panel: "Panel", import: "Import", sample: "Sample" };
+const STATE_WORDS: Record<string, string> = { downloaded: "Downloaded", not_downloaded: "Not downloaded", downloading: "Downloading", failed: "Failed" };
+const STATE_TONE: Record<DatasetRow["state"], StatusTone> = { downloading: "info", failed: "danger", downloaded: "success", not_downloaded: "muted" };
+const STATE_ICON = { downloading: "download", failed: "alert", downloaded: "check", not_downloaded: "circle" } as const;
+
+/** The columns the Columns menu offers; the name cannot be hidden. */
+export const DATASET_COLUMNS: { id: string; label: string; locked?: boolean }[] = [
+  { id: "dataset", label: "Dataset", locked: true },
+  { id: "source", label: "Source" },
+  { id: "kind", label: "Kind" },
+  { id: "venue", label: "Venue" },
+  { id: "bar", label: "Bar" },
+  { id: "symbols", label: "Symbols" },
+  { id: "end", label: "Range" },
+  { id: "size", label: "Size" },
+  { id: "memory", label: "Memory" },
+  { id: "state", label: "State" },
+];
+
+const dash = (text: string | null) => text ?? "-";
+const notListed = (row: DatasetRow) => row.kind === "market" && row.listed.length === 0 && row.file === null;
 
 /** Where a dataset comes from: Official, or Community with the plugin's owner that installed it. A sample is generated. */
-function Source({ row }: { row: DatasetRow & Sourced }) {
+function Source({ row, tab }: { row: DatasetRow & Sourced; tab: 0 | -1 }) {
   if (row.kind === "sample") {
-    return (
-      <Text size="sm" tone="muted" nowrap>
-        Generated
-      </Text>
-    );
+    return <CellText tone="muted">Generated</CellText>;
   }
   if (tierOf(row) === "official") {
     return <Badge label="Official" tone="info" quiet />;
   }
   return (
-    <Stack direction="row" gap={1} align="center" wrap>
+    <CellLine>
       <Badge label="Community" tone="default" icon="user" />
-      {row.owner ? <StatusChip label={row.owner} tone="muted" icon="info" reason={row.plugin ? `Installed from the plugin ${row.plugin}.` : "Installed from a plugin."} reasonTitle="Where this dataset comes from" /> : null}
-    </Stack>
+      {row.owner ? (
+        <StatusChip label={row.owner} tone="muted" icon="info" reason={row.plugin ? `Installed from the plugin ${row.plugin}.` : "Installed from a plugin."} reasonTitle="Where this dataset comes from" tab={tab} />
+      ) : null}
+    </CellLine>
   );
 }
 
-function Memory({ row }: { row: DatasetRow }) {
-  if (row.memory_bytes === null) {
-    return (
-      <Text size="sm" variant="number" tone="muted" nowrap>
-        -
-      </Text>
-    );
-  }
-  return (
-    <Stack direction="row" gap={2} align="center" justify="end">
-      <Text size="sm" variant="number" nowrap>
-        {formatMegabytes(row.memory_bytes)}
-      </Text>
-      {row.cached ? <StateDot label="In the data cache" /> : null}
-    </Stack>
-  );
-}
-
-function Actions({ row, props }: { row: DatasetRow; props: DatasetsViewProps }) {
-  const actions = actionsOf(row);
-  return (
-    <Stack direction="row" gap={1} align="center" justify="end" wrap>
-      {actions.map((action) => {
-        const label = actionLabel(row, action);
-        const working = props.busy.includes(`${action} ${row.id}`);
-        return (
-          <Button
-            key={action}
-            size="sm"
-            variant={action === "download" ? "secondary" : action === "delete" ? "danger" : "ghost"}
-            label={label}
-            context={row.id}
-            busy={working}
-            disabled={working}
-            onPress={() => props.onRow(action, row)}
-          />
-        );
-      })}
-    </Stack>
-  );
-}
-
-function Table({ rows, props }: { rows: DatasetRow[]; props: DatasetsViewProps }) {
-  const { view } = props;
-  const text = (value: string, muted = false) => (
-    <Text size="sm" variant="number" tone={muted ? "muted" : "default"} nowrap>
-      {value}
-    </Text>
-  );
-  const columns: DenseColumn<DatasetRow>[] = [
+function columnsOf(props: DatasetsViewProps): DataColumn<DatasetRow & Sourced>[] {
+  const fresh = props.model.fresh;
+  return [
     {
-      key: "dataset",
-      header: "Dataset",
-      share: 16,
-      primary: true,
+      id: "dataset",
+      label: "Dataset",
+      priority: 1,
+      minWidth: 200,
       sortable: true,
-      cell: (row) => (
-        <Stack gap={1}>
-          <Text size="sm" weight="medium" nowrap>
+      primary: true,
+      title: (row) => `${row.id}, ${KIND_FILTER_WORDS[row.kind] ?? row.kind}`,
+      render: (row, cell) => (
+        <CellLine>
+          <CellLink mono keep tab={cell.tab} label={`Open ${row.id}`} onPress={() => props.onOpen(row)}>
             {row.id}
-          </Text>
-          {row.state === "failed" && row.error ? (
-            <Text size="xs" tone="danger">
-              {row.error}
-            </Text>
-          ) : null}
-          {row.kind === "market" && row.listed.length === 0 && row.file === null ? (
-            <Text size="xs" tone="muted">
-              List not made yet: it is made at the first download
-            </Text>
-          ) : null}
-        </Stack>
+          </CellLink>
+          {row.live ? <Badge label="Live" tone="success" dot quiet /> : null}
+          {fresh.includes(row.id) ? <StatusChip label="New" tone="info" icon="sparkles" /> : null}
+        </CellLine>
       ),
     },
-    { key: "source", header: "Source", share: 10, drop: 2, cell: (row) => <Source row={row} /> },
     {
-      key: "venue",
-      header: "Venue",
-      share: 13,
-      sortable: true,
-      cell: (row) => (
+      id: "source",
+      label: "Source",
+      priority: 2,
+      width: 132,
+      title: (row) => (row.kind === "sample" ? "Generated" : TIER_WORD[tierOf(row)]),
+      render: (row, cell) => <Source row={row} tab={cell.tab} />,
+    },
+    { id: "kind", label: "Kind", priority: 3, width: 72, title: (row) => KIND_FILTER_WORDS[row.kind], render: (row) => <CellText tone="muted">{KIND_WORD[row.kind] ?? row.kind}</CellText> },
+    {
+      id: "venue",
+      label: "Venue",
+      priority: 3,
+      width: 150,
+      title: (row) => venueFull(row),
+      render: (row) => (
         <span title={venueFull(row)}>
-          <Text size="sm" nowrap tone={venueLabel(row) === "Unknown venue" ? "muted" : "default"}>
-            {venueLabel(row)}
-          </Text>
+          <CellText tone={venueLabel(row) === "Unknown venue" ? "muted" : undefined}>{venueLabel(row)}</CellText>
         </span>
       ),
     },
-    { key: "bar", header: "Bar", share: 5, sortable: true, cell: (row) => text(row.interval) },
-    { key: "symbols", header: "Symbols", share: 11, sortable: true, cell: (row) => <Symbols row={row} /> },
-    { key: "end", header: "Range", share: 12, sortable: true, drop: 1, cell: (row) => text(formatRange(row.start, row.end)) },
-    { key: "size", header: "Size", share: 6, align: "end", sortable: true, drop: 2, cell: (row) => text(dash(row.size_bytes === null ? null : formatBytes(row.size_bytes)), true) },
-    { key: "memory", header: "Memory", share: 8, align: "end", sortable: true, drop: 2, cell: (row) => <Memory row={row} /> },
-    { key: "state", header: "State", share: 11, sortable: true, cell: (row) => <State row={row} fresh={props.model.fresh.includes(row.id)} /> },
-    { key: "action", header: "Action", share: 13, align: "end", control: true, cell: (row) => <Actions row={row} props={props} /> },
+    { id: "bar", label: "Bar", priority: 1, width: 56, sortable: true, render: (row) => <CellText number>{row.interval}</CellText> },
+    {
+      id: "symbols",
+      label: "Symbols",
+      priority: 2,
+      width: 136,
+      sortable: true,
+      title: (row) => (notListed(row) ? "List not made yet: it is made at the first download" : symbolsText(row)),
+      render: (row) => {
+        if (notListed(row)) {
+          return <CellText tone="muted">No list yet</CellText>;
+        }
+        const missing = row.kind === "market" && row.file !== null ? missingOf(row).length : 0;
+        return (
+          <CellLine>
+            <CellText number>{symbolsText(row)}</CellText>
+            {missing > 0 ? <CellText tone="warning">{`${missing} missing`}</CellText> : null}
+          </CellLine>
+        );
+      },
+    },
+    { id: "end", label: "Range", priority: 3, width: 196, sortable: true, title: (row) => formatRange(row.start, row.end), render: (row) => <CellText number>{formatRange(row.start, row.end)}</CellText> },
+    {
+      id: "size",
+      label: "Size",
+      align: "end",
+      priority: 2,
+      width: 84,
+      sortable: true,
+      render: (row) => <CellText number tone="muted">{dash(row.size_bytes === null ? null : formatBytes(row.size_bytes))}</CellText>,
+    },
+    {
+      id: "memory",
+      label: "Memory",
+      align: "end",
+      priority: 3,
+      width: 96,
+      sortable: true,
+      render: (row) =>
+        row.memory_bytes === null ? (
+          <CellText number tone="muted">
+            -
+          </CellText>
+        ) : (
+          <CellLine>
+            <CellText number>{formatMegabytes(row.memory_bytes)}</CellText>
+            {row.cached ? <StateDot label="In the data cache" /> : null}
+          </CellLine>
+        ),
+    },
+    {
+      id: "state",
+      label: "State",
+      priority: 1,
+      width: 156,
+      sortable: true,
+      render: (row, cell) => (
+        <StatusChip
+          label={statusText(row)}
+          tone={STATE_TONE[row.state]}
+          icon={STATE_ICON[row.state]}
+          {...(row.state === "failed" && row.error ? { reason: row.error, reasonTitle: "Why the download failed" } : {})}
+          tab={cell.tab}
+        />
+      ),
+    },
   ];
-  return (
-    <DenseTable
-      label="Datasets"
-      columns={columns}
-      rows={rows}
-      rowKey={(row) => row.id}
-      sort={{
-        key: view.sort === "" ? null : view.sort,
-        asc: view.dir !== "desc",
-        onSort: (key) => props.onView(view.sort === key ? { dir: view.dir === "desc" ? "asc" : "desc" } : { sort: key as SortColumn, dir: "asc" }),
-      }}
-    />
-  );
 }
 
-const STATE_WORDS: Record<string, string> = { downloaded: "Downloaded", not_downloaded: "Not downloaded", downloading: "Downloading", failed: "Failed" };
-const KIND_WORDS: Record<string, string> = { market: "Broker market", venue: "One venue", panel: "Panel", import: "Import", sample: "Sample" };
+const ICON_OF: Record<RowAction, MenuItem["icon"]> = {
+  cancel: "stop",
+  download: "download",
+  open: "arrowRight",
+  refresh: "refresh",
+  symbols: "tag",
+  plugin: "puzzle",
+  export: "upload",
+  delete: "trash",
+};
 
-const FIELDS = ["state", "venue", "interval", "kind", "source"] as const;
-type FieldName = (typeof FIELDS)[number];
+function menuOf(row: DatasetRow & Sourced, busy: readonly string[]): MenuGroup[] {
+  const items = rowMenuOf(row).map((action) => ({
+    id: action,
+    label: menuLabel(row, action),
+    icon: ICON_OF[action],
+    ...(action === "delete" ? { danger: true } : {}),
+    ...(busy.includes(`${action} ${row.id}`) ? { busy: true, disabled: true } : {}),
+  }));
+  return items.length > 0 ? [{ id: "verbs", items }] : [];
+}
 
-function Toolbar({ items, shownCount, props }: { items: DatasetRow[]; shownCount: number; props: DatasetsViewProps }) {
+/** The symbol lists of the broker markets the rows name, each once, with how many symbols it holds. */
+function listsOf(items: readonly DatasetRow[]): MenuItem[] {
+  const lists = new Map<string, MenuItem>();
+  for (const row of items) {
+    if (row.kind === "market" && row.market_id && !lists.has(row.market_id)) {
+      const held = items.filter((other) => other.market_id === row.market_id).reduce((most, other) => Math.max(most, other.listed.length), 0);
+      lists.set(row.market_id, { id: row.market_id, label: row.market_id, detail: held > 0 ? `${formatCount(held)} symbols` : "Made at the first download" });
+    }
+  }
+  return [...lists.values()];
+}
+
+function Toolbar({ items, count, props, columns }: { items: DatasetRow[]; count: number; props: DatasetsViewProps; columns: ReturnType<typeof useColumnChoice> }) {
   const { view, onView } = props;
   const { venues, intervals } = optionsOf(items);
   const tiers = (tier: SourceTier) => items.filter((row) => row.kind !== "sample" && tierOf(row) === tier).length;
   const storage = view.panel === "storage";
+  const sort = sortChoice(view);
+  const lists = listsOf(items);
+  const fields: Record<string, keyof ListView> = { state: "state", venue: "venue", interval: "interval", kind: "kind", source: "source" };
   return (
     <ListToolbar
       label="Search and filter the datasets"
-      search={{ label: "Search datasets", placeholder: "Search name, venue or symbol", value: view.q, onChange: (q) => onView({ q }, { replace: true }) }}
+      search={{ label: "Search datasets", placeholder: "Search name, venue or symbol", value: view.q, onChange: (q) => onView({ q, page: 1 }, { replace: true }) }}
       filters={{
         fields: [
           { id: "state", label: "State", multi: true, options: STATES.map((value) => ({ value, label: STATE_WORDS[value] ?? value })), values: view.state },
-          { id: "venue", label: "Venue", multi: true, options: venues.map((value) => ({ value, label: value })), values: view.venue },
+          { id: "kind", label: "Kind", multi: true, options: KINDS.filter((kind) => items.some((row) => row.kind === kind)).map((value) => ({ value, label: KIND_FILTER_WORDS[value] ?? value })), values: view.kind },
           { id: "interval", label: "Bar", multi: true, options: intervals.map((value) => ({ value, label: value })), values: view.interval },
-          { id: "kind", label: "Kind", multi: true, options: KINDS.map((value) => ({ value, label: KIND_WORDS[value] ?? value })), values: view.kind },
+          { id: "venue", label: "Venue", multi: true, options: venues.map((value) => ({ value, label: value })), values: view.venue },
           { id: "source", label: "Source", multi: true, options: TIERS.map((tier) => ({ value: tier, label: `${TIER_WORD[tier]} (${tiers(tier)})` })), values: view.source },
         ],
         onChange: (field, values) => {
-          if ((FIELDS as readonly string[]).includes(field)) {
-            onView({ [field as FieldName]: values });
+          const name = fields[field];
+          if (name) {
+            onView({ [name]: values, page: 1 });
           }
         },
         onClear: () => onView(NO_FILTERS),
       }}
-      count={filtered(view) ? `${formatCount(shownCount)} of ${formatCount(items.length)}` : `${formatCount(items.length)} datasets`}
-      end={<Button size="sm" variant="ghost" icon="database" label="Storage" pressed={storage} onPress={() => onView({ panel: storage ? "" : "storage" })} />}
+      sort={{ value: sort.value, options: sort.options, onChange: (value) => onView({ ...sortOf(value), page: 1 }) }}
+      count={filtered(view) ? `${formatCount(count)} of ${formatCount(items.length)}` : `${formatCount(items.length)} datasets`}
+      columns={{
+        items: DATASET_COLUMNS,
+        visible: columns.wanted ?? DATASET_COLUMNS.map((column) => column.id),
+        noRoom: columns.noRoom,
+        onToggle: (id) => columns.toggle(id, DATASET_COLUMNS.map((column) => column.id)),
+        onReset: columns.reset,
+      }}
+      end={
+        <>
+          <Button size="sm" variant="ghost" icon="database" label="Storage" pressed={storage} onPress={() => onView({ panel: storage ? "" : "storage" })} />
+          {lists.length > 0 ? <Menu label="Symbol lists" icon="tag" look="ghost" align="end" groups={[{ id: "lists", items: lists }]} onPick={props.onList} /> : null}
+        </>
+      }
     />
   );
 }
 
+/** The line under the title: what is downloaded of the datasets (the sample apart), the size on disk, and where they come from. */
+export function countsLine(items: readonly DatasetRow[]): string {
+  const real = items.filter((row) => row.kind !== "sample");
+  const counts = countsOf(items);
+  const held = real.filter((row) => row.file !== null).length;
+  const tiers = (tier: SourceTier) => real.filter((row) => tierOf(row) === tier).length;
+  return `${formatCount(held)} of ${formatCount(real.length)} downloaded, ${formatBytes(counts.bytes)} on disk · ${formatCount(tiers("official"))} Official, ${formatCount(tiers("community"))} Community`;
+}
+
 export function DatasetsView(props: DatasetsViewProps) {
   const { state, model, view } = props;
+  const columns = useColumnChoice("datasets");
+  const items = state.data?.items ?? [];
+  const rows = shown(items, view);
+  const page = pageOf(rows, view);
+  const failed = items.filter((row) => row.state === "failed" && row.error);
+  const loading = state.status === "loading";
 
-  if (state.status === "loading") {
-    return (
-      <Screen title="Datasets">
-        <Skeleton label="Loading datasets" shape="table" rows={10} slow={state.slow} />
-      </Screen>
-    );
-  }
   if (state.status === "error" && !state.data) {
     return (
       <Screen title="Datasets">
@@ -272,15 +342,21 @@ export function DatasetsView(props: DatasetsViewProps) {
     );
   }
 
-  const items = state.data?.items ?? [];
-  const rows = shown(items, view);
-  const counts = countsOf(items);
-  const failed = items.filter((row) => row.state === "failed" && row.error);
+  const nothing =
+    items.length === 0 ? (
+      <EmptyState title="No datasets" action={{ label: "Download new data", onPress: props.onDownloadNew }}>
+        Download data or run `vth data sample`.
+      </EmptyState>
+    ) : (
+      <EmptyState title={emptyText(view)} {...(filtered(view) ? { action: { label: "Show every dataset", onPress: () => props.onView(NO_FILTERS), variant: "secondary" as const } } : {})}>
+        <Text tone="muted">Change the search or a filter, or clear them to see every dataset.</Text>
+      </EmptyState>
+    );
 
   return (
     <Screen
       title="Datasets"
-      subtitle={`${formatCount(counts.downloaded)} downloaded, ${formatCount(counts.notDownloaded)} not downloaded, ${formatBytes(counts.bytes)} on disk`}
+      subtitle={loading ? "Loading datasets" : countsLine(items)}
       aside={
         <Stack direction="row" gap={2} align="center" wrap>
           <Button variant="secondary" icon="flask" label="Sample data" onPress={props.onSample} />
@@ -306,21 +382,36 @@ export function DatasetsView(props: DatasetsViewProps) {
             ))
           : null}
         {view.panel === "storage" ? props.storage : null}
-        <Toolbar items={items} shownCount={rows.length} props={props} />
-        {rows.length === 0 ? (
-          <EmptyState
-            title={items.length === 0 ? "No datasets" : emptyText(view)}
-            {...(items.length === 0
-              ? { action: { label: "Download new data", onPress: props.onDownloadNew } }
-              : filtered(view)
-                ? { action: { label: "Show every dataset", onPress: () => props.onView(NO_FILTERS) } }
-                : {})}
-          >
-            {items.length === 0 ? "Download data or run `vth data sample`." : undefined}
-          </EmptyState>
-        ) : (
-          <Table rows={rows} props={props} />
-        )}
+        <Stack gap={2}>
+          <Toolbar items={items} count={rows.length} props={props} columns={columns} />
+          <DataTable
+            label="Datasets"
+            columns={columnsOf(props)}
+            rows={page.rows}
+            rowKey={(row) => row.id}
+            choice={columns}
+            loading={loading}
+            slow={state.slow}
+            empty={nothing}
+            onOpen={props.onOpen}
+            openLabel={(row) => `Open ${row.id}`}
+            fresh={(row) => model.fresh.includes(row.id)}
+            busyRow={(row) => props.busy.some((key) => key.endsWith(` ${row.id}`))}
+            sort={{
+              key: view.sort === "" ? null : view.sort,
+              asc: view.dir !== "desc",
+              onSort: (key) => props.onView(view.sort === key ? { dir: view.dir === "desc" ? "asc" : "desc", page: 1 } : { sort: key as SortColumn, dir: "asc", page: 1 }),
+            }}
+            rowMenu={(row) => menuOf(row, props.busy)}
+            onRowAction={(row, action) => props.onRow(action as RowAction, row)}
+            copyId={(row) => row.id}
+            footer={
+              rows.length > 0
+                ? { page: page.page, pageSize: view.size, pageSizes: PAGE_SIZES, total: rows.length, onPage: (to) => props.onView({ page: to }), onPageSize: (size) => props.onView({ size, page: 1 }), noun: "datasets" }
+                : undefined
+            }
+          />
+        </Stack>
         {props.plugins}
         {props.children}
       </Stack>

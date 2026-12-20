@@ -91,7 +91,7 @@ test("/connections makes an export key, shows its secret once, lists it and revo
     // The key is in the list, active, with the last four characters only.
     const row = page.getByRole("row").filter({ hasText: name });
     await expect(row).toBeVisible();
-    await expect(row.getByText(`Ends in ${secret.slice(-4)}`)).toBeVisible();
+    await expect(row.getByText(`\u2026${secret.slice(-4)}`)).toBeVisible();
     expect((await keys(request)).filter((key) => key.name === name && key.state === "active")).toHaveLength(1);
 
     // Revoke asks first, then the command ran: `export keys list` says so.

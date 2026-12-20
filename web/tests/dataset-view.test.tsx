@@ -522,6 +522,20 @@ describe("SQL", () => {
   });
 });
 
+describe("the views share the address", () => {
+  it("keeps the picked symbols and the period in the SQL address, and a view change replaces the history entry", async () => {
+    open("/research/datasets/majors_60m?symbols=BTCUSDT&from=2024-03-01");
+    await screen.findByRole("radio", { name: "SQL" });
+    fireEvent.click(screen.getByRole("radio", { name: "SQL" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=sql&symbols=BTCUSDT&from=2024-03-01"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    fireEvent.click(screen.getByRole("radio", { name: "Chart" }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m?view=chart&symbols=BTCUSDT&from=2024-03-01"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(exploreAddress("x", { ...parseExploreAddress(new URLSearchParams("view=sql&symbols=A,B&to=2024-01-31")), sql: "SELECT 1" })).toBe("/research/datasets/x?view=sql&symbols=A,B&to=2024-01-31&sql=SELECT+1");
+  });
+});
+
 describe("loading", () => {
   it("draws the dataset as a detail and its rows as a table, with their names, then the page", async () => {
     let release = (): void => undefined;

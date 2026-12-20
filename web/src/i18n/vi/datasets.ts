@@ -1,3 +1,5 @@
+import { datasetsUx11 } from "./datasets-ux11";
+
 // Words of the datasets screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
 export const datasets: Readonly<Record<string, string>> = {
@@ -103,4 +105,5 @@ export const datasets: Readonly<Record<string, string>> = {
   "Installed from a plugin.": "Được cài từ một plugin.",
   "Where this dataset comes from": "Dataset này đến từ đâu",
   "Search name, venue or symbol": "Tìm theo tên, sàn hoặc mã",
+  ...datasetsUx11,
 };

@@ -18,7 +18,7 @@ export function DatasetView() {
     <>
       {/* The shell does not mount the mark yet; a read again that keeps the data says "Updating" here. */}
       <UpdatingMark />
-      <DatasetDetail key={id} api={datasetExploreApi} actions={datasetsApi} jobs={jobs} now={now} id={id} query={query} navigate={(to) => navigate(to)} />
+      <DatasetDetail key={id} api={datasetExploreApi} actions={datasetsApi} jobs={jobs} now={now} id={id} query={query} navigate={(to, options) => navigate(to, options)} />
     </>
   );
 }

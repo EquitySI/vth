@@ -29,7 +29,7 @@ export interface DatasetDetailProps {
   id: string;
   /** The address's query: the view and its inputs. */
   query: URLSearchParams;
-  navigate: (address: string) => void;
+  navigate: (address: string, options?: { replace?: boolean | undefined }) => void;
 }
 
 const RUNNING = ["queued", "running"];
@@ -158,8 +158,8 @@ export function DatasetDetail({ api, actions, jobs, now, id, query, navigate }: 
   const show = (next: View) => {
     dispatch({ type: "leave", place: view });
     const held = model.places[next] ?? { ...FIRST_VIEW, view: next };
-    // The views are one place: the symbols and the period of the bar go with the person.
-    navigate(exploreAddress(id, { ...held, symbols: view.symbols, from: view.from, to: view.to, factsHidden: view.factsHidden }));
+    // The views are one place: the symbols and the period of the bar go with the person, and the address is replaced, not added to.
+    navigate(exploreAddress(id, { ...held, symbols: view.symbols, from: view.from, to: view.to, factsHidden: view.factsHidden }), { replace: true });
   };
 
   const failed = (text: string) => (error: unknown) => dispatch({ type: "announce", tone: "danger", text: `${text}: ${toErrorView(error).message}` });

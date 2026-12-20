@@ -146,10 +146,13 @@ test("the list: example datasets and every broker market, a start dialog that is
     if (/^https?:/.test(call.url()) && new URL(call.url()).origin !== origin) outside.push(call.url());
   });
   await download(request, "e2e_list", ["ALPHA", "BRAVO"]);
+  // Wide, with the Agent Dock closed: every column of the list has room.
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
+  await page.setViewportSize({ width: 1700, height: 1000 });
 
   await page.goto("/research/datasets");
   await expect(page.getByRole("heading", { level: 1, name: "Datasets" })).toBeVisible();
-  const list = page.getByRole("region", { name: "Datasets" });
+  const list = page.getByRole("table", { name: "Datasets" });
   await expect(list.getByText("sample_panel", { exact: true })).toBeVisible();
   await expect(list.getByText("e2e_list", { exact: true })).toBeVisible();
   // every broker market at 1m and at 1d has a row until it has a dataset
@@ -162,13 +165,17 @@ test("the list: example datasets and every broker market, a start dialog that is
   await expect(binance.getByText("0 of 3")).toBeVisible();
   await shot(page, "datasets-list");
 
-  // Download asks for the start; the test cancels it, so nothing is downloaded
-  await binance.getByRole("button", { name: "Download binance_spot_1d" }).click();
-  const dialog = page.getByRole("dialog", { name: "Download binance_spot_1d" });
-  await expect(dialog.getByRole("textbox", { name: "From" })).toBeVisible();
-  await shot(page, "datasets-start-dialog");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
+  // Download opens the download form with the dataset picked; Check reads this machine only, and nothing is started
+  await binance.getByRole("button", { name: "Actions of binance_spot_1d" }).click();
+  await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+  await expect(page).toHaveURL(/\/datasets\/download\?dataset=binance_spot_1d$/);
+  await expect(page.getByText("3 symbols of the list, 3 missing")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start" })).toBeDisabled();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("3 symbols, all of the list")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Start" })).toBeEnabled();
+  await shot(page, "download-check");
+  await page.getByRole("button", { name: "Datasets", exact: true }).click();
   await expect(binance.getByText("Not downloaded")).toBeVisible();
 
   // a filter is in the address
@@ -184,8 +191,8 @@ test("the list: example datasets and every broker market, a start dialog that is
   // the store's old address lands on the datasets that are downloaded
   await page.goto("/ohlcv");
   await expect(page).toHaveURL(/\/datasets\?state=downloaded$/);
-  await expect(page.getByRole("region", { name: "Datasets" }).getByText("e2e_list", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Datasets" }).getByText("binance_spot_1d")).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Datasets" }).getByText("e2e_list", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Datasets" }).getByText("binance_spot_1d")).toHaveCount(0);
 
   expect(outside).toEqual([]);
   await cli(request, ["data", "delete", "e2e_list"]);
@@ -241,7 +248,7 @@ test("the list's source and filters, the Storage panel, and a dataset's explore 
 
   // The filters are in the address; a vth dataset is Official.
   await page.goto("/research/datasets?state=downloaded");
-  const list = page.getByRole("region", { name: "Datasets" });
+  const list = page.getByRole("table", { name: "Datasets" });
   const row = list.getByRole("row").filter({ hasText: "e2e_explore" });
   await expect(row.getByText("Official", { exact: true })).toBeVisible();
   await expect(list.getByText("binance_spot_1d")).toHaveCount(0);

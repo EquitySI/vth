@@ -10,6 +10,7 @@ import type { SwitchClient } from "../switch-version/client";
 import type { RunSlotClient } from "../switch-version/runClient";
 import { SwitchDialog } from "../switch-version/SwitchDialog";
 import { AccountDetailView } from "./AccountDetailView";
+import { doctorSteps as streamDoctor, type DoctorSteps } from "./doctorSteps";
 import { RunCardSection } from "./RunCardSection";
 import {
   APP_FILLS_PAGE,
@@ -20,6 +21,7 @@ import {
   fillsAfter,
   initialAccountUi,
   liveAfter,
+  liveWithFills,
   ordersAfter,
   type AccountBlocks,
   type BlockName,
@@ -49,7 +51,10 @@ export interface AccountDetailProps {
   onOpenStrategy?: ((name: string, version: number) => void) | undefined;
   /** Connect and its code: `connectors auth KEY` with the stored credentials. */
   connect?: ConnectApi | undefined;
-  /** The address asks to start Connect or a health check as the page opens (`&start=`): it runs once, on the PC. */
+  /** The health check with its steps ("k of n done"): `connectors doctor KEY` as a stream. */
+  doctorSteps?: DoctorSteps | undefined;
+  /** The address asks to start Connect or a health check as the page opens (`&connect=1`, `&health=1`): it runs once, on
+   * the PC. */
   start?: "connect" | "health" | null | undefined;
   /** The start was run: the address drops it, so a reload does not run it again. */
   onStarted?: (() => void) | undefined;
@@ -61,12 +66,14 @@ export interface AccountDetailProps {
 }
 
 export function AccountDetail(props: AccountDetailProps) {
-  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted, runApi, changing = false, onChanging } = props;
+  const { api, accountKey, now, onBack, onNewOrder, onSignIn, strategies, assign, onAssign, onOpenStrategy, connect = connectApi, start, onStarted, runApi, changing = false, onChanging, doctorSteps = streamDoctor } = props;
   const { platform } = useDevice();
   const [ui, dispatch] = useReducer(accountReducer, platform === "app" ? APP_FILLS_PAGE : FILLS_PAGE, initialAccountUi);
   const [live, setLive] = useState(NO_LIVE);
-  /** Counts the switches the switch dialog recorded: the Run card reads its slot again on each. */
+  /** Counts what changes the account (a switch, a status the PC reported, a sign-in, a halt): the Run card reads its slot
+   * again on each. */
   const [switched, setSwitched] = useState(0);
+  const readRunAgain = () => setSwitched((count) => count + 1);
 
   const head = useResource((signal) => api.head(accountKey, signal), { now });
   const snapshot = useResource((signal) => api.snapshot(accountKey, signal), { now });
@@ -100,7 +107,7 @@ export function AccountDetail(props: AccountDetailProps) {
   const { patch: patchHead } = head;
   const { patch: patchSnapshot } = snapshot;
   const { patch: patchOrders } = orders;
-  const { patch: patchFills } = fills;
+  const { patch: patchFills, refresh: refreshFills } = fills;
   const { patch: patchDrift } = drift;
   const { refresh: refreshDoctor } = doctor;
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
@@ -111,6 +118,8 @@ export function AccountDetail(props: AccountDetailProps) {
         if (event.type === "status") {
           patchHead(() => event.head);
           refreshDoctor();
+          refreshFills();
+          setSwitched((count) => count + 1);
           return;
         }
         patchSnapshot(() => event.snapshot);
@@ -119,8 +128,24 @@ export function AccountDetail(props: AccountDetailProps) {
         patchDrift(() => event.drift);
         setLive((earlier) => liveAfter(earlier, event));
       }),
-    [api, accountKey, patchHead, patchSnapshot, patchOrders, patchFills, patchDrift, refreshDoctor],
+    [api, accountKey, patchHead, patchSnapshot, patchOrders, patchFills, patchDrift, refreshDoctor, refreshFills],
   );
+
+  // A fill a later read found (a refresh, a sign-in, a status the PC reported) is New, with its notice. The first read is
+  // what the account had: nothing in it is new, and nor is an older fill that More fills brought in.
+  const seenFills = useRef<{ ids: Set<string>; newest: number } | null>(null);
+  const fillRows = fills.state.data;
+  useEffect(() => {
+    if (fillRows === null) {
+      return;
+    }
+    const seen = seenFills.current;
+    const times = fillRows.map((fill) => Date.parse(fill.at)).filter((time) => Number.isFinite(time));
+    seenFills.current = { ids: new Set([...(seen?.ids ?? []), ...fillRows.map((fill) => fill.fill_id)]), newest: Math.max(seen?.newest ?? 0, ...times) };
+    if (seen !== null) {
+      setLive((earlier) => liveWithFills(earlier, fillRows.filter((fill) => !seen.ids.has(fill.fill_id) && Date.parse(fill.at) >= seen.newest)));
+    }
+  }, [fillRows]);
 
   const blocks: AccountBlocks = {
     head: head.state,
@@ -135,6 +160,7 @@ export function AccountDetail(props: AccountDetailProps) {
   const connected = () => {
     dispatch({ type: "connected" });
     head.refresh();
+    readRunAgain();
     snapshot.retry();
     orders.retry();
     fills.retry();
@@ -172,7 +198,7 @@ export function AccountDetail(props: AccountDetailProps) {
       return;
     }
     dispatch({ type: "healthStart" });
-    api.doctor(accountKey).then(
+    doctorSteps(accountKey, (done, total) => dispatch({ type: "healthStep", done, total })).then(
       (checks) => {
         doctor.patch(() => checks);
         setCheckedAt(now());
@@ -182,7 +208,7 @@ export function AccountDetail(props: AccountDetailProps) {
     );
   };
 
-  // `&start=connect` or `&start=health` from the list's row: run once the account has answered, then drop it.
+  // `&connect=1` or `&health=1` from the list's row: run once the account has answered, then drop it.
   const started = useRef(false);
   const loaded = head.state.data !== null;
   useEffect(() => {
@@ -240,6 +266,7 @@ export function AccountDetail(props: AccountDetailProps) {
       (account) => {
         patchHead(() => account);
         refreshDoctor();
+        readRunAgain();
         dispatch({ type: "sent" });
       },
       (error: unknown) => dispatch({ type: "failed", error: toErrorView(error) }),
@@ -303,7 +330,7 @@ export function AccountDetail(props: AccountDetailProps) {
             onSwitched={() => {
               head.refresh();
               history.refresh();
-              setSwitched((count) => count + 1);
+              readRunAgain();
             }}
           />
         ) : ui.confirming === "halt" ? (
@@ -314,6 +341,7 @@ export function AccountDetail(props: AccountDetailProps) {
               if (answer) {
                 patchHead(() => answer);
                 refreshDoctor();
+                readRunAgain();
               }
               dispatch({ type: "cancel" });
             }}

@@ -9,7 +9,7 @@ import { translate, traceTranslations } from "../src/i18n/translate";
 import { I18nProvider } from "../src/lib/i18n";
 import { tradingRoutes } from "../src/routes/trading";
 import { challengeOf, codeReducer, startCode, secondsLeft, canResend, canVerify } from "../src/screens/connectors/otp";
-import { connectorVenuesApi, draftName } from "../src/screens/connectors/venues/api";
+import { connectorVenuesApi } from "../src/screens/connectors/venues/api";
 import { addReducer, defaultName, startAdd, validateAdd } from "../src/screens/connectors/venues/addConnection";
 import { visibleVenues, initialVenuesUi } from "../src/screens/connectors/venues/venues";
 
@@ -68,10 +68,8 @@ interface Pc {
   calls: string[][];
   stdin: (string | undefined)[];
   accounts: string[];
-  /** `connectors auth KEY` with what came on stdin (null: none). */
+  /** `connectors auth KEY` with what came on stdin (null: none); `connectors test` and `add --verify` sign in with it too. */
   auth: (key: string, inputs: Record<string, string> | null) => Envelope;
-  /** `connectors remove KEY --yes`. */
-  remove: (key: string) => Envelope;
   /** Held before the answer of a command, by its first two words. */
   hold: Record<string, () => Promise<void>>;
 }
@@ -92,23 +90,27 @@ const transport: Transport = {
         return ok({ connectors: CONNECTORS, venues: [] });
       case "connectors accounts":
         return ok({ accounts: pc.accounts.map((key) => account(key, true)) });
+      case "connectors test": {
+        // Signs in once and keeps nothing.
+        const answer = pc.auth(`${argv[2]}:${argv[4]}`, null);
+        return answer.ok ? ok({ connector: argv[2], accepted: true, authenticated: (answer.data as { authenticated: boolean }).authenticated, step: (answer.data as { step: unknown }).step, kept: false }) : answer;
+      }
       case "connectors add": {
         const key = `${argv[2]}:${argv[4]}`;
         if (pc.accounts.includes(key)) {
           return fail("CONNECTOR_ACCOUNT_EXISTS", `account ${key} already exists`);
         }
+        // `--verify`: kept only once the venue accepted the credentials.
+        const signed = argv.includes("--verify") ? pc.auth(key, null) : null;
+        if (signed && !signed.ok) {
+          return signed;
+        }
         pc.accounts = [...pc.accounts, key];
-        return ok({ action: "add", key, account: account(key, false) });
+        const step = (signed?.data as { step?: unknown } | undefined)?.step ?? null;
+        return ok({ action: "add", key, account: account(key, step === null), step });
       }
       case "connectors auth":
         return pc.auth(String(argv[2]), stdin ? (JSON.parse(stdin) as Record<string, string>) : null);
-      case "connectors remove": {
-        const answer = pc.remove(String(argv[2]));
-        if (answer.ok) {
-          pc.accounts = pc.accounts.filter((key) => key !== argv[2]);
-        }
-        return answer;
-      }
       default:
         return fail("UNEXPECTED", argv.join(" "));
     }
@@ -130,7 +132,7 @@ function fakeAuth(key: string, inputs: Record<string, string> | null): Envelope 
 }
 
 function freshPc(partial: Partial<Pc> = {}): Pc {
-  return { calls: [], stdin: [], accounts: ["fake:main"], auth: fakeAuth, remove: () => ok({ action: "remove", key: "" }), hold: {}, ...partial };
+  return { calls: [], stdin: [], accounts: ["fake:main"], auth: fakeAuth, hold: {}, ...partial };
 }
 
 function Probe() {
@@ -175,54 +177,48 @@ afterEach(() => {
 
 const REQUEST = { venue: "fake", connector: "fake", name: "main-2", values: { api_key: "key-1", api_secret: "s3cr3t-MARKER" } };
 
-// -- Test before Save: the draft account ----------------------------------------------------------------------------------
+// -- Test before Save: `connectors test`, then `connectors add --verify` -------------------------------------------------
 
 describe("Test before Save", () => {
-  it("removes its draft when the venue refuses, and says the venue's words", async () => {
-    pc = freshPc({ auth: (key) => fail("CONNECTOR_AUTH_FAILED", `${key}: invalid api key`) });
-    const result = await connectorVenuesApi.test(REQUEST, "draft-00000001");
-    expect(result).toEqual({ ok: false, message: "fake:draft-00000001: invalid api key", draft: "fake:draft-00000001", left: false });
-    expect(callsOf("connectors remove")).toEqual([["connectors", "remove", "fake:draft-00000001", "--yes"]]);
+  it("signs in with `connectors test` and keeps nothing; a refusal is the venue's words", async () => {
+    pc = freshPc({ auth: () => fail("CONNECTOR_AUTH_FAILED", "invalid api key") });
+    expect(await connectorVenuesApi.test(REQUEST)).toEqual({ ok: false, message: "invalid api key" });
+    expect(callsOf("connectors test")).toEqual([["connectors", "test", "fake", "--account", "main-2", "--fields-file", "-"]]);
+    expect(callsOf("connectors add")).toEqual([]);
     expect(pc.accounts).toEqual(["fake:main"]);
   });
 
-  it("removes its draft when the venue accepts: nothing is kept until Save", async () => {
-    const result = await connectorVenuesApi.test(REQUEST, "draft-00000002");
-    expect(result.ok).toBe(true);
-    expect(callsOf("connectors auth")).toEqual([["connectors", "auth", "fake:draft-00000002"]]);
-    expect(callsOf("connectors remove")).toEqual([["connectors", "remove", "fake:draft-00000002", "--yes"]]);
+  it("says the venue accepted the credentials, and that nothing was kept", async () => {
+    const result = await connectorVenuesApi.test(REQUEST);
+    expect(result).toEqual({ ok: true, message: "The venue accepted the credentials. Nothing was kept: save to add the connection." });
     expect(pc.accounts).toEqual(["fake:main"]);
   });
 
-  it("never touches an account that exists: a draft name in use is skipped, and a refused add signs in or removes nothing", async () => {
-    expect(draftName(["fake:draft-00000000"], "fake", (() => { const draws = [0, 1.5 / 36 ** 8]; return () => draws.shift() ?? 0; })())).toBe("draft-00000001");
-    pc = freshPc({ accounts: ["fake:main", "fake:draft-00000003"] });
-    await expect(connectorVenuesApi.test(REQUEST, "draft-00000003")).rejects.toThrow(/already exists/);
-    expect(callsOf("connectors auth")).toEqual([]);
-    expect(callsOf("connectors remove")).toEqual([]);
-    expect(pc.accounts).toEqual(["fake:main", "fake:draft-00000003"]);
+  it("a field the command refuses is not a failed test: it rejects with the field", async () => {
+    pc = freshPc({ auth: () => fail("CONNECTOR_CONFIG", "connector 'fake' has no field 'x'") });
+    await expect(connectorVenuesApi.test(REQUEST)).rejects.toThrow(/has no field/);
   });
 
-  it("saves the connection and keeps it: no remove", async () => {
+  it("saves with `--verify`: kept once the venue accepted it, nothing kept when it refused", async () => {
     const outcome = await connectorVenuesApi.save(REQUEST);
-    expect(outcome).toMatchObject({ kind: "saved", refused: null, account: { key: "fake:main-2" } });
-    expect(callsOf("connectors remove")).toEqual([]);
+    expect(outcome).toMatchObject({ kind: "saved", account: { key: "fake:main-2" } });
+    expect(callsOf("connectors add")).toEqual([["connectors", "add", "fake", "--account", "main-2", "--verify", "--fields-file", "-"]]);
     expect(pc.accounts).toEqual(["fake:main", "fake:main-2"]);
+    pc = freshPc({ auth: () => fail("CONNECTOR_AUTH_FAILED", "invalid api key") });
+    await expect(connectorVenuesApi.save(REQUEST)).rejects.toThrow("invalid api key");
+    expect(pc.accounts).toEqual(["fake:main"]);
+  });
+
+  it("a venue that asks for a code: saved, and the code step comes back with it", async () => {
+    const outcome = await connectorVenuesApi.save({ ...REQUEST, venue: "fake-otp", connector: "fake-otp", name: "main" });
+    expect(outcome).toMatchObject({ kind: "challenge", key: "fake-otp:main", challenge: { codeField: "otp" } });
   });
 
   it("sends the secrets on stdin only, never in the arguments", async () => {
-    await connectorVenuesApi.test(REQUEST, "draft-00000004");
+    await connectorVenuesApi.test(REQUEST);
     await connectorVenuesApi.save(REQUEST);
     expect(pc.calls.flat().join(" ")).not.toContain("s3cr3t-MARKER");
     expect(pc.stdin.filter((text) => text?.includes("s3cr3t-MARKER"))).toHaveLength(2);
-  });
-});
-
-describe("draft names", () => {
-  it("draws again until the name is not in use", () => {
-    const draws = [0, 0, 1.5 / 36 ** 8];
-    const next = () => draws.shift() ?? 0;
-    expect(draftName(["fake:draft-00000000"], "fake", next)).toBe("draft-00000001");
   });
 });
 
@@ -253,6 +249,19 @@ describe("the code step", () => {
   });
 });
 
+describe("Resend", () => {
+  it("asks the venue for a new code with `connectors auth KEY --resend` where the step sends one, the way on stdin", async () => {
+    const sendable = { ...OTP_STEP, fields: [field("otp", "One-time code", "otp", false, { required: false }), field("otp_type", "Way", "select", false, { options: ["email_otp", "smart_otp"], default: "email_otp" })] };
+    pc = freshPc({ auth: (key) => ok({ key, authenticated: false, step: sendable, account: account(key, false) }) });
+    const challenge = challengeOf(sendable as Parameters<typeof challengeOf>[0]);
+    expect(challenge.sendable).toBe(true);
+    const again = await connectorVenuesApi.resend("fake-otp:main", { ...startCode(challenge), way: "smart_otp" });
+    expect(again.codeField).toBe("otp");
+    expect(callsOf("connectors auth")).toEqual([["connectors", "auth", "fake-otp:main", "--resend", "--fields-file", "-"]]);
+    expect(pc.stdin.at(-1)).toBe(JSON.stringify({ otp_type: "smart_otp" }));
+  });
+});
+
 describe("the form", () => {
   it("names a new connection main, then main-2, and refuses a name in use", () => {
     expect(defaultName("fake", ["fake:main"])).toBe("main-2");
@@ -263,14 +272,11 @@ describe("the form", () => {
     expect(validateAdd({ ...add, name: "desk", values: {} }, fake, ["fake:main"]).map((problem) => problem.field)).toEqual(["api_key", "api_secret"]);
   });
 
-  it("drops the values typed when the dialog closes, and keeps a draft it could not remove named", () => {
+  it("drops the values typed when the dialog closes", () => {
     let add = addReducer(startAdd("fake", "main"), { type: "value", field: "api_secret", value: "s3cr3t" });
     add = addReducer(add, { type: "testing" });
     add = addReducer(add, { type: "close" });
     expect(add.values).toEqual({});
-    add = addReducer(add, { type: "lateTest", result: { ok: true, message: "", draft: "fake:draft-1", left: true } });
-    expect(add.left).toEqual(["fake:draft-1"]);
-    expect(addReducer(add, { type: "removed", draft: "fake:draft-1" }).left).toEqual([]);
   });
 
   it("lists the test connectors after the venues", () => {
@@ -298,7 +304,7 @@ describe("the venues", () => {
     expect(within(table).getByRole("button", { name: "Add connection Binance" })).toBeInTheDocument();
   });
 
-  it("draws the add form from the venue's fields, and tests on a draft it removes", async () => {
+  it("draws the add form from the venue's fields, and tests with `connectors test`", async () => {
     open("/live/connectors?add=fake");
     const dialog = await screen.findByRole("dialog", { name: "Add a connection to Fake connector" });
     expect(within(dialog).getByLabelText("Account name")).toHaveValue("main-2");
@@ -306,39 +312,34 @@ describe("the venues", () => {
     fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t-MARKER" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
     expect(await within(dialog).findByText("The test passed")).toBeInTheDocument();
-    const [draft] = callsOf("connectors add");
-    expect(draft?.[4]).toMatch(/^draft-[0-9a-z]{8}$/);
-    expect(callsOf("connectors remove")).toEqual([["connectors", "remove", `fake:${draft?.[4]}`, "--yes"]]);
+    expect(callsOf("connectors test")).toEqual([["connectors", "test", "fake", "--account", "main-2", "--fields-file", "-"]]);
+    expect(callsOf("connectors add")).toEqual([]);
     expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage) + JSON.stringify(screen.getByTestId("address").textContent)).not.toContain("s3cr3t-MARKER");
   });
 
-  it("removes the draft of a test still on its way when the dialog is closed without Save", async () => {
+  it("a test still on its way when the dialog is closed shows nothing and keeps nothing", async () => {
     const gate = gateOf();
-    open("/live/connectors?add=fake", { hold: { "connectors auth": gate.held } });
+    open("/live/connectors?add=fake", { hold: { "connectors test": gate.held } });
     const dialog = await screen.findByRole("dialog", { name: "Add a connection to Fake connector" });
     fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "key-1" } });
     fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
-    await waitFor(() => expect(callsOf("connectors auth")).toHaveLength(1));
+    await waitFor(() => expect(callsOf("connectors test")).toHaveLength(1));
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await act(async () => gate.release());
-    await waitFor(() => expect(callsOf("connectors remove")).toHaveLength(1));
+    expect(screen.queryByText("The test passed")).not.toBeInTheDocument();
     expect(pc.accounts).toEqual(["fake:main"]);
   });
 
-  it("names a draft it could not remove, and deletes it on a press", async () => {
-    let refuse = true;
-    open("/live/connectors?add=fake", { remove: () => (refuse ? fail("CONNECTOR_ERROR", "the store is busy") : ok({ action: "remove", key: "" })) });
+  it("a refused Save keeps nothing and says the venue's words", async () => {
+    open("/live/connectors?add=fake", { auth: () => fail("CONNECTOR_AUTH_FAILED", "invalid api key") });
     const dialog = await screen.findByRole("dialog", { name: "Add a connection to Fake connector" });
     fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "key-1" } });
     fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Test" }));
-    const left = await within(dialog).findByText(/^Draft left: fake:draft-/);
-    expect(left).toBeInTheDocument();
-    refuse = false;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete it" }));
-    await waitFor(() => expect(within(dialog).queryByText(/^Draft left:/)).not.toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("The connection was not saved")).toBeInTheDocument();
+    expect(within(dialog).getByText(/invalid api key Nothing was kept/)).toBeInTheDocument();
     expect(pc.accounts).toEqual(["fake:main"]);
   });
 
@@ -356,7 +357,6 @@ describe("the venues", () => {
     fireEvent.click(within(confirm).getByRole("button", { name: "Verify" }));
     expect(await screen.findByText("fake-otp:main is connected")).toBeInTheDocument();
     expect(pc.accounts).toEqual(["fake:main", "fake-otp:main"]);
-    expect(callsOf("connectors remove")).toEqual([]);
     expect(pc.calls.flat().join(" ")).not.toContain("123456");
   });
 });

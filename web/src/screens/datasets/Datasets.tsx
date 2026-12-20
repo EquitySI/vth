@@ -7,14 +7,13 @@ import { toErrorView, useResource } from "../shared/resource";
 import { DatasetsView } from "./DatasetsView";
 import { DeleteDialog } from "./DeleteDialog";
 import { ImportDialog } from "./ImportDialog";
-import { StartDialog } from "./StartDialog";
-import { DOWNLOAD_ADDRESS, datasetAddress, symbolListAddress, type RowAction } from "./entries";
+import { DOWNLOAD_ADDRESS, datasetAddress, downloadAddress, pluginAddress, symbolListAddress, type RowAction } from "./entries";
 import { withJob, type ListView } from "./list";
 import { initialListModel, isEmptyData, listReducer, type DatasetsData } from "./model";
 import { Storage, type StorageApi } from "./storage/Storage";
 
 // The container of S-12: reads `data list --all`, lays the downloads that run in this window over the rows, and runs the
-// row actions and the dialogs. The view draws it all.
+// row actions and the dialogs. Download opens the download form with the dataset picked. The view draws it all.
 
 export interface DatasetsProps {
   api: DatasetsCalls;
@@ -32,7 +31,7 @@ export interface DatasetsProps {
   installs?: PluginInstallApi | undefined;
 }
 
-type Dialog = { kind: "start" | "delete"; id: string } | { kind: "import" } | null;
+type Dialog = { kind: "delete"; id: string } | { kind: "import" } | null;
 
 const RUNNING = ["queued", "running"];
 
@@ -82,8 +81,15 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
         navigate(datasetAddress(row.id));
         return undefined;
       case "download":
-        setDialog({ kind: "start", id: row.id });
+        navigate(downloadAddress(row.id));
         return undefined;
+      case "plugin": {
+        const plugin = (row as DatasetRow & { plugin?: string | null }).plugin;
+        if (plugin) {
+          navigate(pluginAddress(plugin));
+        }
+        return undefined;
+      }
       case "delete":
         setDialog({ kind: "delete", id: row.id });
         return undefined;
@@ -115,6 +121,8 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
       busy={busy}
       onView={onView}
       onRow={onRow}
+      onOpen={(row) => navigate(datasetAddress(row.id))}
+      onList={(market) => navigate(symbolListAddress(market))}
       onDownloadNew={() => navigate(DOWNLOAD_ADDRESS)}
       onImport={() => setDialog({ kind: "import" })}
       onSample={() =>
@@ -140,9 +148,6 @@ export function Datasets({ api, jobs, now, view, onView, navigate, storage, inst
         ) : undefined
       }
     >
-      {dialog?.kind === "start" && open ? (
-        <StartDialog dataset={open} now={now} onStart={(id, start) => api.download(id, start, ended(id, "download"))} onClose={() => setDialog(null)} />
-      ) : null}
       {dialog?.kind === "delete" && open ? (
         <DeleteDialog
           dataset={open}

@@ -87,6 +87,8 @@ export interface AccountView {
   halted: boolean;
   /** The version the account runs (Spec 16 section 18.18); absent on an older server. */
   strategy?: AccountStrategy | null;
+  /** What its last `connectors doctor` found (`connectors accounts`); absent on an older server. */
+  health?: { state: Design.AccountHealth; at: string | null; ok: boolean | null; failed: string[] } | null;
 }
 
 export type AccountStatus = "needs_auth" | "ready" | "halted" | "live";
@@ -335,6 +337,7 @@ export const accountRow = (a: AccountView): Design.AccountRow => ({
   authenticated_at: a.authenticated_at ?? null,
   updated_at: a.updated_at,
   strategy: a.strategy ?? null,
+  health: a.health?.state ?? "unchecked",
 });
 
 const accountHead = (row: Design.AccountRow, connectors: readonly Design.ConnectorInfo[]): Design.AccountHead => ({

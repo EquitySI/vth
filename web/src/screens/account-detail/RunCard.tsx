@@ -24,6 +24,8 @@ import {
 const MEMBERS_SHOWN = 10;
 
 export interface RunCardProps {
+  /** A read after the first one brought a new last signal: it says New. */
+  fresh?: boolean | undefined;
   account: string;
   slot: ScreenState<LiveSlot>;
   /** A stop is on its way. */
@@ -48,7 +50,7 @@ function Members({ slot }: { slot: SlotRun }) {
   );
 }
 
-function Running({ slot, environment }: { slot: SlotRun; environment: LiveSlot["environment"] }) {
+function Running({ slot, environment, fresh }: { slot: SlotRun; environment: LiveSlot["environment"]; fresh: boolean }) {
   return (
     <Stack gap={3}>
       <Stack direction="row" gap={2} align="center" wrap>
@@ -68,6 +70,7 @@ function Running({ slot, environment }: { slot: SlotRun; environment: LiveSlot["
               <Stack direction="row" gap={2} align="center" wrap>
                 <Text size="sm">{slot.last_signal.text}</Text>
                 <Text size="sm" tone="muted">{signalTimeText(slot.last_signal.at)}</Text>
+                {fresh ? <Badge label="New" tone="info" announce /> : null}
               </Stack>
             ) : (
               "None yet"
@@ -100,7 +103,7 @@ function Empty({ onChange }: { onChange: () => void }) {
   );
 }
 
-export function RunCard({ account, slot: state, stopping = false, failure, onChange, onStop, onRollBack, onRetry }: RunCardProps) {
+export function RunCard({ account, slot: state, fresh = false, stopping = false, failure, onChange, onStop, onRollBack, onRetry }: RunCardProps) {
   const found = state.data;
   if (state.status === "loading" && !found) {
     return (
@@ -150,7 +153,7 @@ export function RunCard({ account, slot: state, stopping = false, failure, onCha
         {found.halted ? <Text size="sm" weight="medium">Halted: it sends no order until someone resumes the account.</Text> : null}
         {pending ? <Notice tone="info" icon="clock" title={pending}>The change is recorded; it takes effect at that bar.</Notice> : null}
         {slot && !slot.can_roll_back ? <Text size="sm" tone="muted">No earlier version to roll back to.</Text> : slot && found.pending ? <Text size="sm" tone="muted">Roll back is off while a change waits for its bar.</Text> : null}
-        {slot ? <Running slot={slot} environment={found.environment} /> : <Empty onChange={onChange} />}
+        {slot ? <Running slot={slot} environment={found.environment} fresh={fresh} /> : <Empty onChange={onChange} />}
         {slot ? <Divider /> : null}
         {slot ? <Text size="sm" tone="muted">{ALONE_NOTE}</Text> : null}
       </Stack>

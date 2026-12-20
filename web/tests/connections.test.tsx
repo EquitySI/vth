@@ -238,7 +238,7 @@ describe("Connections page", () => {
     setup();
     const table = within(await screen.findByRole("table", { name: "Export keys" }));
     const row = within((await table.findByText("dashboard")).closest("tr")!);
-    for (const text of ["Ends in wxyz", "Active", "Orders", "Runs", "http://localhost:3000", "7"]) expect(row.getAllByText(text).length).toBeGreaterThan(0);
+    for (const text of ["\u2026wxyz", "Active", "Orders, Runs", "http://localhost:3000", "7"]) expect(row.getAllByText(text).length).toBeGreaterThan(0);
     const old = within(table.getByText("old-feed").closest("tr")!);
     expect(old.getAllByText("Revoked").length).toBeGreaterThan(0);
     expect(old.queryByRole("button", { name: /^Revoke / })).toBeNull();
@@ -536,7 +536,8 @@ function textsOf(root: ParentNode): string[] {
   return [...found];
 }
 
-const DATA = /^(wxyz|scheme:\/\/host:port|[a-z]+:\/\/[\w.]+(\/path)?: .*|k_[0-9a-f]{10}|dashboard|ingest|old-feed|Ends in \w+|Export key ingest|Revoke dashboard|Clients of dashboard|[\d,.]+|\d+ of \d+.*|http:\/\/.*|mcp-client\/1|\/api\/v1\/.*|Copy Export key|Copied Export key)$/;
+// A key's last four characters, and its topics joined (each topic is translated before the join).
+const DATA = /^(\u2026\w{4}|(Orders|Accounts|Executions|Paper trading|Runs)(, (Orders|Accounts|Executions|Paper trading|Runs))+|wxyz|scheme:\/\/host:port|[a-z]+:\/\/[\w.]+(\/path)?: .*|k_[0-9a-f]{10}|dashboard|ingest|old-feed|Ends in \w+|Export key ingest|Revoke dashboard|Clients of dashboard|[\d,.]+|\d+ of \d+.*|http:\/\/.*|mcp-client\/1|\/api\/v1\/.*|Copy Export key|Copied Export key)$/;
 function missing(texts: readonly string[]): string[] {
   const exempt = (text: string) => {
     const rest = PHRASES.reduce((left, phrase) => left.replace(phrase, " "), text);

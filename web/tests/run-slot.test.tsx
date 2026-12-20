@@ -466,7 +466,7 @@ describe("the five-step change flow", () => {
     await pick(inside, /crypto_core@3/);
     press("Next", inside);
     expect(inside.getByText("Step 3 of 5")).toBeInTheDocument();
-    expect(inside.getByText(/the symbols come from the version's dataset and its alphas/)).toBeInTheDocument();
+    expect(inside.getByText(/the dataset its version pins is not on this PC/)).toBeInTheDocument();
     press("Next", inside);
     expect(inside.getByText("Step 4 of 5")).toBeInTheDocument();
     expect(within(inside.getByRole("table", { name: "Gates of the pick" })).getAllByText("Passed")).toHaveLength(2);
@@ -479,6 +479,21 @@ describe("the five-step change flow", () => {
     expect(callsOf("strategies assign").at(-1)).toEqual(["strategies", "assign", "fake:main", "crypto_core@3", "--confirm", "ap_0000000000000001"]);
     press("Done", inside);
     expect(address()).toBe("/live/accounts?account=fake:main");
+  });
+
+  it("Target: the symbols of the version's dataset, read only", async () => {
+    open("/live/accounts?account=fake:main&run=change", {
+      choices: { alpha: ALPHAS, strategy: [choice({ targets: { mode: "fixed", symbols: ["BTCUSDT", "ETHUSDT"], futures: false } })] },
+    });
+    const inside = await dialog();
+    fireEvent.click(inside.getByRole("radio", { name: "Strategy" }));
+    press("Next", inside);
+    await pick(inside, /crypto_core@3/);
+    press("Next", inside);
+    expect(inside.getByText("This strategy trades 2 symbols.")).toBeInTheDocument();
+    expect(inside.getByText("BTCUSDT")).toBeInTheDocument();
+    expect(inside.getByText("ETHUSDT")).toBeInTheDocument();
+    expect(inside.getByText("The symbols are those of the strategy. Change them on its page, not here.")).toBeInTheDocument();
   });
 
   it("Mode: a live account is locked while a gate is open, with each open gate in numbers", async () => {

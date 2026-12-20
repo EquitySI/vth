@@ -8,9 +8,9 @@ import { challengeOf, codeInputs, isExpired, type Challenge, type CodeEntry } fr
 
 export type ConnectOutcome = { kind: "connected"; account: AccountView } | { kind: "challenge"; challenge: Challenge };
 
-const auth = (key: string, inputs?: Record<string, string>): Promise<AuthResult> => {
+const auth = (key: string, inputs?: Record<string, string>, resend = false): Promise<AuthResult> => {
   const body = fieldsBody(inputs);
-  return commandCall<AuthResult>(["connectors", "auth", key, ...(body ? ["--fields-file", "-"] : [])], body);
+  return commandCall<AuthResult>(["connectors", "auth", key, ...(resend ? ["--resend"] : []), ...(body ? ["--fields-file", "-"] : [])], body);
 };
 
 /** What one `connectors auth` answered: signed in, or the code the venue asks for. Any other step (the credentials are
@@ -37,8 +37,8 @@ export interface ConnectApi {
   /** Send the code: signed in, or (rarely) another code. Rejects with the venue's refusal (`CONNECTOR_AUTH_FAILED`) or
    * `CONNECTOR_CHALLENGE_EXPIRED`. */
   verify: (key: string, entry: CodeEntry) => Promise<ConnectOutcome>;
-  /** A new code: asked with the way alone where the venue sends one on request, else the login starts again once the old
-   * code ended (the service drops an ended step on the first call). */
+  /** A new code: `connectors auth KEY --resend` with the way where the venue sends one on request, else the login starts
+   * again once the old code ended (the service drops an ended step on the first call). */
   resend: (key: string, entry: CodeEntry) => Promise<Challenge>;
 }
 
@@ -59,7 +59,9 @@ export const connectApi: ConnectApi = {
   verify: async (key, entry) => outcomeOf(key, await auth(key, codeInputs(entry.challenge, entry.code, entry.way))),
   async resend(key, entry) {
     const { challenge } = entry;
-    const outcome = challenge.sendable && challenge.wayField ? outcomeOf(key, await auth(key, { [challenge.wayField]: entry.way })) : await restart(key);
+    const outcome = challenge.sendable
+      ? outcomeOf(key, await auth(key, challenge.wayField ? { [challenge.wayField]: entry.way } : undefined, true))
+      : await restart(key);
     if (outcome.kind === "challenge") {
       return outcome.challenge;
     }

@@ -24,7 +24,7 @@ export interface RunCardSectionProps {
   onRollBack: () => void;
   /** A change or a stop was recorded: what else shows the account's version reads again. */
   onChanged?: (() => void) | undefined;
-  /** Counts the switches the switch dialog recorded: each one reads the slot again. */
+  /** Counts what changed the account (a switch, a status, a sign-in, a halt): each one reads the slot again. */
   switched?: number | undefined;
 }
 
@@ -51,6 +51,13 @@ export function RunCardSection({ api, head, snapshot, now, changing, onChanging,
       refresh();
     }
   }, [switched, refresh]);
+  // The last signal of the first read; one a later read brings is New.
+  const firstSignal = useRef<string | null | undefined>(undefined);
+  const signalAt = slot.state.data?.slot?.last_signal?.at ?? null;
+  if (slot.state.data && firstSignal.current === undefined) {
+    firstSignal.current = signalAt;
+  }
+  const fresh = firstSignal.current !== undefined && signalAt !== null && signalAt !== firstSignal.current;
   const [asking, setAsking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -79,6 +86,7 @@ export function RunCardSection({ api, head, snapshot, now, changing, onChanging,
       <RunCard
         account={head.key}
         slot={slot.state}
+        fresh={fresh}
         stopping={stopping}
         failure={failure}
         onChange={() => onChanging(true)}
