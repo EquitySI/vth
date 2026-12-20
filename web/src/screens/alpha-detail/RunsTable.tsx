@@ -1,12 +1,37 @@
-import { Badge, Button, CellLine, CellLink, CellText, DataTable, Stack, StatusChip, Text, type DataColumn, type StatusTone } from "../../design/primitives";
+import type { Period } from "../../design/contract/researchHome";
+import {
+  Badge,
+  Button,
+  CellLine,
+  CellLink,
+  CellText,
+  DataTable,
+  EmptyState,
+  PeriodPicker,
+  Stack,
+  StatusChip,
+  Text,
+  type DataColumn,
+  type StatusTone,
+} from "../../design/primitives";
+import { dayOf, periodSentence, periodWords, widerPeriod } from "../../design/primitives/period";
 import { useNow } from "../shared/clock";
-import { formatAgo, formatCount, formatPercent, formatRatio } from "../shared/format";
+import { formatAgo, formatCount, formatPercent, formatRatio, plural } from "../shared/format";
 import { STATE_TONE, STATE_WORD } from "../runs/format";
 import { COMPARE_LIMIT } from "../runs/runsModel";
-import { KIND_WORDS, RUNS_PER_PAGE, paramChips, periodText, runAddress, runsPage, type PageRun } from "./pageModel";
+import { KIND_WORDS, RUNS_PER_PAGE, paramChips, periodText, runAddress, runsInside, runsPage, type PageRun } from "./pageModel";
 
 // "Runs of this alpha": one table, newest first, ten to a page. A row opens the run, and two to COMPARE_LIMIT ticked rows
-// open Compare. Three figures of every run: total return, Sharpe ratio and max drawdown.
+// open Compare. Three figures of every run: total return, Sharpe ratio and max drawdown. With a period, the table holds
+// the runs created inside it, has its own period picker, and a period that holds none offers to widen it.
+
+/** The period of the runs table: the one of the address, the day of the first run (a custom range cannot start before
+ * it), and the change of it. */
+export interface RunsPeriod {
+  period: Period;
+  earliest: string | null;
+  onPeriod: (period: Period) => void;
+}
 
 const STATE_ICON = { running: "play", succeeded: "check", failed: "alert", cancelled: "stop" } as const;
 
@@ -22,6 +47,8 @@ export interface RunsTableProps {
   onClearPicks: () => void;
   onCompare: () => void;
   onAddress: (address: string) => void;
+  /** Left out: every run the page read. */
+  runsPeriod?: RunsPeriod | undefined;
 }
 
 function figure(run: PageRun, key: string): number | null {
@@ -106,16 +133,32 @@ function columns(props: RunsTableProps, now: Date): DataColumn<PageRun>[] {
 
 export function RunsTable(props: RunsTableProps) {
   const now = useNow();
-  const { rows, page } = runsPage(props.runs, props.page);
-  const { picked } = props;
+  const { picked, runsPeriod } = props;
+  const period = runsPeriod?.period ?? null;
+  const inside = period ? runsInside(props.runs, period, now) : props.runs;
+  const { rows, page } = runsPage(inside, props.page);
+  const wider = period ? widerPeriod(period, now.getTime()) : null;
+  const none =
+    period && props.total > 0 ? (
+      <EmptyState
+        icon="runs"
+        title={`No runs in the ${periodSentence(period)}`}
+        {...(runsPeriod && wider ? { action: { label: "Widen the period", onPress: () => runsPeriod.onPeriod(wider), variant: "secondary" as const } } : {})}
+      >
+        <Text tone="muted">{`This alpha has ${plural(props.total, "run")} in all. Widen the period to see more.`}</Text>
+      </EmptyState>
+    ) : undefined;
   return (
     <Stack gap={2}>
       <Stack direction="row" gap={2} align="center" justify="between" wrap>
         <Stack direction="row" gap={2} align="center" wrap>
           <Text weight="medium">Runs of this alpha</Text>
-          <Text size="sm" tone="muted">{`${formatCount(props.total)} in all, newest first`}</Text>
+          <Text size="sm" tone="muted">
+            {period ? `${formatCount(inside.length)} of ${formatCount(props.total)} runs, ${periodWords(period)}, newest first` : `${formatCount(props.total)} in all, newest first`}
+          </Text>
         </Stack>
         <Stack direction="row" gap={2} align="center" wrap>
+          {runsPeriod ? <PeriodPicker value={runsPeriod.period} today={dayOf(now.getTime())} earliest={runsPeriod.earliest} onChange={runsPeriod.onPeriod} /> : null}
           {picked.length > 0 ? <Text size="sm" tone="muted" announce>{`${picked.length} selected`}</Text> : null}
           {picked.length > 0 ? <Button label="Clear" variant="ghost" size="sm" onPress={props.onClearPicks} context="the selected runs" /> : null}
           <Button
@@ -145,7 +188,8 @@ export function RunsTable(props: RunsTableProps) {
           disabled: (key) => picked.length >= COMPARE_LIMIT && !picked.includes(key),
           onClear: props.onClearPicks,
         }}
-        footer={{ page, pageSize: RUNS_PER_PAGE, total: props.runs.length, onPage: props.onPage, noun: "runs" }}
+        {...(none ? { empty: none } : {})}
+        footer={{ page, pageSize: RUNS_PER_PAGE, total: inside.length, onPage: props.onPage, noun: "runs" }}
       />
     </Stack>
   );

@@ -54,4 +54,24 @@ export const alphas: Readonly<Record<string, string>> = {
   "This alpha cannot be optimized": "Alpha này không tối ưu được",
   "{} does not load, or it is not in the library. Open its code to fix it.": "{} không tải được, hoặc không có trong thư viện. Mở mã của nó để sửa.",
   "Every symbol": "Mọi mã",
+
+  // The alpha page header (UX11-23): the Version menu, Duplicate, Archive; the Profiles in use card of the summary.
+  "Show the code": "Xem mã",
+  "Archive": "Lưu trữ",
+  "Duplicate {}": "Nhân bản {}",
+  "Archive {}?": "Lưu trữ {}?",
+  "New name": "Tên mới",
+  "Use lower-case letters, digits and underscores, starting with a letter.": "Dùng chữ thường, chữ số và dấu gạch dưới, bắt đầu bằng một chữ cái.",
+  "A copy of the file of {} under a new name. The copy has no runs of its own.": "Một bản sao tệp của {} dưới tên mới. Bản sao chưa có lần chạy nào.",
+  "The file moves to alphas/.archive/ and {} leaves every list. Its runs and stored versions stay. Bring it back with vth alphas unarchive {}.":
+    "Tệp chuyển vào alphas/.archive/ và {1} rời khỏi mọi danh sách. Các lần chạy và phiên bản đã lưu vẫn giữ. Đưa lại bằng vth alphas unarchive {2}.",
+  "Saved {}. This is a stored source, read only; the file on disk is another version.": "Đã lưu {}. Đây là mã nguồn đã lưu, chỉ đọc; tệp trên đĩa là một phiên bản khác.",
+  "saved {}": "đã lưu {}",
+  "saved {}, {}": "đã lưu {1}, {2}",
+  "on disk": "trên đĩa",
+  "Not stored": "Chưa lưu",
+  "{n} run, {n} strategy": "{} lượt chạy, {} chiến lược",
+  "{n} runs, {n} strategy": "{} lượt chạy, {} chiến lược",
+  "{n} run, {n} strategies": "{} lượt chạy, {} chiến lược",
+  "No profile is used yet. A backtest picks one.": "Chưa có profile nào được dùng. Một backtest sẽ chọn một profile.",
 };

@@ -51,6 +51,10 @@ const summary = (over: Record<string, unknown> = {}) => ({
     { day: "2026-12-15", runs: 4, failed: 1 },
     { day: "2026-12-17", runs: 5, failed: 1 },
   ],
+  profiles: [
+    { id: "vn_stock", runs: 0, strategies: 1 },
+    { id: "binance_spot", runs: 7, strategies: 1 },
+  ],
   ...over,
 });
 
@@ -180,6 +184,25 @@ describe("ready", () => {
     expect(figures).toContain("of 3 alphas");
     expect(figures).toContain("1.80");
     expect(figures).toContain("1 stale");
+  });
+
+  it("lists the profiles the runs of the period used, most runs first, from the same `research summary`", async () => {
+    open();
+    const card = await screen.findByRole("list", { name: "Profiles in use" });
+    const rows = within(card).getAllByRole("listitem").map((item) => text(item.textContent));
+    expect(rows[0]).toContain("binance_spot");
+    expect(rows[0]).toContain("7 runs, 1 strategy");
+    expect(rows[1]).toContain("vn_stock");
+    expect(rows[1]).toContain("0 runs, 1 strategy");
+    // One summary serves the strip, the best alphas and the profiles.
+    expect(calls("research summary")).toHaveLength(1);
+    fireEvent.click(within(card).getByRole("button", { name: /^binance_spot/ }));
+    await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("/research/profiles"));
+  });
+
+  it("says no profile is used yet when the summary names none", async () => {
+    open("/research/summary", { summary: summary({ profiles: [] }) });
+    expect(await screen.findByText("No profile is used yet. A backtest picks one.")).toBeInTheDocument();
   });
 
   it("lists the best alphas by the Sharpe ratio of their latest backtest, the latest runs, strategies and data", async () => {
@@ -345,6 +368,7 @@ describe("realtime", () => {
       },
       queue: async () => [],
       data: async () => ({ total: 1, stale: 0, rows: [] }),
+      profiles: async () => [],
     };
     return api;
   }

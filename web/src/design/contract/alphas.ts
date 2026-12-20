@@ -1,5 +1,6 @@
 import type { SeriesPoint } from "./runs";
 import type { ErrorView, IsoTime } from "./common";
+import type { Period } from "./researchHome";
 import type { Universe } from "./universe";
 
 // The data of the alpha screens: Alpha library (Spec 16 section 18.4, S-04), Alpha detail (18.5, S-05),
@@ -311,7 +312,8 @@ export interface NewAlphaResult {
 // ------------------------------------------------------------------------------------------ the calls
 
 export interface AlphasApi {
-  library(signal?: AbortSignal): Promise<LibraryView>;
+  /** `alphas library`; with a period, each row holds the runs inside it (`--since --until`). */
+  library(signal?: AbortSignal, period?: Period): Promise<LibraryView>;
   /** `alphas show`, `alphas source`, `runs list --alpha` and `runs series`, together. */
   show(name: string, signal?: AbortSignal): Promise<AlphaDetailView>;
   setAutoEval(enabled: boolean, signal?: AbortSignal): Promise<{ enabled: boolean }>;

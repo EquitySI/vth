@@ -1,6 +1,8 @@
 import type { RunRow } from "../../api/runs-types";
 import type { MetricMap } from "../../design/contract/alphas";
+import type { Period } from "../../design/contract/researchHome";
 import type { RunState } from "../../design/contract/runs";
+import { isDefaultPeriod, periodWindow, withPeriod } from "../../design/primitives/period";
 
 // What the alpha page (`/research/alphas/:name`) keeps and works out: the tab of the address, the address of each tab,
 // and the runs of the alpha as the table draws them. Pure functions, so each has a test; the containers wire them.
@@ -30,10 +32,12 @@ export function pageTabOf(query: URLSearchParams): PageTab {
   return query.has("panel") || query.has("run") ? "code" : "results";
 }
 
-/** The address of one tab of the alpha. Results is the page itself. */
-export function pageAddress(name: string, tab: PageTab): string {
+/** The address of one tab of the alpha. Results is the page itself. The period of the runs table goes along; the
+ * default (the last 7 days) is left out. */
+export function pageAddress(name: string, tab: PageTab, period?: Period): string {
   const base = `/research/alphas/${encodeURIComponent(name)}`;
-  return tab === "results" ? base : `${base}?tab=${tab}`;
+  const address = tab === "results" ? base : `${base}?tab=${tab}`;
+  return period && !isDefaultPeriod(period) ? withPeriod(address, period) : address;
 }
 
 export const runAddress = (id: string) => `/research/runs/${encodeURIComponent(id)}`;
@@ -133,3 +137,62 @@ export const KIND_WORDS: Record<PageRunKind, string> = { backtest: "Backtest", o
 export function periodText(from: string, to: string): string {
   return from === "" ? "-" : `${from} to ${to}`;
 }
+
+/** The runs created inside the period, in the order they came. A quick range has no end: a run that started after the
+ * page's clock last moved (the minute it reads) is inside it. */
+export function runsInside<T extends { created: string }>(runs: readonly T[], period: Period, now: Date | number): T[] {
+  const window = periodWindow(period, now);
+  return runs.filter((run) => {
+    const at = Date.parse(run.created);
+    return (window.from === null || at >= window.from) && (period.kind === "quick" || at <= window.to);
+  });
+}
+
+// ------------------------------------------------------------------------------------------ the versions
+
+/** A stored source of the alpha (`alphas versions`), as the Version menu lists it. */
+export interface PageVersion {
+  /** The source hash. */
+  id: string;
+  /** "v3": the oldest stored source is v1. */
+  label: string;
+  saved: string;
+  origin: string;
+  /** The file on disk has this source. */
+  current: boolean;
+}
+
+/** `alphas versions` answers newest first; the newest is the highest number. With no stored source the file's own hash
+ * stands as the one version. */
+export function versionsOf(items: readonly { source_hash: string; first_saved: string; origin?: string | null }[], current: string | null): PageVersion[] {
+  return items.map((item, index) => ({
+    id: item.source_hash,
+    label: `v${items.length - index}`,
+    saved: item.first_saved,
+    origin: item.origin ?? "",
+    current: item.source_hash === current,
+  }));
+}
+
+/** The label of the version on disk: its number, or "Not stored" when the store has not kept this source yet; null when
+ * the store holds no source of the alpha (the menu is not drawn). */
+export function versionLabel(versions: readonly PageVersion[]): string | null {
+  return versions.length === 0 ? null : (versions.find((version) => version.current)?.label ?? "Not stored");
+}
+
+/** The name Duplicate offers: `<name>_copy`, then `_copy2` and on, one no alpha has. */
+export function copyName(name: string, taken: readonly string[] = []): string {
+  const used = new Set(taken);
+  const base = `${name}_copy`;
+  if (!used.has(base)) {
+    return base;
+  }
+  let at = 2;
+  while (used.has(`${base}${at}`)) {
+    at += 1;
+  }
+  return `${base}${at}`;
+}
+
+/** An alpha name the PC takes: lower-case letters, digits and underscores, starting with a letter. */
+export const ALPHA_NAME = /^[a-z][a-z0-9_]*$/;

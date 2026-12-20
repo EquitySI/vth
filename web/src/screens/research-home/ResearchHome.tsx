@@ -38,8 +38,9 @@ export function ResearchHome({ api, now, onOpen, period, jobs, picker }: Researc
   const runs = useResource((signal) => api.runs(period, signal), { now, refreshMs: RUNS_REFRESH_MS, isEmpty: (data) => data.total === 0 });
   const queue = useResource((signal) => api.queue(signal), { now, isEmpty: (rows) => rows.length === 0 });
   const data = useResource((signal) => api.data(signal), { now, isEmpty: (list) => list.total === 0 && list.rows.length === 0 });
-  const controls: Record<ResearchKey, Pick<Resource<unknown>, "retry" | "refresh">> = { alphas, strategies, runs, queue, data };
-  const cards = { alphas: alphas.state, strategies: strategies.state, runs: runs.state, queue: queue.state, data: data.state };
+  const profiles = useResource((signal) => api.profiles(period, signal), { now, isEmpty: (rows) => rows.length === 0 });
+  const controls: Record<ResearchKey, Pick<Resource<unknown>, "retry" | "refresh">> = { alphas, strategies, runs, queue, data, profiles };
+  const cards = { alphas: alphas.state, strategies: strategies.state, runs: runs.state, queue: queue.state, data: data.state, profiles: profiles.state };
 
   const [updated, mark] = useReducer(markReducer, []);
   const [fresh, setFresh] = useState<readonly string[]>([]);
@@ -55,6 +56,7 @@ export function ResearchHome({ api, now, onOpen, period, jobs, picker }: Researc
       before.current = runs.state.data?.latest.map((run) => run.id) ?? [];
       runs.refresh();
       alphas.refresh();
+      profiles.refresh();
       mark({ type: "add", keys: ["runs", "alphas"] });
     }
   });

@@ -56,9 +56,10 @@ const DATA = [
   "r_", "o_", "setup_mom", "sample_panel", "binance_spot", "bybit_spot", "binance", "USDT", "BTCUSDT", "96786eea6d99ed9c", "register_alpha", "alphas/",
   ".py", "momentum", "A momentum alpha", "Buys when the close", "window", "scale", "side", "long", "short", "YYYY-MM-DD", "the store is locked",
   "The end is before the start.", "funding not modelled", "next_open", "bar end, UTC", "checked before every backtest", "UTC", "not modelled", "2026-12-06T",
+  "0a1b2c3d4e5f6a7b", "setup_mom_copy", "df.open", "def setup_mom",
 ];
 /** A name of the fake PC that is all of a text. */
-const NAMES = new Set(["other", "gone"]);
+const NAMES = new Set(["other", "gone", "v1", "v2"]);
 /** The kinds of a parameter are names in the code. */
 const KINDS = new Set(["int", "float", "str", "bool", "choice"]);
 
@@ -86,6 +87,34 @@ describe("every text of the alpha page has a Vietnamese entry", () => {
     await screen.findByRole("img", { name: /Cumulative return/ });
     await settle();
     expect(missing()).toBe("");
+  });
+
+  it("the header's Version menu, its More menu, Duplicate, Archive, an older version, and a period with no run", async () => {
+    const versions = [
+      { source_hash: "96786eea6d99ed9c", first_saved: "2026-12-10T08:00:00Z", origin: "file" },
+      { source_hash: "0a1b2c3d4e5f6a7b", first_saved: "2026-12-01T08:00:00Z", origin: "editor" },
+    ];
+    openPage("/research/alphas/setup_mom", { versions, runs: [runRow("r_latest00", { created: "2026-01-02T00:00:00Z" })] });
+    await screen.findByText("No runs in the last 7 days");
+    fireEvent.click(screen.getByRole("button", { name: /^Version/ }));
+    await screen.findAllByRole("menuitemcheckbox");
+    expect(missing()).toBe("");
+    fireEvent.click(screen.getAllByRole("menuitemcheckbox")[1] as HTMLElement);
+    await screen.findByRole("dialog", { name: "setup_mom v1" });
+    await settle();
+    expect(missing()).toBe("");
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    for (const item of ["Duplicate", "Archive"]) {
+      fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+      await screen.findAllByRole("menuitem");
+      expect(missing()).toBe("");
+      fireEvent.click(screen.getByRole("menuitem", { name: item }));
+      await screen.findByRole("dialog");
+      expect(missing()).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
   });
 
   it("Results while loading, never run, failed and refused, and an alpha that is not there", async () => {

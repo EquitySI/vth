@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useReducer } from "react";
 import type { AlphasApi, AlphasEvent, LibraryView, PoolApi } from "../../design/contract/alphas";
 import type { ScreenState } from "../../design/contract/common";
 import type { UniverseApi } from "../../design/contract/universe";
-import { useDevice } from "../../design/primitives";
+import { samePeriod, useDevice } from "../../design/primitives";
 import { AlphaDetail } from "../alpha-detail/AlphaDetail";
 import { AlphaPool, type AlphaPoolProps } from "../alpha-pool/AlphaPool";
 import { useAddressSync } from "../shared/addressSync";
@@ -39,7 +39,7 @@ export const LIBRARY_REREAD_MS = 15_000;
 export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: opening, weighted }: AlphasProps) {
   const { platform, widthClass } = useDevice();
   const [model, dispatch] = useReducer(alphasReducer, undefined, () => initialAlphasModel(place ?? { open: opening ?? null }));
-  const resource = useResource<LibraryModel>((signal) => api.library(signal).then(modelOf), {
+  const resource = useResource<LibraryModel>((signal) => api.library(signal, model.period).then(modelOf), {
     now,
     isEmpty: (loaded) => loaded.view.items.length === 0,
     refreshMs: LIBRARY_REREAD_MS,
@@ -81,7 +81,14 @@ export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: o
     alphasAddressOf(model),
     place ? alphasAddressOf(place) : undefined,
     onNavigate,
-    (address) => dispatch({ type: "restore", place: alphasPlaceOf(new URLSearchParams(address.split("?")[1] ?? "")) }),
+    (address) => {
+      const next = alphasPlaceOf(new URLSearchParams(address.split("?")[1] ?? ""));
+      dispatch({ type: "restore", place: next });
+      // Another period holds other runs: the rows are read again, with the period the address names.
+      if (!samePeriod(next.period, model.period)) {
+        refresh();
+      }
+    },
   );
 
   const act = (action: AlphasAction) => dispatch(action);
@@ -130,6 +137,10 @@ export function Alphas({ api, universe, poolApi, now, onNavigate, place, open: o
       onSortBy={(sort) => act({ type: "sortBy", sort })}
       onMore={() => act({ type: "more" })}
       onTogglePool={(name) => act({ type: "togglePool", name })}
+      onFilter={(filters) => act({ type: "filter", ...filters })}
+      onClearFilters={() => act({ type: "clearFilters" })}
+      onPage={(page) => act({ type: "page", page })}
+      onPageSize={(size) => act({ type: "pageSize", size })}
       onClearPool={() => act({ type: "clearPool" })}
       onTab={(tab) => act({ type: "tab", tab })}
       onOpen={open}
