@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.connectors.service import AccountRef, OrderAudit, utc_now
+from vector_trading.connectors.trail import orders_path
 from vector_trading.errors import ConfigError
 from vector_trading.services import drift_fills
 from vector_trading.services.settings import Settings
@@ -84,7 +85,7 @@ _NO_SYMBOL_FILLS: dict[str, Any] = {"shortfall_bps": None, "fill_rate": None}
 
 def audit_path(home: Path, reference: AccountRef) -> Path:
     """The connector service's order audit of one account (the same path the service writes)."""
-    return Path(home) / "connectors" / f"{reference.connector}-{reference.account}.orders.jsonl"
+    return orders_path(Path(home) / "connectors", reference.connector, reference.account)
 
 
 def _decimal(value: Any) -> Decimal | None:

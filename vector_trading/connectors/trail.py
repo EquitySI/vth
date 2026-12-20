@@ -1,9 +1,9 @@
 """The account trail: who did what to an account, and the one log of it (Spec 33 section 14.6).
 
-The order audit holds each order sent, dry-run, refused or cancelled. ``<connector>-<account>.
-events.jsonl`` holds what the audit cannot: each halt, resume, enable, disable and sign-in, with
-its actor. ``ConnectorService`` appends the events under the account's file lock;
-``read_log`` merges the two files, newest first, and changes nothing (CCR-33-7).
+The order audit holds each order sent, dry-run, refused or cancelled. ``<stem>.events.jsonl``
+(``account_files.account_stem``) holds what the audit cannot: each halt, resume, enable,
+disable and sign-in, with its actor. ``ConnectorService`` appends the events under the account's
+file lock; ``read_log`` merges the two files, newest first, and changes nothing (CCR-33-7).
 
 An event line is ``{"v": 1, "at", "kind", "actor", "reason"}``, and ``enable`` adds ``caps``. No
 secret, token, venue account number or venue message is written (Spec 33 D7): a reason is the
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
 
+from vector_trading.connectors.account_files import account_file, lock_file
 from vector_trading.connectors.audit_scan import read_audit
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.services.bots._lock import FileLock
@@ -78,13 +79,13 @@ def check_actor(actor: str) -> str:
 
 
 def orders_path(root: Path, connector: str, account: str) -> Path:
-    """``<root>/<connector>-<account>.orders.jsonl``: the order audit of one account."""
-    return root / f"{connector}-{account}.orders.jsonl"
+    """``<root>/<stem>.orders.jsonl``: the order audit of one account."""
+    return account_file(root, connector, account, ".orders.jsonl")
 
 
 def events_path(root: Path, connector: str, account: str) -> Path:
-    """``<root>/<connector>-<account>.events.jsonl``: the events of one account (``0600``)."""
-    return root / f"{connector}-{account}.events.jsonl"
+    """``<root>/<stem>.events.jsonl``: the events of one account (``0600``)."""
+    return account_file(root, connector, account, ".events.jsonl")
 
 
 def clean_reason(reason: str | None, secrets: Iterable[str] = ()) -> str | None:
@@ -128,10 +129,10 @@ def append_event(
 ) -> None:
     """Append one event to the account's events file, under the account's file lock.
 
-    The lock is the one ``submit`` and ``cancel`` hold (``<root>/locks/<connector>-<account>.
-    lock``). The append waits for it up to ``lock_wait`` seconds (at most :data:`LOCK_WAIT`); a
-    lock still held then does not stop the line: one ``O_APPEND`` write of a short line does not
-    interleave, and the change it records (a halt above all) is already done.
+    The lock is the one ``submit`` and ``cancel`` hold (``<root>/locks/<stem>.lock``). The append
+    waits for it up to ``lock_wait`` seconds (at most :data:`LOCK_WAIT`); a lock still held then
+    does not stop the line: one ``O_APPEND`` write of a short line does not interleave, and the
+    change it records (a halt above all) is already done.
     """
     if kind not in EVENT_KINDS:
         raise ValueError(f"invalid account event kind '{kind}'")
@@ -145,7 +146,7 @@ def append_event(
     if caps is not None:
         entry["caps"] = dict(caps)
     line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
-    lock = FileLock(root / "locks" / f"{connector}-{account}.lock")
+    lock = FileLock(lock_file(root, connector, account))
     held = lock.try_acquire()
     tries = int(max(0.0, min(lock_wait, LOCK_WAIT)) / _LOCK_POLL)
     while not held and tries > 0:

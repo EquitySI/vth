@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from vector_trading.connectors import credentials as credentials_module
+from vector_trading.connectors.account_files import account_file, account_stem, lock_file
 from vector_trading.connectors.credentials import (
     DOCUMENT_VERSION,
     KEY_ENV,
@@ -367,16 +368,94 @@ def test_a_failed_write_leaves_the_old_file_intact(
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".fake")]
 
 
-def test_file_name_collision_between_accounts_is_refused(tmp_path: Path) -> None:
+def test_accounts_that_once_shared_a_file_name_each_get_their_own_file(tmp_path: Path) -> None:
     store = FileStore(tmp_path)
-    store.save(_document(connector="fake-otp", account="main"))
-    clash = _document(connector="fake", account="otp-main")
-    assert store.path("fake", "otp-main") == store.path("fake-otp", "main")
-    with pytest.raises(ConnectorConfigError) as caught:
-        store.save(clash)
-    assert caught.value.details["field"] == "account"
-    assert store.load("fake", "otp-main") is None
-    assert store.load("fake-otp", "main") is not None
+    first = _document(connector="fake-otp", account="main")
+    second = _document(connector="fake", account="otp-main")
+    store.save(first)
+    store.save(second)
+    assert store.path("fake", "otp-main") != store.path("fake-otp", "main")
+    assert store.load("fake-otp", "main") == first
+    assert store.load("fake", "otp-main") == second
+    assert sorted(path.name for path in tmp_path.glob("*.enc")) == [
+        "fake%2Dotp-main.enc",
+        "fake-otp%2Dmain.enc",
+    ]
+
+
+def test_a_plain_account_keeps_its_file_name(tmp_path: Path) -> None:
+    assert FileStore(tmp_path).path("fake", "main") == tmp_path / "fake-main.enc"
+    assert account_stem("fake", "paper_1") == "fake-paper_1"
+
+
+#: Pairs that a name built by joining the ids with ``-`` (or by dropping or replacing the
+#: characters a file name cannot hold) would merge.
+TRICKY_PAIRS = [
+    ("fake", "main"),
+    ("fake", "Main"),
+    ("fake", "MAIN"),
+    ("Fake", "main"),
+    ("fake-otp", "main"),
+    ("fake", "otp-main"),
+    ("fake-otp-main", "x"),
+    ("fake", "otp-main-x"),
+    ("fake", "a.b"),
+    ("fake", "a_b"),
+    ("fake", "a-b"),
+    ("fake", "a%2Db"),
+    ("fake", "a%2db"),
+    ("fake", "a b"),
+    ("fake", "a/b"),
+    ("fake", "a\\b"),
+    ("fake", "a:b"),
+    ("fake:a", "b"),
+    ("fake", ".."),
+    ("fake", "."),
+    ("fake", "../outside"),
+    ("..", ".."),
+    ("fake", "/etc/passwd"),
+    ("fake", "a\x00b"),
+    ("fake", ""),
+    ("", "fake"),
+    ("", ""),
+    ("-", ""),
+    ("", "-"),
+    ("fake", "caf\u00e9"),
+    ("fake", "cafe\u0301"),
+    ("fake", "\u00c9t\u00e9"),
+    ("fake", "\u00e9t\u00e9"),
+    ("fake", "\U0001f600"),
+    ("fake", "\udc80"),
+    ("fake", "a" * 300),
+    ("fake", "a" * 299 + "b"),
+    ("fake", "b" + "a" * 299),
+    ("fake", "a" * 2000),
+    ("fake-" + "a" * 150, "x"),
+    ("fake", "a" * 150 + "-x"),
+]
+
+
+def test_the_account_file_stem_is_one_to_one_over_tricky_pairs() -> None:
+    stems = [account_stem(connector, account) for connector, account in TRICKY_PAIRS]
+    assert len(set(stems)) == len(TRICKY_PAIRS)
+    # A case-insensitive file system still keeps every pair apart.
+    assert len({stem.casefold() for stem in stems}) == len(TRICKY_PAIRS)
+
+
+def test_an_account_file_never_leaves_its_directory(tmp_path: Path) -> None:
+    root = tmp_path / "connectors"
+    for connector, account in TRICKY_PAIRS:
+        for suffix in (".enc", ".halt", ".sends.jsonl", ".fills.state.json"):
+            path = account_file(root, connector, account, suffix)
+            assert path.parent == root, (connector, account)
+            assert not path.name.startswith(".")
+            assert not set(path.name) & {"/", "\\", "\x00", ":"}
+            assert path.name.index(".") == len(account_stem(connector, account))
+            # Room for the dot-prefixed temporary name of an atomic write.
+            assert len(path.name.encode()) <= 200
+        lock = lock_file(root, connector, account)
+        assert lock.parent == root / "locks"
+        assert os.path.normpath(lock) == str(lock)
 
 
 def test_file_store_delete(tmp_path: Path) -> None:
