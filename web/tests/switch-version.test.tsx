@@ -999,11 +999,11 @@ describe("the strategy detail's runs view", () => {
     expect(assignCalls()).toHaveLength(0);
   });
 
-  it("shows no change buttons when no account runs a version, and keeps Start paper out", async () => {
+  it("shows no change buttons when no account runs a version; Start paper is one button of the header, not a switch", async () => {
     await openRuns("/research/strategies/crypto_core?view=runs", { ...SHOW, accounts: [] });
     await screen.findByText("No account runs a version of crypto_core. Switch an account puts one on it.");
     expect(screen.queryByRole("button", { name: /Switch to|More changes|Roll back|Unassign/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Start paper/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Start paper/ })).toHaveLength(1);
     expect(assignCalls()).toHaveLength(0);
   });
 

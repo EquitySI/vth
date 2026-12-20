@@ -60,8 +60,8 @@ export function sectionsOf(views: readonly (ViewHandle & { address: string })[])
 export const PERIOD_VIEWS: readonly string[] = ["summary", "alphas", "runs", "optimize", "strategies"];
 
 /** The views of Research whose page has the period picker at the end of its header's actions (not Datasets, not
- * Profiles). Alphas carries the period but draws no picker: its list does not read it yet. */
-export const PICKER_VIEWS: readonly string[] = ["summary", "runs", "optimize", "strategies"];
+ * Profiles). */
+export const PICKER_VIEWS: readonly string[] = ["summary", "alphas", "runs", "optimize", "strategies"];
 
 /** The views drawn as tabs: the section's views that are not marked `tab: false`. Home has none, and a section with one
  * view (Agents, whose Chat is no tab) has no row of one tab under its title. */

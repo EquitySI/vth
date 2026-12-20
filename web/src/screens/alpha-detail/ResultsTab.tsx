@@ -3,7 +3,7 @@ import type { ScreenState } from "../../design/contract/common";
 import { Button, EmptyState, Notice, ProgressBar, Stack, Text } from "../../design/primitives";
 import { MetricStats } from "../alphas/parts";
 import { Performance } from "../run-detail/Performance";
-import { RunsTable } from "./RunsTable";
+import { RunsTable, type RunsPeriod } from "./RunsTable";
 import { pageAddress, periodText, runAddress, type PageRun } from "./pageModel";
 
 // The Results tab: the numbers and the three curves of the latest backtest (cumulative return, drawdown and daily return
@@ -31,6 +31,8 @@ export interface ResultsTabProps {
   onClearPicks: () => void;
   onCompare: () => void;
   onAddress: (address: string) => void;
+  /** The period of the runs table; left out, it holds every run read. */
+  runsPeriod?: RunsPeriod | undefined;
 }
 
 export function ResultsTab(props: ResultsTabProps) {
@@ -73,6 +75,7 @@ export function ResultsTab(props: ResultsTabProps) {
         onClearPicks={props.onClearPicks}
         onCompare={props.onCompare}
         onAddress={props.onAddress}
+        runsPeriod={props.runsPeriod}
       />
     </Stack>
   );

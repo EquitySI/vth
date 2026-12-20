@@ -5,6 +5,7 @@ import { COMPARE_LIMIT } from "../runs/runsModel";
 import { AlphaPageView, type RunRefusal } from "./AlphaPageView";
 import { runIdsOf, type AlphaPageApi, type AlphaPageData, type SetupRunHandle } from "./client";
 import { ResultsTab } from "./ResultsTab";
+import type { RunsPeriod } from "./RunsTable";
 import { failedOf, latestOf, pageAddress, type PageTab } from "./pageModel";
 
 // The alpha page as a container: reads the alpha and its runs, the curves of its latest backtest, and follows the
@@ -28,6 +29,8 @@ export interface AlphaPageProps {
   onTab: (address: string) => void;
   /** Put text on the clipboard. */
   onCopy: (text: string) => void;
+  /** The period of the runs table (`?period=`); left out, the table holds every run read. */
+  runsPeriod?: RunsPeriod | undefined;
 }
 
 /** The dataset a backtest of an alpha with no data of its own reads: the one its newest run read. */
@@ -38,7 +41,7 @@ function datasetOf(data: AlphaPageData): string | null {
   return data.runs.find((run) => run.dataset !== "")?.dataset ?? null;
 }
 
-export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, onNavigate, onTab, onCopy }: AlphaPageProps) {
+export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, onNavigate, onTab, onCopy, runsPeriod }: AlphaPageProps) {
   const resource = useResource<AlphaPageData>((signal) => api.show(name, signal), { now });
   const data = resource.state.data;
   const latest = data ? latestOf(data.runs) : null;
@@ -123,6 +126,7 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
           onClearPicks={() => setPicked([])}
           onCompare={() => onNavigate(`/research/runs/compare?ids=${picked.join(",")}`)}
           onAddress={onNavigate}
+          runsPeriod={runsPeriod ? { ...runsPeriod, onPeriod: (next) => { setRunsPage(1); runsPeriod.onPeriod(next); } } : undefined}
         />
       ) : null
     ) : tab === "setup" ? (
@@ -141,10 +145,13 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
       body={body}
       running={running}
       refusal={refusal}
-      onTab={(next) => onTab(pageAddress(name, next))}
+      onTab={(next) => onTab(pageAddress(name, next, runsPeriod?.period))}
       onRun={run}
       onMenu={(id) => (id === "copy" ? onCopy(name) : onTab(pageAddress(name, "code")))}
       onClearRefusal={() => setRefusal(null)}
+      onDuplicate={(to) => api.duplicate(name, to).then((copy) => onNavigate(pageAddress(copy.name, "results")))}
+      onArchive={() => api.archive(name).then(() => onNavigate("/research/alphas"))}
+      onVersionSource={(hash) => api.versionSource(name, hash)}
       onRetry={data ? resource.refresh : resource.retry}
       onAddress={onNavigate}
     />

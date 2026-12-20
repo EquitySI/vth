@@ -1,6 +1,9 @@
-import { alphaShow, alphaSource, libraryRows, universeMarkets } from "../../api/alphas";
+import { alphaShow, alphaSource, universeMarkets } from "../../api/alphas";
+import type { Schemas } from "../../api/client";
+import { opt, run } from "../../api/cli";
 import { autoEval, setAutoEval } from "../../api/evals";
 import { profilesList } from "../../api/profiles";
+import { periodBounds, type PeriodBounds } from "../../api/research";
 import { runSeries, runsList } from "../../api/runs";
 import type { RunRow } from "../../api/runs-types";
 import type { AlphaDetailView, AlphaParam, AlphaRunRow, AlphasApi, LibraryRow, LibraryView, MetricMap } from "../../design/contract/alphas";
@@ -33,7 +36,13 @@ const paramOf = (param: { name: string; type: string; default: unknown; choices:
   choices: param.choices ?? null,
 });
 
-type LibraryAnswer = Awaited<ReturnType<typeof libraryRows>>[number];
+type LibraryAnswer = Schemas["LibraryRow"];
+
+/** `alphas library --since --until`: each alpha with the runs created inside the period; all time sends neither. */
+export async function libraryRows(bounds: PeriodBounds): Promise<LibraryAnswer[]> {
+  const argv = ["alphas", "library", ...opt("since", bounds.since), ...opt("until", bounds.until)];
+  return (await run<{ items: LibraryAnswer[] }>(argv)).items;
+}
 
 /** A row of `alphas library` as the screens hold it. `alphas library` serves no lookback and no tags (the schema of
  * Spec 16 section 18.4 has none), so they are empty; the universe is the recipe's, read from `data`. */
@@ -90,10 +99,11 @@ async function currencyOf(profile: string): Promise<string | null> {
 
 export function createAlphasApi(): AlphasApi {
   return {
-    library: (signal) =>
+    library: (signal, period) =>
       guard(async (): Promise<LibraryView> => {
         signal?.throwIfAborted();
-        const [items, enabled] = await Promise.all([libraryRows(), optional(autoEval)]);
+        const bounds = period ? periodBounds(period, Date.now()) : { since: null, until: null };
+        const [items, enabled] = await Promise.all([libraryRows(bounds), optional(autoEval)]);
         return { items: items.map(libraryRowOf), auto_eval: enabled?.enabled === true };
       }, "alphas library"),
 

@@ -457,13 +457,18 @@ describe("the holdout asks first and sends one call", () => {
     expect(argvs("strategies", "holdout")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Look at the holdout" }));
     const again = await screen.findByRole("dialog");
-    const confirm = within(again).getByRole("button", { name: "Look at the holdout" });
+    expect(within(again).getByText("What is recorded: who looked, when, and the fit r_fit00001.")).toBeInTheDocument();
+    expect(within(again).getByText(/^A change you make after looking is tuned on it/)).toBeInTheDocument();
+    const confirm = within(again).getByRole("button", { name: "Look once" });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await waitFor(() => expect(argvs("strategies", "holdout")).toHaveLength(1));
     expect(argvs("strategies", "holdout")[0]).toEqual(["strategies", "holdout", "r_fit00001"]);
     expect(await screen.findByRole("table", { name: "Metrics of the holdout" })).toBeInTheDocument();
     expect(argvs("strategies", "holdout")).toHaveLength(1);
+    // Once looked at, the card says so and offers no second look.
+    expect(screen.getByRole("button", { name: "Looked at" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Look at the holdout" })).toBeNull();
   });
 });
 

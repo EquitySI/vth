@@ -187,7 +187,7 @@ describe("the run matrix", () => {
     await ready();
     press("Run grid");
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
-    pc.runs = [runRow("r_cell0001", { created: "2026-12-07T00:00:00Z" }), runRow("r_latest00")];
+    pc.runs = [runRow("r_cell0001", { created: new Date().toISOString() }), runRow("r_latest00")];
     await act(async () => pc.finish?.(ok({ run: { runs: ["r_cell0001"] } })));
     await screen.findByText("The run is done: 1 backtest stored.");
     fireEvent.click(screen.getByRole("tab", { name: "Results" }));

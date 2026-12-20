@@ -118,7 +118,7 @@ describe("Results", () => {
   });
 
   it("lists the runs of the alpha with their parameters, newest first, and an optimization without numbers", async () => {
-    openPage("/research/alphas/setup_mom", {
+    openPage("/research/alphas/setup_mom?period=all", {
       runs: [runRow("r_latest00"), runRow("o_opt00000", { kind: "optimization", metrics: { objective: "sharpe_ratio" } }), runRow("r_older000", { request: { params: { window: 30 } } })],
     });
     const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
@@ -164,7 +164,7 @@ describe("Run", () => {
     await act(async () => pc.emit?.({ event: "progress", percent: 40, label: "bars" }));
     expect(await screen.findByRole("progressbar", { name: "Progress of the backtest of setup_mom" })).toBeInTheDocument();
     expect(screen.getByText("Running")).toBeInTheDocument();
-    pc.runs = [runRow("r_new00000", { created: "2026-12-07T00:00:00Z" }), runRow("r_latest00")];
+    pc.runs = [runRow("r_new00000", { created: new Date().toISOString() }), runRow("r_latest00")];
     await act(async () => pc.finish?.(ok({ run: { runs: ["r_new00000"] } })));
     const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
     await waitFor(() => expect(within(table).getByText("r_new00000")).toBeInTheDocument());
@@ -198,5 +198,118 @@ describe("Run", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
     expect(flagsOf(pc.streamed[0], "--dataset")).toEqual([]);
+  });
+});
+
+const VERSIONS = [
+  { source_hash: "96786eea6d99ed9c", first_saved: "2026-12-10T08:00:00Z", origin: "file" },
+  { source_hash: "0a1b2c3d4e5f6a7b", first_saved: "2026-12-01T08:00:00Z", origin: "editor" },
+];
+
+describe("the header: Version, Duplicate, Archive and Copy id", () => {
+  it("lists the stored sources in the Version menu, the one on disk checked, and opens an older one read only", async () => {
+    openPage("/research/alphas/setup_mom", { versions: VERSIONS });
+    await ready();
+    expect(callsOf("alphas versions")).toEqual([["alphas", "versions", "setup_mom"]]);
+    fireEvent.click(screen.getByRole("button", { name: /^Version/ }));
+    const items = await screen.findAllByRole("menuitemcheckbox");
+    expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(items[0]).toHaveTextContent("v2");
+    expect(items[1]).toHaveTextContent("v1");
+    fireEvent.click(items[1] as HTMLElement);
+    const box = await screen.findByRole("dialog", { name: "setup_mom v1" });
+    expect(await within(box).findByText(/stored 0a1b2c3d4e5f6a7b/)).toBeInTheDocument();
+    expect(callsOf("alphas source")).toContainEqual(["alphas", "source", "setup_mom", "--hash", "0a1b2c3d4e5f6a7b"]);
+  });
+
+  it("draws no Version menu when the store holds no source of the alpha", async () => {
+    openPage();
+    await ready();
+    expect(screen.queryByRole("button", { name: /^Version/ })).toBeNull();
+  });
+
+  it("offers Show the code, Duplicate, Archive and Copy id, and Copy id copies the name", async () => {
+    const write = vi.fn(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(items).toEqual(["Show the code", "Duplicate", "Archive", "Copy id"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy id" }));
+    expect(write).toHaveBeenCalledWith("setup_mom");
+  });
+
+  it("Duplicate sends `alphas duplicate NAME --to NEW` and opens the copy", async () => {
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    const box = await screen.findByRole("dialog", { name: "Duplicate setup_mom" });
+    const field = within(box).getByRole("textbox", { name: "New name" });
+    expect(field).toHaveValue("setup_mom_copy");
+    fireEvent.change(field, { target: { value: "Bad Name" } });
+    expect(within(box).getByRole("button", { name: "Duplicate" })).toBeDisabled();
+    fireEvent.change(field, { target: { value: "setup_mom_fast" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom_fast"));
+    expect(callsOf("alphas duplicate")).toEqual([["alphas", "duplicate", "setup_mom", "--to", "setup_mom_fast"]]);
+  });
+
+  it("says why a duplicate was refused and keeps the dialog open", async () => {
+    openPage("/research/alphas/setup_mom", { fails: { "alphas duplicate": fail("CONFIG_ERROR", "an alpha named setup_mom_copy already exists.") } });
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    const box = await screen.findByRole("dialog", { name: "Duplicate setup_mom" });
+    fireEvent.click(within(box).getByRole("button", { name: "Duplicate" }));
+    expect(await within(box).findByText("an alpha named setup_mom_copy already exists.")).toBeInTheDocument();
+    expect(address()).toBe("/research/alphas/setup_mom");
+  });
+
+  it("Archive asks first, sends `alphas archive NAME` and goes back to the library", async () => {
+    openPage();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    const box = await screen.findByRole("dialog", { name: "Archive setup_mom?" });
+    expect(callsOf("alphas archive")).toEqual([]);
+    fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "More about this alpha" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Archive setup_mom?" })).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas"));
+    expect(callsOf("alphas archive")).toEqual([["alphas", "archive", "setup_mom"]]);
+  });
+});
+
+describe("the period of the runs table", () => {
+  const recent = () => new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const old = () => new Date(Date.now() - 20 * 86_400_000).toISOString();
+
+  it("holds the runs of the last 7 days by default, and counts them against every run of the alpha", async () => {
+    openPage("/research/alphas/setup_mom", { runs: [runRow("r_recent00", { created: recent() }), runRow("r_latest00", { created: old() })] });
+    const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
+    expect(within(table).getByRole("button", { name: "Open run r_recent00" })).toBeInTheDocument();
+    expect(within(table).queryByRole("button", { name: "Open run r_latest00" })).toBeNull();
+    expect(screen.getByText("1 of 2 runs, last 7 days, newest first")).toBeInTheDocument();
+  });
+
+  it("says a period holds no run of the alpha and widens it to the next range", async () => {
+    openPage("/research/alphas/setup_mom", { runs: [runRow("r_latest00", { created: old() })] });
+    expect(await screen.findByText("No runs in the last 7 days")).toBeInTheDocument();
+    expect(screen.getByText("This alpha has 1 run in all. Widen the period to see more.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Widen the period" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?period=30d"));
+    const table = await screen.findByRole("table", { name: "Runs of setup_mom" });
+    expect(await within(table).findByRole("button", { name: "Open run r_latest00" })).toBeInTheDocument();
+  });
+
+  it("keeps the period of the address when the tab changes", async () => {
+    openPage("/research/alphas/setup_mom?period=90d");
+    await ready();
+    fireEvent.click(screen.getByRole("tab", { name: "Setup" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/setup_mom?tab=setup&period=90d"));
   });
 });

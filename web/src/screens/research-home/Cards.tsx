@@ -7,7 +7,7 @@ import { ResultLine } from "../runs/metricColumns";
 import { formatAgo, formatCount, formatDate, formatRatio, plural } from "../shared/format";
 import { useNow } from "../shared/clock";
 import { Frame as CardFrame, OpenLink, Strip, figure, opens } from "./parts";
-import { topAlpha, type ResearchCards } from "./researchHome";
+import { topAlpha, type ProfileUse, type ResearchCards } from "./researchHome";
 
 // The cards and the strip of the Research summary. Each card is its own source: its placeholder while it loads, its own error
 // with Try again, its empty text, or its rows. A row opens the view that has the rest of it.
@@ -340,3 +340,39 @@ export function DataCard({ state, onRetry, onOpen, updated }: CardProps<Research
     </CardFrame>
   );
 }
+
+// --- Profiles in use --------------------------------------------------------------------------
+
+/** The profiles the runs of the period used, most runs first: `research summary` gives no kind, so none is drawn. */
+export function ProfilesCard({ state, onRetry, onOpen, updated }: CardProps<ProfileUse[]>) {
+  return (
+    <CardFrame
+      title="Profiles in use"
+      state={state}
+      onRetry={onRetry}
+      updated={updated}
+      skeleton={{ shape: "rows", rows: 3 }}
+      actions={<OpenLink context="Profiles" address="/research/profiles" onOpen={onOpen} />}
+      empty={<Text tone="muted">No profile is used yet. A backtest picks one.</Text>}
+    >
+      {(profiles) => (
+        <RowList
+          label="Profiles in use"
+          items={profiles.slice(0, PROFILES_SHOWN).map((profile) => ({
+            id: profile.id,
+            primary: (
+              <Text variant="mono" weight="medium" nowrap>
+                {profile.id}
+              </Text>
+            ),
+            secondary: `${plural(profile.runs, "run")}, ${plural(profile.strategies, "strategy", "strategies")}`,
+            onPress: () => onOpen("/research/profiles"),
+          }))}
+        />
+      )}
+    </CardFrame>
+  );
+}
+
+/** The profiles the card lists. */
+export const PROFILES_SHOWN = 5;

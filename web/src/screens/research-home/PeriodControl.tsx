@@ -23,7 +23,7 @@ export function periodKey(period: Period): string {
 let earliest: Promise<string | null> | null = null;
 
 /** The day of the first run there is, read once: a custom range cannot start before it. */
-function useEarliest(): string | null {
+export function useEarliest(): string | null {
   const [day, setDay] = useState<string | null>(null);
   useEffect(() => {
     let live = true;

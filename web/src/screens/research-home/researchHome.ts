@@ -7,17 +7,26 @@ import { emptyState, fullState, loadingState } from "../shared/state";
 // The Research summary's state: one ScreenState per card, so a card that is slow or failed never empties the others, and the
 // rules that pick what the whole page shows. Pure functions, so each is tested.
 
+/** A profile the runs of the period used: `research summary` counts its runs inside the period and the strategies whose
+ * versions name it. */
+export interface ProfileUse {
+  id: string;
+  runs: number;
+  strategies: number;
+}
+
 export interface ResearchCards {
   alphas: ScreenState<ResearchAlphas>;
   strategies: ScreenState<ResearchStrategies>;
   runs: ScreenState<ResearchRuns>;
   queue: ScreenState<QueueRow[]>;
   data: ScreenState<ResearchData>;
+  profiles: ScreenState<ProfileUse[]>;
 }
 
 export type ResearchKey = keyof ResearchCards;
 
-export const RESEARCH_KEYS: readonly ResearchKey[] = ["alphas", "strategies", "runs", "queue", "data"];
+export const RESEARCH_KEYS: readonly ResearchKey[] = ["alphas", "strategies", "runs", "queue", "data", "profiles"];
 
 export const RESEARCH_TITLE: Record<ResearchKey, string> = {
   alphas: "Best alphas",
@@ -25,6 +34,7 @@ export const RESEARCH_TITLE: Record<ResearchKey, string> = {
   runs: "Latest runs",
   queue: "Running and queued",
   data: "Data coverage",
+  profiles: "Profiles in use",
 };
 
 export function loadingResearch(slow = false): ResearchCards {
@@ -34,6 +44,7 @@ export function loadingResearch(slow = false): ResearchCards {
     runs: loadingState(slow),
     queue: loadingState(slow),
     data: loadingState(slow),
+    profiles: loadingState(slow),
   };
 }
 
@@ -43,6 +54,7 @@ export interface ResearchAnswers {
   runs: ResearchRuns;
   queue: QueueRow[];
   data: ResearchData;
+  profiles: ProfileUse[];
 }
 
 /** Every card full, or empty where the answer holds nothing. */
@@ -54,6 +66,7 @@ export function researchCardsOf(answers: ResearchAnswers, at: string): ResearchC
     runs: state(answers.runs, answers.runs.total === 0),
     queue: state(answers.queue, answers.queue.length === 0),
     data: state(answers.data, answers.data.total === 0 && answers.data.rows.length === 0),
+    profiles: state(answers.profiles, answers.profiles.length === 0),
   };
 }
 

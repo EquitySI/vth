@@ -119,6 +119,15 @@ describe("Eval Delta card mounts", () => {
     expect(screen.queryByTestId("eval-card-m_a2")).toBeNull();
   });
 
+  // The switch sits under View in the toolbar of the list; the menu closes after a choice.
+  const autoEvalItem = async () => {
+    const view = await screen.findByRole("button", { name: /^View/ });
+    if (view.getAttribute("aria-expanded") !== "true") fireEvent.click(view);
+    const item = await screen.findByRole("menuitemcheckbox", { name: /Evaluate alphas automatically/ });
+    await waitFor(() => expect(item).not.toHaveAttribute("aria-disabled", "true"));
+    return item;
+  };
+
   it("the switch on Alphas is off by default, sends auto-eval on and shows the answer", async () => {
     let enabled = false;
     backend((argv) => {
@@ -131,13 +140,12 @@ describe("Eval Delta card mounts", () => {
       return undefined;
     });
     renderAt(<Alphas />, "/research/alphas");
-    const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
-    await waitFor(() => expect(box).toBeEnabled());
-    expect(box).not.toBeChecked();
-    expect(screen.getByText("Evaluating runs the alpha code an AI changed, as you, on this computer.")).toBeInTheDocument();
+    const box = await autoEvalItem();
+    expect(box).toHaveAttribute("aria-checked", "false");
+    expect(box).toHaveTextContent("Runs the alpha code an AI changed, as you, on this computer.");
     fireEvent.click(box);
-    await waitFor(() => expect(box).toBeChecked());
-    expect(runs).toContainEqual(["alphas", "auto-eval", "on"]);
+    await waitFor(() => expect(runs).toContainEqual(["alphas", "auto-eval", "on"]));
+    expect(await autoEvalItem()).toHaveAttribute("aria-checked", "true");
   });
 
   it("the switch shows a refusal and stays off", async () => {
@@ -150,10 +158,8 @@ describe("Eval Delta card mounts", () => {
       return undefined;
     });
     renderAt(<Alphas />, "/research/alphas");
-    const box = await screen.findByRole("switch", { name: "Evaluate alphas automatically" });
-    await waitFor(() => expect(box).toBeEnabled());
-    fireEvent.click(box);
+    fireEvent.click(await autoEvalItem());
     expect(await screen.findByText("The setting did not change. only a person turns evaluation on")).toBeInTheDocument();
-    expect(box).not.toBeChecked();
+    expect(await autoEvalItem()).toHaveAttribute("aria-checked", "false");
   });
 });

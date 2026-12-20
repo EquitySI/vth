@@ -6,14 +6,23 @@ import { blockRows } from "./metrics";
 import { WarningList } from "./WarningList";
 import { dayText, periodText } from "./words";
 
-/** The sentence of the confirmation (Spec 16 section 18.37). */
+/** What the confirmation says (Spec 16 section 18.37): the one look, what is recorded and what a change after it means. */
 export const LOOK_ONCE = "You can look once. The look is recorded, and a later fit whose holdout overlaps these days will say it was seen.";
+export const LOOK_RECORDED = (fit: string) => `What is recorded: who looked, when, and the fit ${fit}.`;
+export const LOOK_TUNED = "A change you make after looking is tuned on it: the holdout is no longer clean for that change.";
+
+/** The sentence under the card's title (Spec 40 section 5.3). */
+export const kept = (months: number) =>
+  `The last ${months} ${months === 1 ? "month was" : "months were"} kept out of the fit. Looking at ${months === 1 ? "it is" : "them is"} recorded and can be done once per version.`;
 
 function Looked({ holdout }: { holdout: StrategyHoldout }) {
   const { look, blocks } = holdout;
   return (
     <Stack gap={2}>
-      <Text>{`Looked at ${formatDateTime(look.at)} UTC by ${look.by} (look ${formatCount(look.number)})`}</Text>
+      <Stack direction="row" gap={2} align="center" wrap>
+        <Text weight="medium">{`Looked at ${formatDateTime(look.at)} UTC by ${look.by} (look ${formatCount(look.number)})`}</Text>
+        <Button label="Looked at" variant="secondary" size="sm" disabled onPress={() => undefined} />
+      </Stack>
       <BlockTable
         label="Metrics of the holdout"
         columns={[{ title: "Holdout", mark: "Result" }, { title: "Equal weight" }]}
@@ -29,7 +38,7 @@ export function HoldoutBlock({ fit, look, actions }: { fit: StrategyFit; look: H
   const period = fit.periods.holdout;
   const percent = look.job?.percent ?? null;
   return (
-    <Card title="Holdout" actions={period && !look.holdout ? <Badge label={look.job || look.sending ? "Looking" : "Not looked at"} /> : null} padding={3}>
+    <Card title="Holdout" actions={period ? <Badge label={look.holdout ? "Looked at" : look.job || look.sending ? "Looking" : "Not looked at"} /> : null} padding={3}>
       {!period ? (
         <Text tone="muted">
           {fit.from_version
@@ -38,6 +47,7 @@ export function HoldoutBlock({ fit, look, actions }: { fit: StrategyFit; look: H
         </Text>
       ) : (
         <Stack gap={2}>
+          <Text size="sm" tone="muted">{kept(fit.request.holdout_months)}</Text>
           <Text size="sm" tone="muted">{`${periodText(period)}, kept aside from every fold.`}</Text>
           {look.holdout ? (
             <Looked holdout={look.holdout} />
@@ -66,11 +76,15 @@ export function HoldoutBlock({ fit, look, actions }: { fit: StrategyFit; look: H
           actions={
             <>
               <Button label="Cancel" variant="secondary" onPress={actions.close} />
-              <Button label="Look at the holdout" onPress={actions.confirm} />
+              <Button label="Look once" onPress={actions.confirm} />
             </>
           }
         >
-          <Text>{LOOK_ONCE}</Text>
+          <Stack gap={2}>
+            <Text>{LOOK_ONCE}</Text>
+            <Text>{LOOK_RECORDED(fit.run)}</Text>
+            <Text>{LOOK_TUNED}</Text>
+          </Stack>
         </Dialog>
       ) : null}
     </Card>

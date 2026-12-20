@@ -9,11 +9,12 @@ import { createUniverseApi } from "../alphas/client";
 import { sharedOptimizeApi } from "../optimize/client";
 import { createOptimizeListApi } from "../optimize/listClient";
 import { appAddress } from "../runs/links";
+import { usePeriod, useEarliest } from "../research-home/PeriodControl";
 import { NowProvider } from "../shared/clock";
 import { AlphaPage } from "./AlphaPage";
 import { createAlphaPageApi } from "./client";
 import { OptimizeTab } from "./optimize/OptimizeTab";
-import { pageTabOf } from "./pageModel";
+import { pageAddress, pageTabOf } from "./pageModel";
 import { createSetupApi } from "./setup/setupClient";
 import { SetupTab } from "./setup/SetupTab";
 
@@ -51,6 +52,8 @@ export function AlphaPageRoute() {
   const optimizeList = useMemo(() => createOptimizeListApi({ kind: "quick", id: "all" }), []);
   const tab = pageTabOf(query);
   const onNavigate = useCallback((to: string) => navigate(appAddress(to)), [navigate]);
+  const period = usePeriod();
+  const earliest = useEarliest();
 
   const write = useCallback(
     (key: string, value: string) =>
@@ -99,6 +102,7 @@ export function AlphaPageRoute() {
         onNavigate={onNavigate}
         onTab={(address) => navigate(address, { replace: true })}
         onCopy={copyText}
+        runsPeriod={{ period, earliest, onPeriod: (next) => navigate(pageAddress(name, tab, next)) }}
       />
     </NowProvider>
   );

@@ -57,6 +57,8 @@ export interface StrategyDetailViewProps {
   onPlace: (next: Partial<DetailPlace>) => void;
   onReproduce: () => unknown;
   onRefit: () => void;
+  /** Start a paper session of the version shown (`paper start --strategy NAME@V`, simulated). */
+  onStartPaper?: (() => void) | undefined;
   /** `target` is the `assign` of the address: "NAME@V", "rollback" or "none". It opens the dialog; nothing is sent here. */
   onSwitch: (account: string, target: string) => void;
   onCancelJob: () => void;
@@ -212,6 +214,7 @@ function Actions(props: StrategyDetailViewProps & { data: DetailData }) {
       <Stack direction="row" gap={2} align="center" wrap>
         <Button label="Reproduce" context={ref} variant="secondary" disabled={busy} onPress={props.onReproduce} />
         <Button label="Refit" context={ref} variant="secondary" popup="dialog" disabled={busy} onPress={props.onRefit} />
+        {props.onStartPaper ? <Button label="Start paper" context={`with ${ref}`} variant="secondary" popup="dialog" onPress={props.onStartPaper} /> : null}
         <Menu
           label="Switch an account"
           align="end"

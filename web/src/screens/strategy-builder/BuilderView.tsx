@@ -4,7 +4,6 @@ import type { BuilderOptions, BuilderStep } from "../../design/contract/strategi
 import { EmptyState, Notice, Screen, Skeleton, Spinner, Stack, StepLine, Text } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { CandidatesStep } from "./CandidatesStep";
-import { METHOD_PATH } from "./CodeMethod";
 import { CombineStep } from "./CombineStep";
 import { CorrelationStep } from "./CorrelationStep";
 import { Running } from "./parts";
@@ -114,7 +113,7 @@ function Body(props: BuilderViewProps) {
           onNext={() => props.onStep("combine")}
         />
       ) : model.step === "combine" ? (
-        <CombineStep model={model} dispatch={dispatch} onFit={props.onFit} onCandidates={toCandidates} onCorrelation={props.onCorrelate} onCodeMethod={() => props.onNavigate(METHOD_PATH)} />
+        <CombineStep model={model} dispatch={dispatch} onFit={props.onFit} onCandidates={toCandidates} onCorrelation={props.onCorrelate} />
       ) : (
         <ResultsStep
           model={model}
