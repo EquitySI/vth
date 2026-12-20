@@ -69,8 +69,8 @@ def compare_backtest(
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     report("load", 5.0, dataset_id)
-    df, trading = window_service.load_window(settings, dataset_id, request)
     profile = profile_service.get_profile(settings, profile_id)
+    df, trading = window_service.load_window(settings, dataset_id, request, profile)
     config = _core.BacktestConfig.from_dict(trading)
     user_risk = dict(request.get("risk") or {})
     raw_risk = {k: v for k, v in user_risk.items() if k in MANDATE}

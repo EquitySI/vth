@@ -28,7 +28,7 @@ from vector_trading.errors import ConfigError, VectorTradingError
 from vector_trading.host import resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
-from vector_trading.services import dataset_meta, strategy_run
+from vector_trading.services import dataset_meta, session_day, strategy_run
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
 
@@ -384,12 +384,14 @@ def _panel_bytes(frame: pl.DataFrame) -> bytes:
 
 
 def _panel(settings: Settings, leg: Leg) -> Any:
-    """The leg's bars. A futures leg keeps its ``contract`` column (Spec 10 section 13.4)."""
+    """The leg's bars, on the trading day of its profile. A futures leg keeps its ``contract``
+    column (Spec 10 section 13.4)."""
     if leg.profile is None or leg.profile.kind != "future":
-        return data_service.load_panel(settings, leg.dataset_id)
+        return data_service.load_panel(settings, leg.dataset_id, profile=leg.profile)
     frame = data_service.read_frame(settings, leg.dataset_id).sort(["symbol", "datetime"])
     interval = data_service.dataset_info(settings, leg.dataset_id)["interval"]
-    return _core._panel_from_bytes(_panel_bytes(frame), interval or "1d")
+    panel = _core._panel_from_bytes(_panel_bytes(frame), interval or "1d")
+    return session_day.on_profile_day(panel, leg.profile)
 
 
 def _resolve_data(settings: Settings, leg: Leg, problems: list[Problem]) -> None:
