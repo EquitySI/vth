@@ -147,6 +147,16 @@ async function openAlerts(state: Pc, address = "/alerts") {
 const where = () => screen.getByTestId("where").textContent;
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const rowOf = (subject: string) => screen.getByText(subject).closest("tr") as HTMLElement;
+/** The Show filter of the toolbar: the Filter menu, then Unread. */
+const chooseUnread = () => {
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /^Unread/ }));
+};
+/** Open its page, in the row's menu. */
+const openItsPage = (subject: string) => {
+  fireEvent.click(within(rowOf(subject)).getByRole("button", { name: /^Actions of / }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Open its page/ }));
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -166,22 +176,30 @@ describe("the address", () => {
 });
 
 describe("the list", () => {
-  it("shows the alerts newest first with All and Unread, unread rows in bold", async () => {
+  it("shows the alerts newest first in the list pattern, with the word Unread and the unread messages in bold", async () => {
     const state = pc();
     await openAlerts(state);
     expect(sentOf(state, "alerts", "list")[0]).toEqual(["alerts", "list", "--limit", "50"]);
     const table = screen.getByRole("table", { name: "Alerts" });
-    const subjects = within(table)
+    const subjects = ["Paper session p_406287ca stopped", "binance:main halted", "okx:alt needs a sign-in", "Run r_67341871 finished"];
+    const order = within(table)
       .getAllByRole("row")
       .slice(1)
-      .map((row) => within(row).getAllByRole("cell")[2]?.querySelector("[data-weight]")?.textContent);
-    expect(subjects).toEqual(["Paper session p_406287ca stopped", "binance:main halted", "okx:alt needs a sign-in", "Run r_67341871 finished"]);
-    expect(screen.getByText("binance:main halted")).toHaveAttribute("data-weight", "bold");
-    expect(screen.getByText("okx:alt needs a sign-in")).toHaveAttribute("data-weight", "regular");
+      .map((row) => subjects.find((subject) => row.textContent?.includes(subject)));
+    expect(order).toEqual(subjects);
+    for (const header of ["Subject", "Severity", "Message", "Time"]) {
+      expect(within(table).getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
+    }
+    expect(within(rowOf("binance:main halted")).getByText(HALTED.message)).toHaveAttribute("data-strong");
+    expect(within(rowOf("okx:alt needs a sign-in")).getByText("Sign in again.")).not.toHaveAttribute("data-strong");
     // The word, not only the weight, says unread.
     expect(within(rowOf("binance:main halted")).getByText("Unread")).toBeInTheDocument();
     expect(within(rowOf("okx:alt needs a sign-in")).queryByText("Unread")).toBeNull();
-    expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
+    // The toolbar: the Filter menu with nothing on, the count in words, the columns.
+    const toolbar = within(screen.getByRole("toolbar", { name: "Filter the alerts" }));
+    expect(toolbar.getByRole("button", { name: /^Filter$/ })).toBeInTheDocument();
+    expect(toolbar.getByText("4 alerts")).toBeInTheDocument();
+    expect(toolbar.getByRole("button", { name: /^Columns/ })).toBeInTheDocument();
     expect(screen.getByText("3 unread, 4 alerts")).toBeInTheDocument();
   });
 
@@ -196,7 +214,7 @@ describe("the list", () => {
   it("asks only for the unread alerts with Unread, and keeps the filter in the address", async () => {
     const state = pc();
     await openAlerts(state);
-    fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+    chooseUnread();
     await pass(50);
     expect(sentOf(state, "alerts", "list").at(-1)).toEqual(["alerts", "list", "--unread", "--limit", "50"]);
     expect(where()).toBe("/alerts?filter=unread");
@@ -208,7 +226,7 @@ describe("the list", () => {
     const state = pc();
     await openAlerts(state, "/alerts?filter=unread");
     expect(sentOf(state, "alerts", "list")[0]).toEqual(["alerts", "list", "--unread", "--limit", "50"]);
-    expect(screen.getByRole("radio", { name: "Unread" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Show: Unread, remove filter" })).toBeInTheDocument();
   });
 
   it("says so when there is none, in the words of the spec, with no primary action", async () => {
@@ -244,7 +262,7 @@ describe("Open", () => {
   it("sends alerts read <id> and goes to the alert's link", async () => {
     const state = pc();
     await openAlerts(state);
-    fireEvent.click(within(rowOf("binance:main halted")).getByRole("button", { name: "Open binance:main halted" }));
+    openItsPage("binance:main halted");
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
     expect(where()).toBe("/live/accounts?account=binance:main");
@@ -253,7 +271,7 @@ describe("Open", () => {
   it("opens the link even when the read is refused, and says it was refused", async () => {
     const state = pc(undefined, { failing: { "alerts read": { code: "STORE_ERROR", message: "database is locked" } } });
     await openAlerts(state);
-    fireEvent.click(within(rowOf("Run r_67341871 finished")).getByRole("button", { name: "Open Run r_67341871 finished" }));
+    openItsPage("Run r_67341871 finished");
     await pass(50);
     expect(where()).toBe("/research/runs/r_67341871");
   });
@@ -262,7 +280,7 @@ describe("Open", () => {
     const state = pc();
     await openAlerts(state);
     state.items = state.items.filter((entry) => entry.id !== "al_1046");
-    fireEvent.click(within(rowOf("binance:main halted")).getByRole("button", { name: "Open binance:main halted" }));
+    openItsPage("binance:main halted");
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
     expect(where()).toBe("/live/accounts?account=binance:main");
@@ -351,10 +369,10 @@ describe("the detail beside the list", () => {
     const state = pc();
     await openAlerts(state, "/alerts?alert=al_1046");
     await pass(50);
-    // The list has an Open on the row, the detail has its own: the detail's is the last.
+    // The list opens a page from the row's menu; the detail has its own Open.
     const opens = screen.getAllByRole("button", { name: "Open binance:main halted" });
-    expect(opens).toHaveLength(2);
-    fireEvent.click(opens[1] as HTMLElement);
+    expect(opens).toHaveLength(1);
+    fireEvent.click(opens[0] as HTMLElement);
     await pass(50);
     expect(sentOf(state, "alerts", "read")).toEqual([["alerts", "read", "al_1046"]]);
     expect(where()).toBe("/live/accounts?account=binance:main");
@@ -518,7 +536,7 @@ describe("loading (Spec 16 section 17.6)", () => {
     expect(screen.queryByText("Updating")).toBeNull();
     await pass(1_000);
     // A filter change: the old rows stay, marked, with Updating from 250 ms on.
-    fireEvent.click(screen.getByRole("radio", { name: "Unread" }));
+    chooseUnread();
     await pass(100);
     expect(screen.queryByText("Updating")).toBeNull();
     await pass(300);

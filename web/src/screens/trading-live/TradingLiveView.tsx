@@ -10,7 +10,8 @@ import { sideWord, sums, withCurrency } from "../trading-shared/words";
 
 // Live: one row an account, what it runs and holds, and Halt on every account that is not halted. Each account is read on
 // its own: a row that is still being read says so, a row whose read failed says why and offers Retry, and an account that
-// needs a sign-in is never read. The app draws the accounts as grouped rows, read only but for Halt.
+// needs a sign-in is never read. The app draws the accounts as grouped rows, read only but for Halt; the PC's `/live` is the
+// Live summary (`live-home/`), whose Accounts card shares the row's figures and actions from here.
 
 export interface TradingLiveViewProps {
   state: ScreenState<TradingRows>;
@@ -25,7 +26,7 @@ export interface TradingLiveViewProps {
   onDismissHalted: () => void;
 }
 
-const RESUME = "Resume in the account, on the PC";
+export const RESUME = "Resume in the account, on the PC";
 const SIGN_IN = "Sign in on the PC";
 const READING = "Reading...";
 
@@ -41,7 +42,7 @@ function lastOrder(account: TradingAccount, now: Date): string {
 }
 
 /** What stands in a figure's place when the account has none: why it has none. */
-function gap(account: TradingAccount): string | null {
+export function gap(account: TradingAccount): string | null {
   if (account.read === "not_read") {
     return SIGN_IN;
   }
@@ -83,7 +84,7 @@ function RetryButton({ account, onRetryAccount }: { account: TradingAccount; onR
   return <Button variant="secondary" size="sm" label="Retry" context={account.key} onPress={() => onRetryAccount(account.key)} />;
 }
 
-function Actions({ account, onHaltAsk, onRetryAccount }: { account: TradingAccount } & Pick<TradingLiveViewProps, "onHaltAsk" | "onRetryAccount">) {
+export function Actions({ account, onHaltAsk, onRetryAccount }: { account: TradingAccount } & Pick<TradingLiveViewProps, "onHaltAsk" | "onRetryAccount">) {
   return (
     <Stack direction="row">
       {account.read === "failed" ? <RetryButton account={account} onRetryAccount={onRetryAccount} /> : null}

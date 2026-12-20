@@ -63,6 +63,8 @@ export function TradingOrders({ api, now, navigate, filters, onFilters }: Tradin
       onNewOrder={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}&ticket=1`)}
       onAskCancel={setAsking}
       onConfirmCancel={confirm}
+      fresh={book.changes.rows}
+      fills={book.changes.fills}
     />
   );
 }

@@ -1,9 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 /**
  * Logs against a real server and the bundled `fake` connector (no network, no money): the account is added, halted with a reason
- * and resumed through the commands, and `/trading/logs` lists its halt and its resume with who did each (a command at the PC
+ * and resumed through the commands, and `/trading/logs` lists, in the list pattern, its halt and its resume with who did each (a command at the PC
  * is "You") and the reason. The screen reads only. Start it as the other specs do: `VT_HOME=$(mktemp -d) vth serve --port 8123`.
  * Screenshots go to `test-results/trading-logs/`.
  */
@@ -38,9 +38,25 @@ test.afterAll(async ({ request }) => {
 /** The rows of the trail: Time, Account, Kind, Who and What of each. */
 const trail = async (page: Page) =>
   page
-    .getByRole("region", { name: "Audit trail" })
+    .getByRole("table", { name: "Audit trail" })
     .getByRole("row")
-    .evaluateAll((rows) => rows.slice(1).map((row) => [...(row as HTMLTableRowElement).cells].map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())));
+    .evaluateAll((rows) =>
+      rows.slice(1).map((row) =>
+        [...(row as HTMLTableRowElement).cells]
+          .filter((cell) => !cell.hasAttribute("data-menu"))
+          .map((cell) => (cell.textContent ?? "").replace(/\. Open the line of .*$/, "").replace(/\s+/g, " ").trim()),
+      ),
+    );
+
+/** Who did a line, as its Audit line dialog says; the dialog is closed again. */
+async function whoOf(page: Page, row: Locator): Promise<string> {
+  await row.getByRole("button", { name: /^Open the line of / }).click();
+  const dialog = page.getByRole("dialog", { name: "Audit line" });
+  const who = (await dialog.locator("dt", { hasText: /^Who$/ }).locator("xpath=following-sibling::dd[1]").innerText()).trim();
+  await dialog.getByRole("button", { name: "Close" }).last().click();
+  await expect(dialog).toHaveCount(0);
+  return who;
+}
 
 test("logs: a halt and a resume of an account, who did each, the reason, and the kind filter", async ({ page, request }) => {
   await page.goto("/trading/logs");
@@ -54,32 +70,35 @@ test("logs: a halt and a resume of an account, who did each, the reason, and the
   await expect(halt).toHaveCount(1);
   await expect(resume).toHaveCount(1);
   await expect(halt).toContainText("Halt");
-  await expect(halt).toContainText("You");
   await expect(resume).toContainText("Resume");
-  await expect(resume).toContainText("You");
   // The newest first: the resume is above the halt, and the time is in UTC.
   const all = await trail(page);
   const at = (kind: string) => all.findIndex((cells) => cells[1] === KEY && cells[2] === kind);
   expect(at("Resume")).toBeGreaterThanOrEqual(0);
   expect(at("Resume")).toBeLessThan(at("Halt"));
-  expect(all.find((cells) => cells[1] === KEY && cells[2] === "Enabled")?.[3]).toBe("You");
-  expect(all.find((cells) => cells[1] === KEY && cells[2] === "Sign-in")?.[3]).toBe("You");
+  // Who did each: a command at the PC is "You". A narrow table leaves Who out, so it is read in the line's dialog.
+  for (const what of [`Halted: ${REASON}`, "Resumed", "Live trading turned on", "Signed in to the venue"]) {
+    expect(await whoOf(page, page.getByRole("row").filter({ hasText: KEY }).filter({ hasText: what }))).toBe("You");
+  }
   await page.screenshot({ path: `${SHOTS}/logs.png` });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${SHOTS}/logs-dark.png` });
   await page.emulateMedia({ colorScheme: "light" });
 
-  // A row opens its details under it: the reason, and no file name or line number.
-  await halt.getByRole("button").first().click();
-  await expect(page.getByText("Reason", { exact: true })).toBeVisible();
-  await expect(page.getByText(REASON, { exact: true })).toBeVisible();
+  // A line opens in the Audit line dialog: the reason, and no audit file, file name or line number.
+  await halt.getByRole("button", { name: /^Open the line of / }).click();
+  const line = page.getByRole("dialog", { name: "Audit line" });
+  await expect(line.getByText("Reason", { exact: true })).toBeVisible();
+  await expect(line.getByText(REASON, { exact: true })).toBeVisible();
+  await expect(line.getByText("Audit file")).toHaveCount(0);
   expect(await page.locator("body").innerText()).not.toMatch(/\.jsonl|\.events|\.orders/);
   await page.screenshot({ path: `${SHOTS}/logs-detail.png` });
-  await halt.getByRole("button").first().click();
+  await line.getByRole("button", { name: "Close" }).last().click();
+  await expect(line).toHaveCount(0);
 
-  // The kind filter is in the address, and shows only Halt.
-  await page.getByRole("combobox", { name: "Kind" }).click();
-  await page.getByRole("option", { name: "Halt" }).click();
+  // The kind filter, in the toolbar's Filter menu, is in the address, and shows only Halt.
+  await page.getByRole("toolbar", { name: "Filter the audit trail" }).getByRole("button", { name: /^Filter( \d+)?$/ }).click();
+  await page.getByRole("group", { name: "Kind" }).getByRole("menuitemcheckbox", { name: /^Halt/ }).click();
   await expect(page).toHaveURL(/kind=halt/);
   await expect(resume).toHaveCount(0);
   await expect(halt).toHaveCount(1);
