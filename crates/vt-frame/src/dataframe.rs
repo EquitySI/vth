@@ -23,6 +23,9 @@ use crate::causality::require_not_in_alpha;
 use crate::index::PanelIndex;
 use crate::series::{DType, Parent, Series};
 
+/// Nanoseconds in one day: the bound of a day offset.
+const DAY_NS: i64 = 86_400_000_000_000;
+
 /// A validated bar panel.
 #[derive(Debug, Clone)]
 pub struct DataFrame {
@@ -38,6 +41,15 @@ impl DataFrame {
     /// rule of `validate_panel` is checked. `interval` (for example `"60m"`) is inferred from the
     /// most common gap when `None`.
     pub fn new(frame: PlFrame, interval: Option<&str>) -> VtResult<DataFrame> {
+        DataFrame::with_parts(frame, interval, 0)
+    }
+
+    /// [`DataFrame::new`] with the day offset of the panel's profile.
+    fn with_parts(
+        frame: PlFrame,
+        interval: Option<&str>,
+        day_offset_ns: i64,
+    ) -> VtResult<DataFrame> {
         validate_panel(&frame)?;
         let times: Vec<DateTimeNs> = datetime_values(&frame)?.into_iter().flatten().collect();
         let symbols: Vec<String> = symbol_values(&frame)?.into_iter().flatten().collect();
@@ -48,7 +60,9 @@ impl DataFrame {
             }
             None => infer_interval(&times, &symbols),
         };
-        let index = Arc::new(PanelIndex::build(&times, &symbols));
+        let mut index = PanelIndex::build(&times, &symbols);
+        index.day_offset_ns = day_offset_ns;
+        let index = Arc::new(index);
         Ok(DataFrame {
             parent: Parent::new(index),
             frame,
@@ -191,6 +205,28 @@ impl DataFrame {
         Ok(self)
     }
 
+    /// Nanoseconds added to a UTC bar end to place it in the trading day of the panel's profile
+    /// (`0`, the default: the UTC day).
+    pub fn day_offset_ns(&self) -> i64 {
+        self.parent.index.day_offset_ns
+    }
+
+    /// The same panel with a **new identity** whose trading day starts `day_offset_ns` after
+    /// the UTC day (see `vt_core::panel::day_offset_ns`); every panel cut from it keeps the
+    /// offset. An offset of a whole day or more is a `ConfigError`.
+    pub fn with_day_offset(mut self, day_offset_ns: i64) -> VtResult<DataFrame> {
+        if day_offset_ns.unsigned_abs() >= DAY_NS.unsigned_abs() {
+            return Err(VtError::config(format!(
+                "the day offset must be less than one day, got {day_offset_ns} ns. Pass the \
+                 profile's UTC offset."
+            )));
+        }
+        let mut index = PanelIndex::clone(&self.parent.index);
+        index.day_offset_ns = day_offset_ns;
+        self.parent = Parent::new(Arc::new(index));
+        Ok(self)
+    }
+
     /// The first `n` rows as a Polars frame. Not available while an alpha is being evaluated.
     pub fn head(&self, n: usize) -> VtResult<PlFrame> {
         require_not_in_alpha("df.head()")?;
@@ -303,7 +339,7 @@ impl DataFrame {
             .frame
             .filter(&mask)
             .map_err(|e| VtError::internal(format!("cannot filter the panel: {e}")))?;
-        let mut out = DataFrame::new(filtered, Some(&self.interval))?;
+        let mut out = DataFrame::with_parts(filtered, Some(&self.interval), self.day_offset_ns())?;
         out.instruments = self.instruments.clone();
         Ok(out)
     }
