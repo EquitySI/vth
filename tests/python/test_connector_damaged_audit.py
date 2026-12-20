@@ -336,6 +336,9 @@ async def test_an_intact_row_is_a_duplicate_and_another_id_is_sent(tmp_path: Pat
     audit = svc.audit(FAKE).path
     audit.write_bytes(b"\n" + audit.read_bytes().replace(b"\n", b"\r\n") + b"\n\n")
     assert await outcome(svc, BUY) == "duplicate"
+    assert await outcome(svc, C2) == "CONNECTOR_SEND_JOURNAL_MISSING"
+    hand = '{"v":1,"client_order_id":"c1","at":"2026-11-24T09:00:00.000Z","order_value":null,'
+    svc.send_journal(FAKE).path.write_text(hand + '"request":null}\n')
     assert await outcome(svc, C2) == "sent"
     assert writes(svc) == 2
 
