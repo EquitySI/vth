@@ -23,6 +23,15 @@ The audit rows of an older home (written before this file existed) still hold th
 ``submit`` row with ``sent: true`` reserves its id with the row's request and order value. An
 older release could send one id again after a rejection, so the daily caps count each such row on
 its own day and at its own value (``counted_sends``), not only the first one.
+
+A journal is started only on an account whose audit shows no send. When ``reserve`` finds the
+file missing or empty and the order audit of the same account (``<stem>.orders.jsonl`` next to
+it) holds a ``submit`` row with ``sent: true``, it raises ``SendJournalMissing``
+(``CONNECTOR_SEND_JOURNAL_MISSING``, ``field = "send_journal"``) and creates nothing: the ids and
+the daily counts of the lost lines cannot be known, so nothing is sent until the journal is
+restored, or the account is reconciled and its lines are written back by hand (Spec 33 section
+5.6). The audit is read only on that path, without a lock of its own: the caller's account lock
+is the one that orders it against every send of the account.
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 
+from vector_trading.connectors.audit_scan import read_audit
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import OrderRequest
 from vector_trading.services.bots.audit import format_audit_timestamp
@@ -46,6 +56,7 @@ __all__ = [
     "JOURNAL_VERSION",
     "Reservation",
     "SendJournal",
+    "SendJournalMissing",
     "counted_sends",
     "reservations",
     "same_order",
@@ -57,6 +68,9 @@ _KEYS: Final = frozenset({"v", "client_order_id", "at", "order_value", "request"
 #: The shape ``format_audit_timestamp`` writes; ``_timestamp`` also checks that the date is real.
 _AT: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 _BINARY: Final[int] = getattr(os, "O_BINARY", 0)
+#: The suffixes ``account_files`` gives the journal and the order audit of one account.
+_JOURNAL_SUFFIX: Final = ".sends.jsonl"
+_AUDIT_SUFFIX: Final = ".orders.jsonl"
 _RECOVERY: Final = (
     "Nothing was sent. Do not delete or empty the journal: it is what keeps each order id from "
     "being sent twice. Halt the account, keep a copy of the file, reconcile with open_orders and "
@@ -72,6 +86,33 @@ class Reservation:
     at: str
     order_value: Decimal | None
     request: Mapping[str, Any] | None
+
+
+class SendJournalMissing(ConnectorConfigError):
+    """The journal is missing or empty while the order audit holds sent orders of the account.
+
+    ``details``: ``field`` (``send_journal``), ``journal`` and ``audit`` (the file names),
+    ``state`` (``missing`` or ``empty``) and ``sent_rows`` (the audit's ``sent: true`` rows).
+    """
+
+    code = "CONNECTOR_SEND_JOURNAL_MISSING"
+
+    def __init__(self, journal: Path, audit: Path, state: str, sent_rows: int) -> None:
+        super().__init__(
+            f"the send journal {journal.name} is {state}, but the order audit {audit.name} "
+            f"holds {sent_rows} sent order(s) of this account, so no new journal is started and "
+            "nothing was sent: a new journal would not hold the orders the earlier one held. "
+            "Halt the account, then restore the journal from a copy, or reconcile with "
+            "open_orders and fills_since and write one line per sent order back by hand "
+            "(Spec 33 section 5.6). Keep the audit as it is.",
+            field="send_journal",
+            details={
+                "journal": journal.name,
+                "audit": audit.name,
+                "state": state,
+                "sent_rows": sent_rows,
+            },
+        )
 
 
 def _unusable(path: Path, problem: str) -> ConnectorConfigError:
@@ -122,8 +163,10 @@ def _parse(raw: bytes) -> Reservation:
 class SendJournal:
     """The send journal of one account; the caller holds the account lock around every call."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, audit: Path | None = None) -> None:
         self.path = path
+        stem = path.name.removesuffix(_JOURNAL_SUFFIX)
+        self.audit = audit if audit is not None else path.with_name(stem + _AUDIT_SUFFIX)
 
     def read(self) -> dict[str, Reservation]:
         """Every reserved id with its first line; ``ConnectorConfigError`` when unusable."""
@@ -155,8 +198,11 @@ class SendJournal:
 
         The caller has just read the file cleanly under the same lock, so the file ends in a
         newline; the last byte is checked again so an append never joins a partial line. Only
-        calls that POSIX and Windows both have are used (no ``pread``).
+        calls that POSIX and Windows both have are used (no ``pread``). A missing or empty
+        journal of an account whose audit shows a send is ``SendJournalMissing``, and nothing
+        is created or written.
         """
+        self._require_journal()
         entry = {
             "v": JOURNAL_VERSION,
             "client_order_id": client_order_id,
@@ -190,6 +236,27 @@ class SendJournal:
                 self.path.chmod(0o600)
             if created:
                 _fsync_directory(self.path.parent)
+
+    def _require_journal(self) -> None:
+        """Raise ``SendJournalMissing`` for a missing or empty journal the audit shows sends of."""
+        try:
+            size = self.path.stat().st_size
+        except FileNotFoundError:
+            state = "missing"
+        except OSError as exc:
+            raise _unusable(self.path, f"cannot be opened ({type(exc).__name__})") from None
+        else:
+            if size:
+                return
+            state = "empty"
+        sent = sum(1 for row in read_audit(self.audit).rows if _sent(row))
+        if sent:
+            raise SendJournalMissing(self.path, self.audit, state, sent)
+
+
+def _sent(row: Mapping[str, Any]) -> bool:
+    """Whether an audit row is a ``submit`` that reached the connector (``sent: true``)."""
+    return bool(row.get("action") == "submit" and row.get("sent"))
 
 
 def _last_byte(descriptor: int, size: int) -> bytes:

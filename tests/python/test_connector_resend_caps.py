@@ -447,6 +447,7 @@ def test_two_threads_share_the_last_slot_after_older_resends(tmp_path: Path) -> 
     """Two services on one home, in two threads: the account lock lets one take the last slot."""
     clock = Clock(T0)
     seed = make_service(tmp_path, clock)
+    reserved_line(seed, {**SMALL, "client_order_id": "c0"}, T0 - timedelta(days=1))
     old_send(seed, T0, SMALL, "20.00", rejected=True)
     old_send(seed, T0 + timedelta(minutes=1), LARGE, "930.00", rejected=False)
     clock.now = T0 + timedelta(minutes=2)
