@@ -74,6 +74,23 @@ export const alphaSetup: Readonly<Record<string, string>> = {
   "Inside the warmup": "Nằm trong phần khởi động",
   "Check the dates": "Kiểm tra các ngày",
   "All the data": "Toàn bộ dữ liệu",
+  "{} (the code's)": "{} (theo mã)",
+  "{n} bars dropped": "Bỏ {n} nến",
+  "The code fixes the warmup and the bars the data can run at. The period and the bar are yours, inside the days the data holds.":
+    "Mã cố định phần khởi động và các khung nến dữ liệu chạy được. Giai đoạn và khung nến do bạn chọn, trong các ngày dữ liệu có.",
+  "The code fixes the warmup and the bars the data can run at. The period and the bar are yours, inside the days the data holds, from {} to {}.":
+    "Mã cố định phần khởi động và các khung nến dữ liệu chạy được. Giai đoạn và khung nến do bạn chọn, trong các ngày dữ liệu có, từ {} đến {}.",
+  "Long {}": "Mua {}",
+  "Short {}": "Bán khống {}",
+  "The profile sets no cap": "Hồ sơ không đặt giới hạn",
+  "The code declares each leg with its target, side, weight and bar. Each leg runs under its own profile; its leverage stays inside that profile's cap.":
+    "Mã khai báo từng chân với mục tiêu, chiều, tỷ trọng và khung nến. Mỗi chân chạy theo hồ sơ riêng; đòn bẩy của nó nằm trong giới hạn của hồ sơ đó.",
+  "No profile is chosen: a run needs at least one. Add a profile below.": "Chưa chọn hồ sơ nào: một lượt chạy cần ít nhất một hồ sơ. Thêm một hồ sơ bên dưới.",
+  "Run grid is off: no parameter has Grid ticked. Tick Grid on a parameter to search a range of values.":
+    "Không chạy lưới được: chưa tham số nào được chọn Lưới. Chọn Lưới ở một tham số để tìm trong một khoảng giá trị.",
+  "Run is off: this setup could not be checked.": "Không chạy được: không kiểm tra được cấu hình này.",
+  "A dataset on a coarser bar than the run's needs a rule (align_to) that puts it on the run's bars; without one its bars are dropped, never filled forward.":
+    "Bộ dữ liệu ở khung nến thô hơn của lượt chạy cần một quy tắc (align_to) đặt nó lên các nến của lượt chạy; không có quy tắc thì các nến của nó bị bỏ, không bao giờ điền tiếp giá trị cũ.",
   "The code declares the bar, the warmup and the zone. The period is yours, inside the days the data holds, from {} to {}.":
     "Mã khai báo khung nến, phần khởi động và múi giờ. Giai đoạn do bạn chọn, trong các ngày dữ liệu có, từ {} đến {}.",
 

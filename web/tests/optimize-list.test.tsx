@@ -81,6 +81,10 @@ const transport: Transport = {
       const step = { id: `${id}#3`, curve_run: id, index: 3, params: { lookback: 10 }, train: 1.6, test: 0.9, trades: 120, eligible: true, rank: 1, error: null, train_metrics: { ...FIGURES, sharpe_ratio: 1.6 }, test_metrics: FIGURES };
       return ok({ total: 12, page: 1, page_size: 1, objective: "sharpe_ratio", steps: [step] });
     }
+    if (argv[0] === "runs" && argv[1] === "show") {
+      const found = pc.rows.find((item) => item.id === argv[2]);
+      return found ? ok({ run: found, book: null }) : fail("STORE_ERROR", `run ${argv[2]} was not found`);
+    }
     if (argv[0] === "alphas" && argv[1] === "library") return ok({ items: [{ name: "mom_fast", error: null }, { name: "mom_slow", error: null }] });
     return fail("offline", "not served");
   },
@@ -268,7 +272,7 @@ describe("realtime", () => {
 });
 
 describe("new optimize", () => {
-  it("asks for an alpha and opens the form with it", async () => {
+  it("asks for an alpha and opens that alpha's Optimize tab", async () => {
     open();
     await rowOf("opt_aaaa0001");
     fireEvent.click(screen.getByRole("button", { name: "New optimize" }));
@@ -276,12 +280,23 @@ describe("new optimize", () => {
     fireEvent.click(within(dialog).getByRole("combobox", { name: /Alpha/ }));
     fireEvent.click(screen.getByRole("option", { name: "mom_slow" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Open the settings" }));
-    await waitFor(() => expect(address()).toBe("/research/optimize/new?alpha=mom_slow"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_slow?tab=optimize"));
   });
 
-  it("sends the old address of the form with an earlier run to the form", async () => {
+  it("sends the old address of the form with an earlier run to its alpha's Optimize tab, with its settings", async () => {
     open("/research/optimize?from=opt_aaaa0001");
-    await waitFor(() => expect(address()).toBe("/research/optimize/new?from=opt_aaaa0001"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_fast?tab=optimize&from=opt_aaaa0001"));
+  });
+
+  it("/research/optimize/new leads to the alpha's Optimize tab, or to the list when it names no alpha", async () => {
+    open("/research/optimize/new?alpha=mom_slow&from=opt_bbbb0002");
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_slow?tab=optimize&from=opt_bbbb0002"));
+    cleanup();
+    open("/research/optimize/new");
+    await waitFor(() => expect(address()).toBe("/research/optimize"));
+    cleanup();
+    open("/research/optimize/new?from=opt_gone0000");
+    await waitFor(() => expect(address()).toBe("/research/optimize"));
   });
 });
 
@@ -302,6 +317,9 @@ describe("the model", () => {
     const query = listQueryOf(new URLSearchParams("q=span=30"));
     expect(shownRows(rows, query).map((item) => item.id)).toEqual(["opt_b"]);
     expect(listAddressOf({ ...query, page: 2 }, "period=30d")).toBe("/research/optimize?period=30d&q=span%3D30&page=2");
-    expect(newOptimizeAddress("mom", "opt_a")).toBe("/research/optimize/new?alpha=mom&from=opt_a");
+    expect(newOptimizeAddress("mom", "opt_a")).toBe("/research/alphas/mom?tab=optimize&from=opt_a");
+    expect(newOptimizeAddress("mom")).toBe("/research/alphas/mom?tab=optimize");
+    expect(newOptimizeAddress(null, "opt_a")).toBe("/research/optimize/new?from=opt_a");
+    expect(newOptimizeAddress()).toBe("/research/optimize");
   });
 });

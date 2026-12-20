@@ -103,14 +103,13 @@ test("Run detail shows the metrics line and the values under the pointer of its 
 });
 
 test("Optimize shows the combination count the server gives for the grid", async ({ page }) => {
-  await page.goto("/research/optimize/new?alpha=sample_momentum");
-  const start = page.getByRole("button", { name: /Start optimization/ });
+  await page.goto("/research/alphas/sample_momentum?tab=optimize");
+  const start = page.getByRole("button", { name: "Start", exact: true });
   await expect(start).toBeVisible({ timeout: 30_000 });
   await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "List" }).click();
-  await page.getByLabel("Values").fill("10, 15, 20");
-  const count = page.locator("[class*=_stat_]").filter({ hasText: "Combinations" });
-  await expect(count).toContainText(/Combinations3/, { timeout: 30_000 });
-  await expect(start).toBeEnabled();
+  await page.getByLabel("Values of lookback").fill("10, 15, 20");
+  await expect(page.getByText("3 combinations", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(start).toBeEnabled({ timeout: 30_000 });
 });
 
 test("deleting a run asks first, and the run is gone from `runs list`", async ({ page, request }) => {

@@ -3,6 +3,8 @@ import type { ScreenState } from "../../../design/contract/common";
 import { ActionBar, Badge, Button, Card, Code, Dialog, EmptyState, Notice, Skeleton, Spinner, Stack, Text } from "../../../design/primitives";
 import { ErrorNotice } from "../../overview/ErrorNotice";
 import { formatCount, formatRatio } from "../../shared/format";
+import { PlacedLine, PlacementBlock } from "../../workers/placement/PlacementBlock";
+import type { PlacementHook } from "../../workers/placement/usePlacement";
 import { pageAddress } from "../pageModel";
 import { DataCard, ParamsCard, TargetsCard, TimeCard } from "./SetupCards";
 import { LegsCard, MatrixCard, ProfilesCard } from "./SetupMatrix";
@@ -32,6 +34,8 @@ export interface SetupViewProps {
   on: SetupHandlers | null;
   onRetry: () => void;
   onOpen: (address: string) => void;
+  /** "Run on": where the run of the matrix goes, and the job it became. None: it runs on this computer. */
+  placement?: PlacementHook | null | undefined;
 }
 
 /** What each section needs. */
@@ -41,6 +45,8 @@ export interface SectionProps {
   model: Model;
   on: SetupHandlers;
   onOpen: (address: string) => void;
+  checkError?: string | null | undefined;
+  placement?: PlacementHook | null | undefined;
 }
 
 const SAMPLE = `@register_alpha(
@@ -74,7 +80,7 @@ export function SetupView(props: SetupViewProps) {
       />
     );
   }
-  const section: SectionProps = { opened, answer, model, on, onOpen: props.onOpen };
+  const section: SectionProps = { opened, answer, model, on, onOpen: props.onOpen, checkError: props.checkError, placement: props.placement };
   return (
     <Stack gap={3}>
       {!opened.answer.declared ? <Undeclared name={name} onOpen={props.onOpen} /> : null}
@@ -138,13 +144,14 @@ function ChecksCard({ answer, checking }: { answer: SetupAnswer; checking: boole
   );
 }
 
-function RunBar({ opened, answer, model, on }: SectionProps) {
+function RunBar({ opened, answer, model, on, checkError, placement }: SectionProps) {
   const { run, draft } = model;
   const { spec } = opened.answer;
   const grid = hasGrid(spec, draft);
   const mode: RunMode = grid ? "grid" : "one";
-  const blockOne = runBlock(refusedFor(answer, "one"));
-  const blockGrid = runBlock(refusedFor(answer, "grid"));
+  const placed = placement?.view.blocked ?? null;
+  const blockOne = runBlock(refusedFor(answer, "one"), Boolean(checkError)) ?? placed;
+  const blockGrid = runBlock(refusedFor(answer, "grid"), Boolean(checkError)) ?? placed;
   const busy = run.phase === "starting" || run.phase === "running";
   const cells = cellsOf(spec, draft);
   const done = Object.values(run.cells).filter((cell) => cell.status === "done");
@@ -153,6 +160,7 @@ function RunBar({ opened, answer, model, on }: SectionProps) {
   return (
     <ActionBar label="Run">
       <Stack gap={1}>
+        {placement ? <PlacementBlock model={placement.model} view={placement.view} on={placement.on} inline /> : null}
         <Stack direction="row" gap={3} align="center" wrap>
           <Button label="Run" icon="play" variant={grid ? "secondary" : "primary"} disabled={blockOne !== null || busy} busy={busy && run.mode === "one"} onPress={() => on.onRun("one")} />
           <Button label="Run grid" icon="play" variant={grid ? "primary" : "secondary"} disabled={!grid || blockGrid !== null || busy} busy={busy && run.mode === "grid"} onPress={() => on.onRun("grid")} />
@@ -161,7 +169,8 @@ function RunBar({ opened, answer, model, on }: SectionProps) {
             {block ?? planText(answer.plans[mode])}
           </Text>
         </Stack>
-        {!grid ? <Text size="sm" tone="muted">Tick Grid on a parameter to search a range of values.</Text> : null}
+        {!grid ? <Text size="sm" tone="muted">Run grid is off: no parameter has Grid ticked. Tick Grid on a parameter to search a range of values.</Text> : null}
+        {placement && run.phase !== "idle" ? <PlacedLine model={placement.model} on={placement.on} /> : null}
         {single && single.status === "done" ? (
           <Text size="sm" announce>{`${bestOf(single.trials)}: Sharpe ratio ${formatRatio(single.sharpe)} at ${single.best}`}</Text>
         ) : null}
@@ -173,7 +182,7 @@ function RunBar({ opened, answer, model, on }: SectionProps) {
   );
 }
 
-function CapDialog({ answer, model, on }: SectionProps) {
+function CapDialog({ answer, model, on, placement }: SectionProps) {
   if (!model.confirm) {
     return null;
   }
@@ -196,7 +205,7 @@ function CapDialog({ answer, model, on }: SectionProps) {
         <Text tone="muted" variant="number">
           {planText(answer.plans.grid)}
         </Text>
-        <Text tone="muted">It runs on this computer. Stop ends it after the trial that is running.</Text>
+        <Text tone="muted">{`It runs on ${placement?.view.where ?? "this computer"}. Stop ends it after the trial that is running.`}</Text>
       </Stack>
     </Dialog>
   );

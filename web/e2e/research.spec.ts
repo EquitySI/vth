@@ -90,10 +90,11 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   await expect(page.getByText("Curves of the best 5 trials")).toBeVisible();
   await expect(page.getByRole("img", { name: /^Cumulative return of the best 5 trials/ })).toBeVisible({ timeout: 30_000 });
 
-  // Start again opens the form with these settings.
+  // Start again opens the Optimize tab of the alpha with these settings.
   await page.getByRole("button", { name: "Start again" }).click();
-  await expect(page).toHaveURL(new RegExp(`/research/optimize/new\\?alpha=sample_momentum&from=${id}$`));
-  await expect(page.getByRole("button", { name: /Start optimization/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/sample_momentum\\?tab=optimize&from=${id}$`));
+  await expect(page.getByText(`The settings of optimization ${id}. Change any of them, then Start.`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
 
 test("New optimize asks for an alpha and opens its settings", async ({ page }) => {
@@ -102,8 +103,8 @@ test("New optimize asks for an alpha and opens its settings", async ({ page }) =
   const dialog = page.getByRole("dialog", { name: "New optimize" });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole("button", { name: "Open the settings" }).click();
-  await expect(page).toHaveURL(/\/research\/optimize\/new\?alpha=/);
-  await expect(page.getByRole("button", { name: /Start optimization/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/research\/alphas\/[^/?]+\?tab=optimize$/);
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
 test("Runs says a period holds no run and widens it", async ({ page }) => {

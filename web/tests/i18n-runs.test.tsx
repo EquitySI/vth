@@ -179,9 +179,8 @@ describe("English stays the default", () => {
   });
 
   it("Optimize", async () => {
-    renderAt("en", "/research/optimize/new");
-    expect(await screen.findByRole("button", { name: /Start optimization/ })).toBeTruthy();
-    expect(body()).toContain("Train and test split");
+    renderAt("en", "/research/optimize");
+    expect(await screen.findByRole("button", { name: "New optimize" })).toBeTruthy();
   });
 
   it("RiskPanel", () => {
@@ -228,10 +227,8 @@ describe("every text of the runs screens has a Vietnamese entry", () => {
     expect((await findings("/research/runs?compare=r_aaaaaaaa,r_bbbbbbbb", () => screen.findByText("Equity, rebased to 1.00"))).join(" | ")).toBe("");
   });
 
-  it("Optimize, the list, the form and an optimization with its trials and curves", async () => {
+  it("Optimize, the list and an optimization with its trials and curves", async () => {
     expect((await findings("/research/optimize", () => screen.findByRole("table", { name: "Optimizations" }))).join(" | ")).toBe("");
-    cleanup();
-    expect((await findings("/research/optimize/new", () => screen.findByRole("button", { name: /Start optimization/ }))).join(" | ")).toBe("");
     cleanup();
     expect((await findings("/research/optimize/o_12345678", () => screen.findByRole("img", { name: /^Cumulative return of the best/ }))).join(" | ")).toBe("");
   });
@@ -254,10 +251,9 @@ describe("Vietnamese", () => {
     expect(body()).not.toContain("Walk-forward folds");
   });
 
-  it("Optimize: the form is in Vietnamese and keeps its terms", async () => {
-    renderAt("vi", "/research/optimize/new");
-    await waitFor(() => expect(body()).not.toContain("Start optimization"));
-    expect(body()).not.toContain("Train and test split");
+  it("Optimize: the list is in Vietnamese and keeps its terms", async () => {
+    renderAt("vi", "/research/optimize");
+    await waitFor(() => expect(body()).not.toContain("New optimize"));
     expect(body()).toContain("Sharpe");
   });
 

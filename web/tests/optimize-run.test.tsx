@@ -216,7 +216,7 @@ describe("ready and result", () => {
   it("starts again with these settings on the form", async () => {
     openRun(fake(view()));
     fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
-    expect(navigated).toEqual([`/research/optimize/new?alpha=mom_fast&from=${ID}`]);
+    expect(navigated).toEqual([`/research/alphas/mom_fast?tab=optimize&from=${ID}`]);
   });
 
   it("lists every optimization of the alpha", async () => {
@@ -322,7 +322,7 @@ describe("running, realtime and stop", () => {
     expect(await screen.findByText("Stopped at 3 of 12 trials")).toBeInTheDocument();
     expect(pc.cancels).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "Start again" }));
-    expect(navigated).toEqual([`/research/optimize/new?alpha=mom_fast&from=${ID}`]);
+    expect(navigated).toEqual([`/research/alphas/mom_fast?tab=optimize&from=${ID}`]);
   });
 
   it("keeps running when the question is closed", async () => {

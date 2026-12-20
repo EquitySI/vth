@@ -432,7 +432,7 @@ test("Setup reads the declaration, refuses a period that ends before it starts, 
   expect(outside).toEqual([]);
 });
 
-test("Optimize fills the form from the declared ranges, asks first above the cap, and starts", async ({ page }) => {
+test("Optimize fills the form from the declared ranges, asks first above the cap, and starts in the tab", async ({ page }) => {
   const outside = watchOutside(page);
   await page.goto(`/research/alphas/${DECLARED}?tab=optimize`);
   await expect(page.getByRole("table", { name: "Parameters to search" })).toBeVisible({ timeout: 30_000 });
@@ -458,7 +458,9 @@ test("Optimize fills the form from the declared ranges, asks first above the cap
   await page.getByLabel("window step").fill("5");
   await expect(start).toBeEnabled({ timeout: 30_000 });
   await start.click();
-  await expect(page).toHaveURL(/\/research\/optimize\/[0-9a-f]{16}$/, { timeout: 60_000 });
+  // it opens under the list, in the tab; its own page is one click away
+  await expect(page.getByRole("button", { name: /^Open its page optimization [0-9a-f]{16}$/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${DECLARED}\\?tab=optimize$`));
   expect(outside).toEqual([]);
 });
 
