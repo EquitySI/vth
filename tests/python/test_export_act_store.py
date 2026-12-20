@@ -595,8 +595,9 @@ def test_the_rate_window_is_never_shorter_than_60_s(store: ActStore, clock: Cloc
     assert propose(store).state == "PENDING"
 
 
-def test_every_calls_row_of_the_key_counts_against_the_rate(store: ActStore) -> None:
-    """The grant, a person's confirm, its outcome and a deny count; another key's rows do not."""
+def test_the_key_s_own_calls_rows_count_against_the_rate(store: ActStore) -> None:
+    """The grant and the key's own calls count; a person's confirm, its outcome and a deny from
+    the terminal or the gateway do not, and neither do another key's rows."""
     make_grant(store, max_pending=20)
     first = propose(store, request_id="req-0001", qty="0.001")
     sent(store, first)  # a confirm and its outcome: two rows
@@ -604,11 +605,12 @@ def test_every_calls_row_of_the_key_counts_against_the_rate(store: ActStore) -> 
     store.deny(second.id, "gateway")
     for _ in range(CALLS_PER_MINUTE):
         store.record_call(OTHER, "export actions deny", "ACT_STATE", "terminal")
-    used = len(store.calls(key_id=KEY))
-    assert used == 6
-    for _ in range(CALLS_PER_MINUTE - used - 1):
         store.record_call(KEY, "export actions deny", "ACT_STATE", "terminal")
-    waiting = propose(store, request_id="req-0003", qty="0.001")  # the 20th row
+    assert len(store.calls(key_id=KEY)) == 6 + CALLS_PER_MINUTE
+    used = 3  # the grant and two proposals
+    for _ in range(CALLS_PER_MINUTE - used - 1):
+        store.record_call(KEY, "withdraw_proposal", "ACT_NOT_FOUND", "127.0.0.1")
+    waiting = propose(store, request_id="req-0003", qty="0.001")  # the key's 20th row
     error = expect("ACT_RATE_LIMITED", lambda: propose(store, request_id="req-0004"))
     assert error.details == {"limit": "calls_per_minute", "max": 20, "used": 20}
     assert store.withdraw(KEY, waiting.id, "x").state == "WITHDRAWN"  # checked in propose only
@@ -657,16 +659,19 @@ def test_max_pending_counts_unexpired_pending_proposals(store: ActStore, clock: 
     assert propose(store, request_id="req-0003").state == "PENDING"
 
 
-def test_a_cancel_is_never_refused_by_max_pending_or_a_daily_limit(store: ActStore) -> None:
+def test_a_cancel_is_refused_by_max_pending_and_never_by_a_daily_limit(store: ActStore) -> None:
     make_grant(store, max_pending=1, max_orders_per_day=1)
     order = propose(store, request_id="req-0001")
     sent(store, order)  # the day's one order
     target = {"target": order.id}
     first = store.propose(KEY, None, "cancel", "req-0002", target, "x")
-    second = store.propose(KEY, None, "cancel", "req-0003", target, "x")
-    assert (first.state, second.state) == ("PENDING", "PENDING")
-    assert store.usage(order.grant_id).pending == 2
+    assert first.state == "PENDING"
+    error = expect("ACT_LIMIT", lambda: store.propose(KEY, None, "cancel", "req-0003", target, "x"))
+    assert error.details == {"limit": "max_pending", "max": "1", "used": "1", "asked": "1"}
+    assert store.usage(order.grant_id).pending == 1
     assert confirm(store, first).state == "CONFIRMED"
+    second = store.propose(KEY, None, "cancel", "req-0003", target, "x")
+    assert second.state == "PENDING"
 
 
 def test_a_pending_cancel_takes_a_place_against_new_orders(store: ActStore) -> None:

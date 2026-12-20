@@ -36,11 +36,12 @@ _CREDENTIAL_FIELDS = (
         kind=FieldKind.TEXT,
         required=True,
         help=(
-            "A Bybit API key with Read and Orders permissions, created for this account's "
-            "environment. SANDBOX (demo trading): log in to Bybit, switch to Demo Trading, then "
-            "create the key from the avatar menu, API. LIVE (mainnet): create the key at "
-            "https://www.bybit.com/app/user/api-management. Use each key only with the "
-            "environment it was created for; a testnet key is for neither."
+            "A Bybit Demo Trading API key with Read and Orders permissions, for this SANDBOX "
+            "account: log in to your Bybit account, switch to Demo Trading, then create the key "
+            "from the avatar menu, API. It trades Demo Trading's test money, and this connector "
+            "sends it only to https://api-demo.bybit.com. It is not a live key: LIVE trading is "
+            "the bybit connector, with a mainnet key created at "
+            "https://www.bybit.com/app/user/api-management. It is not a testnet key either."
         ),
     ),
     FieldSpec(
@@ -60,8 +61,8 @@ class BybitSandbox(BybitBase):
     name: ClassVar[str] = "Bybit (sandbox)"
     description: ClassVar[str] = (
         "Bybit v5 spot trading over REST with an HMAC-SHA256 key: market and limit orders, "
-        "balances, open orders and fills. SANDBOX is Bybit demo trading on its own REST host; "
-        "LIVE is Bybit mainnet. Each environment takes a key created for it."
+        "balances, open orders and fills. SANDBOX is Bybit demo trading, test money on its own "
+        "REST host, with a Demo Trading key; LIVE is Bybit mainnet, with a mainnet key."
     )
     version: ClassVar[str] = "0.1.0"
     contract_revision: ClassVar[int] = CONTRACT_REVISION  # REQ:contract-revision
@@ -72,9 +73,9 @@ class BybitSandbox(BybitBase):
             kind=AuthKind.CREDENTIALS,
             title="API key and secret",
             description=(
-                "Enter the API key and secret created for this account's environment: a Demo "
-                "Trading key for SANDBOX, a mainnet key for LIVE. They are checked with one "
-                "signed wallet-balance read before the account is marked authenticated."
+                "Enter the Demo Trading key for SANDBOX and its secret (a mainnet key for LIVE "
+                "belongs to the bybit connector). They are checked with one signed wallet-balance "
+                "read at https://api-demo.bybit.com before the account is marked authenticated."
             ),
             fields=_CREDENTIAL_FIELDS,
         ),

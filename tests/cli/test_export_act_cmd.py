@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -219,7 +221,12 @@ def test_a_limit_above_the_account_cap(ready: Callable[..., Out]) -> None:
 def test_an_account_without_max_order_value(pbt: Callable[..., Out]) -> None:
     add_account(pbt, caps=False)
     make_key(pbt)
-    assert failed(grant(pbt, "--json"), "ACT_INVALID")["details"]["field"] == "max_order_value"
+    error = failed(grant(pbt, "--json"), "ACT_INVALID")
+    assert error["details"]["field"] == "max_order_value"
+    assert error["message"] == (
+        "the account has no max_order_value; set one with 'vth connectors enable' first"
+    )
+    assert "--max-order-value" in pbt("connectors", "enable", "--help").stdout
 
 
 def test_a_grant_in_another_currency_than_the_caps_is_refused(
@@ -328,6 +335,41 @@ def test_revoke_needs_exactly_one_target(ready: Callable[..., Out], args: tuple[
 
 def test_revoke_of_an_unknown_grant(ready: Callable[..., Out]) -> None:
     failed(ready("export", "act", "revoke", "g_0123456789", "--json"), "ACT_NOT_FOUND")
+
+
+def test_revoke_of_an_unknown_key_is_not_found_and_changes_nothing(
+    ready: Callable[..., Out], home: Path
+) -> None:
+    key = KeyStore(export_dir(home) / "keys.sqlite3").list()[0].id
+    made = ok(grant(ready, "--json"))["data"]
+    secret = make_key(ready, name="second")["key"]
+    acts = store(home)
+    waiting = acts.propose(key, "fake:main", "order", "req-0001", ORDER, "127.0.0.1")
+    calls = acts.calls(limit=500)
+    for unknown in ("nobody", "k_0000000000", secret):
+        out = ready("export", "act", "revoke", "--key", unknown, "--json")
+        error = failed(out, "ACT_NOT_FOUND")
+        assert error["message"] == "no export key or act grant has this id or name"
+        assert unknown not in out.stdout + out.stderr
+    text = ready("export", "act", "revoke", "--key", "nobody")
+    assert text.code == 5
+    assert "no export key or act grant has this id or name" in text.stderr
+    assert [g.id for g in acts.grants()] == [made["id"]]
+    assert acts.get(waiting.id).state == "PENDING"  # type: ignore[union-attr]
+    assert acts.calls(limit=500) == calls
+    known = ok(ready("export", "act", "revoke", "--key", "second", "--json"))["data"]
+    assert known["revoked"] == [] and known["voided"] == []
+
+
+def test_revoke_of_a_key_only_its_grants_still_name(ready: Callable[..., Out], home: Path) -> None:
+    key = KeyStore(export_dir(home) / "keys.sqlite3").list()[0].id
+    made = ok(grant(ready, "--json"))["data"]
+    waiting = store(home).propose(key, "fake:main", "order", "req-0001", ORDER, "127.0.0.1")
+    with closing(sqlite3.connect(export_dir(home) / "keys.sqlite3")) as conn, conn:
+        conn.execute("DELETE FROM keys")
+    done = ok(ready("export", "act", "revoke", "--key", key, "--json"))["data"]
+    assert done["revoked"] == [made["id"]]
+    assert done["voided"] == [waiting.id]
 
 
 # -- actions -------------------------------------------------------------------------------------

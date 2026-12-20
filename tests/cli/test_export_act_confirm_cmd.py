@@ -32,7 +32,7 @@ from vector_trading.cli.main import root_command
 from vector_trading.server.app import create_app
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.scopes import BOT, FATHER_DENY, HEAD, check_father
-from vector_trading.services.export.act import ActStore, act_db_path
+from vector_trading.services.export.act import ActRefused, ActStore, act_db_path
 from vector_trading.services.export_keys import KeyStore, export_dir
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.errors import CommandForbidden
@@ -341,6 +341,30 @@ def test_an_interrupt_at_the_prompt_begins_nothing(granted: ActStore, home: Path
     done = run_in_pty(home, *PATH.split(), pid, answer=type_code)
     assert done.code == 0, done
     assert list(venue_orders(home)) == [f"mcp-{pid}"]
+
+
+def test_at_the_key_s_call_limit_a_person_still_confirms_and_denies(
+    granted: ActStore, home: Path, pbt: Callable[..., Out]
+) -> None:
+    pid = propose(granted)
+    other = propose(granted, "req-0002")
+    key_id = granted.grants()[0].key_id
+    # The key's own rows: the terminal's grant row, two proposals and 17 reads.
+    for _ in range(17):
+        granted.record_call(key_id, "list_proposals", "ok", "127.0.0.1")
+    with pytest.raises(ActRefused) as refused:
+        propose(granted, "req-0003")
+    assert refused.value.code == "ACT_RATE_LIMITED"
+    run = run_in_pty(home, *PATH.split(), pid, answer=type_code)
+    assert run.code == 0, run
+    assert proposal_state(granted, pid) == "SENT"
+    denied = ok(pbt("export", "actions", "deny", other, "--json"))
+    assert denied["data"]["proposal"]["state"] == "DENIED"
+    rows = granted.proposal_calls(pid) + granted.proposal_calls(other)
+    assert {(row.tool, row.peer) for row in rows if row.tool != "propose_order"} == {
+        ("export actions confirm", "terminal"),
+        ("export actions deny", "terminal"),
+    }
 
 
 def test_without_a_terminal_it_needs_one(granted: ActStore, home: Path) -> None:

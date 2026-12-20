@@ -91,18 +91,18 @@ def _active_key_id(keys: KeyStore, id_or_name: str) -> str:
     raise _refused("ACT_INVALID", "no active export key has this id or name", field="key")
 
 
-def _any_key_id(keys: KeyStore, id_or_name: str) -> str:
-    """The id of a key with this exact id or name, active or not; the text itself otherwise."""
+def _any_key_id(keys: KeyStore, id_or_name: str, grants: "ActStore | None" = None) -> str:
+    """The id of a key with this exact id or name, active or not (a name not revoked first);
+    else the text itself, which with ``grants`` must be a key id an act grant names."""
     listed = keys.list()
     for key in listed:
         if key.id == id_or_name:
             return key.id
-    for key in listed:
-        if key.name == id_or_name and not key.revoked:
-            return key.id
-    for key in listed:
-        if key.name == id_or_name:
-            return key.id
+    named = sorted((key for key in listed if key.name == id_or_name), key=lambda k: k.revoked)
+    if named:
+        return named[0].id
+    if grants is not None and not grants.grants(key_id=id_or_name, include_inactive=True):
+        raise _refused("ACT_NOT_FOUND", "no export key or act grant has this id or name")
     return id_or_name
 
 
@@ -415,7 +415,7 @@ def add(export_app: typer.Typer) -> None:
         store = _store(env)
         actor = _actor(env)
         if key is not None:
-            done = store.revoke(key_id=_any_key_id(_keys(env), key), actor=actor)
+            done = store.revoke(key_id=_any_key_id(_keys(env), key, store), actor=actor)
         elif revoke_all:
             done = store.revoke(all=True, actor=actor)
         else:
