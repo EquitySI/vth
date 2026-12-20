@@ -294,7 +294,7 @@ of `migrations/`). Where the code still differs from the contract, the part says
 | Field | Definition | Today |
 |---|---|---|
 | `id` | 16 random hex characters (`store.new_run_id`). Any unique prefix of at least 4 characters is accepted wherever a run id is expected; a prefix that matches more than one run raises `StoreError`. Ids stored in the older form (`r_` or `o_` plus 8 hex characters) keep it, and the prefix rule applies to them too. | Built. |
-| `kind` | `backtest`, `optimize` or `compare`. `optimization` is an alias of `optimize`: stored rows keep the value, and the store and its readers report and filter it as `optimize`. New rows write `optimize`. | `backtest`, `optimization`, `compare`, `strategy_fit` and `strategy_holdout` are written (`store.KINDS` refuses any other). Optimizations still write `optimization`; rows are reported and filtered with the kind stored, and only reuse (`find_by_config_hash`) treats `optimization` and `optimize` as one kind. |
+| `kind` | `backtest`, `optimization` or `compare`. New optimizer rows write `optimization`. `optimize` is an alias of `optimization`: stored rows keep the value they were written with, rows are reported and filtered with that kind, and only reuse treats `optimization` and `optimize` as one kind. | Built. `backtest`, `optimization`, `compare`, `strategy_fit` and `strategy_holdout` are written; `store.KINDS` also accepts `optimize` and refuses any other. The optimizer writes `optimization` (`services/optimize.py`), and `runs steps` accepts only that kind. Reuse (`find_by_config_hash`) looks an `optimization` up under both names. |
 | `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Built (`services/backtest.py` `run_inputs` and `config_key`); the JSON also holds the kind, the dataset and profile ids, the symbols, the end of the range, the sectors, the instruments table when one is given, and the custom operators (below). |
 | `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored in the older form keep it. | Built (`services/data_read.py` `fingerprint_file`). Older rows hold the first 16 hex characters of the sha256 of the file, without `vt1:`. |
 | `engine_version` | `vector_trading.__version__` | Built. |
@@ -308,7 +308,7 @@ recomputed. `--rerun` forces a new run. A run stored before version 2 has no `co
 is never reused.
 
 **Custom operators in `config_hash` (built).** `config_json` has one more key, `operators`, for
-every kind (backtest, optimize, compare; `services/backtest.py` `run_inputs`):
+every kind (backtest, optimization, compare; `services/backtest.py` `run_inputs`):
 
 - `[]` when the process has no custom operator; an alpha with only built-in operators keeps
   reusing.

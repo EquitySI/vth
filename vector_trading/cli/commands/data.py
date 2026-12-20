@@ -483,7 +483,7 @@ def add(app: typer.Typer) -> None:
         interval: str = "60m",
         seed: int = 7,
     ) -> Result:
-        """Write the reproducible synthetic sample panel (fictional symbols)."""
+        """Write the seeded synthetic sample panel (geometric random walks, volatility regimes)."""
         from vector_trading.services import data
 
         info = data.generate_sample(env.settings, dataset_id, symbols, bars, interval, seed)

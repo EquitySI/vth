@@ -421,7 +421,7 @@ impl PySeries {
         Ok(values_to_py(py, &values)?)
     }
 
-    /// Python Polars interop is an optional build feature that this build does not include.
+    /// Python Polars interop is not built: every call raises `ConfigError`.
     fn to_polars(&self) -> VtPyResult<Py<PyAny>> {
         let _ = self.0.to_polars()?;
         Err(interop_missing())
@@ -517,7 +517,6 @@ fn rows_to_dict<'py>(py: Python<'py>, rows: &vt_frame::SeriesRows) -> PyResult<B
 
 pub(crate) fn interop_missing() -> PyVt {
     PyVt::Vt(VtError::config(
-        "to_polars() needs the optional `interop` build feature, which this build does not \
-         include. Rebuild with the cargo feature `interop` and install the `polars` extra.",
+        "to_polars() is not available: Python Polars interop is not built.",
     ))
 }

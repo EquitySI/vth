@@ -1087,3 +1087,9 @@ def test_a_prefix_that_names_two_runs_is_a_user_error(
             "Type more of the id."
         )
     assert _ids(store) >= {BACKTEST, "aaaa9999bbbb0000"}
+
+
+def test_the_kind_help_names_every_kind_the_store_writes() -> None:
+    listing = root_command().commands["runs"].commands["list"]  # type: ignore[attr-defined]
+    (kind,) = (p for p in listing.params if p.name == "kind")
+    assert kind.help == "backtest, optimization, compare, strategy_fit or strategy_holdout."

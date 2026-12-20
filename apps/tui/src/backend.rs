@@ -168,7 +168,7 @@ fn default_fix(code: &str) -> Option<&'static str> {
         "ORDER_UNKNOWN" => {
             "reconcile with 'vth connectors orders' and 'vth connectors fills' before sending again."
         }
-        "INTERNAL" => "this is a bug; re-run with --debug and report the traceback.",
+        "INTERNAL" => "this is a bug; re-run with VT_DEBUG=1 and report the traceback.",
         _ => return None,
     })
 }
@@ -642,6 +642,14 @@ pub fn fields_json(fields: &[(String, String)]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn internal_fix_names_the_debug_variable() {
+        assert_eq!(
+            default_fix("INTERNAL"),
+            Some("this is a bug; re-run with VT_DEBUG=1 and report the traceback.")
+        );
+    }
 
     #[test]
     fn maps_connector_documents_to_rows() {

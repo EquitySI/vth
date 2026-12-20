@@ -1,12 +1,14 @@
 """The send journal: each ``client_order_id`` reaches the venue at most once (Spec 33 D9, D11).
 
-``<home>/connectors/<connector>-<account>.sends.jsonl`` (0600) holds one line per id the service
-handed to a connector. The service reads it and appends to it only while it holds the account
-lock, and the line is on disk (``fsync``) before ``connector.submit`` runs. So a repeat from
-another process on the same home, after a restart, or after a sender was killed at any point
-finds the id and is never sent again, and the daily caps count it. The reach is that one home and
-that one ``<connector>:<account>`` name: another home, machine or account name on the same venue
-account keeps its own journal (Spec 33 section 5.6).
+``<home>/connectors/<stem>.sends.jsonl`` (0600) holds one line per id the service handed to a
+connector; ``<stem>`` is the account's file stem (``account_files.account_stem``: the name
+``<connector>-<account>``, with every character other than ``a-z``, ``0-9`` and ``_`` escaped).
+The service reads it and appends to it only while it holds the account lock, and the line is on
+disk (``fsync``) before ``connector.submit`` runs. So a repeat from another process on the same
+home, after a restart, or after a sender was killed at any point finds the id and is never sent
+again, and the daily caps count it. The reach is that one home and that one
+``<connector>:<account>`` name: another home, machine or account name on the same venue account
+keeps its own journal (Spec 33 section 5.6).
 
 A line is ``{"v": 1, "client_order_id", "at", "order_value", "request"}``: ``at`` is the service
 clock as ``YYYY-MM-DDTHH:MM:SS.mmmZ`` in UTC (its date is the cap day), ``order_value`` the trusted
