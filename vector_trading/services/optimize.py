@@ -43,12 +43,14 @@ Combo = dict[str, Any]
 
 #: Every metric of Spec 10 section 5 can be the objective (Spec 12 section 4).
 OBJECTIVES = tuple(name for name, _ in _core.metrics_catalog())
+#: The objectives the metric catalog ranks smallest first; every other one ranks largest first.
+LOWER_IS_BETTER = frozenset(_core.metrics_lower_is_better())
 
 #: The form of what an optimization stores: full metric sets, every non-error step ranked, an
 #: ``error`` per step, top-k artifacts and the pre-check; from 3 the sweep reads its own panel and
-#: each combination gets its own copy of it. It is part of ``config_hash``, so a run stored in an
-#: older form is never reused as one of this form.
-RUNNER = 3
+#: each combination gets its own copy of it; from 4 each objective ranks in its own direction. It
+#: is part of ``config_hash``, so a run stored in an older form is never reused as one of this form.
+RUNNER = 4
 
 #: Name prefix of the threads of a parallel sweep.
 SWEEP_THREAD = "vt-sweep"
@@ -349,23 +351,25 @@ def overfit_indicators(
 # ---- ranking ---------------------------------------------------------------------------------
 
 
-def _rank_key(step: Mapping[str, Any]) -> tuple[bool, bool, bool, float, int]:
+def _rank_key(step: Mapping[str, Any], objective: str) -> tuple[bool, bool, bool, float, int]:
     train = step["train"]
+    sign = 1.0 if objective in LOWER_IS_BETTER else -1.0
     return (
         step.get("error") is not None,
         not step["eligible"],
         train is None,
-        -train if train is not None else 0.0,
+        sign * train if train is not None else 0.0,
         step["index"],
     )
 
 
-def rank_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The steps in rank order (Spec 12 section 4): eligible steps by training objective, larger
-    first, then the ineligible ones the same way (a ``null`` objective last), ties broken by step
-    index. Every step gets ``rank`` 1, 2, ... except a step with an ``error``: it comes last with
-    ``rank = None``."""
-    ranked = sorted(steps, key=_rank_key)
+def rank_steps(steps: list[dict[str, Any]], objective: str) -> list[dict[str, Any]]:
+    """The steps in rank order (Spec 12 section 4): eligible steps by training ``objective``,
+    best first in the metric's own direction (smallest first for :data:`LOWER_IS_BETTER`, largest
+    first for every other metric), then the ineligible ones the same way (a ``null`` objective
+    last), ties broken by step index. Every step gets ``rank`` 1, 2, ... except a step with an
+    ``error``: it comes last with ``rank = None``."""
+    ranked = sorted(steps, key=lambda step: _rank_key(step, objective))
     position = 0
     for step in ranked:
         if step.get("error") is None:
@@ -584,18 +588,18 @@ def _step_rows(steps: list[dict[str, Any]], seconds: dict[int, float]) -> list[d
 
 
 def sweep_window(
-    settings: Settings, dataset_id: str, request: dict[str, Any]
+    settings: Settings, dataset_id: str, request: dict[str, Any], profile: Any = None
 ) -> tuple[Any, dict[str, Any]]:
     """The panel and config of :func:`window_service.load_window`, but read for this sweep alone
     and not taken from the panel cache: the pre-check, a backtest or another sweep evaluate
-    alphas on the cached panel, and a column an alpha writes there stays on it."""
+    alphas on the cached panel, and a column an alpha writes there stays on it. The panel is on
+    the trading day of ``profile``."""
     window = request.get("range") or {}
     frame = data_service.read_frame(
         settings, dataset_id, window.get("symbols"), None, window.get("to")
     )
-    return data_service.to_panel(frame, request.get("interval")), window_service.trading_config(
-        request
-    )
+    panel = data_service.to_panel(frame, request.get("interval"), profile)
+    return panel, window_service.trading_config(request)
 
 
 # ---- walk-forward ----------------------------------------------------------------------------
@@ -867,7 +871,7 @@ def _walk_forward(
         _sweep(combos, threads, hand_out, run, keep)
         rows.sort(key=lambda row: row["index"])
         objectives.append([r["train"] if r["eligible"] else None for r in rows])
-        last = rank_steps(rows)
+        last = rank_steps(rows, objective)
         chosen = next((r for r in last if r["eligible"]), None)
         records.append(
             {
@@ -1132,8 +1136,8 @@ def run_optimization(
     key: tuple[str, str] | None = None
     inputs: dict[str, Any] | None = None
     try:
-        df, base_config = sweep_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
+        df, base_config = sweep_window(settings, dataset_id, request, profile)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         whole = _core.BacktestConfig.from_dict(base_config)
         inputs = backtest_service.run_inputs(
@@ -1321,13 +1325,13 @@ def run_optimization(
             text = backtest_service.canonical_json(row["params"])
             store.add_step(run_id, step_row(row, tag, text, took))
             if top_k and row["error"] is None:
-                kept.append((_rank_key(row), results))
+                kept.append((_rank_key(row, objective), results))
                 kept.sort(key=lambda pair: pair[0])
                 del kept[top_k:]
 
         _sweep(combos, threads, hand_out, run, keep)
         steps.sort(key=lambda step: step["index"])
-        ranked = rank_steps(steps)
+        ranked = rank_steps(steps, objective)
         best = ranked[0] if ranked and ranked[0]["rank"] == 1 else None
         if best is not None and not any(c["index"] == best["index"] for c in prechecks):
             token.check()

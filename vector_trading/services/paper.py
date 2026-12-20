@@ -420,7 +420,8 @@ def signal_bar(
     }
     spec = backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
-    panel = data_service.load_panel(settings, dataset_id)
+    market = profile_service.get_profile(settings, profile)
+    panel = data_service.load_panel(settings, dataset_id, profile=market)
     latest = panel.end
     if latest is None:
         raise ConfigError(f"dataset '{dataset_id}' has no bars.")
@@ -475,7 +476,7 @@ def signal_bar(
         held[symbol] = (float(qty), float(price))
     cost = sum(q * p for q, p in held.values())
     sim = _core.Simulator(
-        profile_service.get_profile(settings, profile),
+        market,
         {"initial_cash": cash + cost},
         request["risk"],
         max_order_value=max_order_value,
@@ -611,7 +612,10 @@ def _run_session(
         from vector_trading.services import strategy_run
 
         version_run = strategy_run.start_paper(settings, opts, cancel)
+        profile = version_run.profile
     else:
+        opts.profile = opts.profile or "binance_spot"
+        profile = profile_service.get_profile(settings, opts.profile)
         paper_gate.ready(
             settings,
             opts.alpha,
@@ -620,13 +624,10 @@ def _run_session(
             opts.symbols,
             opts.buffer_bars,
             cancel,
+            profile,
         )
     spec = version_run or backtest_service.resolve_alpha(settings, {"alpha": opts.alpha})
     db_path = opts.db or default_db(settings)
-    opts.profile = opts.profile or "binance_spot"
-    profile = (
-        version_run.profile if version_run else profile_service.get_profile(settings, opts.profile)
-    )
     config = _core.BacktestConfig.from_dict(opts.config or {})
     risk = _core.RiskConfig.from_dict(opts.risk or {})
     info = data_service.dataset_info(settings, opts.dataset)
@@ -760,11 +761,13 @@ def _run_session(
             else:
                 try:
                     if version_run:
-                        panel = data_service.to_panel(_buffer_frame(buffer), interval)
+                        panel = data_service.to_panel(_buffer_frame(buffer), interval, profile)
                         targets = version_run.targets(panel, batch.time)
                         weights = version_run.net(targets)
                     else:
-                        weights = _alpha_weights(spec, buffer, batch.time, opts.params, interval)
+                        weights = _alpha_weights(
+                            spec, buffer, batch.time, opts.params, interval, profile
+                        )
                     errors_in_row = 0
                 except Exception as exc:
                     errors_in_row += 1
@@ -892,9 +895,10 @@ def _alpha_weights(
     when: datetime,
     params: dict[str, Any],
     interval: str,
+    profile: Any = None,
 ) -> dict[str, float]:
     frame = _buffer_frame(buffer)
-    panel = data_service.to_panel(frame, interval)
+    panel = data_service.to_panel(frame, interval, profile)
     series = evaluate(spec, panel, params)
     values = series.to_list()
     times = frame["datetime"].to_list()

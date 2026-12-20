@@ -178,8 +178,9 @@ a later request runs it again.
 | `vth optimize` sweep | every trial, one extra child per trial |
 | walk-forward | every train trial and every test-fold evaluation, one extra child each |
 
-`vth compare` and paper trading run no look-ahead check, before and after this change, so they
-compare nothing.
+`vth compare` (and `compare()` of `vector_trading.api`) runs the pre-check and compares the full
+run's weights as `vth backtest` does, before any variant is simulated; `--no-check` (`check=False`)
+skips both. Paper trading runs no look-ahead check, so it compares nothing.
 
 This was chosen by the developer bot Jiren (stricter and reversible, not a decision of the CEO):
 without it, an alpha that is causal in a fresh process and reads ahead after earlier runs of the

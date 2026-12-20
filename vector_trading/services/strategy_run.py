@@ -191,9 +191,11 @@ class VersionRun:
 
     def ready(self, settings: Settings, dataset: str, cancel: Any = None) -> int:
         """The refusals of a paper start, for every member on the feed's dataset (Spec 15
-        section 9). Returns the bars the session needs before it decides."""
+        section 9), on the trading day of the version's profile. Returns the bars the session
+        needs before it decides."""
         times = data_service.load_panel(settings, dataset)["datetime"].to_list()
         bar_ends = sorted(set(times))
+        fingerprint = data_service.dataset_info(settings, dataset)["fingerprint"]
         needed = 0
         for source in self.sources:
             keep: dict[str, Any] = {}
@@ -204,7 +206,9 @@ class VersionRun:
                 "params": source.params,
             }
             members.forget_operators(source.text)
-            report = check_service.run_check(settings, request, cancel, keep)
+            panel = data_service.load_panel(settings, dataset, profile=self.profile)
+            with check_service.loaded_window(panel, fingerprint):
+                report = check_service.run_check(settings, request, cancel, keep)
             self._load(source)
             if report.prefix_status != "PASS":
                 raise ConfigError(
