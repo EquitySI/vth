@@ -69,23 +69,25 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
   await expect(figure).toContainText("1");
   await page.screenshot({ path: `${SHOTS}/home-figure.png` });
 
-  // /alerts lists it in bold, with the word Unread.
+  // /alerts lists it with its message in bold and the word Unread beside its subject.
   await bell(page, /^Alerts, 1 unread/).click();
   await expect(page).toHaveURL(/\/alerts$/);
   const table = page.getByRole("table", { name: "Alerts" });
   const row = table.getByRole("row").filter({ hasText: `${ACCOUNT} halted` });
   await expect(row).toHaveCount(1);
-  await expect(row.getByText(`${ACCOUNT} halted`)).toHaveAttribute("data-weight", "bold");
+  await expect(row.getByText(/halted by the e2e/)).toHaveAttribute("data-strong", "true");
   await expect(row.getByText("Unread")).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/alerts-all.png` });
 
-  // The Unread filter keeps it in the address; selecting shows its detail beside the list.
-  await page.getByRole("radio", { name: "Unread" }).click();
+  // The Unread filter, in the toolbar's Filter menu, keeps it in the address.
+  await page.getByRole("toolbar", { name: "Filter the alerts" }).getByRole("button", { name: /^Filter( \d+)?$/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: /^Unread/ }).click();
   await expect(page).toHaveURL(/filter=unread/);
   await page.screenshot({ path: `${SHOTS}/alerts-unread.png` });
 
-  // Open reads it, the bell clears and the account opens.
-  await row.getByRole("button", { name: `Open ${ACCOUNT} halted` }).click();
+  // Open its page, in the row's menu, reads it, the bell clears and the account opens.
+  await row.getByRole("button", { name: /^Actions of / }).click();
+  await page.getByRole("menuitem", { name: /^Open its page/ }).click();
   await expect(page).toHaveURL(/\/live\/accounts\?account=fake(%3A|:)e2e-alerts/);
   await expect(bell(page, "Alerts, none unread")).toBeVisible({ timeout: 20_000 });
   // The account center opens the account that the address names.

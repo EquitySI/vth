@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 /**
- * Live trading against a real server and the bundled `fake` connector (no network, no money): Live lists the account,
+ * Live trading against a real server and the bundled `fake` connector (no network, no money): the Live summary lists the account,
  * Orders shows the order the ticket sent after its dry run, Positions loads, and Halt from the top bar halts it.
  * Start it as the other specs do: `VT_HOME=$(mktemp -d) vth serve --port 8123`.
  * Screenshots go to `test-results/trading/`.
@@ -32,8 +32,12 @@ test.afterAll(async ({ request }) => {
   await remove(request);
 });
 
-/** The account's row on Live. */
-const rowOf = (page: Page) => page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${KEY}\\b`) }) });
+/** The account's row in the Accounts card of the Live summary. */
+const rowOf = (page: Page) =>
+  page
+    .getByRole("table", { name: "Accounts" })
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${KEY}\\b`) }) });
 
 /** Halt of the top bar: the one button of a single live account, else the menu of the accounts. */
 async function haltFromTopBar(page: Page) {
@@ -47,7 +51,7 @@ async function haltFromTopBar(page: Page) {
 }
 
 test("live trading: Live, an order from the ticket in Orders, Positions, and Halt from the top bar", async ({ page, request }) => {
-  // Live lists the account with its money; a sandbox fake account is not real money.
+  // The Live summary: the strip, and the account in the Accounts card with its state and its Halt.
   await page.goto("/live");
   await expect(page).toHaveTitle(/^Live - Vector Trading$/);
   await expect(page.getByRole("heading", { level: 1, name: "Live" })).toBeVisible();
@@ -55,7 +59,11 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await expect(row).toBeVisible();
   await expect(row.getByText("Trading")).toBeVisible();
   await expect(row.getByRole("button", { name: `Halt ${KEY}` })).toBeVisible();
-  await expect(page.getByLabel("Totals of all accounts")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Live now" })).toBeVisible();
+  // No command of the PC gives a P&L or a notional total yet: each reads so, never a figure. A narrow card leaves the
+  // Day P&L column out, so it is counted, not seen.
+  await expect(page.getByRole("list", { name: "Live now" })).toContainText("Notional total: Not available yet");
+  await expect(row.getByText("Not available yet")).toHaveCount(1);
   await page.screenshot({ path: `${SHOTS}/live.png` });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${SHOTS}/live-dark.png` });
@@ -108,7 +116,7 @@ test("live trading: Live, an order from the ticket in Orders, Positions, and Hal
   await expect(page.getByRole("table", { name: "Positions by symbol" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/positions-by-symbol.png` });
 
-  // Halt from the top bar: it asks first, then the PC halts the account and Live shows it.
+  // Halt from the top bar: it asks first, then the PC halts the account and the Live summary shows it.
   await page.goto("/live");
   await expect(rowOf(page)).toBeVisible();
   await haltFromTopBar(page);

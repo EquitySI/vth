@@ -59,6 +59,7 @@ export function TradingPositions({ api, now, navigate, filters, onFilters, bySym
       onRetrySymbols={() => symbols?.retry()}
       onAccounts={() => navigate("/live/accounts")}
       onOpenAccount={(key) => navigate(`/live/accounts?account=${encodeURIComponent(key)}`)}
+      fresh={book.changes.rows}
     />
   );
   return filters.by === "symbol" ? (
