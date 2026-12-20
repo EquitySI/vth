@@ -18,7 +18,7 @@ vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              --algo market|limit|best-bid-ask|twap|vwap|<installed> --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
-             [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+             [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
 ```
 
 **`--dry-run` is the default.** `--live` is the only switch that sends, and it passes straight through
@@ -42,15 +42,37 @@ the command.
 | `--touch` | `join` | `best-bid-ask` only: `join` (passive side, GTC) or `take` (aggressive side, IOC). |
 | `--lookback-days` | `5` | `vwap` only: prior sessions in the volume profile, 1 to 20. |
 | `--fallback` | none | `vwap` only: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. |
+| `--param` | none | `KEY=VALUE`, repeatable: an option the algorithm declares in its `options_schema` (§1.1), such as an installed algorithm's own. |
 | `--dry-run` / `--live` | dry run | The mode. A dry run never advances the clock, never sleeps and never writes a venue order. |
 | `--json` | text | One `{"ok", "schema", "data"}` envelope (01 §4). |
+
+### 1.1 `--param`
+
+`--param KEY=VALUE` sets one option the algorithm declares, by the name and kind of its
+`options_schema` (§11): an installed iceberg algorithm's `clip_qty` is `--param clip_qty=0.15`.
+The built-in options can be given this way too (`--param lookback_days=7` is `--lookback-days 7`).
+Every `--param` is checked against the algorithm before the service is built, so a refused one plans,
+writes and sends nothing:
+
+- an item without a name and `=` is `CONFIG_ERROR`, as for the `--param` of `backtest`;
+- a key the algorithm does not declare is `EXEC_PARAM` naming the key and the declared options;
+- the value is read by the declared kind: an `int` as a whole number, a `decimal` as a finite
+  decimal (kept as the text typed), a `str` or `enum` as its text; an empty value or one of another
+  kind is `EXEC_PARAM` naming the option;
+- a key given twice, in two `--param` or in `--param` and its own flag, is `EXEC_PARAM`;
+- a value out of the algorithm's range is `EXEC_PARAM` from its `validate`, which runs before the
+  plan row (§2).
+
+The options are part of the parent: they go into the derived id, the plan row and the plan hash, so
+another value is another parent. A run without `--param` is unchanged.
 
 The derived id uses the parent fields except the id itself, as JSON with sorted keys, money as decimal
 strings, datetimes ending in `Z` and no whitespace. `--parent-id` is used as given.
 
 ## 2. What one run does
 
-1. Parses the flags and resolves the algorithm. A typo is `EXEC_PARAM` before any service call.
+1. Parses the flags, resolves the algorithm and checks every `--param` against it (§1.1). A typo or
+   a refused `--param` is `EXEC_PARAM` before any service call.
 2. Derives or accepts the parent id, then builds the `ParentOrder`. A bad window, quantity, limit or
    id is `CONFIG_ERROR` naming the field.
 3. Reads the instrument constraints, the touch and (for `vwap`) the closed bars before
@@ -336,9 +358,8 @@ does not sum to `qty` or leaves the window, a decision that is not `Send`, `Wait
 `Refuse`, or a child whose index, quantity, order type or price departs from the plan (or is worse
 than the parent's limit) is `EXEC_PLUGIN` before that child reaches the service. Every child still
 goes through `ConnectorService.submit`, so the dry-run default, `--live`, the caps, the halt file and
-the deterministic client ids apply to an installed algorithm exactly as to a built-in. The command
-passes only the `--touch`, `--lookback-days` and `--fallback` options, so an installed algorithm that
-needs another option cannot be run from the command yet.
+the deterministic client ids apply to an installed algorithm exactly as to a built-in. An option the
+algorithm declares reaches it through `--param KEY=VALUE` (§1.1).
 
 **`lint_algo` is a review gate, not a sandbox.** An installed package runs in the same process as
 the command: a dynamic import with a computed name, `getattr`, `exec` or a C extension gets past it,

@@ -427,8 +427,16 @@ vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              --algo market|limit|best-bid-ask|twap|vwap --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
-             [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+             [--param KEY=VALUE ...] [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
 ```
+
+`--param KEY=VALUE` (repeatable) sets an option the algorithm declares in `options_schema`, such as an
+installed algorithm's own (section 12). The command checks every `--param` before it builds the
+service: an item without `name=value` is `CONFIG_ERROR`; an unknown key, a value of another kind
+(an `int` is a whole number, a `decimal` a finite decimal kept as its text, a `str` or `enum` non-empty
+text) and a key given twice, or also by its own flag, are `EXEC_PARAM` naming the option. A value out
+of range is the algorithm's `validate` (section 4), before the plan row. A refused `--param` plans,
+writes and sends nothing. The options are part of the parent, its derived id and its plan hash.
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
@@ -465,6 +473,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 |---|---|---|
 | CCR-35-1 | The Rust order checks stay authoritative for `vth live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
+| CCR-35-3 | `vth exec run` takes `--param KEY=VALUE` for an option the algorithm declares, checked before the service is built; `ParentOrder.options`, `options_schema` and the algorithms are unchanged. | This section, [docs/cli/13_exec.md](../docs/cli/13_exec.md) section 1.1 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
 external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
