@@ -26,6 +26,7 @@ use crate::sim::fills::{plan_fill, slipped_price, Bar, FillEnv, PendingOrder};
 use crate::sim::history::History;
 use crate::sim::kinds::KindAccount;
 use crate::sim::result::{EquityRow, PositionRow, TradeRow};
+use crate::sim::weights::WeightLog;
 use crate::sim_account::SimAccount;
 use crate::types::{
     DateTimeNs, Fill, FillAt, OrderIntent, OrderSide, ReasonCode, RejectCode, Rejection, RuleCode,
@@ -138,6 +139,8 @@ pub struct Simulator {
     targets: BTreeMap<String, f64>,
     /// The reconciler's working copy of the account, kept for its allocations.
     scratch: Option<KindAccount>,
+    /// The run weights of each step, when recording is on.
+    pub(crate) weights: WeightLog,
 }
 
 /// Makes `map` hold exactly `items`, as `items.collect()` would: one entry per key, the last
@@ -305,6 +308,7 @@ impl Simulator {
             risk_bars: BTreeMap::new(),
             targets: BTreeMap::new(),
             scratch: None,
+            weights: WeightLog::default(),
         })
     }
 
@@ -501,6 +505,8 @@ impl Simulator {
         let times = closes.keys().map(|s| (s, input.time));
         assign_sorted(&mut self.last_close_time, times);
         let equity = self.equity_row(input.time);
+        self.weights
+            .record(&self.account, &self.last_close, &equity);
         if let Some(risk) = self.risk.as_mut() {
             risk.on_bar_close(input.time, &risk_bars, equity.equity);
         }

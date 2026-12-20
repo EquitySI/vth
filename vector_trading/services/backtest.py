@@ -538,6 +538,7 @@ def run_backtest(
             "equity": iso_table(result.equity, texts),
             "trades": iso_table(result.trades, texts),
             "positions": iso_table(result.positions, texts),
+            "weights": iso_table(result.weights, texts),
         }
         duration = int((time.monotonic() - began) * 1000)
         out = {

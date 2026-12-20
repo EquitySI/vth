@@ -507,6 +507,124 @@ def test_series_returns_refuses_a_leg_and_a_run_without_equity(vth: Callable[...
     assert "returns" in _error(result)["message"]
 
 
+# ---- runs series --what weights -----------------------------------------------------------------
+
+WEIGHTS_RUN = "abcd2222abcd3333"
+FIT_RUN = "abcd4444abcd5555"
+ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
+
+
+def _weights_table(bars: int) -> dict[str, list[Any]]:
+    """Run weights as a backtest stores them: A long on every bar, B short from the second."""
+    table: dict[str, list[Any]] = {k: [] for k in ("datetime", "symbol", "quantity")}
+    table |= {"market_value": [], "weight": []}
+    for hour, when in enumerate(_hours(*range(bars))):
+        for symbol, quantity in (("A", 2.0), ("B", -1.0)):
+            if symbol == "B" and hour == 0:
+                continue
+            value = quantity * (100.0 + hour)
+            table["datetime"].append(when)
+            table["symbol"].append(symbol)
+            table["quantity"].append(quantity)
+            table["market_value"].append(value)
+            table["weight"].append(value / 1_000.0)
+    return table
+
+
+def _store_run(db: Path, run_id: str, kind: str, series: dict[str, Any]) -> None:
+    store = Store(db)
+    store.create_run(run_id, kind, {"alpha": "a1"}, alpha="a1", dataset="d1")
+    store.finish_run(run_id, "succeeded", 1, series=series)
+    store.close()
+
+
+def test_series_weights_of_a_backtest_is_its_stored_run_weights(
+    db: Path, vth: Callable[..., Any]
+) -> None:
+    table = _weights_table(3)
+    _store_run(db, WEIGHTS_RUN, "backtest", {"equity": _equity(100.0), "weights": table})
+    assert _data(vth("series", WEIGHTS_RUN, "--what", "weights", "--json")) == table
+    text = vth("series", WEIGHTS_RUN, "--what", "weights")
+    assert text.exit_code == 0 and text.stdout.strip() == "5 points of weights"
+
+
+def test_series_weights_keeps_one_symbol_and_thins_to_max_points(
+    db: Path, vth: Callable[..., Any]
+) -> None:
+    table = _weights_table(40)
+    _store_run(db, WEIGHTS_RUN, "backtest", {"weights": table})
+    only_b = _data(vth("series", WEIGHTS_RUN, "--what", "weights", "--symbol", "B", "--json"))
+    assert set(only_b["symbol"]) == {"B"} and len(only_b["symbol"]) == 39
+    pairs = zip(table["symbol"], table["weight"], strict=True)
+    assert only_b["weight"] == [w for s, w in pairs if s == "B"]
+    args = ("--what", "weights", "--symbol", "A", "--max-points", "8", "--json")
+    thinned = _data(vth("series", WEIGHTS_RUN, *args))
+    assert 2 <= len(thinned["datetime"]) <= 12 < 40
+    assert thinned["datetime"][0] == table["datetime"][0]
+    assert thinned["datetime"][-1] == table["datetime"][-1], "the last bar is kept"
+    assert list(thinned) == ["datetime", "symbol", "quantity", "market_value", "weight"]
+
+
+def test_series_weights_of_a_backtest_stored_without_them_is_the_missing_table_error(
+    vth: Callable[..., Any],
+) -> None:
+    weights = vth("series", BACKTEST, "--what", "weights", "--json")
+    positions = vth("series", BACKTEST, "--what", "positions", "--json")
+    assert weights.exit_code == positions.exit_code != 0
+    assert _error(weights)["code"] == _error(positions)["code"]
+    assert _error(weights)["message"] == f"run '{BACKTEST}' has no 'weights' table."
+    text = vth("series", BACKTEST, "--what", "weights")
+    assert text.exit_code == positions.exit_code
+
+
+def test_series_weights_of_a_fit_keeps_its_fold_and_member_table(
+    db: Path, vth: Callable[..., Any]
+) -> None:
+    rows = 12
+    table = {
+        "fold": [i // 3 for i in range(rows)],
+        "first_day": ["2026-01-01"] * rows,
+        "member": [f"m{i % 3}" for i in range(rows)],
+        "target": ["BTC"] * rows,
+        "weight": [0.1 * (i % 3 + 1) for i in range(rows)],
+    }
+    _store_run(db, FIT_RUN, "strategy_fit", {"weights": table})
+    args = ("--what", "weights", "--max-points", "4", "--json")
+    assert _data(vth("series", FIT_RUN, *args)) == table
+
+
+def test_series_a_backtest_lists_weights_among_the_tables(vth: Callable[..., Any]) -> None:
+    message = _error(vth("series", BACKTEST, "--what", "nope", "--json"))["message"]
+    assert message == "'what' must be equity, trades, positions, returns, weights."
+
+
+def test_a_backtest_run_answers_series_weights_with_the_engines_rows(
+    home: Path, vth: Callable[..., Any]
+) -> None:
+    from vector_trading.services import backtest as backtest_service
+    from vector_trading.services import data as data_service
+
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    data_service.generate_sample(settings, bars_per_symbol=200)
+    request = {"alpha": "sample_momentum", "dataset": "sample_panel", "params": {"lookback": 5}}
+    results: dict[str, Any] = {}
+    store = Store(settings.db_path)
+    try:
+        run_id = backtest_service.run_backtest(settings, store, request, results=results)["run_id"]
+        equity = store.get_series(run_id, "equity")
+    finally:
+        store.close()
+    args = ("--what", "weights", "--max-points", "1000000", "--json")
+    data = _data(vth("series", run_id, *args))
+    assert data["symbol"], "the run held symbols"
+    assert data == backtest_service.iso_table(results["main"].weights)
+    for i, when in enumerate(equity["datetime"]):
+        bar = [w for t, w in zip(data["datetime"], data["weight"], strict=True) if t == when]
+        assert sum(bar) == pytest.approx(equity["net_exposure"][i], abs=1e-12)
+        assert sum(map(abs, bar)) == pytest.approx(equity["gross_exposure"][i], abs=1e-12)
+
+
 # ---- runs export --------------------------------------------------------------------------------
 
 

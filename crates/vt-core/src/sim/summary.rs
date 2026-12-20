@@ -269,6 +269,7 @@ mod tests {
             equity: Vec::new(),
             trades: Vec::new(),
             positions: None,
+            weights: None,
             rejections: Vec::new(),
             metrics: Metrics::compute(&metrics),
             diagnostics: Diagnostics {
