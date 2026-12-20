@@ -107,20 +107,23 @@ pub fn ref_(x: &Series, target_symbol: &str) -> VtResult<Series> {
     Series::from_f64(parent, &out_name, out)
 }
 
-/// Detects session start (first bar of each trading day).
+/// Detects session start (first bar of each trading day). The trading day of a bar is the day of
+/// its end moved by the panel's day offset (`DataFrame::with_day_offset`); with no offset it is
+/// the UTC day.
 pub fn session_start(s: &Series) -> VtResult<Series> {
     let parent = s.parent();
     let times = &parent.index.times;
+    let offset = i128::from(parent.index.day_offset_ns);
     let n = s.len();
     let mut out: Vec<Option<bool>> = vec![Some(false); n];
 
-    const NANOS_PER_DAY: i64 = 86_400_000_000_000;
+    const NANOS_PER_DAY: i128 = 86_400_000_000_000;
 
     for range in parent.index.segments() {
-        let mut prev_day: Option<i64> = None;
+        let mut prev_day: Option<i128> = None;
         for i in range {
             let t = times.get(i).copied().unwrap_or(0);
-            let day = t / NANOS_PER_DAY;
+            let day = (i128::from(t) + offset).div_euclid(NANOS_PER_DAY);
             let is_start = match prev_day {
                 None => true,
                 Some(p) => day != p,

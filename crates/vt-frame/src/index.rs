@@ -25,6 +25,9 @@ pub struct PanelIndex {
     pub dt_rows: Vec<usize>,
     /// Datetime of every row.
     pub times: Vec<DateTimeNs>,
+    /// Nanoseconds added to a UTC bar end to place it in the trading day of the panel's
+    /// profile (`0`: the UTC day). `ta.session_start` reads it.
+    pub day_offset_ns: i64,
 }
 
 impl PanelIndex {
@@ -63,6 +66,7 @@ impl PanelIndex {
             dt_offsets,
             dt_rows: order,
             times: times.iter().take(n).copied().collect(),
+            day_offset_ns: 0,
         }
     }
 

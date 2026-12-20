@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 
 use polars::prelude::*;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone as _, Utc};
+use chrono_tz::OffsetComponents;
 
 use crate::calendar::TradingCalendar;
 use crate::error::{VtError, VtResult};
 use crate::profile::MarketProfile;
+use crate::schedule::parse_timezone;
 use crate::schema::{
     COL_ADJ_FACTOR, COL_CLOSE, COL_DATETIME, COL_HIGH, COL_LOW, COL_OPEN, COL_SYMBOL, COL_VOLUME,
     REQUIRED_COLUMNS,
@@ -250,6 +252,24 @@ pub fn ns_from_epoch_parts(days: i64, seconds: i64, micros: i64) -> Option<DateT
         .checked_mul(1_000_000)?
         .checked_add(micros)?
         .checked_mul(1_000)
+}
+
+/// 2024-01-01T00:00:00Z in seconds: the instant whose standard offset is a zone's day offset.
+const DAY_OFFSET_AT: i64 = 1_704_067_200;
+
+/// Nanoseconds from the UTC day to the trading day of `profile`, for
+/// `vt_frame::DataFrame::with_day_offset`: the standard UTC offset (daylight saving time
+/// left out) of the profile's time zone on 2024-01-01, so one fixed offset for the whole panel.
+/// Asia/Ho_Chi_Minh gives 7 h, America/New_York -5 h and UTC 0. A time zone that does not parse
+/// is a `ConfigError`.
+pub fn day_offset_ns(profile: &MarketProfile) -> VtResult<i64> {
+    let zone = parse_timezone(&profile.timezone)?;
+    let at = DateTime::from_timestamp(DAY_OFFSET_AT, 0)
+        .ok_or_else(|| VtError::internal("the day offset instant is out of range"))?;
+    zone.offset_from_utc_datetime(&at.naive_utc())
+        .base_utc_offset()
+        .num_nanoseconds()
+        .ok_or_else(|| VtError::internal("a time zone offset is out of range"))
 }
 
 /// Checks the panel contract (Spec 03, sections 1.1 and 1.2) and returns `DataError` naming the
@@ -1706,6 +1726,25 @@ mod tests {
             *time += H * (i.min(51) as i64 - 49);
         }
         assert_eq!(only(&found(&frame(&few), None), "mixed_interval"), vec![]);
+    }
+
+    #[test]
+    fn the_day_offset_is_the_standard_offset_of_the_profile_zone() {
+        let mut profile = calendar_profile(&["00:00-24:00"], "1111111", &[]);
+        // standard time: no daylight saving in New York's or Sydney's offset
+        for (zone, minutes) in [
+            ("UTC", 0),
+            ("Asia/Ho_Chi_Minh", 7 * 60),
+            ("America/New_York", -5 * 60),
+            ("Australia/Sydney", 10 * 60),
+            ("Asia/Kolkata", 5 * 60 + 30),
+        ] {
+            profile.timezone = zone.to_owned();
+            let want = minutes * 60 * NANOS_PER_SECOND;
+            assert_eq!(day_offset_ns(&profile).unwrap(), want, "{zone}");
+        }
+        profile.timezone = "Mars/Olympus".to_owned();
+        assert_eq!(day_offset_ns(&profile).unwrap_err().kind, ErrorKind::Config);
     }
 
     #[test]
