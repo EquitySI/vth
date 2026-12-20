@@ -43,7 +43,7 @@ pub fn tema(data: &[f64], span: usize) -> Vec<f64> {
 /// Triangular moving average: an SMA of an SMA with window lengths `(w/2, w/2 + 1)` for an even
 /// window and `((w + 1) / 2, (w + 1) / 2)` for an odd one.
 pub fn trima(data: &[f64], window: usize) -> Vec<f64> {
-    let (w1, w2) = if window % 2 == 0 {
+    let (w1, w2) = if window.is_multiple_of(2) {
         (window / 2, window / 2 + 1)
     } else {
         (window.div_ceil(2), window.div_ceil(2))
