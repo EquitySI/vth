@@ -69,6 +69,7 @@ export function useBotsAdmin(onChanged: () => void): { manage: BotsManage; dialo
         />
       ),
       newDepartment: () => <Button icon="plus" variant="secondary" label="New department" popup="dialog" onPress={() => setOpen({ kind: "newDepartment" })} />,
+      askDelete: (bot) => setOpen(bot.kind === "father" ? null : { kind: "deleteBot", bot }),
     }),
     [],
   );
@@ -92,7 +93,7 @@ interface DialogProps {
 
 /** Delete bot: the folder moves to `bots/.trash` and the chats stay; "Delete for good" adds `--purge`. The text under the title says
  * what the box ticked or not does. */
-export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: BotListItem }) {
+export function DeleteBotDialog({ bot, onClose, onDone }: DialogProps & { bot: Pick<BotListItem, "id" | "name"> }) {
   const [purge, setPurge] = useState(false);
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);

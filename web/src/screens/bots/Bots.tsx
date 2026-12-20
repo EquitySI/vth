@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useReducer, useState } from "react";
 import type { BotsApi } from "../../design/contract/bots";
+import { useDevice } from "../../design/primitives";
 import { toErrorView, useResource } from "../shared/resource";
+import { Agents } from "./Agents";
 import { BotsView } from "./BotsView";
 import type { BotsManage } from "./manage";
 import { botsReducer, initialBotsUi, inputOf, type BotChange } from "./bots";
@@ -34,7 +36,16 @@ export function botAddress(id: string): string {
   return `/agents/${encodeURIComponent(id)}`;
 }
 
-export function Bots({ api, now, navigate, compact, active, askNew, onNewClosed, onNewChat, refreshMs, manage, version = 0 }: BotsProps) {
+/** The PC draws the Agents table (UX11-34); the phone and the tablet keep their own list. */
+export function Bots(props: BotsProps) {
+  const { platform } = useDevice();
+  if (platform === "pc" && !props.compact) {
+    return <Agents now={props.now} navigate={props.navigate} askNew={props.askNew} onNewClosed={props.onNewClosed} manage={props.manage} version={props.version} refreshMs={props.refreshMs} />;
+  }
+  return <AppList {...props} />;
+}
+
+function AppList({ api, now, navigate, compact, active, askNew, onNewClosed, onNewChat, refreshMs, manage, version = 0 }: BotsProps) {
   const list = useResource((signal) => api.list(signal), {
     now,
     isEmpty: (view) => view.items.every((bot) => bot.kind === "father"),

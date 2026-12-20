@@ -1,0 +1,144 @@
+.trigger {
+  align-items: center;
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-lg);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-3);
+  padding: 0;
+  position: relative;
+}
+
+.trigger:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.trigger:disabled {
+  cursor: default;
+}
+
+/* The pencil sits on the lower end corner of the picture. */
+.badge {
+  align-items: center;
+  background: var(--color-bg-surface);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  height: 20px;
+  inset-block-end: -4px;
+  inset-inline-start: 40px;
+  justify-content: center;
+  position: absolute;
+  width: 20px;
+}
+
+.badge[data-size="72"] {
+  inset-inline-start: 56px;
+}
+
+.badge[data-size="40"],
+.badge[data-size="32"] {
+  inset-inline-start: 22px;
+}
+
+.caption {
+  color: var(--color-text-link);
+  padding-inline-start: var(--space-3);
+}
+
+.panel {
+  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 360px;
+  padding: var(--space-3);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.heading {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.choice {
+  background: none;
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  display: inline-flex;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 2px;
+}
+
+.choice[aria-checked="true"] {
+  border-color: var(--color-border-focus);
+}
+
+.choice:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.native {
+  display: none;
+}
+
+.error {
+  align-items: center;
+  color: var(--color-status-danger);
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-1);
+}
+
+/* The crop step: the square that is kept, at 200 px, with the picture moved under it. */
+.view {
+  background: var(--color-bg-canvas);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: grab;
+  height: 200px;
+  overflow: hidden;
+  position: relative;
+  touch-action: none;
+  width: 200px;
+}
+
+.view:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.image {
+  max-width: none;
+  pointer-events: none;
+  position: absolute;
+  user-select: none;
+}
+
+.zoom {
+  align-items: center;
+  display: flex;
+  font-size: var(--font-size-sm);
+  gap: var(--space-2);
+}

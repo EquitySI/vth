@@ -217,11 +217,11 @@ describe("the Skills tab", () => {
     ]);
   });
 
-  it("counts each source chip and the skills in use", () => {
+  it("counts each source chip and the skills on, of the ones not hidden", () => {
     const counts = skillCounts(rows);
-    expect(counts).toEqual({ all: 5, own: 2, shared: 2, builtin: 1, used: 3 });
-    expect(countsLine(counts, 12)).toBe("3 of 5 skills in use. Shared 12 of 50.");
-    expect(countsLine(counts, null)).toBe("3 of 5 skills in use.");
+    expect(counts).toEqual({ all: 5, own: 2, shared: 2, builtin: 1, used: 3, on: 3, usable: 4 });
+    expect(countsLine(counts, 12)).toBe("3 of 4 skills on. Shared 12 of 50.");
+    expect(countsLine(counts, null)).toBe("3 of 4 skills on.");
   });
 
   it("filters by the source chip and the search, own first", () => {

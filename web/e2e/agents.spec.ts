@@ -1,9 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
-// The agents screens (UX-08j): the agent's page and its tabs in the address, Settings' harnesses each drawn with its own
-// mark and state, New session with a harness, the Skills tab's Install box and the confirm card of a shared skill, the
-// chat composer's slash menu, and the Agent Dock's width on the sidebar's separator. Everything runs on the real server;
+// The agents screens (UX-08j, UX11-34, UX11-35): the agent's page and its tabs in the address, the harness in its header,
+// Settings' inline form, New session with a harness, Sessions' search and Renew Home, the Skills tab's switch, Install box
+// and the confirm card of a shared skill, the Agents list, hiring and the avatar, the chat composer's slash menu, and the
+// Agent Dock's width on the sidebar's separator. Everything runs on the real server;
 // `make web-e2e` turns every harness off except a fake `claude`.
 
 // The bot the dock and chat specs talk to (fake claude); the page tests make their own bot and remove it after.
@@ -37,11 +38,12 @@ test.describe("the agent's page", () => {
     await clean(request);
   });
 
-  test("agents: five tabs in the address, Settings' harnesses with their marks, and New session with the one picked", async ({ page, request }) => {
+  test("agents: five tabs in the address, the harness in the header, Settings' inline form, and New session with the one picked", async ({ page, request }) => {
     await page.goto(`/agents/${AGENT}`);
     await expect(page.getByRole("heading", { name: AGENT_NAME, level: 1 })).toBeVisible();
     await expect(tabs(page).getByRole("tab")).toHaveText([/^Home/, /^Sessions/, /^Schedules/, /^Skills/, /^Settings/]);
-    await expect(page.getByRole("img", { name: "Answers with claude" })).toHaveAttribute("data-harness", "claude");
+    await expect(page.getByRole("button", { name: /^Harness: claude/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Needs you", level: 2 })).toBeVisible();
 
     for (const [name, tab] of [["Schedules", "schedules"], ["Skills", "skills"], ["Sessions", "sessions"], ["Settings", "settings"]] as const) {
       await tabs(page).getByRole("tab", { name: new RegExp(`^${name}`) }).click();
@@ -50,26 +52,43 @@ test.describe("the agent's page", () => {
     await tabs(page).getByRole("tab", { name: "Home" }).click();
     await expect(page).toHaveURL(new RegExp(`/agents/${AGENT}$`));
 
-    // Settings: every provider with its own mark; the fake claude is ready and the agent's own, the others are off.
+    // Settings: the inline form saves only what changed; Revert puts back what was typed.
     await page.goto(`/agents/${AGENT}?tab=settings`);
-    const harnesses = page.getByRole("list", { name: "Harnesses" });
-    const claude = harnesses.getByRole("listitem").filter({ has: page.locator('[data-harness="claude"]') });
-    await expect(claude.getByText("Its harness")).toBeVisible();
-    const codex = harnesses.getByRole("listitem").filter({ has: page.locator('[data-harness="codex"]') });
-    await expect(codex.getByText("Not available")).toBeVisible();
-    await expect(codex.getByRole("button", { name: /Use/ })).toHaveCount(0);
+    const what = page.getByRole("textbox", { name: "What it does" });
+    await what.fill("Checks the fees every week.");
+    await page.getByRole("button", { name: "Revert" }).click();
+    await expect(what).toHaveValue("");
+    await what.fill("Checks the fees every week.");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    expect((await data<{ description: string }>(request, ["bots", "show", "--", AGENT])).description).toBe("Checks the fees every week.");
 
-    // Sessions: New session lists the providers, the ones not ready cannot be picked, and claude starts a chat of the agent.
-    await page.goto(`/agents/${AGENT}?tab=sessions`);
+    // New session lists the harnesses, the ones not ready cannot be picked, and claude starts a session of the agent.
     // The page's button; the Agent Dock has a New session of its own.
-    await page.getByRole("tabpanel").getByRole("button", { name: "New session" }).click();
-    await expect(page.getByRole("menuitem", { name: /Codex/ })).toBeDisabled();
-    await expect(page.getByRole("menuitem", { name: /Codex/ })).toContainText("Not available: turned off in Settings");
-    await page.getByRole("menuitem", { name: /Claude/ }).click();
+    await page.getByRole("main").getByRole("button", { name: "New session" }).click();
+    await expect(page.getByRole("menuitem", { name: /codex/i })).toHaveAttribute("aria-disabled", "true");
+    await page.getByRole("menuitem", { name: /claude/i }).click();
     await expect(page).toHaveURL(/\/chat\?session=/);
     const id = new URL(page.url()).searchParams.get("session")!;
     const made = await data<{ session: { bot_id: string; harness: string } }>(request, ["chat", "sessions", "show", "--", id]);
     expect(made.session).toMatchObject({ bot_id: AGENT, harness: "claude" });
+  });
+
+  test("agents: Sessions searches the sessions and Renew Home starts a new Home after asking", async ({ page, request }) => {
+    const before = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
+    await page.goto(`/agents/${AGENT}?tab=sessions`);
+    const list = page.getByRole("list", { name: `Sessions of ${AGENT_NAME}` });
+    await expect(list.getByText("Home", { exact: true }).first()).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search sessions" }).fill("nothing like it");
+    await expect(page.getByText("No session matches")).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search sessions" }).fill("");
+
+    await page.getByRole("main").getByRole("button", { name: "Renew Home" }).click();
+    const ask = page.getByRole("dialog", { name: `Renew the Home session of ${AGENT_NAME}?` });
+    await ask.getByRole("button", { name: "Renew Home" }).click();
+    await expect(page.getByText(`The Home session of ${AGENT_NAME} is renewed.`)).toBeVisible();
+    const after = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
+    expect(after.session.id).not.toBe(before.session.id);
   });
 
   test("agents: the Skills tab writes the install prompt, shares a skill after its card, and deletes the shared one after asking", async ({ page, request }) => {
@@ -77,6 +96,15 @@ test.describe("the agent's page", () => {
     await page.goto(`/agents/${AGENT}?tab=skills`);
     const list = page.getByRole("list", { name: "Skills" });
     await expect(list.getByText(SKILL, { exact: true }).first()).toBeVisible();
+
+    // The switch turns the skill off for this agent only.
+    const own = list.getByRole("switch", { name: SKILL });
+    await expect(own).toBeChecked();
+    await own.click();
+    await expect(own).not.toBeChecked();
+    await expect.poll(async () => (await data<{ items: { name: string; enabled: boolean }[] }>(request, ["bots", "skills", "list", AGENT])).items.find((item) => item.name === SKILL)?.enabled).toBe(false);
+    await own.click();
+    await expect(own).toBeChecked();
 
     // Install: a name, and the prompt to send to the agent.
     await page.getByRole("textbox", { name: "Skill name" }).fill("fee-check");
@@ -103,6 +131,102 @@ test.describe("the agent's page", () => {
     expect((await data<{ items: { name: string }[] }>(request, ["bots", "shared-skills", "list"])).items.map((item) => item.name)).not.toContain(SKILL);
     // The agent's own copy stays.
     expect((await data<{ items: { name: string }[] }>(request, ["bots", "skills", "list", AGENT])).items.map((item) => item.name)).toContain(SKILL);
+  });
+});
+
+// The Agents list (UX11-34): the table with each agent's status, the selection bar's Turn off, Hire with a template's
+// harness, and New agent with a picture cropped to PNG in the browser, which `bots avatar --read` gives back.
+const HIRED = "paper-trader";
+const PICTURED = "picture-e2e";
+// A 4x4 red PNG: the browser reads it, crops it and draws a new PNG.
+const RED_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test.describe("the agents list", () => {
+  const cleanList = async (request: APIRequestContext) => {
+    await clean(request);
+    for (const id of [HIRED, PICTURED]) {
+      await cli(request, ["bots", "delete", "--purge", "--", id]).catch(() => undefined);
+    }
+  };
+
+  test.beforeEach(async ({ request }) => {
+    await cleanList(request);
+    await data(request, ["bots", "create", "--name", AGENT_NAME, "--harness", "claude"]);
+  });
+
+  test.afterEach(async ({ request }) => {
+    await cleanList(request);
+  });
+
+  test("agents: the table finds an agent, and the selection bar turns it off and on", async ({ page, request }) => {
+    await page.goto("/agents");
+    const table = page.getByRole("table", { name: "Agents" });
+    await expect(table.getByRole("button", { name: `Open ${AGENT_NAME}` })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search agents" }).fill("Agent E2E");
+    await expect(table.getByRole("row")).toHaveCount(2);
+    const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: `Open ${AGENT_NAME}` }) });
+    await expect(row.getByText("Idle", { exact: true })).toBeVisible();
+
+    await row.getByRole("checkbox", { name: `Select ${AGENT_NAME}` }).check();
+    const bar = page.getByRole("toolbar", { name: "Selected rows" });
+    await expect(bar.getByText("1 selected")).toBeVisible();
+    await bar.getByRole("button", { name: "Turn off" }).click();
+    await expect(row.getByText("Off", { exact: true })).toBeVisible();
+    expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", AGENT])).enabled).toBe(false);
+
+    await row.getByRole("checkbox", { name: `Select ${AGENT_NAME}` }).check();
+    await bar.getByRole("button", { name: "Turn on" }).click();
+    await expect(row.getByText("Idle", { exact: true })).toBeVisible();
+    expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", AGENT])).enabled).toBe(true);
+  });
+
+  test("agents: Hire from templates hires the role picked on its own harness, and a role not available says why", async ({ page, request }) => {
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "Hire from templates" }).click();
+    await expect(page.getByRole("heading", { name: "Hire from templates", level: 2 })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Compliance" })).toContainText("Not available yet");
+
+    await page.getByRole("button", { name: "Pick one" }).click();
+    await page.getByRole("button", { name: /Paper Trader/, pressed: false }).click();
+    await page.getByRole("toolbar", { name: "Selected rows" }).getByRole("button", { name: "Hire 1" }).click();
+    const dialog = page.getByRole("dialog", { name: "Hire 1 agent" });
+    await dialog.getByRole("button", { name: "Hire 1 agent" }).click();
+    await expect(page.getByRole("dialog", { name: "Team hired" })).toBeVisible();
+    await page.getByRole("button", { name: "Open the team" }).click();
+    await expect(page.getByRole("table", { name: "Agents" }).getByRole("button", { name: "Open Paper Trader" })).toBeVisible();
+
+    const hired = await data<{ name: string; template: string | null; harness: { name: string } }>(request, ["bots", "show", "--", HIRED]);
+    expect(hired).toMatchObject({ name: "Paper Trader", template: HIRED, harness: { name: "claude" } });
+  });
+
+  test("agents: New agent says a taken name, and keeps a picture cropped to PNG in the browser", async ({ page, request }) => {
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New agent" });
+    await dialog.getByRole("radio", { name: "Blank" }).click();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await name.fill(AGENT_NAME.toLowerCase());
+    await expect(dialog.getByText("An agent with this name already exists. Pick another name.")).toBeVisible();
+    await name.fill("Picture E2E");
+
+    await dialog.getByRole("button", { name: "Change the avatar of Picture E2E" }).click();
+    await dialog.getByLabel("Picture file").setInputFiles({ name: "red.png", mimeType: "image/png", buffer: RED_PNG });
+    await expect(dialog.getByRole("group", { name: "Crop the picture" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Use this picture" }).click();
+    await name.press("Control+Enter");
+
+    await expect(page).toHaveURL(new RegExp(`/agents/${PICTURED}\\?created=1$`));
+    const avatar = await data<{ picture: { mime: string; base64: string } | null }>(request, ["bots", "avatar", "--read", "--", PICTURED]);
+    expect(avatar.picture?.mime).toBe("image/png");
+    expect(Buffer.from(avatar.picture?.base64 ?? "", "base64").subarray(1, 4).toString()).toBe("PNG");
+
+    await page.goto("/agents");
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Open Picture E2E" }) });
+    await expect(row.locator("img[src^='data:image/png;base64,']")).toHaveCount(1);
   });
 });
 

@@ -130,12 +130,11 @@ test("the bot's page and the dock's gear open the same Settings dialog with the 
     const fromDock = await engineLists(page, await openConfig(page, /Same Dialog E2E/));
     await page.keyboard.press("Escape");
 
-    // The bot's page.
-    await page.goto(`/agents/${id}`);
-    const settings = page.getByRole("button", { name: "Settings", exact: true });
-    await expect(settings).toBeEnabled();
-    await settings.click();
+    // The bot's page: Settings, Profile, Edit opens the dialog; its General tab holds the lists.
+    await page.goto(`/agents/${id}?tab=profile`);
+    await page.getByRole("button", { name: /^Edit/ }).first().click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("tab", { name: "General" }).click();
     await expect(dialog.getByTestId("config-template")).toBeVisible();
     const fromPage = await engineLists(page, dialog);
 

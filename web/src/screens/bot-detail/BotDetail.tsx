@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import type { BotFilesView, BotProfile, BotsApi, BotsEvent, BotView, MemoryText } from "../../design/contract/bots";
 import { useDevice } from "../../design/primitives";
 import type { RunsBoard, SchedulesApi } from "../../design/contract/schedules";
@@ -6,7 +7,19 @@ import { chatSessionNew } from "../../api/chat";
 import { askInDock } from "../../components/dock/dockAsk";
 import { useHarnessRows } from "../chat/useSlash";
 import { guard } from "../runs/client";
-import { runsAddress } from "../schedules/addresses";
+import { runsAddress, scheduleAddress } from "../schedules/addresses";
+import { base64Of } from "../../components/bots/avatarImage";
+import type { AvatarValue } from "../../components/bots/AvatarField";
+import { artOf, harnessIdOf, statusOf } from "../bots/agentsData";
+import type { RenewUi } from "../bots/agents";
+import { providerRowsOf } from "../bots/Agents";
+import { botsChanged } from "../bots/changed";
+import { canAnswer, availabilityText } from "../chat/providers";
+import { formatDate } from "../shared/format";
+import { changesOf as agentChanges, type Draft } from "./agentPage";
+import { useAgentPage } from "./useAgentPage";
+import type { AgentPcProps } from "./AgentPageView";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAddressSync } from "../shared/addressSync";
 import { toErrorView, useResource } from "../shared/resource";
 import { BotDetailView, type BotChange } from "./BotDetailView";
@@ -25,7 +38,8 @@ import {
 
 // The container of S-22: loads the bot (and, on the PC, its profile), the open memory file and the open folder,
 // applies the chats that are added while the page is open, and runs the settings popup's Save, Reload and
-// Overwrite. It gets the API and the clock as props, so it never imports a mock.
+// Overwrite. On the PC it also runs the page of UX11-35: the Settings form's Save and Revert, Renew Home, the avatar,
+// the harness menu, Turn off or on and Delete. It gets the API and the clock as props, so it never imports a mock.
 
 const NO_RUNS: RunsBoard = { range: "7d", from: "", to: "", now: "", schedules: [], runs: [], upcoming: [], more: false, bots: [] };
 
@@ -74,6 +88,22 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
   // The providers of New session and of Settings' Harness card: the PC's only (the app has neither).
   const rows = useHarnessRows(pc);
   const { patch } = show;
+  const page = useAgentPage(id, schedules, now, pc, refreshMs);
+  const queryClient = useQueryClient();
+  // `/agents/<id>?created=1` (and `&avatar=refused`): the agent was just made from the list. The address says only that
+  // the picture was refused, never in words a link could choose.
+  const location = useLocation();
+  const [arrival, setArrival] = useState(() => {
+    const query = new URLSearchParams(location.search);
+    return { created: query.get("created") === "1", avatar: query.get("avatar") === "refused" };
+  });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveRefusal, setSaveRefusal] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [renew, setRenew] = useState<RenewUi | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // A memory file or a folder was picked: ask for it, keeping what is shown until it arrives.
   const memoryKey = useRef(openMemory);
@@ -165,6 +195,110 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
 
   const settings = ui.settings;
   const home = view ? sessionsOf(view.sessions).find((session) => session.home) : undefined;
+
+  const newSession = (harness: string) => {
+    setRefusal(null);
+    return guard(() => chatSessionNew({ bot: id, harness }), "chat sessions new").then(
+      (session) => navigate(`/chat?session=${encodeURIComponent(session.id)}`),
+      (error: unknown) => setRefusal({ what: "session", message: toErrorView(error).message }),
+    );
+  };
+  const useHarness = (harness: string) => {
+    setRefusal(null);
+    // Another harness has its own models: the model the agent had is cleared with it.
+    return api.saveProfile(id, { general: { harness, model: null } }).then(
+      () => {
+        show.refresh();
+        profile.refresh();
+      },
+      (error: unknown) => setRefusal({ what: "harness", message: toErrorView(error).message }),
+    );
+  };
+
+  const bot = view?.bot;
+  const agent: AgentPcProps | undefined =
+    pc && bot
+      ? {
+          page,
+          status: statusOf({ enabled: bot.enabled, replying: page.extras?.bot?.replying ?? false, paused: page.extras?.bot?.paused ?? false }),
+          avatar: { art: artOf(bot.name, page.extras?.face ?? null), picture: page.extras?.face?.src ?? null } satisfies AvatarValue,
+          harnesses: rows.flatMap((row) => {
+            const harness = harnessIdOf(row.name);
+            return harness ? [{ id: harness, name: row.display_name || row.name, ready: canAnswer(row), reason: canAnswer(row) ? null : availabilityText(row) }] : [];
+          }),
+          providers: providerRowsOf(rows),
+          draft,
+          saving,
+          saved,
+          refusal: saveRefusal,
+          onDraft: (change) => {
+            setSaved(false);
+            setDraft((earlier) => ({ ...(earlier ?? { name: bot.name, description: bot.description, harness: bot.harness.name, model: bot.harness.model, effort: bot.harness.reasoning }), ...change }));
+          },
+          onSave: () => {
+            if (!draft || saving) {
+              return;
+            }
+            setSaving(true);
+            setSaveRefusal(null);
+            api.saveProfile(id, agentChanges(bot, draft)).then(
+              () => {
+                setSaving(false);
+                setSaved(true);
+                setDraft(null);
+                show.refresh();
+                profile.refresh();
+                page.refreshExtras();
+              },
+              (error: unknown) => {
+                setSaving(false);
+                setSaveRefusal(toErrorView(error).message);
+              },
+            );
+          },
+          onRevert: () => {
+            setDraft(null);
+            setSaved(false);
+            setSaveRefusal(null);
+          },
+          query,
+          onQuery: setQuery,
+          renew,
+          until: formatDate(now()),
+          onAskRenew: () => setRenew({ id, phase: "confirm", message: null }),
+          onConfirmRenew: () => {
+            setRenew({ id, phase: "renewing", message: null });
+            page.renewHome().then(
+              () => {
+                setRenew(null);
+                page.setNotice(`The Home session of ${bot.name} is renewed.`);
+                show.refresh();
+              },
+              (error: unknown) => setRenew({ id, phase: "failed", message: toErrorView(error).message }),
+            );
+          },
+          onCloseRenew: () => setRenew(null),
+          deleting,
+          onAskDelete: () => setDeleting(true),
+          onCloseDelete: () => setDeleting(false),
+          onDeleted: () => {
+            setDeleting(false);
+            botsChanged(queryClient);
+            navigate("/agents");
+          },
+          created: arrival.created,
+          avatarProblem: arrival.avatar,
+          onDismissCreated: () => setArrival({ created: false, avatar: false }),
+          onAvatar: (value) => page.setAvatar(value.picture ? { png: base64Of(value.picture) } : { style: value.art.style, tint: value.art.tint ?? null }),
+          onHarness: (harness) => void useHarness(harness),
+          onNewSession: (harness) => void newSession(harness),
+          onChat: () => navigate(`/chat?${home ? "session" : "bot"}=${encodeURIComponent(home ? home.id : id)}`),
+          onOpenSession: (sessionId) => navigate(`/chat?session=${encodeURIComponent(sessionId)}`),
+          onOpenSchedule: (schedule) => navigate(scheduleAddress(id, schedule)),
+          onAllSchedules: () => navigate("/schedules"),
+          onTurn: (on) => void enable(on).then(() => page.refreshExtras()),
+        }
+      : undefined;
   return (
     <BotDetailView
       schedules={schedules}
@@ -210,28 +344,9 @@ export function BotDetail({ api, schedules, now, navigate, id, onBack, place, on
         onOverwrite: (file) => (settings ? write(overwriteChanges(settings, file), false) : undefined),
       }}
       hosted={renderSettings && hosted && view ? renderSettings({ bot: view.bot, tab: hosted.tab, onClose: closeHosted }) : null}
-      rows={rows}
       refusal={refusal}
-      onNewSession={(harness) => {
-        setRefusal(null);
-        return guard(() => chatSessionNew({ bot: id, harness }), "chat sessions new").then(
-          (session) => navigate(`/chat?session=${encodeURIComponent(session.id)}`),
-          (error: unknown) => setRefusal({ what: "session", message: toErrorView(error).message }),
-        );
-      }}
-      onUseHarness={(harness) => {
-        setRefusal(null);
-        // Another harness has its own models: the model the agent had is cleared with it.
-        return api.saveProfile(id, { general: { harness, model: null } }).then(
-          () => {
-            show.refresh();
-            profile.refresh();
-          },
-          (error: unknown) => setRefusal({ what: "harness", message: toErrorView(error).message }),
-        );
-      }}
-      onAllSchedules={() => navigate("/schedules")}
       onAskNow={(prompt) => askInDock({ bot: id, draft: prompt })}
+      agent={agent}
     />
   );
 }

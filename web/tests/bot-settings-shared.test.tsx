@@ -82,7 +82,7 @@ async function openFromPage() {
   render(
     <QueryClientProvider client={client()}>
       <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
-        <MemoryRouter initialEntries={["/agents/analyst"]}>
+        <MemoryRouter initialEntries={["/agents/analyst?tab=profile"]}>
           <Routes>
             <Route path="/agents/:id" element={<BotWorkspace />} />
           </Routes>
@@ -90,10 +90,11 @@ async function openFromPage() {
       </DeviceProvider>
     </QueryClientProvider>,
   );
-  const button = await screen.findByRole("button", { name: "Settings" });
-  await waitFor(() => expect(button).not.toBeDisabled());
-  fireEvent.click(button);
-  return screen.findByRole("dialog");
+  // The page opens the dialog from Settings, Profile, Edit; its General tab holds the harness's lists.
+  fireEvent.click((await screen.findAllByRole("button", { name: /^Edit/ }))[0]!);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("tab", { name: "General" }));
+  return dialog;
 }
 
 afterEach(() => {

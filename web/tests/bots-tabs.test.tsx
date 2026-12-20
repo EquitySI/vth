@@ -17,8 +17,8 @@ import {
 } from "./fixtures/bots";
 import { FIXTURE_SCHEDULES_BOARD } from "./fixtures/schedules";
 
-// The bot workspace (Spec 16 section 18.22, Spec 39 section 8): the design's page over `bots show`, `bots profile show`,
-// the memory and files commands and the bot's runs. Each editor loads and saves through its command as built.
+// The bot workspace (Spec 16 section 18.22, Spec 39 section 8, UX11-35): the design's page over `bots show`, `bots profile
+// show`, the memory and files commands and the bot's runs. Each editor loads and saves through its command as built.
 
 const ok = <T,>(data: T): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
@@ -155,18 +155,31 @@ function renderWorkspace(initial = "/agents/analyst", options: Options = {}, pla
   return { invalidate };
 }
 
-const loaded = () => screen.findByRole("heading", { name: "Analyst" });
+const loaded = () => screen.findByRole("heading", { name: "Analyst", level: 1 });
 
-// Settings is the dock's dialog, shared with the page (one dialog for both): it reads the profile itself.
-async function openSettings(name = "Analyst", title = name) {
-  await screen.findByRole("heading", { name });
-  const button = await screen.findByRole("button", { name: "Settings" });
-  await waitFor(() => expect(button).not.toBeDisabled());
-  fireEvent.click(button);
+// Settings is the dock's dialog, shared with the page (one dialog for both): it reads the profile itself. The page opens
+// it from Settings, Profile, Edit; `general` moves to its General tab.
+async function openSettings(name = "Analyst", title = name, general = false) {
+  await screen.findByRole("heading", { name, level: 1 });
+  fireEvent.click(await screen.findByRole("tab", { name: /^Settings/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Profile" }));
+  const edit = (await screen.findAllByRole("button", { name: /^Edit/ }))[0]!;
+  fireEvent.click(edit);
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("heading", { name: /^Bot settings: / })).toHaveTextContent(title);
-  await within(dialog).findByTestId("config-template");
+  if (general) {
+    fireEvent.click(await within(dialog).findByRole("tab", { name: "General" }));
+    await within(dialog).findByTestId("config-template");
+  } else {
+    await within(dialog).findByRole("textbox", { name: /AGENTS\.md|SOUL\.md|MEMORY\.md/ });
+  }
   return dialog;
+}
+
+/** The "..." menu beside the title: Turn off or Turn on. */
+async function turn(word: "Turn off" | "Turn on") {
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(word) }));
 }
 
 afterEach(() => {
@@ -219,31 +232,22 @@ describe("the workspace's first read", () => {
   });
 });
 
-describe("the overview: chats and latest runs", () => {
-  it("lists the chats, Home first, then the newest, and opens one in Chat", async () => {
+describe("Home and the runs", () => {
+  it("lists the latest sessions, the newest first, and opens one in Chat", async () => {
     renderWorkspace();
     await loaded();
-    const chats = await screen.findByRole("list", { name: "Chats" });
-    const titles = within(chats).getAllByRole("listitem").map((item) => within(item).getAllByText(/^(Home|Weekly digest run|Old thoughts)$/)[0]?.textContent);
-    expect(titles).toEqual(["Home", "Weekly digest run", "Old thoughts"]);
-    expect(within(chats).getByText("always kept · renew only")).toBeInTheDocument();
-    expect(within(chats).getByText("Scheduled")).toBeInTheDocument();
+    const latest = await screen.findByRole("list", { name: "Latest sessions" });
+    const titles = within(latest).getAllByRole("listitem").map((item) => within(item).getAllByText(/^(Home|Weekly digest run|Old thoughts)$/)[0]?.textContent);
+    expect(titles).toEqual(["Weekly digest run", "Home", "Old thoughts"]);
+    expect(within(latest).getByText("Scheduled")).toBeInTheDocument();
     expect(callsOf("chat", "sessions", "list")[0]?.argv).toEqual(["chat", "sessions", "list", "--bot", "analyst", "--limit", "100"]);
 
-    fireEvent.click(within(chats).getAllByRole("button", { name: /Open this chat/ })[1]!);
+    fireEvent.click(within(latest).getByRole("button", { name: /Weekly digest run/ }));
     expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_new");
   });
 
-  it("opens the Home chat from the Chat button", async () => {
-    renderWorkspace();
-    await loaded();
-    await screen.findByRole("list", { name: "Chats" });
-    fireEvent.click(screen.getByRole("button", { name: "Chat with Analyst" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat?session=s_home");
-  });
-
-  it("lists the bot's latest runs from the board of the last 7 days, each opening its chat", async () => {
-    renderWorkspace();
+  it("lists the bot's latest runs under its schedules, from the board of the last 7 days, each opening its chat", async () => {
+    renderWorkspace("/agents/analyst?tab=schedules");
     const table = await screen.findByRole("region", { name: "Schedule runs" });
     expect(callsOf("bots", "schedules", "board")[0]?.argv).toEqual(["bots", "schedules", "board", "--range", "7d", "--bot", "analyst"]);
     expect(within(table).getByText("Weekly digest")).toBeInTheDocument();
@@ -256,30 +260,28 @@ describe("the overview: chats and latest runs", () => {
   });
 
   it("links to every run and schedule of the bot", async () => {
-    renderWorkspace();
+    renderWorkspace("/agents/analyst?tab=schedules");
     fireEvent.click(await screen.findByRole("button", { name: "All runs and schedules" }));
     expect(screen.getByTestId("location")).toHaveTextContent("/schedules/runs?range=7d&bot=analyst");
   });
 
-  it("loads the runs on their own: a refused board does not touch the chats", async () => {
-    renderWorkspace("/agents/analyst", { answer: (argv) => (starts(argv, "bots", "schedules", "board") ? fail("SCHEDULE_INVALID", "the board is busy") : undefined) });
+  it("loads the runs on their own: a refused board does not touch the page", async () => {
+    renderWorkspace("/agents/analyst?tab=schedules", { answer: (argv) => (starts(argv, "bots", "schedules", "board") ? fail("SCHEDULE_INVALID", "the board is busy") : undefined) });
     expect(await screen.findByText("The runs did not load")).toBeInTheDocument();
     expect(screen.getByText("the board is busy")).toBeInTheDocument();
-    expect(await screen.findByRole("list", { name: "Chats" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Agent" })).toBeInTheDocument();
   });
 
-  it("says who the bot is: its department, role, harness and template, with no id in the title", async () => {
+  it("says who the bot is: its department and its harness and model, with no id in the title", async () => {
     renderWorkspace();
     await loaded();
     expect(screen.getByText("Research (head)")).toBeInTheDocument();
-    expect(await screen.findByText("Head of its department")).toBeInTheDocument();
-    expect(screen.getByText("claude · sonnet")).toBeInTheDocument();
-    expect(screen.getByText("quant-researcher")).toBeInTheDocument();
+    expect(await screen.findByText("sonnet")).toBeInTheDocument();
     expect(screen.queryByText("@analyst")).not.toBeInTheDocument();
   });
 
   it("shows how full the memory is and warns over its limit", async () => {
-    renderWorkspace("/agents/analyst", { bot: { ...FIXTURE_BOT_ANALYST, stats: { ...FIXTURE_BOT_ANALYST.stats, memory_bytes: 1_200_000, over_limit: true } } });
+    renderWorkspace("/agents/analyst?tab=memory", { bot: { ...FIXTURE_BOT_ANALYST, stats: { ...FIXTURE_BOT_ANALYST.stats, memory_bytes: 1_200_000, over_limit: true } } });
     expect(await screen.findByText("Memory is over its limit")).toBeInTheDocument();
   });
 });
@@ -395,7 +397,7 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
 
   it("edits the general fields with `bots edit`, only the ones that changed, and names no id", async () => {
     renderWorkspace();
-    const dialog = await openSettings();
+    const dialog = await openSettings("Analyst", "Analyst", true);
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Analyst");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Senior analyst" } });
     // The fake harness lists no model, so the model is typed; a harness that lists them is picked from the list.
@@ -462,11 +464,13 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
     expect(within(dialog).getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Typed.");
   });
 
-  it("holds the chief's general fields fixed and offers it no Enable or Disable", async () => {
+  it("holds the chief's general fields fixed and offers it no Turn off or Delete", async () => {
     renderWorkspace("/agents/father", { bot: FIXTURE_FATHER as typeof FIXTURE_BOT_ANALYST });
-    await screen.findByRole("heading", { name: "Father" });
-    expect(screen.queryByRole("button", { name: /^(Enable|Disable)/ })).not.toBeInTheDocument();
-    const dialog = await openSettings("Father", "Chief of staff");
+    await screen.findByRole("heading", { name: "Father", level: 1 });
+    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+    const dialog = await openSettings("Father", "Chief of staff", true);
+    expect(screen.queryByRole("button", { name: /^Turn off/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete agent" })).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText("Name")).toBeDisabled();
     expect(within(dialog).getByLabelText("Description")).toBeDisabled();
   });
@@ -499,8 +503,8 @@ describe("the settings dialog (the dock's, shared): each editor loads and saves 
   });
 });
 
-describe("Enable and Disable", () => {
-  it("disables the bot with `bots disable`, once for a double press, and reads the page again", async () => {
+describe("Turn off and Turn on", () => {
+  it("turns the bot off with `bots disable` from the More menu, and reads the page again", async () => {
     let enabled = true;
     const { invalidate } = renderWorkspace("/agents/analyst", {
       answer: (argv) => {
@@ -513,33 +517,28 @@ describe("Enable and Disable", () => {
       },
     });
     await loaded();
-    const button = await screen.findByRole("button", { name: "Disable Analyst" });
-
-    fireEvent.click(button);
-    expect(button).toHaveAttribute("aria-busy", "true");
-    fireEvent.click(button);
+    await turn("Turn off");
 
     expect(await screen.findByText("Analyst is off")).toBeInTheDocument();
     expect(callsOf("bots", "disable")).toHaveLength(1);
     expect(callsOf("bots", "disable")[0]!.argv).toEqual(["bots", "disable", "--", "analyst"]);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
-    // The chat is closed to it until it is on again.
-    expect(screen.getByRole("button", { name: "Chat with Analyst" })).toBeDisabled();
+    // No new session until it is on again.
+    expect(screen.getByRole("button", { name: "New session" })).toBeDisabled();
   });
 
-  it("enables a bot that is off with `bots enable`, and shows what a refusal said", async () => {
+  it("turns on a bot that is off with `bots enable`, and shows what a refusal said", async () => {
     let refuse = true;
     renderWorkspace("/agents/helper", {
       bot: FIXTURE_BOT_HELPER,
       answer: (argv) => (starts(argv, "bots", "enable") && refuse ? fail("BOT_FORBIDDEN", "the harness is not ready") : undefined),
     });
-    await screen.findByText("Helper is off");
-    fireEvent.click(screen.getByRole("button", { name: "Enable Helper" }));
-    expect(await screen.findByText("Helper was not changed")).toBeInTheDocument();
-    expect(screen.getByText("the harness is not ready")).toBeInTheDocument();
+    const off = await screen.findByText("Helper is off");
+    fireEvent.click(within(off.closest("[role=status], section, div") as HTMLElement).getByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText("the harness is not ready")).toBeInTheDocument();
 
     refuse = false;
-    fireEvent.click(screen.getByRole("button", { name: "Enable Helper" }));
+    await turn("Turn on");
     await waitFor(() => expect(callsOf("bots", "enable")).toHaveLength(2));
   });
 });
@@ -557,12 +556,11 @@ describe("reading again", () => {
       },
     });
     await loaded();
-    const button = await screen.findByRole("button", { name: "Disable Analyst" });
-    fireEvent.click(button);
+    await turn("Turn off");
 
     // The old page stays while the answer is on the way: no loading part replaces it.
     await waitFor(() => expect(callsOf("bots", "show")).toHaveLength(2));
-    expect(screen.getByRole("heading", { name: "Analyst" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Analyst", level: 1 })).toBeInTheDocument();
     expect(screen.queryByLabelText("Loading the bot")).not.toBeInTheDocument();
     expect(await screen.findByText("Updating", {}, { timeout: 1500 })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Updating")).not.toBeInTheDocument(), { timeout: 2000 });
@@ -573,13 +571,14 @@ describe("reading again", () => {
     renderWorkspace();
     await loaded();
     expect(callsOf("bots", "show")).toHaveLength(1);
+    expect(screen.queryByText("Updating")).not.toBeInTheDocument();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_100);
     });
     await waitFor(() => expect(callsOf("bots", "show")).toHaveLength(2));
     expect(screen.queryByText("Updating")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Analyst" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Analyst", level: 1 })).toBeInTheDocument();
   });
 });
 
