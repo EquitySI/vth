@@ -263,6 +263,15 @@ class ProfileRow(Out):
     valid: bool
     problems: list[str]
     profile: dict[str, Any] | None = None
+    kind: Literal["spot", "stock", "future"] = Field(
+        "spot", description="the profile's kind; a file that does not load has the kind it names"
+    )
+    profile_hash: str = Field(
+        "", description="hash of the loaded profile; empty when it does not load"
+    )
+    settlement_days: int | None = Field(
+        None, description="T+n of a stock profile (Spec 07 section 2.6); null for every other kind"
+    )
 
 
 class WalkForward(BaseModel):

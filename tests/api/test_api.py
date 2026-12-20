@@ -196,6 +196,62 @@ def test_profiles_validate_reports_every_problem(client: TestClient) -> None:
     assert r["valid"] is False and len(r["problems"]) >= 3
 
 
+STOCK_PROFILE = """\
+market_id: vn_stock_t2
+description: Vietnam stocks, long only, T+2
+kind: stock
+currency: VND
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-14:45"]
+weekmask: "1111100"
+holidays: []
+trading_days_per_year: 250
+allow_short: false
+lot_size: 100
+min_notional: 0
+taker_fee_bps: 15
+settlement_days: 2
+sell_tax_bps: 10
+"""
+
+
+def test_profile_rows_keep_kind_hash_and_settlement_days(client: TestClient, home: Any) -> None:
+    from vector_trading.services import profiles
+    from vector_trading.services.settings import load_settings
+
+    (home / "profiles").mkdir(exist_ok=True)
+    (home / "profiles" / "vn_stock_t2.yaml").write_text(STOCK_PROFILE)
+    (home / "profiles" / "broken_future.yaml").write_text(
+        "market_id: broken_future\nkind: future\n"
+    )
+    rows = {row["id"]: row for row in client.get("/api/v1/profiles").json()}
+    listed = {
+        row["id"]: row for row in profiles.list_profiles(load_settings({"VT_HOME": str(home)}))
+    }
+
+    stock = rows["vn_stock_t2"]
+    assert stock["valid"] is True
+    assert stock["kind"] == "stock"
+    assert stock["settlement_days"] == 2
+    assert stock["profile_hash"] == listed["vn_stock_t2"]["profile_hash"] != ""
+    spot = rows["binance_spot"]
+    assert (spot["kind"], spot["settlement_days"]) == ("spot", None)
+    assert spot["profile_hash"] == listed["binance_spot"]["profile_hash"] != ""
+    broken = rows["broken_future"]
+    assert broken["valid"] is False
+    assert broken["kind"] == "future"
+    assert (broken["profile_hash"], broken["settlement_days"]) == ("", None)
+    for profile_id, row in rows.items():
+        for field in ("kind", "profile_hash", "settlement_days"):
+            assert row[field] == listed[profile_id][field], (profile_id, field)
+
+
+def test_openapi_profile_row_lists_kind_hash_and_settlement_days(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["ProfileRow"]
+    assert {"kind", "profile_hash", "settlement_days"} <= set(schema["required"])
+    assert schema["properties"]["kind"]["enum"] == ["spot", "stock", "future"]
+
+
 def test_compare_aligns_runs(client: TestClient, sample: str) -> None:
     ids = []
     for lookback in (3, 8):
