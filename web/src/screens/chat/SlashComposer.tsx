@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
-import { ComposerBox, type MentionProps } from "../../design/primitives";
+import { ComposerBox, type FileMeta, type MentionProps } from "../../design/primitives";
 import css from "./SlashComposer.module.css";
 import { completionOf, pickOf, slashMenu, type SlashContext, type SlashName } from "./slash";
 
 // The composer of Chat and of the Agent Dock with the `/` menu (UX-08j, design chat-composer): the design's composer box,
 // whose list the arrow keys walk and Enter or Tab picks from. A command that takes an argument fills the draft
 // (`/harness `) and lists its choices; picking one runs it, and the draft is emptied. A word that is not a command is sent
-// to the harness as text.
+// to the harness as text. The composer of Chat (Composer.tsx) adds the follow-ups that wait, the files, the `@` menu,
+// the model popover and the usage ring through the optional props; the Agent Dock leaves them out.
 
 export interface SlashComposerProps {
   value: string;
@@ -29,6 +30,22 @@ export interface SlashComposerProps {
   slash: SlashContext | null;
   /** A command was picked with its argument ("" when it takes none). */
   onCommand: (name: SlashName, arg: string) => void;
+  /** Above the note: the follow-ups that wait. */
+  above?: ReactNode | undefined;
+  /** The end of the bottom row: the harness, the model popover and the Page context switch. */
+  toolsEnd?: ReactNode | undefined;
+  /** The context-usage ring. */
+  usage?: ReactNode | undefined;
+  /** Words of the text drawn as chips: "Image #1", "@researcher". */
+  words?: readonly string[] | undefined;
+  /** The `@` menu, drawn when the `/` menu is not. */
+  mention?: MentionProps | undefined;
+  /** Files pasted, dropped or picked. */
+  onFiles?: ((files: FileMeta[]) => void) | undefined;
+  /** While a reply this client can stop is written, Send queues what is typed. */
+  queues?: boolean | undefined;
+  /** Something is still on its way (a file): Send waits, and Queue too. */
+  waiting?: boolean | undefined;
 }
 
 const NOTHING = (): void => undefined;
@@ -56,7 +73,7 @@ export function SlashComposer(props: SlashComposerProps) {
       onCommand(picked.name, picked.arg);
     }
   };
-  const mention: MentionProps | undefined =
+  const slashMention: MentionProps | undefined =
     menu && dismissed !== value
       ? {
           open: true,
@@ -76,9 +93,17 @@ export function SlashComposer(props: SlashComposerProps) {
           onClose: () => setDismissed(value),
         }
       : undefined;
+  const mention = slashMention ?? props.mention;
   // A turn this client cannot stop (another device's) leaves Send waiting, as before.
   const stoppable = props.running && props.onStop !== undefined;
-  const ready = !disabled && !props.sendDisabled && !props.running && value.trim() !== "";
+  const free = !props.running || (props.queues === true && stoppable);
+  const ready = !disabled && !props.sendDisabled && props.waiting !== true && free && value.trim() !== "";
+  const above = props.above && props.note ? (
+    <>
+      {props.above}
+      {props.note}
+    </>
+  ) : (props.above ?? props.note);
   return (
     <div className={css.slash}>
       <ComposerBox
@@ -90,10 +115,14 @@ export function SlashComposer(props: SlashComposerProps) {
         onStop={props.onStop ?? NOTHING}
         placeholder={props.placeholder}
         disabled={disabled}
-        queue={props.note ?? undefined}
+        queue={above ?? undefined}
         tiles={props.chips ?? undefined}
         toolsStart={props.tools ?? undefined}
+        toolsEnd={props.toolsEnd ?? undefined}
+        usage={props.usage ?? undefined}
+        chips={props.words}
         mention={mention}
+        onFiles={props.onFiles}
         footnote={props.footnote}
       />
     </div>

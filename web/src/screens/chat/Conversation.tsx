@@ -1,42 +1,33 @@
 import type { ReactNode } from "react";
 import type { ChatSession, ChatTurn, ChatView as ChatData, HarnessChoice, PageContextChoice } from "../../design/contract/chat";
-import {
-  Button,
-  Code,
-  ContextChip,
-  HarnessBadge,
-  Menu,
-  Notice,
-  ReplyBar,
-  Select,
-  Stack,
-  Text,
-  useDevice,
-  type MenuGroup,
-} from "../../design/primitives";
+import { Button, Code, Notice, ReplyBar, Select, Stack, Text, useDevice, type MenuGroup } from "../../design/primitives";
 import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { ChatTranscript } from "./Transcript";
 import { SEND_LIMIT, counterShown, sendProblem, type ChatUi, type LocalTurn } from "./chat";
-import { itemsOf } from "./client";
+import { itemsOf, type AddedFile } from "./client";
+import { Composer } from "./Composer";
+import type { OutgoingMessage } from "./composerModel";
 import { authorName, elapsedText, footnoteText, isRunning, limitText, receiptText } from "./format";
 import { SUGGESTIONS, transcriptOf, type TurnOverlay } from "./items";
 import { engineOf, engineOptions, engineValue } from "./pickers";
 import { harnessSwitched } from "../../components/chat/harness";
 import { HarnessNotice } from "../../components/chat/HarnessNotice";
-import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
-import { SlashComposer } from "./SlashComposer";
 import type { SlashName } from "./slash";
 import { useSlashContext } from "./useSlash";
 
 // One conversation (Spec 16 section 18.24, Spec 39 section 9, UX11-22): the transcript of every row the chat has
 // (the questions, the reasoning, the tool calls, the messages to other agents, the notices and the answers), and under
-// it the composer with the page context, the harness and model (PC) and Send. A turn that failed ends with the reason,
+// it the composer (Composer.tsx): files, the follow-ups that wait, the `@` and `/` menus, the harness, the model and its
+// effort, the page context and the usage ring (PC), and Send. A turn that failed ends with the reason,
 // Retry and Switch harness; one that was stopped keeps what was written, greyed, and says "Stopped by you".
 
 export interface ConversationHandlers {
   onDraft: (value: string) => void;
-  onSend: () => void;
+  /** Send the draft; a queued follow-up brings its own text. `files` are names `chat files add` stored. */
+  onSend: (message?: OutgoingMessage) => void;
+  /** Store a file the person attached in the open chat; left out, the composer offers no upload. */
+  onUpload?: ((name: string, base64: string) => Promise<AddedFile>) | undefined;
   onStop: () => void;
   onSendAgain: () => void;
   /** The failure row's "Switch harness": the next harness that can answer. Left out, the row does not offer it. */
@@ -236,6 +227,17 @@ function Readiness({ data, active, ui, pc }: { data: ChatData; active: NonNullab
   );
 }
 
+/** The tokens the chat's last answered turn used (what it read and wrote), from what this window streamed; null when
+ * the harness did not say or no turn ran here. */
+export function usedTokensOf(messages: readonly { id: string; role: string }[], receipts: ChatUi["receipts"]): number | null {
+  const last = [...messages].reverse().find((message) => message.role === "assistant" && receipts[message.id]?.usage);
+  const usage = last ? receipts[last.id]?.usage : null;
+  if (!usage || (usage.input_tokens === undefined && usage.output_tokens === undefined)) {
+    return null;
+  }
+  return (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
+}
+
 export function Footer(props: ConversationProps) {
   const { data, active, ui, turn, elsewhere, context, open } = props;
   const { platform } = useDevice();
@@ -249,8 +251,6 @@ export function Footer(props: ConversationProps) {
   const running = isRunning(turn);
   const mine = ui.local?.session === session.id && running;
   const problem = sendProblem(draft);
-  // No "This page" here: the page is the chat itself. The Agent Dock offers it.
-  const groups = attachGroups(null, data.page_contexts, context);
   const notes = [
     counterShown(draft) ? (
       <Text key="counter" size="sm" tone={problem === "too-long" ? "danger" : "muted"} announce>
@@ -260,11 +260,6 @@ export function Footer(props: ConversationProps) {
     !pc && context ? (
       <Text key="app" size="sm" tone="muted">
         A page is attached from the PC only: this message is sent without it.
-      </Text>
-    ) : null,
-    ui.ran[session.id] ? (
-      <Text key="ran" size="sm" tone="muted" announce>
-        {ui.ran[session.id]}
       </Text>
     ) : null,
   ].filter((note) => note !== null);
@@ -289,42 +284,39 @@ export function Footer(props: ConversationProps) {
         </ReplyBar>
       ) : null}
       <Readiness data={data} active={active} ui={ui} pc={pc} />
-      <SlashComposer
-        value={draft}
-        onChange={props.onDraft}
+      <Composer
+        key={session.id}
+        author={author}
+        draft={draft}
+        onDraft={props.onDraft}
         onSend={props.onSend}
+        live={mine}
         running={running}
+        turnState={turn.state}
         onStop={mine ? props.onStop : undefined}
+        onUpload={props.onUpload}
+        pc={pc}
+        off={off}
+        harnesses={data.harnesses}
+        engine={engine}
+        level={level}
+        onEngine={props.onEngine}
+        onReasoning={props.onReasoning}
+        bots={data.bots}
+        pageContexts={data.page_contexts}
+        context={context}
+        onContext={props.onContext}
+        onNavigate={props.onNavigate}
+        usedTokens={usedTokensOf(active.messages, ui.receipts)}
         slash={slash}
         onCommand={(name, arg) => props.onCommand?.(name, arg)}
+        ran={ui.ran[session.id] ?? null}
         placeholder={off ? `${author} is off` : `Ask ${author}`}
         disabled={off || !ready || elsewhere !== null}
         sendDisabled={problem === "too-long"}
-        chips={pc && context ? <ContextChip address={context} prefix="Sends the page" onOpen={props.onNavigate} onRemove={() => props.onContext(null)} /> : null}
-        note={notes.length > 0 ? <Stack gap={1}>{notes}</Stack> : null}
-        tools={
-          // The harness and model pickers and Attach are the PC's; the phone and the tablet have neither.
-          pc ? (
-            <>
-              <Menu
-                label="Attach"
-                icon="plus"
-                iconOnly
-                look="ghost"
-                side="top"
-                header="One page goes with each message"
-                groups={groups}
-                onPick={props.onContext}
-                disabled={off}
-                defaultOpen={open?.add}
-              />
-              {engine.harness ? <HarnessBadge harness={engine.harness} size={20} /> : null}
-              <EngineSelect harnesses={data.harnesses} engine={engine} onChange={props.onEngine} disabled={off || running} />
-              <ReasoningSelect harness={engine.harness} model={engine.model} value={level} onChange={props.onReasoning} disabled={off || running} />
-            </>
-          ) : null
-        }
+        notes={notes}
         footnote={footnoteText(data.server_name, engine)}
+        openAttach={open?.add}
       />
       {pc && harnessSwitched(active.messages, engine.harness, session.harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
