@@ -501,10 +501,13 @@ test("Attach: a file uploads into the chat, the message names it, and the harnes
 
   const argv = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
   expect(flagValue(argv, "--file")).toBe("notes.md");
-  await expect(chat(page).getByText("echo:", { exact: false }).first()).toContainText("notes.md", { timeout: 30_000 });
+  await expect(chat(page).getByText("echo: What is in File #1")).toBeVisible({ timeout: 30_000 });
   await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+  // the question is stored as typed; the harness got the file's line after it, so the echo names the file
   const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
+  expect(shown.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   expect(shown.messages[0]!.content).toBe("What is in File #1");
+  expect(shown.messages[1]!.content).toContain("notes.md");
 });
 
 test("the composer: @ mentions an agent, the model popover searches, Page context switches, a / command answers with a chip", async ({ page, request }) => {
