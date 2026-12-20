@@ -63,6 +63,7 @@ CAPS: dict[str, Any] = {
     "max_order_value": "50000",
     "max_orders_per_day": 100,
     "max_notional_per_day": "1000000",
+    "caps_currency": "USDT",
 }
 
 

@@ -35,6 +35,16 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.services.export import act_sql as sql
+from vector_trading.services.export.act_grants import (
+    GRANT_MAX_HOURS,
+    MAX_PENDING_LIMIT,
+    MAX_SYMBOLS,
+    check_account,
+    chosen_grants,
+    grant_values,
+    insert_grant,
+    listed_grants,
+)
 from vector_trading.services.export.act_model import (
     ActRefused,
     CallRow,
@@ -49,7 +59,6 @@ from vector_trading.services.export.act_model import (
     decimal_text,
     format_time,
     grant_of,
-    parse_time,
     proposal_of,
     utc_second,
 )
@@ -57,9 +66,6 @@ from vector_trading.services.export.act_rules import (
     ACCOUNT_RE,
     CALL_DETAIL_KEYS,
     DECIMAL_RE,
-    GRANT_MAX_HOURS,
-    MAX_PENDING_LIMIT,
-    MAX_SYMBOLS,
     REQUEST_ID_RE,
     STATES,
     active_grant,
@@ -78,10 +84,8 @@ from vector_trading.services.export.act_rules import (
     digest_of,
     find_proposal,
     grant_state,
-    grant_values,
     invalid,
     move_pending,
-    no_grant,
     pending_count,
     proposal_row,
     revoke_result,
@@ -251,16 +255,7 @@ class ActStore:
         ``caps`` is the account view of ``ConnectorService.get_account``; ``symbols`` come from
         the account's instrument list; ``tifs`` from the connector's capabilities.
         """
-        if not ACCOUNT_RE.fullmatch(account):
-            raise invalid("the account must be '<connector>:<account>'", field="account")
-        if caps.get("key") != account:
-            raise invalid("the account view is not of this account", field="account")
-        if caps.get("environment") == "LIVE" and not LIVE_ACT_ALLOWED:
-            raise ActRefused(
-                "ACT_LIVE_REFUSED",
-                "acting on a LIVE account is not allowed in this version",
-                {"account": account},
-            )
+        check_account(account, caps, live_allowed=LIVE_ACT_ALLOWED)
         values = grant_values(
             caps,
             symbols,
@@ -276,36 +271,16 @@ class ActStore:
         with self._write() as tx:
             if not self._keys.is_active(key, tx.now):
                 raise invalid("the export key is not active", field="key")
-            for row in tx.conn.execute(sql.SELECT_PAIR_OPEN, (key, account)).fetchall():
-                if tx.now >= parse_time(row["expires_at"]):
-                    tx.conn.execute(sql.REVOKE_GRANT, (tx.at, row["id"]))
-                    continue
-                raise ActRefused(
-                    "ACT_STATE",
-                    f"the key already has an active grant for '{account}' ({row['id']}); "
-                    "revoke it first",
-                    {"state": "active", "grant_id": str(row["id"])},
-                )
-            grant_id = "g_" + secrets.token_hex(5)
-            expires_at = format_time(tx.now + timedelta(hours=expires_hours))
-            tx.conn.execute(
-                sql.INSERT_GRANT,
-                (
-                    grant_id,
-                    key,
-                    account,
-                    mode,
-                    int(bool(allow_cancel)),
-                    decimal_text(values.max_order_value),
-                    max_orders_per_day,
-                    decimal_text(values.max_notional_per_day),
-                    max_pending,
-                    json.dumps(values.symbols, sort_keys=True),
-                    values.quote,
-                    json.dumps(list(values.tifs)),
-                    tx.at,
-                    expires_at,
-                ),
+            grant_id = insert_grant(
+                tx,
+                key,
+                account,
+                values,
+                mode=mode,
+                allow_cancel=allow_cancel,
+                max_orders_per_day=max_orders_per_day,
+                max_pending=max_pending,
+                expires_hours=expires_hours,
             )
             self._call(
                 tx, key, "export act grant", "ok", "terminal", None,
@@ -319,14 +294,7 @@ class ActStore:
         with self._read() as tx:
             if tx is None:
                 return []
-            found: list[Grant] = []
-            for row in tx.conn.execute(sql.SELECT_GRANTS).fetchall():
-                if key_id is not None and row["key_id"] != key_id:
-                    continue
-                state = grant_state(self._keys, row, tx.now)
-                if state == "active" or include_inactive:
-                    found.append(grant_of(row, state))
-            return found
+            return listed_grants(self._keys, tx, key_id, include_inactive)
 
     def usage(self, grant_id: str) -> Usage:
         """Today's (UTC) orders, notional and pending proposals of the grant."""
@@ -350,13 +318,7 @@ class ActStore:
         if chosen != 1:
             raise invalid("give a grant id, a key or all, exactly one", field="target")
         with self._write() as tx:
-            rows = tx.conn.execute(sql.SELECT_GRANTS).fetchall()
-            if grant_id is not None:
-                rows = [row for row in rows if row["id"] == grant_id]
-                if not rows:
-                    raise no_grant(grant_id)
-            elif key_id is not None:
-                rows = [row for row in rows if row["key_id"] == key_id]
+            rows = chosen_grants(tx, grant_id, key_id)
             revoked: list[str] = []
             voided: list[str] = []
             for row in sorted(rows, key=lambda item: str(item["id"])):

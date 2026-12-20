@@ -1,5 +1,6 @@
 """Rules of the act store (Spec 38 section 7.4): the field formats, the buy limit body and its
-digest, the grant values, and the checks that run inside one write transaction.
+digest, and the checks that run inside one write transaction. The grant values are in
+``act_grants``.
 
 An order is always a buy limit: ``side``, ``type`` and ``reduce_only`` are set here, never taken
 from the caller. Money is ``Decimal`` in ``valuation.EXACT``; a value that would round is refused.
@@ -14,15 +15,12 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Final
 
 from vector_trading.connectors import valuation
-from vector_trading.connectors.models import TimeInForce
 from vector_trading.services.export.act_model import (
     ActRefused,
-    GrantSymbol,
-    GrantValues,
     KeyCheck,
     Proposal,
     RevokeResult,
@@ -44,11 +42,6 @@ from vector_trading.services.export.act_sql import (
 )
 from vector_trading.services.export_keys import KEY_PREFIX
 
-GRANT_MAX_HOURS: Final = 720
-MAX_PENDING_LIMIT: Final = 20
-MAX_SYMBOLS: Final = 10
-
-
 STATES: Final = (
     "PENDING",
     "WITHDRAWN",
@@ -61,9 +54,6 @@ STATES: Final = (
     "FAILED",
     "UNKNOWN",
 )
-
-
-MODES: Final = ("dry-run", "send")
 
 
 FINISH_STATES: Final = frozenset({"CHECKED", "SENT", "FAILED", "UNKNOWN"})
@@ -106,11 +96,7 @@ REQUEST_ID_RE: Final = re.compile(rf"^(?!.*{KEY_PREFIX})[A-Za-z0-9_-]{{8,64}}$")
 PROPOSAL_ID_RE: Final = re.compile(r"^p[0-9a-f]{12}$")
 GRANT_ID_RE: Final = re.compile(r"^g_[0-9a-f]{10}$")
 ACCOUNT_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9._-]*$")
-CURRENCY_RE: Final = re.compile(r"^[A-Za-z0-9]{1,20}$")
 PEER_RE: Final = re.compile(r"^[A-Za-z0-9.:_\[\]-]{1,64}$")
-
-
-_ONE_QUOTE = "list symbols of one quote currency; the value limits are in it"
 
 
 def canonical(body: Mapping[str, Any]) -> str:
@@ -140,31 +126,6 @@ def decimal_field(name: str, value: Any) -> Decimal:
     if number <= 0:
         raise invalid(f"{name} must be greater than 0", field=name)
     return number
-
-
-def limit_decimal(name: str, value: Decimal | str) -> Decimal:
-    """A grant limit or a ``max_qty``: a positive finite decimal, held exactly."""
-    if isinstance(value, str):
-        return decimal_field(name, value)
-    if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
-        raise invalid(f"{name} must be a positive decimal", field=name)
-    try:
-        return Decimal(decimal_text(value))
-    except (ArithmeticError, InvalidOperation):
-        raise invalid(f"{name} must be a positive decimal", field=name) from None
-
-
-def account_cap(caps: Mapping[str, Any], name: str) -> Decimal | None:
-    raw = caps.get(name)
-    if raw is None:
-        return None
-    try:
-        value = Decimal(str(raw))
-    except InvalidOperation:
-        raise invalid(f"the account's {name} is not a number", field=name) from None
-    if not value.is_finite():
-        raise invalid(f"the account's {name} is not a number", field=name)
-    return value
 
 
 def call_detail(details: Mapping[str, Any]) -> dict[str, Any]:
@@ -207,60 +168,6 @@ def limit_refused(name: str, maximum: Any, used: Any, asked: Any) -> ActRefused:
         f"the grant's {name} would be exceeded",
         {"limit": name, "max": str(maximum), "used": str(used), "asked": str(asked)},
     )
-
-
-def above_cap(name: str, asked: Any, cap: Any) -> ActRefused:
-    return ActRefused(
-        "ACT_ABOVE_ACCOUNT_CAP",
-        f"{name} {asked} is above the account's {name} {cap}",
-        {"limit": name, "max": str(cap), "asked": str(asked)},
-    )
-
-
-def int_in(name: str, value: Any, low: int, high: int) -> None:
-    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-        raise invalid(f"{name} must be an integer from {low} to {high}", field=name)
-
-
-def not_above(value: Decimal, cap: Decimal, name: str) -> None:
-    if value > cap:
-        raise above_cap(name, decimal_text(value), decimal_text(cap))
-
-
-def check_symbols(
-    symbols: Mapping[str, GrantSymbol],
-) -> tuple[dict[str, dict[str, str]], str]:
-    if not 1 <= len(symbols) <= MAX_SYMBOLS:
-        raise invalid(f"list 1 to {MAX_SYMBOLS} symbols", field="symbol")
-    checked: dict[str, dict[str, str]] = {}
-    quotes: set[str] = set()
-    for name, item in symbols.items():
-        if not isinstance(name, str) or not SYMBOL_RE.fullmatch(name):
-            raise invalid("a symbol is not valid", field="symbol")
-        if not isinstance(item, GrantSymbol):
-            raise invalid("a symbol needs its base, quote and max_qty", field="symbol")
-        if not CURRENCY_RE.fullmatch(item.base) or not CURRENCY_RE.fullmatch(item.quote):
-            raise invalid("a symbol's base or quote is not valid", field="symbol")
-        max_qty = limit_decimal("max_qty", item.max_qty)
-        checked[name] = {"base": item.base, "quote": item.quote, "max_qty": decimal_text(max_qty)}
-        quotes.add(item.quote)
-    if len(quotes) != 1:
-        raise invalid(_ONE_QUOTE, field="symbol")
-    return checked, quotes.pop()
-
-
-def check_tifs(tifs: Sequence[str]) -> tuple[str, ...]:
-    allowed = {item.value for item in TimeInForce}
-    if not tifs:
-        raise invalid("the connector declares no time in force", field="tifs")
-    checked: list[str] = []
-    for tif in tifs:
-        value = str(tif)
-        if value not in allowed:
-            raise invalid("a time in force is not valid", field="tifs")
-        if value not in checked:
-            checked.append(value)
-    return tuple(checked)
 
 
 def build_body(
@@ -323,45 +230,6 @@ def build_body(
         "tif": tif,
         "reduce_only": False,
     }
-
-
-def grant_values(
-    caps: Mapping[str, Any],
-    symbols: Mapping[str, GrantSymbol],
-    tifs: Sequence[str],
-    *,
-    mode: str,
-    expires_hours: int,
-    max_pending: int,
-    max_order_value: Any,
-    max_orders_per_day: int,
-    max_notional_per_day: Any,
-) -> GrantValues:
-    """Check a grant's values against the field rules and the account caps."""
-    if caps.get("environment") not in ("LIVE", "SANDBOX"):
-        raise invalid("the account's environment is not SANDBOX", field="environment")
-    account_value = account_cap(caps, "max_order_value")
-    if account_value is None:
-        raise invalid(
-            "the account has no max_order_value; set one with 'vth connectors add' first",
-            field="max_order_value",
-        )
-    if mode not in MODES:
-        raise invalid("mode must be dry-run or send", field="mode")
-    int_in("expires_hours", expires_hours, 1, GRANT_MAX_HOURS)
-    int_in("max_pending", max_pending, 1, MAX_PENDING_LIMIT)
-    int_in("max_orders_per_day", max_orders_per_day, 1, 10**9)
-    order_value = limit_decimal("max_order_value", max_order_value)
-    notional = limit_decimal("max_notional_per_day", max_notional_per_day)
-    not_above(order_value, account_value, "max_order_value")
-    per_day = caps.get("max_orders_per_day")
-    if per_day is not None and max_orders_per_day > int(per_day):
-        raise above_cap("max_orders_per_day", max_orders_per_day, per_day)
-    account_notional = account_cap(caps, "max_notional_per_day")
-    if account_notional is not None:
-        not_above(notional, account_notional, "max_notional_per_day")
-    checked_symbols, quote = check_symbols(symbols)
-    return GrantValues(order_value, notional, checked_symbols, quote, check_tifs(tifs))
 
 
 def find_proposal(tx: Tx, proposal_id: str) -> sqlite3.Row | None:
