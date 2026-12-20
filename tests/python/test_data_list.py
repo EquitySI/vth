@@ -202,11 +202,43 @@ def test_without_all_the_items_are_the_files_with_the_new_fields(home: Home) -> 
         "tier": "official",
         "owner": None,
         "plugin": None,
+        "stale": False,
+        "stale_reason": None,
     }
     data_service.load_panel(home.settings, "sample_panel")
     shown = home.ok("data", "show", "sample_panel")
     assert shown["cached"] is True and shown["missing"] == []
     assert shown["memory_bytes"] == added["memory_bytes"]
+
+
+def test_a_file_changed_outside_vth_is_stale_with_the_reason(home: Home) -> None:
+    home.ok("data", "sample", "--bars", "100")
+    path = home.settings.data_dir / "sample_panel.parquet"
+    recorded = home.sidecar("sample_panel")["fingerprint"]
+    before = path.stat()
+    # the same bytes with a new time: the fingerprint still matches
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 10**9))
+    envelope = home.run("data", "list")
+    (row,) = envelope["data"]["items"]
+    assert (row["stale"], row["stale_reason"]) == (False, None)
+    assert not envelope.get("warnings")
+
+    pl.read_parquet(path).head(50).write_parquet(path)
+    envelope = home.run("data", "list")
+    (row,) = envelope["data"]["items"]
+    assert row["stale"] is True and row["rows"] == 50
+    reason = row["stale_reason"]
+    assert reason.startswith("sample_panel.parquet changed after its sidecar was written on ")
+    assert recorded[:16] in reason and row["fingerprint"][:16] in reason
+    assert envelope["warnings"] == [f"dataset 'sample_panel' is stale: {reason}"]
+    assert home.ok("data", "show", "sample_panel")["stale"] is True
+
+    (home.settings.data_dir / "sample_panel.meta.json").unlink()
+    (row,) = home.rows().values()
+    assert (row["stale"], row["stale_reason"]) == (False, None)
+    home.ok("data", "sample", "--bars", "100")
+    assert home.rows()["sample_panel"]["stale"] is False
+    assert all(r["stale"] is False for r in home.ok("data", "list", "--all")["items"])
 
 
 def test_a_dataset_installed_from_the_catalog_carries_its_owner(
