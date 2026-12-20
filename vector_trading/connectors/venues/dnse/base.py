@@ -288,13 +288,15 @@ class DnseBase(VenueBase):
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException:
             raise VenueUnavailable(
-                f"DNSE timed out for account '{self._account_key}'. Retry later.",
+                f"DNSE timed out for account '{self._account_key}'; the outcome is unknown. "
+                "Reconcile at DNSE with open_orders and fills_since before using a new id.",
                 retry_after=1.0,
             ) from None
         except httpx.TransportError:
             raise VenueUnavailable(
-                f"DNSE could not be reached for account '{self._account_key}'. "
-                "Check the network and retry.",
+                f"DNSE could not be reached for account '{self._account_key}'; the outcome is "
+                "unknown. Check the network, then reconcile at DNSE with open_orders and "
+                "fills_since before using a new id.",
                 retry_after=1.0,
             ) from None
         self._note_clock(response, now)
@@ -326,7 +328,7 @@ class DnseBase(VenueBase):
             raise AuthRequired(
                 self.next_step(),
                 message="DNSE refused the trading token. Complete the otp step again, then "
-                "retry the operation.",
+                "reconcile at DNSE with open_orders and fills_since before using a new id.",
             )
         if context is Context.TRADING_TOKEN and is_otp_not_registered(code, message):
             self._otp_unregistered = str(body.get("otpType")) if isinstance(body, dict) else "?"
@@ -364,7 +366,7 @@ class DnseBase(VenueBase):
         raise AuthRequired(
             self.next_step(),
             message="the DNSE trading token expired after 8 hours. Complete the otp step, then "
-            "retry the operation.",
+            "reconcile at DNSE with open_orders and fills_since before using a new id.",
         )
 
     def _require_session(self) -> None:

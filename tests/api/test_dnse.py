@@ -1,11 +1,13 @@
 """DNSE: history parsing, the catalog, the protobuf feed, the MQTT client and the live stream that
-fills the store (Spec 27 sections 2a and 5.2). No network: HTTP is mocked and the broker is an
-in-memory object."""
+fills the store (Spec 27 sections 2a and 5.2), and what the DNSE connector tells a person after an
+order request with an unknown outcome (Spec 33 section 5.6). No network: HTTP is mocked and the
+broker is an in-memory object."""
 
 from __future__ import annotations
 
+import asyncio
 import struct
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,17 @@ import httpx
 import polars as pl
 import pytest
 
+from vector_trading.connectors.errors import AuthRequired, ConnectorError, VenueUnavailable
+from vector_trading.connectors.models import ConnectorConfig, Environment
+from vector_trading.connectors.venues.dnse.base import TOKEN_TTL
+from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
+from vector_trading.connectors.venues.dnse.testing import (
+    ACCOUNT_NO,
+    ContractCase,
+    DnseMock,
+    MockClock,
+)
+from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 from vector_trading.errors import CancelledError
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads, ohlcv
@@ -401,3 +414,107 @@ def test_a_late_correction_of_a_stored_bar_replaces_it_and_a_repeat_adds_nothing
     fixed = rows.filter(pl.col("datetime") == datetime(2026, 11, 16, 2, 20, tzinfo=UTC))
     assert fixed["close"].item() == 50450.0 and fixed["volume"].item() == 99.0
     assert rows["datetime"].is_unique().all()
+
+
+# ---- the connector after an unknown outcome (Spec 33 section 5.6) -------------------------------
+
+ORDERS = f"/accounts/{ACCOUNT_NO}/orders"
+RECONCILE = "reconcile at DNSE with open_orders and fills_since before using a new id."
+
+
+class Desk:
+    """A signed-in ``dnse-sandbox`` account over ``DnseMock``; ``fail`` breaks the order request."""
+
+    def __init__(self, fail: type[httpx.TransportError] | None = None) -> None:
+        self.case = ContractCase()
+        self.clock = MockClock()
+        self.mock = DnseMock(self.clock)
+        self.fail = fail
+        self.order_requests = 0
+        self.http = httpx.AsyncClient(
+            base_url=f"https://{SANDBOX_HOST}", transport=httpx.MockTransport(self.send)
+        )
+        config = ConnectorConfig(
+            connector_id="dnse-sandbox",
+            account="main",
+            environment=Environment.SANDBOX,
+            fields=self.case.credentials(),
+        )
+        self.connector = DnseSandbox(config, http=self.http, clock=self.clock)
+
+    def send(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == ORDERS:
+            self.order_requests += 1
+            if self.fail is not None:
+                raise self.fail("the order request got no answer", request=request)
+        return self.mock.handler(request)
+
+    def submit(self, before: Callable[[], None] = lambda: None) -> ConnectorError:
+        """Sign in, run ``before``, submit one valid order and return the error it raised."""
+
+        async def run() -> ConnectorError:
+            try:
+                await self.case._login(self.connector)
+                instrument = await self.case._first(self.connector)
+                order = self.case.sample_order(instrument, "c1")
+                before()
+                with pytest.raises(ConnectorError) as caught:
+                    await self.connector.submit(order)
+                return caught.value
+            finally:
+                await self.http.aclose()
+
+        return asyncio.run(run())
+
+
+def test_a_timed_out_order_request_says_the_outcome_is_unknown_and_to_reconcile() -> None:
+    desk = Desk(fail=httpx.ReadTimeout)
+    error = desk.submit()
+    assert type(error) is VenueUnavailable
+    assert error.code == "VENUE_UNAVAILABLE"
+    assert error.details == {"retry_after": 1.0}
+    assert str(error) == (
+        "DNSE timed out for account 'dnse-sandbox:main'; the outcome is unknown. "
+        "Reconcile at DNSE with open_orders and fills_since before using a new id."
+    )
+    assert desk.order_requests == 1
+
+
+def test_an_order_request_dnse_never_answered_says_to_check_the_network_and_reconcile() -> None:
+    desk = Desk(fail=httpx.ConnectError)
+    error = desk.submit()
+    assert type(error) is VenueUnavailable
+    assert error.code == "VENUE_UNAVAILABLE"
+    assert error.details == {"retry_after": 1.0}
+    assert str(error) == (
+        "DNSE could not be reached for account 'dnse-sandbox:main'; the outcome is unknown. "
+        f"Check the network, then {RECONCILE}"
+    )
+    assert desk.order_requests == 1
+
+
+def test_a_refused_trading_token_asks_for_the_otp_step_then_reconcile() -> None:
+    desk = Desk()
+    error = desk.submit(lambda: desk.mock.reject_next_order_with_code("401", status=401))
+    assert type(error) is AuthRequired
+    assert error.code == "CONNECTOR_AUTH_REQUIRED"
+    assert error.details["step"]["id"] == "otp"
+    assert (
+        str(error)
+        == f"DNSE refused the trading token. Complete the otp step again, then {RECONCILE}"
+    )
+    assert desk.order_requests == 1
+    assert desk.mock.emails_sent == 0
+
+
+def test_an_expired_trading_token_asks_for_the_otp_step_then_reconcile() -> None:
+    desk = Desk()
+    error = desk.submit(lambda: desk.clock.advance(TOKEN_TTL + timedelta(seconds=1)))
+    assert type(error) is AuthRequired
+    assert error.code == "CONNECTOR_AUTH_REQUIRED"
+    assert error.details["step"]["id"] == "otp"
+    assert str(error) == (
+        f"the DNSE trading token expired after 8 hours. Complete the otp step, then {RECONCILE}"
+    )
+    assert desk.order_requests == 0
+    assert desk.mock.emails_sent == 0
