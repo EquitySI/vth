@@ -297,16 +297,15 @@ describe("the empty home", () => {
 });
 
 describe("the ways into the other views", () => {
-  it("lists the shortcuts of the screens that exist, and Generate examples while nothing was generated", async () => {
-    const { open, generate } = renderHome(fakeApi(), { exists: (address) => ["/research/alphas", "/research/runs", "/research/datasets"].includes(address) });
-    const card = within((await screen.findByText("Go to")).closest("section, div")!.parentElement!);
-    expect(card.getByRole("button", { name: "Alphas" })).toBeInTheDocument();
-    expect(card.getByRole("button", { name: "Runs" })).toBeInTheDocument();
-    expect(card.queryByRole("button", { name: "Strategies" })).toBeNull();
-    expect(card.queryByRole("button", { name: "Live trading" })).toBeNull();
-    fireEvent.click(card.getByRole("button", { name: "Data" }));
-    expect(open).toHaveBeenCalledWith("/research/datasets");
-    fireEvent.click(card.getByRole("button", { name: "Generate examples" }));
+  it("offers the quick actions of the screens that exist, and Generate examples while nothing was generated", async () => {
+    const { open, generate } = renderHome(fakeApi(), { exists: (address) => ["/research/alphas/new", "/research/datasets/download"].includes(address) });
+    await loaded();
+    expect(screen.getByRole("button", { name: "New alpha" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New backtest" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Download data" }));
+    expect(open).toHaveBeenCalledWith("/research/datasets/download");
+    fireEvent.click(await screen.findByRole("button", { name: "Generate examples" }));
     expect(generate).toHaveBeenCalledTimes(1);
   });
 });

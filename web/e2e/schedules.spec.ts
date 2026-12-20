@@ -134,8 +134,9 @@ test("schedules: add a repeating schedule, run it now, open its session, see it 
   await expect(page.getByLabel("Runs on a timeline, 24 hours")).toBeVisible();
   await expect(page.locator('[data-state="upcoming"]').first()).toBeAttached();
 
-  // The bot's page: its latest runs.
+  // The agent's page: its latest runs, under the table of its Schedules tab.
   await page.goto(`/agents/${BOT}`);
+  await page.getByRole("tab", { name: /^Schedules/ }).click();
   const botRuns = page.getByTestId("bot-runs");
   await expect(botRuns.getByRole("table", { name: "Schedule runs" }).getByText(SCHEDULE_NAME)).toBeVisible();
 });
