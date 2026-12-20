@@ -45,63 +45,82 @@ Rules for a strategy file:
 
 ```python
 def register_alpha(
-    name: str,
-    description: str = "",
+    name: str | None = None,           # default: the function name
+    description: str = "",             # default: the first line of the docstring
     *,
+    data: dict | None = None,          # the data recipe (host/recipe.py, Spec 27 section 6a)
     lookback: int | None = None,       # declared lookback in bars (Spec 06)
-    tags: tuple[str, ...] = (),        # free labels, e.g. ("momentum", "cross-sectional")
+    tags: Sequence[str] = (),          # free labels, e.g. ("momentum", "cross-sectional")
+    ranges: dict | None = None,        # per parameter: min, max, step, grid (host/spec.py)
+    targets: Sequence[dict] | None = None,  # what it trades (host/spec.py)
+    legs: Sequence[dict] | None = None,     # the legs of its book (host/spec.py)
 ): ...
 ```
 
-At import time the decorator inspects the function signature and stores an `AlphaSpec`:
+At import time the decorator inspects the function signature and stores an `AlphaSpec`
+(`vector_trading/host/registry.py`):
 
 ```python
 @dataclass(frozen=True)
 class ParamSpec:
     name: str
-    type: str            # "int" | "float" | "bool" | "str"
+    type: str                            # "int" | "float" | "bool" | "str" | "choice"
     default: Any
+    choices: tuple[Any, ...] | None = None   # the values of a Literal[...] hint
+    min: float | None = None             # from ranges
+    max: float | None = None
+    step: float | None = None
+    grid: tuple[float, float] | None = None  # the range a grid of it starts with
 
-@dataclass(frozen=True)
+@dataclass
 class AlphaSpec:
     name: str
     description: str
     fn: Callable
-    params: tuple[ParamSpec, ...]
-    lookback: int | None
-    tags: tuple[str, ...]
-    source_file: str | None
-    source_sha: str                      # sha256 of the source file
+    params: list[ParamSpec]
+    file: str | None = None              # the file it was loaded from
+    source_hash: str | None = None       # first 16 hex of the sha256 of the source text
+    module: str | None = None
+    data: dict | None = None             # the data recipe
+    lookback: int | None = None
+    tags: tuple[str, ...] = ()
+    targets: tuple[dict, ...] = ()
+    legs: tuple[dict, ...] = ()
+    extra: dict = {}
 
+    @property
     def defaults(self) -> dict: ...
     def bind(self, **overrides) -> Callable[[DataFrame], Series]: ...
-    def to_dict(self) -> dict: ...       # JSON-safe, without fn
+    def to_dict(self) -> dict: ...       # JSON-safe, without fn: name, description, file,
+                                         # source_hash, data, lookback, tags, params, and
+                                         # targets and legs when declared
 ```
 
 | Behaviour | Rule |
 |---|---|
-| Name format | `^[a-z][a-z0-9_]*$` |
+| Name format | `^[a-z][a-z0-9_]*$`; another name raises `ConfigError` |
 | Duplicate name | `DuplicateAlphaError` naming both source files. Re-importing the **same** file is allowed and replaces the entry. |
-| Parameter without default or type hint | `AlphaError` at registration, naming the parameter |
+| Parameter types | A hint of `int`, `float`, `bool` or `str`, or `Literal[...]` (type `choice`). Without a hint the type is read from the default. |
+| Parameter without a default, or of another type | `AlphaError` at registration, naming the parameter |
 | `bind()` with an unknown parameter | `AlphaError` listing the valid names |
-| `bind()` type coercion | Values from the CLI are strings; they are converted using the declared type. `"12"` -> `12`, `"0.5"` -> `0.5`, `"true"` -> `True`. A failed conversion raises `ConfigError`. |
+| `bind()` type coercion | Values from the CLI are strings; they are converted using the declared type. `"12"` -> `12`, `"0.5"` -> `0.5`, `"true"` -> `True` (also `1`, `yes`, `on`; `false`, `0`, `no`, `off` give `False`); a `choice` takes one of its values. A failed conversion raises `ConfigError`. |
 | The decorator returns the original function | So the alpha can still be called directly in tests |
 
 ## 3. Discovery
 
 | Function | Behaviour |
 |---|---|
-| `discover_alphas(directory="alphas")` | Imports every `*.py` file in the directory (not recursive, skipping names starting with `_`). Returns the list of `AlphaSpec`. A file that fails to import is reported and skipped; the others still load. |
-| `load_strategy_file(path)` | Imports one file and returns the `AlphaSpec` objects it registered. |
-| `get_alpha(name)` | Returns the spec or raises `AlphaNotFoundError` listing close matches. |
+| `discover_alphas(directory)` | Imports every `*.py` file in the directory (not recursive, skipping names starting with `_`). Returns `{file name: error text}` for the files that failed to import; the others are registered. |
+| `load_file(path)` (`vector_trading.host`) | Imports one file and returns the `AlphaSpec` objects it registered, replacing that file's earlier registration; on an error the earlier one stays. |
+| `get_alpha(name)` | Returns the spec or raises `AlphaNotFoundError` listing the registered alphas. |
 | `list_alphas()` | All registered specs, sorted by name. |
 
 CLI selection:
 
 | Flags | Meaning |
 |---|---|
-| `--alpha NAME` | Discover in `--alphas-dir` (default `./alphas`), then look up `NAME`. |
-| `--strategy PATH` | Load that file. If it registers exactly one alpha, use it. If more, `--alpha NAME` is also required. The other files in the same directory are discovered too, so an alpha may call `get_alpha()` on a sibling. |
+| `--alpha NAME` | Discover in the home's alphas directory (`<VT_HOME>/alphas`, or `VT_ALPHAS_DIR`), then look up `NAME`. |
+| `--source PATH` | Load that file (or `-`, standard input) without saving it. The alpha named by `--alpha` is used when the text registers it, otherwise the first one it registers. |
 
 ## 4. Import check
 
