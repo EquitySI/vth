@@ -38,6 +38,7 @@ CAPS: dict[str, Any] = {
     "max_order_value": "50000",
     "max_orders_per_day": 100,
     "max_notional_per_day": "1000000",
+    "caps_currency": "USDT",
 }
 SYMBOLS = {
     "BTCUSDT": GrantSymbol("BTC", "USDT", Decimal("2")),
@@ -217,6 +218,83 @@ def test_a_grant_needs_the_account_view_of_the_same_account(store: ActStore) -> 
 def test_an_account_without_max_order_value_is_refused(store: ActStore) -> None:
     error = expect("ACT_INVALID", lambda: make_grant(store, caps={**CAPS, "max_order_value": None}))
     assert error.details["field"] == "max_order_value"
+
+
+def test_a_grant_in_the_caps_currency_is_stored(store: ActStore) -> None:
+    made = make_grant(store)
+    assert made.quote == "USDT"
+    assert [g.id for g in store.grants()] == [made.id]
+
+
+def stored_counts(path: Path) -> tuple[int, int]:
+    grants = int(raw_rows(path, "SELECT COUNT(*) FROM grants")[0][0])
+    return grants, call_count(path)
+
+
+@pytest.mark.parametrize(
+    ("caps_currency", "message"),
+    [
+        ("EUR", "quoted in USDT, not in the account's caps currency EUR"),
+        ("USDC", "quoted in USDT, not in the account's caps currency USDC"),
+        ("usdt", "quoted in USDT, not in the account's caps currency usdt"),
+        (None, "the account has no caps_currency"),
+        ("", "the account has no caps_currency"),
+        (5, "the account has no caps_currency"),
+    ],
+)
+def test_a_grant_the_caps_currency_cannot_send_is_refused_and_nothing_is_stored(
+    store: ActStore, path: Path, caps_currency: Any, message: str
+) -> None:
+    make_grant(store, key=OTHER)
+    before = stored_counts(path)
+    caps = {**CAPS, "caps_currency": caps_currency}
+    error = expect("ACT_INVALID", lambda: make_grant(store, caps=caps))
+    assert error.details == {"field": "caps_currency"}
+    assert error.exit_code == 5
+    assert message in str(error)
+    assert stored_counts(path) == before
+
+
+def test_caps_without_a_currency_key_refuse_the_grant_before_the_file(
+    store: ActStore, path: Path
+) -> None:
+    caps = {name: value for name, value in CAPS.items() if name != "caps_currency"}
+    error = expect("ACT_INVALID", lambda: make_grant(store, caps=caps))
+    assert error.details == {"field": "caps_currency"}
+    assert not path.exists()
+
+
+def test_the_currency_is_checked_before_the_limits_are_compared_with_the_caps(
+    store: ActStore,
+) -> None:
+    caps = {**CAPS, "caps_currency": "EUR"}
+    error = expect("ACT_INVALID", lambda: make_grant(store, caps=caps, max_order_value="50000.01"))
+    assert error.details == {"field": "caps_currency"}
+
+
+def test_a_grant_of_two_quote_currencies_is_refused_with_the_caps_currency_among_them(
+    store: ActStore, path: Path
+) -> None:
+    mixed = {
+        "BTCUSDT": GrantSymbol("BTC", "USDT", Decimal(1)),
+        "BTCEUR": GrantSymbol("BTC", "EUR", Decimal(1)),
+    }
+    error = expect("ACT_INVALID", lambda: make_grant(store, symbols=mixed))
+    assert error.details == {"field": "symbol"}
+    assert "one quote currency" in str(error)
+    assert not path.exists()
+
+
+def test_the_act_names_stay_importable_after_the_grant_module() -> None:
+    from vector_trading.services.export import act_grants, act_rules
+
+    for name in act.__all__:
+        assert hasattr(act, name), name
+    for name in ("ACCOUNT_RE", "DECIMAL_RE", "PROPOSAL_ID_RE", "SYMBOL_RE"):
+        assert hasattr(act_rules, name), name
+    assert (act_grants.GRANT_MAX_HOURS, act_grants.MAX_PENDING_LIMIT) == (720, 20)
+    assert act_grants.MAX_SYMBOLS == act.MAX_SYMBOLS == 10
+    assert act_grants.grant_values is not None
 
 
 @pytest.mark.parametrize(
