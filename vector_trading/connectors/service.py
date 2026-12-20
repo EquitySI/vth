@@ -8,11 +8,12 @@ path to a venue write around the guard.
 Live guard (C7). ``submit`` is a dry run unless the caller passes ``dry_run=False``. A real
 submit needs: no halt file, ``max_order_value`` set and not exceeded, ``live_enabled`` when the
 account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), ``caps_currency`` set and equal to
-the instrument's quote currency, an authenticated session, a trusted price, a locally valid
+the instrument's quote currency, an authenticated session (with a live order session where the
+venue has one, such as DNSE's trading token: ``order_session``), a trusted price, a locally valid
 request and the optional daily caps. A dry run evaluates the same
 checks and returns ``would_submit``; a real submit raises the first failing guard, naming it in
-``details``, before any venue write. The halt file, ``live_enabled`` and the cap are read again
-right before the write, after the venue round trips of the guard.
+``details``, before any venue write. The halt file, ``live_enabled``, the cap and the order
+session are read again right before the write, after the venue round trips of the guard.
 
 Caps currency (D8). The three caps are amounts in the account's ``caps_currency``. A real order
 is sent only when ``connector.instrument(symbol).quote`` equals it exactly: a missing currency is
@@ -111,6 +112,7 @@ from vector_trading.connectors.models import (
     OrderType,
     Quote,
 )
+from vector_trading.connectors.order_session import require_order_session
 from vector_trading.connectors.send_journal import (
     Reservation,
     SendJournal,
@@ -1523,6 +1525,7 @@ class ConnectorService:
                     connector, document, overrides=self._env_fields(cls)
                 )
             )
+            require_order_session(connector)
         except AuthRequired as error:
             authenticated = False
             check("authenticated", False, "authentication is required", error)
@@ -1649,6 +1652,10 @@ class ConnectorService:
         if dry_run:
             return result
         run_exactly(lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check))
+        try:
+            require_order_session(connector)
+        except AuthRequired as error:
+            check("authenticated", False, "the order session lapsed before the send", error)
         # The point of no return: no await from this read to ``connector.submit``.
         if gone is not None and gone():
             raise _GuardFailed(caller_left(ref.key, request.client_order_id))
