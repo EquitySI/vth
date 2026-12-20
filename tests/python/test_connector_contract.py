@@ -827,3 +827,18 @@ def test_a_submit_with_an_unknown_outcome_points_to_reconcile_for_every_core_ven
     assert "fills_since" in text
     assert "retry" not in text.lower()
 
+
+def test_the_bybit_sandbox_key_help_names_sandbox_keys() -> None:
+    """The key a ``bybit-sandbox`` account takes: a Demo Trading key, for test money, sent only
+    to the demo host; the live connector takes its own mainnet key."""
+    key_help = {field.name: field.help for field in BybitSandbox.fields}["api_key"]
+    assert key_help.startswith("A Bybit Demo Trading API key")
+    assert "SANDBOX account" in key_help
+    assert "test money" in key_help
+    assert "only to https://api-demo.bybit.com" in key_help
+    assert "not a live key" in key_help
+    assert "not a testnet key" in key_help
+    (step,) = BybitSandbox.auth_steps
+    assert "Demo Trading key for SANDBOX" in step.description
+    assert "https://api-demo.bybit.com" in step.description
+    assert "test money" in BybitSandbox.description
