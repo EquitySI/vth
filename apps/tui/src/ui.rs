@@ -504,7 +504,7 @@ fn connectors(frame: &mut Frame, area: Rect, app: &App) {
     let state = &app.connector;
     if state.accounts.is_empty() {
         let message = state.list_error.clone().unwrap_or_else(|| {
-            "No connector accounts.\n\nAdd one with:\n  vth connectors add <connector> --account main --env sandbox --fields-file creds.json\n\nIf 'vth connectors list' is empty, install a connector package or set VT_CONNECTORS=module:Class."
+            "No connector accounts.\n\nAdd a test-money account on your own terminal (creds.json: a 0600 JSON object of the fields):\n  vth connectors add <venue>-sandbox --account main --fields-file creds.json\n\nIf 'vth connectors list' is empty, install a connector package or set VT_CONNECTORS=module:Class."
                 .to_owned()
         });
         frame.render_widget(

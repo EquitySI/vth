@@ -131,8 +131,13 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
 - **Panel and parameters.** The panel is sent exactly, as one byte string made and read in Rust
   (`_core._panel_to_bytes`, `_core._panel_from_bytes`, private): every column with its type
   (`datetime` as UTC nanoseconds, text, 8-byte floats and integers, booleans), a validity byte per
-  row so null and NaN stay apart, the row order and, in the header, the interval and the row
-  count. The child checks the bytes again: the header, every length against the row count, the
+  row so null and NaN stay apart, the row order and, in the header, the row and column counts;
+  the interval is sent beside the bytes. The bytes also carry the panel's trading-day offset (the
+  run profile's trading day): a panel on the UTC day starts with `VTPANEL1`, a panel with another
+  offset with `VTPANEL2` and then the offset (`i64` nanoseconds, not 0 and less than a day either
+  way), and both continue with the same layout (`crates/vt-py/src/panel_bytes.rs`). The child
+  reads both, so its panel has the parent's trading day. The child checks the bytes again: the
+  header, the day offset, every length against the row count, the
   validity bytes, that a null holds nothing, the text offsets and UTF-8, nothing after the last
   column, and every rule of a panel (columns, sort order); anything else is `DataError`, and a
   row count other than the header's is refused. A parameter passes only when it is a plain

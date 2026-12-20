@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.8 the whole address as context ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). From 2026-12-08 ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md), planned in [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-17 and ORG-18): `bots create` may leave the id out, and New bot asks for none (sections 6.4 and 8.2). |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.8 the whole address as context ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). From 2026-12-08 ([D-130](24_DECISIONS_AND_OPEN_QUESTIONS.md), built by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-17 and ORG-18): `bots create` may leave the id out, and New bot asks for none (sections 6.4 and 8.2). |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -518,7 +518,7 @@ anywhere in the copy removes the temporary folder, so a failed create leaves not
 **Defaults.** `name`, `description` and `platform_access` of the bot come from the manifest. An option that is
 given wins: `--name`, `--description` and `--platform-access` replace them. The harness, model and
 reasoning are not part of a template: the bot gets the platform defaults unless an option names them.
-The id may be left out (D-130, planned): the command makes it from `--name`, or from the manifest
+The id may be left out (D-130): the command makes it from `--name`, or from the manifest
 name, by the rule of [Spec 31](31_BOT_MODE.md) section 2.2, under the bots lock. No client proposes or
 checks an id.
 
@@ -685,8 +685,8 @@ of the same Save are still written.
 
 ### 8.2 New bot from a template
 
-> Planned by D-130 (2026-12-08, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-18): the dialog asks for
-> no id, and `proposeBotId` and `validateBotId` go.
+> Built by D-130 (2026-12-08, [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-18): the dialog asks for
+> no id; `bots create --template` makes it from the name.
 
 "+ New bot" (the last row of the "Bots" section of the left menu, and a button on the Bots page) opens
 `NewBotFromTemplateDialog`, titled "New bot":
@@ -726,11 +726,12 @@ without `source` means `own`).
 None. The popup and the dialog call only the commands above on the local gateway or the desktop spawn. They send
 no text to a harness and no telemetry.
 
-## 9. The dock in the workspace (planned, issue #583)
+## 9. The dock in the workspace
 
-> Planned ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The dock as built stays as
-> [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2 describes it until the build card lands.
-> The workspace around it is [Spec 16](16_WEB_UI.md) sections 11 to 20.
+> Built ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the dock of the web and the desktop app
+> (`web/src/components/dock/`, `web/src/screens/dock/`; its label is "Agent Dock") and the chat side
+> panel of the tablet (`apps/mobile/src/screens/dock/`). The workspace around it is
+> [Spec 16](16_WEB_UI.md) sections 11 to 20.
 
 ### 9.1 The base that stays
 
@@ -743,8 +744,9 @@ The Bot Dock layout is the base of the workspace on every device. What the works
 - The toolbar holds the harness, model and reasoning pills, New session and Renew Home.
 - The transcript shows a context card on each user message sent with page context; the composer shows
   the context line and the Send page context switch, on by default.
-- The width is dragged at the left edge, from 320 to 640 px, 380 by default. Below 900 px the dock is
-  a full-width sheet.
+- The width is dragged at the left edge, or moved with the arrow keys on it (16 px, 64 px with
+  Shift), from 360 to 960 px, 560 by default; the page beside it keeps at least 640 px
+  (`web/src/screens/dock/size.ts`). Below 900 px the dock is a full-width sheet.
 - `localStorage` `vt-dock` holds `{open, width, bot, sessionByBot, sendContext}`.
 - The Bots section of the rail lists the bots and opens the dock on one; a dot marks the bot whose
   turn runs.
@@ -855,7 +857,7 @@ whoever may read the session: a paired phone ([Spec 30](30_MOBILE_REMOTE.md) sec
 ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.7), whose harnesses send what they read to
 their providers.
 
-### 9.7 Page context of the account center, of datasets and of alerts (planned, issue #583)
+### 9.7 Page context of the account center, of datasets and of alerts
 
 The page context is what `chat send --context-url` reads for the address of the main view
 (`vector_trading/services/chat/page_context.py`). Three screens change with
@@ -890,15 +892,13 @@ Outbound data: the three lines the dataset reader adds are the only new data a t
 where the dataset's lines go today: to the harness of the session and its model provider, and with
 the stored message to the readers of the session (section 9.6).
 
-### 9.8 The whole address as context (planned, issue #583)
+### 9.8 The whole address as context
 
-> Planned ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The owner's rule (2026-12-07):
+> Built ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The owner's rule (2026-12-07):
 > opening a view changes the address and its query string instead of opening a tab, and that address
 > is sent to the chat as context.
 
-Today `page_context.py` keeps two query keys, `run` on an alpha's page and `session` on the paper
-page (`ROUTES`), drops every other key, and refuses an address longer than 2,048 characters
-(`MAX_URL_CHARS`). After the build:
+`page_context.py` keeps the whole query string of the address but its private keys:
 
 - **Every key but the private ones.** The context keeps the whole query string of the main view, so
   the bot sees the view the person sees: the dataset's view, filters, symbols and SQL text. The
@@ -909,8 +909,8 @@ page (`ROUTES`), drops every other key, and refuses an address longer than 2,048
 - **Encoding.** `parse_url` keeps its characters: letters, digits and `. _ ~ - = & %`. The dock
   percent-encodes every other character of the query, so `(`, `)`, `*`, `,` and `:` arrive as `%28`,
   `%29`, `%2A`, `%2C` and `%3A`.
-- **Length.** `MAX_URL_CHARS` goes from 2,048 to 8,000 characters, the longest address of
-  [Spec 16](16_WEB_UI.md) section 13.2. A longer address is refused as today (`CONFIG_ERROR`), and the
+- **Length.** `MAX_URL_CHARS` is 8,000 characters, the longest address of
+  [Spec 16](16_WEB_UI.md) section 13.2. A longer address is refused (`CONFIG_ERROR`), and the
   dock then sends the path alone. In the block the `url:` line is cut at 300 characters, like every
   line (`MAX_LINE_CHARS`).
 - **The dataset reader** adds the view's lines to those of 9.7: `view`, the symbols, the filters in

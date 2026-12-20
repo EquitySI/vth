@@ -5,7 +5,7 @@
 | **Status** | Ready. Market facts in section 5 must be verified before release (task `PRF-08`). |
 | **Milestone** | M1 |
 | **Owner lane** | PRF |
-| **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation), `crates/vt-io/src/profile_loader.rs` (YAML, `extends`, directories), `crates/vt-core/profiles/*.yaml` (built-ins, embedded); Python: `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
+| **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation); Python over `_core`: `vector_trading/services/profiles.py` (YAML, `extends`, directories, kinds), `vector_trading/profiles/*.yaml` (built-ins, shipped as files), `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends it: settlement, a sell tax, margin and contract multipliers belong to the `stock` and `future` kinds, in backtests only. No price-limit rules. |
 
@@ -22,8 +22,9 @@ files. Every built-in profile is of kind `spot`: instant settlement, no margin, 
 
 Settlement, margin and contract multipliers are modelled for the `stock` and `future` kinds
 (section 2.6), in backtests only ([D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Their profiles load,
-list and validate today; the engine that trades them (section 10) is not built, so every command that
-runs a profile refuses the two kinds. Everything else a real venue can have (funding, borrow cost,
+list and validate, and they trade only as legs of a book (section 10, [Spec 10](10_BACKTEST_ENGINE.md)
+section 13); every other command that runs a profile (a single backtest, an optimization, paper
+trading) refuses the two kinds. Everything else a real venue can have (funding, borrow cost,
 daily price limits, other taxes) is out of scope. See "What a profile does not describe" below.
 
 A profile describes **the venue**, not the strategy. Whether a strategy is long-only or
@@ -44,8 +45,9 @@ Every backtest and paper session prints these assumptions ([Spec 10](10_BACKTEST
 
 ## 2. `MarketProfile` fields
 
-A Rust struct (`profile.rs`, `serde`). Field names are the YAML keys. `vt-io` reads the YAML
-(including `extends`, the user directory and the built-ins) and `vt-core` validates the merged map;
+A Rust struct (`profile.rs`, `serde`). Field names are the YAML keys. `vector_trading/services/profiles.py`
+reads the YAML (including `extends`, the user directory and the built-ins) and `vt-core` validates the
+merged map (`MarketProfile.from_dict`);
 every validation rule and its message exists once, in `profile.rs`. The fields of sections 2.1 to 2.4
 belong to every kind; section 2.6 adds `kind` and the fields only one kind has.
 
@@ -153,7 +155,7 @@ ProfileValidationError: profile 'my_exchange' is invalid (3 problems):
 The exception has a `.problems` list of `(field, message)` pairs, which the CLI prints as JSON with
 `--json`.
 
-## 4. Trading calendar (`core/calendar.py`)
+## 4. Trading calendar (`crates/vt-core/src/calendar.rs`)
 
 `TradingCalendar(profile)` (Rust `calendar.rs`) provides the time arithmetic. All inputs and outputs are timezone-aware
 UTC datetimes unless the name says `local`.
@@ -326,12 +328,12 @@ kind spot profiles in this version".
 
 `PRF-01` to `PRF-08` on the [task board](23_TASK_BOARD.md).
 
-## 10. Several profiles in one book (planned, issue #583)
+## 10. Several profiles in one book (issue #583)
 
-> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
-> not built. Sections 1 to 9 stay true until the build card lands; that card updates sections 1, 2
-> and 2.5 in the same pull request. The engine side is [Spec 10](10_BACKTEST_ENGINE.md) section 13
-> and the risk side [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.
+> Built ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+> the kinds are section 2.6, and a book's legs take every kind (`vector_trading/services/book.py`).
+> The engine side is [Spec 10](10_BACKTEST_ENGINE.md) section 13 and the risk side
+> [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.
 
 A **book** is one backtest whose capital is split into **legs**, each leg trading on its own
 profile: for example long stocks on a stock profile and short index futures on a futures profile.
@@ -383,7 +385,7 @@ A profile gains the field `kind`. Every other field of section 2 keeps its meani
 `allow_short`, `max_leverage` and the size fields of section 2.3 apply to every kind. A `future`
 profile ignores `max_leverage`: its margin limits it.
 
-The keys of section 2.5 that are refused today come back only under their kind: on a `spot` profile,
+The keys of section 2.5 that a `spot` profile refuses are accepted only under their kind: on a `spot` profile,
 `contract_multiplier` fails with "Field 'contract_multiplier' needs kind: future." Taxes other than
 `sell_tax_bps`, financing and funding stay out ([Q-25](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and
 corporate actions stay out (D-33): every leg trades on raw prices, and the summary says so.
@@ -443,12 +445,12 @@ Section 3 collects every problem before it raises, as today. New messages:
 | `maintenance_margin_pct > initial_margin_pct` | "maintenance_margin_pct must not exceed initial_margin_pct." |
 | `lot_size` of a `future` not a whole number | "lot_size: kind future trades whole contracts." |
 
-`vth profiles show` and `vth profiles list` gain `kind` and `profile_hash` (additive fields of
+`vth profiles show` and `vth profiles list` print `kind` and `profile_hash` (additive fields of
 `vt.profiles.show.v1` and `vt.profiles.list.v1`).
 
-### 10.5 What the build changes here
+### 10.5 What the build changed here
 
-| Section | Becomes |
+| Section | Became |
 |---|---|
 | 1 | The scope line: settlement, margin and contract multipliers are modelled for the `stock` and `future` kinds in backtests (D-113); the table of section 1 keeps the rest |
 | 2 | Section 2.6, the kinds of 10.2 |

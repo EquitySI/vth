@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Status** | Ready for M5. Section 10 (custom feeds and brokers) is a design note for later. |
+| **Status** | Ready for M5. The feeds are datasets (section 5 has the note): `dataset:ID`, `dataset:ID:follow` and `live:SOURCE:MARKET:SYMBOLS[:INTERVAL]`. Section 10: a custom broker is a connector of [Spec 33](33_LIVE_CONNECTORS.md). |
 | **Milestone** | M5. May start as soon as M2 is accepted; it does not need M3. |
 | **Owner lane** | LIV |
-| **Code** | Rust: `crates/vt-core/src/paper/` (`PaperCore`, order checks) on the shared `sim/` step, `crates/vt-io/src/{binance/stream.rs,paper_state.rs}`; Python over `_core`: `vector_trading/services/paper.py` (engine loop, buffer, feeds, broker, the signal path), `vector_trading/cli/commands/paper.py` (`signal` and `paper`) |
+| **Code** | Rust: the shared `Simulator::step` of `crates/vt-core/src/sim/`; Python over `_core`: `vector_trading/services/paper.py` (the loop, the dataset feed, the state file and the signal path; a live feed downloads through `services/downloads.py`), `vector_trading/cli/commands/paper.py` (`signal` and `paper`) |
 | **Depends on** | [06](06_CAUSALITY_AND_PARITY.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md), [10](10_BACKTEST_ENGINE.md), [14](14_DATA_LOADING_AND_INGESTION.md) |
-| **Install** | Nothing extra: the HTTP and stream clients are part of the wheel (cargo feature `binance`, used only by the Binance feed and fetcher) |
-| **Scope decision** | [D-31 to D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md): paper trading on Binance public data, or a custom feed later. **No order is ever sent to any exchange by this project.** |
+| **Install** | Nothing extra: a live feed uses the data sources of [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md), part of the wheel |
+| **Scope decision** | [D-31 to D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md): paper trading on public market data. **Paper trading never sends an order to any exchange**; live orders go only through the connectors of [Spec 33](33_LIVE_CONNECTORS.md). |
 
 ---
 
@@ -131,6 +131,13 @@ broker's snapshot, so the reconciler works unchanged.
   closing price.
 
 ## 5. Binance public market data (`vt-io/src/binance/stream.rs`, `data/sources/binance.py`)
+
+> Replaced. No Rust stream client exists: a paper session reads a dataset. `--feed dataset:ID`
+> replays it, `dataset:ID:follow` follows a dataset that `vth data live ID` keeps current, and
+> `live:SOURCE:MARKET:SYMBOLS[:INTERVAL]` downloads the recent history into the dataset
+> `paper_<source>_<market>` and keeps it current, through the sources and downloads of
+> [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md). A bar is traded only once the source says it
+> closed. The rule below on public endpoints still holds.
 
 Only **public market-data** endpoints are used. No API key, no signed request, no account or order
 endpoint. A test greps the package for order endpoint paths and fails if any appears.
@@ -260,9 +267,12 @@ vth paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,
 - a lookback is known (measured or declared) and the feed can supply that much history,
 - `--max-order-value` is given.
 
-**A strategy version** (planned, [Spec 40](40_STRATEGIES.md) section 10.1): `vth paper start
+**A strategy version** ([Spec 40](40_STRATEGIES.md) section 10.1): `vth paper start
 --strategy NAME@V`, in place of `--alpha`, runs a saved version for the whole session under the
-version's profile and bar size; the refusals above apply to every member. The `sessions` table gains
+version's profile and bar size. A version that is not `reproducible` is refused first (Spec 40
+section 10.3); then the refusals above apply to every member. Before it starts, the command prints
+the version's evidence: the `reproducible` gate, the out-of-sample, in-sample and equal-weight
+blocks, and every warning. The `sessions` table gains
 `strategy` and `version`, a `member_targets` table keeps each member's weighted target (Spec 40
 section 9.2), and `paper status` shows the version, the members and the residual. Another version is
 a new session (`--new-session`).
@@ -295,7 +305,7 @@ Paper results are only worth trusting if the following are true.
 - [ ] `--max-order-value` and a drawdown breaker are set.
 - [ ] Stop drill done: `vth paper stop --flatten` closes all positions in the simulator.
 - [ ] Restart drill done: stop the process during a session and start it again; no duplicate orders and the same account.
-- [ ] For a strategy version (planned): the gates of [Spec 40](40_STRATEGIES.md) section 10.3, which require these 14 days for a sandbox or a live account, and 100 decided bars for a live one.
+- [ ] For a strategy version: the gates of [Spec 40](40_STRATEGIES.md) section 10.3, which require these 14 days for a sandbox or a live account, and 100 decided bars for a live one.
 
 ## 12. Acceptance checklist (M5)
 

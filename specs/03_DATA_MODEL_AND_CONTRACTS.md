@@ -6,7 +6,7 @@
 | **Milestone** | M0. Frozen at the end of M0. |
 | **Owner lane** | FND (Foundation) |
 | **Change process** | Any change after M0 needs a contract change request ([Spec 21, section 6](21_TEAM_WORKFLOW.md)). |
-| **Languages** | Everything is implemented in Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), D-46); Python is only the alpha code. Where this spec shows Python notation (dataclasses, `Protocol`), it states the contract; the Rust type has the same name and fields, and Python sees the same names through `vector_trading._core`. |
+| **Languages** | The core is Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), D-46); the application layer (services, CLI, server) is Python over `vector_trading._core` (D-57), and so is the alpha code. Where this spec shows Python notation (dataclasses, `Protocol`) for a Rust type, it states the contract; the Rust type has the same name and fields, and Python sees the same names through `vector_trading._core`. The few contracts of the application layer (`OptimizeConfig`, `SnapshotStore` and its records) are Python classes. |
 
 If another spec, the README, a test or the code disagrees with this document, this document is
 right and the other one has a bug.
@@ -42,7 +42,7 @@ All market data, in research and paper trading, has this shape. It is a long tab
 4. No nulls in the required columns. `validate_panel()` rejects them.
 5. All symbols in one panel use the same bar interval and are run with the same market profile.
    Mixing markets in one panel is not supported in version 1 (decision D-11), except as decision
-   [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md) allows (planned, not built): a panel may hold instruments
+   [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md) allows (`vector_trading/services/universe.py`): a panel may hold instruments
    of several venues when each instrument records its venue and every venue has the currency and the
    time zone of the one profile that runs it. Venues of two currencies or time zones are traded together
    only in a book (D-112).
@@ -251,10 +251,19 @@ class AccountSnapshot:
 Quantities are `float` (`f64` in Rust) everywhere so that fractional markets work. Rounding to the lot
 size happens in exactly one place: the reconciler (`reconciler::round_toward_zero`).
 
-### 5.1 Progress and cancellation (`vector_trading/core/progress.py`)
+### 5.1 Progress and cancellation (`crates/vt-core/src/progress.rs`)
 
-Long operations (a data download, later a sweep) report progress and can be cancelled. The types
-live in `core` so that `data`, `engine` and `optimize` can use them without importing the CLI.
+Long operations (a data download, a backtest, a sweep) report progress and can be cancelled. The
+types live in `vt-core` and reach Python through `_core`, so the services can use them without
+importing the CLI.
+
+The services and the Python API (`backtest_book`, `optimize`; the backtest, compare, book and
+optimize services) report progress by calling `progress(stage, percent, label)`: the stage name,
+the overall completion from 0.0 to 100.0, never decreasing, and what is being worked on (`""` when
+nothing in particular). A data download (`vector_trading/services/downloads.py`) calls
+`progress(percent, label, info)`. The CLI turns either into its progress bar or NDJSON events
+([Spec 13](13_CLI.md)). `ProgressEvent` below is the Rust type with the full fields; `_core`
+exposes it, and the services do not pass it.
 
 ```python
 @dataclass(frozen=True)
@@ -315,12 +324,13 @@ has a stable key order, because it is hashed.
 | `MarketProfile` | `vt-core/src/profile.rs` | [07](07_MARKET_PROFILES.md) |
 | `RiskConfig` | `vt-core/src/risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 | `BacktestConfig` | `vt-core/src/sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
-| `OptimizeConfig` | `vector_trading/services/optimize.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+| `OptimizeConfig` | `vector_trading/services/optimize_config.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
 | `BookConfig` | `vt-core/src/book/config.rs` | [10](10_BACKTEST_ENGINE.md) section 13.2 |
 | `BookRisk` | `vt-core/src/risk/book.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.2 |
 
-They are Rust structs with `serde`; defaults and validation exist once, in Rust. Python users get
-the same classes through `_core` (constructed from keyword arguments or `from_dict`).
+They are Rust structs with `serde`, except `OptimizeConfig`, a frozen Python dataclass of the
+application layer; defaults and validation exist once, in the module named. Python users get the
+Rust classes through `_core` (constructed from keyword arguments or `from_dict`).
 
 ### 7.1 Books (`crates/vt-core/src/book/`)
 
@@ -370,8 +380,9 @@ extension). Nothing else is public, and `vector_trading._core` is private. One c
 | `compare(data, alpha, ...)` | function | Runs raw, risk-managed and benchmark, returns `ComparisonResult` |
 | `check_alpha(data, alpha, ...)` | function | Prefix test and lookback measurement, returns `CheckReport` |
 | `optimize(data, alpha, grid, ...)` | function | Runs a sweep, returns `OptimizationResult` |
+| `backtest_book(config, progress=None)` | function | Runs a book ([Spec 10](10_BACKTEST_ENGINE.md) section 13), returns a `BookResult`; stores nothing |
 | `BacktestEngine`, `BacktestResult`, `ComparisonResult`, `CheckReport`, `OptimizationResult` | classes | Engine and results |
-| `SnapshotStore` | class | Run storage |
+| `SnapshotStore`, `RunRecord`, `StepRecord`, `Page` | classes | Run storage and its records ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.4) |
 | `errors` | module | Exception classes |
 | `__version__` | str | Package version |
 
@@ -386,8 +397,8 @@ extension). Nothing else is public, and `vector_trading._core` is private. One c
 | Profile id | lowercase snake case: `"binance_spot"` | upper-case ids, Python constants such as `BINANCE_SPOT_PROFILE` |
 | Lot size field | `lot_size` | `board_lot` |
 | Run storage class | `SnapshotStore` | `DatabaseBackend`, `SQLiteStorage` |
-| Database file | `alpha.sqlite3` in the working directory | files under the home directory |
-| CLI alpha selector | `--alpha NAME` (and `--strategy PATH` for a file) | other spellings |
+| Database file | `<VT_HOME>/data/vt.sqlite` (`VT_DB_PATH` names another file; [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.1) | other names or places |
+| CLI alpha selector | `--alpha NAME` (and `--source PATH` for a file; `--strategy NAME@V` names a saved strategy version, [Spec 40](40_STRATEGIES.md)) | other spellings |
 
 ## 9. Error model (`vector_trading/errors.py`)
 
@@ -437,7 +448,7 @@ Each CLI document has a `schema` field such as `"vt.backtest.v1"`. Field lists p
 
 - [ ] `vt-core/src/schema.rs` defines the column names as constants; no other module spells them as string literals (grep test).
 - [ ] `validate_panel()` rejects each violation in sections 1.1 and 1.2 with a `DataError` naming the column and the first bad row.
-- [ ] `vector_trading/__init__.py` exports exactly the names in section 8 (`tests/unit/test_public_api.py` compares against a stored list).
+- [ ] `vector_trading/__init__.py` exports exactly the names in section 8 (`tests/python/test_public_api.py` compares against a stored list).
 - [ ] Every class in section 5 exists in Rust with the fields shown and is described in the Python stubs.
 - [ ] `errors.py` contains the tree in section 9.
 - [ ] Every configuration object round-trips: `from_dict(x.to_dict()) == x`.

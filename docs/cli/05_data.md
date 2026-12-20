@@ -117,7 +117,7 @@ The interval is inferred from the most common gap between consecutive rows of a 
 Markdown:
 
 ````markdown
-## Data: data/sample_crypto_panel.parquet
+## Data: data/my_panel.parquet
 
 | Field | Value |
 |---|---|
@@ -145,7 +145,7 @@ Markdown:
 ### Symbols
 
 ```text
-SYM01USDT, SYM02USDT, SYM03USDT, SYM04USDT, SYM05USDT, SYM06USDT, SYM07USDT, SYM08USDT
+ADAUSDT, BNBUSDT, BTCUSDT, DOGEUSDT, ETHUSDT, LTCUSDT, SOLUSDT, XRPUSDT
 ```
 ````
 
@@ -155,8 +155,8 @@ JSON (`vt.data.inspect.v1`):
 
 ```json
 {"ok": true, "schema": "vt.data.inspect.v1",
- "data": {"path": "data/sample_crypto_panel.parquet", "rows": 34504, "symbols": 8,
-          "symbol_list": ["SYM01USDT", "SYM02USDT"], "start": "2025-01-01T01:00:00Z",
+ "data": {"path": "data/my_panel.parquet", "rows": 34504, "symbols": 8,
+          "symbol_list": ["ADAUSDT", "BNBUSDT"], "start": "2025-01-01T01:00:00Z",
           "end": "2025-06-30T00:00:00Z", "interval": "1h",
           "columns": [{"name": "datetime", "dtype": "Datetime(time_unit='ns', time_zone='UTC')", "nulls": 0}],
           "fingerprint": "vt1:9c1f0e5ab27d..."}}
@@ -201,7 +201,7 @@ Exit code: **0** when there is no `error`-severity problem (warnings allowed); *
 ### 3.2 Markdown (passing, with warnings)
 
 ```markdown
-## Data validation: data/sample_crypto_panel.parquet
+## Data validation: data/my_panel.parquet
 
 | Field | Value |
 |---|---|
@@ -210,7 +210,7 @@ Exit code: **0** when there is no `error`-severity problem (warnings allowed); *
 
 | Severity | Rule | Symbol | Time | Message |
 |---|---|---|---|---|
-| warning | short_history | SYM08USDT | - | symbol has 48 bars; fewer than 60 |
+| warning | short_history | LTCUSDT | - | symbol has 48 bars; fewer than 60 |
 | warning | mixed_interval | - | - | 0.3% of gaps differ from 1h |
 ```
 
@@ -222,7 +222,7 @@ The table lists at most the first **100** problems; when there are more, the lin
 ```json
 {"ok": true, "schema": "vt.data.validate.v1",
  "data": {"valid": true, "problem_count": 2,
-          "problems": [{"rule": "short_history", "severity": "warning", "symbol": "SYM08USDT",
+          "problems": [{"rule": "short_history", "severity": "warning", "symbol": "LTCUSDT",
                         "datetime": null, "message": "symbol has 48 bars; fewer than 60"}]}}
 ```
 
@@ -266,37 +266,37 @@ Example: `vth data convert input.csv -o data/panel.parquet --profile binance_spo
 
 ## 5. `vth data sample`
 
-**Purpose.** Generate the synthetic sample panel so everything works offline from the first minute.
+**Purpose.** Generate a synthetic sample dataset so everything works offline from the first minute.
 
-| Flag | Default | Meaning |
+```text
+vth data sample [ID] [--symbols N] [--bars N] [--interval SIZE] [--seed N]
+```
+
+| Argument or flag | Default | Meaning |
 |---|---|---|
-| `-o, --output FILE` | `data/sample_crypto_panel.parquet` | Panel file. |
-| `--symbols N` | `8` | Number of fictional symbols `SYM01USDT` .. `SYMnnUSDT`. |
-| `--bars N` | `4320` for `1h`, `720` for `1d`, `8640` for `5m` **[proposed for 5m]** | Bars per symbol. |
-| `--interval 1h\|1d\|5m` | `1h` | Bar interval. |
-| `--seed N` | `7` | Seed; the committed sample uses 7. |
-| `--instruments-out FILE` | `<output dir>/sample_instruments.csv` **[proposed flag]** | Instruments table. |
-| `--overwrite` | off | Replace existing files **[proposed]**; without it an existing output is `CONFIG_ERROR`. |
+| `ID` | `sample_panel` | Dataset id (`data.ID_RE`); the dataset is `<data>/<ID>.parquet` with its sidecar. |
+| `--symbols N` | `5` | The first N, 1 to 8, of `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `XRPUSDT`, `ADAUSDT`, `DOGEUSDT`, `LTCUSDT`. |
+| `--bars N` | `1500` | Bars per symbol, 20 to 200,000. |
+| `--interval SIZE` | `60m` | A stored bar size: `1m`, `5m`, `15m`, `30m`, `60m`, `120m`, `240m` or `1d`. |
+| `--seed N` | `7` | Seed of the generator. |
 
-Properties ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §7): fictional symbols only; 24x7
-UTC bars stamped at their end; geometric Brownian motion with a common market factor; OHLC rules hold;
-log-normal volume plus `quote_volume` and `trades` columns; one symbol starts late and one has a
-12-bar gap; per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` in the instruments table. The
-generator is part of the Rust core and uses its own seeded PRNG and `libm` (never NumPy), so the
-same seed gives an **identical table** on every machine (the Parquet bytes also depend on the writer version). It passes `vth data validate` with zero errors
-and writes a sidecar with `source: sample`.
+Properties ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §7): real tickers with synthetic
+prices; 24x7 UTC bars stamped at their end, the first ending one bar after 2024-01-01 00:00 UTC, the
+same bars for every symbol and no gap; a geometric random walk per symbol with its volatility drawn
+again every 200 bars; OHLC rules hold; the columns `datetime symbol open high low close volume`. The
+same arguments give the same table. The sidecar says `kind: sample`, with the generator and the seed
+as its origin, so the bars are never taken for market history. A bad argument is `CONFIG_ERROR`.
 
-Markdown: `## Sample data` record table (`Output`, `Instruments`, `Rows`, `Symbols`, `Interval`,
-`Seed`, `Fingerprint`). JSON (`vt.data.sample.v1`, **[proposed schema]**):
+Text: `Wrote <ID>: <rows> rows, <n> symbols`. JSON (`vt.data.sample.v1`): the new dataset's facts.
 
 ```json
 {"ok": true, "schema": "vt.data.sample.v1",
- "data": {"output": "data/sample_crypto_panel.parquet", "instruments_output": "data/sample_instruments.csv",
-          "rows": 34504, "symbols": 8, "interval": "1h", "seed": 7,
-          "start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z", "fingerprint": "vt1:..."}}
+ "data": {"id": "sample_panel", "file": "sample_panel.parquet", "rows": 7500,
+          "symbols": ["ADAUSDT", "BNBUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT"], "interval": "60m",
+          "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z", "fingerprint": "...", "...": "..."}}
 ```
 
-Example: `vth data sample -o data/sample_crypto_panel.parquet --seed 7`.
+Example: `vth data sample --symbols 8 --seed 7`.
 
 ---
 
@@ -449,7 +449,7 @@ Markdown:
 | Name | Source | Symbols | Interval | First bar | Last bar | Rows | Size | Updated |
 |---|---|---:|---|---|---|---:|---:|---|
 | binance_1h | binance | 2 | 1h | 2025-01-01T01:00:00Z | 2025-07-01T00:00:00Z | 8688 | 912,345 | 2026-03-05T08:30:00Z |
-| sample_crypto_panel | sample | 8 | 1h | 2025-01-01T01:00:00Z | 2025-06-30T00:00:00Z | 34504 | 1,204,118 | 2026-03-01T10:00:00Z |
+| sample_panel | sample | 5 | 60m | 2024-01-01T01:00:00Z | 2024-03-03T12:00:00Z | 7500 | 312,118 | 2026-03-01T10:00:00Z |
 ```
 
 `Size` is in bytes with thousands separators. A dataset whose fingerprint no longer matches its
