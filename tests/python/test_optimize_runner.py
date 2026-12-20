@@ -275,6 +275,64 @@ def test_each_objective_ranks_in_the_direction_of_the_metric_catalog() -> None:
         assert [s["index"] for s in ranked] == best_first, name
 
 
+def _overfit_steps(*pairs: tuple[float, float]) -> list[dict[str, Any]]:
+    """Eligible steps in rank order, then one ineligible step the indicators leave out."""
+    steps = [{"eligible": True, "train": train, "test": test} for train, test in pairs]
+    return [*steps, {"eligible": False, "train": 9.0, "test": 9.0}]
+
+
+def test_overfit_indicators_of_every_higher_is_better_objective_are_unchanged() -> None:
+    steps = _overfit_steps((3.0, 1.6), (2.0, 2.0), (1.0, 0.5))
+    expected = {
+        "combinations": 4,
+        "in_sample_only": False,
+        "rank_correlation": pytest.approx(0.5),
+        "best_train": 3.0,
+        "best_test": 1.6,
+        "test_percentile_of_best": pytest.approx(2 / 3),
+        "warning": None,
+    }
+    for name in METRICS:
+        if name not in optimize_service.LOWER_IS_BETTER:
+            assert optimize_service.overfit_indicators(steps, 4, False, name) == expected, name
+    halved = _overfit_steps((3.0, 1.4), (2.0, 2.0), (1.0, 0.5))
+    assert optimize_service.overfit_indicators(halved, 4, False, "sharpe_ratio")["warning"]
+
+
+def test_overfit_indicators_of_every_lower_is_better_objective_read_smaller_as_better() -> None:
+    held = _overfit_steps((1.0, 1.9), (2.0, 0.5), (3.0, 2.5))
+    for name in optimize_service.LOWER_IS_BETTER:
+        out = optimize_service.overfit_indicators(held, 4, False, name)
+        assert out["rank_correlation"] == pytest.approx(0.5), name
+        assert out["test_percentile_of_best"] == pytest.approx(2 / 3), name
+        assert out["warning"] is None, name
+    doubled = _overfit_steps((1.0, 2.1), (2.0, 0.5), (3.0, 2.5))
+    for name in optimize_service.LOWER_IS_BETTER:
+        out = optimize_service.overfit_indicators(doubled, 4, False, name)
+        assert out["test_percentile_of_best"] == pytest.approx(2 / 3), name
+        assert out["warning"], name
+    assert optimize_service.overfit_indicators(doubled, 4, False, "sharpe_ratio")["warning"] is None
+
+
+@pytest.mark.parametrize("objective", ["total_return", "max_drawdown_days"])
+def test_the_stored_overfit_indicators_follow_the_objective_direction(
+    settings: Settings, store: Store, objective: str
+) -> None:
+    out = _optimize(
+        settings, store, grid={"window": [5, 10, 20]}, objective=objective, min_trades=0
+    )
+    steps = sorted(_steps(store, out["run_id"]), key=lambda s: s["rank"])
+    pairs = [(s["train"], s["test"]) for s in steps if s["eligible"] and s["test"] is not None]
+    best_test = pairs[0][1]
+    lower = objective in optimize_service.LOWER_IS_BETTER
+    beaten = [t for _, t in pairs if (t >= best_test if lower else t <= best_test)]
+    summary = out["summary"]
+    stored = store.get_run(out["run_id"])["metrics"]
+    assert summary["objective"] == objective and summary["best_test"] == best_test
+    assert summary["test_percentile_of_best"] == pytest.approx(len(beaten) / len(pairs))
+    assert stored["test_percentile_of_best"] == summary["test_percentile_of_best"]
+
+
 def test_the_best_step_of_a_volatility_objective_is_the_least_volatile(
     settings: Settings, store: Store
 ) -> None:

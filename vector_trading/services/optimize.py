@@ -316,9 +316,10 @@ def spearman(x: Sequence[float], y: Sequence[float]) -> float | None:
 
 
 def overfit_indicators(
-    steps: list[dict[str, Any]], combinations: int, in_sample_only: bool
+    steps: list[dict[str, Any]], combinations: int, in_sample_only: bool, objective: str
 ) -> dict[str, Any]:
-    """The overfitting indicators of Spec 12 section 3.1."""
+    """The overfitting indicators of Spec 12 section 3.1, each in the direction of ``objective``:
+    smaller is better for :data:`LOWER_IS_BETTER`, larger for every other metric."""
     if in_sample_only:
         return {"combinations": combinations, "in_sample_only": True, "warning": None}
     eligible = [
@@ -328,15 +329,19 @@ def overfit_indicators(
     rho = spearman([p[0] for p in pairs], [p[1] for p in pairs])
     best = eligible[0] if eligible else None  # steps arrive ranked by training objective
     tests = sorted(p[1] for p in pairs)
+    lower = objective in LOWER_IS_BETTER
     percentile = None
     if best is not None and tests:
-        percentile = sum(1 for t in tests if t <= best["test"]) / len(tests)
+        beaten = [t for t in tests if (t >= best["test"] if lower else t <= best["test"])]
+        percentile = len(beaten) / len(tests)
     warning = None
-    if best is not None and (
-        (rho is not None and rho < 0.2)
-        or (best["train"] > 0 and best["test"] < 0.5 * best["train"])
-    ):
-        warning = "Ranking does not hold out of sample; treat the best parameters as untrustworthy."
+    if best is not None:
+        train, test = best["train"], best["test"]
+        decays = test > 2 * train if lower else test < 0.5 * train
+        if (rho is not None and rho < 0.2) or (train > 0 and decays):
+            warning = (
+                "Ranking does not hold out of sample; treat the best parameters as untrustworthy."
+            )
     return {
         "combinations": combinations,
         "in_sample_only": False,
@@ -1348,7 +1353,7 @@ def run_optimization(
                     if table is not None:
                         artifacts.append((tag, variant, kind, "parquet+zstd", _parquet(table)))
 
-        summary = overfit_indicators(ranked, len(combos), no_split)
+        summary = overfit_indicators(ranked, len(combos), no_split, objective)
         summary.update(
             {
                 "objective": objective,
