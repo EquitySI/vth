@@ -117,6 +117,9 @@ paper trading agree by construction.
 
 ### 4.2 Planned after version 1
 
+The web UI and paper trading are built. The terminal UI is built (`apps/tui`). No milestone has
+been accepted yet ([Spec 22](22_ROADMAP_AND_MILESTONES.md)).
+
 | Milestone | Area |
 |---|---|
 | M4 | Web UI for research: Vite + React + TypeScript ([D-53](24_DECISIONS_AND_OPEN_QUESTIONS.md)), served by the local Python server, which runs every action as a CLI command through its gateway ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |

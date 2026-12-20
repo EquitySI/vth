@@ -281,6 +281,10 @@ department and schedule, and you help the user run the platform.
 
 ### 4.3 Bootstrap and upgrade of the chief (`store.ensure_father`)
 
+> Amended by [Spec 39](39_BOT_DOCK.md) section 2.1: the chief's instructions are the user part of
+> `father/AGENTS.md`, and `AGENT.md` below means that text. `ensure_father` first migrates a home
+> that is not in layout 2, and looks for the legacy skills in `skills/` and `.agents/skills/`.
+
 `ensure_father` keeps its Spec 31 rules (never overwrite a changed file; a broken `bot.json` is an
 error) with these changes, all under `bots_lock`:
 
@@ -744,6 +748,10 @@ blocks above by `tests/python/test_bots_builtin.py`. A home's `.vt/skills/` gets
 the next `sync`, with no upgrade step.
 
 ### 6.3 Rendering
+
+> Amended by [Spec 39](39_BOT_DOCK.md) section 2: the generated text is the tail of `AGENTS.md`
+> below one marker line. The marker and layout below are those of layout 1; the marker is one of
+> the `LEGACY_MARKERS` (`services/bots/layout.py`).
 
 `materialize(root, bot_id, file)` keeps its signature and the hand-written-file rule. Under the
 lock it now: loads the bot; computes `info = role_of(root, bot_id)`; `effective = sync(root, bot_id,

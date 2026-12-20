@@ -8,7 +8,7 @@
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
 | **Addendum** | [Spec 42](42_DISTRIBUTED_MODE.md) (distributed mode, [D-140](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the platforms `laptop`, `desktop` and `worker` and the scopes `operator` and `worker` in `remote.sqlite3` version 2 (replaces the `CHECK`s of section 3.8), `vth remote pair --scope` `mobile` or `operator` (section 5.6), the web UI and the sign-in page `POST /pair/laptop` for a laptop (sections 3.2 and 3.9), the desktop app as a remote, and `vth serve --node`. Where this spec and Spec 42 differ, Spec 42 holds. |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
-| **Planned** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14 is built on the PC for the alerts store, its two commands and the run and paper alerts ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its live, sign-in and examples alerts and the app's screens are still planned. The rest of this row is not built; the sections they replace stay true until a build card lands them. |
+| **Also built** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md), `screens/trading-shared/useHalt.tsx`). Section 14: the alerts store, its two commands, every producer and the app's screens ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md), `screens/alerts/`). |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
 `main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
@@ -556,7 +556,7 @@ only where listed.
 > <device name>"` and gets the change document (`action`, `key`, `account`, `reason`) whose `account`
 > is the redacted view of `connectors accounts`.
 >
-> Amended by [Spec 40](40_STRATEGIES.md) section 10.4 (planned, issue #583): the five `runs` rows keep
+> Amended by [Spec 40](40_STRATEGIES.md) section 10.4 (built, `cli/commands/runs.py`): the five `runs` rows keep
 > a strategy fit and a holdout look off the phone. `runs list` leaves out the run kinds
 > `strategy_fit` and `strategy_holdout`, and `runs show`, `series`, `steps` and `compare` answer
 > such a run as an unknown id.
@@ -1383,8 +1383,8 @@ Connection card: server name, `host:port`, badge, state, server version. Paper s
 session on the PC". Latest runs: id, alpha, kind, state, total return, Sharpe; tap opens Run detail;
 empty "No runs yet. Run a backtest on the PC."
 
-The Home header has the alerts bell of 14.9, which opens `/alerts` (planned for the app; the PC
-already answers its two commands).
+The Home header has the alerts bell of 14.9, which opens `/alerts` (`screens/overview/alertsModel.ts`,
+`screens/alerts/`).
 
 Acceptance:
 - [ ] Each card renders its loading, data, empty and error states with a mocked transport.
@@ -1598,7 +1598,7 @@ Real output (`vt.data.list.v1` item; `vt.data.show.v1` adds `columns` and `recip
 ```
 
 This sample came from an older build. The code now prints `fingerprint` as `vt1:` plus 64 hex digits
-and `modified` in UTC with `Z`, to the second. The planned dataset format adds `kind` and `venues` to
+and `modified` in UTC with `Z`, to the second. The dataset format now adds `kind` and `venues` to
 each item, stores `datetime` in nanoseconds and makes `recipe` the `vt.dataset.v2` sidecar
 ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10).
 
@@ -1735,7 +1735,7 @@ Acceptance:
 | models | `["chat", "models", "--", h]`; refresh `["chat", "models", "--refresh", "--", h]` |
 | reasoning | `["chat", "reasoning", ("--model", m)?, "--", h]` |
 | sessions | `["chat", "sessions", "list", "--limit", "100"]` |
-| new session from the sheet (planned, D-135) | `["chat", "sessions", "new", "--bot", b]`, or `["chat", "sessions", "new", "--harness", h]` with the first ready harness |
+| new session from the sheet (D-135) | `["chat", "sessions", "new", "--bot", b]`, or `["chat", "sessions", "new", "--harness", h]` with the first ready harness |
 | search | `["chat", "search", "--limit", "50", "--", q]` when `q.trim().length >= 2`, 300 ms debounce |
 | open | `["chat", "sessions", "show", "--", id]` |
 | rename | `["chat", "sessions", "rename", "--", id, title]` |
@@ -1751,17 +1751,15 @@ and `--new` are treated specially and `-` reads standard input. `--ndjson` is ac
 gateway stream carries `delta` events with or without it (Spec 29 §6, D-99). The phone keeps the
 forms above, `--ndjson` included.
 
-Pickers: harnesses where `status === "ready" && detected && enabled` (the app never shows `path` or
-`extra_args`). Planned for HUI-01d and not built yet: the picker lists every harness, and one that is
-not ready is disabled with its reason, "Set up on your PC" and its `login_hint` (Spec 29 §4.1). The
-phone runs nothing and edits nothing (M-9). The last used harness and model are kept in AsyncStorage (`vt.chat.harness`,
-`vt.chat.model.<harness>`). Model picker: `items` with the `source` badge ("live" or "static") and
-`note` under it; a "Custom model id" field (1 to 200 characters, must not start with `-`). Reasoning
-picker: hidden when `items` is empty; default "not set" (no `--reasoning`). Planned
-([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the ported Chat has none of these pickers; a session
-starts from the New chat sheet (the row above), a bot answers with its own harness and model, and
-the send forms keep `--harness`, `--model` and `--reasoning` optional and the ported screen sends
-none of them. Text input: multiline,
+Pickers: the ported Chat ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) has no harness, model or
+reasoning picker on the phone and the tablet (`screens/chat/Conversation.tsx`; the harness and model
+picker is the PC's). A session starts from the New chat sheet (the row above): a bot answers with its
+own harness and model, and a plain chat takes the first harness where `status === "ready" &&
+detected && enabled` (`features/chat/harness.ts`). The send forms keep `--harness`, `--model` and
+`--reasoning` optional, and the phone sends none of them (`screens/chat/send.ts`). When the chat's
+harness is not ready, the conversation shows "Set up on your PC" with its `login_hint` (Spec 29
+§4.1). The app never shows `path` or `extra_args`; the phone runs nothing and edits nothing (M-9).
+Text input: multiline,
 sent exactly as typed (no trim, no template); Send is disabled when the text is empty or only
 whitespace or longer than 65 536 characters (a counter shows the length past 60 000).
 
@@ -2682,8 +2680,8 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 
 > Built on the PC ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table (14.6), `AlertStore`, the
 > commands (14.7), the phone's two rows (14.8) and the producers of `run_finished`, `run_failed`,
-> `paper_stopped`, `paper_paused`, `examples_done`, `live_halted` and `needs_sign_in`. Planned: the
-> screens (14.9, 14.10). It amends M-8 (section 2) for one thing only: the
+> `paper_stopped`, `paper_paused`, `examples_done`, `live_halted` and `needs_sign_in`. Built: the
+> screens (14.9, 14.10), `apps/mobile/src/screens/alerts/`. It amends M-8 (section 2) for one thing only: the
 > PC records alerts, and the app reads them while it is open. Push notifications, a cloud relay and
 > background fetch stay out (14.13). [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every
 > platform.
