@@ -28,16 +28,19 @@ interface Pc {
   refuse: Envelope | null;
   /** `chat harnesses set` waits this long. */
   delay: number;
+  /** `chat models` fails for every harness. */
+  noModels: boolean;
 }
 
 function install(partial: Partial<Pc> = {}): Pc {
-  const state: Pc = { sent: [], harnesses: HARNESSES, refuse: null, delay: 0, ...partial };
+  const state: Pc = { sent: [], harnesses: HARNESSES, refuse: null, delay: 0, noModels: false, ...partial };
   setTransport({
     async run(argv) {
       state.sent.push(argv);
       if (argv[0] === "version") return ok({ version: "0.3.0", engine: "0.3.0", python: "3.12.3" });
       if (argv.join(" ") === "chat harnesses") return ok({ items: state.harnesses });
       if (argv[0] === "chat" && argv[1] === "models") {
+        if (state.noModels) return fail("HARNESS_ERROR", "the harness did not answer");
         return ok({ harness: argv[2], source: "cache", items: (MODELS[argv[2] ?? ""] ?? []).map((id) => ({ id, name: id, is_default: false })) });
       }
       if (argv.slice(0, 3).join(" ") === "chat harnesses set") {
@@ -195,6 +198,25 @@ describe("the harnesses", () => {
       ["chat", "harnesses", "set", "claude", "--model", "sonnet"],
       ["chat", "harnesses", "set", "claude", "--model", ""],
     ]);
+  });
+
+  it("gives a stored default back to the harness when no model list was read, found or not", async () => {
+    const grok = { ...HARNESSES[2]!, default_model: "grok-4" };
+    const state = install({ noModels: true, harnesses: [HARNESSES[0]!, HARNESSES[1]!, grok] });
+    await open("/settings?tab=harnesses");
+    // Claude keeps its stored default as the one choice; codex has none and nothing to choose.
+    expect(screen.getByLabelText("Default model for claude")).toBeEnabled();
+    expect(screen.getByLabelText("Default model for grok")).toBeEnabled();
+    expect(screen.getByLabelText("Default model for codex")).toBeDisabled();
+    pickValue("Default model for claude", "");
+    await pass(10);
+    pickValue("Default model for grok", "");
+    await pass(10);
+    expect(state.sent.filter((argv) => argv[2] === "set")).toEqual([
+      ["chat", "harnesses", "set", "claude", "--model", ""],
+      ["chat", "harnesses", "set", "grok", "--model", ""],
+    ]);
+    expect(screen.getByLabelText("Default model for grok")).toBeDisabled();
   });
 
   it("says a refused change above the table with the PC's message and Dismiss", async () => {
