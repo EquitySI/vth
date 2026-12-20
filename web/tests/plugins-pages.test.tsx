@@ -148,14 +148,17 @@ describe("the create-plugin panel", () => {
     expect(screen.queryByRole("heading", { name: "Create a plugin" })).toBeNull();
   });
 
-  it("shows the template layout of a single-file Vite build, what is not there yet, the commands and the rules", async () => {
+  it("shows the layout and the dist folder of the Vite template, what is not there yet, the commands and the rules", async () => {
     const api = fakeApi();
     api.catalog.mockImplementation(never);
     view(api, "/plugins?create=1");
     // The panel needs nothing from the server: it shows while the list still loads.
     const panel = screen.getByRole("heading", { name: "Create a plugin" }).closest("section") ?? document.body;
-    expect(panel.textContent).toContain("vite.config.ts    single-file build, base ./, one chunk");
-    expect(panel.textContent).toContain("index.html      what the build writes and vth installs");
+    expect(panel.textContent).toContain("vite.config.ts    the build: base ./, one chunk, a classic script, CSS assets as data: URLs");
+    // The build output of _template/plugin-vite: the entry, its one script and style sheet, and the manifest.
+    expect(panel.textContent).toContain("dist/             what the build writes and vth installs");
+    for (const file of ["index.html", "main.js", "style.css", "vth-plugin.json"]) expect(panel.textContent).toContain(`    ${file}`);
+    expect(panel.textContent).not.toContain("inlined");
     expect(within(panel as HTMLElement).getByText("Works today")).toBeInTheDocument();
     expect(within(panel as HTMLElement).getAllByText("Not available yet").length).toBe(4);
     for (const command of PLUGIN_COMMANDS) {
@@ -173,7 +176,8 @@ describe("the create-plugin panel", () => {
     const { copy } = view(api, "/plugins?create=1");
     await screen.findByText("Yahoo chart");
     fireEvent.click(screen.getByRole("button", { name: /^Copy Install the build on this PC/ }));
-    expect(copy).toHaveBeenCalledWith("vth plugins js-install my-plugin --path dist");
+    // By its id <owner>/<name>: a bare name would install as equitysi/<name>.
+    expect(copy).toHaveBeenCalledWith("vth plugins js-install your-name/my-plugin --path dist");
     expect(await screen.findByRole("button", { name: /^Copied/ })).toBeInTheDocument();
     expect(api.prepare).not.toHaveBeenCalled();
   });

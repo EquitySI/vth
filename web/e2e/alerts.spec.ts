@@ -35,15 +35,21 @@ test("a halted account shows on the bell and as a toast, lists in bold on /alert
   const nav = page.getByRole("navigation", { name: /Main navigation|Điều hướng chính/ });
   await nav.getByRole("link", { name: "Live", exact: true }).click();
   await page.getByRole("navigation", { name: "Live views" }).getByRole("link", { name: "Accounts", exact: true }).click();
-  await page.getByRole("button", { name: "Add account" }).first().click();
+  // Add account opens the venue form of /live/connectors (UX-08f), still in the same window.
+  await page.getByRole("button", { name: "Add account", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: "Venue" }).click();
-  await page.getByRole("option", { name: /^Fake connector, test connector/ }).click();
+  // The dialog takes the focus as it opens, which closes a list opened in that instant: open it again until it stays.
+  const fake = page.getByRole("option", { name: /^Fake connector/ });
+  await expect(async () => {
+    if (!(await fake.isVisible())) await dialog.getByRole("button", { name: /^Venue/ }).click();
+    await expect(fake).toBeVisible({ timeout: 2_000 });
+  }).toPass();
+  await fake.click();
   await dialog.getByLabel("Account name").fill("e2e-alerts");
   await dialog.getByLabel("API key").fill("fake-value");
   await dialog.getByLabel("API secret").fill("fake-value");
-  await dialog.getByRole("button", { name: "Add account" }).click();
-  await expect(page.getByText(`${ACCOUNT} is signed in`)).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog", { name: "Connection added" }).getByText(`${ACCOUNT} is connected`)).toBeVisible();
   await page.keyboard.press("Escape");
 
   // Halt it as another client would: through the command.

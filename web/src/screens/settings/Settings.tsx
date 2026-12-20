@@ -122,13 +122,14 @@ export function Settings({ api, now, theme, onTheme, locale, onLocale, shell, co
       );
   };
 
-  const changeHarness = (name: string, change: HarnessChange) => {
+  const changeHarness = (name: string, change: HarnessChange): Promise<void> | void => {
     const key = harnessKey(name);
     if (ui.busy.includes(key)) {
       return;
     }
     dispatch({ type: "change", key });
-    api.setHarness(name, change).then(
+    // Returned, so the switch or the select that made the change shows it busy until the answer.
+    return api.setHarness(name, change).then(
       (row) => {
         patch((view) => ({
           ...view,

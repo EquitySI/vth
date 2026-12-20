@@ -98,6 +98,7 @@ export function AlphaPageRoute() {
         api={page}
         name={name}
         tab={tab}
+        from={from}
         now={nowIso}
         setup={tab === "setup" ? (onStored) => <SetupTab api={setup} name={name} now={nowIso} onNavigate={onNavigate} onStored={onStored} placement={placement} /> : null}
         optimize={tab === "optimize" ? <OptimizeTab key={from ?? ""} api={sharedOptimizeApi()} list={optimizeList} name={name} now={nowIso} onNavigate={onNavigate} from={from} placement={placement} /> : null}

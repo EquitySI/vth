@@ -186,6 +186,28 @@ describe("Run", () => {
     await waitFor(() => expect(screen.queryByText("The backtest did not start")).toBeNull());
   });
 
+  it("opened by Run again (`?from=<id>`), Run repeats that backtest: dataset, days, profile and parameter values", async () => {
+    const older = runRow("r_older000", { dataset: "btc_1d", profile: "bybit_spot", request: { alpha: "setup_mom", params: { window: 30, scale: 1.5 }, range: { from: "2023-01-01", to: "2023-12-31" } } });
+    openPage("/research/alphas/setup_mom?from=r_older000", { runs: [runRow("r_latest00"), older] });
+    await ready();
+    expect(screen.getByText("Run repeats run r_older000: its dataset, its days, its profile and its parameter values.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(pc.streamed[0]).toEqual([
+      "alphas", "setup", "setup_mom", "--dataset", "btc_1d", "--param", "window=30", "--param", "scale=1.5",
+      "--from", "2023-01-01", "--to", "2023-12-31", "--profile", "bybit_spot", "--mode", "one", "--run",
+    ]);
+  });
+
+  it("a `?from=` that names no backtest of this alpha changes nothing", async () => {
+    openPage("/research/alphas/setup_mom?from=o_opt00000", { runs: [runRow("r_latest00"), runRow("o_opt00000", { kind: "optimization" })] });
+    await ready();
+    expect(screen.queryByText(/^Run repeats run/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(pc.streamed[0]).toEqual(["alphas", "setup", "setup_mom", "--mode", "one", "--run"]);
+  });
+
   it("an alpha with no data of its own runs on the dataset its newest run read; one with data sends none", async () => {
     openPage("/research/alphas/setup_mom", { shown: { data: null, universe: null }, runs: [runRow("r_latest00", { dataset: "btc_1d" })] });
     await ready();

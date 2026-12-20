@@ -176,7 +176,10 @@ describe("the harnesses", () => {
     await pass(10);
     expect(within(rowOf("codex")).getByText("Saving...")).toBeInTheDocument();
     expect(within(rowOf("codex")).getByRole("switch", { name: "Enable codex" })).toBeDisabled();
+    // The switch that made the change shows it busy until the PC answers.
+    expect(within(rowOf("codex")).getByRole("switch", { name: "Enable codex" })).toHaveAttribute("aria-busy", "true");
     await pass(400);
+    expect(within(rowOf("codex")).getByRole("switch", { name: "Enable codex" })).not.toHaveAttribute("aria-busy");
     expect(state.sent.filter((argv) => argv[2] === "set")).toEqual([["chat", "harnesses", "set", "codex", "--enable"]]);
     expect(within(rowOf("codex")).getByText("Ready")).toBeInTheDocument();
   });
