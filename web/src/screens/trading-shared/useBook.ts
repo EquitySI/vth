@@ -4,20 +4,33 @@ import type { AccountHead } from "../../design/contract/connectors";
 import type { AccountAnswer, ReadParts, TradingAccount, TradingApi, TradingRows } from "../../design/contract/trading";
 import { startUpdating } from "../../design/primitives/updating";
 import { toErrorView, useResource } from "../shared/resource";
+import { NO_CHANGES, changesOf, mergeChanges, type Changes } from "./changes";
 
 // The rows of live trading, kept up while a view is open. `connectors accounts` is read once for every account, then each
 // account is read on its own: a slow venue holds back only its own row, and a failed read empties only that row. An
-// account in status `needs_auth` is never read. A re-read keeps what is drawn until the new answer is in.
+// account in status `needs_auth` is never read. A re-read keeps what is drawn until the new answer is in, and the rows
+// it moved (an order that filled more, a position that grew) stay marked until that account is read again.
 
 /** The accounts' own list is read again this often, as the shell does (Spec 16 section 18.40). */
 export const ACCOUNTS_MS = 30_000;
 /** The venue reads of every account are repeated this often, quietly. */
 export const READS_MS = 60_000;
 
-type Entry = { phase: "reading"; answer: AccountAnswer | null } | { phase: "done"; answer: AccountAnswer } | { phase: "failed"; error: ErrorView };
+type Entry =
+  | { phase: "reading"; answer: AccountAnswer | null; changes: Changes }
+  | { phase: "done"; answer: AccountAnswer; changes: Changes }
+  | { phase: "failed"; error: ErrorView };
 
-/** The entry of an account that is being read again: what it last answered stays until the new answer is in. */
-const reading = (entry: Entry | undefined): Entry => ({ phase: "reading", answer: entry && entry.phase !== "failed" ? entry.answer : null });
+/** The entry of an account that is being read again: what it last answered, and the rows that moved, stay until the new answer is in. */
+const reading = (entry: Entry | undefined): Entry =>
+  entry && entry.phase !== "failed" ? { phase: "reading", answer: entry.answer, changes: entry.changes } : { phase: "reading", answer: null, changes: NO_CHANGES };
+
+/** The entry of an account that answered: the rows that moved since the answer before it. */
+const done = (entry: Entry | undefined, answer: AccountAnswer): Entry => ({
+  phase: "done",
+  answer,
+  changes: changesOf(entry && entry.phase !== "failed" ? entry.answer : null, answer),
+});
 
 const count = (list: readonly unknown[] | null): number | null => (list === null ? null : list.length);
 
@@ -59,6 +72,8 @@ export function rowsOf(heads: readonly AccountHead[], entries: Readonly<Record<s
 
 export interface Book {
   state: ScreenState<TradingRows>;
+  /** The rows the last re-read of their account moved, and the orders that filled more. */
+  changes: Changes;
   /** Read the accounts again, and then every account: the old rows stay, with "Updating". */
   refresh: () => void;
   /** Read the accounts again, and then every account: the first read's loading parts. */
@@ -97,18 +112,19 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
     const controller = new AbortController();
     const stop = round.quiet ? null : startUpdating();
     const wanted = heads_.filter((head) => head.status !== "needs_auth");
-    const set = (key: string, entry: Entry) => {
+    const set = (key: string, next: (entry: Entry | undefined) => Entry) => {
       if (!controller.signal.aborted) {
-        setEntries((current) => ({ ...current, [key]: entry }));
+        setEntries((current) => ({ ...current, [key]: next(current[key]) }));
       }
     };
     void Promise.allSettled(
       wanted.map(async (head) => {
         setEntries((current) => ({ ...current, [head.key]: reading(current[head.key]) }));
         try {
-          set(head.key, { phase: "done", answer: await api.read(head, parts, controller.signal) });
+          const answer = await api.read(head, parts, controller.signal);
+          set(head.key, (entry) => done(entry, answer));
         } catch (error: unknown) {
-          set(head.key, { phase: "failed", error: toErrorView(error) });
+          set(head.key, () => ({ phase: "failed", error: toErrorView(error) }));
         }
       }),
     ).finally(() => stop?.());
@@ -135,7 +151,7 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
     api
       .read(head, parts, controller.signal)
       .then(
-        (answer) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "done", answer } })),
+        (answer) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: done(current[head.key], answer) })),
         (error: unknown) => !controller.signal.aborted && setEntries((current) => ({ ...current, [head.key]: { phase: "failed", error: toErrorView(error) } })),
       )
       .finally(stop);
@@ -159,8 +175,10 @@ export function useBook(api: TradingApi, now: () => string, parts: ReadParts): B
     () => ({ ...heads.state, data: heads.state.data === null ? null : rowsOf(heads.state.data, entries) }),
     [heads.state, entries],
   );
+  const changes = useMemo(() => mergeChanges(Object.values(entries).flatMap((entry) => (entry.phase === "failed" ? [] : [entry.changes]))), [entries]);
   return {
     state,
+    changes,
     refresh: useCallback(() => {
       heads.refresh();
       setRound((current) => ({ at: current.at + 1, quiet: false }));

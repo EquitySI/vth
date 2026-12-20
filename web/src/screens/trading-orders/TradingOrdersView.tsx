@@ -4,13 +4,16 @@ import { CellFill, CellLink, CellText, DataTable, EmptyState, ListToolbar, Menu,
 import { orderStatusWords } from "../account-detail/format";
 import { CancelDialog } from "../order-ticket/Confirm";
 import { formatDateTime, plural } from "../shared/format";
+import type { FillNote } from "../trading-shared/changes";
+import { FillNotices } from "../trading-shared/FillNotices";
 import { TradingPage } from "../trading-shared/Page";
 import { amount } from "../trading-shared/words";
 import { NO_ORDER_FILTERS, ORDER_TYPES, filterOrders, filledShare, nextSort, orderKey, sortAsc, sortKey, sortOrders, type OrderFilters, type OrderStateFilter } from "./model";
 
 // Open and past orders of every account, one dense table. Filled and Target are two columns of figures, as the venue
 // sends them, and Type is its own column. Cancel as the account's order ticket does: an open order, after the question,
-// on a halted account too (it only lowers risk).
+// on a halted account too (it only lowers risk). A row whose fill or status moved since its account was last read is
+// marked until the next read, and an order that filled more says so in a notice above the table.
 
 export { NO_ORDER_FILTERS, filterOrders, orderKey, type OrderFilters, type OrderStateFilter };
 
@@ -29,6 +32,10 @@ export interface TradingOrdersViewProps {
   onRetryAccount: (key: string) => void;
   onAskCancel: (id: string | null) => void;
   onConfirmCancel: () => void;
+  /** The rows (`orderKey`) the last read of their account moved: marked until the account is read again. */
+  fresh?: ReadonlySet<string> | undefined;
+  /** The orders that filled more since their account was last read. */
+  fills?: readonly FillNote[] | undefined;
 }
 
 const ORDER_COLUMNS = [
@@ -168,6 +175,7 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
         return (
           <Stack gap={2}>
             {props.failure ? <Notice tone="danger" title="The order was not cancelled">{props.failure.message}</Notice> : null}
+            <FillNotices fills={props.fills ?? []} />
             <Unread accounts={book.accounts} onRetryAccount={props.onRetryAccount} />
             <ListToolbar
               label="Search and filter the orders"
@@ -211,6 +219,7 @@ export function TradingOrdersView(props: TradingOrdersViewProps) {
               onOpen={(o) => props.onOpenAccount(o.account)}
               openLabel={(o) => `Open ${o.account}`}
               busyRow={(o) => props.cancelling === orderKey(o)}
+              fresh={(o) => props.fresh?.has(orderKey(o)) ?? false}
               rowMenu={(o) => [
                 {
                   id: "verbs",
