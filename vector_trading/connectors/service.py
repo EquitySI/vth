@@ -30,12 +30,12 @@ An order that needs a touch and has none that is usable is refused as ``CONNECTO
 false. A BUY MARKET can still cost more than its value (depth, movement), a SELL can fill above
 it, and fees are not in it.
 
-Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
-.orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
-under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A call
-that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with
-nothing sent. A call cancelled or interrupted mid-way still writes its row, as ``ORDER_UNKNOWN``
-with ``sent`` as it was.
+Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl``
+(0600; ``account_files.account_stem``). One lock per account serializes ``submit`` and
+``cancel``: a file lock under ``<home>/connectors/locks/`` across processes, and an
+``asyncio.Lock`` inside one. A call that waits ``lock_wait`` seconds for the lock is refused as
+``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted mid-way still
+writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
 A submit whose caller has left (``abandoned``, ``connectors.caller``) is refused as
 ``CANCELLED`` up to its last read right before the send journal line; a cancel never asks.
 
