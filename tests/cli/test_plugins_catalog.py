@@ -211,10 +211,13 @@ def test_a_connector_package_with_one_venue_adds_it_and_a_built_in_profile_its_m
 
 
 class _Dist:
-    """An installed distribution: its version is all the catalog listing reads."""
+    """An installed distribution with a version and no ``direct_url.json`` (an index install)."""
 
     def __init__(self, version: str) -> None:
         self.version = version
+
+    def read_text(self, name: str) -> str | None:
+        return None
 
 
 def _broker_row(*args: str) -> dict[str, Any]:
@@ -338,3 +341,102 @@ def test_the_list_text_has_owner_and_tier(host: Memory, monkeypatch: pytest.Monk
     assert lines[0].split()[:4] == ["Name", "Kind", "Owner", "Tier"]
     [row] = [line for line in lines if line.startswith("kimnt93/vn30-1d")]
     assert row.split()[:4] == ["kimnt93/vn30-1d", "dataset", "kimnt93", "community"]
+
+
+# ------------------------------------------------------------------------------ BACK-51
+
+WHEEL_FILE = "wheels/equitysi.connectors/0.9.0/equitysi_connectors-0.9.0-py3-none-any.whl"
+WHEEL_SHA = "d" * 64
+
+
+def _wheel_install(tmp_path: Path) -> Any:
+    """The broker package 0.9.0 as an install from a catalog wheel leaves it: a dist-info with
+    ``direct_url.json`` of the staged wheel, and the line of the wheel record."""
+    from importlib import metadata
+
+    from vector_trading.services import plugin_wheel_record
+
+    info = tmp_path / "site" / "equitysi_connectors-0.9.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: equitysi.connectors\nVersion: 0.9.0\n"
+    )
+    staged = (tmp_path / "stage" / WHEEL_FILE.rpartition("/")[2]).as_uri()
+    direct = {"url": staged, "archive_info": {"hashes": {"sha256": WHEEL_SHA}}}
+    (info / "direct_url.json").write_text(json.dumps(direct))
+    line = plugin_wheel_record.make_record(
+        package_id="equitysi.connectors", version="0.9.0", source="github", repo=REPO,
+        file=WHEEL_FILE, sha256=WHEEL_SHA,
+    )  # fmt: skip
+    plugin_wheel_record.write_record(line)
+    return metadata.PathDistribution(info)
+
+
+def test_an_installed_package_says_it_came_from_a_catalog_wheel(
+    host: Memory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.extensions import manifest
+    from vector_trading.services import plugin_manager
+
+    found = {"vector-trading-connectors": _wheel_install(tmp_path)}
+    monkeypatch.setattr(plugin_manager, "_distribution", found.get)
+    code, document = _run()
+    assert code == 0, document
+    rows = {row["id"]: row for row in document["data"]["entries"]}
+    assert rows["equitysi.connectors"]["installed_from"] == {
+        "kind": "wheel", "id": "equitysi.connectors", "name": "equitysi.connectors",
+        "version": "0.9.0", "source": "github", "repo": REPO, "file": WHEEL_FILE,
+        "sha256": WHEEL_SHA,
+    }  # fmt: skip
+    assert rows["equitysi.connectors"]["source"] == "github", "the catalog source id stays"
+    assert rows["equitysi/demo"]["installed_from"] is None, "a JS plugin"
+    dataset = rows["kimnt93/vn30-1d"]
+    assert dataset["installed"] and dataset["installed_from"] is None, "an installed dataset"
+    check = jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/catalogListing", "$defs": manifest.load_plugin_schema()["$defs"]}
+    )
+    check.validate(document["data"])
+    assert host.paths == ["/test/community/main/index.json"], "no other read"
+
+
+def test_the_route_gives_the_same_field_and_null_once_the_package_is_gone(
+    host: Memory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.services import plugin_manager
+
+    found = {"vector-trading-connectors": _wheel_install(tmp_path)}
+    monkeypatch.setattr(plugin_manager, "_distribution", found.get)
+    settings = load_settings({"VT_HOME": str(tmp_path / "vt")}).ensure()
+    with TestClient(create_app(settings, web_dist=None, scheduler=False)) as client:
+        answer = client.get("/api/v1/plugins/catalog", params={"kind": "connector"})
+        assert answer.status_code == 200, answer.text
+        [row] = answer.json()["entries"]
+        assert (row["installed_from"]["kind"], row["installed_from"]["sha256"]) == (
+            "wheel", WHEEL_SHA,
+        )  # fmt: skip
+        found.clear()
+        [row] = client.get("/api/v1/plugins/catalog", params={"kind": "connector"}).json()[
+            "entries"
+        ]
+        assert (row["installed"], row["installed_from"]) == (False, None)
+
+
+def test_an_installed_profile_has_no_installed_from(
+    host: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from vector_trading.services import plugin_manager
+
+    _profile_record()
+    monkeypatch.setattr(plugin_manager, "_distribution", lambda name: None)
+    profile = {
+        "owner": "equitysi", "name": "vn-stocks", "title": "VN stocks", "kind": "profile",
+        "latest": "1.0.0",
+        "versions": [{"version": "1.0.0", "folder": "profiles/equitysi/vn-stocks/1.0.0"}],
+    }  # fmt: skip
+    monkeypatch.setattr(sys.modules[__name__], "LINES", [*LINES, profile])
+    code, document = _run("--kind", "profile")
+    assert code == 0, document
+    [row] = document["data"]["entries"]
+    assert (row["kind"], row["installed"], row["installed_from"]) == ("profile", True, None)

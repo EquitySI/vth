@@ -2621,12 +2621,65 @@
               },
               "restart_pending": {
                 "type": "boolean"
+              },
+              "installed_from": {
+                "description": "CCR-41-15: the source of the package's vt.plugins.list.v1 item (Spec 37 section 3); null for a JS plugin, a profile, a dataset, a package that is not installed and one with no direct_url.json.",
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "url", "commit", "folder"],
+                    "properties": {
+                      "kind": {"const": "git"},
+                      "url": {"type": "string"},
+                      "commit": {"type": ["string", "null"]},
+                      "folder": {"type": ["string", "null"]}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "path", "editable"],
+                    "properties": {
+                      "kind": {"const": "folder"},
+                      "path": {"type": "string"},
+                      "editable": {"type": "boolean"}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "id", "name", "version", "source", "repo", "file", "sha256"],
+                    "properties": {
+                      "kind": {"const": "wheel"},
+                      "id": {"type": "string"},
+                      "name": {"type": "string"},
+                      "version": {"type": "string"},
+                      "source": {"type": "string", "pattern": "^[a-z0-9-]{1,32}$"},
+                      "repo": {"type": "string"},
+                      "file": {"type": "string", "pattern": "^wheels/.+\\.whl$"},
+                      "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "url"],
+                    "properties": {
+                      "kind": {"const": "other"},
+                      "url": {"type": "string"}
+                    }
+                  }
+                ]
               }
             }
           }
         }
       },
-      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started)."
+      "description": "GET /api/v1/plugins/catalog?kind=js|python|profile|dataset|all (python: every package kind). entries come from the default repository's catalog with the id, the owner, the tier (official exactly when the owner is equitysi) and the entry fields (Spec 41 section 17); cover.url is the core's asset route. changes and reason are the fields of vt.plugins.list.v1 (Spec 37 section 3) so the page knows whether it may offer a click. CCR-41-14: an entry gains adds (the dataset, profile or venue id the install adds to its place's list, null when this machine cannot tell), icon (the installed JS manifest's, else the kind's) and restart_pending (a package changed after the answering process started). CCR-41-15: an entry gains installed_from (how an installed package came here, the source of its vt.plugins.list.v1 item; null for any other entry)."
     },
     "auditLine": {
       "type": "object",
