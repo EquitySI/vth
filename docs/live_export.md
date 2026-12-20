@@ -547,7 +547,12 @@ nothing, so the proposal stays `CONFIRMED`. The app moves it to `UNKNOWN` (or `F
 typed the code. Every call of the four acting tools writes, `list_proposals` and refused calls
 too; so do a grant, a revoke, a deny and most confirms. These only read and do not move it:
 `vth export act list`, `vth export actions list`, `show` and `log`, and the client's
-`tools/list`.
+`tools/list`. From 121 seconds after you typed the code they already show what that next write
+will store: `vth export actions list` and `show` show the proposal `UNKNOWN` (or `FAILED`) with
+the outcome code `STALE_CONFIRMED`, `vth export actions list --state UNKNOWN` lists it, and
+`vth export act list` counts it in the day's orders as `UNKNOWN` (a `FAILED` one is not counted).
+`vth export actions log` lists calls, which have no proposal state, so it shows the same before
+and after.
 
 ### When the outcome is `UNKNOWN`
 

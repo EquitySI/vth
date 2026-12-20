@@ -850,6 +850,15 @@ proposals, and those rows add nothing to the key's count.
   (`STALE_CONFIRMED`, counted from `decided_at`, not from `created_at`) to `UNKNOWN` under a
   `send` grant, or `FAILED` under a `dry-run` grant. So a confirm that died mid-way is never left
   `CONFIRMED` after a restart.
+* The read commands report the state this rule gives at the time of the read, as the sweep of a
+  write at that time stores it: `vth export actions list` and `show` show such a proposal
+  `UNKNOWN` (`FAILED` under a `dry-run` grant) with the outcome `STALE_CONFIRMED`, `list --state`
+  selects it by that state, and the daily order count of `vth export act list` counts it as the
+  sweep does (a recovered `send` order counts, a recovered `dry-run` one does not). One rule
+  function (`stale_recovery` in `act_rules.py`) serves the sweep and the reads. A read writes
+  nothing, creates no file and takes no write lock; the stored state changes at the next write
+  transaction. Every other state is reported as stored, and `vth export actions log` lists calls,
+  which carry no proposal state.
 * `finish` records a running confirm's outcome on a `CONFIRMED` proposal, or on one this recovery
   set to `UNKNOWN` while that confirm still ran. That is the only way out of `UNKNOWN`.
 * Withdraw and deny move only a `PENDING` proposal; any other state is `ACT_STATE`.

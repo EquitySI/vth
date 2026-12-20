@@ -8,7 +8,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +54,8 @@ LIMITS = (
 ORDER = {"symbol": "BTCUSDT", "qty": "0.01", "limit_price": "30000", "tif": "GTC"}
 LONG_HEX = re.compile(r"[0-9a-f]{20,}")
 KEY_IN_TEXT = re.compile(r"vtk_[A-Za-z0-9_-]{43}")
+#: The states a stale confirm can be listed under.
+STATES = ("CONFIRMED", "UNKNOWN", "FAILED")
 
 
 @pytest.fixture(autouse=True)
@@ -439,6 +441,87 @@ def test_actions_list_show_deny_and_log(ready: Callable[..., Out], home: Path) -
         assert secret not in every
     assert not LONG_HEX.search(every)
     assert not KEY_IN_TEXT.search(every)
+
+
+def act_files(home: Path) -> dict[str, bytes]:
+    """The act store's database and any journal of it, with their bytes."""
+    return {p.name: p.read_bytes() for p in sorted(export_dir(home).glob("act.sqlite3*"))}
+
+
+def test_the_reads_report_a_confirm_killed_after_begin_as_the_sweep_does(
+    ready: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confirm killed after ``begin`` leaves its proposal ``CONFIRMED``. 119 s later the read
+    commands still show it so; 121 s later they show ``UNKNOWN`` (``FAILED`` on a ``dry-run``
+    grant) with ``STALE_CONFIRMED``, as after the next write. No read changes the store's files,
+    and ``export actions log`` prints the same at both times."""
+    clock = {"at": datetime.now(UTC).replace(microsecond=0)}
+    monkeypatch.setattr(export_act, "_now", lambda: clock["at"])
+    make_key(ready, "checker")
+    ok(grant(ready, "--mode", "send", "--json"))
+    ok(grant(ready, "--json", key="checker"))
+    keys = KeyStore(export_dir(home) / "keys.sqlite3")
+    ids = {k.name: k.id for k in keys.list()}
+    acts = ActStore(act_db_path(home), keys, lambda: clock["at"])
+    made: dict[str, str] = {}
+    for name in ("agent", "checker"):
+        p = acts.propose(ids[name], "fake:main", "order", "req-0001", ORDER, "127.0.0.1")
+        acts.begin(p.id, acts.code(p.id), "terminal")
+        made[name] = p.id
+    send, dry = made["agent"], made["checker"]
+    start = clock["at"]
+
+    def data(*argv: str) -> Any:
+        return ok(ready(*argv, "--json"))["data"]
+
+    def reads() -> dict[str, Any]:
+        before = act_files(home)
+        seen = {
+            "list": data("export", "actions", "list")["proposals"],
+            "send": data("export", "actions", "show", send)["proposal"],
+            "dry": data("export", "actions", "show", dry)["proposal"],
+            "text": ready("export", "actions", "list").stdout,
+            **{s: data("export", "actions", "list", "--state", s)["proposals"] for s in STATES},
+            "usage": {g["mode"]: g["usage"] for g in data("export", "act", "list")["grants"]},
+            "log": data("export", "actions", "log"),
+            "log text": ready("export", "actions", "log").stdout,
+        }
+        assert act_files(home) == before
+        return seen
+
+    clock["at"] = start + timedelta(seconds=119)
+    young = reads()
+    assert [(p["id"], p["state"], p["outcome"]) for p in young["list"]] == [
+        (dry, "CONFIRMED", None), (send, "CONFIRMED", None),
+    ]  # fmt: skip
+    assert [p["id"] for p in young["CONFIRMED"]] == [dry, send]
+    assert young["UNKNOWN"] == young["FAILED"] == []
+    counted = {"orders": 1, "notional": "300", "pending": 0}
+    assert young["usage"] == {"send": counted, "dry-run": counted}
+
+    clock["at"] = start + timedelta(seconds=121)
+    stale = reads()
+    assert (stale["send"]["state"], stale["send"]["outcome"]["code"]) == (
+        "UNKNOWN", "STALE_CONFIRMED",
+    )  # fmt: skip
+    assert (stale["dry"]["state"], stale["dry"]["outcome"]["code"]) == (
+        "FAILED", "STALE_CONFIRMED",
+    )  # fmt: skip
+    assert [p["state"] for p in stale["list"]] == ["FAILED", "UNKNOWN"]
+    assert "UNKNOWN" in stale["text"] and "CONFIRMED" not in stale["text"]
+    assert [p["id"] for p in stale["UNKNOWN"]] == [send]
+    assert [p["id"] for p in stale["FAILED"]] == [dry]
+    assert stale["CONFIRMED"] == []
+    assert stale["usage"] == {
+        "send": counted,
+        "dry-run": {"orders": 0, "notional": "0", "pending": 0},
+    }
+    assert (stale["log"], stale["log text"]) == (young["log"], young["log text"])
+
+    acts.record_call(None, "list_proposals", "ok", "terminal")
+    swept = reads()
+    for name in ("list", "send", "dry", "text", *STATES, "usage"):
+        assert swept[name] == stale[name], name
 
 
 def test_a_key_typed_as_an_id_is_neither_stored_nor_printed(

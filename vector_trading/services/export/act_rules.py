@@ -33,10 +33,10 @@ from vector_trading.services.export.act_sql import (
     COUNT_PENDING,
     EXPIRE_PENDING,
     MOVE,
-    RECOVER_STALE,
     SELECT_PAIR_OPEN,
     SELECT_PROPOSAL,
     SELECT_SENT_CANCELS,
+    SELECT_STALE,
     TODAYS_ORDERS,
 )
 from vector_trading.services.export_keys import KEY_PREFIX
@@ -59,6 +59,16 @@ FINISH_STATES: Final = frozenset({"CHECKED", "SENT", "FAILED", "UNKNOWN"})
 
 
 STALE_CODE: Final = "STALE_CONFIRMED"
+
+
+#: The outcome of a proposal recovered by :func:`stale_recovery`.
+STALE_OUTCOME: Final = json.dumps(
+    {
+        "code": STALE_CODE,
+        "message": "the confirm did not finish within 120 s; reconcile at the venue",
+    },
+    sort_keys=True,
+)
 
 
 OUTCOME_KEYS: Final = frozenset(
@@ -256,18 +266,48 @@ def find_proposal(tx: Tx, proposal_id: str) -> sqlite3.Row | None:
     return row
 
 
+def stale_recovery(
+    state: str, decided_at: str | None, mode: str, stale_before: str
+) -> tuple[str, str] | None:
+    """The state and outcome the stale rule gives a proposal, or ``None`` when it keeps its own.
+
+    A proposal ``CONFIRMED`` at ``decided_at`` before ``stale_before`` (the transaction's time
+    less ``STALE_CONFIRMED``, both as ``format_time`` text) is ``UNKNOWN`` under a ``send`` grant
+    and ``FAILED`` under a ``dry-run`` grant, with :data:`STALE_OUTCOME`. One confirmed exactly
+    ``STALE_CONFIRMED`` ago is not stale yet. The sweep stores this result; every read reports it.
+    """
+    if state != "CONFIRMED" or decided_at is None or decided_at >= stale_before:
+        return None
+    return ("FAILED" if mode == "dry-run" else "UNKNOWN"), STALE_OUTCOME
+
+
+def use_stale_rule(tx: Tx, stale_after: timedelta) -> None:
+    """Give ``tx.conn`` the SQL functions ``act_state(state, decided_at, mode)`` and
+    ``act_outcome(state, decided_at, mode, outcome)``: a proposal's state and outcome under
+    :func:`stale_recovery` at the clock of ``tx``. Every statement that reads a proposal's state
+    calls them, so a read reports what the sweep of a write at that time stores."""
+    stale_before = format_time(tx.now - stale_after)
+
+    def state_of(state: str, decided_at: str | None, mode: str) -> str:
+        recovered = stale_recovery(state, decided_at, mode, stale_before)
+        return state if recovered is None else recovered[0]
+
+    def outcome_of(state: str, decided_at: str | None, mode: str, outcome: str | None) -> Any:
+        recovered = stale_recovery(state, decided_at, mode, stale_before)
+        return outcome if recovered is None else recovered[1]
+
+    tx.conn.create_function("act_state", 3, state_of, deterministic=True)
+    tx.conn.create_function("act_outcome", 4, outcome_of, deterministic=True)
+
+
 def sweep(tx: Tx, stale_after: timedelta) -> None:
-    """Expire ``PENDING`` past ``expires_at``; recover ``CONFIRMED`` older than ``stale_after``."""
+    """Expire ``PENDING`` past ``expires_at``; store the state and outcome that
+    :func:`stale_recovery` gives each ``CONFIRMED`` proposal older than ``stale_after``, read
+    through the same SQL functions as every read."""
     tx.conn.execute(EXPIRE_PENDING, (tx.at,))
-    stale = format_time(tx.now - stale_after)
-    outcome = json.dumps(
-        {
-            "code": STALE_CODE,
-            "message": "the confirm did not finish within 120 s; reconcile at the venue",
-        },
-        sort_keys=True,
-    )
-    tx.conn.execute(RECOVER_STALE, (outcome, stale))
+    use_stale_rule(tx, stale_after)
+    for row in tx.conn.execute(SELECT_STALE).fetchall():
+        tx.conn.execute(MOVE, (row["state"], None, None, row["outcome"], row["id"], "CONFIRMED"))
 
 
 def grant_state(keys: KeyCheck, row: sqlite3.Row, now: datetime) -> str:
