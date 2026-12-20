@@ -50,7 +50,7 @@ def signal_version(
     The profile, the backtest settings and the risk settings are the ones the version pins.
     ``holdings`` maps a symbol to ``(signed qty, average price or None)``; a missing price is
     the bar's close."""
-    panel = data_service.load_panel(settings, run.dataset)
+    panel = data_service.load_panel(settings, run.dataset, profile=run.profile)
     latest = panel.end
     if latest is None:
         raise ConfigError(f"dataset '{run.dataset}' has no bars.")
@@ -124,7 +124,7 @@ def targets_by_bar(
 ) -> dict[datetime, dict[str, float]]:
     """The net target of every symbol at every bar of the version's dataset: the version's
     backtest, bar by bar."""
-    panel = data_service.load_panel(settings, run.dataset)
+    panel = data_service.load_panel(settings, run.dataset, profile=run.profile)
     times, symbols = panel["datetime"].to_list(), panel["symbol"].to_list()
     net: dict[datetime, dict[str, float]] = {}
     for source in run.sources:

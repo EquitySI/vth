@@ -588,18 +588,18 @@ def _step_rows(steps: list[dict[str, Any]], seconds: dict[int, float]) -> list[d
 
 
 def sweep_window(
-    settings: Settings, dataset_id: str, request: dict[str, Any]
+    settings: Settings, dataset_id: str, request: dict[str, Any], profile: Any = None
 ) -> tuple[Any, dict[str, Any]]:
     """The panel and config of :func:`window_service.load_window`, but read for this sweep alone
     and not taken from the panel cache: the pre-check, a backtest or another sweep evaluate
-    alphas on the cached panel, and a column an alpha writes there stays on it."""
+    alphas on the cached panel, and a column an alpha writes there stays on it. The panel is on
+    the trading day of ``profile``."""
     window = request.get("range") or {}
     frame = data_service.read_frame(
         settings, dataset_id, window.get("symbols"), None, window.get("to")
     )
-    return data_service.to_panel(frame, request.get("interval")), window_service.trading_config(
-        request
-    )
+    panel = data_service.to_panel(frame, request.get("interval"), profile)
+    return panel, window_service.trading_config(request)
 
 
 # ---- walk-forward ----------------------------------------------------------------------------
@@ -1136,8 +1136,8 @@ def run_optimization(
     key: tuple[str, str] | None = None
     inputs: dict[str, Any] | None = None
     try:
-        df, base_config = sweep_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
+        df, base_config = sweep_window(settings, dataset_id, request, profile)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         whole = _core.BacktestConfig.from_dict(base_config)
         inputs = backtest_service.run_inputs(

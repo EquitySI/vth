@@ -135,7 +135,8 @@ def params_for_child(spec: Any, given: dict[str, Any]) -> dict[str, Any]:
 def encode_panel(panel: Any) -> tuple[dict[str, Any], bytes]:
     """``(header, body)`` of ``panel``: the interval and the row count, and every column exactly
     in one byte string (``_core._panel_to_bytes``: its type, a validity byte per row so null
-    and NaN stay apart, ``datetime`` as UTC nanoseconds, the order)."""
+    and NaN stay apart, ``datetime`` as UTC nanoseconds, the order), with the panel's trading
+    day offset, so ``ta.session_start`` in the child follows the run's profile."""
     return {"interval": panel.interval, "rows": len(panel)}, _core._panel_to_bytes(panel)
 
 

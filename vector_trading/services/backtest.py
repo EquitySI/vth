@@ -460,12 +460,12 @@ def run_backtest(
     key: tuple[str, str] | None = None
     inputs: dict[str, Any] | None = None
     try:
-        df, trading = window_service.load_window(settings, dataset_id, request)
         profile = (
             version_run.profile
             if version_run
             else profile_service.get_profile(settings, profile_id)
         )
+        df, trading = window_service.load_window(settings, dataset_id, request, profile)
         config = _core.BacktestConfig.from_dict(trading)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         params = {} if version_run else resolve_params(spec, request.get("params"))

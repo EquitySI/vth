@@ -1,6 +1,10 @@
 """A panel as bytes and back (``_core._panel_to_bytes`` / ``_core._panel_from_bytes``): the
 look-ahead check's child gets exactly the parent's panel, and bytes that are not a valid panel
-are an error, never a panic or a wrong panel (Spec 06 section 3.5)."""
+are an error, never a panic or a wrong panel (Spec 06 section 3.5).
+
+A panel on the trading day of a profile (a day offset other than 0) travels as ``VTPANEL2`` and
+its offset; a panel on the UTC day, as a run with no profile has, is ``VTPANEL1``, byte for byte
+the layout of ``_pack`` below."""
 
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
 )
 
-from vector_trading import _core
+from vector_trading import _core, ta
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.host import lookahead_child
 from vector_trading.services import check_process
@@ -297,3 +301,76 @@ def test_a_float_copied_through_bytes_keeps_its_bits() -> None:
         struct.pack("<d", v) for v in values
     ]
     assert _core._panel_to_bytes(panel) == _pack(rows, columns)
+
+
+# ---- the trading day offset of the run's profile --------------------------------------------
+
+PLUS7 = 7 * HOUR
+DAY = 24 * HOUR
+
+
+def _day_bytes(offset: int, body: bytes = GOOD) -> bytes:
+    return b"VTPANEL2" + struct.pack("<q", offset) + body[8:]
+
+
+def test_a_panel_on_the_utc_day_keeps_the_first_layout() -> None:
+    panel = _core._panel_from_bytes(GOOD, "1h")
+
+    assert panel._day_offset_ns == 0
+    assert _core._panel_to_bytes(panel) == GOOD
+    assert _core._panel_to_bytes(panel._with_day_offset(0)) == GOOD
+    assert _core._panel_from_bytes(GOOD, "1h")._day_offset_ns == 0
+
+
+@pytest.mark.parametrize("offset", [PLUS7, -5 * HOUR, DAY - 1, 1 - DAY])
+def test_a_day_offset_travels_after_the_second_header(offset: int) -> None:
+    panel = _core._panel_from_bytes(GOOD, "1h")._with_day_offset(offset)
+
+    data = _core._panel_to_bytes(panel)
+
+    assert data == _day_bytes(offset)
+    copy = _core._panel_from_bytes(data, "1h")
+    assert copy._day_offset_ns == offset
+    _same(copy, panel)
+    assert _core._panel_to_bytes(copy) == data
+
+
+def test_the_child_panel_keeps_the_day_offset_and_its_sessions() -> None:
+    first = 1_704_103_200_000_000_000  # 2024-01-01T10:00:00Z
+    rows = 48
+    close = [100.0 + i for i in range(rows)]
+    panel = _core._panel_from_columns(
+        {
+            "datetime": [first + (i % 24) * HOUR for i in range(rows)],
+            "symbol": ["A"] * 24 + ["B"] * 24,
+            **{name: close for name in PRICES},
+        },
+        interval="1h",
+    )._with_day_offset(PLUS7)
+
+    header, body = check_process.encode_panel(panel)
+    copy = lookahead_child.build_panel(header, body)
+
+    assert copy._day_offset_ns == PLUS7
+    _same(copy, panel)
+    starts = ta.session_start(copy["close"]).to_list()
+    assert starts == ta.session_start(panel["close"]).to_list()
+    ends = _core._datetime_ns(copy)
+    assert [i for i, s in enumerate(starts) if s] == [
+        i for i, end in enumerate(ends) if i % 24 == 0 or (end + PLUS7) % DAY == 0
+    ]
+
+
+@pytest.mark.parametrize("offset", [0, DAY, -DAY, FIRST, LAST])
+def test_a_day_offset_that_is_0_or_a_day_is_an_error(offset: int) -> None:
+    with pytest.raises(DataError, match=re.escape(f"the day offset {offset} ns is 0 or a whole")):
+        _core._panel_from_bytes(_day_bytes(offset), "1h")
+
+
+def test_every_cut_of_bytes_with_a_day_offset_is_an_error() -> None:
+    data = _day_bytes(PLUS7)
+    for size in range(len(data)):
+        with pytest.raises(DataError):
+            _core._panel_from_bytes(data[:size], "1h")
+    with pytest.raises(DataError, match="the day offset is cut short"):
+        _core._panel_from_bytes(data[:12], "1h")

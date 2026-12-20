@@ -5,9 +5,10 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use vt_core::error::VtError;
-use vt_core::panel::{datetime_series, format_ns, panel_problems as find_problems};
+use vt_core::panel::{datetime_series, day_offset_ns, format_ns, panel_problems as find_problems};
 use vt_core::schema::{COL_DATETIME, COL_SYMBOL};
 use vt_frame::blocked::blocked_call;
+use vt_frame::causality::require_not_in_alpha;
 use vt_frame::{DataFrame, Values};
 
 use crate::backtest::profile_from;
@@ -163,6 +164,22 @@ impl PyDataFrame {
     fn last_n_bars(&self, py: Python<'_>, n: usize) -> VtPyResult<PyDataFrame> {
         let frame = self.0.clone();
         Ok(PyDataFrame(py.detach(move || frame.last_n_bars(n))?))
+    }
+
+    /// Nanoseconds from the UTC day to the trading day `ta.session_start` uses (`0`: the UTC
+    /// day). Internal.
+    #[getter]
+    fn _day_offset_ns(&self) -> i64 {
+        self.0.day_offset_ns()
+    }
+
+    /// The same panel, as a new `DataFrame`, whose trading day starts `day_offset_ns` after the
+    /// UTC day (`_profile_day_offset_ns` gives it for a profile); every panel cut from it keeps
+    /// it. Internal: the services set it from a run's profile. Not allowed while an alpha is
+    /// being evaluated; an offset of a whole day or more is a `ConfigError`.
+    fn _with_day_offset(&self, day_offset_ns: i64) -> VtPyResult<PyDataFrame> {
+        require_not_in_alpha("df._with_day_offset()")?;
+        Ok(PyDataFrame(self.0.clone().with_day_offset(day_offset_ns)?))
     }
 
     // ------------------------------------------------------------------ blocked
@@ -339,6 +356,14 @@ pub fn _panel_from_columns(
     let interval = interval.map(str::to_owned);
     let df = py.detach(move || DataFrame::normalize(&frame, interval.as_deref()))?;
     Ok(PyDataFrame(df))
+}
+
+/// Nanoseconds from the UTC day to the trading day of `profile` (a `MarketProfile` or a dict of
+/// its fields), for `DataFrame._with_day_offset`: the rule is `vt_core::panel::day_offset_ns`.
+/// Internal.
+#[pyfunction]
+pub fn _profile_day_offset_ns(profile: &Bound<'_, PyAny>) -> VtPyResult<i64> {
+    Ok(day_offset_ns(&profile_from(profile)?)?)
 }
 
 /// The `datetime` column of a panel as UTC nanoseconds, row by row. Internal: the look-ahead

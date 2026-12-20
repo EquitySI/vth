@@ -113,7 +113,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     data.generate_sample(found, "sample_panel", 1, 40, "1d", 7)
 
     def recorded(
-        spec: Any, buffer: Any, when: datetime, params: Any, interval: str
+        spec: Any, buffer: Any, when: datetime, params: Any, interval: str, profile: Any = None
     ) -> dict[str, float]:
         return {"AAA": WEIGHTS[(when - FIRST_BAR).days]}
 
