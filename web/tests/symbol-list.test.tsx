@@ -261,6 +261,12 @@ describe("editing the list", () => {
     expect(await within(await table()).findByText("USDCUSDT")).toBeInTheDocument();
   });
 
+  it("keeps Reset to default off while the list is the default", async () => {
+    open(undefined, { market: { ...MARKET, added: [], removed: [], changed: null } });
+    await table();
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
+  });
+
   it("Add back puts a taken-out symbol back on the list", async () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Add back USDCUSDT" }));

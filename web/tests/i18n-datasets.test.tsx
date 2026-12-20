@@ -151,19 +151,13 @@ describe("Vietnamese", () => {
     for (const name of ["Sàn", "Bộ nhớ", "Trạng thái"]) expect(screen.getByRole("columnheader", { name }), name).toBeTruthy();
     expect(screen.getAllByText("Chưa tải").length).toBeGreaterThan(0);
     expect(screen.getByText("Lỗi")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Tải xuống okx_spot_1d" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Tải lại okx_spot_1m" })).toBeTruthy();
-    
+    fireEvent.click(screen.getByRole("button", { name: translate("Actions of {}", "vi").replace("{}", "okx_spot_1d") }));
+    expect(await screen.findByRole("menuitem", { name: "Tải xuống" })).toBeTruthy();
   });
 
-  it("the start dialog and the import form", async () => {
+  it("the import form", async () => {
     renderAt("vi", "/research/datasets");
-    fireEvent.click(await screen.findByRole("button", { name: "Tải xuống okx_spot_1d" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("textbox", { name: "Từ" })).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Nhập tệp" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Nhập tệp" }));
     const form = await screen.findByRole("dialog");
     expect(within(form).getByRole("textbox", { name: translate("Source", "vi") })).toBeTruthy();
     expect(within(form).getByRole("textbox", { name: translate("Market", "vi") })).toBeTruthy();
@@ -181,16 +175,20 @@ describe("every text of the screens has a Vietnamese entry", () => {
     renderAt("en", "/research/datasets");
     await screen.findByText("btc_1d");
     const texts = textsOf(document.body);
-    fireEvent.click(screen.getByRole("button", { name: "Download okx_spot_1d" }));
-    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Actions of okx_spot_1d" }));
+    await screen.findAllByRole("menuitem");
     texts.push(...textsOf(document.body));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Delete btc_1d" }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions of btc_1d" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     await screen.findByRole("dialog");
     texts.push(...textsOf(document.body));
     fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Symbol lists" }));
+    await screen.findAllByRole("menuitem");
+    texts.push(...textsOf(document.body));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Import a file" }));
     await screen.findByRole("dialog");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Import" }));
@@ -218,5 +216,11 @@ describe("every text of the screens has a Vietnamese entry", () => {
     // The form's other texts are the pages' `t()` catalog (web/src/locales); the screen's own words are the design's.
     const own = textsOf(document.body).filter((text) => ["Download new data", "Datasets", "Loading the sources", "Loading the symbols", "Updating"].includes(text));
     expect(missing(own, DATA)).toEqual([]);
+  });
+
+  it("the download form of a market's dataset", async () => {
+    renderAt("en", "/research/datasets/download?dataset=okx_spot_1d");
+    await screen.findByRole("button", { name: "Check" });
+    expect(missing(textsOf(document.body), DATA)).toEqual([]);
   });
 });

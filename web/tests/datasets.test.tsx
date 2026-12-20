@@ -9,8 +9,9 @@ import { I18nBridge } from "../src/i18n";
 import { I18nProvider } from "../src/lib/i18n";
 import { datasetsRoutes } from "../src/routes/datasets";
 import { redirectRoutes } from "../src/routes/redirects";
-import { actionsOf } from "../src/screens/datasets/entries";
-import { countsOf, shown, LIST_DEFAULTS } from "../src/screens/datasets/list";
+import { countsLine } from "../src/screens/datasets/DatasetsView";
+import { actionsOf, downloadAddress, rowMenuOf } from "../src/screens/datasets/entries";
+import { countsOf, pageOf, shown, sortChoice, sortOf, LIST_DEFAULTS } from "../src/screens/datasets/list";
 import { formatMegabytes, venueLabel } from "../src/screens/datasets/format";
 import { defaultStart, startError } from "../src/screens/datasets/start";
 import { importErrors, venueOf } from "../src/screens/datasets/importForm";
@@ -155,10 +156,16 @@ function open(address = "/research/datasets", rows: DatasetRow[] = ALL, gate: Pc
 }
 
 const address = () => screen.getByTestId("address").textContent;
-const table = () => screen.findByRole("region", { name: "Datasets" });
-const rowOf = async (id: string) => within(await table()).getByText(id, { selector: "span, p, div" }).closest("tr") as HTMLElement;
-const rowOfIn = (list: HTMLElement, id: string) => within(list).getByText(id, { selector: "span, p, div" }).closest("tr") as HTMLElement;
+const table = () => screen.findByRole("table", { name: "Datasets" });
+const rowOfIn = (list: HTMLElement, id: string) => within(list).getByRole("button", { name: `Open ${id}` }).closest("tr") as HTMLElement;
+const rowOf = async (id: string) => rowOfIn(await table(), await screen.findByRole("button", { name: `Open ${id}` }).then(() => id));
 const press = (name: string | RegExp, scope: HTMLElement = document.body) => fireEvent.click(within(scope).getByRole("button", { name }));
+/** Opens the row menu of a dataset and gives its items' words. */
+const menuOf = async (id: string) => {
+  fireEvent.click(within(await rowOf(id)).getByRole("button", { name: `Actions of ${id}` }));
+  return (await screen.findAllByRole("menuitem")).map((item) => (item.textContent ?? "").replace(/Enter$/, "").trim());
+};
+const pick = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${name}( Enter)?$`) }));
 
 beforeEach(() => {
   localStorage.clear();
@@ -177,15 +184,15 @@ afterEach(async () => {
 });
 
 describe("the list's first read", () => {
-  it("draws its loading part with its name, then the rows of `data list --all`", async () => {
+  it("draws the table busy while the rows load, then the rows of `data list --all`", async () => {
     let release = (): void => undefined;
     open("/research/datasets", ALL, () => new Promise<void>((resolve) => (release = resolve)));
-    expect(await screen.findByRole("status", { name: "Loading datasets" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Datasets" })).toBeNull();
+    expect(await screen.findByRole("table", { name: "Datasets" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Loading datasets")).toBeInTheDocument();
     release();
-    expect(await table()).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("table", { name: "Datasets" })).not.toHaveAttribute("aria-busy"));
+    expect(await rowOf("majors_60m")).toBeInTheDocument();
     expect(pc.calls[0]).toEqual(["data", "list", "--all"]);
-    expect(screen.queryByRole("status", { name: "Loading datasets" })).toBeNull();
   });
 
   it("says so, with Try again, when the list does not load", async () => {
@@ -209,55 +216,51 @@ describe("the list's first read", () => {
   });
 });
 
-describe("the four states of a row and their actions", () => {
-  it("a market row not downloaded offers Download and Symbols, which opens the symbol list", async () => {
+describe("the four states of a row and its row menu", () => {
+  it("a market row not downloaded offers Download and its symbol list, which opens it", async () => {
     open();
     const line = await rowOf("okx_spot_1d");
     expect(within(line).getByText("Not downloaded")).toBeInTheDocument();
-    expect(within(line).getByRole("button", { name: "Download okx_spot_1d" })).toBeInTheDocument();
-    expect(within(line).getByRole("button", { name: /Symbols/ })).toBeInTheDocument();
-    expect(within(line).queryByRole("button", { name: /Open|Refresh|Export|Delete/ })).toBeNull();
     expect(within(line).getByText("okx spot-usdt")).toBeInTheDocument();
     expect(within(line).getByText("0 of 2")).toBeInTheDocument();
+    expect(await menuOf("okx_spot_1d")).toEqual(["Open", "Download", "Open its symbol list", "Copy id"]);
+    pick("Open its symbol list");
+    await waitFor(() => expect(address()).toBe("/research/datasets/lists/okx_spot"));
   });
 
-  it("a downloaded row offers Open, Refresh (when refreshable), Export and Delete", async () => {
+  it("a downloaded row offers Update (when refreshable), Export and Delete", async () => {
     open();
-    const line = await rowOf("majors_60m");
-    for (const name of ["Open", "Refresh", "Export", "Delete"]) {
-      expect(within(line).getByRole("button", { name: `${name} majors_60m` })).toBeInTheDocument();
-    }
-    const sample = await rowOf("sample_panel");
-    expect(within(sample).queryByRole("button", { name: /Refresh/ })).toBeNull();
-    expect(within(sample).getByRole("button", { name: "Open sample_panel" })).toBeInTheDocument();
+    expect(await menuOf("majors_60m")).toEqual(["Open", "Update", "Export", "Delete", "Copy id"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(await menuOf("sample_panel")).toEqual(["Open", "Export", "Delete", "Copy id"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     // a market dataset: what its list lacks is said beside its symbols
     const market = await rowOf("binance_spot_1d");
     expect(within(market).getByText("2 of 3")).toBeInTheDocument();
     expect(within(market).getByText("1 missing")).toBeInTheDocument();
   });
 
-  it("a downloading row shows its progress and Cancel, and no other action", async () => {
+  it("a downloading row shows its percent and offers Cancel download only", async () => {
     open();
     const line = await rowOf("bybit_spot_1d");
     expect(within(line).getByText("Downloading 37 %")).toBeInTheDocument();
-    expect(within(line).getByRole("progressbar", { name: "Download of bybit_spot_1d" })).toBeInTheDocument();
-    expect(within(line).getByRole("button", { name: "Cancel bybit_spot_1d" })).toBeInTheDocument();
-    expect(within(line).queryByRole("button", { name: /Open|Refresh|Delete|Download bybit/ })).toBeNull();
+    expect(await menuOf("bybit_spot_1d")).toEqual(["Open", "Cancel download", "Copy id"]);
   });
 
-  it("a failed row shows its error and Download again", async () => {
+  it("a failed row says why on its State and offers Download again", async () => {
     open();
     const line = await rowOf("dnse_stock_1d");
     expect(within(line).getByText("Failed")).toBeInTheDocument();
-    expect(within(line).getByText(/cannot reach api.dnse.com.vn/)).toBeInTheDocument();
-    expect(within(line).getByRole("button", { name: "Download again dnse_stock_1d" })).toBeInTheDocument();
+    expect(screen.getByText(/cannot reach api.dnse.com.vn/)).toBeInTheDocument();
     expect(within(line).getByText("dnse hose, hnx, upcom")).toBeInTheDocument();
+    expect(await menuOf("dnse_stock_1d")).toContain("Download again");
   });
 
   it("says a market's list is not made yet, and names the venue of every kind", async () => {
     open();
     const line = await rowOf("binance_spot_1m");
-    expect(within(line).getByText("List not made yet: it is made at the first download")).toBeInTheDocument();
+    expect(within(line).getByText("No list yet")).toBeInTheDocument();
+    expect(within(line).getByTitle("List not made yet: it is made at the first download")).toBeInTheDocument();
     expect(await screen.findByText("Generated sample")).toBeInTheDocument();
     expect(screen.getByText("Unknown venue")).toBeInTheDocument();
   });
@@ -269,14 +272,30 @@ describe("the four states of a row and their actions", () => {
     expect(actionsOf(BYBIT_1D)).toEqual(["cancel"]);
     expect(actionsOf(DNSE_1D)).toEqual(["download", "symbols"]);
     expect(actionsOf(IMPORTED)).toEqual(["open", "export", "delete"]);
+    expect(rowMenuOf(COMMUNITY)).toEqual(["refresh", "plugin", "export", "delete"]);
+  });
+
+  it("opens the plugin of a community dataset in the marketplace", async () => {
+    open("/research/datasets", [MAJORS, COMMUNITY]);
+    await menuOf("acme.vn_stock_1d");
+    pick("Open its plugin");
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/plugins/marketplace?item=acme/vn-stock"));
   });
 });
 
-describe("the header and the memory column", () => {
-  it("counts the datasets downloaded and not, and the size on disk", async () => {
+describe("the counts line, the Kind and the memory column", () => {
+  it("counts the datasets downloaded of all (the sample apart), the size on disk and where they come from", async () => {
     open();
-    expect(await screen.findByText("5 downloaded, 3 not downloaded, 7.7 MB on disk")).toBeInTheDocument();
+    expect(await screen.findByText("4 of 7 downloaded, 7.7 MB on disk · 7 Official, 0 Community")).toBeInTheDocument();
     expect(countsOf(ALL)).toEqual({ downloaded: 5, notDownloaded: 3, bytes: 4 * 1_840_221 + 293_390 });
+    expect(countsLine([MAJORS, COMMUNITY, SAMPLE])).toBe("2 of 2 downloaded, 4.0 MB on disk · 1 Official, 1 Community");
+  });
+
+  it("names each row's kind", async () => {
+    open();
+    expect(within(await rowOf("okx_spot_1d")).getByText("Market")).toBeInTheDocument();
+    expect(within(await rowOf("majors_60m")).getByText("Venue")).toBeInTheDocument();
+    expect(within(await rowOf("mine")).getByText("Import")).toBeInTheDocument();
   });
 
   it("shows the memory estimate in MB, with a dot when the data cache holds the dataset", async () => {
@@ -291,56 +310,76 @@ describe("the header and the memory column", () => {
   });
 });
 
-describe("Download asks for the start", () => {
-  it("opens a dialog with the start, and sends one `data download --id ID --start DAY` as a job", async () => {
+describe("Download opens the download form with the dataset picked", () => {
+  it("goes to /research/datasets/download?dataset=<id>", async () => {
     open();
-    const line = await rowOf("okx_spot_1d");
-    press("Download okx_spot_1d", line);
-    const dialog = await screen.findByRole("dialog", { name: "Download okx_spot_1d" });
-    const from = within(dialog).getByRole("textbox", { name: "From" });
-    fireEvent.change(from, { target: { value: "2025-01-01" } });
-    press("Download", dialog);
-    await waitFor(() => expect(pc.streamed).toHaveLength(1));
-    expect(pc.streamed[0]).toEqual(["data", "download", "--id", "okx_spot_1d", "--start", "2025-01-01"]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // the job runs in this window: its row shows the progress and Cancel
-    const running = await rowOf("okx_spot_1d");
-    expect(within(running).getByRole("button", { name: "Cancel okx_spot_1d" })).toBeInTheDocument();
-  });
-
-  it("takes no second press: a double press on Download sends one `data download`", async () => {
-    open();
-    press("Download okx_spot_1d", await rowOf("okx_spot_1d"));
-    const dialog = await screen.findByRole("dialog");
-    const button = within(dialog).getByRole("button", { name: "Download" });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(pc.streamed.length).toBeGreaterThan(0));
-    expect(pc.streamed).toHaveLength(1);
-  });
-
-  it("validates the start before it sends, and sends nothing on Cancel", async () => {
-    open();
-    press("Download okx_spot_1d", await rowOf("okx_spot_1d"));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "From" }), { target: { value: "last year" } });
-    press("Download", dialog);
-    expect(await within(dialog).findByText("Write the day as YYYY-MM-DD.")).toBeInTheDocument();
-    expect(pc.streamed).toHaveLength(0);
-    press("Cancel", dialog);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(pc.streamed).toHaveLength(0);
-    expect(startError("2999-01-01", "2026-12-10T00:00:00Z")).toBe("The start is in the future.");
-    expect(startError("2026-02-30", "2026-12-10T00:00:00Z")).toBe("Write the day as YYYY-MM-DD.");
-    expect(startError("2026-12-01", "2026-12-10T00:00:00Z")).toBeNull();
+    await menuOf("okx_spot_1d");
+    pick("Download");
+    await waitFor(() => expect(address()).toBe("/research/datasets/download?dataset=okx_spot_1d"));
+    expect(downloadAddress(null)).toBe("/research/datasets/download");
     expect(defaultStart("1d", "2026-12-10T00:00:00Z")).toBe("2023-12-11");
     expect(defaultStart("1m", "2026-12-10T00:00:00Z")).toBe("2026-12-03");
+    expect(startError("2999-01-01", "2026-12-10T00:00:00Z")).toBe("The start is in the future.");
   });
 
-  it("starts a Refresh as a job of `data refresh ID`", async () => {
+  it("starts an Update as a job of `data refresh ID`", async () => {
     open();
-    press("Refresh majors_60m", await rowOf("majors_60m"));
+    await menuOf("majors_60m");
+    pick("Update");
     await waitFor(() => expect(pc.streamed).toEqual([["data", "refresh", "majors_60m"]]));
+  });
+
+});
+
+describe("the pager, the Sort menu and the Columns menu", () => {
+  const many = Array.from({ length: 25 }, (_, n) => row({ id: `set_${String(n).padStart(2, "0")}`, size_bytes: 1000 + n }));
+  const named = async () => within(await table()).getAllByRole("button", { name: /^Open set_/ }).map((button) => button.textContent);
+
+  it("pages the list by the address's page and size, and a filter goes back to the first page", async () => {
+    open("/research/datasets?size=20&page=2", many);
+    expect(await named()).toEqual(["set_20", "set_21", "set_22", "set_23", "set_24"]);
+    expect(screen.getByText("Rows 21 to 25 of 25")).toBeInTheDocument();
+    press("Previous page");
+    await waitFor(() => expect(address()).toBe("/research/datasets?size=20"));
+    expect(await named()).toHaveLength(20);
+    press("Next page");
+    await waitFor(() => expect(address()).toBe("/research/datasets?size=20&page=2"));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search datasets" }), { target: { value: "set_2" } });
+    await waitFor(() => expect(address()).toBe("/research/datasets?size=20&q=set_2"));
+  });
+
+  it("sorts from the Sort menu, and says a column header's sort there", async () => {
+    open("/research/datasets", many);
+    await table();
+    // The column headers sort a wide list; the Sort menu shows on a narrow one.
+    fireEvent.click(screen.getByRole("button", { name: "Sort", hidden: true }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Largest first", hidden: true }));
+    await waitFor(() => expect(address()).toBe("/research/datasets?sort=size&dir=desc"));
+    expect((await named())[0]).toBe("set_24");
+    expect(sortChoice({ sort: "bar", dir: "desc" }).options.at(-1)).toEqual({ value: "bar:desc", label: "Bar, largest first" });
+    expect(sortOf("end:desc")).toEqual({ sort: "end", dir: "desc" });
+    expect(sortOf("")).toEqual({ sort: "", dir: "asc" });
+    expect(pageOf([1, 2, 3], { page: 9, size: 2 })).toEqual({ page: 2, rows: [3] });
+  });
+
+  it("hides a column from the Columns menu, and keeps the dataset's name", async () => {
+    open();
+    await table();
+    expect(screen.getByRole("columnheader", { name: "Memory" })).toBeInTheDocument();
+    press(/^Columns/);
+    expect(screen.getByRole("menuitemcheckbox", { name: "Dataset" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Memory" }));
+    await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Memory" })).toBeNull());
+  });
+
+  it("lists the symbol lists of the broker markets, each once, and opens one", async () => {
+    open();
+    await table();
+    press("Symbol lists");
+    const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(items).toHaveLength(4);
+    fireEvent.click(screen.getByRole("menuitem", { name: /^okx_spot/ }));
+    await waitFor(() => expect(address()).toBe("/research/datasets/lists/okx_spot"));
   });
 });
 
@@ -349,22 +388,29 @@ describe("Open, Delete, Export", () => {
     open();
     press("Open majors_60m", await rowOf("majors_60m"));
     await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m"));
+    cleanup();
+    open();
+    await menuOf("majors_60m");
+    pick("Open");
+    await waitFor(() => expect(address()).toBe("/research/datasets/majors_60m"));
   });
 
   it("Delete asks once, then runs `data delete ID` and reads the list again", async () => {
     open();
-    press("Delete majors_60m", await rowOf("majors_60m"));
+    await menuOf("majors_60m");
+    pick("Delete");
     const dialog = await screen.findByRole("dialog", { name: "Delete the data of majors_60m?" });
     pc.rows = ALL.filter((entry) => entry.id !== "majors_60m");
     press("Delete data", dialog);
     await waitFor(() => expect(pc.calls).toContainEqual(["data", "delete", "majors_60m"]));
-    await waitFor(() => expect(screen.queryByText("majors_60m")).toBeNull());
     expect(await screen.findByText("The data of majors_60m was deleted.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open majors_60m" })).toBeNull());
   });
 
   it("keeps the dataset when Delete is refused, and says why", async () => {
     open();
-    press("Delete majors_60m", await rowOf("majors_60m"));
+    await menuOf("majors_60m");
+    pick("Delete");
     const dialog = await screen.findByRole("dialog");
     pc.fails["data delete"] = "majors_60m is in use by a live feed";
     press("Delete data", dialog);
@@ -377,7 +423,8 @@ describe("Open, Delete, Export", () => {
     Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     open();
-    press("Export majors_60m", await rowOf("majors_60m"));
+    await menuOf("majors_60m");
+    pick("Export");
     await waitFor(() => expect(click).toHaveBeenCalled());
     expect(pc.calls).toContainEqual(["data", "export", "majors_60m", "--stdout", "--base64"]);
     expect(created).toHaveBeenCalled();
@@ -451,7 +498,7 @@ describe("filters and sort are kept in the address", () => {
 
   it("sorts by a column, smallest first, and `dir=desc` turns it", async () => {
     open();
-    const names = async () => within(await table()).getAllByRole("rowheader").map((header) => header.textContent?.split(/List not|cannot/)[0]);
+    const names = async () => within(await table()).getAllByRole("button", { name: /^Open / }).map((button) => button.textContent);
     await table();
     fireEvent.click(screen.getByRole("button", { name: "Dataset" }));
     await waitFor(() => expect(address()).toBe("/research/datasets?sort=dataset"));

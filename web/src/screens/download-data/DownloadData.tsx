@@ -8,16 +8,18 @@ import { useSources } from "../../api/hooks";
 import { cancelJob } from "../../api/jobs";
 import { useJobStream } from "../../api/sse";
 import { useAddressState } from "../../components/workspace/useAddressState";
-import { Button, Notice, ProgressBar, Screen, Skeleton } from "../../design/primitives";
+import { Button, Notice, ProgressBar, Screen, Segmented, Skeleton, Stack } from "../../design/primitives";
 import { useI18n } from "../../lib/i18n";
 import { PlacedLine, PlacementBlock } from "../workers/placement/PlacementBlock";
 import { usePlacement, type PlacementWiring } from "../workers/placement/usePlacement";
 import { batchProblems, batchRequest, panelName, templateName, type BatchRow } from "./batch";
+import { ListDownload, type ListDownloadApi } from "./ListDownload";
 
-// S-14: the download form of a venue that is no broker market (Spec 16 section 18.14, Spec 27 section 14.1): pick a source
-// and a market, the symbols, the range and the name of the dataset, then download. A broker market is downloaded by its
-// id from the list. The source, market and bar size are in the address. The form validates before it sends; a cancelled
-// download leaves the dataset as it was.
+// S-14: the download form (Spec 16 section 18.14, Spec 27 section 14.1), in two kinds. A broker market's dataset
+// (`?dataset=<id>`, the list's Download): the symbols of its list, all or the missing ones, checked before Start. A venue
+// that is no broker market: pick a source and a market, the symbols, the range and the name of the dataset, then download;
+// the source, market and bar size are in the address. The form validates before it sends; a cancelled download leaves the
+// dataset as it was.
 
 const YEAR = 365 * 86400_000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -41,9 +43,58 @@ export interface DownloadDataProps {
   navigate: (address: string) => void;
   /** "Run on": where the download runs (DIST-06); none draws no control and runs it here. */
   placement?: PlacementWiring | undefined;
+  /** The calls of a market's dataset download; the app's own when left out. */
+  listApi?: ListDownloadApi | undefined;
+  now?: (() => string) | undefined;
 }
 
-export function DownloadData({ navigate, placement }: DownloadDataProps) {
+type Kind = "list" | "venue";
+
+const PAGE_DEFAULTS = { dataset: "" };
+const today = () => new Date().toISOString();
+
+export function DownloadData({ navigate, placement, listApi, now = today }: DownloadDataProps) {
+  const [address, setAddress] = useAddressState(PAGE_DEFAULTS);
+  const [kind, setKind] = useState<Kind>(address.dataset ? "list" : "venue");
+  // Back or a link that names a dataset opens its form.
+  useEffect(() => {
+    if (address.dataset) {
+      setKind("list");
+    }
+  }, [address.dataset]);
+  const pick = (value: string) => {
+    if (value === "venue") {
+      setAddress({ dataset: "" }, { replace: true });
+      setKind("venue");
+    } else {
+      setKind("list");
+    }
+  };
+  return (
+    <Screen title="Download new data" back={{ label: "Datasets", onPress: () => navigate("/research/datasets") }}>
+      <Stack gap={4}>
+        <Stack direction="row">
+          <Segmented
+            label="What to download"
+            value={kind}
+            options={[
+              { value: "list", label: "A market's symbol list" },
+              { value: "venue", label: "Symbols of a venue" },
+            ]}
+            onChange={pick}
+          />
+        </Stack>
+        {kind === "list" ? (
+          <ListDownload api={listApi} now={now} dataset={address.dataset} onDataset={(dataset) => setAddress({ dataset }, { replace: true })} navigate={navigate} placement={placement} />
+        ) : (
+          <VenueDownload placement={placement} />
+        )}
+      </Stack>
+    </Screen>
+  );
+}
+
+function VenueDownload({ placement }: { placement?: PlacementWiring | undefined }) {
   const { t } = useI18n();
   const sources = useSources();
   const [address, setAddress] = useAddressState(FORM_DEFAULTS);
@@ -157,7 +208,7 @@ export function DownloadData({ navigate, placement }: DownloadDataProps) {
 
   const sent = useRef(false);
   const submit = async () => {
-    if (sent.current) return;
+    if (sent.current || (place?.view.blocked ?? null) !== null) return;
     sent.current = true;
     setError("");
     const what = batch.length ? batchRequest(batch) : { source: sourceId, market: marketId, symbols: picked, scale: scale ? Number(scale) : null };
@@ -180,7 +231,7 @@ export function DownloadData({ navigate, placement }: DownloadDataProps) {
   const stop = () => jobId && cancelJob(jobId);
 
   return (
-    <Screen title="Download new data" back={{ label: "Datasets", onPress: () => navigate("/research/datasets") }}>
+    <>
       <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
         <div className="space-y-4">
           <div className="card p-4">
@@ -340,9 +391,10 @@ export function DownloadData({ navigate, placement }: DownloadDataProps) {
               icon="download"
               label={batch.length ? t("download.btnBatch", { n: batch.length }) : picked.length ? t(picked.length > 1 ? "download.btnOther" : "download.btnOne", { n: picked.length }) : t("download.btn")}
               busy={running}
-              disabled={!ready || !name || running}
+              disabled={!ready || !name || running || (place?.view.blocked ?? null) !== null}
               onPress={() => submit()}
             />
+            {place?.view.blocked ? <div className="text-xs text-bad">{place.view.blocked}</div> : null}
             {error && <Notice tone="danger" title="The download did not start">{error}</Notice>}
             {place && <PlacedLine model={place.model} on={place.on} />}
           </div>
@@ -380,6 +432,6 @@ export function DownloadData({ navigate, placement }: DownloadDataProps) {
           )}
         </div>
       </div>
-    </Screen>
+    </>
   );
 }

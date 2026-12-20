@@ -219,7 +219,7 @@ export function SymbolListView(props: SymbolListViewProps) {
             icon="refresh"
             label="Reset to default"
             popup="dialog"
-            disabled={edit.busy}
+            disabled={edit.busy || market.added.length + market.removed.length === 0}
             onPress={props.onResetAsk}
           />
         ) : undefined
