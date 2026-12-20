@@ -10,6 +10,7 @@ import { viewed } from "../api/settings";
 import { UpdatingMark } from "../design/primitives";
 import { hasScreen, useRouteTable } from "../components/workspace/routeTable";
 import { NowProvider } from "../screens/shared/clock";
+import { createHomeMore } from "../screens/overview/more";
 import { Overview as HomeScreen } from "../screens/overview/Overview";
 import { showJobs } from "../screens/overview/showJobs";
 
@@ -42,6 +43,8 @@ export function Overview() {
     }),
     [qc],
   );
+  // The agents, the jobs of this window with Cancel, the week's research and the critical alerts of Needs attention.
+  const more = useMemo(() => createHomeMore(() => latest.current), []);
   const minute = useMinute();
   return (
     <NowProvider now={minute}>
@@ -57,6 +60,7 @@ export function Overview() {
         jobs={counted}
         liveAddress={hasScreen(table, "/live") ? "/live" : "/live/accounts"}
         exists={(address) => hasScreen(table, address)}
+        more={more}
       />
     </NowProvider>
   );

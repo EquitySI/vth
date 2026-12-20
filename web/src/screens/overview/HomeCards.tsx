@@ -10,14 +10,28 @@ import { RECENT_LIMIT } from "./overview";
 
 // The short rows of latest runs that Home shows (the accounts' card is in Cards.tsx).
 
-/** The latest runs as short rows, each with its metrics line as `runs list` answers it. */
-export function HomeRunsCard({ state, onRetry, onOpen }: { state: ScreenState<RecentRun[]>; onRetry: () => void; onOpen: (address: string) => void }) {
+/** The latest runs as short rows, each with its metrics line as `runs list` answers it; a run that came in while the
+ * screen was open says New. */
+export function HomeRunsCard({
+  state,
+  onRetry,
+  onOpen,
+  updated,
+  fresh = [],
+}: {
+  state: ScreenState<RecentRun[]>;
+  onRetry: () => void;
+  onOpen: (address: string) => void;
+  updated?: boolean | undefined;
+  fresh?: readonly string[] | undefined;
+}) {
   const now = useNow();
   return (
     <CardFrame
       title="Latest runs"
       state={state}
       onRetry={onRetry}
+      updated={updated}
       skeleton={{ shape: "rows", rows: 4 }}
       actions={<Button label="All runs" variant="ghost" size="sm" icon="arrowRight" onPress={() => onOpen("/research/runs")} />}
       empty={<Text tone="muted">No runs yet. Start a backtest from Alpha Studio.</Text>}
@@ -31,6 +45,7 @@ export function HomeRunsCard({ state, onRetry, onOpen }: { state: ScreenState<Re
               <Stack direction="row" gap={2} align="center" wrap>
                 <Text variant="mono" weight="medium">{run.id}</Text>
                 <Badge label={runState(run.state).label} tone={runState(run.state).tone} dot />
+                {fresh.includes(run.id) ? <Badge label="New" tone="info" /> : null}
               </Stack>
             ),
             secondary: `${run.alpha}, ${formatAgo(run.created, now)}`,

@@ -25,6 +25,19 @@ export const home: Readonly<Record<string, string>> = {
   "The examples were generated: {n} steps done, {n} failed.": "Ví dụ đã được tạo: xong {} bước, {} bước lỗi.",
   "The guide {} is in your home folder.": "Hướng dẫn {} nằm trong thư mục home của bạn.",
 
+  // Home's new cards (UX11-36): the words the design's catalog lacks.
+  "{}, Sharpe {n}": "{}, chỉ số Sharpe {}",
+  "{n} agent, none replying now": "{} agent, không agent nào đang trả lời",
+  "{n} agents, none replying now": "{} agent, không agent nào đang trả lời",
+  "{n} of {n} agent replying now": "{}/{} agent đang trả lời",
+  "of {n} agent": "trên {} agent",
+  "All {n} datasets are up to date": "Cả {} dataset đều đã mới nhất",
+  "The dataset is up to date": "Dataset đã mới nhất",
+  "No successful backtest this week": "Tuần này chưa có backtest nào thành công",
+  "No agents yet. Make one under Agents.": "Chưa có agent. Tạo agent ở mục Agents.",
+  "Nothing is running. Backtests, optimizations and downloads show here while they work.":
+    "Không có gì đang chạy. Backtest, tối ưu hóa và lượt tải hiện ở đây khi đang chạy.",
+
   // The palette's action
   "Alphas, data, runs and bots to start from": "Alpha, dữ liệu, lượt chạy và bot để bắt đầu",
 };
