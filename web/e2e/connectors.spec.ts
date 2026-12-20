@@ -39,12 +39,13 @@ test("accounts: add one, open it, dry run an order, go back from the confirmatio
   }
   await page.screenshot({ path: `${SHOTS}/account-center.png` });
 
-  // Add account opens the venue form of /live/connectors. The fields go to the service on stdin, never into the address.
+  // Add account opens the Add connection dialog over the accounts. The fields go to the service on stdin, never into the
+  // address; Save signs in first (`connectors add --verify`).
   await page.getByRole("button", { name: "Add account", exact: true }).first().click();
-  await expect(page).toHaveURL(/\/live\/connectors\?add=$/);
+  await expect(page).toHaveURL(/\/live\/accounts\?add=$/);
   await expect(page.getByRole("dialog", { name: "Add connection" })).toBeVisible();
   // The venue picker is tested in venues.spec.ts; the form of one venue has its address.
-  await page.goto("/live/connectors?add=fake");
+  await page.goto("/live/accounts?add=fake");
   const dialog = page.getByRole("dialog", { name: "Add a connection to Fake connector" });
   await dialog.getByLabel("Account name").fill("e2e-one");
   await dialog.getByLabel("API key").fill("fake-value");

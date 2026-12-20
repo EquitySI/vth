@@ -36,12 +36,12 @@ test("the row menu of a market row opens its list, with the header, the values a
 });
 
 test("Reset to default is off at the default; on a changed list it asks first, and Keep my list sends nothing", async ({ page, request }) => {
-  await page.goto("/research/datasets/lists/bybit_spot");
+  await page.goto("/research/datasets/lists/dnse_stock");
   await expect(page.getByRole("table", { name: "Symbols" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reset to default" })).toBeDisabled();
   // Keeping two of its three symbols changes the list and reads no network.
-  expect((await cli(request, ["data", "markets", "set", "bybit_spot", "BTCUSDT,ETHUSDT"])).ok()).toBeTruthy();
-  const before = await listOf(request, "bybit_spot");
+  expect((await cli(request, ["data", "markets", "set", "dnse_stock", "ACB,FPT"])).ok()).toBeTruthy();
+  const before = await listOf(request, "dnse_stock");
   await page.reload();
   await page.getByRole("button", { name: "Reset to default" }).click();
   const dialog = page.getByRole("dialog", { name: "Go back to the top 100?" });
@@ -49,8 +49,8 @@ test("Reset to default is off at the default; on a changed list it asks first, a
   await shot(page, "symbol-list-reset-asks");
   await dialog.getByRole("button", { name: "Keep my list" }).click();
   await expect(dialog).toBeHidden();
-  expect(await listOf(request, "bybit_spot")).toEqual(before);
-  expect((await cli(request, ["data", "markets", "set", "bybit_spot", "BTCUSDT,ETHUSDT,SOLUSDT"])).ok()).toBeTruthy();
+  expect(await listOf(request, "dnse_stock")).toEqual(before);
+  expect((await cli(request, ["data", "markets", "set", "dnse_stock", "ACB,FPT,VNM"])).ok()).toBeTruthy();
 });
 
 test("Remove takes a symbol off the list, the page shows it taken off, and `data markets list` shows it gone", async ({ page, request }) => {
