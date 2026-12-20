@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 // own UI) and a worker served from its own process (workers_offline.py). The worker is killed mid-job: the job's page
 // says it is unverifiable and may still run, then lost after the stop check fails, and Retry runs it on the main. A
 // cancel the dead worker cannot confirm is "Stop sent, not confirmed" until the person marks it lost after a confirm.
-// The main itself goes away: the page keeps what it read, says it is reconnecting, then that the main does not answer
-// as of the last read, and comes back by itself. Everything stays on 127.0.0.1; web requests go to a closed port.
+// The main itself goes away: the shell keeps the page it read, drawn grey with its actions off, says on every page that
+// it is reconnecting, then that the main does not answer as of the last read, and comes back by itself with "Connected
+// again" (UX11-25). Everything stays on 127.0.0.1; web requests go to a closed port.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
@@ -211,20 +212,34 @@ test("a stop the worker does not confirm stays unconfirmed until the person mark
   expect([row.state, row.error.code]).toEqual(["lost", "MARKED_LOST"]);
 });
 
-test("the main stops answering: the page keeps what it read, says so, and comes back by itself", async ({ page }) => {
+test("the main stops answering: the shell keeps the page it read, says so, and comes back by itself", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto(`${mainUrl}/workers`);
   const table = page.getByRole("table", { name: "Workers" });
   await expect(table.getByText("e2e-worker", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  // The main's own console: its chip reads `nodes self` and opens Workers.
+  await expect(page.getByRole("link", { name: /This is the main/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-stale]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add worker" })).not.toHaveAttribute("aria-disabled", "true");
 
   await stop(mainServer, "SIGTERM");
   await expect(page.getByText(/^Reconnecting to /)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("link", { name: /^Main: .+: (reconnecting|offline)$/ })).toBeVisible();
+  // The page is its last copy, grey, and an action that needs the main is off with the reason.
+  await expect(page.locator("[data-stale]")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Add worker" })).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByText(/does not answer\. You see the last known state as of /)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/nothing is marked stopped because the main is away/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   await expect(table.getByText("e2e-worker", { exact: true }).first()).toBeVisible();
 
   await startMain();
   await expect(page.getByText(/does not answer\. You see the last known state/)).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByText(/^Reconnecting to /)).toHaveCount(0);
+  await expect(page.getByText(/^Connected again to /)).toBeVisible();
+  await expect(page.locator("[data-stale]")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Refresh/ }).click();
+  await expect(page.getByText(/^Connected again to /)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /This is the main/ })).toBeVisible();
   await expect(table.getByText("e2e-worker", { exact: true }).first()).toBeVisible();
 });

@@ -10,6 +10,8 @@ import {
   BarNote,
   BarToggle,
   Button,
+  MainChip,
+  MainOnlyNote,
   Menu,
   Notice,
   Popover,
@@ -35,6 +37,7 @@ import { layout } from "../../design/tokens/tokens";
 import { SEVERITY_ICON, SEVERITY_WORD } from "../alerts/format";
 import { useNow } from "../shared/clock";
 import { JobsList } from "./JobsList";
+import { linkBackToast, linkBanner, linkBlocked, linkChip, type ShellLink, type ShellNode } from "./mainLink";
 import { PERIOD_VIEWS, PICKER_VIEWS, pathOf, placeOf, tabsOf, type SectionId, type Sections } from "./places";
 import {
   AGENT_SORTS,
@@ -58,7 +61,8 @@ import { jobsButton, paperState, trading, viewCount } from "./topbar";
 // S-01: the workspace shell (Spec 16 section 14, as UX-08c, UX11-16 and UX11-17 changed it): the left bar with Home,
 // Research, Live, Schedules and Agents (the list of agents), the installed plugins and the system menu at its foot; a top
 // bar with the state of the PC; and one view, whose page draws the tabs of its section under its title. A pure view of
-// the shell's data.
+// the shell's data. The top bar starts with the main chip; while the main does not answer (UX11-25) a banner says so on
+// every page, the page is its last copy drawn grey and its actions are off with the reason.
 
 const SORT_WORD: Record<(typeof AGENT_SORTS)[number], string> = { manual: "Manual", recent: "Recent", name: "Name" };
 
@@ -123,7 +127,30 @@ export interface WorkspaceViewProps {
   onRetry: () => void;
   /** A window narrower than the screen: the gallery draws the narrow windows with it. */
   windowWidth?: number | undefined;
+  /** Who looks and the link to the main (UX11-25): the chip, the banner and the actions that need the main. */
+  node?: ShellNode | null | undefined;
+  /** Dial the main now: Retry on the banner while it does not answer. */
+  onLinkRetry?: (() => void) | undefined;
+  /** The main answered again: the "Connected again" toast until it is dismissed. Its Refresh reads every page again. */
+  linkBack?: boolean | undefined;
+  onLinkBackDismiss?: (() => void) | undefined;
+  onLinkRefresh?: (() => void) | undefined;
+  /** Where Pair again goes for a revoked remote, and the app update for a version the main refuses. */
+  onPairAgain?: (() => void) | undefined;
+  onUpdateApp?: (() => void) | undefined;
   children: ReactNode;
+}
+
+/** The views of the places that never move to a worker: their page's header says "Runs on the main only". */
+const MAIN_ONLY: Partial<Record<SectionId, readonly string[]>> = {
+  live: ["live", "accounts", "connectors", "orders", "positions", "logs"],
+  schedules: ["schedules", "runs"],
+};
+
+/** The section's tabs with the main-only note at the end of the actions of the pages that run on the main only. */
+export function withMainOnly(nav: SectionNav): SectionNav {
+  const views = MAIN_ONLY[nav.section as SectionId];
+  return views && !nav.trailing ? { ...nav, trailing: { views, node: <MainOnlyNote /> } } : nav;
 }
 
 const TOAST_TONE: Record<Severity, ToastItem["tone"]> = { info: "info", warning: "warning", critical: "danger" };
@@ -224,7 +251,10 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   const agentsOpen = sectionOpen(sidebar, "agents");
   const markedId = markedAgent(address, bots.data ?? []);
   // The tabs of the open address's section, for the page to draw under its title; none on the chat itself.
-  const nav = onChatPage(path) ? null : navOf(sections, place, path, data, link, { address, picker: props.periodPicker });
+  const nav = onChatPage(path) ? null : withMainOnly(navOf(sections, place, path, data, link, { address, picker: props.periodPicker }));
+  const node = props.node ?? null;
+  const mainLink = node && node.link.state !== "connected" ? node.link : null;
+  const blocked = node ? linkBlocked(node.link, node.role) : null;
 
   const menu = systemMenu(data, data?.theme ?? "auto", lang, "pc", props.review, props.hasPage);
   const agents = agentsOf(bots.data ?? [], sidebar);
@@ -361,7 +391,22 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   ) : undefined;
 
   const bar = (
-    <TopBar onShowSidebar={shown && !narrow ? undefined : () => onSidebar({ type: "toggle", narrow })}>
+    <TopBar
+      onShowSidebar={shown && !narrow ? undefined : () => onSidebar({ type: "toggle", narrow })}
+      lead={
+        node ? (
+          <MainChip
+            role={node.role}
+            mainName={node.main_name}
+            workers={node.workers}
+            linked={node.link.state === "connected"}
+            link={linkChip(node.link)}
+            title={node.role === "main" ? "This machine is the main: it holds the accounts, the keys and the workers." : `A remote of ${node.main_name}: it sees and starts work through the main and holds no accounts, keys or workers.`}
+            {...plain("/workers")}
+          />
+        ) : undefined
+      }
+    >
       <BarCopy key={address} label="Copy address" value={address} defaultAnswer={props.copyAnswer} />
       {offline ? <BarNote icon="wifiOff" text="Offline" tone="danger" title={failures.server ?? "The server does not answer"} /> : null}
       <Popover
@@ -419,6 +464,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   );
 
   const items = [
+    ...(props.linkBack && node ? [linkBackToast(node.main_name, props.onLinkRefresh ?? props.onRetry, () => props.onLinkBackDismiss?.())] : []),
     ...(props.toasts ? toastItems(props.toasts.alerts, props.toasts.onOpen, props.toasts.onDismiss) : []),
     ...(props.halted ? [haltedToast(props.halted, props.onOpen, () => props.onDismissHalted?.())] : []),
   ];
@@ -428,8 +474,12 @@ export function WorkspaceView(props: WorkspaceViewProps) {
       <Workspace
         sidebar={side}
         topBar={bar}
+        blocked={blocked}
+        remote={node?.role === "remote"}
         banner={
-          offline && bots.data ? (
+          mainLink && node ? (
+            <LinkBanner link={mainLink} role={node.role} now={now} onRetry={props.onLinkRetry} onPairAgain={props.onPairAgain} onUpdateApp={props.onUpdateApp} />
+          ) : offline && bots.data ? (
             <Notice tone="warning" title="The server stopped answering" action={{ label: "Try again", onPress: props.onRetry }}>
               What you see is from before it stopped. Check that vth is running on the PC.
             </Notice>
@@ -439,8 +489,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
         sectionNav={nav}
         dock={props.dockOpen && !onChat ? props.dock : undefined}
         toasts={
-          props.toasts || props.halted ? (
-            <ToastStack label="New alerts" toasts={items} more={moreLine(props.toasts?.more ?? 0) ?? undefined} />
+          props.toasts || props.halted || (props.linkBack && node) ? (
+            <ToastStack label={props.linkBack ? "Notices" : "New alerts"} toasts={items} more={moreLine(props.toasts?.more ?? 0) ?? undefined} />
           ) : undefined
         }
       >
@@ -450,3 +500,32 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   );
 }
 
+interface LinkBannerProps {
+  link: ShellLink;
+  role: ShellNode["role"];
+  now: Date;
+  onRetry?: (() => void) | undefined;
+  onPairAgain?: (() => void) | undefined;
+  onUpdateApp?: (() => void) | undefined;
+}
+
+/** The banner on every page while the main does not answer, refuses this app's version or revoked this computer. */
+function LinkBanner({ link, role, now, onRetry, onPairAgain, onUpdateApp }: LinkBannerProps) {
+  const banner = linkBanner(link, role, now);
+  if (!banner) {
+    return null;
+  }
+  const action =
+    banner.action === "retry" && onRetry
+      ? { label: "Retry", onPress: onRetry }
+      : banner.action === "pair" && onPairAgain
+        ? { label: "Pair again", onPress: onPairAgain }
+        : banner.action === "update" && onUpdateApp
+          ? { label: "Update the app", onPress: onUpdateApp }
+          : undefined;
+  return (
+    <Notice tone={banner.tone} icon={banner.icon} title={banner.title} action={action}>
+      {banner.text}
+    </Notice>
+  );
+}

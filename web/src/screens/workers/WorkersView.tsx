@@ -2,7 +2,7 @@ import type { ScreenState } from "../../design/contract/common";
 import type { MainLink, WorkerState, WorkersList } from "../../design/contract/workers";
 import { WORKER_STATES } from "../../design/contract/workers";
 import { Badge, Button, CellFill, CellLine, CellLink, CellText, DataTable, EmptyState, ListToolbar, Notice, Screen, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
-import { MainLinkBanner, WORKER_STATE_LOOK, WorkerStateChip } from "./parts";
+import { WORKER_STATE_LOOK, WorkerStateChip } from "./parts";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, formatDateTime } from "../shared/format";
 import type { WorkerAsk } from "./ask";
@@ -60,7 +60,7 @@ export interface WorkersViewProps {
   onAskConfirm: () => unknown;
   onAskClose: () => void;
   onRetry: () => void;
-  /** The page's link to its main; left out, it answers. */
+  /** The page's link to its main; left out, it answers. While it does not, the shell's banner says so and the page draws no error of its own. */
   link?: MainLink | undefined;
 }
 
@@ -201,7 +201,6 @@ export function WorkersView(props: WorkersViewProps) {
     return (
       <Screen title="Workers" subtitle="Reading the workers">
         <Stack gap={2}>
-          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onRetry} /> : null}
           <ListToolbar label="Search and filter the workers" search={{ label: "Search workers", placeholder: "Name, address, version or OS", value: "", onChange: props.onSearch }} />
           <DataTable label="Workers" columns={columns(now, props.onOpen)} rows={[]} rowKey={(row) => row.id} choice={choice} loading slow={state.slow} />
         </Stack>
@@ -211,9 +210,7 @@ export function WorkersView(props: WorkersViewProps) {
   if (!data) {
     return (
       <Screen title="Workers">
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
-        ) : (
+        {props.link && props.link.state !== "connected" ? null : (
           <Notice tone="danger" title="The workers did not load" action={{ label: "Try again", onPress: props.onRetry }}>
             {state.error?.message ?? "The main did not answer."}
           </Notice>
@@ -240,9 +237,7 @@ export function WorkersView(props: WorkersViewProps) {
   return (
     <Screen title="Workers" subtitle={subtitle} aside={add}>
       <Stack gap={3}>
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
-        ) : state.stale && state.error ? (
+        {props.link && props.link.state !== "connected" ? null : state.stale && state.error ? (
           <Notice tone="warning" title="The workers could not be read again" action={{ label: "Try again", onPress: props.onRetry }}>
             {`${state.error.message} Showing the list from ${formatAgo(state.fetched_at, now)}.`}
           </Notice>

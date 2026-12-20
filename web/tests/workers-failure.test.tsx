@@ -100,11 +100,13 @@ describe("the link to the main", () => {
     expect(linkBanner(linkOf("the main", null, { since_ms: 0, tried_at: at(0) }, RECONNECT_MS), NOW)?.title).toMatch(/^The main does not answer/);
   });
 
-  it("a page that cannot reach its main says it is reconnecting, then Try again once offline", async () => {
+  it("a page that cannot reach its main draws no error of its own: the shell's banner says so (UX11-25)", async () => {
     const state = main({ down: true });
     open(state, "/workers");
-    expect(await screen.findByText("Reconnecting to the main")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Reading the workers")).toBeNull());
+    expect(screen.getByRole("heading", { name: "Workers" })).toBeInTheDocument();
     expect(screen.queryByText("The workers did not load")).toBeNull();
+    expect(screen.queryByText("Reconnecting to the main")).toBeNull();
   });
 });
 
@@ -241,7 +243,6 @@ describe("Vietnamese", () => {
       note();
       cleanup();
     };
-    await visit(main({ down: true }), "/workers", "Reconnecting to the main");
     await visit(failing(), "/workers", "1 job unverifiable");
     await visit(failing(), `/workers/${LAPTOP.id}`, /did not answer 3 times/);
     await visit(failing(), `/jobs/${SILENT_JOB.id}`, /This job may still be running there/);

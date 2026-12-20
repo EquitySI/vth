@@ -26,8 +26,10 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
 // No test may touch the network: the browser flow goes through the fake transport below.
 const fetchSpy = vi.fn(async (_url?: unknown) => { throw new Error("network is off in tests"); });
-// The sidebar reads the installed JS plugins from the server itself (`/api/v1/plugins-js`); no other call may leave the page.
-const otherFetches = () => fetchSpy.mock.calls.filter(([url]) => !String(url).startsWith("/api/v1/plugins-js"));
+// The sidebar reads the installed JS plugins from the server itself (`/api/v1/plugins-js`), and the shell asks the same
+// server who looks (`/api/v1/remote/me`, UX11-25); no other call may leave the page.
+const SAME_SERVER = ["/api/v1/plugins-js", "/api/v1/remote/me"];
+const otherFetches = () => fetchSpy.mock.calls.filter(([url]) => !SAME_SERVER.some((path) => String(url).startsWith(path)));
 
 const release = {
   current_version: "0.2.0",
