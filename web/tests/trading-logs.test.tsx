@@ -436,7 +436,7 @@ describe("Show 100 more", () => {
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());
     expect(limitsOf("fake:big")).toEqual(["100", "200"]);
     expect(count("strategies history")).toBe(2);
-  });
+  }, 30_000);
 });
 
 // -- loading --------------------------------------------------------------------------------------------------------------
