@@ -189,7 +189,10 @@ def add(app: typer.Typer) -> None:
         alpha: Annotated[str | None, typer.Option("--alpha", "-a")] = None,
         dataset: Annotated[str | None, typer.Option("--dataset", "-d")] = None,
         profile: Annotated[str | None, typer.Option("--profile", "-p")] = None,
-        kind: Annotated[str | None, typer.Option(help="backtest or optimization.")] = None,
+        kind: Annotated[
+            str | None,
+            typer.Option(help="backtest, optimization, compare, strategy_fit or strategy_holdout."),
+        ] = None,
         state: Annotated[str | None, typer.Option(help="succeeded, failed, cancelled.")] = None,
         sort: Annotated[str, typer.Option()] = "created",
         asc: Annotated[bool, typer.Option("--asc", help="Oldest first.")] = False,
