@@ -14,3 +14,4 @@ pub mod result;
 pub mod step;
 pub mod stock;
 pub mod summary;
+pub mod weights;

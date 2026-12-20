@@ -326,6 +326,7 @@ impl LegRun {
             equity: self.equity,
             trades,
             positions: config.record_positions.then_some(positions),
+            weights: None,
             rejections: self.rejections,
             metrics: Metrics::compute(&metrics_input),
             diagnostics,

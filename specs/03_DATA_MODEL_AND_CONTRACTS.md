@@ -136,6 +136,33 @@ pipeline, saved as an artifact and usable by any external execution system.
 
 Invariant: `price_time <= datetime` on every row. A test asserts it.
 
+### 4.1 Run weights frame
+
+Added by contract change request BACK-41 (#990, decided 2026-12-20). The change is additive:
+section 4 and the export contract stay as they are, and the files `to_parquet` writes do not
+change.
+
+The weight each symbol really has in the account after a bar's fills. `vt-core` records it in the
+backtest loop (`crates/vt-core/src/sim/weights.rs`) from the same account state that makes that
+bar's equity row, on every bar including the last; nothing recomputes it outside the core. A bar
+with no held symbol adds no row. A backtest stores it as the run series `weights`; a book leg and
+paper trading record none.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `datetime` | `Datetime("ns","UTC")` | Bar time: the end of the bar whose fills and close the row reflects. |
+| `symbol` | String | A symbol held after the bar's fills. Rows of one bar are sorted by symbol. |
+| `quantity` | Float64 | Signed held quantity; negative is short. |
+| `market_value` | Float64 | Signed `quantity * price` at the bar's close (the last close for a symbol without a bar), as the account values it: a `future` price is the value of one contract. |
+| `weight` | Float64 | `market_value / equity` of the bar's equity row, signed; `0.0` when that equity is not positive, as the equity row's exposures are. |
+
+Invariant: on every bar, the sum of `weight` is the equity row's `net_exposure` and the sum of
+`|weight|` its `gross_exposure`, within floating-point rounding. A test asserts it.
+
+Python reads it as `BacktestResult.weights` (`{column: [values]}`, `None` when the run recorded
+none), and the CLI as `runs series RUN --what weights` ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)
+section 4.2).
+
 ## 5. Domain types (`crates/vt-core/src/types.rs`)
 
 All are plain Rust structs and enums (with `serde`). They contain no logic beyond validation. Those

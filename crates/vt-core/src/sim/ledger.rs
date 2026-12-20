@@ -275,7 +275,8 @@ pub fn run_backtest(
         rules,
         Box::new(PassThrough),
     )?
-    .with_risk(engine);
+    .with_risk(engine)
+    .record_weights();
 
     let groups: Vec<&[&Row]> = window.chunk_by(|a, b| a.time == b.time).collect();
     let mut equity = Vec::with_capacity(groups.len());
@@ -345,6 +346,7 @@ pub fn run_backtest(
         equity,
         trades,
         positions: input.config.record_positions.then_some(positions),
+        weights: simulator.take_weights(),
         rejections,
         metrics: Metrics::compute(&metrics_input),
         diagnostics,
