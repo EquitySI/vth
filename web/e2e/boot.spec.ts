@@ -93,7 +93,7 @@ test("the page still draws the app under the desktop app's policy, with the hash
 });
 
 test.describe("an address no screen answers", () => {
-  for (const path of ["/no-such-page", "/orders", "/positions", "/logs", "/jobs", "/settings/data"]) {
+  for (const path of ["/no-such-page", "/orders", "/positions", "/logs", "/no-such-page/deeper", "/settings/data"]) {
     test(`${path} shows the not-found screen inside the app, and its link goes home`, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();

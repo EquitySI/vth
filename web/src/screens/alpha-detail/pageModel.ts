@@ -1,3 +1,4 @@
+import type { SetupAsk } from "../../api/alphas";
 import type { RunRow } from "../../api/runs-types";
 import type { MetricMap } from "../../design/contract/alphas";
 import type { Period } from "../../design/contract/researchHome";
@@ -109,6 +110,24 @@ export function latestOf(runs: readonly PageRun[]): PageRun | null {
 export function failedOf(runs: readonly PageRun[]): PageRun | null {
   const newest = runs.find((run) => run.kind !== "optimization" && run.state !== "running");
   return newest && newest.state === "failed" ? newest : null;
+}
+
+/** The backtest `?from=<id>` names (Run again of a run's page), when it is one of this alpha's runs. */
+export function againOf(runs: readonly PageRun[], from: string | null): PageRun | null {
+  return from === null ? null : (runs.find((run) => run.id === from && run.kind === "backtest") ?? null);
+}
+
+/** What Run asks for to run `again` once more: its dataset, its days, its profile and its parameter values. */
+export function againAsk(again: PageRun): SetupAsk {
+  const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+  return {
+    mode: "one",
+    dataset: again.dataset !== "" ? again.dataset : null,
+    values: Object.fromEntries(Object.entries(again.params).map(([key, value]) => [key, text(value)])),
+    start: again.from !== "" ? again.from : null,
+    end: again.to !== "" ? again.to : null,
+    profiles: again.profile !== "" ? [again.profile] : null,
+  };
 }
 
 /** Rows a page of the runs table holds. */

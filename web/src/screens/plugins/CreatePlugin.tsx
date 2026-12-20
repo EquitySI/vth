@@ -1,7 +1,7 @@
 import { Badge, Button, Card, CodeView, CopyCode, Notice, RowList, Stack, Text } from "../../design/primitives";
 import { PLUGIN_COMMANDS, PLUGIN_RULES, TEMPLATE_TEXT } from "./createPlugin";
 
-// Create a plugin with Vite, React and TypeScript (UX-07e): what works today (build one HTML file, install it on this
+// Create a plugin with Vite, React and TypeScript (UX-07e): what works today (build the dist folder, install it on this
 // PC), what does not exist yet (the template, its types, publishing to the community catalog: each says so), the layout
 // of the project, the three commands with Copy, the rules as a checklist and the one warning that matters. A section of
 // the Plugins page, PC only; nothing here runs a command.
@@ -20,7 +20,7 @@ export function CreatePlugin({ copied, onCopy, onClose }: CreatePluginProps) {
     <Card title="Create a plugin" headingLevel={2} actions={<Button size="sm" variant="ghost" icon="close" label="Close" onPress={onClose} />}>
       <Stack gap={4}>
         <Text tone="muted">
-          A plugin is one web page you write with Vite, React and TypeScript, built into a single HTML file that vth runs in a sandbox.
+          A plugin is one web page you write with Vite, React and TypeScript, built into a dist folder that vth runs in a sandbox. Install it by its id, your name and the plugin's: your-name/my-plugin.
         </Text>
         <Card title="What is possible" headingLevel={3} padding={3} tone="raised">
           <RowList
@@ -29,7 +29,7 @@ export function CreatePlugin({ copied, onCopy, onClose }: CreatePluginProps) {
               {
                 id: "local",
                 primary: "Install a build on this PC",
-                secondary: "Build one HTML file and install it from a folder. It gets its own tab in the left bar.",
+                secondary: "Build the dist folder and install it from there. It gets its own tab in the left bar.",
                 trailing: <Badge label="Works today" tone="success" icon="check" />,
               },
               {

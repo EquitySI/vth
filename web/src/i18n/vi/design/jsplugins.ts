@@ -272,7 +272,7 @@ export const jsplugins: Readonly<Record<string, string>> = {
 
   // UX-07 E2
   "A font or an image used by a style is written into the file, not linked.": "Phông chữ hoặc ảnh mà một style dùng được ghi vào tệp, không liên kết.",
-  "A plugin is one web page you write with Vite, React and TypeScript, built into a single HTML file that vth runs in a sandbox.": "Plugin là một trang web bạn viết bằng Vite, React và TypeScript, build thành một tệp HTML duy nhất mà vth chạy trong sandbox.",
+  "A plugin is one web page you write with Vite, React and TypeScript, built into a dist folder that vth runs in a sandbox. Install it by its id, your name and the plugin's: your-name/my-plugin.": "Plugin là một trang web bạn viết bằng Vite, React và TypeScript, build thành thư mục dist mà vth chạy trong sandbox. Cài nó theo id, gồm tên bạn và tên plugin: your-name/my-plugin.",
   "A plugin loads no module at run time: build with one chunk.": "Plugin không tải module nào lúc chạy: build thành một chunk.",
   "A ready project with the manifest, the build setup and the types of the vth object. Until it exists, write the files below by hand.": "Một dự án có sẵn với manifest, cấu hình build và kiểu của đối tượng vth. Cho tới khi nó có, hãy viết các tệp bên dưới bằng tay.",
   "A request to a host the manifest does not list is stopped, and the plugin page says so.": "Yêu cầu tới host mà manifest không liệt kê sẽ bị chặn, và trang plugin nói rõ điều đó.",
@@ -283,8 +283,8 @@ export const jsplugins: Readonly<Record<string, string>> = {
   "Adds an item to Profiles": "Thêm một mục vào Hồ sơ",
   "Adds its own tab to the left bar": "Thêm một tab riêng vào thanh bên trái",
   "Allowed file types only": "Chỉ các loại tệp được phép",
-  "Build one HTML file": "Build thành một tệp HTML",
-  "Build one HTML file and install it from a folder. It gets its own tab in the left bar.": "Build thành một tệp HTML và cài từ một thư mục. Plugin có tab riêng trong thanh bên trái.",
+  "Build the dist folder": "Build thư mục dist",
+  "Build the dist folder and install it from there. It gets its own tab in the left bar.": "Build thư mục dist và cài từ đó. Plugin có tab riêng trong thanh bên trái.",
   "CSS assets are data URLs": "Tài nguyên trong CSS là data URL",
   "Check with the plugin checker before installing": "Kiểm tra bằng công cụ kiểm tra plugin trước khi cài",
   "Commands": "Lệnh",
@@ -303,7 +303,7 @@ export const jsplugins: Readonly<Record<string, string>> = {
   "Run it while you write it": "Chạy nó khi đang viết",
   "Share a plugin so anyone can install it from the marketplace.": "Chia sẻ plugin để ai cũng cài được từ marketplace.",
   "Start from a template project": "Bắt đầu từ dự án mẫu",
-  "The build is one index.html with its script and styles inlined. It runs in one sandboxed iframe.": "Bản build là một index.html với script và style nhúng trong đó. Nó chạy trong một iframe sandbox.",
+  "index.html loads one script (main.js) and one style sheet (style.css) by relative path. The host puts them into one document in a sandboxed iframe.": "index.html nạp một script (main.js) và một style sheet (style.css) theo đường dẫn tương đối. Host gộp chúng vào một tài liệu trong một iframe sandbox.",
   "The files a plugin project holds. The layout is fixed; the template that writes it for you does not exist yet.": "Các tệp một dự án plugin có. Cấu trúc này cố định; mẫu viết sẵn nó cho bạn chưa có.",
   "The guidance for plugins says to use no framework. A React bundle contains URL strings, and the checker rejects any it finds unless the host is listed in connect. Run the checker on your build first, and list every host the plugin really needs.": "Hướng dẫn cho plugin là không dùng framework. Bản build React chứa chuỗi URL, và công cụ kiểm tra từ chối mọi chuỗi nó thấy trừ khi host được liệt kê trong connect. Hãy chạy công cụ kiểm tra trên bản build trước, và liệt kê mọi host plugin thật sự cần.",
   "The project layout": "Cấu trúc dự án",

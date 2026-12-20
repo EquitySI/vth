@@ -3,6 +3,7 @@ import { strategiesReturns, type ReturnsCandidate, type ReturnsView } from "../.
 import { Badge, Button, Card, Notice, Skeleton, Stack, Table, Text } from "../../design/primitives";
 import { errorText } from "../../api/cli";
 import { formatCount, formatDate, formatPercent } from "../shared/format";
+import { SLOW_AFTER_MS } from "../shared/state";
 import { REFUSAL, candidateOf, correlationText, dailyPercent, periodLine, refusalOf, type ReturnsRefusal } from "./returns";
 
 // The answer of `strategies returns` under the Candidates step: the period the candidates share, each candidate's own
@@ -28,7 +29,7 @@ export function useReturnsView(ask: typeof strategiesReturns = strategiesReturns
       const asked = [...candidates];
       asking.current = true;
       setState({ status: "loading", slow: false });
-      const slow = setTimeout(() => setState((now) => (now.status === "loading" ? { status: "loading", slow: true } : now)), 4000);
+      const slow = setTimeout(() => setState((now) => (now.status === "loading" ? { status: "loading", slow: true } : now)), SLOW_AFTER_MS);
       ask(target, asked).then(
         (view) => setState({ status: "ready", view, asked }),
         (error: unknown) => {

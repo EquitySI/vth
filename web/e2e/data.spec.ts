@@ -235,6 +235,8 @@ test("download source cards fill one column at 390 px, each at least 220 px wide
 });
 
 test("the list's source and filters, the Storage panel, and a dataset's explore bar with its candles", async ({ page, request }) => {
+  // The Agent Dock, open by default and 560 px wide since UX-08j, narrows the list below the width that shows its Source.
+  await page.addInitScript(() => localStorage.setItem("vt-dock", JSON.stringify({ open: false, width: 560, bot: "father", sessionByBot: {}, sendContext: true })));
   await download(request, "e2e_explore", ["ALPHA", "BRAVO"]);
 
   // The filters are in the address; a vth dataset is Official.

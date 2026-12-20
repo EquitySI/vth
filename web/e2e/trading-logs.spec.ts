@@ -46,7 +46,8 @@ test("logs: a halt and a resume of an account, who did each, the reason, and the
   await page.goto("/trading/logs");
   await expect(page).toHaveTitle(/^Logs - Vector Trading$/);
   await expect(page.getByRole("heading", { level: 1, name: "Logs" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
+  // Logs is a tab of Live (UX-08c): the section's views, not the left bar.
+  await expect(page.getByRole("navigation", { name: "Live views" }).getByRole("link", { name: "Logs", exact: true })).toHaveAttribute("aria-current", "page");
 
   const halt = page.getByRole("row").filter({ hasText: KEY }).filter({ hasText: `Halted: ${REASON}` });
   const resume = page.getByRole("row").filter({ hasText: KEY }).filter({ hasText: "Resumed" });

@@ -44,6 +44,8 @@ export interface AlphaPageViewProps {
   body: ReactNode;
   running: { percent: number; label: string } | null;
   refusal: RunRefusal | null;
+  /** The run Run repeats (`?from=<id>` of Run again), or null: Run takes the values the code declares. */
+  again?: string | null | undefined;
   onTab: (tab: PageTab) => void;
   onRun: () => void;
   onMenu: (id: string) => void;
@@ -237,6 +239,9 @@ function Page(props: AlphaPageViewProps & { data: AlphaPageData; refreshing: boo
           ))}
           {alpha.description !== "" ? <Text size="sm" tone="muted">{alpha.description}</Text> : null}
         </Stack>
+        {props.again ? (
+          <Text size="sm" tone="muted">{`Run repeats run ${props.again}: its dataset, its days, its profile and its parameter values.`}</Text>
+        ) : null}
         {props.refusal ? (
           <Notice
             tone="danger"

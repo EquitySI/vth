@@ -7,6 +7,7 @@ export const alpha: Readonly<Record<string, string>> = {
   "{} pages": "Các trang của {}",
   "More about this alpha": "Thêm về alpha này",
   "Backtested": "Đã backtest",
+  "Run repeats run {}: its dataset, its days, its profile and its parameter values.": "Run chạy lại lần chạy {}: cùng dataset, cùng khoảng ngày, cùng hồ sơ và cùng giá trị tham số.",
   "Last run failed": "Lần chạy gần nhất bị lỗi",
   "Never run, owner {}": "Chưa chạy, chủ sở hữu {}",
   "Last run {}, just now, owner {}": "Lần chạy gần nhất {}, vừa xong, chủ sở hữu {}",

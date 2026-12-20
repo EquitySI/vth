@@ -6,16 +6,19 @@ import { AlphaPageView, type RunRefusal } from "./AlphaPageView";
 import { runIdsOf, type AlphaPageApi, type AlphaPageData, type SetupRunHandle } from "./client";
 import { ResultsTab } from "./ResultsTab";
 import type { RunsPeriod } from "./RunsTable";
-import { failedOf, latestOf, pageAddress, type PageTab } from "./pageModel";
+import { againAsk, againOf, failedOf, latestOf, pageAddress, type PageTab } from "./pageModel";
 
 // The alpha page as a container: reads the alpha and its runs, the curves of its latest backtest, and follows the
 // backtest Run starts. Run is `alphas setup NAME --run` with the values the code declares: one backtest, its setup
-// stored with the run. The looks are in AlphaPageView; the Setup, Optimize and Code tabs are the route's.
+// stored with the run. Opened by Run again of a run's page (`?from=<id>`), Run repeats that backtest: its dataset, its
+// days, its profile and its parameter values. The looks are in AlphaPageView; the Setup, Optimize and Code tabs are the route's.
 
 export interface AlphaPageProps {
   api: AlphaPageApi;
   name: string;
   tab: PageTab;
+  /** `?from=<id>`: the run Run again of a run's page asked to repeat. */
+  from?: string | null | undefined;
   now: () => string;
   /** The bodies of the other tabs, which the route builds. Setup is given the page's mark for the runs it stores. */
   setup: ((onStored: (ids: readonly string[]) => void) => ReactNode) | null;
@@ -41,10 +44,11 @@ function datasetOf(data: AlphaPageData): string | null {
   return data.runs.find((run) => run.dataset !== "")?.dataset ?? null;
 }
 
-export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, onNavigate, onTab, onCopy, runsPeriod }: AlphaPageProps) {
+export function AlphaPage({ api, name, tab, from = null, now, setup, optimize, code, point, onNavigate, onTab, onCopy, runsPeriod }: AlphaPageProps) {
   const resource = useResource<AlphaPageData>((signal) => api.show(name, signal), { now });
   const data = resource.state.data;
   const latest = data ? latestOf(data.runs) : null;
+  const again = data ? againOf(data.runs, from) : null;
   const returns = useRunReturns((id, signal) => api.returns(id, signal), latest?.id ?? "", latest !== null && tab === "results", now);
   const [runsPage, setRunsPage] = useState(1);
   const [picked, setPicked] = useState<string[]>([]);
@@ -77,7 +81,7 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
     setRefusal(null);
     setRunning({ percent: 0, label: "" });
     api
-      .runSetup(name, { mode: "one", dataset: datasetOf(data) }, false, (event) => {
+      .runSetup(name, again ? againAsk(again) : { mode: "one", dataset: datasetOf(data) }, false, (event) => {
         if (event.type === "progress") {
           setRunning({ percent: event.percent, label: event.label });
         }
@@ -145,6 +149,7 @@ export function AlphaPage({ api, name, tab, now, setup, optimize, code, point, o
       body={body}
       running={running}
       refusal={refusal}
+      again={again?.id ?? null}
       onTab={(next) => onTab(pageAddress(name, next, runsPeriod?.period))}
       onRun={run}
       onMenu={(id) => (id === "copy" ? onCopy(name) : onTab(pageAddress(name, "code")))}

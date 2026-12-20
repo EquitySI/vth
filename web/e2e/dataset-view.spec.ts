@@ -1,8 +1,8 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
-// The dataset page (Table, Chart and SQL) and the Data section of Settings on a real server with a temporary home.
-// The page and the section call only the server they came from.
+// The dataset page (Table, Chart and SQL) and the Storage panel of the datasets page on a real server with a temporary home.
+// The page and the panel call only the server they came from.
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -123,14 +123,15 @@ test("a dataset that is not there says so", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Rows of the dataset" })).toHaveCount(0);
 });
 
-test("Settings: the Data section shows the memory line and saves a budget that `config show` then reports", async ({ page, request }) => {
+// The Data section of Settings is the Storage panel of the datasets page since UX-08f: `/settings?section=data` lands there.
+test("Storage: the panel shows the memory line and saves a budget that `config show` then reports", async ({ page, request }) => {
   const outside = watchOutside(page);
   const before = await cli(request, ["config", "show"]);
   expect(before.ok()).toBeTruthy();
   const was = (await before.json()).data.cache_budget_mb as number;
 
-  await page.goto("/settings?tab=data");
-  await expect(page.getByRole("heading", { level: 2, name: "Data" })).toBeVisible();
+  await page.goto("/research/datasets?panel=storage");
+  await expect(page.getByText("Budget per process", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Data in memory: [\d,]+ MB of [\d,]+ MB per process$/)).toBeVisible();
   await shot(page, "settings-data");
 
@@ -143,9 +144,9 @@ test("Settings: the Data section shows the memory line and saves a budget that `
   const after = await cli(request, ["config", "show"]);
   expect((await after.json()).data.cache_budget_mb).toBe(next);
 
-  // the address keeps the section
+  // the address keeps the panel
   await page.reload();
-  await expect(page.getByRole("heading", { level: 2, name: "Data" })).toBeVisible();
+  await expect(page.getByText("Budget per process", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Budget per process in MB" })).toHaveValue(String(next));
 
   await cli(request, ["data", "cache", "set", "--budget-mb", String(was)]);

@@ -17,8 +17,9 @@ export interface SettingsActions {
   onRetry: () => void;
   /** Restart the desktop app after it installed its own update; absent in a browser. */
   onRestart?: (() => void) | undefined;
-  onHarnessEnabled: (name: string, enabled: boolean) => void;
-  onHarnessModel: (name: string, model: string) => void;
+  /** A promise while the change is on its way keeps the switch or the select busy until it is answered. */
+  onHarnessEnabled: (name: string, enabled: boolean) => Promise<void> | void;
+  onHarnessModel: (name: string, model: string) => Promise<void> | void;
   /** Copy a command: its id is "harness:<name>:set" or "harness:<name>:login". */
   onCopy: (id: string, text: string) => void;
   onDismiss: (key: string) => void;
