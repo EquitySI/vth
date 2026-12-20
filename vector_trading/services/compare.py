@@ -52,6 +52,7 @@ def compare_backtest(
     progress: Progress | None = None,
     store: Store | None = None,
     results: dict[str, Any] | None = None,
+    spec: Any = None,
 ) -> dict[str, Any]:
     """Run the alpha raw and managed, and a benchmark, on one panel.
 
@@ -59,13 +60,15 @@ def compare_backtest(
     ``managed`` and ``benchmark`` variants are artifacts (Spec 12 section 5.3), each a ``result``
     JSON and its ``equity``, ``trades`` and ``positions`` tables. Without one nothing is stored.
     A ``results`` mapping receives each variant's ``BacktestResult`` by variant name (the public
-    ``compare()``); the returned dict is the same with or without it.
+    ``compare()``); the returned dict is the same with or without it. A ``spec`` is the alpha
+    already resolved (a callable of the Python API, ``services/callable_run.py``), run instead
+    of the one the request names; it is given only without a ``store``.
     """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
     began = time.monotonic()
     instruments_service.require_columns(request)
-    spec = backtest_service.resolve_alpha(settings, request)
+    spec = spec or backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     report("load", 5.0, dataset_id)

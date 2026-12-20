@@ -183,3 +183,63 @@ def test_the_engine_gets_the_mandate_alone_for_the_raw_variant(
     default = _core.RiskConfig().to_dict()
     assert all(managed[k] != default[k] for k in risk), "a lost or leaked field must show"
     assert handed == [raw, managed]
+
+
+# -- a callable alpha in the Python API (Spec 10 section 2) ---------------------------------------
+
+
+@pytest.fixture
+def api_home(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """``settings`` as the ``VT_HOME`` of the Python API."""
+    import os
+
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("VT_HOME", str(settings.home))
+    return settings
+
+
+def stored(settings: Settings) -> list[Path]:
+    """Every file of the home but the data cache's status file of this process."""
+    found = settings.home.rglob("*")
+    return sorted(p for p in found if p.is_file() and ".cache" not in p.parts)
+
+
+def golden_weight(df: Any) -> Any:
+    return df["weight"] * 1.0
+
+
+def test_compare_runs_a_callable_unchecked_and_stores_nothing(api_home: Settings) -> None:
+    import vector_trading as vt
+    from vector_trading.services import data as data_service
+
+    df = data_service.load_panel(api_home, DATASET)
+    profile, config = profile_and_config()
+    risk = {**MANDATE, **PROTECTIVE["stop_loss_pct"]}
+    files = stored(api_home)
+    found = vt.compare(
+        df,
+        golden_weight,
+        benchmark="none",
+        profile=api_home.profiles_dir / f"{profile['market_id']}.yaml",
+        config=config,
+        risk=risk,
+    )
+    assert stored(api_home) == files
+    assert found.benchmark is None
+    service = compare_service.compare_backtest(
+        api_home, {**request(risk), "sectors": None}, benchmark="none"
+    )
+    assert found.raw.metrics == service["variants"]["raw"]["metrics"]
+    assert found.managed.metrics == service["variants"]["managed"]["metrics"]
+
+
+def test_compare_refuses_a_callable_with_the_check_on(api_home: Settings) -> None:
+    import vector_trading as vt
+    from vector_trading.errors import ConfigError
+    from vector_trading.services import data as data_service
+
+    df = data_service.load_panel(api_home, DATASET)
+    with pytest.raises(ConfigError, match=r"check=False"):
+        vt.compare(df, golden_weight, benchmark="none")
