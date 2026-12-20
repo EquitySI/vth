@@ -183,7 +183,7 @@ def grant_values(
     account_value = account_cap(caps, "max_order_value")
     if account_value is None:
         raise invalid(
-            "the account has no max_order_value; set one with 'vth connectors add' first",
+            "the account has no max_order_value; set one with 'vth connectors enable' first",
             field="max_order_value",
         )
     currency = caps_currency(caps)

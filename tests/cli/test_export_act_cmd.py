@@ -221,7 +221,12 @@ def test_a_limit_above_the_account_cap(ready: Callable[..., Out]) -> None:
 def test_an_account_without_max_order_value(pbt: Callable[..., Out]) -> None:
     add_account(pbt, caps=False)
     make_key(pbt)
-    assert failed(grant(pbt, "--json"), "ACT_INVALID")["details"]["field"] == "max_order_value"
+    error = failed(grant(pbt, "--json"), "ACT_INVALID")
+    assert error["details"]["field"] == "max_order_value"
+    assert error["message"] == (
+        "the account has no max_order_value; set one with 'vth connectors enable' first"
+    )
+    assert "--max-order-value" in pbt("connectors", "enable", "--help").stdout
 
 
 def test_a_grant_in_another_currency_than_the_caps_is_refused(
