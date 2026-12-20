@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -283,3 +284,130 @@ def test_running_twice_gives_equal_tables() -> None:
     assert first.equity == second.equity
     assert first.trades == second.trades
     assert first.metrics == second.metrics
+
+
+# ---- run weights (Spec 03 section 4.1) ---------------------------------------------------------
+
+SHORTS = {**SPOT, "market_id": "test_shorts", "allow_short": True, "max_leverage": 1.5}
+
+#: A long on its first two bars then short; B flat; C long from its third bar.
+WEIGHT_ROWS = [
+    ("A", 1, 100.0, 0.6),
+    ("A", 2, 104.0, 0.6),
+    ("A", 3, 106.0, -0.5),
+    ("A", 4, 103.0, -0.5),
+    ("A", 5, 101.0, -0.5),
+    ("B", 1, 50.0, 0.0),
+    ("B", 2, 51.0, 0.0),
+    ("B", 3, 52.0, 0.0),
+    ("B", 4, 53.0, 0.0),
+    ("B", 5, 54.0, 0.0),
+    ("C", 1, 20.0, 0.0),
+    ("C", 2, 21.0, 0.0),
+    ("C", 3, 22.0, 0.3),
+    ("C", 4, 23.0, 0.3),
+    ("C", 5, 24.0, 0.3),
+]
+
+
+def weights_run() -> _core.BacktestResult:
+    rows = [(s, h, c) for s, h, c, _ in WEIGHT_ROWS]
+    df = make_panel(rows, weight=[w for *_, w in WEIGHT_ROWS])
+    weights = df["weight"] * 1.0
+    risk = {"max_gross_leverage": 1.5}
+    return _core.simulate(df, weights, _core.MarketProfile(**SHORTS), config=config(), risk=risk)
+
+
+def test_the_run_weights_are_the_held_symbols_after_each_bars_fills() -> None:
+    result = weights_run()
+    weights = result.weights
+    assert weights is not None
+    assert list(weights) == ["datetime", "symbol", "quantity", "market_value", "weight"]
+    rows = list(zip(*weights.values(), strict=True))
+    times = result.equity["datetime"]
+    assert {r[0] for r in rows} == set(times[1:]), "the first bar holds nothing; the last does"
+    assert all(isinstance(r[0], datetime) and r[0].tzinfo is not None for r in rows)
+    assert "B" not in weights["symbol"], "a flat symbol has no row"
+    by_bar = {(r[0], r[1]): r for r in rows}
+    assert by_bar[(times[1], "A")][2] > 0 and by_bar[(times[3], "A")][2] < 0
+    assert by_bar[(times[3], "A")][4] < 0, "a short has a negative weight"
+    assert [s for t, s in by_bar if t == times[-1]] == ["A", "C"]
+    closes = {(s, h): c for s, h, c, _ in WEIGHT_ROWS}
+    for when, symbol, quantity, value, weight in rows:
+        hour = times.index(when) + 1
+        assert value == pytest.approx(quantity * closes[(symbol, hour)], rel=1e-12)
+        assert weight == pytest.approx(value / result.equity["equity"][hour - 1], rel=1e-12)
+
+
+def test_the_run_weights_of_each_bar_sum_to_its_net_and_gross_exposure() -> None:
+    result = weights_run()
+    weights = result.weights
+    assert weights is not None
+    for i, when in enumerate(result.equity["datetime"]):
+        bar = [w for t, w in zip(weights["datetime"], weights["weight"], strict=True) if t == when]
+        assert sum(bar) == pytest.approx(result.equity["net_exposure"][i], abs=1e-12)
+        gross = sum(abs(w) for w in bar)
+        assert gross == pytest.approx(result.equity["gross_exposure"][i], abs=1e-12)
+
+
+def test_the_run_weights_stay_out_of_the_result_dictionary() -> None:
+    assert "weights" not in weights_run().to_dict()
+
+
+#: An alpha that trades the panel's ``weight`` column.
+WEIGHT_ALPHA = """
+from vector_trading import register_alpha
+
+
+@register_alpha(name="column_weight")
+def column_weight(df):
+    return df["weight"] * 1.0
+"""
+
+
+def test_a_stored_backtest_keeps_the_run_weights_of_its_result(tmp_path: Path) -> None:
+    import yaml
+
+    from vector_trading.services import backtest as backtest_service
+    from vector_trading.services.settings import Settings
+    from vector_trading.services.store import Store
+
+    settings = Settings(
+        home=tmp_path,
+        data_dir=tmp_path / "data",
+        alphas_dir=tmp_path / "alphas",
+        profiles_dir=tmp_path / "profiles",
+        db_path=tmp_path / "data" / "vt.sqlite",
+        max_jobs=1,
+        max_upload_mb=10,
+    ).ensure()
+    lines = ["datetime,symbol,open,high,low,close,volume,weight"]
+    for symbol, hour, close, weight in sorted(WEIGHT_ROWS):
+        when = datetime(2026, 1, hour + 1, tzinfo=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lines.append(f"{when},{symbol},{close},{close},{close},{close},1000000,{weight}")
+    (settings.data_dir / "weights_panel.csv").write_text("\n".join(lines) + "\n")
+    profile = {**SHORTS, "trading_sessions": ["00:00-24:00"]}
+    (settings.profiles_dir / "test_shorts.yaml").write_text(yaml.safe_dump(profile))
+    request = {
+        "alpha": "column_weight",
+        "source": WEIGHT_ALPHA,
+        "dataset": "weights_panel",
+        "profile": "test_shorts",
+        "config": {"slippage_bps": 0.0, "check": False},
+        "risk": {"max_gross_leverage": 1.5},
+    }
+    store = Store(settings.db_path)
+    try:
+        results: dict[str, Any] = {}
+        out = backtest_service.run_backtest(settings, store, request, results=results)
+        stored = store.get_series(out["run_id"], "weights")
+        equity = store.get_series(out["run_id"], "equity")
+    finally:
+        store.close()
+    assert stored is not None and stored["symbol"], "the run stores its run weights"
+    assert stored == backtest_service.iso_table(results["main"].weights)
+    assert stored["datetime"][-1] == equity["datetime"][-1], "the last bar has rows"
+    for i, when in enumerate(equity["datetime"]):
+        bar = [w for t, w in zip(stored["datetime"], stored["weight"], strict=True) if t == when]
+        assert sum(bar) == pytest.approx(equity["net_exposure"][i], abs=1e-12)
+        assert sum(map(abs, bar)) == pytest.approx(equity["gross_exposure"][i], abs=1e-12)
