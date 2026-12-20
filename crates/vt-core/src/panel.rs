@@ -241,6 +241,17 @@ pub fn parse_iso_utc(text: &str) -> Option<DateTimeNs> {
     seconds.checked_mul(NANOS_PER_SECOND)
 }
 
+/// UTC nanoseconds of the instant `days` days, `seconds` seconds and `micros` microseconds after
+/// 1970-01-01 (the fields of a `timedelta` from the epoch); `None` outside the nanosecond range
+/// of `i64`.
+pub fn ns_from_epoch_parts(days: i64, seconds: i64, micros: i64) -> Option<DateTimeNs> {
+    days.checked_mul(86_400)?
+        .checked_add(seconds)?
+        .checked_mul(1_000_000)?
+        .checked_add(micros)?
+        .checked_mul(1_000)
+}
+
 /// Checks the panel contract (Spec 03, sections 1.1 and 1.2) and returns `DataError` naming the
 /// column and the first bad row. The frame must already be sorted by `(symbol, datetime)`.
 pub fn validate_panel(frame: &DataFrame) -> VtResult<()> {
@@ -1045,7 +1056,7 @@ fn mixed_interval(
                 continue;
             };
             gaps += 1;
-            let differs = cur - prev != interval
+            let differs = cur.checked_sub(*prev) != Some(interval)
                 && !calendar.is_some_and(|c| gap_is_a_break(c, *prev, *cur, interval));
             if differs {
                 odd += 1;
@@ -1159,7 +1170,7 @@ pub fn infer_interval(times: &[DateTimeNs], symbols: &[String]) -> String {
     for (pair_t, pair_s) in times.windows(2).zip(symbols.windows(2)) {
         if let ([a, b], [sa, sb]) = (pair_t, pair_s) {
             if sa == sb && b > a {
-                *counts.entry(b - a).or_default() += 1;
+                *counts.entry(b.saturating_sub(*a)).or_default() += 1;
             }
         }
     }
@@ -1459,6 +1470,30 @@ mod tests {
         assert_eq!(format_ns(-NANOS_PER_SECOND), "1969-12-31T23:59:59Z");
     }
 
+    /// `ns_from_epoch_parts` of the instant `micros` microseconds after 1970-01-01, split as a
+    /// `timedelta` splits it (whole days, then seconds and microseconds of the day).
+    fn from_micros(micros: i64) -> Option<DateTimeNs> {
+        let days = micros.div_euclid(86_400_000_000);
+        let of_day = micros.rem_euclid(86_400_000_000);
+        ns_from_epoch_parts(days, of_day / 1_000_000, of_day % 1_000_000)
+    }
+
+    #[test]
+    fn epoch_parts_convert_inside_the_nanosecond_range_only() {
+        assert_eq!(from_micros(0), Some(0));
+        assert_eq!(from_micros(-1), Some(-1_000));
+        assert_eq!(ns_from_epoch_parts(-1, 86_399, 999_999), Some(-1_000));
+        let last = i64::MAX / 1_000;
+        assert_eq!(from_micros(last), Some(last * 1_000));
+        assert_eq!(from_micros(last + 1), None);
+        let first = i64::MIN / 1_000;
+        assert_eq!(from_micros(first), Some(first * 1_000));
+        // the microsecond of the first nanosecond starts before it
+        assert_eq!(from_micros(i64::MIN.div_euclid(1_000)), None);
+        assert_eq!(ns_from_epoch_parts(i64::MAX, 0, 0), None);
+        assert_eq!(ns_from_epoch_parts(i64::MIN, 0, 0), None);
+    }
+
     // -- panel_problems (Spec 14, section 4) ----------------------------------------------------
 
     const D: i64 = 24 * H;
@@ -1671,6 +1706,24 @@ mod tests {
             *time += H * (i.min(51) as i64 - 49);
         }
         assert_eq!(only(&found(&frame(&few), None), "mixed_interval"), vec![]);
+    }
+
+    #[test]
+    fn a_gap_across_the_whole_nanosecond_range_is_one_odd_gap() {
+        let ends = [i64::MIN, i64::MAX];
+        let one: Vec<String> = vec!["A".into(); 2];
+        assert_eq!(infer_interval(&ends, &one), "1w");
+        let mut rows = bars(&["A"], 2, H);
+        rows.times = ends.to_vec();
+        let all_day = calendar_profile(&["00:00-24:00"], "1111111", &[]);
+        for profile in [None, Some(&all_day)] {
+            let problems = found(&frame(&rows), profile);
+            assert_eq!(only(&problems, "mixed_interval"), vec![bar("A", i64::MAX)]);
+        }
+        let clean = [("A", vec![(i64::MIN, None), (i64::MAX, None)])];
+        let mut out = Vec::new();
+        mixed_interval(&clean, None, "60m", H, &mut out);
+        assert_eq!(only(&out, "mixed_interval"), vec![bar("A", i64::MAX)]);
     }
 
     /// Daily bars of the weekdays of 13 weeks from Monday 1970-01-05, each stamped at the next

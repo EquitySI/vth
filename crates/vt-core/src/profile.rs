@@ -639,10 +639,10 @@ fn sha256(data: &[u8]) -> [u32; 8] {
     let bits = (data.len() as u64).wrapping_mul(8);
     message.extend_from_slice(&bits.to_be_bytes());
 
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         // The schedule's next 16 words; each round uses the first and appends a new one.
         let mut words = [0u32; 16];
-        for (word, bytes) in words.iter_mut().zip(block.chunks_exact(4)) {
+        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
             *word = bytes
                 .iter()
                 .fold(0, |word, byte| (word << 8) | u32::from(*byte));
