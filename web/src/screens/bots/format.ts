@@ -27,3 +27,6 @@ export function lastSessionText(bot: Pick<BotListItem, "latest_session">, now: D
   const session = bot.latest_session;
   return session ? `Last conversation: ${session.title}, ${formatAgo(session.updated_at, now).replace(/(\d) (min|h|days)/, "$1\u00A0$2")}` : "No conversation yet";
 }
+
+/** `Sonnet 5.5`, `gpt-5-codex`: the model it answers with, the harness's name when it has none, or the chat default. */
+export const modelText = (agent: { harness: BotHarness; model_name: string | null }): string => (agent.harness.name === null ? "Chat default" : (agent.model_name ?? agent.harness.name));

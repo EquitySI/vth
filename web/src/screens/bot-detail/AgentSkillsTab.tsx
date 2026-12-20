@@ -10,6 +10,7 @@ import {
   Notice,
   RowList,
   RowMenu,
+  RowSwitch,
   SearchField,
   Segmented,
   Skeleton,
@@ -30,16 +31,19 @@ import {
   rowActions,
   skillCounts,
   visibleSkills,
+  type ShareRequest,
   type SkillFilter,
   type SkillRow,
   type SkillsAction,
   type SkillsUi,
 } from "./skills";
 
-// The Skills tab of an agent (UX-08j, design agent-skills): every skill it can use with where it comes from (Own, Shared,
-// Built in), the source chips with a count each, a search, the SKILL.md of each, and a row menu to delete or share. The
-// Install box writes the prompt that has the agent write a skill (the app has no install from an address). Sharing a
-// skill with all agents, or deleting a shared one, waits for the person's yes on the confirm card.
+// The Skills tab of an agent (UX-08j, UX11-35, design agent-skills): every skill it can use with where it comes from (Own,
+// Shared, Built in), a switch that turns it on or off for this agent ("n of N on"; a blocked one says why and cannot be
+// switched on; one the agent just wrote is marked New), the source chips with a count each, a search, the SKILL.md of
+// each, and a row menu to delete or share. The Install box writes the prompt that has the agent write a skill (the app has
+// no install from an address). Sharing a skill with all agents, or deleting a shared one, waits for the person's yes on
+// the confirm card: the one asked from the row menu, or the one the agent asked for.
 
 export interface SkillsHandlers {
   onRetry: () => void;
@@ -49,6 +53,10 @@ export interface SkillsHandlers {
   onAskNow: (prompt: string) => void;
   /** The person said yes to the open question. */
   onConfirm: () => void;
+  /** The switch of a row: on or off for this agent. */
+  onSwitch: (row: SkillRow, on: boolean) => void;
+  /** The person's answer to the agent's own request to share or delete a shared skill. */
+  onAnswer: (request: ShareRequest, yes: boolean) => void;
 }
 
 export interface AgentSkillsTabProps {
@@ -60,6 +68,10 @@ export interface AgentSkillsTabProps {
   ui: SkillsUi;
   agent: string;
   handlers: SkillsHandlers;
+  /** The agent's oldest request to share or delete a shared skill; null when there is none. */
+  asked?: ShareRequest | null | undefined;
+  /** The skills whose switch is on its way. */
+  switching?: readonly string[] | undefined;
 }
 
 const SOURCE_ICON: Record<SkillSource, IconName> = { own: "user", shared: "layers", builtin: "puzzle" };
@@ -95,6 +107,7 @@ function rowOf(row: SkillRow, props: AgentSkillsTabProps) {
   const actions = rowActions(row);
   const open = ui.file === row.id;
   const by = row.overridden;
+  const switchName = `${row.name}${row.blocked ? ", not available" : by ? `, overridden by ${SOURCE_WORD[by].toLowerCase()}` : ""}`;
   return {
     id: row.id,
     primary: (
@@ -103,14 +116,21 @@ function rowOf(row: SkillRow, props: AgentSkillsTabProps) {
           {row.name}
         </Text>
         <Badge label={SOURCE_WORD[row.source]} icon={SOURCE_ICON[row.source]} quiet />
+        {row.isNew ? <Badge label="New" tone="info" icon="sparkles" /> : null}
         {by ? <Badge label={`Overridden by ${SOURCE_WORD[by].toLowerCase()}`} tone="warning" icon="merge" quiet /> : null}
         {row.problem ? <Badge label="Cannot be read" tone="danger" icon="alert" quiet /> : null}
       </Stack>
     ),
-    secondary: row.problem ?? row.description,
+    secondary: row.problem ?? row.blocked ?? row.description,
     actionAt: "end" as const,
     action: (
       <Stack direction="row" gap={1} align="center">
+        <RowSwitch
+          label={switchName}
+          checked={row.enabled && row.blocked === null}
+          disabled={row.blocked !== null || by !== null || (props.switching ?? []).includes(row.id)}
+          onChange={(next) => handlers.onSwitch(row, next)}
+        />
         <SkillFile name={row.name} text={open ? (props.fileText ?? "Loading…") : ""} open={open} onOpenChange={(next) => handlers.onUi({ type: "file", id: next ? row.id : null })} />
         <RowMenu
           label={`Actions of ${row.name}${by ? `, ${SOURCE_WORD[row.source].toLowerCase()}` : ""}`}
@@ -151,6 +171,28 @@ function ShareCard({ row, props }: { row: SkillRow; props: AgentSkillsTabProps }
         <Text>{row.description}</Text>
         <Text>{`The SKILL.md of ${agent} is copied to the shared skills. Every agent reads a shared skill (at most ${SHARED_LIMIT}), so it needs your yes.`}</Text>
         {ui.refusal ? <Text tone="danger">{ui.refusal}</Text> : null}
+      </Stack>
+    </Notice>
+  );
+}
+
+/** The agent asked to add a skill to the shared ones, or to delete one from them: it waits for the person's yes. */
+function AskedCard({ request, props }: { request: ShareRequest; props: AgentSkillsTabProps }) {
+  const { handlers, agent } = props;
+  const add = request.action === "add";
+  return (
+    <Notice
+      tone="info"
+      icon="layers"
+      title={add ? "Share this skill with all agents?" : "Delete this skill from all agents?"}
+      action={{ label: add ? "Share with all" : "Delete for all agents", onPress: () => handlers.onAnswer(request, true) }}
+      secondaryAction={{ label: "Deny", onPress: () => handlers.onAnswer(request, false), variant: "ghost" }}
+    >
+      <Stack gap={1}>
+        <Text>{`Asked by ${agent}`}</Text>
+        <Text weight="bold">{request.skill}</Text>
+        {request.description ? <Text>{request.description}</Text> : null}
+        <Text>{`A shared skill is read by every agent (at most ${SHARED_LIMIT}), so it needs your yes.`}</Text>
       </Stack>
     </Notice>
   );
@@ -205,7 +247,13 @@ export function AgentSkillsTab(props: AgentSkillsTabProps) {
         </Notice>
       ) : null}
       {ui.done ? <Notice tone="success" title={ui.done} /> : null}
+      {ui.refusal && ui.question === null ? (
+        <Notice tone="danger" title="That did not work">
+          {ui.refusal}
+        </Notice>
+      ) : null}
       {asked && ui.question?.kind === "share" ? <ShareCard row={asked} props={props} /> : null}
+      {props.asked && ui.question === null ? <AskedCard request={props.asked} props={props} /> : null}
       <Install agent={agent} ui={ui} handlers={handlers} />
       <Stack gap={2}>
         <Heading level={2}>{`Skills of ${agent}`}</Heading>

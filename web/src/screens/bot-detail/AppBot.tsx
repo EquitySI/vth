@@ -4,8 +4,9 @@ import { agoText, shortAgo } from "../chat/format";
 import { RUN_LABEL, RUN_TONE, problemText, triggerKindText, utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
 import { formatCount, plural } from "../shared/format";
-import type { OverviewProps, ScheduleRunsProps } from "./Overview";
-import { PAGE, sessionsOf } from "./botDetail";
+import type { ScreenState } from "../../design/contract/common";
+import type { RunsBoard } from "../../design/contract/schedules";
+import { PAGE, sessionsOf, type BotDetailUi } from "./botDetail";
 import { bytesText, harnessLine, memoryUsage } from "./format";
 
 // A bot on the phone and tablet, read only: its chats, the runs of its schedules, who it is and what it holds, as
@@ -13,6 +14,22 @@ import { bytesText, harnessLine, memoryUsage } from "./format";
 
 const RECENT_RUNS = 10;
 const TONE: Record<string, DotTone> = { success: "success", warning: "warning", danger: "danger", info: "info" };
+
+export interface OverviewProps {
+  bot: BotView;
+  ui: BotDetailUi;
+  onOpenSession: (id: string) => void;
+  onMore: () => void;
+}
+
+export interface ScheduleRunsProps {
+  /** The runs of the bot's schedules over the last 7 days. */
+  runs: ScreenState<RunsBoard>;
+  /** Open the Runs view of this bot. */
+  onAllRuns: () => void;
+  /** Load the runs again. */
+  onRetry: () => void;
+}
 
 function Chats({ bot, ui, onOpenSession, onMore }: OverviewProps) {
   const now = useNow();

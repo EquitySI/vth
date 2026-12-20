@@ -329,22 +329,20 @@ describe("operations pages", () => {
 
   it("Bots in Vietnamese", async () => {
     renderIn("vi", <Bots />, "/agents", true);
-    expect(await screen.findByRole("heading", { level: 2, name: "Chief of staff" })).toBeTruthy();
-    expect(h1()).toBe("Bots");
-    expect(screen.getByRole("button", { name: "Bot mới" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Lịch chạy" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: "Chưa có phòng ban" })).toBeTruthy();
-    expect(body()).toContain("4 bot trong 1 phòng ban");
-    expect(body()).toContain("Không chat được");
-    expect(body()).not.toContain("No department");
-    fireEvent.click(screen.getByRole("button", { name: "Bot mới" }));
-    expect(await screen.findByRole("button", { name: "Tạo bot" })).toBeTruthy();
-    expect(await screen.findByText("Việc bot làm")).toBeTruthy();
-    expect(body()).not.toContain("Create bot");
+    expect(await screen.findByRole("table", { name: "Agent" })).toBeTruthy();
+    expect(h1()).toBe("Agent");
+    expect(screen.getByRole("button", { name: "Agent mới" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Thuê từ mẫu" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: /Trạng thái/ })).toBeTruthy();
+    expect(body()).toContain("4 agent trong 1 phòng ban");
+    expect(body()).toContain("Tắt");
+    expect(body()).not.toContain("New agent");
+    fireEvent.click(screen.getByRole("button", { name: "Agent mới" }));
+    expect(await screen.findByRole("dialog", { name: "Agent mới" })).toBeTruthy();
     noRawKeys();
   });
 
-  it("BotWorkspace translates its tabs, its buttons and the words of Enable and Disable", async () => {
+  it("BotWorkspace translates its tabs, its buttons and the words of Turn on", async () => {
     renderIn(
       "vi",
       <Routes><Route path="/agents/:id" element={<BotWorkspace />} /></Routes>,
@@ -354,9 +352,9 @@ describe("operations pages", () => {
     expect(await screen.findByRole("tab", { name: "Trang chủ" })).toBeTruthy();
     for (const name of [/^Phiên/, /^Lịch chạy/, /^Kỹ năng/, /^Cài đặt/]) expect(screen.getByRole("tab", { name }), String(name)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cài đặt" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Bật Helper" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bật" })).toBeTruthy();
     expect(body()).toContain("Helper đang tắt");
-    expect(body()).toContain("Bật lại bằng nút Bật.");
+    expect(body()).toContain("Agent đang tắt không trò chuyện được và lịch chạy của nó không chạy.");
     expect(body()).not.toContain("is off");
     noRawKeys();
   });
