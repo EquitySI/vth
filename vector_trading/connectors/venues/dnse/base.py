@@ -374,6 +374,10 @@ class DnseBase(VenueBase):
         self.require_authenticated()
         self._require_token()
 
+    def require_order_session(self) -> None:
+        """The service's check before it reserves an order id: the one ``submit`` runs first."""
+        self._require_session()
+
     async def _account_no_or_fetch(self) -> str:
         if self._account_no is None:
             self._account_no = self._pick_account(await self._call("GET", "/accounts"))
