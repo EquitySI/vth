@@ -5,7 +5,7 @@ import { Badge, Button, Card, Columns, CopyCode, DenseTable, KeyValue, Menu, Not
 import { JobStateChip, LogPanel } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
-import { canCancel, canCheckStop, canRetry, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
+import { canCancel, canCheckStop, canRetry, startsText, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
 import { KIND_WORD, LOST_TEXT, RAN_ON_MAIN, RETRY_WHY, chipOf, durationOf, heartbeatText, namesOf } from "./jobs";
 import { FailureNotices, ImportFailedResult, MarkLostDialog } from "./JobFailures";
 
@@ -188,9 +188,9 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
         {local.failure ? <Notice tone="danger" title={local.failure} /> : null}
         <FailureNotices detail={detail} whereName={whereName} now={now} onMarkLost={() => props.onMarkLost?.()} />
         {local.answer === "cancelled" && job.state === "cancelled" ? <Notice tone="success" title={`Cancelled: ${whereName} confirmed the stop.`} /> : null}
-        {stoppedAfterStarts(job) ? (
-          <Notice tone="danger" title={`Stopped after ${MAX_STARTS} failed starts`}>
-            {`${whereName} could not start it ${MAX_STARTS} times in a row: ${job.attempts[0]?.reason ?? "no reason given"}. Fix the cause there, then retry.`}
+        {stoppedAfterStarts(job, detail.starts) ? (
+          <Notice tone="danger" title={`Started ${detail.starts?.max ?? MAX_STARTS} times and failed: stopped`}>
+            {`${whereName} did not take it ${detail.starts?.max ?? MAX_STARTS} times in a row: ${job.attempts.at(-1)?.reason ?? "no reason given"}. No more start is tried. Fix the cause there, then retry.`}
           </Notice>
         ) : null}
         <Columns
@@ -234,6 +234,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
                     { label: "Started", value: job.started_at ? formatDateTime(job.started_at) : "not yet" },
                     { label: "Duration", value: durationOf(job, now) },
                     { label: "Heartbeat", value: heartbeatText(detail, now) },
+                    ...(detail.starts ? [{ label: "Start", value: startsText(detail.starts) }] : []),
                     { label: "Worker state", value: onMain ? "the main" : detail.worker ? `${detail.worker.state}: ${detail.worker.reason}` : "unchecked" },
                   ]}
                 />
@@ -271,7 +272,8 @@ function Result({ detail, whereName, now, onOpenRun }: { detail: JobDetail; wher
           <KeyValue
             columns={1}
             items={[
-              { label: "Hash check", value: result.hash === NOT_AVAILABLE ? NOT_AVAILABLE : result.hash_ok ? `ok, ${result.hash.slice(0, 8)}` : `differs, ${result.hash.slice(0, 8)}`, mono: result.hash !== NOT_AVAILABLE },
+              { label: "Hash check", value: result.hash === NOT_AVAILABLE ? NOT_AVAILABLE : result.hash_ok ? "checked: it matches what the worker sent" : "differs" },
+              ...(result.hash === NOT_AVAILABLE ? [] : [{ label: "SHA-256", value: result.hash, mono: true, wide: true }]),
               { label: "Imported", value: `${formatDateTime(result.imported_at)}, ${formatAgo(result.imported_at, now)}` },
             ]}
           />

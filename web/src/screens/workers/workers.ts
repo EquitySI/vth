@@ -1,6 +1,7 @@
 import type { MainNode, ViewedFrom, Worker, WorkerLoad, WorkerState, WorkersList } from "../../design/contract/workers";
 import { WORKER_STATES } from "../../design/contract/workers";
 import { formatBytes } from "../datasets/format";
+import { compareVersions } from "../../api/nodes-map";
 import { formatAgo, plural } from "../shared/format";
 
 // The Workers list (UX-10), pure: its address, its rows (this machine, the main, always first), what each cell says and
@@ -19,7 +20,7 @@ export function jobAddress(id: string): string {
 
 /** The line a remote reads wherever a main-only action would be. */
 export const ONLY_AT_MAIN = "Only at the main's own console.";
-export const ONLY_AT_MAIN_WHY = "Adding and revoking workers is done in the main's web UI on the main itself, never from a remote.";
+export const ONLY_AT_MAIN_WHY = "Adding, renaming and revoking workers is done in the main's web UI on the main itself, never from a remote.";
 
 /** What a main is, in one sentence: the shell chip's title and the list's note. */
 export const MAIN_IS =
@@ -145,23 +146,27 @@ export function versionText(worker: Worker): string {
   return worker.facts.version;
 }
 
-/** "5 datasets, 4 plugins", or "unverifiable" (with what was last seen in the title). */
-export function readinessText(worker: Worker): string {
-  if (worker.state === "checking" || worker.facts.datasets === null || worker.facts.plugins === null) {
+/** "5 datasets, 4 plugins"; facts that are not current say as of when ("…, as of 2 min ago"); none at all is
+ * "unchecked" for a worker never checked, else "unverifiable". */
+export function readinessText(worker: Worker, now?: Date): string {
+  if (worker.facts.datasets === null || worker.facts.plugins === null) {
     return worker.state === "checking" ? UNCHECKED : UNVERIFIABLE;
   }
-  if (!factsKnown(worker)) {
-    return UNVERIFIABLE;
+  const counts = `${plural(worker.facts.datasets, "dataset")}, ${plural(worker.facts.plugins, "plugin")}`;
+  if (factsKnown(worker)) {
+    return counts;
   }
-  return `${plural(worker.facts.datasets, "dataset")}, ${plural(worker.facts.plugins, "plugin")}`;
+  const asOf = now ? factsAsOf(worker, now) : null;
+  return asOf ? `${counts}, ${asOf}` : UNVERIFIABLE;
 }
 
 /** What a cut or unverifiable fact was last: "Last verified 2 days ago: 2 datasets, 2 plugins". */
 export function lastSeenFacts(worker: Worker, now: Date): string | undefined {
-  if (factsKnown(worker) || worker.facts.datasets === null || worker.facts.plugins === null || worker.last_verified === null) {
+  const at = worker.facts_at ?? worker.last_verified;
+  if (factsKnown(worker) || worker.facts.datasets === null || worker.facts.plugins === null || at === null) {
     return undefined;
   }
-  return `Last verified ${formatAgo(worker.last_verified, now)}: version ${worker.facts.version ?? UNVERIFIABLE}, ${plural(worker.facts.datasets, "dataset")}, ${plural(worker.facts.plugins, "plugin")}`;
+  return `As of ${formatAgo(at, now)}, unverifiable now: version ${worker.facts.version ?? UNVERIFIABLE}, ${plural(worker.facts.datasets, "dataset")}, ${plural(worker.facts.plugins, "plugin")}`;
 }
 
 export function osText(worker: Worker): string {
@@ -191,22 +196,48 @@ export function spoolText(spool: NonNullable<Worker["spool"]>): string {
   return `${plural(spool.results, "result")} waiting in its spool (${formatBytes(spool.bytes)} of ${formatBytes(spool.cap_bytes)})`;
 }
 
-/** "update this side: lab-01 (needs 0.9.0 to 0.9.x)" or "update this side: the main". */
+/** "Update this side: lab-01." or "Update this side: home-pc, the main." */
 export function skewText(worker: Worker, mainName: string): string | null {
   if (!worker.skew) {
     return null;
   }
-  const side = worker.skew.side === "worker" ? worker.name : `${mainName} (the main)`;
-  return `Update this side: ${side}, to ${worker.skew.needs.min} to ${worker.skew.needs.max}.`;
+  const side = worker.skew.side === "worker" ? worker.name : `${mainName}, the main`;
+  return `Update this side: ${side}.`;
 }
 
-/** The menu of a row: Open, and for the main's own console Revoke. The main has Open only. No command renames a
- * worker yet: it keeps its host name. */
+/** A version in words, beside the main's: "0.9.3, older than the main's 0.9.4". */
+export function versionWords(version: string | null, mainVersion: string): string | null {
+  if (version === null) {
+    return null;
+  }
+  if (mainVersion === "" || mainVersion === "not available") {
+    return version;
+  }
+  const order = compareVersions(version, mainVersion);
+  return order === 0 ? `${version}, the same as the main` : `${version}, ${order < 0 ? "older" : "newer"} than the main's ${mainVersion}`;
+}
+
+/** A range of node protocols in words: "protocol 1", "protocols 1 to 2". */
+export function protocolWords(range: { min: number | string; max: number | string }): string {
+  return String(range.min) === String(range.max) ? `protocol ${range.min}` : `protocols ${range.min} to ${range.max}`;
+}
+
+/** Why the versions do not overlap, in words: what each side speaks and what the other takes. */
+export function skewWhy(worker: Worker, main: Pick<MainNode, "name" | "version" | "protocol">): string {
+  const speaks = worker.facts.protocol ? protocolWords(worker.facts.protocol) : "a node protocol this main does not take";
+  const runs = worker.facts.version ? `vth ${worker.facts.version}, which speaks ${speaks}` : speaks;
+  return `${worker.name} runs ${runs}; ${main.name} runs vth ${main.version} and takes ${protocolWords(main.protocol)}. No job is placed on it until they overlap.`;
+}
+
+/** The menu of a row: Open, and for the main's own console Rename and Revoke. The main has Open only. */
 export function rowVerbs(row: WorkerRow, viewed: ViewedFrom): { id: "rename" | "revoke"; label: string }[] {
   if (row.kind === "main" || !canRevoke(row.worker, viewed)) {
     return [];
   }
-  return [{ id: "revoke", label: "Revoke" }];
+  return [
+    { id: "rename", label: "Rename" },
+    { id: "revoke", label: "Revoke" },
+  ];
 }
 
 // ---- what the main cannot confirm (UX-10 W4, DIST-08) ----
@@ -243,3 +274,22 @@ export function rowFlags(worker: Worker): { label: string; tone: "warning" | "da
 
 /** The command that updates a side, run at its own console. */
 export const UPDATE_COMMAND = "vth update install";
+
+/** The command that gives a cloned machine its own node id, at its own console. */
+export const RESET_ID_COMMAND = "vth nodes reset-id";
+
+// ---- facts as of the last check ----
+
+/** "as of 2 min ago": when the facts shown came, or null when they are current or never came. */
+export function factsAsOf(worker: Worker, now: Date): string | null {
+  if (factsKnown(worker) || worker.state === "revoked") {
+    return null;
+  }
+  const at = worker.facts_at ?? worker.last_verified;
+  return at ? `as of ${formatAgo(at, now)}` : null;
+}
+
+/** The state chip's words for a reconnect: "Reconnecting (try 2 of 5)". */
+export function reconnectText(worker: Worker): string | null {
+  return worker.state === "reconnecting" && worker.reconnect ? `try ${worker.reconnect.attempt} of ${worker.reconnect.of}` : null;
+}

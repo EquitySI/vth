@@ -9,6 +9,7 @@ import type {
   JobDetail,
   JobsListAnswer,
   JobsPagesApi,
+  JobsServerFilter,
   PlacementApi,
   PlacementOptions,
   RetryTarget,
@@ -21,13 +22,13 @@ import type {
   WorkersApi,
   WorkersList,
 } from "../design/contract/workers";
-import { AddWorkerError, MAIN_TARGET } from "../design/contract/workers";
+import { AddWorkerError, MAIN_TARGET, NOT_AVAILABLE } from "../design/contract/workers";
 import { ApiError, opt, run, stream } from "./cli";
-import { isDesktop } from "./desktop";
+import { NotPairedError } from "./transport";
 import { desktopRemote } from "./devices";
 import { viewed } from "./settings";
 import { chainOf, colonGroups, detailOf, jobKindOf, jobOf, mainOf, readyOf, workerOf } from "./nodes-map";
-import type { JobCancelData, JobImportData, JobRow, NodeRevokeData, NodeRow, NodesListData, ReadyReport } from "./nodes-types";
+import type { JobCancelData, JobImportData, JobRow, NodeProbeData, NodeRevokeData, NodeRow, NodeSelfData, NodesListData, ReadyReport } from "./nodes-types";
 
 export * from "./nodes-types";
 
@@ -39,14 +40,22 @@ export const nodesList = () => run<NodesListData>(["nodes", "list"]);
 export const nodesStatus = (id?: string) => run<{ items: NodeRow[] }>(["nodes", "status", id]);
 /** `vth nodes ready [NODE]` (vt.nodes.ready.v1): this home's report, or a worker's, asked now. */
 export const nodesReady = (id?: string) => run<ReadyReport>(["nodes", "ready", id]);
-/** `vth nodes add URL --code CODE --fp FP` (vt.nodes.add.v1): pair with a worker and pin its fingerprint. */
-export const nodesAdd = (url: string, code: string, fp: string | null) => run<NodeRow>(["nodes", "add", url, "--code", code, ...opt("fp", fp)]);
+/** `vth nodes add URL --code CODE --fp FP --name NAME` (vt.nodes.add.v1): pair with a worker and pin its fingerprint. */
+export const nodesAdd = (url: string, code: string, fp: string | null, name: string | null = null) =>
+  run<NodeRow>(["nodes", "add", url, "--code", code, ...opt("fp", fp), ...opt("name", name)]);
+/** `vth nodes add URL --code CODE --fp FP --check` (vt.nodes.add.v1): ask the worker who it is; nothing is stored. */
+export const nodesProbe = (url: string, code: string, fp: string | null) => run<NodeProbeData>(["nodes", "add", url, "--code", code, ...opt("fp", fp), "--check"]);
+/** `vth nodes rename NODE --name NAME` (vt.nodes.rename.v1). */
+export const nodesRename = (id: string, name: string) => run<NodeRow>(["nodes", "rename", id, "--name", name]);
+/** `vth nodes self` (vt.nodes.self.v1): this home as a node; only its own console runs it. */
+export const nodesSelf = () => run<NodeSelfData>(["nodes", "self"]);
 /** `vth nodes revoke NODE` (vt.nodes.revoke.v1). */
 export const nodesRevoke = (id: string) => run<NodeRevokeData>(["nodes", "revoke", id]);
-/** `vth jobs list --limit N` (vt.jobs.list.v1): newest first. */
-export const jobsList = (limit = 200) => run<{ items: JobRow[] }>(["jobs", "list", "--limit", limit]);
-/** `vth jobs show ID` (vt.jobs.show.v1). */
-export const jobsShow = (id: string) => run<JobRow>(["jobs", "show", id]);
+/** `vth jobs list --limit N` (vt.jobs.list.v1): newest first; the main filters by state, worker and kind. */
+export const jobsList = (limit = 200, filter: JobsServerFilter = {}) =>
+  run<{ items: JobRow[] }>(["jobs", "list", "--limit", limit, ...opt("state", filter.state), ...opt("worker", filter.worker), ...opt("kind", filter.kind)]);
+/** `vth jobs show ID` (vt.jobs.show.v1); with `log`, its last 200 lines. */
+export const jobsShow = (id: string, log = false) => run<JobRow>(["jobs", "show", id, ...(log ? ["--log"] : [])]);
 /** `vth jobs cancel ID` (vt.jobs.cancel.v1): on a worker, `stop` says whether it confirmed. */
 export const jobsCancel = (id: string) => run<JobCancelData>(["jobs", "cancel", id]);
 /** `vth jobs cancel ID --mark-lost` (vt.jobs.cancel.v1): stop waiting for a stop that was not confirmed. */
@@ -56,17 +65,46 @@ export const jobsImport = (id: string) => run<JobImportData>(["jobs", "import", 
 
 // -- who looks ------------------------------------------------------------------------------------------------------
 
-const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/;
+const AT_CONSOLE: ViewedFrom = { from: "main", remote_name: null, linked: true, as_of: null };
+const FROM_BROWSER: ViewedFrom = { from: "remote", remote_name: "this browser", linked: true, as_of: null };
 
-/** The main's own console is the web UI on its loopback address, or the desktop app that runs `vth` itself. A browser
- * that reached the main over the network, or a desktop app paired with a main, is a remote. */
-export async function viewer(): Promise<ViewedFrom> {
-  const desktop = await desktopRemote.status().catch(() => null);
-  if (desktop?.paired) {
-    return { from: "remote", remote_name: "this desktop app", linked: true, as_of: null };
-  }
-  const host = typeof window === "undefined" ? "localhost" : window.location.hostname;
-  return isDesktop() || LOOPBACK.test(host) ? { from: "main", remote_name: null, linked: true, as_of: null } : { from: "remote", remote_name: "this browser", linked: true, as_of: null };
+/** A refusal of the gateway: the server answered and would not run the command for this caller. */
+function refusedHere(error: unknown): boolean {
+  return error instanceof NotPairedError || (error instanceof Error && /gateway failed \((401|403)\)/.test(error.message));
+}
+
+let seat: Promise<ViewedFrom> | null = null;
+
+/** Who looks, from the server's own answer, never from the address bar: a desktop app paired with a main is a remote;
+ * else `nodes self` decides. The main's own console runs it (an answer, or the command's own error, comes back); the
+ * gateway refuses it to a paired laptop or phone, which is a remote. A call that never reached the server decides
+ * nothing: it reads as a remote, so no main-only control shows, and the next call asks again. */
+export function viewer(): Promise<ViewedFrom> {
+  seat ??= (async () => {
+    const desktop = await desktopRemote.status().catch(() => null);
+    if (desktop?.paired) {
+      return { from: "remote", remote_name: "this desktop app", linked: true, as_of: null };
+    }
+    try {
+      await nodesSelf();
+      return AT_CONSOLE;
+    } catch (error) {
+      if (error instanceof ApiError) {
+        return AT_CONSOLE;
+      }
+      if (refusedHere(error)) {
+        return FROM_BROWSER;
+      }
+      seat = null;
+      return FROM_BROWSER;
+    }
+  })();
+  return seat;
+}
+
+/** Forget who looks: the next call asks the server again (a new pairing, the tests). */
+export function forgetViewer(): void {
+  seat = null;
 }
 
 /** Where this page reached the main, as host:port. */
@@ -78,12 +116,51 @@ function hereAddress(): string {
 
 const ONLY_AT_MAIN = "Only at the main's own console.";
 
-/** The words of `nodes add` refusals (`services/remote/node_client.py`), as the design's kinds. */
+/** The seconds a refusal names: "(3 tries left)", "takes no code for 42 s". */
+function countIn(text: string, pattern: RegExp): number | undefined {
+  const found = pattern.exec(text);
+  return found ? Number(found[1]) : undefined;
+}
+
+/** A version refusal in words (`nodes.check_protocol`): which side, the protocol the worker speaks, the main's range. */
+function skewError(text: string, side: "main" | "worker"): AddWorkerError {
+  const range = /speaks (\d+) to (\d+)/.exec(text);
+  const peer = /speaks node protocol (\d+)/.exec(text);
+  return new AddWorkerError("VERSION_SKEW", text, {
+    side,
+    ...(peer?.[1] ? { version: `protocol ${peer[1]}` } : {}),
+    ...(range?.[1] && range[2] ? { needs: { min: `protocol ${range[1]}`, max: `protocol ${range[2]}` } } : {}),
+  });
+}
+
+/** The refusals of `nodes add` and its `--check` (`services/remote/node_client.py`), as the design's kinds: by the
+ * error code the CLI gives, then by its words for the refusals that have none. */
 export function addError(error: unknown): unknown {
   if (!(error instanceof Error)) {
     return error;
   }
   const text = error.message;
+  const kind = error instanceof ApiError ? error.kind : "";
+  switch (kind) {
+    case "PAIR_CODE_WRONG": {
+      const left = countIn(text, /\((\d+) tries left\)/);
+      return new AddWorkerError("CODE_WRONG", text, left === undefined ? {} : { attempts_left: left });
+    }
+    case "PAIR_CODE_USED":
+      return new AddWorkerError("CODE_USED", text);
+    case "PAIR_CODE_EXPIRED":
+      return new AddWorkerError("CODE_EXPIRED", text);
+    case "PAIR_RATE_LIMITED":
+      return new AddWorkerError("RATE_LIMITED", text, { retry_after: countIn(text, /for (\d+) s\b/) ?? 60 });
+    case "ALREADY_PAIRED":
+      return new AddWorkerError("ALREADY_PAIRED", text, { worker: /already added as (.+?) at /.exec(text)?.[1] ?? "" });
+    case "NODE_ID_CLASH":
+      return new AddWorkerError("NODE_ID_CLASH", text, { worker: /already added as (.+?) at /.exec(text)?.[1] ?? (/this main's own node id/.test(text) ? "this main" : "") });
+    case "NAME_TAKEN":
+      return new AddWorkerError("NAME_TAKEN", text, { worker: /taken by worker (\S+?);/.exec(text)?.[1] ?? "" });
+    default:
+      break;
+  }
   if (/gateway failed \(403\)|not allowed/.test(text)) {
     return new AddWorkerError("NOT_AT_CONSOLE", `${ONLY_AT_MAIN} ${text}`);
   }
@@ -95,16 +172,16 @@ export function addError(error: unknown): unknown {
     return new AddWorkerError("CODE_WRONG", text);
   }
   if (/\b429\b|RATE_LIMITED/.test(text)) {
-    return new AddWorkerError("RATE_LIMITED", text);
+    return new AddWorkerError("RATE_LIMITED", text, { retry_after: countIn(text, /for (\d+) s\b/) ?? 60 });
   }
   if (/did not answer|cannot reach|unreachable/i.test(text)) {
     return new AddWorkerError("UNREACHABLE", text, { tried: [text] });
   }
   if (/update the main|update this main/i.test(text)) {
-    return new AddWorkerError("VERSION_SKEW", text, { side: "main" });
+    return skewError(text, "main");
   }
   if (/update the worker|older than this one|protocol/i.test(text)) {
-    return new AddWorkerError("VERSION_SKEW", text, { side: "worker" });
+    return skewError(text, "worker");
   }
   if (/already/i.test(text)) {
     return new AddWorkerError("ALREADY_PAIRED", text);
@@ -159,7 +236,7 @@ async function workerStatus(id: string): Promise<Worker> {
 }
 
 async function workerJobs(id: string): Promise<Job[]> {
-  const rows = await jobRows();
+  const rows = (await jobsList(200, { worker: id })).items;
   const mine = rows.filter((row) => (id === MAIN_TARGET ? row.target === MAIN_TARGET && row.worker_id === null : row.worker_id === id));
   return mine.map((row) => jobOf(row, chainOf(row, rows)));
 }
@@ -171,19 +248,42 @@ async function revokeWorker(id: string): Promise<RevokeWorkerResult> {
   return { worker_id: answer.node_id, unverifiable: answer.worker_confirmed ? [] : running };
 }
 
+/** The worker's address as `nodes add` takes it: https://HOST:PORT unless typed with its scheme. */
+function workerUrl(url: string): string {
+  return /^https?:\/\//.test(url) ? url : `https://${url}`;
+}
+
+/** `nodes add --check`: who answered at the address the person typed, through the fingerprint they typed. */
+async function probeWorker(url: string, code: string, fingerprint: string | null): Promise<WorkerProbe> {
+  try {
+    const seen = await nodesProbe(workerUrl(url), code, fingerprint || null);
+    return {
+      url: seen.url,
+      node_id: seen.node_id,
+      hostname: seen.hostname,
+      version: seen.version,
+      os: seen.os ?? NOT_AVAILABLE,
+      fingerprint: colonGroups(seen.fingerprint),
+      code_seconds_left: seen.code_seconds_left,
+    };
+  } catch (error) {
+    throw addError(error);
+  }
+}
+
 /** Each call fails with an error the screens show: the CLI's own message. */
 export const workersApi: WorkersApi = {
   list: () => viewed(workersList, "nodes list"),
   status: (id) => viewed(() => workerStatus(id), "nodes status"),
   ready: (id) => viewed(() => workerReady(id), "nodes ready"),
   jobs: (id) => viewed(() => workerJobs(id), "jobs list"),
-  rename: () => Promise.reject(new Error("Rename is not available: no command renames a worker yet.")),
+  rename: (id, name) => viewed(async () => workerOf(await nodesRename(id, name), await jobRows()), "nodes rename"),
   revoke: (id) => viewed(() => revokeWorker(id), "nodes revoke"),
-  probe: (): Promise<WorkerProbe> => Promise.reject(new Error("nodes add pairs in one step: there is no separate check.")),
+  // Check and Add fail with the design's kinds (AddWorkerError), which the flow draws one by one.
+  probe: (url, code, fingerprint) => probeWorker(url, code, fingerprint),
   async add(request: AddWorkerRequest): Promise<Worker> {
-    const url = /^https?:\/\//.test(request.url) ? request.url : `https://${request.url}`;
     try {
-      return workerOf(await nodesAdd(url, request.code, request.fingerprint || null), []);
+      return workerOf(await nodesAdd(workerUrl(request.url), request.code, request.fingerprint || null, request.name.trim() || null), []);
     } catch (error) {
       throw addError(error);
     }
@@ -211,14 +311,14 @@ async function nodeRows(): Promise<NodeRow[]> {
   return (await nodesList().catch(() => null))?.items ?? [];
 }
 
-export async function jobsAnswer(): Promise<JobsListAnswer> {
-  const [rows, nodes, name, viewed] = await Promise.all([jobsList(200).then((answer) => answer.items), nodeRows(), mainName(), viewer()]);
+export async function jobsAnswer(filter: JobsServerFilter = {}): Promise<JobsListAnswer> {
+  const [rows, nodes, name, viewed] = await Promise.all([jobsList(200, filter).then((answer) => answer.items), nodeRows(), mainName(), viewer()]);
   const machines = [{ id: MAIN_TARGET, name }, ...nodes.map((node) => ({ id: node.id, name: node.name }))];
   return { jobs: rows.map((row) => jobOf(row, chainOf(row, rows))), machines, viewed_from: viewed };
 }
 
 export async function jobDetail(id: string): Promise<JobDetail> {
-  const [row, rows, nodes, name, viewed] = await Promise.all([jobsShow(id), jobsList(500).then((answer) => answer.items).catch(() => [] as JobRow[]), nodeRows(), mainName(), viewer()]);
+  const [row, rows, nodes, name, viewed] = await Promise.all([jobsShow(id, true), jobsList(500).then((answer) => answer.items).catch(() => [] as JobRow[]), nodeRows(), mainName(), viewer()]);
   const node = row.worker_id ? nodes.find((one) => one.id === row.worker_id) : undefined;
   const names = Object.fromEntries([[MAIN_TARGET, name], ...nodes.map((one) => [one.id, one.name])]);
   return detailOf(row, chainOf(row, rows), node ? workerOf(node, rows) : null, name, viewed, names);
@@ -298,7 +398,7 @@ async function importJob(id: string): Promise<JobDetail> {
 }
 
 export const jobsPagesApi: JobsPagesApi = {
-  list: () => viewed(jobsAnswer, "jobs list"),
+  list: (_signal, filter) => viewed(() => jobsAnswer(filter), "jobs list"),
   show: (id) => viewed(() => jobDetail(id), "jobs show"),
   cancel: (id) => viewed(() => cancelJob(id), "jobs cancel"),
   checkStop: (id) => viewed(() => checkStop(id), "jobs import"),

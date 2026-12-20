@@ -18,6 +18,7 @@ import {
   idleDays,
   idleDaysLeft,
   idleExpiresIn,
+  refusedLine,
   scopeOf,
 } from "./devices";
 import type { DevicesViewProps } from "./DevicesView";
@@ -73,7 +74,8 @@ function deviceColumns(now: Date, fresh: readonly string[], revoked: boolean): D
 
 function stateWords(device: RemoteDevice, now: Date): string {
   if (device.revoked) {
-    return device.revoked_at ? `Revoked, ${formatAgo(device.revoked_at, now)}` : "Revoked";
+    const revoked = device.revoked_at ? `Revoked, ${formatAgo(device.revoked_at, now)}` : "Revoked";
+    return device.refused_at ? `${revoked}; dialed in ${formatAgo(device.refused_at, now)} and was refused` : revoked;
   }
   const left = idleDaysLeft(device, now);
   return left === null ? "Active" : `Idle ${plural(idleDays(device, now), "day")}, ${left === 0 ? "revoked on its next request" : `revoked in ${plural(left, "day")}`}`;
@@ -150,7 +152,10 @@ function DeviceState({ device, now, fresh }: { device: RemoteDevice; now: Date; 
     return (
       <CellLine>
         <StatusChip label="Revoked" tone="muted" />
-        <CellText tone="muted">{device.revoked_at ? formatAgo(device.revoked_at, now) : ""}</CellText>
+        {device.refused_at ? null : <CellText tone="muted">{device.revoked_at ? formatAgo(device.revoked_at, now) : ""}</CellText>}
+        {device.refused_at ? (
+          <StatusChip label={`Refused ${formatAgo(device.refused_at, now)}`} tone="warning" icon="lock" reason={`It dialed in and was told: ${refusedLine(device)}`} reasonTitle="Why" />
+        ) : null}
       </CellLine>
     );
   }

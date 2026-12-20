@@ -16,7 +16,7 @@ import type { PairCodeResult, RemoteDevice, RemoteStatus } from "../src/design/c
 
 const NOW = new Date("2026-12-06T10:00:00Z");
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
-const fail = (message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code: "STORE_ERROR", message } });
+const fail = (message: string, code = "STORE_ERROR"): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
 
 const RUNNING: RemoteStatus = {
   running: true,
@@ -86,6 +86,8 @@ interface Pc {
   onDevices?: (count: number) => void;
   reads: number;
   ttl: number;
+  /** Seconds `remote pair` refuses for: too many codes were made. */
+  limited?: number;
 }
 
 function pc(partial: Partial<Pc> = {}): Pc {
@@ -103,7 +105,12 @@ function install(state: Pc): void {
       state.onDevices?.(state.reads);
       return ok({ items: state.devices });
     }
+    if (command === "pair" && state.limited) return fail(`too many pairing codes were made in the last 60 s; try again in ${state.limited} s`, "PAIR_RATE_LIMITED");
     if (command === "pair") return ok(pairAnswer(state.ttl));
+    if (command === "rename") {
+      state.devices = state.devices.map((device) => (device.id === id ? { ...device, name: argv[4] ?? device.name } : device));
+      return ok(state.devices.find((device) => device.id === id));
+    }
     if (command === "revoke") return ok({ revoked: [id], already_revoked: [] });
     return fail(`unexpected ${argv.join(" ")}`);
   };
@@ -376,10 +383,38 @@ describe("Revoke", () => {
     expect(within(screen.getByRole("table", { name: "Revoked devices" })).getByText("Sam's Pixel")).toBeInTheDocument();
   });
 
-  it("no Rename: no command renames a device yet", async () => {
-    await open(pc({ devices: [ALEX, OLD] }));
-    fireEvent.click(screen.getByRole("button", { name: `Actions of ${ALEX.id}` }));
-    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+  it("renames a device with remote rename and lists it under its new name", async () => {
+    const state = pc({ devices: [ALEX, OLD] });
+    await open(state);
+    pick(ALEX.id, "Rename");
+    fireEvent.change(screen.getByLabelText("Device name", { exact: false }), { target: { value: "Alex work phone" } });
+    press("Save name");
+    await pass(50);
+    expect(sentOf(state, "rename")).toEqual([["remote", "rename", ALEX.id, "--name", "Alex work phone"]]);
+    expect(screen.getAllByText("Alex work phone").length).toBeGreaterThan(0);
+    expect(screen.queryByText(ALEX.name)).toBeNull();
+  });
+
+  it("a revoked device that dialed in again says when it was refused and what it was told", async () => {
+    const refused: RemoteDevice = { ...OLD, refused_at: "2026-12-06T09:55:00Z" };
+    await open(pc({ devices: [ALEX, refused] }));
+    expect(screen.getByText("Refused 5 min ago")).toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByRole("row", { name: new RegExp(refused.name) }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Old tablet dialed in 5 min ago and was refused")).toBeInTheDocument();
+    expect(within(dialog).getByText(/This device was revoked on .+\. Pair it again with a new code\. Nothing it sends is taken\./)).toBeInTheDocument();
+  });
+
+  it("too many codes made: the main's wait is shown and counts down", async () => {
+    await open(pc({ limited: 42 }));
+    press("Pair a new device");
+    fireEvent.click(screen.getByRole("radio", { name: /^Phone, scope/ }));
+    press("Make a code");
+    await pass(50);
+    expect(screen.getByText(/^Too many tries: wait 4[23] s$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make a code" })).toBeDisabled();
+    await pass(2_000);
+    expect(screen.getByText(/^Too many tries: wait 4[01] s$/)).toBeInTheDocument();
   });
 });
 
@@ -456,6 +491,22 @@ describe("Vietnamese", () => {
     note();
     state.failing = "no remote server is running";
     press("Make a new code");
+    await pass(50);
+    note();
+    cleanup();
+    const refused: RemoteDevice = { ...OLD, refused_at: "2026-12-06T09:55:00Z" };
+    await open(pc({ devices: [ALEX, refused], limited: 42 }));
+    note();
+    pick(ALEX.id, "Rename");
+    note();
+    press("Cancel");
+    fireEvent.doubleClick(screen.getByRole("row", { name: new RegExp(refused.name) }));
+    note();
+    cleanup();
+    await open(pc({ limited: 42 }));
+    press("Pair a new device");
+    fireEvent.click(screen.getByRole("radio", { name: /^Phone, scope/ }));
+    press("Make a code");
     await pass(50);
     note();
     cleanup();

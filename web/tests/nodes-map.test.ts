@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOT_AVAILABLE, chainOf, colonGroups, compareVersions, detailOf, jobKindOf, jobOf, mainOf, readyOf, ruleOf, workerOf, workerState } from "../src/api/nodes-map";
+import { MAX_STARTS, NOT_AVAILABLE, chainOf, colonGroups, compareVersions, detailOf, jobKindOf, jobOf, mainOf, readyOf, reconnectOf, ruleOf, startsOf, workerOf, workerState } from "../src/api/nodes-map";
 import { DONE_JOB, FP, GONE, GPU, GPU_REPORT, LAPTOP, MAIN_ID, MAIN_JOB, MAIN_REPORT, RUNNING_JOB, jobRow } from "./fixtures/workers";
 
 // The answers of `vth nodes` and `vth jobs` in the words of the Workers and Jobs screens (DIST-06): the main is the
@@ -37,6 +37,36 @@ describe("a worker", () => {
   it("a fingerprint the main does not have is not available", () => {
     expect(colonGroups(null)).toBe(NOT_AVAILABLE);
     expect(colonGroups("ab:cd")).toBe("AB:CD");
+  });
+});
+
+describe("a worker as of its last check", () => {
+  const facts = { version: "0.9.3", protocol: { min: 1, max: 1 }, os: "Linux 6.8", datasets: 3, plugins: 2 };
+  const kept = { ...LAPTOP, facts, facts_current: false, last_ready_at: "2026-12-19T09:58:00Z", spool: { count: 3, bytes: 41_000_000, cap: 200_000_000 } };
+
+  it("a worker the main dials again is reconnecting, at its try", () => {
+    const node = { ...GPU, state: "reconnecting", reason: "no answer to try 2 of 5: connection refused" };
+    expect(workerState(node)).toBe("reconnecting");
+    expect(reconnectOf(node.reason)).toEqual({ attempt: 2, of: 5 });
+    expect(reconnectOf("did not answer")).toBeNull();
+    expect(workerOf(node, [])).toMatchObject({ state: "reconnecting", reason: "no answer: try 2 of 5", reconnect: { attempt: 2, of: 5 } });
+  });
+
+  it("keeps the facts and the spool of the last good check, with when it was", () => {
+    const worker = workerOf(kept, []);
+    expect(worker).toMatchObject({ facts_current: false, facts_at: "2026-12-19T09:58:00Z" });
+    expect(worker.facts).toMatchObject({ version: "0.9.3", protocol: { min: 1, max: 1 }, os: "Linux 6.8", datasets: 3, plugins: 2 });
+    expect(worker.spool).toEqual({ results: 3, bytes: 41_000_000, cap_bytes: 200_000_000 });
+    expect(workerOf({ ...kept, spool: { count: 0, bytes: 0, cap: 200_000_000 } }, []).spool).toBeNull();
+  });
+
+  it("an answer now wins over what the main kept", () => {
+    const worker = workerOf({ ...kept, state: "connected" }, [], GPU_REPORT);
+    expect(worker.facts?.version).toBe("0.9.4");
+  });
+
+  it("takes its capacity from the main's row", () => {
+    expect(workerOf({ ...GPU, capacity: 2 }, [RUNNING_JOB], GPU_REPORT).load).toEqual({ running: 1, capacity: 2 });
   });
 });
 
@@ -90,6 +120,20 @@ describe("a job", () => {
     const chain = chainOf(third, [third, second, first]);
     expect(chain.map((one) => one.id)).toEqual(["j_a", "j_b", "j_c"]);
     expect(jobOf(third, chain).attempts.map((one) => one.n)).toEqual([1, 2, 3]);
+  });
+
+  it("the page: the log, the result's hash and import time, and the starts of a worker's job", () => {
+    const log = [
+      { at: "2026-12-19T09:58:00Z", text: "loading btc-1h", error: false },
+      { at: "2026-12-19T09:59:00Z", text: "KeyError: close", error: true },
+    ];
+    const row = jobRow({ id: "j_h", state: "failed", result_ref: "r_9", result_sha256: "ab".repeat(32), imported_at: "2026-12-19T10:00:00Z", starts: 2, failed_starts: 1, log, error: { code: "ALPHA_ERROR", message: "KeyError" } });
+    const detail = detailOf(row, [row], null, "workstation", MAIN, {});
+    expect(detail.log).toEqual(log);
+    expect(detail.error?.last_lines).toEqual(["KeyError: close"]);
+    expect(detail.result).toMatchObject({ hash: "ab".repeat(32), hash_ok: true, imported_at: "2026-12-19T10:00:00Z" });
+    expect(detail.starts).toEqual({ count: 2, failed: 1, max: MAX_STARTS });
+    expect(startsOf({ worker_id: null, starts: 1, failed_starts: 0 })).toBeNull();
   });
 
   it("the page: no log tail and no result hash yet, and only the main's console retries", () => {

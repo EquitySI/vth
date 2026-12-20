@@ -1,4 +1,4 @@
-import type { Job, JobDetail, JobKind, JobState, JobsListAnswer, Target } from "../../../design/contract/workers";
+import type { Job, JobDetail, JobKind, JobState, JobsListAnswer, JobsServerFilter, Target } from "../../../design/contract/workers";
 import { JOB_STATES, MAIN_TARGET } from "../../../design/contract/workers";
 import type { JobChipState } from "../parts";
 import { formatDuration } from "../../shared/format";
@@ -136,6 +136,15 @@ export function writeJobsAddress(address: JobsAddress, keep: URLSearchParams = n
   }
   const text = query.toString();
   return text === "" ? JOBS_PATH : `${JOBS_PATH}?${text}`;
+}
+
+/** What the main filters itself (`jobs list --state --worker`): a filter on one state or one worker. Several stay a
+ * filter of the page over what the main answered. */
+export function serverFilterOf(address: JobsAddress): JobsServerFilter {
+  return {
+    ...(address.states.length === 1 ? { state: address.states[0] } : {}),
+    ...(address.workers.length === 1 ? { worker: address.workers[0] } : {}),
+  };
 }
 
 /** The jobs the filter keeps, in the list's order (newest first). */

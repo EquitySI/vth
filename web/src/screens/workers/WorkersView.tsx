@@ -27,6 +27,7 @@ import {
   unverifiableText,
   stateCounts,
   versionText,
+  versionWords,
   type WorkerRow,
   type WorkersAddress,
 } from "./workers";
@@ -75,7 +76,7 @@ const COLUMNS: { id: string; label: string; locked?: boolean }[] = [
   { id: "load", label: "Load" },
 ];
 
-function columns(now: Date, onOpen: (id: string) => void, remote = false): DataColumn<WorkerRow>[] {
+function columns(now: Date, onOpen: (id: string) => void, remote = false, mainVersion = ""): DataColumn<WorkerRow>[] {
   const mainWord = remote ? "The main" : "This machine";
   return [
     {
@@ -130,7 +131,7 @@ function columns(now: Date, onOpen: (id: string) => void, remote = false): DataC
       label: "Version",
       priority: 2,
       width: 104,
-      title: (row) => (row.kind === "main" ? row.main.version : (lastSeenFacts(row.worker, now) ?? versionText(row.worker))),
+      title: (row) => (row.kind === "main" ? row.main.version : (lastSeenFacts(row.worker, now) ?? versionWords(row.worker.facts.version, mainVersion) ?? versionText(row.worker))),
       render: (row) => {
         if (row.kind === "main") {
           return <CellText mono>{row.main.version}</CellText>;
@@ -163,8 +164,8 @@ function columns(now: Date, onOpen: (id: string) => void, remote = false): DataC
         if (row.kind === "main") {
           return <CellText>{`${formatCount(row.main.datasets)} datasets, ${formatCount(row.main.plugins)} plugins`}</CellText>;
         }
-        const text = readinessText(row.worker);
-        const tone = row.worker.state === "revoked" || row.worker.state === "checking" ? "muted" : text === UNVERIFIABLE ? "warning" : undefined;
+        const text = readinessText(row.worker, now);
+        const tone = row.worker.state === "revoked" || row.worker.state === "checking" ? "muted" : text === UNVERIFIABLE ? "warning" : row.worker.facts_current ? undefined : "muted";
         return <CellText tone={tone}>{text}</CellText>;
       },
     },
@@ -249,7 +250,7 @@ export function WorkersView(props: WorkersViewProps) {
         )}
         {data.workers.length === 0 ? (
           <Stack gap={2}>
-            <DataTable label="Workers" columns={columns(now, props.onOpen)} rows={rows} rowKey={(row) => row.id} choice={choice} onOpen={(row) => props.onOpen(row.id)} openLabel={(row) => `Open ${row.name}`} />
+            <DataTable label="Workers" columns={columns(now, props.onOpen, false, data.main.version)} rows={rows} rowKey={(row) => row.id} choice={choice} onOpen={(row) => props.onOpen(row.id)} openLabel={(row) => `Open ${row.name}`} />
             <EmptyState icon="server" title="No worker yet" action={manage ? { label: "Add worker", onPress: props.onAdd } : undefined}>
               <Stack gap={1}>
                 <Text>This machine runs everything. Add a worker to run backtests and optimizations on another computer.</Text>
@@ -292,7 +293,7 @@ export function WorkersView(props: WorkersViewProps) {
             />
             <DataTable
               label="Workers"
-              columns={columns(now, props.onOpen, !manage)}
+              columns={columns(now, props.onOpen, !manage, data.main.version)}
               rows={rows}
               rowKey={(row) => row.id}
               choice={choice}
@@ -338,7 +339,7 @@ export function WorkersView(props: WorkersViewProps) {
       <WorkerAskDialog
         ask={ask}
         worker={askWorker}
-        taken={[data.main.name, ...data.workers.filter((one) => one.id !== ask?.id).map((one) => one.name)]}
+        taken={[data.main.name, ...data.workers.filter((one) => one.id !== ask?.id && one.state !== "revoked").map((one) => one.name)]}
         running={askWorker?.load?.running ?? 0}
         busy={props.askBusy}
         onName={props.onAskName}
