@@ -48,9 +48,9 @@ LOWER_IS_BETTER = frozenset(_core.metrics_lower_is_better())
 
 #: The form of what an optimization stores: full metric sets, every non-error step ranked, an
 #: ``error`` per step, top-k artifacts and the pre-check; from 3 the sweep reads its own panel and
-#: each combination gets its own copy of it. It is part of ``config_hash``, so a run stored in an
-#: older form is never reused as one of this form.
-RUNNER = 3
+#: each combination gets its own copy of it; from 4 each objective ranks in its own direction. It
+#: is part of ``config_hash``, so a run stored in an older form is never reused as one of this form.
+RUNNER = 4
 
 #: Name prefix of the threads of a parallel sweep.
 SWEEP_THREAD = "vt-sweep"

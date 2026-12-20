@@ -428,7 +428,7 @@ def test_a_run_without_walk_forward_keeps_its_identity(settings: Settings, store
     config = json.loads(text)
     assert set(config) == SPLIT_KEYS
     assert run["config_hash"] == hashlib.sha256(text.encode()).hexdigest()
-    assert config["runner"] == opt.RUNNER == 3
+    assert config["runner"] == opt.RUNNER == 4
     assert store.get_series(out["run_id"], "equity") is None
     again = opt.run_optimization(settings, store, request, reuse=True)
     assert again.get("reused") and again["run_id"] == out["run_id"]
