@@ -13,6 +13,7 @@ objects, and this module is imported by ``vth --help``.
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
@@ -106,6 +107,50 @@ def _decimal(text: str, flag: str) -> Decimal:
     if not value.is_finite():
         raise ConfigError(f"{flag} '{text}' must be finite.")
     return value
+
+
+def param_options(algo: Any, items: list[str] | None, given: Mapping[str, Any]) -> dict[str, Any]:
+    """``--param KEY=VALUE`` as options the algorithm declares, checked before anything is planned.
+
+    The ``name=value`` form and its ``CONFIG_ERROR`` are the shared ``--param`` ones
+    (``common.parse_params``). A value is read by the kind ``options_schema`` declares: an
+    ``int`` as a JSON integer, a ``decimal``, ``str`` or ``enum`` as its text. An unknown key, a
+    value of another kind, an empty value, a decimal that is not finite and a key given twice
+    (in ``--param`` or also by its own flag, ``given``) are ``EXEC_PARAM`` naming the option. A
+    value's range is the algorithm's own ``validate``, which the runtime calls before the plan.
+    """
+    from vector_trading.cli.commands.common import parse_params
+    from vector_trading.services.execution import ExecutionParam
+    from vector_trading.services.execution.algos.common import parse_options
+
+    name = algo.name
+    schema: Mapping[str, str] = algo.options_schema
+    found: dict[str, Any] = {}
+    for item in items or []:
+        raw = item.partition("=")[2]
+        try:
+            ((key, value),) = parse_params([item]).items()
+        except ValueError:  # an integer too long for ``json.loads``; the kind check refuses it
+            key, value = item.partition("=")[0].strip(), raw
+        details = {"field": key, "value": raw}
+        if key in found or key in given:
+            raise ExecutionParam(
+                f"option '{key}' of '{name}' is given more than once; give it once, as --param "
+                "or as its own flag.",
+                details=details,
+            )
+        if not raw:
+            raise ExecutionParam(
+                f"option '{key}' of '{name}' needs a value: --param {key}=VALUE.", details=details
+            )
+        found[key] = value if schema.get(key) == "int" else raw
+    for key, parsed in parse_options(name, schema, found).items():
+        if isinstance(parsed, Decimal) and not parsed.is_finite():
+            raise ExecutionParam(
+                f"option '{key}' of '{name}' must be a finite decimal.",
+                details={"field": key, "value": found[key]},
+            )
+    return found
 
 
 def _iso(value: datetime) -> str:
@@ -325,6 +370,17 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option("--fallback", help="vwap only: twap for an explicit uniform profile."),
         ] = None,
+        param: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--param",
+                metavar="KEY=VALUE",
+                help=(
+                    "An option the algorithm declares, such as an installed algorithm's own "
+                    "(repeat). Checked against the algorithm before anything is planned."
+                ),
+            ),
+        ] = None,
         parent_id: Annotated[
             str | None,
             typer.Option(
@@ -350,7 +406,8 @@ def add(app: typer.Typer) -> None:
         except ValueError:
             raise ConfigError(f"--side '{side}' must be buy or sell.") from None
         # ``get_algo`` refuses a typo with EXEC_PARAM and names every valid algorithm.
-        algo_name = get_algo(algo).name
+        resolved = get_algo(algo)
+        algo_name = resolved.name
         if max_quote_age_seconds <= 0:
             raise ConfigError("--max-quote-age-seconds must be greater than zero.")
         start, end = _window(window)
@@ -364,6 +421,7 @@ def add(app: typer.Typer) -> None:
             options["lookback_days"] = lookback_days
         if fallback is not None:
             options["fallback"] = fallback
+        options.update(param_options(resolved, param, options))
         chosen = parent_id if parent_id is not None else None
         if chosen is not None and not _PARENT_ID.fullmatch(chosen):
             raise ConfigError(f"--parent-id '{parent_id}' must match [a-z0-9-]{{1,32}}.")

@@ -725,6 +725,139 @@ def test_a_plan_refusal_writes_no_plan_row(monkeypatch: pytest.MonkeyPatch, tmp_
     assert not journal_path(tmp_path, "fake", "main").exists()
 
 
+# ---------------------------------------------------------------------- declared options
+
+ICEBERG = """\
+\"\"\"An installed iceberg algorithm: parts of ``clip_qty`` over the window, the rest last.\"\"\"
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import Any
+
+from vector_trading.services.execution import (
+    EXEC_CONTRACT_REVISION,
+    Child,
+    Decision,
+    ExecutionParam,
+    Finish,
+    OrderType,
+    ParentOrder,
+    ParentState,
+    PriceRule,
+    Send,
+    Slice,
+    Snapshot,
+    TimeInForce,
+    Wait,
+)
+
+DEFAULT_CLIP = Decimal("0.1")
+
+
+class IcebergAlgo:
+    name = "iceberg"
+    version = "1.0.0"
+    options_schema: Mapping[str, str] = {"clip_qty": "decimal"}
+    contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history = None
+
+    def _clip(self, parent: ParentOrder) -> Decimal:
+        clip = Decimal(str(parent.options.get("clip_qty", DEFAULT_CLIP)))
+        if not Decimal("0") < clip <= parent.qty:
+            raise ExecutionParam(
+                f"option 'clip_qty' of 'iceberg' must be above 0 and at most {parent.qty}.",
+                details={"field": "clip_qty", "value": str(clip)},
+            )
+        return clip
+
+    def validate(self, parent: ParentOrder, constraints: Any) -> None:
+        clip = self._clip(parent)
+        if clip % constraints.step_size:
+            raise ExecutionParam(
+                f"option 'clip_qty' of 'iceberg' must be a multiple of {constraints.step_size}.",
+                details={"field": "clip_qty", "value": str(clip)},
+            )
+
+    def plan(self, parent: ParentOrder, constraints: Any) -> tuple[Slice, ...]:
+        del constraints
+        clip = self._clip(parent)
+        count, rest = divmod(parent.qty, clip)
+        sizes = [clip] * int(count) + ([rest] if rest else [])
+        span = (parent.window.end - parent.window.start) / len(sizes)
+        return tuple(
+            Slice(index, parent.window.start + index * span, size, PriceRule.MARKET, None)
+            for index, size in enumerate(sizes)
+        )
+
+    def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
+        slices = self.plan(state.parent, snapshot.constraints)
+        if state.next_index >= len(slices):
+            return Finish("plan-complete")
+        due = slices[state.next_index]
+        if snapshot.at < due.due_at:
+            return Wait(due.due_at)
+        return Send(Child(due.index, due.qty, None, OrderType.MARKET, TimeInForce.DAY))
+"""
+
+
+def iceberg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    module = hostile(tmp_path, monkeypatch, "iceberg", ICEBERG)
+    use(monkeypatch, f"{module}:IcebergAlgo")
+    return get_algo("iceberg")
+
+
+def test_an_installed_algorithm_takes_its_declared_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    algo = iceberg(tmp_path, monkeypatch)
+    options = param_options(algo, ["clip_qty=0.15"], {})
+    assert options == {"clip_qty": "0.15"}
+    report, service = execute(tmp_path, parent("iceberg", options=options))
+    assert [row["qty"] for row in report["slices"]] == ["0.15", "0.15", "0.001"]
+    default, _service = execute(tmp_path / "default", parent("iceberg"))
+    assert [row["qty"] for row in default["slices"]] == ["0.1", "0.1", "0.1", "0.001"]
+    assert writes(service) == 0 and sent_audit(service) == []
+
+
+@pytest.mark.parametrize(
+    ("items", "field", "words"),
+    [
+        (["depth=3"], "depth", "Known options: clip_qty"),
+        (["clip_qty=abc"], "clip_qty", "is not a decimal"),
+        (["clip_qty=NaN"], "clip_qty", "finite"),
+        (["clip_qty=0.1", "clip_qty=0.2"], "clip_qty", "more than once"),
+    ],
+)
+def test_an_installed_algorithm_refuses_an_option_it_does_not_declare_as_given(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, items: list[str], field: str, words: str
+) -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    algo = iceberg(tmp_path, monkeypatch)
+    with pytest.raises(ExecutionParam, match=words) as caught:
+        param_options(algo, items, {})
+    assert caught.value.details["field"] == field
+
+
+def test_an_out_of_range_option_is_refused_before_the_plan_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    algo = iceberg(tmp_path, monkeypatch)
+    options = param_options(algo, ["clip_qty=0"], {})
+    with pytest.raises(ExecutionParam, match="above 0") as caught:
+        execute(tmp_path, parent("iceberg", options=options), dry_run=False)
+    assert caught.value.details == {"field": "clip_qty", "value": "0"}
+    assert not journal_path(tmp_path, "fake", "main").exists()
+    service = caught.value.service  # type: ignore[attr-defined]
+    assert writes(service) == 0 and sent_audit(service) == []
+
+
 # ---------------------------------------------------------------------- lint_algo
 
 

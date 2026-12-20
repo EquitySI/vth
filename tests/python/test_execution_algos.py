@@ -399,3 +399,55 @@ def test_every_builtin_plans_the_whole_parent() -> None:
             else algo.plan(order, CONSTRAINTS)
         )
         assert sum((item.qty for item in plan), Decimal("0")) == order.qty
+
+
+def test_a_param_reaches_a_built_in_option_as_its_own_flag_would() -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    assert param_options(get_algo("vwap"), ["lookback_days=7"], {}) == {"lookback_days": 7}
+    assert param_options(get_algo("vwap"), ["fallback=twap"], {}) == {"fallback": "twap"}
+    assert param_options(get_algo("best-bid-ask"), ["touch=take"], {}) == {"touch": "take"}
+    assert param_options(get_algo("twap"), [], {}) == {}
+    order = parent("vwap", options=param_options(get_algo("vwap"), ["fallback=twap"], {}))
+    get_algo("vwap").validate(order, CONSTRAINTS)
+
+
+@pytest.mark.parametrize(
+    ("name", "items", "given", "field", "words"),
+    [
+        ("twap", ["touch=join"], {}, "touch", "Known options: none"),
+        ("market", ["lookback_days=5"], {}, "lookback_days", "has no option"),
+        ("vwap", ["lookback_days=7.5"], {}, "lookback_days", "must be an int"),
+        ("vwap", ["lookback_days=true"], {}, "lookback_days", "must be an int"),
+        ("vwap", ["lookback_days=five"], {}, "lookback_days", "must be an int"),
+        ("vwap", ["fallback="], {}, "fallback", "needs a value"),
+        ("vwap", ["lookback_days=5"], {"lookback_days": 5}, "lookback_days", "more than once"),
+        ("best-bid-ask", ["touch=join", "touch=take"], {}, "touch", "more than once"),
+    ],
+)
+def test_a_param_the_algorithm_does_not_declare_as_given_is_exec_param(
+    name: str, items: list[str], given: dict[str, object], field: str, words: str
+) -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    with pytest.raises(ExecutionParam, match=words) as caught:
+        param_options(get_algo(name), items, given)
+    assert caught.value.details["field"] == field
+
+
+@pytest.mark.parametrize("item", ["lookback_days", "=5", ""])
+def test_a_param_without_a_name_and_an_equals_sign_is_a_config_error(item: str) -> None:
+    from vector_trading.cli.commands.exec import param_options
+    from vector_trading.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="must look like name=value"):
+        param_options(get_algo("vwap"), [item], {})
+
+
+def test_a_param_out_of_the_algorithms_range_is_refused_by_validate() -> None:
+    from vector_trading.cli.commands.exec import param_options
+
+    options = param_options(get_algo("vwap"), ["lookback_days=21"], {})
+    with pytest.raises(ExecutionParam) as caught:
+        get_algo("vwap").validate(parent("vwap", options=options), CONSTRAINTS)
+    assert caught.value.details["field"] == "lookback_days"
