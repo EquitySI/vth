@@ -769,12 +769,14 @@ def posts(book: Path) -> list[str]:
 
 
 @sync
-async def test_an_expired_dnse_token_uses_up_the_id_and_it_is_never_sent(tmp_path: Path) -> None:
+async def test_an_expired_dnse_token_reserves_no_id_and_the_id_sends_after_the_otp_step(
+    tmp_path: Path,
+) -> None:
     """A normal DNSE flow: the 8-hour trading token expires inside a long-lived process.
 
-    The service guard still sees a signed-in connector, so the id is reserved and the connector
-    refuses before any request leaves. The id counts toward the cap and is never sent, even
-    after a new sign-in: the person reconciles and only then uses a new id.
+    The guard checks the token before the reservation: the refusal asks for the otp step, the
+    id is neither reserved nor counted and nothing leaves. After the otp step the same id is
+    sent once and counts once.
     """
     home, book = tmp_path / "home", tmp_path / "venue"
     await ready(home, book)
@@ -786,21 +788,17 @@ async def test_an_expired_dnse_token_uses_up_the_id_and_it_is_never_sent(tmp_pat
         with pytest.raises(ConnectorError) as caught:
             await svc.submit(TARGET, ORDER, dry_run=False)
         assert caught.value.code == "CONNECTOR_AUTH_REQUIRED"
+        assert caught.value.details["step"]["id"] == "otp"
         assert posts(book) == signed_in  # no order POST, no OTP email request
-        assert journal_ids(svc, TARGET) == ["c1"]
-        # The refusal set the otp step pending: the next call stops at the guard, unreserved.
-        with pytest.raises(ConnectorError) as guarded:
-            await svc.submit(TARGET, {**ORDER, "client_order_id": "c2"}, dry_run=False)
-        assert guarded.value.code == "CONNECTOR_AUTH_REQUIRED"
-        assert journal_ids(svc, TARGET) == ["c1"]
-        await sign_in(svc)
+        assert journal_ids(svc, TARGET) == []
+        # The refusal set the otp step pending: the otp step alone mints a new token.
+        await svc.auth(TARGET, {"otp_type": "email_otp", "passcode": OTP_CODE})
+        result = await svc.submit(TARGET, ORDER, dry_run=False)
+        assert result["ack"]["duplicate"] is False
         with pytest.raises(ConstraintViolation):
             await svc.submit(TARGET, {**ORDER, "client_order_id": "c2"}, dry_run=False)
-        with pytest.raises(ConnectorError) as again:
-            await svc.submit(TARGET, ORDER, dry_run=False)
-    assert again.value.code == "ORDER_UNKNOWN"
-    assert "Reconcile at the venue first" in str(again.value)
-    assert received(book) == []
+        assert journal_ids(svc, TARGET) == ["c1"]
+    assert len(received(book)) == 1
 
 
 @sync
