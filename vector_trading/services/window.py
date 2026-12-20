@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vector_trading.services import data as data_service
+from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
 
 
@@ -38,12 +39,24 @@ def trading_config(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_window(
-    settings: Settings, dataset_id: str, request: dict[str, Any]
+    settings: Settings, dataset_id: str, request: dict[str, Any], profile: Any = None
 ) -> tuple[Any, dict[str, Any]]:
     """The panel up to ``range.to`` (every earlier bar kept), with the bar interval ``interval``
-    when the request gives one, and the config of :func:`trading_config`."""
+    when the request gives one, and the config of :func:`trading_config`. The panel is on the
+    trading day of ``profile``, or of the profile the request names when ``profile`` is
+    ``None``; with neither it is on the UTC day."""
     window = request.get("range") or {}
+    if profile is None and request.get("profile"):
+        profile = profile_service.get_profile(
+            settings, str(request["profile"]), kinds=profile_service.KINDS
+        )
     df = data_service.load_panel(
-        settings, dataset_id, window.get("symbols"), None, window.get("to"), request.get("interval")
+        settings,
+        dataset_id,
+        window.get("symbols"),
+        None,
+        window.get("to"),
+        request.get("interval"),
+        profile,
     )
     return df, trading_config(request)

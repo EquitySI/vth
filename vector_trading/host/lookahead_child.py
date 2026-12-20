@@ -9,7 +9,7 @@ means the parent is gone, and the process exits at once.
 
 Request (stdin): one line, the JSON list of ``sys.path`` entries; then an 8-byte big-endian length
 and that many bytes of JSON header; then an 8-byte length and that many bytes of panel
-(``_core._panel_to_bytes``).
+(``_core._panel_to_bytes``, which also carries the trading day offset of the run's profile).
 The header's ``limits`` are the CPU time and data the parent may give (``host/child_limits.py``);
 the child lowers its own limits to them before any alpha code loads.
 Result: ``{"dtype", "weights", "seconds"}`` or ``{"error": {"type", "message", "traceback"}}``.

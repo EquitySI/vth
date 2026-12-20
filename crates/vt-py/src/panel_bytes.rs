@@ -7,6 +7,11 @@
 //! floats and integers, a byte per row (0 or 1) for booleans, and for text `rows + 1` offsets
 //! (`u64`) followed by the UTF-8 bytes. A null holds zero bytes, the number 0 or `false`. Nothing
 //! may follow the last column.
+//!
+//! A panel whose trading day is not the UTC day (`DataFrame::with_day_offset`, set from a run's
+//! profile) starts with `VTPANEL2` instead, followed by its day offset (`i64` nanoseconds, never
+//! 0), and then the same layout. A panel on the UTC day is written as `VTPANEL1`, so its bytes
+//! are those of a panel with no profile.
 
 use polars::prelude::{Column, DataFrame as PlFrame, NamedFrom, Series as PlSeries};
 use pyo3::prelude::*;
@@ -20,6 +25,8 @@ use crate::dataframe::PyDataFrame;
 use crate::errors::VtPyResult;
 
 const MAGIC: &[u8; 8] = b"VTPANEL1";
+const MAGIC_DAY: &[u8; 8] = b"VTPANEL2";
+const DAY_NS: i64 = 86_400_000_000_000;
 const DATETIME: u8 = 1;
 const FLOAT: u8 = 2;
 const INT: u8 = 3;
@@ -34,8 +41,14 @@ fn bad(what: &str) -> VtError {
 pub fn encode(df: &DataFrame) -> VtResult<Vec<u8>> {
     let rows = df.n_rows();
     let names = df.columns();
-    let mut out = Vec::with_capacity(16 + rows * names.len() * 9);
-    out.extend_from_slice(MAGIC);
+    let mut out = Vec::with_capacity(24 + rows * names.len() * 9);
+    let offset = df.day_offset_ns();
+    if offset == 0 {
+        out.extend_from_slice(MAGIC);
+    } else {
+        out.extend_from_slice(MAGIC_DAY);
+        out.extend_from_slice(&offset.to_le_bytes());
+    }
     out.extend_from_slice(&(rows as u64).to_le_bytes());
     out.extend_from_slice(
         &u32::try_from(names.len())
@@ -200,9 +213,11 @@ fn text_column(
 /// checked again, so bytes that do not make a valid, sorted panel are an error.
 pub fn decode(data: &[u8], interval: &str) -> VtResult<DataFrame> {
     let mut reader = Reader { data, at: 0 };
-    if reader.take(MAGIC.len(), "the header")? != MAGIC {
-        return Err(bad("the header is not VTPANEL1"));
-    }
+    let offset = match reader.take(MAGIC.len(), "the header")? {
+        magic if magic == MAGIC => 0,
+        magic if magic == MAGIC_DAY => day_offset(&mut reader)?,
+        _ => return Err(bad("the header is not VTPANEL1 or VTPANEL2")),
+    };
     let rows = usize::try_from(reader.u64("the row count")?).map_err(|_| bad("the row count"))?;
     if rows > data.len() {
         return Err(bad("the row count is larger than the bytes"));
@@ -279,7 +294,25 @@ pub fn decode(data: &[u8], interval: &str) -> VtResult<DataFrame> {
         return Err(bad("bytes follow the last column"));
     }
     let frame = PlFrame::new(rows, columns).map_err(|e| bad(&e.to_string()))?;
-    DataFrame::new(frame, Some(interval))
+    let df = DataFrame::new(frame, Some(interval))?;
+    if offset == 0 {
+        return Ok(df);
+    }
+    df.with_day_offset(offset)
+}
+
+/// The day offset after `VTPANEL2`: not 0 (that panel is written as `VTPANEL1`) and less than
+/// one day either way.
+fn day_offset(reader: &mut Reader<'_>) -> VtResult<i64> {
+    let raw = <[u8; 8]>::try_from(reader.take(8, "the day offset")?)
+        .map_err(|_| bad("the day offset"))?;
+    let offset = i64::from_le_bytes(raw);
+    if offset == 0 || offset.unsigned_abs() >= DAY_NS.unsigned_abs() {
+        return Err(bad(&format!(
+            "the day offset {offset} ns is 0 or a whole day or more"
+        )));
+    }
+    Ok(offset)
 }
 
 /// The bytes of a panel (see the module). Internal: for the look-ahead check.

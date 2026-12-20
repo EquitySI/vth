@@ -85,13 +85,15 @@ class Bars:
         return day_of(times[min(index, len(times) - 1)])
 
 
-def load(settings: Settings, dataset: str, start: str | None, end: str | None) -> Bars:
+def load(
+    settings: Settings, dataset: str, start: str | None, end: str | None, profile: Any = None
+) -> Bars:
     """The dataset up to the day ``end`` (its last day when ``None``). No later row is read
-    into the panel."""
+    into the panel. The alphas see it on the trading day of the fit's ``profile``."""
     to = None
     if end is not None:
         to = midnight(date.fromisoformat(end) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    df = data_service.load_panel(settings, dataset, None, None, to)
+    df = data_service.load_panel(settings, dataset, None, None, to, profile=profile)
     ns = [int(v) for v in _core._datetime_ns(df) if v is not None]
     symbols = df["symbol"].to_list()
     columns = {

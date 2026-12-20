@@ -39,13 +39,15 @@ def ready(
     symbols: list[str] | None,
     buffer_bars: int,
     cancel: Any = None,
+    profile: Any = None,
 ) -> int:
-    """Run the check of ``alpha`` on ``dataset`` and refuse the start when it fails. Returns the
-    bars the session needs before it decides: the lookback and two more."""
+    """Run the check of ``alpha`` on ``dataset``, on the trading day of the session's
+    ``profile``, and refuse the start when it fails. Returns the bars the session needs before
+    it decides: the lookback and two more."""
     request: dict[str, Any] = {"alpha": alpha, "dataset": dataset, "params": dict(params or {})}
     if symbols:
         request["range"] = {"symbols": list(symbols)}
-    panel, _ = window_service.load_window(settings, dataset, request)
+    panel, _ = window_service.load_window(settings, dataset, request, profile)
     fingerprint = data_service.dataset_info(settings, dataset)["fingerprint"]
     with check_service.loaded_window(panel, fingerprint):
         report = check_service.run_check(settings, request, cancel)

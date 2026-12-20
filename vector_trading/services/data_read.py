@@ -17,7 +17,7 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import label as interval_label
 from vector_trading.lazy import polars as pl
-from vector_trading.services import data_cache, data_errors
+from vector_trading.services import data_cache, data_errors, session_day
 from vector_trading.services.settings import Settings
 
 #: A dataset id. ``\Z`` ends it, so ``match`` also refuses a trailing newline; use ``fullmatch``.
@@ -140,8 +140,9 @@ def _utc_ns(column: pl.Series) -> list[int]:
     return [int(v) for v in _utc_ns_column(column).to_list()]
 
 
-def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
-    """Convert a polars frame to the Rust ``DataFrame`` (validated and sorted there)."""
+def to_panel(frame: pl.DataFrame, interval: str | None = None, profile: Any = None) -> Any:
+    """Convert a polars frame to the Rust ``DataFrame`` (validated and sorted there), on the
+    trading day of ``profile`` (:func:`session_day.on_profile_day`)."""
     missing = [c for c in REQUIRED if c not in frame.columns]
     if missing:
         raise DataError(
@@ -156,7 +157,8 @@ def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
             continue
         if frame[name].dtype.is_numeric():
             columns[name] = frame[name].cast(pl.Float64).to_list()
-    return _core._panel_from_columns(columns, interval=interval)
+    panel = _core._panel_from_columns(columns, interval=interval)
+    return session_day.on_profile_day(panel, profile)
 
 
 def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
@@ -331,10 +333,12 @@ def load_panel(
     start: str | None = None,
     end: str | None = None,
     interval: str | None = None,
+    profile: Any = None,
 ) -> Any:
     """The dataset as a Rust ``DataFrame``, read through the data cache. Each call gets its own
     copy (columns shared), so what an alpha writes never reaches a later caller. ``interval`` is
-    its bar interval instead of the inferred one."""
+    its bar interval instead of the inferred one; ``profile``, the run's profile, gives the
+    trading day ``ta.session_start`` follows (:func:`session_day.on_profile_day`)."""
     path = _path(settings, dataset_id)
     first, last = (_at(text) if text else None for text in (start, end))
     try:
@@ -346,7 +350,7 @@ def load_panel(
             panel = _mixed_times(exc, settings, dataset_id, symbols, start, end, interval)
         else:
             raise
-    return panel.slice_time()
+    return session_day.on_profile_day(panel.slice_time(), profile)
 
 
 #: How the Rust read starts its error for text times that are not of one format.

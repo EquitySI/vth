@@ -135,7 +135,7 @@ def prepare(settings: Settings, job: Job, info: Mapping[str, Any], profile: Any)
         risk.validate(profile)
     except VectorTradingError as exc:
         raise invalid([("risk", str(exc))]) from exc
-    bars = panel.load(settings, request["dataset"], request["start"], request["end"])
+    bars = panel.load(settings, request["dataset"], request["start"], request["end"], profile)
     return Setup(settings, request["dataset"], info["fingerprint"], bars, profile, config, risk)
 
 
