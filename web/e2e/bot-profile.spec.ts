@@ -20,7 +20,7 @@ async function openConfig(page: Page, botLabel: RegExp) {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: botLabel }).first().click();
   const dock = page.getByTestId("bot-dock");
   await expect(dock.getByRole("combobox", { name: "Session" })).toBeVisible();
-  await dock.getByRole("button", { name: "Bot settings" }).click();
+  await dock.getByRole("button", { name: "Agent settings" }).click();
   // the footer (Save, Close) sits beside the test id of the body, so the dialog is found by its role
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByTestId("config-template")).toBeVisible();

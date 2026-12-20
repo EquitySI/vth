@@ -3,13 +3,14 @@ import type { HarnessChoice } from "../../design/contract/chat";
 import type { ScreenState } from "../../design/contract/common";
 import type { DockMessage, DockView } from "../../design/contract/workspace";
 import { failedReply, type TurnReceipt } from "../chat/format";
+import { withItem, type StoredItem } from "../chat/items";
 import { toErrorView, useResource } from "../shared/resource";
 import { loadingState } from "../shared/state";
 import { HIDDEN, messageOf, type DockApi, type DockLoad } from "./client";
 
-// The container of the Bot Dock (S-25): reads the bot and the open session when the panel is shown, sends a message
-// with the page as its context, streams the reply into the transcript and keeps the turn going while the panel is
-// hidden. It gets the API and the clock as props, so it never imports a mock.
+// The container of the Agent Dock (S-25): reads the agent and the open session when the panel is shown, sends a
+// message with the page as its context, streams the reply and the rows of its turn into the transcript and keeps the
+// turn going while the panel is hidden. It gets the API and the clock as props, so it never imports a mock.
 
 export interface DockInput {
   /** The panel is shown: nothing is read while it is hidden, and a turn already running goes on. */
@@ -40,7 +41,12 @@ interface LocalTurn {
   error: string | null;
   seconds: number;
   reply: DockMessage | null;
+  /** The rows the turn streamed: reasoning, tool calls, messages to other agents, notices. */
+  items: StoredItem[];
 }
+
+/** The dock's view with the rows of the session's turns, and those of the turn this window runs. */
+export type DockData = DockView & { items?: StoredItem[] | undefined; turn_items?: StoredItem[] | undefined; turn_at?: string | undefined };
 
 export interface DockActions {
   /** The session of a bot changed (null is its Home): the caller keeps it, and the dock reads again. */
@@ -50,7 +56,7 @@ export interface DockActions {
 }
 
 export interface DockSession {
-  state: ScreenState<DockView>;
+  state: ScreenState<DockData>;
   /** The bot the panel shows: the chief when the stored one is gone. */
   bot: string;
   /** The bot whose turn runs in this window, or null. */
@@ -83,7 +89,7 @@ export function composeDock(
   turn: LocalTurn | null,
   input: Pick<DockInput, "sendContext" | "page">,
   engine: string | null,
-): DockView | null {
+): DockData | null {
   const stored = load.view;
   if (stored === null) {
     return null;
@@ -103,6 +109,9 @@ export function composeDock(
     messages,
     harness_ready: picked ? picked.ready : stored.harness_ready,
     turn: mine && turn.state !== "done" ? { state: turn.state === "sending" ? "streaming" : turn.state, text: turn.streamed, error: turn.error } : null,
+    // A turn that ended keeps its rows until the read after it has the PC's own.
+    turn_items: mine && (turn.state !== "done" || stored.messages.length < turn.base + 2) ? turn.items : [],
+    turn_at: mine ? turn.at : undefined,
     context_line: { on: mine && running(turn) ? turn.page !== null : input.sendContext, url: sendsWithPage ?? input.page, sent_to: picked?.name ?? stored.bot.harness },
   };
 }
@@ -169,7 +178,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     }
     const session = loaded.active_session;
     const id = (counter.current += 1);
-    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null };
+    const mine: LocalTurn = { id, bot: loaded.bot.id, session, text, base: loaded.messages.length, page: pageUrl, harness: engine === null ? null : engine.slice(0, engine.indexOf(":")), at: now(), state: "sending", streamed: "", error: null, seconds: 0, reply: null, items: [] };
     const stop = new AbortController();
     controller.current = stop;
     const same = (change: (current: LocalTurn) => LocalTurn) => setTurn((current) => (current?.id === id ? change(current) : current));
@@ -180,7 +189,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
       context_url: pageUrl,
       ...picked,
       ...(reasoning === "" ? {} : { reasoning }),
-    }).then(
+    }, (item) => same((current) => ({ ...current, state: current.state === "sending" ? "streaming" : current.state, items: withItem(current.items, item) }))).then(
       (result) => {
         const reply = messageOf(result.message);
         setReceipts((kept) => ({ ...kept, [result.message.id]: { seconds: turnNow.current?.id === id ? turnNow.current.seconds : 0, usage: result.usage } }));
@@ -208,7 +217,7 @@ export function useDock(api: DockApi, input: DockInput, actions: DockActions, no
     state: view
       ? { ...resource.state, status: "full", data: view }
       : data
-        ? loadingState<DockView>()
+        ? loadingState<DockData>()
         : { ...resource.state, data: null },
     bot: botId,
     busyBot: running(turn) ? (turn?.bot ?? null) : null,

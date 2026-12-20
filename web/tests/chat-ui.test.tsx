@@ -183,7 +183,7 @@ describe("the conversations and the open one", () => {
     expect(screen.getByText("Equity is up 0.4 %.")).toBeInTheDocument();
     expect(runs).toContainEqual(["chat", "sessions", "list", "--limit", "100"]);
     expect(runs).toContainEqual(["chat", "sessions", "show", "s_1"]);
-    const options = openOptions("Chat");
+    const options = openOptions("All chats");
     expect(options.map((option) => option.getAttribute("data-value"))).toEqual(expect.arrayContaining(["s_1", "s_2"]));
   });
 
@@ -192,7 +192,7 @@ describe("the conversations and the open one", () => {
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
     renderChat("/chat?session=s_1");
     expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
-    pickValue("Chat", "s_2");
+    pickValue("All chats", "s_2");
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/chat?session=s_2"));
     await waitFor(() => expect(runs).toContainEqual(["chat", "sessions", "show", "s_2"]));
   });
@@ -208,8 +208,8 @@ describe("the conversations and the open one", () => {
     setTransport(transport([harness("claude")], [CHAT, OLDER]));
     renderChat();
     await screen.findByText("Morning check", { selector: "button *" });
-    openOptions("Chat");
-    fireEvent.change(screen.getByRole("combobox", { name: "Search Chat" }), { target: { value: "drawdown" } });
+    openOptions("All chats");
+    fireEvent.change(screen.getByRole("combobox", { name: "Search All chats" }), { target: { value: "drawdown" } });
     await waitFor(() => expect(runs).toContainEqual(["chat", "search", "drawdown", "--limit", "50"]), { timeout: 3000 });
     expect(await screen.findByText(/the drawdown of the run/)).toBeInTheDocument();
   });
@@ -276,8 +276,8 @@ describe("turn states", () => {
     renderChat("/chat?session=s_1");
     await typeAndSend("hello");
     await waitFor(() => expect(streams).toHaveLength(1));
-    expect(screen.getByText("Working…")).toBeInTheDocument();
-    // The text stays in the transcript while the turn runs.
+    // Nothing is written yet: the composer offers Stop, and the text stays in the transcript while the turn runs.
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByText("hello")).toBeInTheDocument();
 
     act(() => streams[0]!.emit({ event: "delta", text: "partial " }));
@@ -290,10 +290,10 @@ describe("turn states", () => {
     messages = { s_1: [...STORED, { id: "m_u", session_id: "s_1", role: "user", content: "hello", created_at: "2026-11-30T09:30:50Z" }, reply] };
     await act(async () => streams[0]!.finish({ ok: true, schema: "vt.chat.send.v1", data: { session: CHAT, message: reply, usage: { input_tokens: 12, output_tokens: 3 } } }));
     expect(await screen.findByText(/12 tokens in, 3 out/)).toBeInTheDocument();
-    expect(screen.queryByText("Working…")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
-  it("a reply that failed shows the reason, and Send again sends the same text again", async () => {
+  it("a reply that failed shows the reason, and Retry sends the same text again", async () => {
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");
     await typeAndSend("-- odd text");
@@ -302,16 +302,17 @@ describe("turn states", () => {
       streams[0]!.finish({ ok: false, schema: "vt.error.v1", error: { code: "CONFIG_ERROR", message: "Harness 'claude' exited with code 1" } }),
     );
     expect(await screen.findByText("Harness 'claude' exited with code 1")).toBeInTheDocument();
-    expect(screen.getByText("The reply failed")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "The reply failed" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch harness" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(streams).toHaveLength(2));
     expect(streams[1]!.argv.slice(-3)).toEqual(["--", "s_1", "-- odd text"]);
   });
 
   // QA-05 N-04: after a reload only the stored marker is left. The server stores a sentence of its own ("The reply failed. Harness 'pi'
-  // error.", never the harness's text); the chat shows it as the failure it was, with Send again.
-  it("a failed turn after a reload shows the red notice with the stored sentence and Send again, which sends the message before it", async () => {
+  // error.", never the harness's text); the chat shows it as the failure it was, with Retry.
+  it("a failed turn after a reload shows the failure row with the stored sentence and Retry, which sends the message before it", async () => {
     messages = {
       s_1: [
         { id: "m_1", session_id: "s_1", role: "user", content: "boom", created_at: "2026-11-30T09:29:40Z" },
@@ -320,11 +321,10 @@ describe("turn states", () => {
     };
     setTransport(transport([harness("claude")], [CHAT]));
     renderChat("/chat?session=s_1");
-    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Harness 'claude' exited with code 1.");
-    // the marker is the notice, not also a message above it
+    expect(await screen.findByRole("group", { name: "The reply failed" })).toHaveTextContent("Harness 'claude' exited with code 1.");
+    // the marker is the failure row, not also a message above it
     expect(screen.getAllByText(/Harness 'claude' exited with code 1/)).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(streams[0]!.argv.slice(-3)).toEqual(["--", "s_1", "boom"]);
   });
@@ -338,13 +338,12 @@ describe("turn states", () => {
     };
     setTransport(transport([harness("claude")], [CHAT]));
     const first = renderChat("/chat?session=s_1");
-    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The reply failed (CONFIG_ERROR).");
+    expect(await screen.findByRole("group", { name: "The reply failed" })).toHaveTextContent("The reply failed (CONFIG_ERROR).");
     first.unmount();
     messages = { s_1: [...STORED, { id: "m_3", session_id: "s_1", role: "user", content: "again", created_at: "2026-11-30T09:31:00Z" }] };
     renderChat("/chat?session=s_1");
     expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("Stop cancels the stream and keeps the partial text", async () => {
@@ -355,9 +354,9 @@ describe("turn states", () => {
     act(() => streams[0]!.emit({ event: "delta", text: "half an answer" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     await waitFor(() => expect(streams[0]!.cancelled).toBe(true));
-    expect(await screen.findByText("Stopped before the reply was finished.")).toBeInTheDocument();
+    expect(await screen.findByText("Stopped by you")).toBeInTheDocument();
     expect(screen.getByText("half an answer")).toBeInTheDocument();
-    expect(screen.queryByText("The reply failed")).toBeNull();
+    expect(screen.queryByRole("group", { name: "The reply failed" })).toBeNull();
   });
 });
 
@@ -376,9 +375,9 @@ describe("loading, updating and busy", () => {
     // Another chat: the list stays, the new one is read again, and the mark appears after 250 ms.
     let again: () => void = () => undefined;
     held = { command: "chat sessions show", open: new Promise<void>((resolve) => (again = resolve)) };
-    pickValue("Chat", "s_2");
+    pickValue("All chats", "s_2");
     expect(await screen.findByLabelText("Loading the messages")).toBeInTheDocument();
-    expect(selectControl("Chat")).toHaveTextContent("Older chat");
+    expect(screen.getByRole("tab", { name: /Older chat/ })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Updating", {}, { timeout: 3000 })).toBeInTheDocument();
     again();
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());

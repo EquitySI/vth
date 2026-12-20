@@ -1,9 +1,8 @@
 import { useState } from "react";
 import type { HarnessChoice } from "../../design/contract/chat";
 import type { ScreenState } from "../../design/contract/common";
-import type { DockView as DockData } from "../../design/contract/workspace";
 import {
-  BotAvatar,
+  Avatar,
   Button,
   ContextChip,
   HarnessBadge,
@@ -11,11 +10,10 @@ import {
   Menu,
   Notice,
   ReplyBar,
-  ReplyMessage,
-  RichText,
   Select,
   Skeleton,
   Spacer,
+  Stack,
   Text,
   useDevice,
 } from "../../design/primitives";
@@ -23,17 +21,20 @@ import { harnessSwitched } from "../../components/chat/harness";
 import { HarnessNotice } from "../../components/chat/HarnessNotice";
 import { ReasoningSelect } from "../../components/chat/ReasoningSelect";
 import { attachGroups, EngineSelect } from "../chat/Conversation";
-import { Transcript } from "../chat/Transcript";
+import { TranscriptRows } from "../chat/Transcript";
 import { chatAddress } from "../chat/context";
-import { FailedReplyNotice } from "../chat/FailedReplyNotice";
-import { elapsedText, failedReply, footnoteText, type TurnReceipt } from "../chat/format";
+import { elapsedText, footnoteText, receiptText, type TurnReceipt } from "../chat/format";
+import { SUGGESTIONS, transcriptOf, type TurnOverlay } from "../chat/items";
+import { followOf } from "../chat/rows";
 import { useNow } from "../shared/clock";
 import { SlashComposer } from "../chat/SlashComposer";
 import { ranText, type SlashName } from "../chat/slash";
 import { useSlashContext } from "../chat/useSlash";
+import type { DockData } from "./useDock";
 
-// The Bot Dock (Spec 39 section 9, S-25): a bot's chat beside the page, with the same transcript, composer and
-// context chips as the Chat page. On the PC the page's address, with its query string, goes along with each message
+// The Agent Dock (Spec 39 section 9, S-25): an agent's chat beside the page, with the same transcript (UX11-22: the
+// reasoning, tool calls, messages to other agents and notices of each turn as rows), composer and context chips as
+// the Chat page. On the PC the page's address, with its query string, goes along with each message
 // until its chip is removed; the app's chat panel sends no page and has no harness picker (Spec 39 section 9.3).
 
 export interface DockViewProps {
@@ -44,12 +45,12 @@ export interface DockViewProps {
   onClose: () => void;
   onSendContext: (on: boolean) => void;
   onSession: (id: string) => void;
-  /** Go to a page through the app's router. With it the header offers the chat as a page and the bot's settings. */
+  /** Go to a page through the app's router. With it the header offers the chat as a page and the agent's settings. */
   onNavigate?: ((address: string) => void) | undefined;
   /** Stop the reply that is being written; without it the button waits. */
   onStop?: (() => void) | undefined;
   onNewSession?: (() => void) | undefined;
-  /** The choices of the harness and model dropdown; without them it names the bot's own harness. */
+  /** The choices of the harness and model dropdown; without them it names the agent's own harness. */
   harnesses?: readonly HarnessChoice[] | undefined;
   /** `server_name`, for the line under the composer; not named while null. */
   serverName?: string | null | undefined;
@@ -60,7 +61,7 @@ export interface DockViewProps {
   /** The reasoning level picked for the next message ("" is the harness's own); without `onReasoning` the dock keeps it itself. */
   reasoning?: string | undefined;
   onReasoning?: ((value: string) => void) | undefined;
-  /** The gear: the bot's settings popup. Without it the gear goes to the bot's page. */
+  /** The gear: the agent's settings popup. Without it the gear goes to the agent's page. */
   onSettings?: (() => void) | undefined;
   /** A command of the dock was refused (New session, Renew Home): the CLI's words. */
   notice?: string | null | undefined;
@@ -99,8 +100,6 @@ export function DockView(props: DockViewProps) {
   const page = line?.url ?? null;
   const attached = pc && line?.on ? page : null;
   const off = data !== null && !data.bot.enabled;
-  // After a reload a turn that failed is only its stored marker: it is shown as the failure it was, the way the Chat page shows it.
-  const ended = data ? failedReply(data.messages) : null;
   // The `/` menu: what the last command said, and how many rows `/clear` hid in this session (the history is kept).
   const [ran, setRan] = useState<string | null>(null);
   const [cleared, setCleared] = useState<{ session: string | null; count: number } | null>(null);
@@ -135,9 +134,9 @@ export function DockView(props: DockViewProps) {
   };
   const header = (
     <>
-      <BotAvatar name={data?.bot.name ?? "Bot"} busy={busy} />
+      <Avatar name={data?.bot.name ?? "Agent"} size={24} status={busy ? "replying" : off ? "off" : undefined} />
       <Text weight="bold" lines={1}>
-        {data?.bot.name ?? "Bot Dock"}
+        {data?.bot.name ?? "Agent Dock"}
       </Text>
       {data ? (
         <Select
@@ -172,7 +171,7 @@ export function DockView(props: DockViewProps) {
             variant="ghost"
             icon="settings"
             iconOnly
-            label="Bot settings"
+            label="Agent settings"
             onPress={props.onSettings ?? (() => onNavigate(`/agents/${encodeURIComponent(data.bot.id)}`))}
           />
         </>
@@ -231,8 +230,36 @@ export function DockView(props: DockViewProps) {
       {pc && data && harnessSwitched(data.messages, engine.harness, harness) ? <HarnessNotice harness={engine.harness} /> : null}
     </>
   );
+  // The rows of the turns: the PC's, the turn this window runs laid over them, and after a stop or a failure what it left.
+  const turn = data?.turn ?? null;
+  const overlay: TurnOverlay | null =
+    data && turn ? { items: data.turn_items ?? [], text: turn.text, state: turn.state === "done" ? "streaming" : turn.state, error: turn.error, at: data.turn_at ?? now.toISOString() } : null;
+  const lastReply = messages.at(-1);
+  const items = data
+    ? transcriptOf({
+        messages,
+        stored: data.items ?? [],
+        kept: !turn && lastReply?.role === "assistant" && (data.turn_items?.length ?? 0) > 0 ? { [lastReply.id]: data.turn_items ?? [] } : {},
+        overlay,
+        author: { id: data.bot.id, name: data.bot.name },
+        bots: [{ id: data.bot.id, name: data.bot.name, enabled: data.bot.enabled }],
+        receipt: (id) => {
+          const receipt = props.receipts?.[id];
+          return receipt ? receiptText(receipt) : undefined;
+        },
+      })
+    : [];
+  const switchHarness = () => {
+    const next = choices.find((entry) => entry.ready && entry.name !== engine.harness);
+    if (next) {
+      setPicked(`${next.name}:default`);
+      setRan(`Harness switched to ${next.display_name}. Send the message again with it.`);
+    } else {
+      setRan("No other harness is ready on this computer.");
+    }
+  };
   return (
-    <DockFrame label="Bot Dock" header={header} footer={footer} follow={data ? `${data.messages.length}:${data.turn?.text.length ?? 0}` : undefined}>
+    <DockFrame label="Agent Dock" header={header} footer={footer} follow={data ? followOf(items) : undefined}>
       {state.status === "loading" ? <Skeleton label="Loading messages" slow={state.slow} shape="chat" rows={2} /> : null}
       {state.status === "error" ? (
         <Notice tone="danger" title="The dock did not load">
@@ -240,40 +267,41 @@ export function DockView(props: DockViewProps) {
         </Notice>
       ) : null}
       {props.notice ? <Notice tone="danger" title="The dock could not do that">{props.notice}</Notice> : null}
-      {off ? <Notice tone="warning" title="This bot is disabled on the PC." /> : null}
+      {off ? <Notice tone="warning" title="This agent is off on the PC." /> : null}
       {data && data.bot.enabled && !data.harness_ready ? (
         <Notice tone="warning" title={`The harness ${harness} is not ready.`}>
           {pc ? "Pick another one below." : "Set it up on the PC."}
         </Notice>
       ) : null}
-      {data && data.messages.length === 0 && !busy ? <Text tone="muted" align="center">{`Ready to chat with ${data.bot.name}`}</Text> : null}
       {hidden > 0 ? (
         <Text size="sm" tone="muted" align="center">
           {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
         </Text>
       ) : null}
-      {data ? <Transcript messages={ended ? messages.slice(0, -1) : messages} author={data.bot.name} now={now} onNavigate={onNavigate} receipts={props.receipts} /> : null}
-      {data?.turn && (data.turn.state === "failed" || data.turn.state === "cancelled") ? (
-        <>
-          {data.turn.text === "" ? null : (
-            <ReplyMessage label={`${data.bot.name}, stopped`}>
-              <RichText text={data.turn.text} onOpen={onNavigate} muted />
-            </ReplyMessage>
-          )}
-          {data.turn.state === "failed" ? (
-            <FailedReplyNotice reason={data.turn.error ?? "The harness stopped."} onSendAgain={props.onSendAgain} />
-          ) : (
-            <Text tone="muted" size="sm">
-              Stopped before the reply was finished.
-            </Text>
-          )}
-        </>
-      ) : null}
-      {ended && data?.turn?.state !== "failed" ? <FailedReplyNotice reason={ended.reason} onSendAgain={ended.asked === null ? undefined : props.onSendAgain} /> : null}
-      {busy && data?.turn ? (
-        <ReplyMessage label={`${data.bot.name}, now`}>
-          {data.turn.text === "" ? <Text tone="muted">Working…</Text> : <RichText text={data.turn.text} onOpen={onNavigate} />}
-        </ReplyMessage>
+      {data ? (
+        <TranscriptRows
+          items={items}
+          author={data.bot.name}
+          now={now}
+          onNavigate={onNavigate}
+          onRetry={props.onSendAgain}
+          onSwitchHarness={pc ? switchHarness : undefined}
+          busy={busy}
+          empty={
+            busy ? null : (
+              <Stack gap={3} align="center">
+                <Text tone="muted" align="center">{`Ask ${data.bot.name}`}</Text>
+                {off || !data.harness_ready ? null : (
+                  <Stack direction="row" gap={2} justify="center" wrap>
+                    {SUGGESTIONS.map((text) => (
+                      <Button key={text} size="sm" variant="secondary" label={text} onPress={() => props.onDraft(text)} />
+                    ))}
+                  </Stack>
+                )}
+              </Stack>
+            )
+          }
+        />
       ) : null}
     </DockFrame>
   );
