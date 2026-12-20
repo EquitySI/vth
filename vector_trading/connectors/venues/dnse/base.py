@@ -66,6 +66,7 @@ from vector_trading.connectors.models import (
     Quote,
     TimeInForce,
 )
+from vector_trading.connectors.reconcile_text import RECONCILE_WITH
 from vector_trading.connectors.venues import VenueBase
 
 from . import wire
@@ -289,14 +290,13 @@ class DnseBase(VenueBase):
         except httpx.TimeoutException:
             raise VenueUnavailable(
                 f"DNSE timed out for account '{self._account_key}'; the outcome is unknown. "
-                "Reconcile at DNSE with open_orders and fills_since before using a new id.",
+                f"Reconcile at DNSE {RECONCILE_WITH}",
                 retry_after=1.0,
             ) from None
         except httpx.TransportError:
             raise VenueUnavailable(
                 f"DNSE could not be reached for account '{self._account_key}'; the outcome is "
-                "unknown. Check the network, then reconcile at DNSE with open_orders and "
-                "fills_since before using a new id.",
+                f"unknown. Check the network, then reconcile at DNSE {RECONCILE_WITH}",
                 retry_after=1.0,
             ) from None
         self._note_clock(response, now)
@@ -328,7 +328,7 @@ class DnseBase(VenueBase):
             raise AuthRequired(
                 self.next_step(),
                 message="DNSE refused the trading token. Complete the otp step again, then "
-                "reconcile at DNSE with open_orders and fills_since before using a new id.",
+                f"reconcile at DNSE {RECONCILE_WITH}",
             )
         if context is Context.TRADING_TOKEN and is_otp_not_registered(code, message):
             self._otp_unregistered = str(body.get("otpType")) if isinstance(body, dict) else "?"
@@ -366,7 +366,7 @@ class DnseBase(VenueBase):
         raise AuthRequired(
             self.next_step(),
             message="the DNSE trading token expired after 8 hours. Complete the otp step, then "
-            "reconcile at DNSE with open_orders and fills_since before using a new id.",
+            f"reconcile at DNSE {RECONCILE_WITH}",
         )
 
     def _require_session(self) -> None:
