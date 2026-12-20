@@ -94,7 +94,7 @@ export const legEquityOf = (id: string, leg: string, maxPoints = 600) => runSeri
 
 export const runsList = async (f: RunsFilter) => {
   const out = await run<{ total: number; page: number; page_size: number; items: RunRow[] }>([
-    "runs", "list", ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("profile", f.profile), ...opt("state", f.state), ...opt("kind", f.kind),
+    "runs", "list", ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("profile", f.profile), ...opt("state", f.state), ...opt("kind", f.kind), ...opt("query", f.query),
     ...opt("sort", f.sort), ...flag("asc", f.desc === false), ...opt("page", f.page), ...opt("page-size", f.page_size),
   ]);
   return { total: out.total, page: out.page, page_size: out.page_size, runs: out.items };

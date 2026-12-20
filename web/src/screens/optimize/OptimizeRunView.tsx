@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { ScreenState } from "../../design/contract/common";
 import type { OptimizeState, OptimizeView } from "../../design/contract/optimize";
 import {
@@ -18,6 +19,7 @@ import {
   Text,
 } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
+import { runAddress } from "./address";
 import { fiveMetrics } from "../runs/metrics";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatCount, formatDateTime, formatDuration, formatPercent, formatRatio, plural } from "../shared/format";
@@ -45,6 +47,8 @@ import type { Trial } from "./types";
 // over the rank, the curves of the best 5 and the trials list. A stopped or failed one says so and keeps its settings.
 
 export interface OptimizeRunViewProps {
+  /** Inside the alpha's Optimize tab: a card under its list, not a page of its own. */
+  embedded?: boolean | undefined;
   /** The id the screen was opened for: it titles the screen while nothing has loaded. */
   id: string;
   state: ScreenState<OptimizeView>;
@@ -73,21 +77,48 @@ export interface OptimizeRunViewProps {
   detailsOpen?: string | undefined;
 }
 
+interface FrameProps {
+  embedded: boolean | undefined;
+  title: string;
+  subtitle?: string | undefined;
+  aside?: ReactNode | undefined;
+  children: ReactNode;
+}
+
+/** The page of the optimization, or the card it is in the alpha's Optimize tab. */
+function Frame({ embedded, title, subtitle, aside, children }: FrameProps) {
+  if (!embedded) {
+    return (
+      <Screen title={title} {...(subtitle !== undefined ? { subtitle } : {})} aside={aside}>
+        {children}
+      </Screen>
+    );
+  }
+  return (
+    <Card title={title} actions={aside}>
+      <Stack gap={3}>
+        {subtitle ? <Text tone="muted">{subtitle}</Text> : null}
+        {children}
+      </Stack>
+    </Card>
+  );
+}
+
 export function OptimizeRunView(props: OptimizeRunViewProps) {
   const { id, state, onRetry, onOpen } = props;
   const title = `Optimization ${id}`;
   if (state.status === "loading") {
     return (
-      <Screen title={title} subtitle="Loading the optimization">
+      <Frame embedded={props.embedded} title={title} subtitle="Loading the optimization">
         <Skeleton label="Loading the progress" shape="rows" rows={3} />
         <Skeleton label="Loading the trials" shape="table" rows={5} slow={state.slow} />
-      </Screen>
+      </Frame>
     );
   }
   if (!state.data) {
     if (state.error?.code === "NOT_FOUND") {
       return (
-        <Screen title={title}>
+        <Frame embedded={props.embedded} title={title}>
           <EmptyState
             icon="search"
             title="This optimization does not exist"
@@ -95,17 +126,17 @@ export function OptimizeRunView(props: OptimizeRunViewProps) {
           >
             <Text tone="muted">{`${id} was deleted, or it never existed on this computer. Open Optimize to see every optimization.`}</Text>
           </EmptyState>
-        </Screen>
+        </Frame>
       );
     }
     return (
-      <Screen title={title}>
+      <Frame embedded={props.embedded} title={title}>
         <ErrorNotice
           title="The optimization did not load"
           error={state.error ?? { code: "NETWORK", message: "The server did not answer.", problems: [], retryable: true, command: null }}
           onRetry={onRetry}
         />
-      </Screen>
+      </Frame>
     );
   }
   return <Loaded {...props} view={state.data} />;
@@ -118,12 +149,13 @@ function StateBadge({ state }: { state: OptimizeState }) {
 function Loaded(props: OptimizeRunViewProps & { view: OptimizeView }) {
   const { id, view, local, onChangeSettings, onOpen } = props;
   return (
-    <Screen
+    <Frame embedded={props.embedded}
       title={`Optimization ${id}`}
       subtitle={softWrap(`${view.alpha} on ${view.dataset}, ${view.profile}`)}
       aside={
         <>
           <StateBadge state={view.state} />
+          {props.embedded ? <Button label="Open its page" variant="link" size="sm" context={`optimization ${id}`} onPress={() => onOpen(runAddress(id))} /> : null}
           <Button
             label={`All optimizations of ${view.alpha}`}
             icon="optimize"
@@ -166,7 +198,7 @@ function Loaded(props: OptimizeRunViewProps & { view: OptimizeView }) {
         </>
       ) : null}
       {local.confirmCancel ? <CancelDialog view={view} local={local} onKeep={props.onKeepRunning} onConfirm={props.onConfirmCancel} /> : null}
-    </Screen>
+    </Frame>
   );
 }
 

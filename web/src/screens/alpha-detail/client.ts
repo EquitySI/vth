@@ -32,6 +32,8 @@ export interface Duplicated {
 export type SetupRunEvent =
   | { type: "cell"; key: string; cell: Record<string, unknown> }
   | { type: "progress"; percent: number; label: string }
+  /** A line of the command: "placement: REASON (job ID)" when the run was placed with `--on`. */
+  | { type: "notice"; message: string }
   | { type: "finished" };
 
 /** How a run of the setup ended: its answer, or the refusal with the checks and the trials it names. */
@@ -82,6 +84,9 @@ function eventOf(event: CliEvent): SetupRunEvent | null {
   }
   if (event.event === "progress") {
     return { type: "progress", percent: typeof event.percent === "number" ? event.percent : 0, label: String(event.label ?? "") };
+  }
+  if (event.event === "notice") {
+    return { type: "notice", message: String(event.message ?? "") };
   }
   return event.event === "finished" ? { type: "finished" } : null;
 }

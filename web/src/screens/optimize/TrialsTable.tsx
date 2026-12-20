@@ -191,9 +191,9 @@ export function TrialsTable(props: TrialsTableProps) {
   const wanted = choice.wanted ?? columns.map((column) => column.id);
   const empty: ReactNode =
     trials.length === 0 ? (
-      <EmptyState icon="optimize" title={props.running ? "No trial is stored yet" : "No trials"}>
+      <EmptyState icon="optimize" title={props.running ? "No trial has finished yet" : "No trials"}>
         <Text tone="muted">
-          {props.running ? "The trials are stored when the search ends: they appear here then, ranked." : "This optimization stored no trial."}
+          {props.running ? "Each trial appears here as it finishes; the ranking comes when the search ends." : "This optimization stored no trial."}
         </Text>
       </EmptyState>
     ) : (

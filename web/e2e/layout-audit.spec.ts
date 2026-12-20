@@ -116,7 +116,7 @@ test.describe("Runs and Datasets scroll with the page", () => {
     test(`at ${size.width} px no box inside Runs or Datasets scrolls on its own`, async ({ page }) => {
       await page.setViewportSize(size);
       await openPage(page, "/research/runs");
-      await expect(page.getByRole("region", { name: "Runs" }).getByRole("row").nth(3)).toBeVisible();
+      await expect(page.getByRole("table", { name: "Runs" }).getByRole("row").nth(3)).toBeVisible();
       await expect.poll(() => innerScrolls(page)).toEqual([]);
 
       await openPage(page, "/research/datasets");

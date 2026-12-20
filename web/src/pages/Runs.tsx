@@ -14,7 +14,7 @@ import { withPeriod } from "../design/primitives/period";
 import { NowProvider } from "../screens/shared/clock";
 
 /** The keys of the list in the address (Spec 16 section 13.2); a key at its default is left out. */
-const LIST_KEYS = ["alpha", "dataset", "profile", "state", "kind", "sort", "dir"] as const;
+const LIST_KEYS = ["query", "alpha", "dataset", "profile", "state", "kind", "sort", "dir", "size"] as const;
 
 /** The time "ago" is measured against: it moves on every minute while the list is open. */
 function useMinute(): Date {
@@ -39,7 +39,7 @@ export function Runs() {
   const compareApi = useMemo(() => createCompareApi(), []);
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [address, set] = useAddressState({ alpha: "", dataset: "", profile: "", state: "", kind: "", sort: "", dir: "", page: 1, compare: "" });
+  const [address, set] = useAddressState({ query: "", alpha: "", dataset: "", profile: "", state: "", kind: "", sort: "", dir: "", size: "", page: 1, compare: "" });
   const minute = useMinute();
   const place = runsPlaceOf(params);
 

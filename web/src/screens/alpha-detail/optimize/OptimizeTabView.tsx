@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import type { SetupParamRow } from "../../../api/alphas";
 import type { ScreenState } from "../../../design/contract/common";
-import type { GridMode, OptimizeAlpha, OptimizeOptions } from "../../../design/contract/optimize";
-import { Button, Card, CellLink, CellText, DataTable, EmptyState, Skeleton, Stack, StatusChip, Text, type DataColumn, type StatusTone } from "../../../design/primitives";
+import type { GridMode, OptimizeAlpha, OptimizeOptions, OptimizeRequest } from "../../../design/contract/optimize";
+import { Button, Card, CellLink, CellText, DataTable, EmptyState, Notice, Skeleton, Stack, StatusChip, Text, type DataColumn, type StatusTone } from "../../../design/primitives";
 import { ErrorNotice } from "../../overview/ErrorNotice";
 import { runAddress } from "../../optimize/address";
 import { STATE_TONE, STATE_WORD, humanize } from "../../optimize/format";
@@ -10,12 +11,16 @@ import { figureText } from "../../optimize/trials";
 import type { OptimizeRunRow } from "../../optimize/types";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatCount, plural } from "../../shared/format";
+import { PlacedLine } from "../../workers/placement/PlacementBlock";
+import type { PlacementHook } from "../../workers/placement/usePlacement";
 import type { TabLocal } from "./optimizeModel";
 import { CapDialog, StudioForm } from "./StudioForm";
 
 // The Optimize tab of one alpha (the page of /research/alphas/:name?tab=optimize mounts it): its optimizations, newest
 // first, and Run optimize, which opens the settings: the strip of objective, split, profile and Start, the parameters to
-// search with the bounds the code declares, and the rest of the settings. A grid above the cap asks first.
+// search with the bounds the code declares, the rest of the settings and "Run on". A grid above the cap asks first. The
+// optimization started here stays in the tab, under the list; a past one starts again, or fills the settings, from its
+// row's menu.
 
 export interface OptimizeLoaded {
   alpha: OptimizeAlpha;
@@ -26,6 +31,9 @@ export interface OptimizeLoaded {
   profile: string | null;
   past: OptimizeRunRow[];
   pastTotal: number;
+  /** The optimization whose settings fill the form (`?from=`), and those settings; null when none was asked or read. */
+  from: string | null;
+  prefill: OptimizeRequest | null;
 }
 
 export interface OptimizeHandlers {
@@ -36,6 +44,10 @@ export interface OptimizeHandlers {
   onStart: () => void;
   onRunCapped: () => void;
   onCloseCap: () => void;
+  /** Start a past optimization again with its own settings. */
+  onStartAgain: (id: string) => void;
+  /** Fill the settings with a past optimization's, to change them before Start. */
+  onChangeSettings: (id: string) => void;
 }
 
 export interface OptimizeTabViewProps {
@@ -44,6 +56,10 @@ export interface OptimizeTabViewProps {
   model: FormModel | null;
   local: TabLocal;
   on: OptimizeHandlers | null;
+  /** The optimization started here, as its run panel. */
+  run: ReactNode;
+  /** "Run on" and where the optimization went. */
+  placement?: PlacementHook | null | undefined;
   onRetry: () => void;
   onOpen: (address: string) => void;
 }
@@ -156,17 +172,38 @@ function Loaded(props: OptimizeTabViewProps & { loaded: OptimizeLoaded; model: F
               rowKey={(row) => row.id}
               onOpen={(row) => onOpen(runAddress(row.id))}
               openLabel={(row) => `Open optimization ${row.id}`}
+              current={local.currentId}
+              rowMenu={() => [
+                {
+                  id: "verbs",
+                  items: [
+                    { id: "again", label: "Start again", icon: "refresh", disabled: local.rereading !== null || model.starting },
+                    { id: "change", label: "Change settings", icon: "sliders", disabled: local.rereading !== null },
+                  ],
+                },
+              ]}
+              onRowAction={(row, action) => (action === "again" ? on.onStartAgain(row.id) : on.onChangeSettings(row.id))}
               copyId={(row) => row.id}
             />
           )}
+          {local.rereadFailed ? (
+            <Notice tone="danger" title="The settings of that optimization did not load">
+              {`${local.rereadFailed} The settings are as they were.`}
+            </Notice>
+          ) : null}
           <Text size="sm" tone="muted">{`${plural(loaded.pastTotal, "run")} of this alpha, newest first.`}</Text>
         </Stack>
       </Card>
       {local.studioOpen ? (
         <Card title="Settings">
-          <StudioForm params={loaded.params} options={loaded.options} model={model} on={on} />
+          <Stack gap={3}>
+            {loaded.from ? <Text size="sm" tone="muted">{`The settings of optimization ${loaded.from}. Change any of them, then Start.`}</Text> : null}
+            <StudioForm params={loaded.params} options={loaded.options} model={model} on={on} placement={props.placement} />
+          </Stack>
         </Card>
       ) : null}
+      {props.placement ? <PlacedLine model={props.placement.model} on={props.placement.on} /> : null}
+      {props.run}
       {local.capAsk !== null ? <CapDialog trials={local.capAsk} onChange={on.onCloseCap} onRun={on.onRunCapped} /> : null}
     </Stack>
   );

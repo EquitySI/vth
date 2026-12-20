@@ -1,5 +1,6 @@
 import type { SetupAnswer, SetupAsk, SetupParamRow, SetupPlan, SetupSpec } from "../../../api/alphas";
 import { formatCount } from "../../shared/format";
+import { periodRange, type PeriodKey } from "./setupTime";
 
 // What the Setup tab keeps: the values the person typed (texts, so a number outside the bounds is shown as typed and
 // refused, never pulled back), the grid, the period, the profiles and the dataset, and the run of the matrix as it moves.
@@ -20,6 +21,11 @@ export interface Draft {
   profiles: string[];
   /** The dataset of an alpha that has no data of its own; null for one that has. */
   dataset: string | null;
+  /** The bar of the run, one of the bars the data can run at. */
+  bar: string;
+  /** The profile and the leverage (as typed) of each leg, by leg id. */
+  legProfiles: Record<string, string>;
+  legLeverage: Record<string, string>;
 }
 
 /** One cell of the matrix as the run sends it. */
@@ -59,6 +65,7 @@ export function valueText(value: unknown): string {
 
 export function initialDraft(answer: SetupAnswer): Draft {
   const { spec, setup } = answer;
+  const legs = new Map((setup.legs ?? []).map((leg) => [leg.id, leg]));
   return {
     values: Object.fromEntries(spec.params.map((param) => [param.name, valueText(setup.values[param.name] ?? param.default)])),
     grid: Object.fromEntries(
@@ -73,6 +80,9 @@ export function initialDraft(answer: SetupAnswer): Draft {
     end: setup.end ?? "",
     profiles: [...setup.profiles],
     dataset: spec.dataset,
+    bar: setup.bar ?? spec.time.bar,
+    legProfiles: Object.fromEntries(spec.legs.map((leg) => [leg.id, legs.get(leg.id)?.profile ?? leg.profile])),
+    legLeverage: Object.fromEntries(spec.legs.map((leg) => [leg.id, fmt(legs.get(leg.id)?.leverage ?? leg.leverage)])),
   };
 }
 
@@ -121,17 +131,37 @@ function changedValues(spec: SetupSpec, draft: Draft): Record<string, string> {
   return out;
 }
 
-/** The setup the draft asks `alphas setup` about. No ticked grid asks one trial a cell. */
+/** The legs whose profile or leverage differs from what the code declares. */
+function changedLegs(spec: SetupSpec, draft: Draft): Record<string, { profile?: string; leverage?: string }> {
+  const out: Record<string, { profile?: string; leverage?: string }> = {};
+  for (const leg of spec.legs) {
+    const profile = draft.legProfiles[leg.id] ?? leg.profile;
+    const leverage = (draft.legLeverage[leg.id] ?? "").trim();
+    const set = {
+      ...(profile !== leg.profile ? { profile } : {}),
+      ...(leverage !== "" && leverage !== fmt(leg.leverage) ? { leverage } : {}),
+    };
+    if (Object.keys(set).length > 0) {
+      out[leg.id] = set;
+    }
+  }
+  return out;
+}
+
+/** The setup the draft asks `alphas setup` about. No ticked grid asks for none (`--grid none`): one trial a cell, so
+ * the count the tab shows is the engine's for the grid as it is. No profile asks for none, which the engine refuses. */
 export function askOf(spec: SetupSpec, draft: Draft, mode: RunMode): SetupAsk {
   const grid = gridOf(spec, draft);
   const searching = mode === "grid" && Object.keys(grid).length > 0;
   return {
     dataset: draft.dataset,
     values: changedValues(spec, draft),
-    grid: searching ? grid : null,
+    grid: searching ? grid : {},
     start: draft.start.trim() || null,
     end: draft.end.trim() || null,
-    profiles: draft.profiles,
+    profiles: spec.legs.length > 0 ? null : draft.profiles,
+    bar: draft.bar === spec.time.bar ? null : draft.bar,
+    legs: changedLegs(spec, draft),
     mode: searching ? "grid" : "one",
   };
 }
@@ -150,7 +180,7 @@ export interface Cell {
 /** The cells of the matrix, as the engine names them (`symbol|profile`); with legs, one cell whose profile joins the legs'. */
 export function cellsOf(spec: SetupSpec, draft: Draft): Cell[] {
   if (spec.legs.length > 0) {
-    const profile = spec.legs.map((leg) => leg.profile).join(" + ");
+    const profile = spec.legs.map((leg) => draft.legProfiles[leg.id] ?? leg.profile).join(" + ");
     const symbol = spec.symbols[0] ?? spec.name;
     return [{ key: `${symbol}|${profile}`, symbol, profile }];
   }
@@ -207,6 +237,10 @@ export type Action =
   | { type: "gridRange"; name: string; end: "from" | "to"; text: string }
   | { type: "start"; text: string }
   | { type: "end"; text: string }
+  | { type: "period"; spec: SetupSpec; period: PeriodKey }
+  | { type: "bar"; bar: string }
+  | { type: "legProfile"; leg: string; profile: string }
+  | { type: "legLeverage"; leg: string; text: string }
   | { type: "dataset"; name: string }
   | { type: "profileAdd"; name: string }
   | { type: "profileRemove"; name: string }
@@ -232,13 +266,23 @@ export function reducer(model: Model, action: Action): Model {
       return edit({ start: action.text });
     case "end":
       return edit({ end: action.text });
+    case "period": {
+      const range = periodRange(action.spec.time, action.period);
+      return range ? edit(range) : model;
+    }
+    case "bar":
+      return edit({ bar: action.bar });
+    case "legProfile":
+      return edit({ legProfiles: { ...draft.legProfiles, [action.leg]: action.profile } });
+    case "legLeverage":
+      return edit({ legLeverage: { ...draft.legLeverage, [action.leg]: action.text } });
     case "dataset":
       return edit({ dataset: action.name });
     case "profileAdd":
       return draft.profiles.includes(action.name) ? model : edit({ profiles: [...draft.profiles, action.name] });
     case "profileRemove":
-      // A run needs a profile: the last one stays.
-      return draft.profiles.length <= 1 ? model : edit({ profiles: draft.profiles.filter((name) => name !== action.name) });
+      // The last one may go too: the engine refuses a run with no profile, and the checks say so.
+      return edit({ profiles: draft.profiles.filter((name) => name !== action.name) });
     case "ask":
       return { ...model, confirm: { mode: action.mode, trials: action.trials } };
     case "cancelAsk":
@@ -265,8 +309,12 @@ export function refusedFor(answer: SetupAnswer, mode: RunMode): string[] {
   return answer.checks.filter((check) => check.severity === "refused" && (mode === "grid" || check.kind !== "cap")).map((check) => check.text);
 }
 
-/** Why a run is off, in one line beside the buttons; null when it can run. */
-export function runBlock(refused: readonly string[]): string | null {
+/** Why a run is off, in one line beside the buttons; null when it can run. A setup the engine could not check is not
+ * run on the answer it gave before. */
+export function runBlock(refused: readonly string[], unchecked = false): string | null {
+  if (unchecked) {
+    return "Run is off: this setup could not be checked.";
+  }
   if (refused.length === 0) {
     return null;
   }

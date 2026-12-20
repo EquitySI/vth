@@ -1,7 +1,9 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setTransport } from "../src/api/transport";
+import type { SetupAnswer } from "../src/api/alphas";
 import { address, callsOf, fail, flagsOf, ok, openPage, pc, plan, runRow, setupAnswer } from "./fixtures/alphaPage";
+import { GPU } from "./fixtures/workers";
 
 // The Setup tab (`?tab=setup`) on a fake PC: what `alphas setup NAME` reads from the code, a change asked again a moment
 // later (the checks and the size of the run are the engine's answer), a refused setup with Run off, the question above
@@ -46,6 +48,10 @@ describe("what the code declares", () => {
     expect(screen.getByText("3 combinations")).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Data" })).getByText("Installed")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "BTCUSDT" })).toBeInTheDocument();
+    expect(screen.getByText("Not available yet")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Data" })).getByText("Same bar")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Period" })).toHaveTextContent("All the data");
+    expect(screen.getByRole("combobox", { name: "Bar" })).toHaveTextContent("1d");
     expect(screen.getByLabelText("Start")).toHaveValue("2024-01-01");
     expect(screen.getByLabelText("End")).toHaveValue("2024-06-30");
     expect(within(screen.getByRole("table", { name: "Profiles" })).getByText("binance_spot")).toBeInTheDocument();
@@ -108,11 +114,13 @@ describe("a change is checked by the engine", () => {
     await ready();
     fireEvent.click(screen.getByRole("checkbox", { name: "Grid of window" }));
     expect(screen.getByRole("button", { name: "Run grid" })).toBeDisabled();
-    expect(screen.getByText("Tick Grid on a parameter to search a range of values.")).toBeInTheDocument();
+    expect(screen.getByText(/Run grid is off: no parameter has Grid ticked/)).toBeInTheDocument();
+    // An empty grid is asked as none, so the count is the engine's for no grid, not the code's own grid.
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--grid")).toEqual(["none"]));
     fireEvent.click(runOne());
     await waitFor(() => expect(pc.streamed).toHaveLength(1));
     expect(pc.streamed[0]).toEqual(expect.arrayContaining(["--mode", "one", "--run"]));
-    expect(flagsOf(pc.streamed[0], "--grid")).toEqual([]);
+    expect(flagsOf(pc.streamed[0], "--grid")).toEqual(["none"]);
   });
 });
 
@@ -214,14 +222,115 @@ describe("the run matrix", () => {
     expect(await screen.findByText("The run did not finish. The panel has no close.")).toBeInTheDocument();
   });
 
-  it("the last profile cannot be removed, and another one is added", async () => {
-    openPage(SETUP);
+  it("the last profile can be removed: the engine refuses no profile and Run is off; another one is added", async () => {
+    const noProfile = setupAnswer({ checks: [{ id: "profile", kind: "profile", severity: "refused", text: "No profile: a run needs at least one." }] });
+    openPage(SETUP, { setup: (argv) => ok(flagsOf(argv, "--profile").includes("none") ? noProfile : setupAnswer()) });
     await ready();
-    expect(screen.getByRole("button", { name: "Remove binance_spot" })).toBeDisabled();
+    press("Remove binance_spot");
+    expect(await screen.findByText(/No profile is chosen/)).toBeInTheDocument();
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--profile")).toEqual(["none"]));
+    expect(await checks().findByText("No profile: a run needs at least one.")).toBeInTheDocument();
+    expect(runOne()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run grid" })).toBeDisabled();
     fireEvent.click(screen.getByRole("combobox", { name: "Add a profile" }));
     fireEvent.click(await screen.findByRole("option", { name: "bybit_spot" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Remove binance_spot" })).toBeEnabled());
-    await waitFor(() => expect(callsOf("alphas setup").length).toBeGreaterThan(1));
-    expect(flagsOf(callsOf("alphas setup").at(-1), "--profile")).toEqual(["binance_spot", "bybit_spot"]);
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--profile")).toEqual(["bybit_spot"]));
+    await waitFor(() => expect(runOne()).toBeEnabled());
+  });
+});
+
+/** The answer for a two-leg book: a spot leg and a perpetual leg, each with its profile. */
+function legged(over: Partial<SetupAnswer> = {}): SetupAnswer {
+  const base = setupAnswer();
+  const leg = { id: "leg1", target: "binance:spot:BTCUSDT", side: "long", profile: "binance_spot", weight: 0.5, leverage: 1, funding: null, dataset: null, bar: "1d" };
+  return {
+    ...base,
+    spec: { ...base.spec, legs: [leg, { ...leg, id: "leg2", side: "short", profile: "bybit_spot" }] },
+    setup: { ...base.setup, profiles: ["binance_spot", "bybit_spot"], legs: [{ id: "leg1", profile: "binance_spot", leverage: 1 }, { id: "leg2", profile: "bybit_spot", leverage: 1 }] },
+    ...over,
+  };
+}
+
+describe("time, bar, alignment and legs", () => {
+  it("a Period sets the dates and a Bar is asked with --bar", async () => {
+    const answer = setupAnswer();
+    const bars = { ...answer, spec: { ...answer.spec, time: { ...answer.spec.time, bars: ["1d", "4h"] } } };
+    openPage(SETUP, { setup: () => ok(bars) });
+    await ready();
+    fireEvent.click(screen.getByRole("combobox", { name: "Period" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Last 30 days" }));
+    expect(screen.getByLabelText("Start")).toHaveValue("2024-05-31");
+    fireEvent.click(screen.getByRole("combobox", { name: "Bar" }));
+    fireEvent.click(await screen.findByRole("option", { name: "4h" }));
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--bar")).toEqual(["4h"]));
+    const asked = callsOf("alphas setup").at(-1);
+    expect([flagsOf(asked, "--from"), flagsOf(asked, "--to")]).toEqual([["2024-05-31"], ["2024-06-30"]]);
+    fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2024-03-03" } });
+    expect(screen.getByRole("combobox", { name: "Period" })).toHaveTextContent("Custom");
+  });
+
+  it("a coarser dataset with no alignment rule shows None declared and the bars it drops", async () => {
+    const answer = setupAnswer();
+    const dataset = { ...answer.spec.datasets[0]!, name: "SLOW", bar: "1d", alignment: null, dropped_bars: 69 };
+    const unaligned = setupAnswer({
+      spec: { ...answer.spec, datasets: [answer.spec.datasets[0]!, dataset] },
+      checks: [{ id: "alignment:SLOW", kind: "alignment", severity: "refused", text: "SLOW has no alignment rule for the 60m bars: 69 bars would be dropped, never filled forward." }],
+    });
+    openPage(SETUP, { setup: () => ok(unaligned) });
+    const data = await screen.findByRole("table", { name: "Data" });
+    expect(within(data).getByText("None declared")).toBeInTheDocument();
+    expect(within(data).getByText("69 bars dropped")).toBeInTheDocument();
+    expect(runOne()).toBeDisabled();
+  });
+
+  it("a leg's profile and leverage are edited, with the cap as a hint and the engine's refusal above it", async () => {
+    const above = legged({ checks: [{ id: "leverage:leg1", kind: "leverage", severity: "refused", text: "Leverage 3x on long BTCUSDT is above the 1x cap of profile binance_spot.", reason: "above_cap" }] });
+    openPage(SETUP, { setup: (argv) => ok(flagsOf(argv, "--leg-leverage").length > 0 ? above : legged()) });
+    await ready();
+    expect(screen.getByText("Legs open and close together")).toBeInTheDocument();
+    expect(screen.getAllByText("The profile caps it at 1x")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("Leverage of the long leg"), { target: { value: "3" } });
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--leg-leverage")).toEqual(["leg1=3"]));
+    expect(await screen.findByText("Above the profile's cap")).toBeInTheDocument();
+    expect(runOne()).toBeDisabled();
+    fireEvent.click(screen.getByRole("combobox", { name: "Profile of the short leg" }));
+    fireEvent.click(await screen.findByRole("option", { name: "binance_spot" }));
+    await waitFor(() => expect(flagsOf(callsOf("alphas setup").at(-1), "--leg-profile")).toEqual(["leg2=binance_spot"]));
+  });
+});
+
+describe("Run on", () => {
+  it("with no worker it runs here and sends no --on", async () => {
+    openPage(SETUP);
+    await ready();
+    expect(await screen.findByText("No workers: this runs on the main.")).toBeInTheDocument();
+    press("Run grid");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(pc.streamed[0]).not.toContain("--on");
+  });
+
+  it("with one ready worker the run goes there with --on auto, and Open job opens the job the main placed", async () => {
+    openPage(SETUP, { nodes: [GPU] });
+    await ready();
+    expect(await screen.findByText("Auto: only ready worker, gpu-box.")).toBeInTheDocument();
+    press("Run grid");
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(flagsOf(pc.streamed[0], "--on")).toEqual(["auto"]);
+    await act(async () => pc.emit?.({ event: "notice", message: "placement: only ready worker: gpu-box (job j_setup0001)" }));
+    expect(await screen.findByText("Placed: only ready worker: gpu-box.")).toBeInTheDocument();
+    press("Open job j_setup0001");
+    await waitFor(() => expect(address()).toBe("/jobs/j_setup0001"));
+  });
+
+  it("a worker named by the person is sent by its id", async () => {
+    openPage(SETUP, { nodes: [GPU] });
+    await ready();
+    await screen.findByText("Auto: only ready worker, gpu-box.");
+    fireEvent.click(screen.getByRole("combobox", { name: /Run on/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /gpu-box/ }));
+    expect(await screen.findByText("Named by you: gpu-box.")).toBeInTheDocument();
+    fireEvent.click(runOne());
+    await waitFor(() => expect(pc.streamed).toHaveLength(1));
+    expect(flagsOf(pc.streamed[0], "--on")).toEqual([GPU.id]);
   });
 });

@@ -1,5 +1,5 @@
 import type { SetupLegRow, SetupProfileRow } from "../../../api/alphas";
-import { Badge, Button, Card, DenseTable, Grid, KeyValue, ProgressBar, Select, Stack, StatusChip, Text, type DenseColumn } from "../../../design/primitives";
+import { Badge, Button, Card, DenseTable, Grid, KeyValue, ProgressBar, Select, Stack, StatusChip, Text, TextField, type DenseColumn } from "../../../design/primitives";
 import { formatCount, formatPercent, formatRatio } from "../../shared/format";
 import { runAddress } from "../pageModel";
 import { bestOf, cellsOf, fmt, hasGrid, planText, type CellStatus } from "./setupModel";
@@ -11,24 +11,49 @@ import type { SectionProps } from "./SetupView";
 
 const bps = (value: number | null) => (value === null ? "-" : `${fmt(value)} bps`);
 
-export function LegsCard({ answer }: SectionProps) {
+/** The ids of the checks of one kind on a leg: `leverage:leg1` is leg1. */
+const legsOf = (answer: SectionProps["answer"], kind: string) => new Set(answer.checks.filter((check) => check.kind === kind).map((check) => check.id.split(":")[1]));
+
+export function LegsCard({ answer, model, on }: SectionProps) {
   const { spec } = answer;
+  const { draft } = model;
+  const above = legsOf(answer, "leverage");
   const card = (leg: SetupLegRow) => {
     const target = spec.targets.find((candidate) => candidate.id === leg.target);
     const perp = target?.kind === "perp";
+    const side = leg.side === "short" ? "short" : "long";
+    const chosen = draft.legProfiles[leg.id] ?? leg.profile;
+    const cap = spec.profiles.find((profile) => profile.name === chosen)?.leverage_cap ?? null;
+    const names = spec.profiles.map((profile) => profile.name);
     return (
-      <Card key={leg.id} title={`${leg.side === "short" ? "Short" : "Long"} ${target?.symbol ?? leg.target}`} headingLevel={3} padding={3} tone="raised" actions={<Badge label={perp ? "Perpetual" : "Spot"} quiet />}>
+      <Card key={leg.id} title={`${side === "short" ? "Short" : "Long"} ${target?.symbol ?? leg.target}`} headingLevel={3} padding={3} tone="raised" actions={<Badge label={perp ? "Perpetual" : "Spot"} quiet />}>
         <Stack gap={2}>
           <KeyValue
-            columns={1}
+            columns="line"
             items={[
               { label: "Venue", value: target?.venue ?? leg.target },
-              { label: "Profile", value: leg.profile, mono: true },
               { label: "Weight", value: formatPercent(leg.weight, { decimals: 0 }) },
-              { label: "Leverage", value: `${fmt(leg.leverage)}x` },
               { label: "Bar", value: leg.bar },
             ]}
           />
+          <Grid min={150} gap={3}>
+            <Select
+              label={`Profile of the ${side} leg`}
+              value={chosen}
+              options={(names.includes(chosen) ? names : [chosen, ...names]).map((name) => ({ value: name, label: name }))}
+              onChange={(profile) => on.act({ type: "legProfile", leg: leg.id, profile })}
+            />
+            <TextField
+              label={`Leverage of the ${side} leg`}
+              mono
+              inputMode="decimal"
+              suffix="x"
+              value={draft.legLeverage[leg.id] ?? ""}
+              hint={cap === null ? "The profile sets no cap" : `The profile caps it at ${fmt(cap)}x`}
+              error={above.has(leg.id) ? "Above the profile's cap" : undefined}
+              onChange={(text) => on.act({ type: "legLeverage", leg: leg.id, text })}
+            />
+          </Grid>
           {perp ? (
             leg.funding !== null ? (
               <Text size="sm" tone="muted">{`Funding from ${leg.funding}`}</Text>
@@ -46,7 +71,10 @@ export function LegsCard({ answer }: SectionProps) {
   return (
     <Card title="Legs">
       <Stack gap={2}>
-        <Text size="sm" tone="muted">The code declares its legs: each trades one target under its own profile, and the legs run together as one book.</Text>
+        <Stack direction="row" gap={2} align="center" wrap>
+          <Badge label="Legs open and close together" icon="link" />
+          <Text size="sm" tone="muted">The code declares each leg with its target, side, weight and bar. Each leg runs under its own profile; its leverage stays inside that profile's cap.</Text>
+        </Stack>
         <Grid min={260} gap={3}>
           {spec.legs.map(card)}
         </Grid>
@@ -58,7 +86,7 @@ export function LegsCard({ answer }: SectionProps) {
 export function ProfilesCard({ answer, model, on }: SectionProps) {
   const { spec } = answer;
   const legs = spec.legs.length > 0;
-  const chosen = legs ? spec.legs.map((leg) => leg.profile) : model.draft.profiles;
+  const chosen = legs ? spec.legs.map((leg) => model.draft.legProfiles[leg.id] ?? leg.profile) : model.draft.profiles;
   const rows = spec.profiles.filter((profile) => chosen.includes(profile.name));
   const others = spec.profiles.filter((profile) => !chosen.includes(profile.name));
   const columns: DenseColumn<SetupProfileRow>[] = [
@@ -73,7 +101,7 @@ export function ProfilesCard({ answer, model, on }: SectionProps) {
       control: true,
       cell: (profile) =>
         legs ? null : (
-          <Button label="Remove" context={profile.name} variant="ghost" size="sm" disabled={chosen.length <= 1} onPress={() => on.act({ type: "profileRemove", name: profile.name })} />
+          <Button label="Remove" context={profile.name} variant="ghost" size="sm" onPress={() => on.act({ type: "profileRemove", name: profile.name })} />
         ),
     },
   ];
@@ -85,7 +113,11 @@ export function ProfilesCard({ answer, model, on }: SectionProps) {
             ? "Each leg runs under the profile the code names for it."
             : "Each profile is a column of the run matrix: its fees differ, so every profile is read on its own. Funding is never counted as zero: a profile that does not model it says so."}
         </Text>
-        <DenseTable label="Profiles" columns={columns} rows={rows} rowKey={(profile) => profile.name} />
+        {rows.length === 0 ? (
+          <Text tone="danger">No profile is chosen: a run needs at least one. Add a profile below.</Text>
+        ) : (
+          <DenseTable label="Profiles" columns={columns} rows={rows} rowKey={(profile) => profile.name} />
+        )}
         {!legs && others.length > 0 ? (
           <Select label="Add a profile" value="" placeholder="Choose a profile" options={others.map((profile) => ({ value: profile.name, label: profile.name }))} onChange={(name) => on.act({ type: "profileAdd", name })} />
         ) : null}

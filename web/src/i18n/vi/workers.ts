@@ -27,6 +27,7 @@ export const workers: Readonly<Record<string, string>> = {
   // the list
   "Add worker": "Thêm worker",
   "Reading the workers": "Đang đọc các worker",
+  "Reading the workers…": "Đang đọc các worker…",
   "The workers did not load": "Không tải được các worker",
   "The workers could not be read again": "Không đọc lại được các worker",
   "The main did not answer.": "Máy chính không trả lời.",

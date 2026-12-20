@@ -1,6 +1,7 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { SetupAnswer } from "../../../api/alphas";
 import { useResource } from "../../shared/resource";
+import { usePlacement, type PlacementWiring } from "../../workers/placement/usePlacement";
 import { runIdsOf, type SetupRunHandle } from "../client";
 import type { SetupApi, SetupOpened } from "./setupClient";
 import { askOf, cellOf, cellsOf, initialModel, reducer, type Action, type RunMode } from "./setupModel";
@@ -8,7 +9,8 @@ import { SetupView } from "./SetupView";
 
 // The Setup tab as a container: reads what the code declares, keeps what the person changes, asks `alphas setup` again a
 // moment after each change (the checks and the size of the run are the engine's answer), asks first above the cap, and
-// runs the matrix, cell by cell. The looks are in SetupView.
+// runs the matrix, cell by cell, where "Run on" says (`--on`): the job's page opens from the line under the buttons. The
+// looks are in SetupView.
 
 /** How long the tab waits after the last change before it asks the engine. */
 export const CHECK_DELAY_MS = 400;
@@ -21,13 +23,15 @@ export interface SetupTabProps {
   onNavigate: (address: string) => void;
   /** The runs a finished run stored, for the page to mark. */
   onStored?: (ids: readonly string[]) => void;
+  /** "Run on": the workers of the main. Left out: no control, the run stays on this computer. */
+  placement?: PlacementWiring | undefined;
 }
 
-export function SetupTab({ api, name, now, onNavigate, onStored }: SetupTabProps) {
+export function SetupTab({ api, name, now, onNavigate, onStored, placement }: SetupTabProps) {
   const resource = useResource<SetupOpened>((signal) => api.open(name, signal), { now });
   const opened = resource.state.data;
   if (opened) {
-    return <Ready key={opened.answer.spec.source_hash} api={api} name={name} opened={opened} onNavigate={onNavigate} onStored={onStored} />;
+    return <Ready key={opened.answer.spec.source_hash} api={api} name={name} opened={opened} onNavigate={onNavigate} onStored={onStored} placement={placement} />;
   }
   return <SetupView name={name} state={resource.state} opened={null} answer={null} checking={false} checkError={null} model={null} on={null} onRetry={resource.retry} onOpen={onNavigate} />;
 }
@@ -38,9 +42,10 @@ interface ReadyProps {
   opened: SetupOpened;
   onNavigate: (address: string) => void;
   onStored: ((ids: readonly string[]) => void) | undefined;
+  placement: PlacementWiring | undefined;
 }
 
-function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
+function Ready({ api, name, opened, onNavigate, onStored, placement }: ReadyProps) {
   const [model, dispatch] = useReducer(reducer, opened.answer, initialModel);
   const [answer, setAnswer] = useState<SetupAnswer>(opened.answer);
   const [checking, setChecking] = useState(false);
@@ -49,6 +54,9 @@ function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
   const first = useRef(true);
   const { spec } = opened.answer;
   const { draft } = model;
+  const datasets = draft.dataset ?? spec.datasets.map((dataset) => dataset.name).join(",");
+  const ask = useMemo(() => ({ kind: "backtest" as const, datasets: datasets === "" ? [] : datasets.split(","), source: null }), [datasets]);
+  const place = usePlacement(placement, ask);
   useEffect(() => () => handle.current?.cancel(), []);
 
   // A change is asked again a moment later: the engine answers the checks and the plan for the setup as it is now.
@@ -84,10 +92,13 @@ function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
 
   const start = (mode: RunMode, confirm: boolean) => {
     dispatch({ type: "starting", mode, cells: cellsOf(spec, draft) });
+    place?.on.onClear();
     api
-      .run(name, askOf(spec, draft, mode), confirm, (event) => {
+      .run(name, { ...askOf(spec, draft, mode), ...(place ? { on: place.args } : {}) }, confirm, (event) => {
         if (event.type === "cell") {
           dispatch({ type: "cell", key: event.key, cell: cellOf(event.cell) });
+        } else if (event.type === "notice") {
+          place?.placed(event.message);
         }
       })
       .then(
@@ -101,6 +112,7 @@ function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
       .then((end) => {
         handle.current = null;
         if (end.ok) {
+          place?.placed(end.data.dispatch);
           const runs = runIdsOf(end.data);
           dispatch({ type: "finished", runs });
           onStored?.(runs);
@@ -144,6 +156,7 @@ function Ready({ api, name, opened, onNavigate, onStored }: ReadyProps) {
       on={on}
       onRetry={() => undefined}
       onOpen={onNavigate}
+      placement={place}
     />
   );
 }

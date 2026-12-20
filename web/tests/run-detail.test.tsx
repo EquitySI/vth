@@ -282,11 +282,20 @@ describe("a finished backtest", () => {
     expect(screen.queryByLabelText("Request as sent to the engine")).toBeNull();
   });
 
-  it("opens the alpha in the library and runs it again from this run", async () => {
+  it("opens the alpha's own page from the Alpha fact", async () => {
     open();
     await screen.findByText("Performance");
-    fireEvent.click(screen.getAllByRole("button", { name: /mom_demo/ })[0] as HTMLElement);
-    await waitFor(() => expect(address()).toBe("/research/alphas?open=mom_demo"), { timeout: 4000 });
+    fireEvent.click(screen.getByRole("button", { name: "mom_demo alpha page" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_demo"), { timeout: 4000 });
+    expect(screen.queryByText("Ran on")).toBeNull();
+  });
+
+  it("names the worker a run ran on, with a link to its job", async () => {
+    open({ run: run("r_aaaaaaaa", { ran_on: { worker_id: "n_gpu00001", name: "gpu-box", job_id: "j_ran00001" } }) });
+    await screen.findByText("Performance");
+    expect(screen.getByText("Ran on")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "gpu-box job page" }));
+    await waitFor(() => expect(address()).toBe("/jobs/j_ran00001"), { timeout: 4000 });
   });
 });
 

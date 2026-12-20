@@ -30,12 +30,16 @@ export interface OptimizeRunProps {
   readTrials?: TrialsReader | undefined;
   /** Reads the curve of a best trial; a test gives its own. */
   readCurve?: CurveReader | undefined;
+  /** Inside the alpha's Optimize tab, under its list. */
+  embedded?: boolean | undefined;
+  /** Change settings and Start again; left out, they open the alpha's Optimize tab with this run's settings. */
+  onChangeSettings?: (() => void) | undefined;
 }
 
 /** A running optimization is read again this often, with no mark: a run started in another window shows its end here. */
 export const RUNNING_REREAD_MS = 10_000;
 
-export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS, readCurve = READ_CURVE }: OptimizeRunProps) {
+export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS, readCurve = READ_CURVE, embedded, onChangeSettings }: OptimizeRunProps) {
   const [local, dispatch] = useReducer(runReducer, initialLocal);
   const [query, setQuery] = useState<TrialsQuery>(initialTrialsQuery);
   const finishedWhileOpen = useRef(false);
@@ -45,6 +49,12 @@ export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS
       const view = await api.show(id, signal);
       const updated = finishedWhileOpen.current || (going && view.state !== "running");
       finishedWhileOpen.current = false;
+      if (view.state === "running") {
+        // The trials it has finished so far, unranked, read again with the run; a read that fails leaves the list empty.
+        const answer = await readTrials(id).catch(() => null);
+        const trials = answer ? answer.steps.map((raw) => trialOf(raw, id)) : [];
+        return modelOf(view, trials, updated);
+      }
       if (view.state !== "succeeded") {
         return modelOf(view, [], updated);
       }
@@ -95,7 +105,8 @@ export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS
       onAskCancel={() => dispatch({ type: "askCancel" })}
       onKeepRunning={() => dispatch({ type: "keepRunning" })}
       onConfirmCancel={confirmCancel}
-      onChangeSettings={() => onNavigate(newOptimizeAddress(model?.view.alpha ?? null, id))}
+      onChangeSettings={onChangeSettings ?? (() => onNavigate(newOptimizeAddress(model?.view.alpha ?? null, id)))}
+      embedded={embedded}
       onOpen={onNavigate}
     />
   );

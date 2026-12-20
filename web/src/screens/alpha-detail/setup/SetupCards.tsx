@@ -3,6 +3,7 @@ import { Badge, Button, Card, Checkbox, DenseTable, Grid, KeyValue, NumberField,
 import { formatCount } from "../../shared/format";
 import { pageAddress } from "../pageModel";
 import { fmt, num } from "./setupModel";
+import { PERIODS, periodOf, type PeriodKey } from "./setupTime";
 import type { SectionProps } from "./SetupView";
 
 // The Params, Data, Targets and Time of the setup. A value changes only inside the bounds the code declares (a value
@@ -139,15 +140,38 @@ function symbolsText(symbols: readonly string[]): string {
   return symbols.length <= 3 ? symbols.join(", ") : `${symbols.slice(0, 3).join(", ")} +${symbols.length - 3}`;
 }
 
+/** How a dataset is put on the run's bars: its rule, "Same bar", or none declared (refused) with the bars it drops. */
+function AlignmentCell({ dataset, refused }: { dataset: SetupDatasetRow; refused: boolean }) {
+  const dropped = dataset.dropped_bars > 0 ? `${formatCount(dataset.dropped_bars)} bars dropped` : null;
+  if (dataset.alignment === null) {
+    return refused ? (
+      <Stack gap={0}>
+        <Badge label="None declared" tone="danger" icon="alert" />
+        {dropped ? <Text size="sm" tone="danger" variant="number">{dropped}</Text> : null}
+      </Stack>
+    ) : (
+      <Text size="sm" tone="muted">Same bar</Text>
+    );
+  }
+  return (
+    <Stack gap={0}>
+      <Text size="sm">{dataset.alignment}</Text>
+      {dropped ? <Text size="sm" tone="muted" variant="number">{dropped}</Text> : null}
+    </Stack>
+  );
+}
+
 export function DataCard(section: SectionProps) {
   const { opened, model, on } = section;
   const { spec } = opened.answer;
+  const unaligned = namesOf(section, ["alignment"]);
   const columns: DenseColumn<SetupDatasetRow>[] = [
     { key: "name", header: "Dataset", primary: true, share: 24, cell: (dataset) => <Text variant="mono">{dataset.name}</Text> },
     { key: "symbols", header: "Symbols", cell: (dataset) => <Text size="sm" variant="mono">{symbolsText(dataset.symbols)}</Text>, drop: 2 },
     { key: "bar", header: "Bar", cell: (dataset) => <Text size="sm" variant="number">{dataset.bar ?? "-"}</Text> },
     { key: "days", header: "Days", cell: (dataset) => <Text size="sm" variant="number">{dataset.first ? `${dataset.first} to ${dataset.last ?? ""}` : "-"}</Text>, drop: 1 },
     { key: "read", header: "Read at", cell: (dataset) => <Text size="sm">{dataset.read_at}</Text>, drop: 2 },
+    { key: "alignment", header: "Alignment", cell: (dataset) => <AlignmentCell dataset={dataset} refused={unaligned.has(dataset.name)} /> },
     {
       key: "installed",
       header: "On this computer",
@@ -170,6 +194,9 @@ export function DataCard(section: SectionProps) {
           {opened.datasets === null
             ? "The code declares the data it reads: the symbols, the bar and the days. Each value is stamped and read at the close of its bar."
             : "This alpha has no data of its own. It reads the dataset chosen here."}
+        </Text>
+        <Text size="sm" tone="muted">
+          A dataset on a coarser bar than the run's needs a rule (align_to) that puts it on the run's bars; without one its bars are dropped, never filled forward.
         </Text>
         {opened.datasets !== null ? (
           <Select
@@ -205,8 +232,13 @@ function TargetCard({ target }: { target: SetupTargetRow }) {
         />
         {target.status === "unsupported" ? (
           <Badge label="Venue not supported" tone="danger" icon="alert" />
+        ) : target.live ? (
+          <Text size="sm" tone="muted">{`Backtest: ${backtest}. Live: yes`}</Text>
         ) : (
-          <Text size="sm" tone={target.live ? "muted" : "warning"}>{`Backtest: ${backtest}. Live: ${target.live ? "yes" : "not available yet"}`}</Text>
+          <Stack direction="row" gap={2} align="center" wrap>
+            <Badge label="Not available yet" tone="warning" icon="alert" />
+            <Text size="sm">{`Backtest: ${backtest}. Live: not available yet`}</Text>
+          </Stack>
         )}
       </Stack>
     </Card>
@@ -239,17 +271,35 @@ export function TimeCard(section: SectionProps) {
       <Stack gap={3}>
         <Text size="sm" tone="muted">
           {time.data_start && time.data_end
-            ? `The code fixes the bar and the warmup. The period is yours, inside the days the data holds, from ${time.data_start} to ${time.data_end}.`
-            : "The code fixes the bar and the warmup. The period is yours, inside the days the data holds."}
+            ? `The code fixes the warmup and the bars the data can run at. The period and the bar are yours, inside the days the data holds, from ${time.data_start} to ${time.data_end}.`
+            : "The code fixes the warmup and the bars the data can run at. The period and the bar are yours, inside the days the data holds."}
         </Text>
-        <Grid min={170} gap={3}>
-          <TextField label="Start" mono value={draft.start} placeholder="YYYY-MM-DD" error={dates ? "Check the dates" : warmup ? "Inside the warmup" : undefined} onChange={(text) => on.act({ type: "start", text })} />
-          <TextField label="End" mono value={draft.end} placeholder="YYYY-MM-DD" error={dates ? "Check the dates" : undefined} onChange={(text) => on.act({ type: "end", text })} />
+        <Grid min={150} gap={3}>
+          <Select
+            label="Period"
+            value={periodOf(time, draft.start, draft.end)}
+            options={PERIODS}
+            onChange={(value) => on.act({ type: "period", spec: answer.spec, period: value as PeriodKey })}
+          />
+          <TextField
+            label="Start"
+            mono
+            value={draft.start}
+            placeholder={answer.setup.start ?? "YYYY-MM-DD"}
+            error={dates ? "Check the dates" : warmup ? "Inside the warmup" : undefined}
+            onChange={(text) => on.act({ type: "start", text })}
+          />
+          <TextField label="End" mono value={draft.end} placeholder={answer.setup.end ?? "YYYY-MM-DD"} error={dates ? "Check the dates" : undefined} onChange={(text) => on.act({ type: "end", text })} />
+          <Select
+            label="Bar"
+            value={draft.bar}
+            options={(time.bars.includes(draft.bar) ? time.bars : [draft.bar, ...time.bars]).map((bar) => ({ value: bar, label: bar === time.bar ? `${bar} (the code's)` : bar }))}
+            onChange={(bar) => on.act({ type: "bar", bar })}
+          />
         </Grid>
         <KeyValue
           columns="line"
           items={[
-            { label: "Bar", value: time.bar },
             { label: "Warmup", value: `${formatCount(time.warmup_bars)} bars${time.warmup_derived ? " (the longest lookback)" : ""}` },
             { label: "Timezone", value: time.timezone },
             { label: "Signal", value: "Stamped at bar close" },

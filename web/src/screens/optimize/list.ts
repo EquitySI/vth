@@ -32,7 +32,8 @@ export interface ListLocal {
 
 export const initialListLocal = (query: OptimizeListQuery): ListLocal => ({ query, askingNew: false });
 
-/** A column sorts first the way its figures read best: words and ids A to Z, the figures and the time the highest first. */
+/** A column sorts first the way its figures read best: words and ids A to Z, the figures and the time the highest first
+ * (a drawdown is negative: the highest is the shallowest). */
 export const startsAscending = (key: string) => key === "id" || key === "alpha" || key === "state";
 
 export function listReducer(local: ListLocal, action: ListAction): ListLocal {
@@ -93,10 +94,31 @@ function sortValue(row: OptimizeRunRow, key: string): number | string | null {
       return row.best_objective.test;
     case "objective_train":
       return row.best_objective.train;
+    case "train_sharpe_ratio":
+      return figureOf(row, "train", "sharpe_ratio");
+    case "sharpe_ratio":
+    case "total_return":
+    case "max_drawdown":
+    case "win_rate":
+      return figureOf(row, "test", key);
     default:
       return null;
   }
 }
+
+/** A figure of a row's best trial on one side. Before its trial is read, the objective the run stores stands in when
+ * it is that figure (a Sharpe ratio search stores the best trial's Sharpe ratio on each side); otherwise there is none. */
+export function figureOf(row: OptimizeRunRow, side: "train" | "test", key: string): number | null {
+  const read = side === "test" ? row.best_test : row.best_train;
+  const value = read?.[key];
+  if (typeof value === "number") {
+    return value;
+  }
+  return row.objective === key ? row.best_objective[side] : null;
+}
+
+/** The sorts by a figure of the best trial: its figures are read for the page only, so the page is sorted again once read. */
+export const sortsByFigure = (query: OptimizeListQuery) => ["sharpe_ratio", "total_return", "max_drawdown", "win_rate", "train_sharpe_ratio"].includes(query.sort.key);
 
 /** The rows the search finds (run id, alpha or a parameter), in the order asked for; an empty value goes last. */
 export function shownRows(rows: readonly OptimizeRunRow[], query: OptimizeListQuery): OptimizeRunRow[] {

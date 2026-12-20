@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { UpdatingMark } from "../design/primitives";
-import { withPeriod } from "../design/primitives/period";
+import { periodLabel, withPeriod } from "../design/primitives/period";
 import { sharedOptimizeApi } from "../screens/optimize/client";
 import { listQueryOf, newOptimizeAddress } from "../screens/optimize/address";
 import { createOptimizeListApi } from "../screens/optimize/listClient";
-import { Optimize as OptimizeForm } from "../screens/optimize/Optimize";
-import { OptimizeList } from "../screens/optimize/OptimizeList";
+import { NewOptimizeRedirect, OptimizeList } from "../screens/optimize/OptimizeList";
 import { OptimizeRun } from "../screens/optimize/OptimizeRun";
 import { periodKey, usePeriod } from "../screens/research-home/PeriodControl";
 import { periodFilterOf } from "../screens/research-home/periodLists";
 import { NowProvider } from "../screens/shared/clock";
-import { placementWiring } from "../screens/workers/placement/wiring";
 
 function useClock(): Date {
   const [now, setNow] = useState(() => new Date());
@@ -27,9 +25,9 @@ const nowIso = () => new Date().toISOString();
 /** The keys of the Research period in the address: they stay on every address the list writes. */
 const PERIOD_KEYS = ["period", "from", "to"];
 
-/** Optimize (S-11, PC): every optimization of the Research period at `/research/optimize`, the form that starts one at
- * `/research/optimize/new` (`?alpha=<name>` opens it with that alpha, `?from=<id>` with the settings of an earlier
- * optimization) and one optimization with its trials at `/research/optimize/:id`. */
+/** Optimize (S-11, PC): every optimization of the Research period at `/research/optimize` and one optimization with its
+ * trials at `/research/optimize/:id`. An optimization starts in its alpha's Optimize tab: the old form address
+ * `/research/optimize/new` (`?alpha=<name>`, `?from=<id>`) leads there. */
 export function Optimize() {
   const { id } = useParams();
   const [params] = useSearchParams();
@@ -39,7 +37,7 @@ export function Optimize() {
   const from = params.get("from");
   let page;
   if (id === "new") {
-    page = <OptimizeForm key={`${from ?? ""}:${params.get("alpha") ?? ""}`} api={api} now={nowIso} from={from} alpha={params.get("alpha")} onNavigate={navigate} placement={placementWiring(navigate)} />;
+    page = <NewOptimizeRedirect api={api} alpha={params.get("alpha")} from={from} onNavigate={(address) => navigate(address, { replace: true })} />;
   } else if (id) {
     page = <OptimizeRun key={id} api={api} id={id} now={nowIso} onNavigate={navigate} />;
   } else if (from !== null && params.get("period") !== "custom") {
@@ -81,6 +79,11 @@ function OptimizeListPage() {
         "optimizations",
       )}
       onNavigate={(address, options) => navigate(address, { replace: options?.replace ?? false })}
+      periodChip={
+        period.kind === "quick" && period.id === "all"
+          ? null
+          : { label: `Period: ${periodLabel(period)}`, onRemove: () => navigate(withPeriod(`${location.pathname}${location.search}`, { kind: "quick", id: "all" }, ["page"])) }
+      }
     />
   );
 }

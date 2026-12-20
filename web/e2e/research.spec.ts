@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // Research (UX-08e) on the real server of `make web-e2e`: its temporary home holds the sample dataset and
@@ -14,6 +14,15 @@ async function newest(request: APIRequestContext, kind: string): Promise<string>
   const out = await (await cli(request, ["runs", "list", "--alpha", "sample_momentum", "--kind", kind, "--state", "succeeded", "--page-size", "1"])).json();
   expect(out.ok, JSON.stringify(out.error)).toBe(true);
   return (out.data as Listed).items[0]?.id ?? "";
+}
+
+/** The Optimize tab of an alpha folds its form under "Run optimize" once the alpha has optimizations: open it if closed. */
+async function openTheForm(page: Page) {
+  const toggle = page.getByRole("button", { name: "Run optimize" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await toggle.click();
+  }
 }
 
 test.beforeAll(async ({ request }) => {
@@ -79,6 +88,10 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   await expect(row).toContainText("sample_momentum");
   await expect(row).toContainText("Finished");
   await expect(row).toContainText(/-?\d+\.\d\d/);
+  // The period of Research is a chip of the bar; taking it off shows all time.
+  await page.getByRole("button", { name: "Period: Last 7 days, remove filter" }).click();
+  await expect(page).toHaveURL(/[?&]period=all/);
+  await expect(link).toBeVisible({ timeout: 30_000 });
   await link.click();
 
   await expect(page).toHaveURL(new RegExp(`/research/optimize/${id}$`));
@@ -90,26 +103,28 @@ test("the Optimize list shows an optimization with its best trial, and its page 
   await expect(page.getByText("Curves of the best 5 trials")).toBeVisible();
   await expect(page.getByRole("img", { name: /^Cumulative return of the best 5 trials/ })).toBeVisible({ timeout: 30_000 });
 
-  // Start again opens the form with these settings.
+  // Start again opens the Optimize tab of the alpha with these settings.
   await page.getByRole("button", { name: "Start again" }).click();
-  await expect(page).toHaveURL(new RegExp(`/research/optimize/new\\?alpha=sample_momentum&from=${id}$`));
-  await expect(page.getByRole("button", { name: /Start optimization/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/sample_momentum\\?tab=optimize&from=${id}$`));
+  await expect(page.getByText(`The settings of optimization ${id}. Change any of them, then Start.`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
 
-test("New optimize asks for an alpha and opens its settings", async ({ page }) => {
+test("New optimize asks for an alpha and opens its Optimize tab", async ({ page }) => {
   await page.goto("/research/optimize");
   await page.getByRole("button", { name: "New optimize" }).click();
   const dialog = page.getByRole("dialog", { name: "New optimize" });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   await dialog.getByRole("button", { name: "Open the settings" }).click();
-  await expect(page).toHaveURL(/\/research\/optimize\/new\?alpha=/);
-  await expect(page.getByRole("button", { name: /Start optimization/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/research\/alphas\/[^/?]+\?tab=optimize$/);
+  await openTheForm(page);
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
 test("Runs says a period holds no run and widens it", async ({ page }) => {
   await page.goto("/research/runs?period=custom&from=2020-01-01&to=2020-01-31");
   await expect(page.getByText(/^No runs in the range/)).toBeVisible({ timeout: 30_000 });
   await page.goto("/research/runs");
-  await expect(page.getByRole("region", { name: "Runs" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("table", { name: "Runs" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /Last 7 days/ })).toBeVisible();
 });
