@@ -165,18 +165,27 @@ afterEach(() => {
 });
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-const table = () => within(screen.getByRole("region", { name: "Audit trail" }));
+const table = () => within(screen.getByRole("table", { name: "Audit trail" }));
 /** The rows of the table, each as its cells' texts: Time, Account, Kind, Who, What. */
 const lines = () =>
   table()
     .getAllByRole("row")
     .slice(1)
-    .map((row) => [...(row as HTMLTableRowElement).cells].map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim()));
-const loaded = () => screen.findByRole("region", { name: "Audit trail" });
-const pick = (label: string, option: string) => {
-  fireEvent.click(screen.getByRole("combobox", { name: label }));
-  return screen.findByRole("option", { name: new RegExp(option) }).then((found) => fireEvent.click(found));
+    .map((row) =>
+      [...(row as HTMLTableRowElement).cells]
+        .filter((cell) => !cell.hasAttribute("data-menu"))
+        .map((cell) => (cell.textContent ?? "").replace(/\. Open the line of .*$/, "").replace(/\s+/g, " ").trim()),
+    );
+const loaded = () => screen.findByRole("table", { name: "Audit trail" });
+/** Choose a value of a field in the toolbar's Filter menu. */
+const pick = async (label: string, option: string) => {
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+  const group = await screen.findByRole("group", { name: label });
+  fireEvent.click(within(group).getByRole("menuitemcheckbox", { name: new RegExp(`^${option}`) }));
 };
+/** Open a line in the Audit line dialog, by its time. */
+const openLine = (time: string) => fireEvent.click(table().getByRole("button", { name: `Open the line of ${time}` }));
+const closeLine = () => fireEvent.click(within(screen.getByRole("dialog", { name: "Audit line" })).getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
 
 // -- the reads and the merge -------------------------------------------------------------------------------------------
 
@@ -252,11 +261,11 @@ describe("Logs", () => {
     expect(screen.queryByText(/total/i)).toBeNull();
   });
 
-  it("opens a row's details under it, and Open account goes to the account", async () => {
+  it("opens a line in the Audit line dialog, and Open account goes to the account", async () => {
     open("/trading/logs");
     await loaded();
     await waitFor(() => expect(lines()).toHaveLength(13));
-    fireEvent.click(table().getByRole("button", { name: /2026-12-10 09:00/ }));
+    openLine("2026-12-10 09:00");
     const refused = screen.getByText("ord-2").closest("dl") as HTMLElement;
     const details: [string, string][] = [["Client order id", "ord-2"], ["Order value", "20 USDT"], ["Price source", "Limit price"], ["Error", "ORDER_VALUE_CAP"], ["Who", "Kim's phone"], ["Account", "fake:a"]];
     for (const [label, value] of details) {
@@ -274,9 +283,11 @@ describe("Logs", () => {
     open("/trading/logs");
     await loaded();
     await waitFor(() => expect(lines()).toHaveLength(13));
-    fireEvent.click(table().getByRole("button", { name: /2026-12-10 10:00/ }));
+    openLine("2026-12-10 10:00");
     expect(screen.getByText("Reason")).toBeInTheDocument();
-    fireEvent.click(table().getByRole("button", { name: /2026-12-10 09:20/ }));
+    closeLine();
+    expect(screen.queryByRole("dialog", { name: "Audit line" })).toBeNull();
+    openLine("2026-12-10 09:20");
     expect(screen.getByText("crypto_core@3")).toBeInTheDocument();
     expect(screen.getByText("Effective from")).toBeInTheDocument();
   });
@@ -289,9 +300,11 @@ describe("Logs", () => {
     await waitFor(() => expect(lines()).toHaveLength(1));
     expect(screen.getByTestId("address")).toHaveTextContent("/trading/logs?kind=halt");
     await pick("Account", "fake:b");
-    await waitFor(() => expect(screen.getByText("No line matches.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("No line matches")).toBeInTheDocument());
     expect(screen.getByTestId("address")).toHaveTextContent("/trading/logs?kind=halt&account=fake%3Ab");
-    press("Clear filters");
+    expect(screen.getByRole("button", { name: "Kind: Halt, remove filter" })).toBeInTheDocument();
+    // The empty table's own Clear filters, after the one beside the filter chips.
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" }).at(-1) as HTMLElement);
     await waitFor(() => expect(lines()).toHaveLength(13));
     expect(screen.getByTestId("address")).toHaveTextContent(/^\/trading\/logs$/);
     cleanup();
@@ -307,7 +320,7 @@ describe("Logs", () => {
 
   it("says nothing has happened yet when no account has a line", async () => {
     open("/trading/logs", { logs: { "fake:a": (limit) => page([], limit, "fake:a"), "fake:b": (limit) => page([], limit, "fake:b") }, history: { "fake:a": () => none("fake:a"), "fake:b": () => none("fake:b") } });
-    expect(await screen.findByText("Nothing has happened yet.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing has happened yet")).toBeInTheDocument();
   });
 
   it("says there is no account yet", async () => {
@@ -348,7 +361,8 @@ describe("Logs", () => {
     open("/trading/logs");
     await loaded();
     await waitFor(() => expect(lines()).toHaveLength(13));
-    fireEvent.click(table().getByRole("button", { name: /2026-12-10 10:00/ }));
+    openLine("2026-12-10 10:00");
+    closeLine();
     await pick("Kind", "Halt");
     // The row's own button only goes to the account's page, which has reads of its own: they are not this screen's.
     const sent = [...pc.calls];
@@ -386,7 +400,8 @@ describe("Show 100 more", () => {
     await waitFor(() => expect(lines()).toHaveLength(100));
     for (const shown of [200, 300, 400, 500]) {
       press("Show 100 more");
-      await waitFor(() => expect(lines()).toHaveLength(shown), { timeout: 4000 });
+      // Past 200 rows the table draws the rows in view: its footer counts them all.
+      await waitFor(() => expect(screen.getByRole("group", { name: "Pages" })).toHaveTextContent(`${shown} rows`), { timeout: 4000 });
       await waitFor(() => expect(screen.queryByRole("button", { name: /Show 100 more/ }) === null || (screen.getByRole("button", { name: /Show 100 more/ }) as HTMLButtonElement).getAttribute("aria-busy") !== "true"));
     }
     expect(limitsOf("fake:big")).toEqual(["100", "200", "300", "400", "500"]);
@@ -437,7 +452,7 @@ describe("loading", () => {
     pc.hold["connectors log"] = trail.held;
     await waitFor(() => expect(count("connectors log")).toBeGreaterThan(0));
     expect(screen.getByRole("status", { name: "Loading logs" })).toBeInTheDocument();
-    expect(screen.queryByText("Nothing has happened yet.")).toBeNull();
+    expect(screen.queryByText("Nothing has happened yet")).toBeNull();
     trail.release();
     await loaded();
     expect(screen.queryByRole("status", { name: "Loading logs" })).toBeNull();
@@ -531,11 +546,10 @@ describe("every text of Logs has a Vietnamese entry", () => {
     await loaded();
     await waitFor(() => expect(lines()).toHaveLength(13));
     const seen = new Set<string>();
-    for (const row of table().getAllByRole("row").slice(1)) {
-      const toggle = within(row as HTMLElement).getAllByRole("button")[0] as HTMLElement;
-      fireEvent.click(toggle);
+    for (const time of lines().map((cells) => cells[0] ?? "")) {
+      openLine(time);
       for (const text of own(missing(textsOf(document.body)))) seen.add(text);
-      fireEvent.click(toggle);
+      closeLine();
     }
     expect([...seen]).toEqual([]);
   });
