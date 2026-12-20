@@ -55,3 +55,7 @@ vector_trading/webui/
 # Expo prebuild output: generated, never committed (Spec 30 5.9.4 point 1)
 /apps/mobile/android
 /apps/mobile/ios
+
+# host-local compose files: made from compose.harness.example.yaml, or written by hand
+compose.harness.yaml
+compose.override.yaml
