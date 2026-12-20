@@ -342,7 +342,7 @@ describe("operations pages", () => {
     noRawKeys();
   });
 
-  it("BotWorkspace translates its tabs, its buttons and the words of Enable and Disable", async () => {
+  it("BotWorkspace translates its tabs, its buttons and the words of Turn on", async () => {
     renderIn(
       "vi",
       <Routes><Route path="/agents/:id" element={<BotWorkspace />} /></Routes>,
@@ -352,9 +352,9 @@ describe("operations pages", () => {
     expect(await screen.findByRole("tab", { name: "Trang chủ" })).toBeTruthy();
     for (const name of [/^Phiên/, /^Lịch chạy/, /^Kỹ năng/, /^Cài đặt/]) expect(screen.getByRole("tab", { name }), String(name)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cài đặt" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Bật Helper" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Bật" })).toBeTruthy();
     expect(body()).toContain("Helper đang tắt");
-    expect(body()).toContain("Bật lại bằng nút Bật.");
+    expect(body()).toContain("Agent đang tắt không trò chuyện được và lịch chạy của nó không chạy.");
     expect(body()).not.toContain("is off");
     noRawKeys();
   });

@@ -7,9 +7,9 @@ import { DeviceProvider } from "../src/design/primitives";
 import { SkillsSection } from "../src/screens/bot-detail/SkillsSection";
 import type { SkillListRow, SkillsListData } from "../src/screens/bot-detail/skills";
 
-// The Skills tab of an agent (UX-08j, design agent-skills) over `bots skills list|show|delete` and `bots shared-skills`: each
-// state of the design (ready, loading, empty, error, large, filtered, install box, file open, confirm share, delete and
-// delete shared) as the PC answers it.
+// The Skills tab of an agent (UX-08j, UX11-35, design agent-skills) over `bots skills list|show|delete|enable|disable` and
+// `bots shared-skills`: each state of the design (ready, loading, empty, error, large, filtered, install box, file open,
+// confirm share, delete and delete shared, the switch, blocked, New, and the share the agent asked for) as the PC answers it.
 
 vi.setConfig({ testTimeout: 30_000 });
 beforeAll(() => configure({ asyncUtilTimeout: 5000 }));
@@ -86,7 +86,7 @@ describe("the Skills tab", () => {
     for (const name of ["All 4", "Own 1", "Shared 2", "Built in 1"]) {
       expect(screen.getByRole("radio", { name })).toBeInTheDocument();
     }
-    expect(screen.getByText("3 of 4 skills in use. Shared 2 of 50.")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3 skills on. Shared 2 of 50.")).toBeInTheDocument();
   });
 
   it("loading, then error with Try again", async () => {
@@ -199,5 +199,83 @@ describe("the Skills tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions of schedules" }));
     await screen.findByRole("menuitem", { name: /Copy name/ });
     expect(screen.queryByRole("menuitem", { name: /Delete/ })).toBeNull();
+  });
+
+  it("the switch turns a skill off for this agent with `bots skills disable`, and on again with `enable`", async () => {
+    let fees = true;
+    show((argv) => {
+      if (starts(argv, "bots", "skills", "disable") || starts(argv, "bots", "skills", "enable")) {
+        fees = argv[2] === "enable";
+        return ok({ bot_id: "analyst", name: "fees", enabled: fees, changed: true });
+      }
+      return starts(argv, "bots", "skills", "list") ? ok({ ...LIST, items: LIST.items.map((item) => (item.name === "fees" ? { ...item, enabled: fees } : item)) }) : undefined;
+    });
+    const list = await screen.findByRole("list", { name: "Skills" });
+    fireEvent.click(within(list).getByRole("switch", { name: "fees" }));
+    await waitFor(() => expect(callsOf("bots", "skills", "disable")).toHaveLength(1));
+    expect(callsOf("bots", "skills", "disable")[0]?.argv).toEqual(["bots", "skills", "disable", "--", "analyst", "fees"]);
+    expect(await screen.findByText("2 of 3 skills on. Shared 2 of 50.")).toBeInTheDocument();
+    expect(within(list).getByRole("switch", { name: "fees" })).not.toBeChecked();
+    fireEvent.click(within(list).getByRole("switch", { name: "fees" }));
+    await waitFor(() => expect(callsOf("bots", "skills", "enable")[0]?.argv).toEqual(["bots", "skills", "enable", "--", "analyst", "fees"]));
+    expect(await screen.findByText("3 of 3 skills on. Shared 2 of 50.")).toBeInTheDocument();
+  });
+
+  it("a refused switch goes back and says why", async () => {
+    show((argv) => (starts(argv, "bots", "skills", "disable") ? fail("BOT_INVALID", "skill 'fees' of bot 'analyst' not found") : undefined));
+    const list = await screen.findByRole("list", { name: "Skills" });
+    fireEvent.click(within(list).getByRole("switch", { name: "fees" }));
+    expect(await screen.findByText("skill 'fees' of bot 'analyst' not found")).toBeInTheDocument();
+    expect(within(list).getByRole("switch", { name: "fees" })).toBeChecked();
+  });
+
+  it("blocked: the reason in place of the description and a switch that stays off; New marks one the agent just wrote", async () => {
+    show((argv) =>
+      starts(argv, "bots", "skills", "list")
+        ? ok({ ...LIST, items: [skill("weekly-report", "own", { new: true }), skill("run-backtest", "builtin", { enabled: false, blocked_reason: "Cannot start runs: this agent only reads." })] })
+        : undefined,
+    );
+    const list = await screen.findByRole("list", { name: "Skills" });
+    expect(within(list).getByText("Cannot start runs: this agent only reads.")).toBeInTheDocument();
+    const blocked = within(list).getByRole("switch", { name: "run-backtest, not available" });
+    expect(blocked).toBeDisabled();
+    expect(blocked).not.toBeChecked();
+    expect(within(list).getByText("New")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 skills on. Shared 2 of 50.")).toBeInTheDocument();
+  });
+
+  it("the share the agent asked for: Share with all approves it, Deny says no", async () => {
+    const request = { id: "sr_1", bot_id: "analyst", skill: "weekly-note", action: "add", state: "pending", description: "Writes the weekly note.", requested_at: "2026-12-18T00:00:00Z" };
+    let pending = [request];
+    show((argv) => {
+      if (starts(argv, "bots", "shared-skills", "pending")) return ok({ items: pending, total: pending.length });
+      if (starts(argv, "bots", "shared-skills", "approve") || starts(argv, "bots", "shared-skills", "deny")) {
+        pending = [];
+        return ok({ ...request, state: argv[2] === "approve" ? "approved" : "denied" });
+      }
+      return undefined;
+    });
+    expect(await screen.findByText("Share this skill with all agents?")).toBeInTheDocument();
+    expect(screen.getByText("Asked by Analyst")).toBeInTheDocument();
+    expect(screen.getByText("Writes the weekly note.")).toBeInTheDocument();
+    expect(callsOf("bots", "shared-skills", "pending")[0]?.argv).toEqual(["bots", "shared-skills", "pending", "--bot", "analyst"]);
+    fireEvent.click(screen.getByRole("button", { name: "Share with all" }));
+    expect(await screen.findByText("weekly-note is shared with all agents")).toBeInTheDocument();
+    expect(callsOf("bots", "shared-skills", "approve")[0]?.argv).toEqual(["bots", "shared-skills", "approve", "--", "sr_1"]);
+    await waitFor(() => expect(screen.queryByText("Share this skill with all agents?")).toBeNull());
+  });
+
+  it("the delete the agent asked for, denied", async () => {
+    const request = { id: "sr_2", bot_id: "analyst", skill: "fees", action: "delete", state: "pending", requested_at: "2026-12-18T00:00:00Z" };
+    show((argv) => {
+      if (starts(argv, "bots", "shared-skills", "pending")) return ok({ items: callsOf("bots", "shared-skills", "deny").length > 0 ? [] : [request], total: 1 });
+      if (starts(argv, "bots", "shared-skills", "deny")) return ok({ ...request, state: "denied" });
+      return undefined;
+    });
+    expect(await screen.findByText("Delete this skill from all agents?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(await screen.findByText("The request for fees is denied")).toBeInTheDocument();
+    expect(callsOf("bots", "shared-skills", "deny")[0]?.argv).toEqual(["bots", "shared-skills", "deny", "--", "sr_2"]);
+    expect(callsOf("bots", "shared-skills", "approve")).toHaveLength(0);
   });
 });

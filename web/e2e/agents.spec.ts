@@ -1,9 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
-// The agents screens (UX-08j): the agent's page and its tabs in the address, Settings' harnesses each drawn with its own
-// mark and state, New session with a harness, the Skills tab's Install box and the confirm card of a shared skill, the
-// chat composer's slash menu, and the Agent Dock's width on the sidebar's separator. Everything runs on the real server;
+// The agents screens (UX-08j, UX11-34, UX11-35): the agent's page and its tabs in the address, the harness in its header,
+// Settings' inline form, New session with a harness, Sessions' search and Renew Home, the Skills tab's switch, Install box
+// and the confirm card of a shared skill, the Agents list, hiring and the avatar, the chat composer's slash menu, and the
+// Agent Dock's width on the sidebar's separator. Everything runs on the real server;
 // `make web-e2e` turns every harness off except a fake `claude`.
 
 // The bot the dock and chat specs talk to (fake claude); the page tests make their own bot and remove it after.
@@ -37,11 +38,12 @@ test.describe("the agent's page", () => {
     await clean(request);
   });
 
-  test("agents: five tabs in the address, Settings' harnesses with their marks, and New session with the one picked", async ({ page, request }) => {
+  test("agents: five tabs in the address, the harness in the header, Settings' inline form, and New session with the one picked", async ({ page, request }) => {
     await page.goto(`/agents/${AGENT}`);
     await expect(page.getByRole("heading", { name: AGENT_NAME, level: 1 })).toBeVisible();
     await expect(tabs(page).getByRole("tab")).toHaveText([/^Home/, /^Sessions/, /^Schedules/, /^Skills/, /^Settings/]);
-    await expect(page.getByRole("img", { name: "Answers with claude" })).toHaveAttribute("data-harness", "claude");
+    await expect(page.getByRole("button", { name: /^Harness: claude/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Needs you", level: 2 })).toBeVisible();
 
     for (const [name, tab] of [["Schedules", "schedules"], ["Skills", "skills"], ["Sessions", "sessions"], ["Settings", "settings"]] as const) {
       await tabs(page).getByRole("tab", { name: new RegExp(`^${name}`) }).click();
@@ -50,26 +52,43 @@ test.describe("the agent's page", () => {
     await tabs(page).getByRole("tab", { name: "Home" }).click();
     await expect(page).toHaveURL(new RegExp(`/agents/${AGENT}$`));
 
-    // Settings: every provider with its own mark; the fake claude is ready and the agent's own, the others are off.
+    // Settings: the inline form saves only what changed; Revert puts back what was typed.
     await page.goto(`/agents/${AGENT}?tab=settings`);
-    const harnesses = page.getByRole("list", { name: "Harnesses" });
-    const claude = harnesses.getByRole("listitem").filter({ has: page.locator('[data-harness="claude"]') });
-    await expect(claude.getByText("Its harness")).toBeVisible();
-    const codex = harnesses.getByRole("listitem").filter({ has: page.locator('[data-harness="codex"]') });
-    await expect(codex.getByText("Not available")).toBeVisible();
-    await expect(codex.getByRole("button", { name: /Use/ })).toHaveCount(0);
+    const what = page.getByRole("textbox", { name: "What it does" });
+    await what.fill("Checks the fees every week.");
+    await page.getByRole("button", { name: "Revert" }).click();
+    await expect(what).toHaveValue("");
+    await what.fill("Checks the fees every week.");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    expect((await data<{ description: string }>(request, ["bots", "show", "--", AGENT])).description).toBe("Checks the fees every week.");
 
-    // Sessions: New session lists the providers, the ones not ready cannot be picked, and claude starts a chat of the agent.
-    await page.goto(`/agents/${AGENT}?tab=sessions`);
+    // New session lists the harnesses, the ones not ready cannot be picked, and claude starts a session of the agent.
     // The page's button; the Agent Dock has a New session of its own.
-    await page.getByRole("tabpanel").getByRole("button", { name: "New session" }).click();
-    await expect(page.getByRole("menuitem", { name: /Codex/ })).toBeDisabled();
-    await expect(page.getByRole("menuitem", { name: /Codex/ })).toContainText("Not available: turned off in Settings");
-    await page.getByRole("menuitem", { name: /Claude/ }).click();
+    await page.getByRole("main").getByRole("button", { name: "New session" }).click();
+    await expect(page.getByRole("menuitem", { name: /codex/i })).toHaveAttribute("aria-disabled", "true");
+    await page.getByRole("menuitem", { name: /claude/i }).click();
     await expect(page).toHaveURL(/\/chat\?session=/);
     const id = new URL(page.url()).searchParams.get("session")!;
     const made = await data<{ session: { bot_id: string; harness: string } }>(request, ["chat", "sessions", "show", "--", id]);
     expect(made.session).toMatchObject({ bot_id: AGENT, harness: "claude" });
+  });
+
+  test("agents: Sessions searches the sessions and Renew Home starts a new Home after asking", async ({ page, request }) => {
+    const before = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
+    await page.goto(`/agents/${AGENT}?tab=sessions`);
+    const list = page.getByRole("list", { name: `Sessions of ${AGENT_NAME}` });
+    await expect(list.getByText("Home", { exact: true }).first()).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search sessions" }).fill("nothing like it");
+    await expect(page.getByText("No session matches")).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search sessions" }).fill("");
+
+    await page.getByRole("main").getByRole("button", { name: "Renew Home" }).click();
+    const ask = page.getByRole("dialog", { name: `Renew the Home session of ${AGENT_NAME}?` });
+    await ask.getByRole("button", { name: "Renew Home" }).click();
+    await expect(page.getByText(`The Home session of ${AGENT_NAME} is renewed.`)).toBeVisible();
+    const after = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", AGENT]);
+    expect(after.session.id).not.toBe(before.session.id);
   });
 
   test("agents: the Skills tab writes the install prompt, shares a skill after its card, and deletes the shared one after asking", async ({ page, request }) => {
@@ -77,6 +96,15 @@ test.describe("the agent's page", () => {
     await page.goto(`/agents/${AGENT}?tab=skills`);
     const list = page.getByRole("list", { name: "Skills" });
     await expect(list.getByText(SKILL, { exact: true }).first()).toBeVisible();
+
+    // The switch turns the skill off for this agent only.
+    const own = list.getByRole("switch", { name: SKILL });
+    await expect(own).toBeChecked();
+    await own.click();
+    await expect(own).not.toBeChecked();
+    await expect.poll(async () => (await data<{ items: { name: string; enabled: boolean }[] }>(request, ["bots", "skills", "list", AGENT])).items.find((item) => item.name === SKILL)?.enabled).toBe(false);
+    await own.click();
+    await expect(own).toBeChecked();
 
     // Install: a name, and the prompt to send to the agent.
     await page.getByRole("textbox", { name: "Skill name" }).fill("fee-check");

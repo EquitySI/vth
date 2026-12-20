@@ -17,6 +17,12 @@ export interface SkillListRow {
   source?: string | null;
   builtin?: boolean | null;
   overridden?: string | null;
+  /** On for this agent (`bots skills enable|disable`); missing from an older PC: on. */
+  enabled?: boolean | null;
+  /** Why the agent cannot have it on, word for word; null when it can. */
+  blocked_reason?: string | null;
+  /** The agent wrote it since the person last looked. */
+  new?: boolean | null;
 }
 
 export interface SkillsListData {
@@ -36,6 +42,20 @@ export interface SkillRow {
   problem: string | null;
   /** The source whose skill of the same name wins, or null when this one is used. */
   overridden: SkillSource | null;
+  enabled: boolean;
+  /** Why the agent cannot have it on, word for word; null when it can. */
+  blocked: string | null;
+  isNew: boolean;
+}
+
+/** A shared skill the agent asked to add or delete (`bots shared-skills pending --bot`): it waits for the person's yes. */
+export interface ShareRequest {
+  id: string;
+  bot_id: string;
+  skill: string;
+  action: "add" | "delete";
+  description?: string | null;
+  requested_at: string;
 }
 
 const SOURCES: readonly SkillSource[] = ["own", "shared", "builtin"];
@@ -53,6 +73,9 @@ export function skillRows(data: SkillsListData): SkillRow[] {
       source,
       problem: item.valid ? null : (item.problem ?? "The SKILL.md cannot be read."),
       overridden: hidden ? (winnerOf(item.overridden) ?? "own") : null,
+      enabled: item.enabled ?? true,
+      blocked: item.blocked_reason ?? null,
+      isNew: item.new === true,
     };
   };
   return [...data.items.map((item) => row(item, false)), ...(data.hidden ?? []).map((item) => row(item, true))];
@@ -152,6 +175,10 @@ export interface SkillCounts {
   builtin: number;
   /** How many the agent uses: readable and not hidden by another. */
   used: number;
+  /** How many of the ones it can use are switched on, readable and not blocked. */
+  on: number;
+  /** The ones it can use: not hidden by another. */
+  usable: number;
 }
 
 export function skillCounts(rows: readonly SkillRow[]): SkillCounts {
@@ -161,13 +188,15 @@ export function skillCounts(rows: readonly SkillRow[]): SkillCounts {
     shared: rows.filter((row) => row.source === "shared").length,
     builtin: rows.filter((row) => row.source === "builtin").length,
     used: rows.filter((row) => row.problem === null && row.overridden === null).length,
+    on: rows.filter((row) => row.overridden === null && row.enabled && row.blocked === null && row.problem === null).length,
+    usable: rows.filter((row) => row.overridden === null).length,
   };
 }
 
-/** The line under the heading: how many the agent uses, and how many of the shared limit are taken. */
+/** The line under the heading: how many are on, and how many of the shared limit are taken. */
 export function countsLine(counts: SkillCounts, sharedTotal: number | null): string {
-  const used = `${counts.used} of ${counts.all} ${counts.all === 1 ? "skill" : "skills"} in use.`;
-  return sharedTotal === null ? used : `${used} Shared ${sharedTotal} of ${SHARED_LIMIT}.`;
+  const on = `${counts.on} of ${counts.usable} ${counts.usable === 1 ? "skill" : "skills"} on.`;
+  return sharedTotal === null ? on : `${on} Shared ${sharedTotal} of ${SHARED_LIMIT}.`;
 }
 
 /** A name a skill folder can have: lower case words with hyphens. */

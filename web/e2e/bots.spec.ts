@@ -62,13 +62,14 @@ test("bots: New agent asks no id, the agent's page edits the profile and a memor
   expect(made).toMatchObject({ name: "Scout E2E" });
   await data(request, ["bots", "move", "--department", DEPARTMENT, "--", BOT]);
 
-  // Settings: the profile and the memory index, each written with its own command.
-  const settings = page.getByRole("button", { name: "Settings", exact: true });
-  await expect(settings).toBeEnabled();
-  await settings.click();
+  // Settings, Profile, Edit: the profile and the memory index, each written with its own command.
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Profile" }).click();
+  await page.getByRole("button", { name: /^Edit/ }).first().click();
   // The dock's dialog: one Settings dialog for the page and the dock.
   const popup = page.getByRole("dialog");
   await expect(popup.getByRole("heading", { name: "Bot settings: Scout E2E" })).toBeVisible();
+  await popup.getByRole("tab", { name: "General" }).click();
   await expect(popup.getByTestId("config-template")).toBeVisible();
   await popup.getByRole("tab", { name: "AGENTS.md" }).click();
   const agents = popup.getByRole("textbox", { name: "AGENTS.md" });
@@ -97,11 +98,12 @@ test("bots: New agent asks no id, the agent's page edits the profile and a memor
   await page.goto(`/agents/${BOT}?tab=instructions`);
   await expect(page).toHaveURL(new RegExp(`/agents/${BOT}\\?tab=profile$`));
 
-  // Disable and Enable turn the bot off and on from its page.
-  await page.getByRole("button", { name: "Disable Scout E2E" }).click();
+  // "..." Turn off, and the notice's Turn on, turn the agent off and on from its page.
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: /Turn off/ }).click();
   await expect(page.getByText("Scout E2E is off")).toBeVisible();
   expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", BOT])).enabled).toBe(false);
-  await page.getByRole("button", { name: "Enable Scout E2E" }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(page.getByText("Scout E2E is off")).toHaveCount(0);
   expect((await data<{ enabled: boolean }>(request, ["bots", "show", "--", BOT])).enabled).toBe(true);
 
@@ -130,7 +132,7 @@ test("bots: a turned-off agent says Off in the table, and Turn on from its row m
 test("bots: Chat on a new bot opens that bot's own Home chat, never the chat of another bot", async ({ page, request }) => {
   await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
   await page.goto(`/agents/${BOT}`);
-  await expect(page.getByText("No chat yet. Its Home chat starts when you first talk to it.")).toBeVisible();
+  await expect(page.getByText("No session yet. Its Home session starts when you first talk to it.")).toBeVisible();
 
   await page.getByRole("button", { name: "Chat with Scout E2E" }).click();
 
@@ -222,10 +224,10 @@ for (const { locale, close, dialogClose } of [
   test(`bots: the Settings dialog has one button named Close (${locale})`, async ({ page, request }) => {
     await data(request, ["bots", "create", "--name", "Scout E2E", "--department", DEPARTMENT]);
     await page.addInitScript((value) => localStorage.setItem("vt-locale", value), locale);
-    await page.goto(`/agents/${BOT}`);
-    await page.getByRole("button", { name: locale === "en" ? "Settings" : "Cài đặt", exact: true }).click();
+    await page.goto(`/agents/${BOT}?tab=profile`);
+    await page.getByRole("button", { name: locale === "en" ? /^Edit/ : /^Sửa/ }).first().click();
     const popup = page.getByRole("dialog");
-    await expect(popup.getByTestId("config-template")).toBeVisible();
+    await expect(popup.getByRole("textbox").first()).toBeVisible();
     await expect(popup.getByRole("button", { name: close, exact: true })).toHaveCount(1);
     await expect(popup.getByRole("button", { name: dialogClose, exact: true })).toHaveCount(1);
     await popup.getByRole("button", { name: dialogClose, exact: true }).click();
