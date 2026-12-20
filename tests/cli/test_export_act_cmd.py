@@ -222,6 +222,38 @@ def test_an_account_without_max_order_value(pbt: Callable[..., Out]) -> None:
     assert failed(grant(pbt, "--json"), "ACT_INVALID")["details"]["field"] == "max_order_value"
 
 
+def test_a_grant_in_another_currency_than_the_caps_is_refused(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    add_account(pbt, caps=False)
+    ok(
+        pbt(
+            "connectors", "enable", "fake:main", "--max-order-value", "5000", "--caps-currency",
+            "EUR", "--json",
+        )
+    )  # fmt: skip
+    make_key(pbt)
+    error = failed(grant(pbt, "--json"), "ACT_INVALID")
+    assert error["details"]["field"] == "caps_currency"
+    assert "quoted in USDT, not in the account's caps currency EUR" in error["message"]
+    assert not act_db_path(home).exists()
+
+
+def test_a_grant_on_caps_without_a_currency_is_refused(
+    ready: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = export_act._account_and_instruments
+
+    def without_currency(env: Any, account: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        view, listed = read(env, account)
+        return {**view, "caps_currency": None}, listed
+
+    monkeypatch.setattr(export_act, "_account_and_instruments", without_currency)
+    error = failed(grant(ready, "--json"), "ACT_INVALID")
+    assert error["details"]["field"] == "caps_currency"
+    assert not act_db_path(home).exists()
+
+
 def test_a_live_account_is_refused(pbt: Callable[..., Out], home: Path) -> None:
     add_account(pbt, env="live")
     make_key(pbt)

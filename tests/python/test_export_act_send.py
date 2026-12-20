@@ -259,6 +259,23 @@ def state(ctx: Ctx, proposal_id: str) -> str:
 
 
 @sync
+async def test_a_grant_on_the_service_view_in_another_currency_is_refused(
+    tmp_path: Path,
+) -> None:
+    ctx = Ctx(tmp_path)
+    for currency in ("EUR", None):
+        with pytest.raises(ActRefused) as info:
+            await ready(ctx, caps={"caps_currency": currency})
+        assert (info.value.code, info.value.details) == ("ACT_INVALID", {"field": "caps_currency"})
+        assert ctx.store.grants(include_inactive=True) == []
+        async with ctx.service() as svc:
+            await svc.remove_account(ACCOUNT)
+    assert not ctx.store.path.exists()
+    assert ctx.requests() == []
+    assert ctx.orders() == {}
+
+
+@sync
 async def test_1_a_dry_run_grant_ends_checked_and_sends_nothing(tmp_path: Path) -> None:
     ctx = Ctx(tmp_path)
     await ready(ctx, mode="dry-run")

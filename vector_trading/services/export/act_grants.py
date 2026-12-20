@@ -83,6 +83,19 @@ def account_cap(caps: Mapping[str, Any], name: str) -> Decimal | None:
     return value
 
 
+def caps_currency(caps: Mapping[str, Any]) -> str:
+    """The currency the account caps are amounts in (Spec 33 D8). The caps of an account
+    without one have no currency, so no grant limit can be checked against them."""
+    currency = caps.get("caps_currency")
+    if not isinstance(currency, str) or not CURRENCY_RE.fullmatch(currency):
+        raise invalid(
+            "the account has no caps_currency, so its caps have no currency; set it with "
+            "'vth connectors enable <account> --max-order-value N --caps-currency C' first",
+            field="caps_currency",
+        )
+    return currency
+
+
 def above_cap(name: str, asked: Any, cap: Any) -> ActRefused:
     return ActRefused(
         "ACT_ABOVE_ACCOUNT_CAP",
@@ -173,6 +186,7 @@ def grant_values(
             "the account has no max_order_value; set one with 'vth connectors add' first",
             field="max_order_value",
         )
+    currency = caps_currency(caps)
     if mode not in MODES:
         raise invalid("mode must be dry-run or send", field="mode")
     int_in("expires_hours", expires_hours, 1, GRANT_MAX_HOURS)
@@ -180,6 +194,13 @@ def grant_values(
     int_in("max_orders_per_day", max_orders_per_day, 1, 10**9)
     order_value = limit_decimal("max_order_value", max_order_value)
     notional = limit_decimal("max_notional_per_day", max_notional_per_day)
+    checked_symbols, quote = check_symbols(symbols)
+    if quote != currency:
+        raise invalid(
+            f"the symbols are quoted in {quote}, not in the account's caps currency "
+            f"{currency}; nothing is converted, so the caps cannot bound this grant",
+            field="caps_currency",
+        )
     not_above(order_value, account_value, "max_order_value")
     per_day = caps.get("max_orders_per_day")
     if per_day is not None and max_orders_per_day > int(per_day):
@@ -187,7 +208,6 @@ def grant_values(
     account_notional = account_cap(caps, "max_notional_per_day")
     if account_notional is not None:
         not_above(notional, account_notional, "max_notional_per_day")
-    checked_symbols, quote = check_symbols(symbols)
     return GrantValues(order_value, notional, checked_symbols, quote, check_tifs(tifs))
 
 
