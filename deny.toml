@@ -10,15 +10,16 @@ all-features = true
 ignore = []
 
 [licenses]
-# Exactly the licences today's trees need: the workspace tree needs every entry but MPL-2.0,
-# which only the desktop app's tree (apps/desktop/src-tauri) needs. A crate under any other
-# licence fails the check.
+# Exactly the licences today's trees need: the workspace tree needs every entry but
+# CDLA-Permissive-2.0 and MPL-2.0, which only the desktop app's tree (apps/desktop/src-tauri)
+# needs. A crate under any other licence fails the check.
 # A crate under an `OR` expression passes when one of its choices is listed here.
 allow = [
     "Apache-2.0", # polars-arrow, sqlparser (Apache-2.0 only)
     "Apache-2.0 WITH LLVM-exception", # target-lexicon, ar_archive_writer
     "BSD-3-Clause", # subtle, snap, brotli
     "BSL-1.0", # xxhash-rust
+    "CDLA-Permissive-2.0", # desktop app only, unmodified: webpki-root-certs (via rustls-platform-verifier, reqwest, tauri, tauri-plugin-updater)
     "ISC", # ring, rustls-webpki, untrusted
     "MIT", # the workspace crates, polars-arrow, brotli
     "MPL-2.0", # desktop app only, unmodified: cssparser, cssparser-macros, dtoa-short, selectors, option-ext
