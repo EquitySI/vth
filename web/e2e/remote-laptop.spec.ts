@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 // The main's Devices screen makes an operator code (Pair a new device, the kind Laptop); a second browser context (the laptop, its own cookie jar) opens
 // the remote address, gets the pairing page, compares the fingerprint (They differ sends nothing; They match opens the
 // form), types the code, ends on the paired page and opens the workspace. The token lives in an HttpOnly
-// cookie no script reads; every gateway call carries X-Requested-By; the operator scope refuses live trading and
+// cookie no script reads; every gateway call carries X-Requested-By; the top bar reads "Remote of e2e-main" and the
+// schedules page "Runs on the main only"; the operator scope refuses live trading and
 // device management; without the cookie every route family is 401; revoking on the main sends the laptop back to
 // the sign-in page. Both servers' web requests go to a closed port, so nothing leaves this computer.
 
@@ -181,6 +182,15 @@ test("the main pairs a laptop on Devices; the laptop types the code and gets the
   await page.getByRole("link", { name: "Open e2e-main" }).click();
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).pathname).toBe("/");
+  // The top bar says this window is a remote of the main (UX11-25), read from `/remote/me` on the laptop's cookie, and
+  // the schedules page says it runs on the main only.
+  await expect(page.getByRole("link", { name: "Remote of e2e-main" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-stale]")).toHaveCount(0);
+  await page.getByRole("link", { name: "Schedules" }).first().click();
+  await expect(page.getByRole("button", { name: "Runs on the main only" })).toBeVisible({ timeout: 30_000 });
+  const me = sent.find((one) => new URL(one.url).pathname === "/api/v1/remote/me");
+  expect(me?.headers["x-requested-by"]).toBe("vth-web");
+  expect(me?.headers.authorization).toBeUndefined();
   const isGateway = (one: { url: string }) => new URL(one.url).pathname.startsWith("/api/v1/cli");
   await expect.poll(() => sent.filter(isGateway).length, { timeout: 30_000 }).toBeGreaterThan(0);
   const fromUi = sent.filter(isGateway);

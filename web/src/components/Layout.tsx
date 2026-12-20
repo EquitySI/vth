@@ -16,6 +16,7 @@ import { withBusy } from "../screens/workspace/sidebar";
 import { NowProvider } from "../screens/shared/clock";
 import { PeriodControl } from "../screens/research-home/PeriodControl";
 import { WorkspaceView } from "../screens/workspace/WorkspaceView";
+import { useMainLinkWatch } from "../screens/workspace/mainLink";
 import { usePluginsAvailable } from "../plugins/available";
 import { useJobRows, useRefreshWhenJobsFinish } from "./JobsTray";
 import { UpdateDialog } from "./UpdateDialog";
@@ -58,6 +59,8 @@ function Workspace() {
   const navigate = useNavigate();
   const address = `${location.pathname}${location.search}`;
   const { shell, failures, bots, retry } = useShell();
+  // The one watcher of the link to the main (UX11-25): the chip, the banner and the actions that need the main.
+  const mainLink = useMainLinkWatch();
   const jobs = useJobRows();
   useRefreshWhenJobsFinish();
   const [sidebar, onSidebar] = useSidebar();
@@ -183,6 +186,17 @@ function Workspace() {
           onOpen={open}
           onPalette={() => setPaletteOpen(true)}
           onRetry={retry}
+          node={mainLink.node}
+          onLinkRetry={mainLink.retry}
+          linkBack={mainLink.back}
+          onLinkBackDismiss={mainLink.dismissBack}
+          onLinkRefresh={() => {
+            mainLink.dismissBack();
+            void qc.invalidateQueries();
+          }}
+          // A laptop's browser pairs again on the main's sign-in page; the desktop app on Devices.
+          onPairAgain={() => (isDesktop() ? open("/devices") : window.location.reload())}
+          onUpdateApp={() => open("/settings")}
         >
           {/* The page is the window's main landmark; the box itself adds nothing to the layout. */}
           <main className="contents">

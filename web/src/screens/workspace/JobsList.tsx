@@ -1,12 +1,13 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { JobRow } from "../../design/contract/workspace";
-import { Notice, PopoverList, PopoverNote, PopoverRow, Skeleton, Text, type PopoverRowProps } from "../../design/primitives";
+import { CellLink, CellText, DataTable, Notice, PopoverNote, Skeleton, StatusChip, Text, type DataColumn, type StatusTone } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
 
-// The jobs of the PC (Spec 16 section 18.25), in the popover of the top bar's Jobs button.
+// The jobs of the PC (Spec 16 section 18.25), in the popover of the top bar's Jobs button: a table of the job, its
+// state, its progress or why it ended, and Cancel or Open.
 
-const STATE: Record<JobRow["state"], PopoverRowProps["state"]> = {
+const STATE: Record<JobRow["state"], { word: string; tone: StatusTone }> = {
   queued: { word: "Queued", tone: "muted" },
   running: { word: "Running", tone: "info" },
   succeeded: { word: "Done", tone: "success" },
@@ -59,25 +60,39 @@ export function JobsList({ state, fresh = [], onOpen, onCancel, onRetry }: JobsL
       </PopoverNote>
     );
   }
-  return (
-    <PopoverList label="Jobs">
-      {state.data.map((job) => (
-        <PopoverRow
-          key={job.id}
-          title={job.label}
-          state={STATE[job.state]}
-          detail={jobDetail(job, now)}
-          progress={job.state === "running" ? job.progress / 100 : undefined}
-          fresh={fresh.includes(job.id)}
-          action={
-            job.state === "running" || job.state === "queued"
-              ? { label: "Cancel", context: job.label, onPress: () => onCancel(job.id) }
-              : job.link
-                ? { label: "Open", context: job.label, onPress: () => onOpen(job.link ?? "/") }
-                : undefined
-          }
-        />
-      ))}
-    </PopoverList>
-  );
+  const columns: DataColumn<JobRow>[] = [
+    { id: "job", label: "Job", priority: 1, minWidth: 150, primary: true, title: (job) => job.label, render: (job) => <CellText strong>{job.label}</CellText> },
+    {
+      id: "state",
+      label: "State",
+      priority: 1,
+      width: 130,
+      render: (job) => <StatusChip label={fresh.includes(job.id) ? `New · ${STATE[job.state].word}` : STATE[job.state].word} tone={STATE[job.state].tone} />,
+    },
+    {
+      id: "detail",
+      label: "Progress",
+      priority: 2,
+      width: 180,
+      title: (job) => jobDetail(job, now),
+      render: (job) => <CellText tone={job.error ? "danger" : "muted"}>{jobDetail(job, now)}</CellText>,
+    },
+    {
+      id: "action",
+      label: "Action",
+      priority: 1,
+      width: 84,
+      render: (job, cell) =>
+        job.state === "running" || job.state === "queued" ? (
+          <CellLink label={`Cancel ${job.label}`} tab={cell.tab} onPress={() => onCancel(job.id)}>
+            Cancel
+          </CellLink>
+        ) : job.link ? (
+          <CellLink label={`Open ${job.label}`} tab={cell.tab} onPress={() => onOpen(job.link ?? "/")}>
+            Open
+          </CellLink>
+        ) : null,
+    },
+  ];
+  return <DataTable label="Jobs" columns={columns} rows={state.data} rowKey={(job) => job.id} fresh={(job) => fresh.includes(job.id)} footer={{ total: state.data.length, noun: "jobs" }} />;
 }

@@ -1,7 +1,7 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { Job, MainLink, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
 import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Notice, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
-import { JobStateChip, MainLinkBanner, WorkerStateChip } from "./parts";
+import { JobStateChip, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatDateTime, plural } from "../shared/format";
@@ -35,7 +35,7 @@ export interface WorkerDetailViewProps {
   onAdd: () => void;
   onWorkers: () => void;
   onRetry: () => void;
-  /** The page's link to its main; left out, it answers. */
+  /** The page's link to its main; left out, it answers. While it does not, the shell's banner says so and the page draws no error of its own. */
   link?: MainLink | undefined;
 }
 
@@ -47,7 +47,6 @@ export function WorkerDetailView(props: WorkerDetailViewProps) {
     return (
       <Screen title="Worker" subtitle="Reading the worker" back={back}>
         <Stack gap={3}>
-          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onRetry} /> : null}
           <Skeleton label="Loading the worker" shape="detail" slow={state.slow} />
           <Skeleton label="Loading its readiness" shape="table" rows={6} slow={state.slow} />
         </Stack>
@@ -57,9 +56,7 @@ export function WorkerDetailView(props: WorkerDetailViewProps) {
   if (!data) {
     return (
       <Screen title="Worker" back={back}>
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
-        ) : (
+        {props.link && props.link.state !== "connected" ? null : (
           <Notice tone="danger" title="The worker did not load" action={{ label: "Try again", onPress: props.onRetry }}>
             {state.error?.message ?? "The main did not answer."}
           </Notice>
@@ -92,9 +89,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
   return (
     <Screen title={worker.name} subtitle={`Worker at ${worker.url}, paired ${formatAgo(worker.paired_at, now)}`} back={{ label: "Workers", onPress: props.onWorkers }} aside={aside}>
       <Stack gap={3}>
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onRetry} />
-        ) : props.state.stale && props.state.error ? (
+        {props.link && props.link.state !== "connected" ? null : props.state.stale && props.state.error ? (
           <Notice tone="warning" title="The worker could not be read again" action={{ label: "Try again", onPress: props.onRetry }}>
             {`${props.state.error.message} Showing what was read ${formatAgo(props.state.fetched_at, now)}.`}
           </Notice>
