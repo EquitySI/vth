@@ -359,8 +359,9 @@ Where today's output differs from the M1 design of this table:
   `false` otherwise. `vt.backtest.v1` has `equity_curve`, at most 500 `[datetime, equity,
   drawdown]` points with the first and last kept; `vth runs series ID --what equity` gives the
   whole curve. A stop event has `symbol`, `reason`, `price` and `level`.
-- `vt.optimize.v1` holds the overfitting summary in `summary`; it has no top-level `alpha`,
-  `profile`, `objective`, `split`, `combinations` or `eligible`.
+- `vt.optimize.v1` holds the overfitting summary in `summary`. Beside it are `alpha`,
+  `objective`, `in_sample_only`, `label` and `failed` (the combinations that raised); it has no
+  top-level `profile`, `split`, `combinations` or `eligible`.
 - An item of `vt.runs.list.v1` is the stored run: `created` instead of `created_at`, `kind` is
   `backtest` (also a book run), `optimization`, `compare`, `strategy_fit` or `strategy_holdout`
   ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.2), and an optimization keeps its summary
