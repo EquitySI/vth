@@ -1,17 +1,15 @@
-import type { AddErrorDetail, AddErrorKind, Worker } from "../../design/contract/workers";
+import type { AddErrorDetail, AddErrorKind, Worker, WorkerProbe } from "../../design/contract/workers";
 import { AddWorkerError } from "../../design/contract/workers";
 import { plural } from "../shared/format";
-import { ONLY_AT_MAIN, ONLY_AT_MAIN_WHY } from "./workers";
+import { NAME_MAX, nameProblem } from "./ask";
+import { ONLY_AT_MAIN, ONLY_AT_MAIN_WHY, RESET_ID_COMMAND, UPDATE_COMMAND } from "./workers";
 
 // Add worker (UX-10), pure: four steps and done. 1 On the worker: `vth nodes pair-code` prints its address, its
-// fingerprint and a code. 2 On this main: the address, the code and the fingerprint as the worker's console shows them.
-// 3 Compare the fingerprint typed here with the one on the console, group by group: They differ goes back to type it
-// again. 4 Scope, then Add: `vth nodes add` dials the worker, trusts only a certificate with that fingerprint, pairs with
-// the code and keeps the token. A worker that answers with another fingerprint is refused and nothing is stored.
-//
-// The design checked the worker's identity before Add (`nodes add --check`); `nodes add` pairs in one call, so the
-// fingerprint is compared before it is sent and the main checks it again on the wire. The name is the worker's host
-// name: no command names or renames a worker yet.
+// fingerprint and a code. 2 On this main: the address, the code and the fingerprint as the worker's console shows them,
+// then Check: `vth nodes add --check` dials only that address, trusts only a certificate with that fingerprint, and reads
+// who answered and how long the code lasts. Nothing is stored. 3 Compare the fingerprint with the one on the worker's
+// console, group by group: They differ stops the flow. 4 Scope and name, then Add: `vth nodes add --name` pairs with the
+// code and keeps the token. The code answers say why it was refused, with the tries left or the seconds to wait.
 
 export type AddStep = "worker" | "main" | "compare" | "scope" | "done";
 
@@ -19,7 +17,7 @@ export const ADD_STEPS: readonly { id: Exclude<AddStep, "done">; label: string }
   { id: "worker", label: "On the worker" },
   { id: "main", label: "On this main" },
   { id: "compare", label: "Compare the fingerprint" },
-  { id: "scope", label: "Scope" },
+  { id: "scope", label: "Scope and name" },
 ];
 
 export interface AddFailure {
@@ -36,7 +34,11 @@ export interface AddModel {
   code: string;
   /** As the worker's console shows it: 64 hex digits, colons allowed. */
   fingerprint: string;
-  /** The person said the fingerprints differ: back to typing it. */
+  /** What the main calls it: its host name unless changed. */
+  name: string;
+  /** Who answered at the address with that fingerprint (Check); null before. */
+  probe: WorkerProbe | null;
+  /** The person said the fingerprints differ: the flow stops, nothing was stored. */
   differs: boolean;
   failure: AddFailure | null;
   /** A press found a field empty or malformed. */
@@ -44,7 +46,7 @@ export interface AddModel {
   added: Worker | null;
 }
 
-export const INITIAL_ADD: AddModel = { step: "worker", url: "", code: "", fingerprint: "", differs: false, failure: null, tried: false, added: null };
+export const INITIAL_ADD: AddModel = { step: "worker", url: "", code: "", fingerprint: "", name: "", probe: null, differs: false, failure: null, tried: false, added: null };
 
 export type AddAction =
   | { type: "next" }
@@ -52,15 +54,17 @@ export type AddAction =
   | { type: "url"; text: string }
   | { type: "code"; text: string }
   | { type: "fingerprint"; text: string }
+  | { type: "name"; text: string }
   | { type: "attempt" }
-  | { type: "checked" }
+  | { type: "checked"; probe: WorkerProbe }
   | { type: "failed"; failure: AddFailure }
   | { type: "match" }
   | { type: "differ" }
   | { type: "added"; worker: Worker }
   | { type: "restart" };
 
-const FIX_ON_MAIN: ReadonlySet<AddFailure["kind"]> = new Set(["CODE_WRONG", "CODE_EXPIRED", "RATE_LIMITED", "UNREACHABLE"]);
+/** Refusals fixed by typing on step 2: a code to read again or make anew, an address, a wait. */
+const FIX_ON_MAIN: ReadonlySet<AddFailure["kind"]> = new Set(["CODE_WRONG", "CODE_USED", "CODE_EXPIRED", "RATE_LIMITED", "UNREACHABLE"]);
 
 export function addReducer(model: AddModel, action: AddAction): AddModel {
   switch (action.type) {
@@ -71,7 +75,7 @@ export function addReducer(model: AddModel, action: AddAction): AddModel {
         return { ...model, step: "worker", failure: null, tried: false };
       }
       if (model.step === "compare") {
-        return { ...model, step: "main", differs: false, failure: null };
+        return { ...model, step: "main", probe: null, differs: false, failure: null };
       }
       if (model.step === "scope") {
         return { ...model, step: "compare", failure: null };
@@ -82,18 +86,20 @@ export function addReducer(model: AddModel, action: AddAction): AddModel {
     case "code":
       return { ...model, code: formatCode(action.text), failure: model.failure?.kind === "RATE_LIMITED" ? model.failure : null };
     case "fingerprint":
-      return { ...model, fingerprint: action.text, differs: false, failure: null };
+      return { ...model, fingerprint: action.text, failure: model.failure?.kind === "RATE_LIMITED" ? model.failure : null };
+    case "name":
+      return { ...model, name: action.text, failure: model.failure?.kind === "NAME_TAKEN" ? null : model.failure };
     case "attempt":
       return { ...model, tried: true };
     case "checked":
-      return { ...model, step: "compare", failure: null, tried: false, differs: false };
+      return { ...model, step: "compare", probe: action.probe, name: model.name || action.probe.hostname, failure: null, tried: false, differs: false };
     case "failed":
       // A code or an address to fix is typed on step 2: go back there with the refusal.
       return FIX_ON_MAIN.has(action.failure.kind) ? { ...model, step: "main", failure: action.failure } : { ...model, failure: action.failure };
     case "match":
-      return model.step === "compare" ? { ...model, step: "scope" } : model;
+      return model.step === "compare" && model.probe && !model.differs ? { ...model, step: "scope" } : model;
     case "differ":
-      return model.step === "compare" ? { ...model, step: "main", differs: true } : model;
+      return model.step === "compare" ? { ...model, differs: true } : model;
     case "added":
       return { ...model, step: "done", added: action.worker, failure: null };
     case "restart":
@@ -145,10 +151,22 @@ export function groupedFingerprint(text: string): string {
   return (plainFingerprint(text).toUpperCase().match(/.{1,2}/g) ?? []).join(":");
 }
 
-/** Whether Next may be pressed: the three fields well formed and no limit running. */
-export function canCheck(model: AddModel): boolean {
-  return urlProblem(model.url) === null && codeProblem(model.code) === null && fingerprintProblem(model.fingerprint) === null && model.failure?.kind !== "RATE_LIMITED";
+/** Whether a rate limit still runs: `lockLeft` is the seconds left on it, counted by the page. */
+export function limited(model: AddModel, lockLeft: number | null): boolean {
+  return model.failure?.kind === "RATE_LIMITED" && (lockLeft === null || lockLeft > 0);
 }
+
+/** Whether Check may be pressed: the three fields well formed and no limit running. */
+export function canCheck(model: AddModel, lockLeft: number | null = null): boolean {
+  return urlProblem(model.url) === null && codeProblem(model.code) === null && fingerprintProblem(model.fingerprint) === null && !limited(model, lockLeft);
+}
+
+/** Why the name cannot be kept, or null. */
+export function addNameProblem(model: AddModel): string | null {
+  return nameProblem(model.name, []);
+}
+
+export { NAME_MAX };
 
 /** The stepper's states: done, current, next. */
 export function stepStates(model: AddModel): { id: string; label: string; state: "done" | "current" | "todo" }[] {
@@ -172,15 +190,31 @@ export interface FailureWords {
   lines: readonly string[];
   /** The flow cannot go on from here: a new code or another worker is needed. */
   stop: boolean;
+  /** The next step as a command to copy, and where it runs. */
+  next?: { where: string; command: string } | undefined;
 }
 
 /** Each refusal in words: what happened, what to do, and which side must act. */
 export function failureWords(failure: AddFailure, url: string, mainName: string): FailureWords {
   const detail = failure.detail;
   switch (failure.kind) {
+    case "CODE_USED":
+      return {
+        title: "The code was used already",
+        body: "A code works once. Make a new one at the worker's console with vth nodes pair-code, then type it here.",
+        lines: [],
+        stop: false,
+      };
+    case "NAME_TAKEN":
+      return {
+        title: "That name is taken",
+        body: "Two workers of this main never share a name: it names the worker in lists, placement lines and vth nodes. Type another name.",
+        lines: [],
+        stop: false,
+      };
     case "CODE_WRONG":
       return {
-        title: "The code is wrong, used or expired",
+        title: detail.attempts_left === undefined ? "The code is wrong, used or expired" : "The code is wrong",
         body:
           detail.attempts_left === undefined
             ? "Read the code again on the worker's console, or make a new one there with vth nodes pair-code. A few wrong codes in a row stop the worker taking codes for a while."
@@ -191,7 +225,7 @@ export function failureWords(failure: AddFailure, url: string, mainName: string)
     case "RATE_LIMITED":
       return {
         title: "Too many wrong codes",
-        body: `The main takes a code again in ${detail.retry_after ?? 60} s. The limit keeps a code from being guessed.`,
+        body: `The worker takes a code again in ${detail.retry_after ?? 60} s. The limit keeps a code from being guessed.`,
         lines: [],
         stop: false,
       };
@@ -214,15 +248,17 @@ export function failureWords(failure: AddFailure, url: string, mainName: string)
       return detail.side === "main"
         ? {
             title: `Update this side: ${mainName}, the main`,
-            body: `The worker runs ${detail.version ?? "a newer version"}, newer than this main accepts. Update the main to ${range}, then pair again with a new code.`,
+            body: `The worker speaks ${detail.version ?? "a newer protocol"}, newer than this main takes (${range}). Update vth on the main, then pair again with a new code.`,
             lines: [],
             stop: true,
+            next: { where: `at ${mainName}'s own console, the main`, command: UPDATE_COMMAND },
           }
         : {
             title: "Update this side: the worker",
-            body: `The worker runs ${detail.version ?? "an older version"}; this main accepts ${range}. Update vth on the worker, then pair again with a new code.`,
+            body: `The worker speaks ${detail.version ?? "an older protocol"}; this main takes ${range}. Update vth on the worker, then pair again with a new code.`,
             lines: [],
             stop: true,
+            next: { where: "at the worker's own console", command: UPDATE_COMMAND },
           };
     }
     case "ALREADY_PAIRED":
@@ -235,14 +271,15 @@ export function failureWords(failure: AddFailure, url: string, mainName: string)
     case "NODE_ID_CLASH":
       return {
         title: "This worker needs its own identity",
-        body: `Its node id is the same as ${detail.worker ?? "another worker"}'s: it looks like a cloned machine. Give it a new node identity at its own console, then make a new code.`,
+        body: `Its node id is the same as ${detail.worker || "another worker"}'s: it looks like a cloned machine. Give it a new node identity at its own console, then make a new code there and start again.`,
         lines: [],
         stop: true,
+        next: { where: "at this worker's own console", command: RESET_ID_COMMAND },
       };
     case "FINGERPRINT_DIFFERS":
       return {
         title: "Stop: the fingerprint differs",
-        body: `The computer at ${url.trim() || "that address"} answered with another certificate than the fingerprint you typed. Something else may be answering there. Nothing was stored and no code was sent. Check the address and the network, make a new code on the worker, then start again.`,
+        body: `The computer at ${url.trim() || "that address"} answered with another certificate than the fingerprint you typed. Read the fingerprint again on the worker's console. If it is the one typed, something else may be answering there. Nothing was stored. Check the address and the network, then start again.`,
         lines: [],
         stop: true,
       };

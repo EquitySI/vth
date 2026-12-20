@@ -20,6 +20,52 @@ export interface NodeRow {
   revoked: boolean;
   revoked_at: string | null;
   report?: ReadyReport | null | undefined;
+  /** When the facts below came: the worker's last good ready report; null when it never answered one. */
+  last_ready_at?: string | null | undefined;
+  /** The OS and how many jobs it runs at once, as of `last_ready_at`. */
+  os?: string | null | undefined;
+  capacity?: number | undefined;
+  /** What the main keeps of its last good ready report: counts and versions; null when it never answered. */
+  facts?: NodeFacts | null | undefined;
+  /** Whether the facts are current: false when it did not answer since `last_ready_at`. */
+  facts_current?: boolean | undefined;
+  /** Its result spool as of `last_ready_at`. */
+  spool?: { count: number; bytes: number; cap: number } | null | undefined;
+}
+
+export interface NodeFacts {
+  version: string | null;
+  protocol: { min: number; max: number } | null;
+  os: string | null;
+  datasets: number;
+  plugins: number;
+}
+
+/** `nodes add URL --code CODE --fp FP --check` (vt.nodes.add.v1): who answered; nothing was stored. */
+export interface NodeProbeData {
+  url: string;
+  node_id: string;
+  hostname: string;
+  version: string;
+  os: string | null;
+  /** 64 hex digits; null over plain http on loopback. */
+  fingerprint: string | null;
+  code_seconds_left: number;
+  stored: false;
+}
+
+/** `nodes self` (vt.nodes.self.v1): this home as a node. Only its own console runs it. */
+export interface NodeSelfData {
+  role: "main" | "worker";
+  node_id: string;
+  name: string;
+  version: string;
+  protocol: number;
+  protocol_range: { min: number; max: number };
+  os: string;
+  capacity: number;
+  workers: number;
+  mains: number;
 }
 
 export interface NodesListData {
@@ -126,6 +172,15 @@ export interface JobRow {
   progress: number;
   /** Placed on a worker: what the main knows beyond the state (DIST-08); null for a job of the main. */
   dispatch?: JobFacts | null | undefined;
+  /** Starts on its worker (UX11-03): a start the worker did not take is tried again, up to 3 starts. */
+  starts?: number | undefined;
+  failed_starts?: number | undefined;
+  start_error?: { code: string; message: string } | null | undefined;
+  /** The hash of the result the main checked and imported, and when. */
+  result_sha256?: string | null | undefined;
+  imported_at?: string | null | undefined;
+  /** `jobs show --log`: its last 200 lines, oldest first. */
+  log?: { at: string; text: string; error: boolean }[] | undefined;
   /** `jobs show --result`: the envelope it kept. */
   envelope?: { ok: boolean; data?: Record<string, unknown> | undefined; error?: { code: string; message: string } | undefined } | null | undefined;
 }

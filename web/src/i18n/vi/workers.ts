@@ -1,6 +1,8 @@
 // Words of the workers, jobs and placement screens (DIST-06), English text as the key, Vietnamese as the value: the
 // design's catalogs of UX-10 (workers and placement), then the words the port adds. "worker" stays as it is (a term,
 // src/i18n/terms.ts); the main is "máy chính", a remote "máy từ xa". Commands and code are never translated.
+import { workersUx11 } from "./workers-ux11";
+
 export const workers: Readonly<Record<string, string>> = {
   // state chips
   "Incompatible": "Không tương thích",
@@ -566,4 +568,5 @@ export const workers: Readonly<Record<string, string>> = {
   "incompatible: {}": "không tương thích: {}",
   "checking: {}": "đang kiểm tra: {}",
   "revoked: {}": "đã thu hồi: {}",
+  ...workersUx11,
 };
