@@ -78,8 +78,15 @@ const transport: Transport = {
     }
     if (argv[0] === "runs" && argv[1] === "steps") {
       const id = argv[2] ?? "";
-      const step = { id: `${id}#3`, curve_run: id, index: 3, params: { lookback: 10 }, train: 1.6, test: 0.9, trades: 120, eligible: true, rank: 1, error: null, train_metrics: { ...FIGURES, sharpe_ratio: 1.6 }, test_metrics: FIGURES };
+      // A row may give its best trial its own test Sharpe ratio (`metrics.best_test` with `own_figures`).
+      const stored = pc.rows.find((item) => item.id === id)?.metrics as { best_test?: number; own_figures?: boolean } | undefined;
+      const test = stored?.own_figures ? { ...FIGURES, sharpe_ratio: stored.best_test ?? null } : FIGURES;
+      const step = { id: `${id}#3`, curve_run: id, index: 3, params: { lookback: 10 }, train: 1.6, test: 0.9, trades: 120, eligible: true, rank: 1, error: null, train_metrics: { ...FIGURES, sharpe_ratio: 1.6 }, test_metrics: test };
       return ok({ total: 12, page: 1, page_size: 1, objective: "sharpe_ratio", steps: [step] });
+    }
+    if (argv[0] === "runs" && argv[1] === "show") {
+      const found = pc.rows.find((item) => item.id === argv[2]);
+      return found ? ok({ run: found, book: null }) : fail("STORE_ERROR", `run ${argv[2]} was not found`);
     }
     if (argv[0] === "alphas" && argv[1] === "library") return ok({ items: [{ name: "mom_fast", error: null }, { name: "mom_slow", error: null }] });
     return fail("offline", "not served");
@@ -150,7 +157,41 @@ describe("ready", () => {
       "runs steps opt_bbbb0002 --sort rank --page 1 --page-size 1",
     ]);
     expect(screen.getByText(/^2 optimizations\. Updated/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Last 7 days/ })).toBeInTheDocument();
+    // The period picker of Research, and the period as a chip of the bar.
+    expect(screen.getByRole("button", { name: "Period: Last 7 days, remove filter" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Last 7 days/ }).length).toBeGreaterThan(1);
+  });
+
+  it("opens with the best test Sharpe ratio first, and that sort is not written to the address", async () => {
+    open("/research/optimize", {
+      rows: [
+        row("opt_low00001", { created: "2026-12-17T09:00:00Z" }, { best_test: 0.4, own_figures: true }),
+        row("opt_high0002", { created: "2026-12-16T09:00:00Z" }, { best_test: 1.9, own_figures: true }),
+      ],
+    });
+    await table();
+    await waitFor(() => {
+      const ids = [...document.querySelectorAll("tbody tr")].map((line) => line.querySelector("button")?.textContent);
+      expect(ids).toEqual(["opt_high0002", "opt_low00001"]);
+    });
+    expect(address()).toBe("/research/optimize");
+    expect(listQueryOf(new URLSearchParams()).sort).toEqual({ key: "sharpe_ratio", asc: false });
+  });
+
+  it("shows the best trial's train Sharpe ratio beside the test one", async () => {
+    open();
+    const line = await rowOf("opt_aaaa0001");
+    const region = await table();
+    expect(within(region).getByRole("columnheader", { name: /^Train Sharpe ratio/ })).toBeInTheDocument();
+    await waitFor(() => expect([...line.querySelectorAll("td")].map((cell) => text(cell.textContent))).toEqual(expect.arrayContaining(["1.60", "1.35"])));
+  });
+
+  it("takes the period chip off: the list then holds all time", async () => {
+    open();
+    await rowOf("opt_aaaa0001");
+    fireEvent.click(screen.getByRole("button", { name: "Period: Last 7 days, remove filter" }));
+    await waitFor(() => expect(address()).toContain("period=all"));
+    expect(screen.queryByRole("button", { name: /^Period: .*, remove filter$/ })).toBeNull();
   });
 
   it("opens a run's trials from its row", async () => {
@@ -202,6 +243,8 @@ describe("empty", () => {
   it("says there is no optimization yet when the store holds none", async () => {
     open("/research/optimize", { rows: [] });
     expect(await screen.findByText("No optimizations yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open the alphas" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas"));
   });
 
   it("says the period holds none and offers a wider one when older ones exist", async () => {
@@ -244,7 +287,8 @@ describe("filtered", () => {
   it("says no optimization matches and clears the filters", async () => {
     open("/research/optimize?q=nothing_like_it");
     expect(await screen.findByText("No optimizations match these filters")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    // The one of the empty list, not the bar's.
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" }).at(-1) as HTMLElement);
     await rowOf("opt_aaaa0001");
     await waitFor(() => expect(address()).toBe("/research/optimize"));
   });
@@ -268,7 +312,7 @@ describe("realtime", () => {
 });
 
 describe("new optimize", () => {
-  it("asks for an alpha and opens the form with it", async () => {
+  it("asks for an alpha and opens that alpha's Optimize tab", async () => {
     open();
     await rowOf("opt_aaaa0001");
     fireEvent.click(screen.getByRole("button", { name: "New optimize" }));
@@ -276,12 +320,23 @@ describe("new optimize", () => {
     fireEvent.click(within(dialog).getByRole("combobox", { name: /Alpha/ }));
     fireEvent.click(screen.getByRole("option", { name: "mom_slow" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Open the settings" }));
-    await waitFor(() => expect(address()).toBe("/research/optimize/new?alpha=mom_slow"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_slow?tab=optimize"));
   });
 
-  it("sends the old address of the form with an earlier run to the form", async () => {
+  it("sends the old address of the form with an earlier run to its alpha's Optimize tab, with its settings", async () => {
     open("/research/optimize?from=opt_aaaa0001");
-    await waitFor(() => expect(address()).toBe("/research/optimize/new?from=opt_aaaa0001"));
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_fast?tab=optimize&from=opt_aaaa0001"));
+  });
+
+  it("/research/optimize/new leads to the alpha's Optimize tab, or to the list when it names no alpha", async () => {
+    open("/research/optimize/new?alpha=mom_slow&from=opt_bbbb0002");
+    await waitFor(() => expect(address()).toBe("/research/alphas/mom_slow?tab=optimize&from=opt_bbbb0002"));
+    cleanup();
+    open("/research/optimize/new");
+    await waitFor(() => expect(address()).toBe("/research/optimize"));
+    cleanup();
+    open("/research/optimize/new?from=opt_gone0000");
+    await waitFor(() => expect(address()).toBe("/research/optimize"));
   });
 });
 
@@ -302,6 +357,9 @@ describe("the model", () => {
     const query = listQueryOf(new URLSearchParams("q=span=30"));
     expect(shownRows(rows, query).map((item) => item.id)).toEqual(["opt_b"]);
     expect(listAddressOf({ ...query, page: 2 }, "period=30d")).toBe("/research/optimize?period=30d&q=span%3D30&page=2");
-    expect(newOptimizeAddress("mom", "opt_a")).toBe("/research/optimize/new?alpha=mom&from=opt_a");
+    expect(newOptimizeAddress("mom", "opt_a")).toBe("/research/alphas/mom?tab=optimize&from=opt_a");
+    expect(newOptimizeAddress("mom")).toBe("/research/alphas/mom?tab=optimize");
+    expect(newOptimizeAddress(null, "opt_a")).toBe("/research/optimize/new?from=opt_a");
+    expect(newOptimizeAddress()).toBe("/research/optimize");
   });
 });

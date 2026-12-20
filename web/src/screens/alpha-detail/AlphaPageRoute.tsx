@@ -11,6 +11,7 @@ import { createOptimizeListApi } from "../optimize/listClient";
 import { appAddress } from "../runs/links";
 import { usePeriod, useEarliest } from "../research-home/PeriodControl";
 import { NowProvider } from "../shared/clock";
+import { placementWiring } from "../workers/placement/wiring";
 import { AlphaPage } from "./AlphaPage";
 import { createAlphaPageApi } from "./client";
 import { OptimizeTab } from "./optimize/OptimizeTab";
@@ -52,6 +53,8 @@ export function AlphaPageRoute() {
   const optimizeList = useMemo(() => createOptimizeListApi({ kind: "quick", id: "all" }), []);
   const tab = pageTabOf(query);
   const onNavigate = useCallback((to: string) => navigate(appAddress(to)), [navigate]);
+  const placement = useMemo(() => placementWiring(onNavigate), [onNavigate]);
+  const from = query.get("from");
   const period = usePeriod();
   const earliest = useEarliest();
 
@@ -96,8 +99,8 @@ export function AlphaPageRoute() {
         name={name}
         tab={tab}
         now={nowIso}
-        setup={tab === "setup" ? (onStored) => <SetupTab api={setup} name={name} now={nowIso} onNavigate={onNavigate} onStored={onStored} /> : null}
-        optimize={tab === "optimize" ? <OptimizeTab api={sharedOptimizeApi()} list={optimizeList} name={name} now={nowIso} onNavigate={onNavigate} /> : null}
+        setup={tab === "setup" ? (onStored) => <SetupTab api={setup} name={name} now={nowIso} onNavigate={onNavigate} onStored={onStored} placement={placement} /> : null}
+        optimize={tab === "optimize" ? <OptimizeTab key={from ?? ""} api={sharedOptimizeApi()} list={optimizeList} name={name} now={nowIso} onNavigate={onNavigate} from={from} placement={placement} /> : null}
         code={code}
         onNavigate={onNavigate}
         onTab={(address) => navigate(address, { replace: true })}

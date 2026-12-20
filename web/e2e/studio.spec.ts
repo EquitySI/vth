@@ -89,20 +89,27 @@ test("data and runs pages render", async ({ page }) => {
 });
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
-  await page.goto("/research/optimize/new?alpha=sample_momentum");
-  const start = page.getByRole("button", { name: /Start optimization/ });
+  await page.goto("/research/alphas/sample_momentum?tab=optimize");
+  // Once the alpha has optimizations, the tab folds its form under "Run optimize".
+  const toggle = page.getByRole("button", { name: "Run optimize" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await toggle.click();
+  }
+  const start = page.getByRole("button", { name: "Start", exact: true });
   await expect(start).toBeVisible({ timeout: 30_000 });
   // lookback: 5..15 step 5, ema_span: 20 and 40
   await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "Range" }).click();
-  await page.getByLabel("From", { exact: true }).fill("5");
-  await page.getByLabel("To", { exact: true }).fill("15");
-  await page.getByLabel("Step", { exact: true }).fill("5");
+  await page.getByLabel("lookback from", { exact: true }).fill("5");
+  await page.getByLabel("lookback to", { exact: true }).fill("15");
+  await page.getByLabel("lookback step", { exact: true }).fill("5");
   await page.getByRole("radiogroup", { name: "How to search ema_span" }).getByRole("radio", { name: "List" }).click();
-  await page.getByLabel("Values").fill("20, 40");
-  await expect(page.locator("[class*=_stat_]").filter({ hasText: "Combinations" })).toContainText(/Combinations6/, { timeout: 10_000 });
-  await expect(start).toBeEnabled();
+  await page.getByLabel("Values of ema_span").fill("20, 40");
+  await expect(page.getByText("6 combinations", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(start).toBeEnabled({ timeout: 30_000 });
   await start.click();
-  await expect(page).toHaveURL(/\/optimize\/[0-9a-f]{8,}/, { timeout: 30_000 });
+  // the optimization opens under the list, in the Optimize tab of the alpha
+  await expect(page.getByRole("button", { name: /^Open its page optimization / })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("table", { name: "Trials" }).locator("tbody tr")).toHaveCount(6);
   await shot(page, "optimize-result");

@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { cli } from "./cli";
 
 // Runs, Run detail, Compare and Optimize (S-08 to S-11) on the real server of `make web-e2e`: its temporary home holds the
@@ -20,6 +20,15 @@ async function backtest(request: APIRequestContext, lookback: number): Promise<s
   return (await latest(request, 1))[0] ?? "";
 }
 
+/** The Optimize tab of an alpha folds its form under "Run optimize" once the alpha has optimizations: open it if closed. */
+async function openTheForm(page: Page) {
+  const toggle = page.getByRole("button", { name: "Run optimize" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await toggle.click();
+  }
+}
+
 test.beforeAll(async ({ request }) => {
   await cli(request, ["data", "sample"]);
   await backtest(request, 10);
@@ -31,7 +40,7 @@ test("Runs lists the runs of the PC with their metrics line, and two picked runs
   expect(first).toBeTruthy();
   expect(second).toBeTruthy();
   await page.goto("/research/runs");
-  const table = page.getByRole("region", { name: "Runs" });
+  const table = page.getByRole("table", { name: "Runs" });
   await expect(table).toBeVisible();
   const row = table.getByRole("row").filter({ hasText: first ?? "" });
   await expect(row).toBeVisible();
@@ -56,6 +65,20 @@ test("Runs lists the runs of the PC with their metrics line, and two picked runs
   await slider.focus();
   await slider.press("End");
   await expect(dialog.locator('[aria-live="polite"]').filter({ hasText: first ?? "" }).first()).toContainText(/\d\.\d\d/);
+});
+
+test("Runs finds a run with the search, keeps it in the address, and a row menu opens its alpha", async ({ page, request }) => {
+  const [first, second] = await latest(request, 2);
+  await page.goto("/research/runs");
+  const table = page.getByRole("table", { name: "Runs" });
+  await expect(table.getByRole("button", { name: `Open run ${second}` })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("searchbox", { name: "Search runs" }).fill(first ?? "");
+  await expect(page).toHaveURL(new RegExp(`[?&]query=${first}`));
+  await expect(table.getByRole("button", { name: `Open run ${second}` })).toHaveCount(0, { timeout: 30_000 });
+  await expect(table.getByRole("button", { name: `Open run ${first}` })).toBeVisible();
+  await page.getByRole("button", { name: `Actions of ${first}` }).click();
+  await page.getByRole("menuitem", { name: "Open its alpha" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas\/sample_momentum$/);
 });
 
 test("Compare says an optimization has no equity curve, leaves it out and compares the backtests (QA-04 BUG-14)", async ({ page, request }) => {
@@ -103,14 +126,14 @@ test("Run detail shows the metrics line and the values under the pointer of its 
 });
 
 test("Optimize shows the combination count the server gives for the grid", async ({ page }) => {
-  await page.goto("/research/optimize/new?alpha=sample_momentum");
-  const start = page.getByRole("button", { name: /Start optimization/ });
+  await page.goto("/research/alphas/sample_momentum?tab=optimize");
+  await openTheForm(page);
+  const start = page.getByRole("button", { name: "Start", exact: true });
   await expect(start).toBeVisible({ timeout: 30_000 });
   await page.getByRole("radiogroup", { name: "How to search lookback" }).getByRole("radio", { name: "List" }).click();
-  await page.getByLabel("Values").fill("10, 15, 20");
-  const count = page.locator("[class*=_stat_]").filter({ hasText: "Combinations" });
-  await expect(count).toContainText(/Combinations3/, { timeout: 30_000 });
-  await expect(start).toBeEnabled();
+  await page.getByLabel("Values of lookback").fill("10, 15, 20");
+  await expect(page.getByText("3 combinations", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(start).toBeEnabled({ timeout: 30_000 });
 });
 
 test("deleting a run asks first, and the run is gone from `runs list`", async ({ page, request }) => {

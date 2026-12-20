@@ -5,6 +5,8 @@ import { Badge, Button, DenseTable, Dialog, Grid, Notice, Segmented, Select, Sta
 import { formatValuesPreview, humanize, softWrap } from "../../optimize/format";
 import { countText, narrowHint, problemsOf, startState, valuesOfParam, type FormModel, type ParamDraft, type ParamField } from "../../optimize/form";
 import { formatCount, plural } from "../../shared/format";
+import { PlacementBlock } from "../../workers/placement/PlacementBlock";
+import type { PlacementHook } from "../../workers/placement/usePlacement";
 import { declaredText } from "./optimizeModel";
 import type { OptimizeHandlers } from "./OptimizeTabView";
 
@@ -17,6 +19,8 @@ export interface StudioFormProps {
   options: OptimizeOptions;
   model: FormModel;
   on: OptimizeHandlers;
+  /** "Run on": where the optimization runs. None: no control, it runs on this computer. */
+  placement?: PlacementHook | null | undefined;
 }
 
 const MODES: { value: GridMode; label: string }[] = [
@@ -36,10 +40,13 @@ function sentence(text: string): string {
   return /[.!?]$/.test(first) ? first : `${first}.`;
 }
 
-export function StudioForm({ params, options, model, on }: StudioFormProps) {
+export function StudioForm({ params, options, model, on, placement }: StudioFormProps) {
   const { draft, preview } = model;
   const problems = problemsOf(draft);
-  const start = startState(model);
+  const checked = startState(model);
+  const blocked = checked.enabled ? (placement?.view.blocked ?? null) : null;
+  const start = blocked ? { enabled: false, reason: blocked } : checked;
+  const where = placement?.view.where ?? "this computer";
   const refusal = preview.kind === "refused" ? preview : null;
   const hint = refusal?.field === "grid" ? narrowHint(draft) : null;
   return (
@@ -77,8 +84,9 @@ export function StudioForm({ params, options, model, on }: StudioFormProps) {
         <Button label="Start" icon="play" variant="primary" disabled={!start.enabled} busy={model.starting} onPress={on.onStart} />
       </Stack>
       <Text size="sm" tone="muted" announce={start.reason !== null}>
-        {start.reason ?? `It runs on this computer. A grid of more than ${plural(TRIAL_CAP, "trial")} asks first.`}
+        {start.reason ?? `It runs on ${where}. A grid of more than ${plural(TRIAL_CAP, "trial")} asks first.`}
       </Text>
+      {placement ? <PlacementBlock model={placement.model} view={placement.view} on={placement.on} inline /> : null}
       {refusal?.field === "grid" ? (
         <Notice tone="danger" title="This grid is too large">
           {[sentence(refusal.message), hint].filter((line) => line !== null).join(" ")}

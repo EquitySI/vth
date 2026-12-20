@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { Outlet, RouterProvider, createMemoryRouter, useLocation } from "react-router-dom";
 import type { SetupAnswer, SetupParamRow, SetupPlan } from "../../src/api/alphas";
+import type { NodeRow } from "../../src/api/nodes-types";
 import { type CliEvent, type Envelope, type Transport, setTransport } from "../../src/api/transport";
 import { UpdatingMark } from "../../src/design/primitives";
 import { I18nBridge } from "../../src/i18n";
@@ -9,6 +10,7 @@ import { I18nProvider } from "../../src/lib/i18n";
 import { alphasRoutes } from "../../src/routes/alphas";
 import { resetOptimizeApi } from "../../src/screens/optimize/client";
 import { forgetCurrencies } from "../../src/screens/runs/client";
+import { GPU_REPORT, MAIN_REPORT } from "./workers";
 
 // A fake PC for the alpha page (`/research/alphas/:name`): `alphas show`, `runs list`, `runs series --what returns`,
 // `alphas setup` (an answer the test can change per argv), the Optimize form's reads, and the streamed
@@ -188,6 +190,8 @@ export interface Pc {
   cancelled: number;
   /** What `alphas versions` lists, newest first; none is ALPHA_NOT_FOUND, as the PC answers. */
   versions: { source_hash: string; first_saved: string; origin: string }[];
+  /** The workers `nodes list` holds ("Run on"); each answers `nodes ready ID` as connected and ready. */
+  nodes: NodeRow[];
 }
 
 export let pc: Pc;
@@ -239,6 +243,12 @@ const transport: Transport = {
         return ok({ items: [{ id: "sample_panel", symbols: ["BTCUSDT"], start: "2024-01-01", end: "2024-06-30" }] });
       case "data markets":
         return ok({ items: [] });
+      case "nodes list":
+        return ok({ items: pc.nodes });
+      case "nodes ready": {
+        const node = pc.nodes.find((one) => one.id === argv[2]);
+        return node ? ok({ ...GPU_REPORT, node_id: node.id, name: node.name, state: node.state }) : ok(MAIN_REPORT);
+      }
       default:
         if (argv[0] === "optimize" && argv.includes("--preview")) {
           return ok({ alpha: "setup_mom", combinations: pc.combinations, problem: null, sample: [] });
@@ -281,6 +291,7 @@ export function openPage(address = "/research/alphas/setup_mom", over: Partial<P
     finish: null,
     cancelled: 0,
     versions: [],
+    nodes: [],
     ...over,
   };
   resetOptimizeApi();

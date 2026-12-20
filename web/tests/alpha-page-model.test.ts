@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { alphaSetupArgv } from "../src/api/alphas";
 import type { RunRow } from "../src/api/runs-types";
 import type { OptimizeOptions } from "../src/design/contract/optimize";
-import { draftFromSpec, declaredText, needsCapAnswer, paramFromSpec, tabReducer } from "../src/screens/alpha-detail/optimize/optimizeModel";
+import { draftFromSpec, declaredText, initialTabLocal, needsCapAnswer, paramFromSpec, tabReducer } from "../src/screens/alpha-detail/optimize/optimizeModel";
 import { failedOf, latestOf, pageAddress, pageRunOf, pageTabOf, pageTabs, paramChips, runsPage } from "../src/screens/alpha-detail/pageModel";
 import { askOf, cellOf, cellsOf, initialModel, planText, reducer, refusedFor, runBlock } from "../src/screens/alpha-detail/setup/setupModel";
 import { initialModel as initialForm } from "../src/screens/optimize/form";
+import { periodOf, periodRange } from "../src/screens/alpha-detail/setup/setupTime";
 import { PARAMS, optimizationRow, plan, runRow, setupAnswer } from "./fixtures/alphaPage";
 
 // The pure parts of the alpha page: its tabs and addresses, its runs, the Setup tab's draft and what it asks
@@ -69,10 +70,12 @@ describe("the setup", () => {
     expect(askOf(answer.spec, model.draft, "one")).toEqual({
       dataset: null,
       values: { scale: "1.5" },
-      grid: null,
+      grid: {},
       start: "2024-01-01",
       end: "2024-05-31",
       profiles: ["binance_spot"],
+      bar: null,
+      legs: {},
       mode: "one",
     });
     expect(askOf(answer.spec, model.draft, "grid").grid).toEqual({ window: [10, 20] });
@@ -83,7 +86,13 @@ describe("the setup", () => {
     const ticked = reducer(reducer(initialModel(answer), { type: "gridOn", name: "side", on: true }), { type: "gridOn", name: "window", on: false });
     expect(askOf(answer.spec, ticked.draft, "grid").grid).toEqual({ side: [0, 0] });
     const none = reducer(ticked, { type: "gridOn", name: "side", on: false });
-    expect(askOf(answer.spec, none.draft, "grid")).toMatchObject({ grid: null, mode: "one" });
+    expect(askOf(answer.spec, none.draft, "grid")).toMatchObject({ grid: {}, mode: "one" });
+  });
+
+  it("writes --grid none and --profile none for an empty grid and no profile, the bar, the legs and --on of a run", () => {
+    const argv = alphaSetupArgv("m", { grid: {}, profiles: [], bar: "4h", legs: { leg1: { profile: "p", leverage: "3" } }, on: ["--on", "auto"], mode: "one" }, { confirm: false });
+    expect(argv).toEqual(["alphas", "setup", "m", "--grid", "none", "--profile", "none", "--bar", "4h", "--leg-profile", "leg1=p", "--leg-leverage", "leg1=3", "--mode", "one", "--run", "--on", "auto"]);
+    expect(alphaSetupArgv("m", { on: ["--on", "auto"], mode: "one" })).not.toContain("--on");
   });
 
   it("writes the argv of `alphas setup`", () => {
@@ -92,9 +101,11 @@ describe("the setup", () => {
     ]);
   });
 
-  it("keeps the last profile, and adds a profile once", () => {
+  it("removes the last profile too (the engine refuses none), and adds a profile once", () => {
     const model = initialModel(setupAnswer());
-    expect(reducer(model, { type: "profileRemove", name: "binance_spot" }).draft.profiles).toEqual(["binance_spot"]);
+    const none = reducer(model, { type: "profileRemove", name: "binance_spot" });
+    expect(none.draft.profiles).toEqual([]);
+    expect(askOf(setupAnswer().spec, none.draft, "one").profiles).toEqual([]);
     const two = reducer(reducer(model, { type: "profileAdd", name: "bybit_spot" }), { type: "profileAdd", name: "bybit_spot" });
     expect(two.draft.profiles).toEqual(["binance_spot", "bybit_spot"]);
     expect(cellsOf(setupAnswer().spec, two.draft).map((cell) => cell.key)).toEqual(["BTCUSDT|binance_spot", "BTCUSDT|bybit_spot"]);
@@ -105,6 +116,38 @@ describe("the setup", () => {
     const leg = { id: "l", target: "t", side: "long", profile: "binance_spot", weight: 1, leverage: 1, funding: null, dataset: null, bar: "1d" };
     const spec = { ...answer.spec, legs: [leg, { ...leg, id: "s", side: "short", profile: "bybit_perp" }] };
     expect(cellsOf(spec, initialModel(answer).draft)).toEqual([{ key: "BTCUSDT|binance_spot + bybit_perp", symbol: "BTCUSDT", profile: "binance_spot + bybit_perp" }]);
+  });
+
+  it("a leg's profile and leverage are asked only when they differ from the code's, and the cell names the leg's profile", () => {
+    const answer = setupAnswer();
+    const leg = { id: "l", target: "t", side: "long", profile: "binance_spot", weight: 1, leverage: 1, funding: null, dataset: null, bar: "1d" };
+    const spec = { ...answer.spec, legs: [leg] };
+    const legged = { ...answer, spec };
+    const model = initialModel(legged);
+    expect(model.draft.legLeverage).toEqual({ l: "1" });
+    expect(askOf(spec, model.draft, "one")).toMatchObject({ legs: {}, profiles: null });
+    const changed = reducer(reducer(model, { type: "legProfile", leg: "l", profile: "bybit_spot" }), { type: "legLeverage", leg: "l", text: "2.5" });
+    expect(askOf(spec, changed.draft, "one").legs).toEqual({ l: { profile: "bybit_spot", leverage: "2.5" } });
+    expect(cellsOf(spec, changed.draft).map((cell) => cell.profile)).toEqual(["bybit_spot"]);
+  });
+
+  it("a period sets the dates from the data's last day, never inside the warmup, and the bar is asked when it differs", () => {
+    const answer = setupAnswer();
+    const { time } = answer.spec;
+    expect(periodRange(time, "30d")).toEqual({ start: "2024-05-31", end: "2024-06-30" });
+    expect(periodRange(time, "180d")).toEqual({ start: "2024-01-02", end: "2024-06-30" });
+    expect(periodRange({ ...time, start: "2024-02-01" }, "180d")).toEqual({ start: "2024-02-01", end: "2024-06-30" });
+    expect(periodRange(time, "all")).toEqual({ start: "", end: "" });
+    expect(periodRange(time, "custom")).toBeNull();
+    const model = initialModel(answer);
+    expect(periodOf(time, model.draft.start, model.draft.end)).toBe("all");
+    const month = reducer(model, { type: "period", spec: answer.spec, period: "30d" });
+    expect(periodOf(time, month.draft.start, month.draft.end)).toBe("30d");
+    expect(askOf(answer.spec, month.draft, "one")).toMatchObject({ start: "2024-05-31", end: "2024-06-30" });
+    expect(periodOf(time, "2024-03-03", "2024-04-04")).toBe("custom");
+    const all = reducer(month, { type: "period", spec: answer.spec, period: "all" });
+    expect(askOf(answer.spec, all.draft, "one")).toMatchObject({ start: null, end: null });
+    expect(askOf(answer.spec, reducer(model, { type: "bar", bar: "4h" }).draft, "one").bar).toBe("4h");
   });
 
   it("follows a run, cell by cell", () => {
@@ -177,6 +220,6 @@ describe("the optimize form from the declaration", () => {
     const model = initialForm(draftFromSpec(OPTIONS, "setup_mom", PARAMS, null));
     expect(needsCapAnswer({ ...model, preview: { kind: "ok", combinations: 201 } } as typeof model)).toBe(201);
     expect(needsCapAnswer({ ...model, preview: { kind: "ok", combinations: 200 } } as typeof model)).toBeNull();
-    expect(tabReducer({ studioOpen: false, capAsk: null }, { type: "askCap", trials: 300 })).toEqual({ studioOpen: false, capAsk: 300 });
+    expect(tabReducer(initialTabLocal(false), { type: "askCap", trials: 300 })).toEqual({ ...initialTabLocal(false), capAsk: 300 });
   });
 });

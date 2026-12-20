@@ -12,7 +12,7 @@ import type {
 import { formatCount, plural } from "../shared/format";
 import { MAX_RANGE_VALUES, countOfRow, gridProduct, rangeValues } from "./grid";
 
-// The form that starts an optimization (S-11, /optimize): what the person typed, what is wrong with it, the
+// The form that starts an optimization (S-11, the Optimize tab of an alpha): what the person typed, what is wrong with it, the
 // number of combinations it makes, and the request it becomes. Pure functions, so every rule has a test; the
 // container only wires them to the API.
 
@@ -87,36 +87,15 @@ function textOf(value: unknown): string {
   return typeof value === "boolean" ? (value ? "true" : "false") : value === null || value === undefined ? "" : String(value);
 }
 
-/** The first number of the alpha gets a range around its default; the others stay at their default. */
-function paramDraft(param: AlphaParam, searched: boolean): ParamDraft {
-  const numeric = param.type === "int" || param.type === "float";
-  const base = typeof param.default === "number" ? param.default : 0;
-  const factors = param.type === "int" ? [0.6, 2.4, 0.6] : [0.5, 1.5, 0.5];
-  const [from, to, step] = factors.map((factor) => {
-    const value = base * factor;
-    return param.type === "int" ? Math.max(1, Math.round(value)) : Math.round(value * 1000) / 1000;
-  });
+/** A parameter at its default, with no range: a range comes from what the alpha's code declares (the Optimize tab
+ * fills it from `alphas setup`) or from an earlier optimization, never made up around the default. */
+function paramDraft(param: AlphaParam): ParamDraft {
   const fixed = textOf(param.default);
-  return {
-    name: param.name,
-    type: param.type,
-    defaultText: fixed,
-    mode: searched && numeric && base > 0 ? "range" : "fixed",
-    fixed,
-    list: fixed,
-    from: String(from ?? ""),
-    to: String(to ?? ""),
-    step: String(step ?? ""),
-  };
+  return { name: param.name, type: param.type, defaultText: fixed, mode: "fixed", fixed, list: fixed, from: "", to: "", step: "" };
 }
 
 export function paramsOfAlpha(alpha: OptimizeAlpha): ParamDraft[] {
-  let searched = true;
-  return alpha.params.map((param) => {
-    const draft = paramDraft(param, searched);
-    searched = searched && draft.mode !== "range";
-    return draft;
-  });
+  return alpha.params.map(paramDraft);
 }
 
 export function initialDraft(options: OptimizeOptions, alphaName?: string): FormDraft {
@@ -421,6 +400,8 @@ export function initialModel(draft: FormDraft): FormModel {
 
 export type FormAction =
   | { type: "alpha"; alpha: OptimizeAlpha }
+  /** The settings of an earlier optimization: Change settings. */
+  | { type: "load"; draft: FormDraft }
   | { type: "field"; field: DraftField; value: string }
   | { type: "param"; name: string; field: ParamField; value: string }
   | { type: "mode"; name: string; mode: GridMode }
@@ -428,6 +409,7 @@ export type FormAction =
   | { type: "previewed"; combinations: number }
   | { type: "refused"; message: string; field: "grid" | "constraint" | "other" }
   | { type: "starting" }
+  | { type: "started" }
   | { type: "startFailed"; message: string };
 
 function edited(model: FormModel, draft: FormDraft): FormModel {
@@ -447,6 +429,8 @@ export function formReducer(model: FormModel, action: FormAction): FormModel {
         params: paramsOfAlpha(action.alpha),
         constraint: "",
       });
+    case "load":
+      return { ...edited(model, action.draft), starting: false };
     case "field":
       return edited(model, { ...draft, [action.field]: action.field === "splitMode" ? (action.value as SplitMode) : action.value });
     case "param":
@@ -467,6 +451,8 @@ export function formReducer(model: FormModel, action: FormAction): FormModel {
       return { ...model, preview: { kind: "refused", message: action.message, field: action.field } };
     case "starting":
       return { ...model, starting: true, failure: null };
+    case "started":
+      return { ...model, starting: false, failure: null };
     case "startFailed":
       return { ...model, starting: false, failure: action.message };
   }

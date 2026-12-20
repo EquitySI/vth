@@ -52,18 +52,44 @@ export interface TabLocal {
   studioOpen: boolean;
   /** The grid makes more trials than the cap: the question is open with this many. */
   capAsk: number | null;
+  /** The optimization on show under the list: the one just started here. */
+  currentId: string | null;
+  /** The settings of a past optimization are being read, for Start again or Change settings. */
+  rereading: string | null;
+  rereadFailed: string | null;
 }
 
-export type TabAction = { type: "toggleStudio" } | { type: "askCap"; trials: number } | { type: "closeCap" };
+export const initialTabLocal = (studioOpen: boolean): TabLocal => ({ studioOpen, capAsk: null, currentId: null, rereading: null, rereadFailed: null });
+
+export type TabAction =
+  | { type: "toggleStudio" }
+  | { type: "openStudio" }
+  | { type: "askCap"; trials: number }
+  | { type: "closeCap" }
+  | { type: "started"; id: string }
+  | { type: "reread"; id: string }
+  | { type: "rereadDone"; open: boolean }
+  | { type: "rereadFailed"; message: string };
 
 export function tabReducer(local: TabLocal, action: TabAction): TabLocal {
   switch (action.type) {
     case "toggleStudio":
       return { ...local, studioOpen: !local.studioOpen };
+    case "openStudio":
+      return { ...local, studioOpen: true };
     case "askCap":
       return { ...local, capAsk: action.trials };
     case "closeCap":
       return { ...local, capAsk: null };
+    case "started":
+      // The run stays in the tab, under the list; the settings fold away until Change settings.
+      return { ...local, studioOpen: false, capAsk: null, currentId: action.id };
+    case "reread":
+      return { ...local, rereading: action.id, rereadFailed: null };
+    case "rereadDone":
+      return { ...local, rereading: null, studioOpen: action.open || local.studioOpen };
+    case "rereadFailed":
+      return { ...local, rereading: null, rereadFailed: action.message };
   }
 }
 

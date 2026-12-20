@@ -1,12 +1,14 @@
-import { useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import type { ScreenState } from "../../design/contract/common";
+import type { OptimizeApi } from "../../design/contract/optimize";
+import { Screen, Skeleton } from "../../design/primitives";
 import type { PeriodFilter } from "../research-home/periodLists";
 import { useAddressSync } from "../shared/addressSync";
 import { OptimizerMethods } from "../shared/PluginInstalls";
 import { useResource } from "../shared/resource";
-import { listAddressOf, listQueryOf } from "./address";
+import { alphaOptimizeAddress, listAddressOf, listQueryOf } from "./address";
 import { freshRows, initialListLocal, listReducer, type ListAction, type ListModel } from "./list";
-import { OptimizeListView } from "./OptimizeListView";
+import { OptimizeListView, type OptimizeListViewProps } from "./OptimizeListView";
 import type { OptimizeListApi, OptimizeListQuery, OptimizeRunRow } from "./types";
 
 // The Optimize tab of Research as a container: reads the list for the period, filters, sort and page of the address,
@@ -27,11 +29,13 @@ export interface OptimizeListProps {
   periodFilter?: PeriodFilter | undefined;
   /** Go to an address of the app. `replace` keeps the history as it is: a filter is not a place to go back to. */
   onNavigate: (address: string, options?: { replace?: boolean | undefined }) => void;
+  /** The period as a chip of the bar, with what removing it does. */
+  periodChip?: OptimizeListViewProps["periodChip"];
 }
 
 const RELOADS = new Set<ListAction["type"]>(["filter", "sortColumn", "sortBy", "page", "pageSize", "restore"]);
 
-export function OptimizeList({ api, now, query, periodSearch = "", periodFilter, onNavigate }: OptimizeListProps) {
+export function OptimizeList({ api, now, query, periodSearch = "", periodFilter, onNavigate, periodChip }: OptimizeListProps) {
   const [local, dispatch] = useReducer(listReducer, query, initialListLocal);
   const [newAlpha, setNewAlpha] = useState("");
   const [going, setGoing] = useState(false);
@@ -72,6 +76,7 @@ export function OptimizeList({ api, now, query, periodSearch = "", periodFilter,
       askingNew={local.askingNew}
       newAlpha={newAlpha}
       periodFilter={periodFilter}
+      periodChip={periodChip}
       onFilter={(change) => act({ type: "filter", change })}
       onSortColumn={(key) => act({ type: "sortColumn", key })}
       onSortBy={(key, asc) => act({ type: "sortBy", key, asc })}
@@ -84,5 +89,51 @@ export function OptimizeList({ api, now, query, periodSearch = "", periodFilter,
       onOpen={onNavigate}
       plugins={<OptimizerMethods />}
     />
+  );
+}
+
+export interface NewOptimizeRedirectProps {
+  api: Pick<OptimizeApi, "show">;
+  alpha: string | null;
+  from: string | null;
+  /** Go there in place of this address. */
+  onNavigate: (address: string) => void;
+}
+
+/** The old form address `/research/optimize/new`: an optimization starts in its alpha's Optimize tab. `?from=` with no
+ * alpha reads that optimization for its alpha; with neither, or a `from` that cannot be read, the list asks which alpha. */
+export function NewOptimizeRedirect({ api, alpha, from, onNavigate }: NewOptimizeRedirectProps) {
+  // The page above draws again every second (its clock): the address is read once, not on every draw.
+  const go = useRef(onNavigate);
+  go.current = onNavigate;
+  useEffect(() => {
+    const onNavigate = (address: string) => go.current(address);
+    if (alpha) {
+      onNavigate(alphaOptimizeAddress(alpha, from));
+      return undefined;
+    }
+    if (!from) {
+      onNavigate("/research/optimize");
+      return undefined;
+    }
+    const controller = new AbortController();
+    api.show(from, controller.signal).then(
+      (view) => {
+        if (!controller.signal.aborted) {
+          onNavigate(alphaOptimizeAddress(view.alpha, from));
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) {
+          onNavigate("/research/optimize");
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [api, alpha, from]);
+  return (
+    <Screen title="New optimize" subtitle="Opening the Optimize tab of the alpha">
+      <Skeleton label="Opening the Optimize tab of the alpha" shape="rows" rows={2} />
+    </Screen>
   );
 }

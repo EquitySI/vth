@@ -248,6 +248,8 @@ export interface OptimizeBody extends RunBody {
 export type RunRow = components["schemas"]["RunModel"] & {
   book?: { name: string; legs: number } | null;
   progress?: number | null;
+  /** The worker that ran it and the job that brought it back, for a run a main sent to a worker. */
+  ran_on?: { worker_id: string; name: string; job_id: string } | null;
 };
 
 export interface RunsFilter {
@@ -256,6 +258,8 @@ export interface RunsFilter {
   profile?: string;
   state?: string;
   kind?: string;
+  /** Text in the run's id, alpha, dataset or profile (`--query`). */
+  query?: string;
   sort?: string;
   desc?: boolean;
   page?: number;

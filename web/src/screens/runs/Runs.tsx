@@ -48,7 +48,7 @@ export const RUNNING_REREAD_MS = 10_000;
 const emptyPage: RunsContent["page"] = { total: 0, page: 1, page_size: 0, items: [] };
 
 /** The actions that ask the server for another page of the list. */
-const RELOADS = new Set<RunsAction["type"]>(["filter", "clearFilters", "sortColumn", "sortBy", "page", "restore"]);
+const RELOADS = new Set<RunsAction["type"]>(["filter", "clearFilters", "sortColumn", "sortBy", "page", "pageSize", "restore"]);
 
 export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REFRESH_MS, periodFilter }: RunsProps) {
   const device = useDevice();
@@ -134,7 +134,7 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
       return;
     }
     deleting.current = true;
-    const ids = local.selected;
+    const ids = local.deleteIds ?? local.selected;
     dispatch({ type: "deleting" });
     api.remove(ids).then(
       () => {
@@ -191,6 +191,7 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
       onSortColumn={(key) => act({ type: "sortColumn", key })}
       onSortBy={(sort) => act({ type: "sortBy", sort })}
       onPage={(page) => act({ type: "page", page })}
+      onPageSize={(size) => act({ type: "pageSize", size })}
       onMore={showMore}
       onToggle={(id) => dispatch({ type: "toggle", id, limit })}
       onClearSelection={() => dispatch({ type: "clearSelection" })}
@@ -199,6 +200,8 @@ export function Runs({ api, now, onNavigate, place, selectRefreshMs = SELECT_REF
       onDismissNote={() => dispatch({ type: "dismissNote" })}
       onCompare={compare}
       onAskDelete={() => dispatch({ type: "askDelete" })}
+      onAskDeleteOf={(id) => dispatch({ type: "askDeleteOf", id })}
+      deleteIds={local.deleteIds}
       onConfirmDelete={confirmDelete}
       onCancelDelete={() => dispatch({ type: "cancelDelete" })}
       onOpen={open}

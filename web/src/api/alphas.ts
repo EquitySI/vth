@@ -190,6 +190,10 @@ export interface SetupChosen {
   end: string | null;
   profiles: string[];
   symbols: string[];
+  /** The bar of the run, one of `spec.time.bars`. */
+  bar?: string;
+  /** Each leg's profile and leverage: the declared ones with what was asked. */
+  legs?: { id: string; profile: string; leverage: number }[];
 }
 
 export interface SetupPlan {
@@ -209,6 +213,8 @@ export interface SetupCheck {
   kind: string;
   severity: "refused" | "flagged";
   text: string;
+  /** Why, as a word: `above_cap` for a leg's leverage above its profile's cap. */
+  reason?: string;
 }
 
 export interface SetupAnswer {
@@ -220,7 +226,8 @@ export interface SetupAnswer {
   checks: SetupCheck[];
 }
 
-/** What the person changed from the code's defaults. `grid` null: the grid the code declares. */
+/** What the person changed from the code's defaults. `grid` null: the grid the code declares; an empty grid: none
+ * (`--grid none`). `profiles` null: the code's; an empty list: none (`--profile none`), which the engine refuses. */
 export interface SetupAsk {
   dataset?: string | null;
   values?: Record<string, string>;
@@ -229,6 +236,12 @@ export interface SetupAsk {
   end?: string | null;
   profiles?: string[] | null;
   mode: "one" | "grid";
+  /** The bar of the run; null: the code's. */
+  bar?: string | null;
+  /** A leg's profile id or leverage that replaces the declared one, by leg id. */
+  legs?: Record<string, { profile?: string; leverage?: string }>;
+  /** Where the run of the matrix goes (`--on auto | main | ID`); only a run takes it. */
+  on?: string[];
 }
 
 /** The argv of `alphas setup NAME` for `ask`; with `run`, the run of its matrix (`--confirm` above the cap). */
@@ -239,13 +252,18 @@ export function alphaSetupArgv(name: string, ask: SetupAsk, run?: { confirm: boo
     name,
     ...opt("dataset", ask.dataset),
     ...Object.entries(ask.values ?? {}).flatMap(([key, value]) => ["--param", `${key}=${value}`]),
-    ...Object.entries(ask.grid ?? {}).flatMap(([key, [from, to]]) => ["--grid", `${key}=${from}..${to}`]),
+    ...(ask.grid && Object.keys(ask.grid).length === 0 ? ["--grid", "none"] : Object.entries(ask.grid ?? {}).flatMap(([key, [from, to]]) => ["--grid", `${key}=${from}..${to}`])),
     ...opt("from", ask.start),
     ...opt("to", ask.end),
-    ...(ask.profiles ?? []).flatMap((profile) => ["--profile", profile]),
+    ...(ask.profiles && ask.profiles.length === 0 ? ["--profile", "none"] : (ask.profiles ?? []).flatMap((profile) => ["--profile", profile])),
+    ...opt("bar", ask.bar),
+    ...Object.entries(ask.legs ?? {}).flatMap(([leg, set]) => [
+      ...(set.profile !== undefined ? ["--leg-profile", `${leg}=${set.profile}`] : []),
+      ...(set.leverage !== undefined ? ["--leg-leverage", `${leg}=${set.leverage}`] : []),
+    ]),
     "--mode",
     ask.mode,
-    ...(run ? ["--run", ...(run.confirm ? ["--confirm"] : [])] : []),
+    ...(run ? ["--run", ...(run.confirm ? ["--confirm"] : []), ...(ask.on ?? [])] : []),
   ];
 }
 

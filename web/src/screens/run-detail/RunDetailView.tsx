@@ -182,8 +182,8 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
   const run = data.run;
   const running = run.state === "running";
   const version = run.book ? null : run.source_hash;
-  const facts: { label: string; value: string; to?: string; mono?: boolean }[] = [
-    { label: "Alpha", value: run.alpha, to: `/research/alphas?alpha=${encodeURIComponent(run.alpha)}` },
+  const facts: { label: string; value: string; to?: string; context?: string; mono?: boolean }[] = [
+    { label: "Alpha", value: run.alpha, to: `/research/alphas/${encodeURIComponent(run.alpha)}`, context: "alpha page" },
     ...(version ? [{ label: "Version", value: version.slice(0, 8), mono: true }] : []),
     { label: "Dataset", value: run.dataset },
     { label: "Profile", value: run.profile },
@@ -191,6 +191,8 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
     running
       ? { label: "Elapsed", value: formatDuration(now.getTime() - new Date(run.created).getTime()) }
       : { label: "Took", value: formatDuration(run.duration_ms) },
+    // A run a worker ran names it, with its job; what the main ran itself says nothing.
+    ...(run.ran_on && platform === "pc" ? [{ label: "Ran on", value: run.ran_on.name, to: `/jobs/${encodeURIComponent(run.ran_on.job_id)}`, context: "job page" }] : []),
   ];
   const list = (
     <KeyValue
@@ -198,7 +200,7 @@ function Facts({ data, now, onAddress }: { data: RunDetailContent; now: Date; on
       items={facts.map((fact) => ({
         label: fact.label,
         value: fact.to ? (
-          <Button label={fact.value} variant="link" context="in the Alpha library" onPress={() => onAddress(fact.to ?? "/research/alphas")} />
+          <Button label={fact.value} variant="link" context={fact.context} onPress={() => onAddress(fact.to ?? "/research/alphas")} />
         ) : fact.mono ? (
           // An id or a hash is data: the translator leaves it as it is.
           <span translate="no">{fact.value}</span>
