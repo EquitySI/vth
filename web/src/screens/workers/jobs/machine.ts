@@ -1,4 +1,4 @@
-import type { Attempt, CancelAnswer, Job, JobState, Target } from "../../../design/contract/workers";
+import type { Attempt, CancelAnswer, Job, JobDetail, JobState, Target } from "../../../design/contract/workers";
 
 // The job's state machine (UX-10 W2), pure: queued, placed, running, then succeeded, failed, lost or cancelled. A cancel
 // the worker did not confirm leaves the job running with `stop_unknown` (offline is never proof of stopped). A failed
@@ -64,9 +64,22 @@ export function canRetryImport(job: Job): boolean {
   return job.result_state === "import_failed";
 }
 
-/** Whether the job stopped because its starts kept failing. */
-export function stoppedAfterStarts(job: Job): boolean {
-  return job.state === "failed" && job.attempts.length >= MAX_STARTS && job.attempts.every((step) => step.state === "failed");
+/** Whether the job stopped because its starts kept failing: the main's count of failed starts when it gives one, else
+ * its attempts. */
+export function stoppedAfterStarts(job: Job, starts?: JobDetail["starts"]): boolean {
+  if (job.state !== "failed") {
+    return false;
+  }
+  if (starts) {
+    return starts.failed >= starts.max;
+  }
+  return job.attempts.length >= MAX_STARTS && job.attempts.every((step) => step.state === "failed");
+}
+
+/** "2 of 3 (1 failed)": the start the main is at on the job's worker. */
+export function startsText(starts: NonNullable<JobDetail["starts"]>): string {
+  const failed = starts.failed > 0 ? ` (${starts.failed} failed)` : "";
+  return `${Math.max(starts.count, 1)} of ${starts.max}${failed}`;
 }
 
 /** A retry by a person: a new attempt on the target, named by them (never swapped). */

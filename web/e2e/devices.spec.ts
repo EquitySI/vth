@@ -3,10 +3,10 @@ import { cli } from "./cli";
 
 /**
  * Devices and Settings on the PC against a real server (Spec 16 sections 13.3, 18.1 and 18.28, Spec 30 section 12.7): the
- * System menu opens both, Devices shows the remote-off state of a server started without --remote, /pair lands on
- * /devices, and Settings shows the version, switches the theme and the language and sends no check of its own. The server's
- * web requests go to the closed port of scripts/web_e2e.py, so no check reaches a host. Screenshots go to
- * `test-results/devices/`.
+ * System menu opens both, Devices shows the remote-off state of a server started without --remote and only reads,
+ * `remote rename` refuses a device it does not know, /pair lands on /devices, and Settings shows the version, switches
+ * the theme and the language and sends no check of its own. The server's web requests go to the closed port of
+ * scripts/web_e2e.py, so no check reaches a host. Screenshots go to `test-results/devices/`.
  */
 
 const SHOTS = "test-results/devices";
@@ -56,6 +56,16 @@ test("Devices shows that remote mode is off, with no Pair button", async ({ page
   await expect(page.getByText("vth serve --remote --host auto", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pair a phone" })).toHaveCount(0);
   await page.screenshot({ path: `${SHOTS}/devices-off.png` });
+});
+
+test("the Devices page only reads, and the rename it sends is a command the server knows", async ({ page, request }) => {
+  const sent = recordCommands(page);
+  await page.goto("/devices");
+  await expect(page.getByText("Remote mode is off", { exact: true })).toBeVisible();
+  expect(sent.filter((argv) => argv[0] === "remote" && !["status", "devices"].includes(argv[1] ?? ""))).toEqual([]);
+  const renamed = await (await cli(request, ["remote", "rename", "d_nope", "--name", "kitchen tablet"])).json();
+  expect(renamed.ok).toBe(false);
+  expect(renamed.error.message).toBe("device 'd_nope' not found");
 });
 
 test("/pair lands on /devices", async ({ page }) => {

@@ -107,6 +107,10 @@ export interface Main {
   down?: boolean;
   /** Workers that do not answer the main: a stop sent to them is not confirmed (DIST-08). */
   silent?: string[];
+  /** A command refused with an error code: its first two words, the code and the CLI's message. */
+  refusing?: Record<string, { code: string; message: string }>;
+  /** The page was opened from a paired laptop: the gateway refuses `nodes` commands with 403. */
+  remote?: boolean;
 }
 
 export function main(partial: Partial<Main> = {}): Main {
@@ -116,14 +120,34 @@ export function main(partial: Partial<Main> = {}): Main {
 const ok = (data: unknown): Envelope => ({ ok: true, schema: "vt.ok.v1", data });
 const fail = (code: string, message: string): Envelope => ({ ok: false, schema: "vt.error.v1", error: { code, message } });
 
+/** What `nodes add --check` answers for the worker at `url`. */
+export const PROBE = { node_id: "n_new0000000009", hostname: "render-node", version: "0.9.4", os: "Linux 6.8", code_seconds_left: 240 };
+
+const after = (argv: string[], flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
+
 function answer(state: Main, argv: string[]): Envelope {
   const key = argv.slice(0, 2).join(" ");
   const failing = state.failing[key];
   if (failing) {
     return fail("ERROR", failing);
   }
+  const refusing = state.refusing?.[key];
+  if (refusing) {
+    return fail(refusing.code, refusing.message);
+  }
   const id = argv[2];
   switch (key) {
+    case "nodes self":
+      return ok({ role: "main", node_id: MAIN_ID, name: "workstation", version: "0.9.4", protocol: 1, protocol_range: { min: 1, max: 1 }, os: "Linux 6.8", capacity: 1, workers: state.nodes.filter((node) => !node.revoked).length, mains: 0 });
+    case "nodes rename": {
+      const name = after(argv, "--name") ?? "";
+      const other = state.nodes.find((node) => node.id !== id && !node.revoked && node.name.toLowerCase() === name.toLowerCase());
+      if (other) {
+        return fail("NAME_TAKEN", `the name '${name}' is taken by worker ${other.id}; choose another`);
+      }
+      state.nodes = state.nodes.map((node) => (node.id === id ? { ...node, name } : node));
+      return ok(state.nodes.find((node) => node.id === id));
+    }
     case "nodes list":
       return ok({ node_id: MAIN_ID, items: state.nodes });
     case "nodes status":
@@ -136,7 +160,10 @@ function answer(state: Main, argv: string[]): Envelope {
       return report ? ok(report) : ok({ node_id: id, ready: false, reasons: ["did not answer"], state: "unverifiable" });
     }
     case "nodes add": {
-      const added: NodeRow = { ...GPU, id: "n_new0000000009", name: "render-node", url: String(id), fingerprint: argv[argv.indexOf("--fp") + 1] ?? null };
+      if (argv.includes("--check")) {
+        return ok({ ...PROBE, url: String(id), fingerprint: after(argv, "--fp") ?? null, stored: false });
+      }
+      const added: NodeRow = { ...GPU, id: "n_new0000000009", name: after(argv, "--name") ?? "render-node", url: String(id), fingerprint: after(argv, "--fp") ?? null };
       state.nodes = [...state.nodes, added];
       return ok(added);
     }
@@ -188,6 +215,9 @@ export function installMain(state: Main): void {
       const words = argv.map(String);
       if (state.down) {
         throw new TypeError("Failed to fetch");
+      }
+      if (state.remote && words[0] === "nodes") {
+        throw new Error("the gateway failed (403)");
       }
       state.sent.push(words);
       return answer(state, words);

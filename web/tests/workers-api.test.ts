@@ -1,18 +1,57 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/api/cli";
-import { addError, jobsPagesApi, needsLogin, placementOptions, viewer, workersApi } from "../src/api/nodes";
-import { setTransport } from "../src/api/transport";
+import { addError, forgetViewer, jobsPagesApi, needsLogin, placementOptions, viewer, workersApi } from "../src/api/nodes";
+import { NotPairedError, setTransport } from "../src/api/transport";
 import { AddWorkerError } from "../src/design/contract/workers";
 import { FP, GPU, LAPTOP, MAIN_REPORT, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf } from "./fixtures/workers";
 
 // The workers and jobs calls of the web over `vth nodes` and `vth jobs` (DIST-06), on a fake transport: what each call
 // sends, and how the main's refusals reach the screens.
 
-afterEach(() => setTransport(null));
+afterEach(() => {
+  setTransport(null);
+  forgetViewer();
+});
 
 describe("who looks", () => {
-  it("the web UI on the loopback address is the main's own console", async () => {
+  // The page is served from localhost in these tests: the host name never decides, the main's answer does.
+  const answering = (run: (argv: readonly string[]) => Promise<unknown>) =>
+    setTransport({ run: (argv) => run(argv.map(String)) as never, stream: () => ({ cancel() {}, done: new Promise(() => undefined) }) });
+
+  it("is the main's own console when the main answers nodes self", async () => {
+    const state = main();
+    installMain(state);
+    expect(location.hostname).toBe("localhost");
     expect((await viewer()).from).toBe("main");
+    expect(sentOf(state, "nodes self")).toHaveLength(1);
+  });
+
+  it("is a remote when the main's gateway refuses nodes self, even on a loopback address", async () => {
+    installMain(main({ remote: true }));
+    expect((await viewer()).from).toBe("remote");
+  });
+
+  it("is a remote for a browser the main no longer knows", async () => {
+    answering(() => Promise.reject(new NotPairedError()));
+    expect((await viewer()).from).toBe("remote");
+  });
+
+  it("is the main's own console when the command ran and failed there", async () => {
+    answering(() => Promise.reject(new ApiError("CONFIG_ERROR", "no node identity yet")));
+    expect((await viewer()).from).toBe("main");
+  });
+
+  it("asks the main once per page, and again after a network failure", async () => {
+    let calls = 0;
+    answering(() => {
+      calls += 1;
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    expect((await viewer()).from).toBe("remote");
+    installMain(main());
+    expect((await viewer()).from).toBe("main");
+    expect((await viewer()).from).toBe("main");
+    expect(calls).toBe(1);
   });
 });
 
@@ -55,8 +94,35 @@ describe("the workers", () => {
     expect(answer).toEqual({ worker_id: GPU.id, unverifiable: [] });
   });
 
-  it("has no rename: no command renames a worker", async () => {
-    await expect(workersApi.rename(GPU.id, "x")).rejects.toThrow(/no command renames/);
+  it("renames a worker with nodes rename and shows the main's answer", async () => {
+    const state = main();
+    installMain(state);
+    const renamed = await workersApi.rename(GPU.id, "gpu-2");
+    expect(sentOf(state, "nodes rename")).toEqual([["nodes", "rename", GPU.id, "--name", "gpu-2"]]);
+    expect(renamed.name).toBe("gpu-2");
+  });
+
+  it("checks a worker with nodes add --check before anything is stored", async () => {
+    const state = main();
+    installMain(state);
+    const probe = await workersApi.probe("100.101.102.150:8765", "ABCD-EFGH", FP);
+    expect(sentOf(state, "nodes add")).toEqual([["nodes", "add", "https://100.101.102.150:8765", "--code", "ABCD-EFGH", "--fp", FP, "--check"]]);
+    expect(probe).toMatchObject({ hostname: "render-node", code_seconds_left: expect.any(Number) });
+    expect(probe.fingerprint).toMatch(/^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/);
+  });
+
+  it("adds a worker under the name typed", async () => {
+    const state = main();
+    installMain(state);
+    await workersApi.add({ url: "100.101.102.150:8765", code: "ABCD-EFGH", fingerprint: FP, name: "lab-gpu" });
+    expect(sentOf(state, "nodes add")).toEqual([["nodes", "add", "https://100.101.102.150:8765", "--code", "ABCD-EFGH", "--fp", FP, "--name", "lab-gpu"]]);
+  });
+
+  it("filters jobs at the main: state, worker and kind are sent with jobs list", async () => {
+    const state = main();
+    installMain(state);
+    await jobsPagesApi.list(undefined, { state: "failed", worker: GPU.id, kind: "backtest" });
+    expect(sentOf(state, "jobs list")).toEqual([["jobs", "list", "--limit", "200", "--state", "failed", "--worker", GPU.id, "--kind", "backtest"]]);
   });
 });
 
@@ -73,6 +139,21 @@ describe("the refusals of nodes add", () => {
     expect(refused("the worker refused the code")).toMatchObject({ kind: "CODE_WRONG" });
     expect(refused("the worker at 100.101.102.150:8765 did not answer")).toMatchObject({ kind: "UNREACHABLE" });
     expect(refused("the gateway failed (403)")).toMatchObject({ kind: "NOT_AT_CONSOLE" });
+  });
+
+  it("reads the main's codes: tries left, a used code, the wait, a clash, a taken name", () => {
+    const coded = (code: string, message: string) => addError(new ApiError(code, message));
+    expect(coded("PAIR_CODE_WRONG", "the worker refused the code: it is wrong (2 tries left)")).toMatchObject({ kind: "CODE_WRONG", detail: { attempts_left: 2 } });
+    expect(coded("PAIR_CODE_USED", "the code was already used")).toMatchObject({ kind: "CODE_USED" });
+    expect(coded("PAIR_CODE_EXPIRED", "the code expired")).toMatchObject({ kind: "CODE_EXPIRED" });
+    expect(coded("PAIR_RATE_LIMITED", "the worker takes no code for 42 s: too many wrong codes")).toMatchObject({ kind: "RATE_LIMITED", detail: { retry_after: 42 } });
+    expect(coded("NODE_ID_CLASH", "worker n_gpu0000000001 is already added as gpu-box at https://100.101.102.140:8765; run vth nodes reset-id")).toMatchObject({ kind: "NODE_ID_CLASH", detail: { worker: "gpu-box" } });
+    expect(coded("NAME_TAKEN", "the name 'spare' is taken by worker n_spare00000003; choose another")).toMatchObject({ kind: "NAME_TAKEN", detail: { worker: "n_spare00000003" } });
+  });
+
+  it("a version the other side does not speak names the side to update and both protocols", () => {
+    const error = addError(new ApiError("CONFIG_ERROR", "the worker speaks node protocol 2 and this main speaks 1 to 1 (vth 0.9.4): update the main"));
+    expect(error).toMatchObject({ kind: "VERSION_SKEW", detail: { side: "main", version: "protocol 2", needs: { min: "protocol 1", max: "protocol 1" } } });
   });
 
   it("anything else reaches the screen as it is", () => {

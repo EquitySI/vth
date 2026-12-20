@@ -24,7 +24,7 @@ import { useTicker } from "./useTicker";
 // S-29: Devices. Reads `remote status` and `remote devices`, makes a code, reads the device list every 2 s
 // while a code is shown, and revokes or renames a device after the question. The view draws it all.
 
-/** The commands the screen runs. Rename is left out while no command renames a device: the row has no Rename. */
+/** The commands the screen runs. Left out, Rename is not offered: the row has no Rename. */
 export type DevicesScreenApi = Omit<DevicesApi, "rename"> & Partial<Pick<DevicesApi, "rename">>;
 
 export interface DevicesProps {

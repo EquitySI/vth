@@ -1,17 +1,19 @@
 import type { ReactNode } from "react";
 import type { ViewedFrom } from "../../design/contract/workers";
 import { Badge, Button, Card, CodeView, CopyCode, Grid, KeyValue, Notice, Screen, Stack, Stepper, Text, TextField } from "../../design/primitives";
+import { formatCountdown } from "../shared/format";
 import { AllowList, Fingerprint, WorkerStateChip } from "./parts";
 import {
+  NAME_MAX,
   WORKER_MAY,
   WORKER_NEVER,
-  addressOf,
+  addNameProblem,
   canCheck,
   codeProblem,
   exampleConsole,
   failureWords,
   fingerprintProblem,
-  groupedFingerprint,
+  limited,
   stepStates,
   urlProblem,
   type AddModel,
@@ -19,7 +21,8 @@ import {
 import { ONLY_AT_MAIN, ONLY_AT_MAIN_WHY, WORKER_IS } from "./workers";
 
 // Add worker (UX-10, PC): a page, not a dialog, with the four steps on one line at its top. Each refusal says what
-// happened and which side must act; a fingerprint that differs stops the flow. A pure view of the flow's model.
+// happened and which side must act, with the tries left or the seconds to wait; a fingerprint that differs stops the
+// flow. A pure view of the flow's model.
 
 export interface AddWorkerViewProps {
   model: AddModel;
@@ -28,16 +31,20 @@ export interface AddWorkerViewProps {
   /** The text copied just now: its Copy button says Copied. */
   copied: string | null;
   /** The gallery draws a press on its way. */
-  busy?: "add" | undefined;
+  busy?: "check" | "add" | undefined;
+  /** Seconds left on the code, counted from the worker's answer to Check. */
+  codeLeft: number | null;
+  /** Seconds left on a rate limit, counted from the refusal. */
+  lockLeft: number | null;
   onCopy: (text: string) => void;
   onNext: () => void;
   onBack: () => void;
   onUrl: (text: string) => void;
   onCode: (text: string) => void;
   onFingerprint: (text: string) => void;
-  /** Next on step 2: checks the fields. */
-  onCheck: () => void;
-  /** Add returns the promise that keeps its button busy. */
+  onName: (text: string) => void;
+  /** Check and Add return the promise that keeps their button busy. */
+  onCheck: () => unknown;
   onMatch: () => void;
   onDiffer: () => void;
   onAdd: () => unknown;
@@ -119,10 +126,20 @@ function FailureNotice({ props }: { props: AddWorkerViewProps }) {
   }
   const words = failureWords(failure, props.model.url, props.mainName);
   const restart = words.stop ? { label: "Start again", onPress: props.onRestart } : undefined;
+  const waiting = failure.kind === "RATE_LIMITED" && props.lockLeft !== null;
+  const title = waiting ? (props.lockLeft === 0 ? "You may check a code again" : `Too many wrong codes: wait ${formatCountdown(props.lockLeft ?? 0)}`) : words.title;
+  const warn = ["CODE_WRONG", "CODE_USED", "RATE_LIMITED", "CODE_EXPIRED", "NAME_TAKEN"].includes(failure.kind);
+  const next = words.next;
   return (
-    <Notice tone={failure.kind === "CODE_WRONG" || failure.kind === "RATE_LIMITED" || failure.kind === "CODE_EXPIRED" ? "warning" : "danger"} title={words.title} action={restart}>
+    <Notice tone={warn ? "warning" : "danger"} title={title} action={restart}>
       <Stack gap={1}>
-        <Text>{words.body}</Text>
+        <Text>{waiting ? "The worker stops taking codes for a while after wrong ones, so a code cannot be guessed. Check is off until the wait ends." : words.body}</Text>
+        {next ? (
+          <Stack gap={1}>
+            <Text weight="medium">{`Next: ${next.where}`}</Text>
+            <CopyCode label="Next step command" value={next.command} copied={props.copied === next.command} onCopy={() => props.onCopy(next.command)} />
+          </Stack>
+        ) : null}
         {words.lines.map((line) => (
           <Text key={line} variant="mono" size="sm">
             {`Tried: ${line}`}
@@ -138,23 +155,21 @@ function OnMain(props: AddWorkerViewProps) {
   const urlError = model.tried ? urlProblem(model.url) : null;
   const codeError = model.tried ? codeProblem(model.code) : null;
   const fingerprintError = model.tried ? fingerprintProblem(model.fingerprint) : null;
-  const limited = model.failure?.kind === "RATE_LIMITED";
+  const locked = limited(model, props.lockLeft);
   return (
     <Step
       title="2. On this main"
       actions={
         <>
           <Button variant="secondary" label="Back" icon="chevronLeft" onPress={props.onBack} />
-          <Button label="Next: compare" icon="arrowRight" disabled={limited} onPress={props.onCheck} />
+          <Button label="Check" icon="shield" kind="read" needsMain busy={props.busy === "check"} disabled={locked} onPress={props.onCheck} />
         </>
       }
     >
-      {model.differs ? (
-        <Notice tone="danger" icon="halt" title="Type the fingerprint again">
-          The fingerprint typed here was not the one on the worker's console. Read it again there, group by group. Nothing was sent.
-        </Notice>
-      ) : null}
-      <Text>Type the address, the code and the fingerprint the worker printed. Nothing is sent until Add worker.</Text>
+      <Text>
+        Type the address, the code and the fingerprint the worker printed. Check dials only that address, trusts only a certificate with that fingerprint and
+        reads who answers. Nothing is stored yet.
+      </Text>
       <Grid min={260} gap={3}>
         <TextField
           label="Worker address"
@@ -189,9 +204,9 @@ function OnMain(props: AddWorkerViewProps) {
         maxLength={95}
         error={fingerprintError ?? undefined}
       />
-      {!canCheck(model) && !model.tried && !limited ? (
+      {!canCheck(model, props.lockLeft) && !model.tried && !locked ? (
         <Text tone="muted" size="sm">
-          Next needs all three: an address, the 8-character code and the fingerprint.
+          Check needs all three: an address, the 8-character code and the fingerprint.
         </Text>
       ) : null}
       <FailureNotice props={props} />
@@ -199,8 +214,28 @@ function OnMain(props: AddWorkerViewProps) {
   );
 }
 
+function codeWords(left: number | null): string {
+  if (left === null) {
+    return "valid";
+  }
+  return left > 0 ? `valid for ${formatCountdown(left)}` : "expired";
+}
+
 function Compare(props: AddWorkerViewProps) {
-  const { model } = props;
+  const probe = props.model.probe;
+  if (!probe) {
+    return null;
+  }
+  if (props.model.differs) {
+    return (
+      <Step title="3. Compare the fingerprint">
+        <Notice tone="danger" icon="halt" title="Stop: do not continue" action={{ label: "Start again", onPress: props.onRestart }}>
+          {`The fingerprint that answered at ${probe.url} is not the one on the worker's console. Something else may be answering at that address. Nothing was stored and no token was kept. Check the address and the network, make a new code on the worker, then start again.`}
+        </Notice>
+        <Fingerprint label="The fingerprint that answered (do not trust it)" value={probe.fingerprint} struck />
+      </Step>
+    );
+  }
   return (
     <Step
       title="3. Compare the fingerprint"
@@ -208,35 +243,50 @@ function Compare(props: AddWorkerViewProps) {
         <>
           <Button variant="secondary" label="Back" icon="chevronLeft" onPress={props.onBack} />
           <Button variant="danger" label="They differ" icon="close" onPress={props.onDiffer} />
-          <Button label="They match" icon="check" onPress={props.onMatch} />
+          <Button label="They match" icon="check" disabled={props.codeLeft === 0} onPress={props.onMatch} />
         </>
       }
     >
-      <Text>
-        Compare the fingerprint typed here, row by row, with the one on the worker's console. Go on only if every group is the same: the main trusts
-        only a worker that answers with this fingerprint.
-      </Text>
-      <Fingerprint label="Fingerprint typed here" value={groupedFingerprint(model.fingerprint)} />
+      <Text>{`The worker at ${probe.url} answered with this fingerprint. Compare it, row by row, with the one on the worker's console. Go on only if every group is the same.`}</Text>
+      <Fingerprint label="Fingerprint the worker answered with" value={probe.fingerprint} />
       <KeyValue
         columns="line"
         items={[
-          { label: "Address", value: addressOf(model.url), mono: true },
-          { label: "Code", value: model.code, mono: true },
+          { label: "Host name", value: probe.hostname, mono: true },
+          { label: "Node id", value: probe.node_id, mono: true },
+          { label: "Version", value: probe.version, mono: true },
+          { label: "OS", value: probe.os },
+          { label: "Code", value: codeWords(props.codeLeft) },
         ]}
       />
+      {props.codeLeft === 0 ? <CodeExpired {...props} /> : null}
     </Step>
+  );
+}
+
+function CodeExpired(props: AddWorkerViewProps) {
+  return (
+    <Notice tone="warning" title="The code expired" action={{ label: "Start again", onPress: props.onRestart }}>
+      A code lasts at most 15 minutes and works once. Make a new one at the worker's console with vth nodes pair-code.
+    </Notice>
   );
 }
 
 function Scope(props: AddWorkerViewProps) {
   const { model } = props;
+  const probe = model.probe;
+  if (!probe) {
+    return null;
+  }
+  const expired = props.codeLeft === 0;
+  const nameError = model.tried || model.name.trim() !== "" ? addNameProblem(model) : null;
   return (
     <Step
-      title="4. Scope"
+      title="4. Scope and name"
       actions={
         <>
           <Button variant="secondary" label="Back" icon="chevronLeft" onPress={props.onBack} />
-          <Button label="Add worker" icon="plus" busy={props.busy === "add"} disabled={model.failure?.kind === "FINGERPRINT_DIFFERS"} onPress={props.onAdd} />
+          <Button label="Add worker" icon="plus" kind="write" busy={props.busy === "add"} disabled={expired || addNameProblem(model) !== null} onPress={props.onAdd} />
         </>
       }
     >
@@ -248,12 +298,20 @@ function Scope(props: AddWorkerViewProps) {
         </Text>
       </Stack>
       <Grid min={260} gap={3}>
-        <AllowList label="The worker may" items={WORKER_MAY} />
+        <AllowList label={`${model.name.trim() || probe.hostname} may`} items={WORKER_MAY} />
         <AllowList label="Never" items={WORKER_NEVER} refused />
       </Grid>
-      <Text tone="muted" size="sm">
-        The worker is named by its host name. Add worker dials it, checks its fingerprint, pairs with the code and keeps its token on this main.
-      </Text>
+      <TextField
+        label="Name"
+        value={model.name}
+        onChange={props.onName}
+        mono
+        autoComplete="off"
+        maxLength={NAME_MAX}
+        hint={`From its host name, ${probe.hostname}. It names the worker in lists, placement lines and vth nodes.`}
+        error={nameError ?? undefined}
+      />
+      {expired ? <CodeExpired {...props} /> : null}
       <FailureNotice props={props} />
     </Step>
   );
@@ -271,7 +329,7 @@ function Done(props: AddWorkerViewProps) {
           <Text weight="bold">{`${added.name} added`}</Text>
           <WorkerStateChip state={added.state} />
         </Stack>
-        <Text>{`The main stored its token and pinned its fingerprint. Open it to see what ${added.name} has ready (datasets and plugins).`}</Text>
+        <Text>{`The main stored its token and pinned its fingerprint. It reads what ${added.name} has ready (datasets and plugins) at its next check, within 30 s.`}</Text>
         <Stack direction="row" gap={2} wrap>
           <Button label={`Open ${added.name}`} icon="arrowRight" onPress={() => props.onOpenWorker(added.id)} />
           <Button variant="secondary" label="Back to Workers" onPress={props.onWorkers} />

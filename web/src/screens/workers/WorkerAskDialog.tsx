@@ -8,7 +8,7 @@ import { NAME_MAX, nameProblem, revokeArmed, revokeWarning, type WorkerAsk } fro
 export interface WorkerAskDialogProps {
   ask: WorkerAsk;
   worker: Worker | undefined;
-  /** The names of the other machines, the main's included. */
+  /** The names of the other machines that are not revoked, the main's included: a revoked worker's name is free. */
   taken: readonly string[];
   /** Jobs running on the worker now: the revoke's warning counts them. */
   running: number;

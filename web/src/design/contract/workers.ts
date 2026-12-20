@@ -94,6 +94,10 @@ export interface Worker {
   unverifiable_jobs?: number | undefined;
   /** Cancels sent to it that it did not confirm (`stop_unknown`). */
   unconfirmed_stops?: number | undefined;
+  /** When the worker gave the facts shown: its last good ready report (`last_ready_at`); null when it never did. */
+  facts_at?: IsoTime | null | undefined;
+  /** Reconnecting: the try the main's check is at, of how many before the worker is offline. */
+  reconnect?: { attempt: number; of: number } | null | undefined;
 }
 
 /** This machine, the main. It is first in the list, has the Main badge and cannot be revoked. */
@@ -262,7 +266,11 @@ export type AddErrorKind =
   | "NODE_ID_CLASH"
   | "NOT_AT_CONSOLE"
   /** The worker answered with another certificate than the fingerprint typed: nothing was stored. */
-  | "FINGERPRINT_DIFFERS";
+  | "FINGERPRINT_DIFFERS"
+  /** The code was used already (`PAIR_CODE_USED`). */
+  | "CODE_USED"
+  /** Another active worker has the name typed (`NAME_TAKEN`). */
+  | "NAME_TAKEN";
 
 export interface AddErrorDetail {
   /** CODE_WRONG: tries left before the rate limit. */
@@ -316,14 +324,14 @@ export interface WorkersApi {
   ready(id: string, signal?: AbortSignal): Promise<WorkerReady>;
   /** ["jobs", "list", "--worker", ID]: running and recent. */
   jobs(id: string, signal?: AbortSignal): Promise<Job[]>;
-  /** GAP: the plan has no rename; needs ["nodes", "rename", ID, "--name", NAME]. */
+  /** ["nodes", "rename", ID, "--name", NAME]: refused with `NAME_TAKEN` when another active worker has it. */
   rename(id: string, name: string, signal?: AbortSignal): Promise<Worker>;
   /** ["nodes", "revoke", ID]: only at the main's own console. */
   revoke(id: string, signal?: AbortSignal): Promise<RevokeWorkerResult>;
-  /** Step 2 of Add worker: dial the URL with the code and read the worker's identity. Nothing is stored yet.
-   * GAP: `nodes add` does this in one call; the design splits it so the fingerprint is compared before the token is kept
-   * (["nodes", "add", URL, "--code", CODE, "--check"]). */
-  probe(url: string, code: string, signal?: AbortSignal): Promise<WorkerProbe>;
+  /** Step 2 of Add worker: dial the URL with the code and read the worker's identity. Nothing is stored yet:
+   * ["nodes", "add", URL, "--code", CODE, "--fp", FP, "--check"]. An https worker is reached only with the fingerprint
+   * typed, so the probe never trusts another certificate. */
+  probe(url: string, code: string, fingerprint: string | null, signal?: AbortSignal): Promise<WorkerProbe>;
   /** ["nodes", "add", URL, "--code", CODE, "--fingerprint", FP, "--name", NAME] */
   add(request: AddWorkerRequest, signal?: AbortSignal): Promise<Worker>;
 }
@@ -429,6 +437,8 @@ export interface JobDetail {
   heartbeat_window_s: number;
   /** Succeeded: the import of the result into the main's store with its hash check. */
   result: { run_id: string; hash: string; hash_ok: boolean; imported_at: IsoTime } | null;
+  /** How many times the main started it on its worker, how many of those failed, and the most it tries. */
+  starts?: { count: number; failed: number; max: number } | null | undefined;
   /** Failed: the error's words and the last lines it wrote. */
   error: { message: string; last_lines: string[] } | null;
   /** The last lines of the job's log. GAP: `jobs show --log`; capped at 200 lines. */
@@ -467,10 +477,17 @@ export interface JobsListAnswer {
   viewed_from: ViewedFrom;
 }
 
+/** What `jobs list` filters on the main: one state, one worker (a node id or "main"), one kind. */
+export interface JobsServerFilter {
+  state?: JobState | undefined;
+  worker?: Target | undefined;
+  kind?: JobKind | undefined;
+}
+
 /** `vth jobs list|show|cancel|retry`, as the job pages use it. */
 export interface JobsPagesApi {
-  /** ["jobs", "list"] */
-  list(signal?: AbortSignal): Promise<JobsListAnswer>;
+  /** ["jobs", "list", "--state", S, "--worker", W, "--kind", K]: the filter is sent to the main. */
+  list(signal?: AbortSignal, filter?: JobsServerFilter): Promise<JobsListAnswer>;
   /** ["jobs", "show", ID, "--log"] */
   show(id: string, signal?: AbortSignal): Promise<JobDetail>;
   /** ["jobs", "cancel", ID]: `stop_unknown` when the worker did not confirm. */

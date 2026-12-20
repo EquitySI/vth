@@ -1,3 +1,5 @@
+import { useTicker } from "../devices/useTicker";
+import { NowProvider } from "../shared/clock";
 import { useReducer, useState } from "react";
 import type { WorkerState, WorkersApi, WorkersList } from "../../design/contract/workers";
 import { toErrorView, useResource } from "../shared/resource";
@@ -36,6 +38,7 @@ export function changedRows(before: WorkersList | null, after: WorkersList): str
 }
 
 export function Workers({ api, now, address, refreshMs, onAddress, onOpen, onAdd, onJobs }: WorkersProps) {
+  const clock = useTicker(now);
   const resource = useResource<WorkersList>((signal) => api.list(signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const [ask, dispatch] = useReducer(askReducer, null);
   const link = useMainLink(resource, resource.state.data?.main.name ?? "the main", now);
@@ -66,6 +69,7 @@ export function Workers({ api, now, address, refreshMs, onAddress, onOpen, onAdd
   const worker = (id: string) => data?.workers.find((one) => one.id === id);
 
   return (
+    <NowProvider now={clock}>
     <WorkersView
       state={resource.state}
       link={link}
@@ -99,5 +103,6 @@ export function Workers({ api, now, address, refreshMs, onAddress, onOpen, onAdd
       onAskClose={() => dispatch({ type: "close" })}
       onRetry={resource.retry}
     />
+    </NowProvider>
   );
 }

@@ -1,3 +1,5 @@
+import { useTicker } from "../../devices/useTicker";
+import { NowProvider } from "../../shared/clock";
 import { useEffect, useState } from "react";
 import type { JobDetail as JobDetailData, JobsPagesApi, RetryTarget } from "../../../design/contract/workers";
 import { toErrorView, useResource } from "../../shared/resource";
@@ -24,6 +26,7 @@ export interface JobDetailProps {
 }
 
 export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenRun, onJobs, onOpenJob }: JobDetailProps) {
+  const clock = useTicker(now);
   const resource = useResource<JobDetailData>((signal) => api.show(id, signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const link = useMainLink(resource, resource.state.data?.main_name ?? "the main", now);
   const [local, setLocal] = useState<JobLocal>(NO_JOB_LOCAL);
@@ -54,6 +57,7 @@ export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenR
     );
 
   return (
+    <NowProvider now={clock}>
     <JobDetailView
       id={id}
       state={resource.state}
@@ -97,5 +101,6 @@ export function JobDetail({ api, id, now, refreshMs, copy, onOpenWorker, onOpenR
       onJobs={onJobs}
       onReload={resource.retry}
     />
+    </NowProvider>
   );
 }

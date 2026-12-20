@@ -1,6 +1,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { forgetViewer } from "../src/api/nodes";
 import { setTransport } from "../src/api/transport";
 import { I18nBridge } from "../src/i18n";
 import { TERMS } from "../src/i18n/terms";
@@ -8,7 +9,7 @@ import { translate } from "../src/i18n/translate";
 import { vi as CATALOG } from "../src/i18n/vi";
 import { I18nProvider } from "../src/lib/i18n";
 import { systemRoutes } from "../src/routes/system";
-import { FP, GPU, LAPTOP, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
+import { FP, GPU, GPU_REPORT, LAPTOP, OTHER_FP, RUNNING_JOB, installMain, jobRow, main, sentOf, type Main } from "./fixtures/workers";
 import { RAN_ON_MAIN } from "../src/screens/workers/jobs/jobs";
 
 // The Workers, Add worker, worker, Jobs and job pages (DIST-06) at their addresses, on a fake main: each state the
@@ -41,6 +42,7 @@ async function settle(ms = 50) {
 afterEach(() => {
   cleanup();
   setTransport(null);
+  forgetViewer();
 });
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
@@ -72,7 +74,61 @@ describe("Workers", () => {
     expect(await screen.findByRole("table", { name: "Datasets on gpu-box" })).toBeInTheDocument();
     expect(screen.getByText("vth plugins install vth-ta-extra")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Jobs on gpu-box" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.getByText("0.9.4, the same as the main")).toBeInTheDocument();
+    expect(screen.getByText("speaks protocol 1")).toBeInTheDocument();
+  });
+
+  it("renames a worker from its row menu: nodes rename with the name typed", async () => {
+    const state = main();
+    open(state, "/workers");
+    await screen.findByText("gpu-box");
+    const table = screen.getByRole("table", { name: "Workers" });
+    fireEvent.click(within(table).getByRole("button", { name: `Actions of ${GPU.id}` }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Worker name", { exact: false }), { target: { value: "gpu-main" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
+    await settle();
+    expect(sentOf(state, "nodes rename")).toEqual([["nodes", "rename", GPU.id, "--name", "gpu-main"]]);
+    expect(await screen.findByText("gpu-main")).toBeInTheDocument();
+  });
+
+  it("a name another worker has is refused, by the page and by the main, and the dialog stays", async () => {
+    const state = main();
+    open(state, `/workers/${GPU.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog");
+    const field = within(dialog).getByLabelText("Worker name", { exact: false });
+    fireEvent.change(field, { target: { value: "old-laptop" } });
+    expect(within(dialog).getByText("Another machine is called old-laptop.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save name" })).toBeDisabled();
+    // A revoked worker's name is free; a worker added meanwhile is refused by the main.
+    state.refusing = { "nodes rename": { code: "NAME_TAKEN", message: "the name 'spare' is taken by worker n_new0000000009; choose another" } };
+    fireEvent.change(field, { target: { value: "spare" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save name" }));
+    expect(await within(dialog).findByText(/the name 'spare' is taken by worker/)).toBeInTheDocument();
+  });
+
+  it("a reconnecting worker says its try, and its facts and spool as of its last good check", async () => {
+    const lastGood = new Date(Date.now() - 120_000).toISOString();
+    const facts = { version: "0.9.4", protocol: { min: 1, max: 1 }, os: "Linux 6.8", datasets: 3, plugins: 2 };
+    const node = { ...GPU, state: "reconnecting", reason: "no answer to try 2 of 5: https://100.101.102.140:8765 did not answer (ConnectError)", facts, facts_current: false, last_ready_at: lastGood, spool: { count: 3, bytes: 41_000_000, cap: 200_000_000 } };
+    open(main({ nodes: [node], reports: {} }), "/workers");
+    expect(await screen.findByText("no answer: try 2 of 5")).toBeInTheDocument();
+    expect(screen.getByText("3 datasets, 2 plugins, as of 2 min ago")).toBeInTheDocument();
+    cleanup();
+    open(main({ nodes: [node], reports: {} }), `/workers/${GPU.id}`);
+    expect(await screen.findByText("try 2 of 5")).toBeInTheDocument();
+    expect(screen.getByText(/as of 2 min ago, its last good check: unverifiable now/)).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Spool of gpu-box" }).getAttribute("aria-valuetext")).toMatch(/^\d+(\.\d)? MB of \d+(\.\d)? MB$/);
+    expect(screen.getByText(/^3 results waiting \(.+ spool\), as of 2 min ago$/)).toBeInTheDocument();
+    expect(screen.getByText("Linux 6.8")).toBeInTheDocument();
+  });
+
+  it("seen from a paired laptop (the main refuses it nodes self): no Add, Rename or Revoke", async () => {
+    open(main({ remote: true }), "/workers");
+    expect((await screen.findAllByText(/Only at the main's own console/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Add worker" })).toBeNull();
   });
 
   it("an offline worker's page says it is unverifiable, never that anything is missing", async () => {
@@ -89,57 +145,102 @@ describe("Add worker", () => {
     fireEvent.change(screen.getByLabelText("Worker address", { exact: false }), { target: { value: "https://100.101.102.150:8765" } });
     fireEvent.change(screen.getByLabelText("Pairing code", { exact: false }), { target: { value: "abcdefgh" } });
     fireEvent.change(screen.getByLabelText("Fingerprint", { exact: false }), { target: { value: fingerprint } });
-    press("Next: compare");
+    press("Check");
+    await settle();
   }
+  const CHECK = ["nodes", "add", "https://100.101.102.150:8765", "--code", "ABCD-EFGH", "--fp", FP, "--check"];
 
-  it("shows the command to run on the worker, then the typed fingerprint in groups to compare", async () => {
-    open(main(), "/workers/add");
+  it("Check asks the worker through the fingerprint typed, stores nothing, and shows who answered", async () => {
+    const state = main();
+    open(state, "/workers/add");
     expect(await screen.findByText("vth nodes pair-code")).toBeInTheDocument();
     await fill(FP);
-    expect(screen.getByText("Fingerprint typed here")).toBeInTheDocument();
+    expect(sentOf(state, "nodes add")).toEqual([CHECK]);
+    expect(screen.getByText("Fingerprint the worker answered with")).toBeInTheDocument();
     expect(screen.getAllByText((FP.toUpperCase().match(/../g) ?? []).join(":")).length).toBeGreaterThan(0);
+    expect(screen.getByText("render-node")).toBeInTheDocument();
+    expect(screen.getByText("n_new0000000009")).toBeInTheDocument();
+    expect(screen.getByText(/^valid for [34]:\d\d$/)).toBeInTheDocument();
   });
 
-  it("They differ goes back to type it again and sends nothing", async () => {
+  it("They differ stops the flow and pairs nothing", async () => {
     const state = main();
     open(state, "/workers/add");
     await fill(FP);
     press("They differ");
-    expect(screen.getByText("Type the fingerprint again")).toBeInTheDocument();
-    expect(sentOf(state, "nodes add")).toHaveLength(0);
+    expect(screen.getByText("Stop: do not continue")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "They match" })).toBeNull();
+    expect(sentOf(state, "nodes add")).toEqual([CHECK]);
   });
 
-  it("They match, then Add worker: one nodes add with the pin, and the new worker", async () => {
+  it("They match, then the name (its host name, changed) and Add worker: nodes add with the pin and the name", async () => {
     const state = main();
     open(state, "/workers/add");
     await fill(FP);
     press("They match");
+    const name = screen.getByLabelText("Name", { exact: false });
+    expect(name).toHaveValue("render-node");
+    fireEvent.change(name, { target: { value: "gpu-box-2" } });
     press("Add worker");
     await settle();
-    expect(sentOf(state, "nodes add")).toEqual([["nodes", "add", "https://100.101.102.150:8765", "--code", "ABCD-EFGH", "--fp", FP]]);
-    expect(screen.getByText("render-node added")).toBeInTheDocument();
+    expect(sentOf(state, "nodes add").at(-1)).toEqual(["nodes", "add", "https://100.101.102.150:8765", "--code", "ABCD-EFGH", "--fp", FP, "--name", "gpu-box-2"]);
+    expect(screen.getByText("gpu-box-2 added")).toBeInTheDocument();
   });
 
-  it("a worker that answers with another certificate stops the flow", async () => {
+  it("a name another worker has: the main's refusal under the name, and Add worker stays", async () => {
+    const state = main({ refusing: {} });
+    open(state, "/workers/add");
+    await fill(FP);
+    press("They match");
+    state.refusing = { "nodes add": { code: "NAME_TAKEN", message: "the name 'gpu-box' is taken by worker n_gpu0000000001; choose another" } };
+    press("Add worker");
+    await settle();
+    expect(screen.getByText("That name is taken")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name", { exact: false })).toBeInTheDocument();
+  });
+
+  it("a worker that answers with another certificate stops the flow at Check", async () => {
     const state = main({ failing: { "nodes add": `the certificate of 100.101.102.150:8765 has fingerprint ${OTHER_FP}, not the pinned ${FP}` } });
     open(state, "/workers/add");
     await fill(FP);
-    press("They match");
-    press("Add worker");
-    await settle();
     expect(screen.getByText("Stop: the fingerprint differs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add worker" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
   });
 
-  it("a wrong code goes back to the code", async () => {
-    const state = main({ failing: { "nodes add": "the worker refused the code" } });
-    open(state, "/workers/add");
+  it("a wrong code says the tries left and stays on the code", async () => {
+    const message = "the worker refused the code: it is wrong (2 tries left); read it again on the worker's console, or make a new one at the worker with: vth nodes pair-code";
+    open(main({ refusing: { "nodes add": { code: "PAIR_CODE_WRONG", message } } }), "/workers/add");
     await fill(FP);
-    press("They match");
-    press("Add worker");
-    await settle();
-    expect(screen.getByText("The code is wrong, used or expired")).toBeInTheDocument();
+    expect(screen.getByText("The code is wrong")).toBeInTheDocument();
+    expect(screen.getByText(/^2 tries left before the worker stops taking codes for a minute/)).toBeInTheDocument();
     expect(screen.getByLabelText("Pairing code", { exact: false })).toBeInTheDocument();
+  });
+
+  it("a used and an expired code each say so", async () => {
+    open(main({ refusing: { "nodes add": { code: "PAIR_CODE_USED", message: "the code was used already; make a new one at the worker with: vth nodes pair-code" } } }), "/workers/add");
+    await fill(FP);
+    expect(screen.getByText("The code was used already")).toBeInTheDocument();
+    cleanup();
+    open(main({ refusing: { "nodes add": { code: "PAIR_CODE_EXPIRED", message: "the code expired; make a new one at the worker with: vth nodes pair-code" } } }), "/workers/add");
+    await fill(FP);
+    expect(screen.getByText("The code expired")).toBeInTheDocument();
+  });
+
+  it("too many wrong codes: the wait counts down and Check is off until it ends", async () => {
+    open(main({ refusing: { "nodes add": { code: "PAIR_RATE_LIMITED", message: "the worker takes no code for 42 s: too many wrong codes" } } }), "/workers/add");
+    await fill(FP);
+    expect(screen.getByText(/^Too many wrong codes: wait 0:4[12]$/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
+  });
+
+  it("a cloned worker: its own identity first, with vth nodes reset-id to run at its console", async () => {
+    const message = "worker n_gpu0000000001 is already added as gpu-box at https://100.101.102.140:8765; this computer answers with the same node id: when its home is a copy of that one, run vth nodes reset-id at its console; to pair it again, first run: vth nodes revoke n_gpu0000000001";
+    open(main({ refusing: { "nodes add": { code: "NODE_ID_CLASH", message } } }), "/workers/add");
+    await fill(FP);
+    expect(screen.getByText("This worker needs its own identity")).toBeInTheDocument();
+    expect(screen.getByText(/the same as gpu-box's/)).toBeInTheDocument();
+    expect(screen.getByText("vth nodes reset-id")).toBeInTheDocument();
+    expect(screen.getByText("Next: at this worker's own console")).toBeInTheDocument();
   });
 });
 
@@ -171,6 +272,35 @@ describe("Jobs", () => {
     expect(screen.queryByText(/^No result yet/)).toBeNull();
   });
 
+  it("a worker job's page: its log tail, the result's hash and import time, and its start of 3", async () => {
+    const log = [
+      { at: "2026-12-19T09:58:10Z", text: "loading vnx-1d", error: false },
+      { at: "2026-12-19T09:59:40Z", text: "bars written", error: false },
+    ];
+    const done = jobRow({ id: "job_hash000007", state: "succeeded", finished: "2026-12-19T09:59:50Z", result_ref: "r_7f3a", starts: 2, failed_starts: 1, result_sha256: "ab".repeat(32), imported_at: "2026-12-19T09:59:55Z", log });
+    const state = main({ jobs: [done] });
+    open(state, `/jobs/${done.id}`);
+    expect(await screen.findByText("bars written")).toBeInTheDocument();
+    expect(sentOf(state, "jobs show")).toContainEqual(["jobs", "show", done.id, "--log"]);
+    expect(screen.getByText("ab".repeat(32))).toBeInTheDocument();
+    expect(screen.getByText("checked: it matches what the worker sent")).toBeInTheDocument();
+    expect(screen.getByText("2 of 3 (1 failed)")).toBeInTheDocument();
+  });
+
+  it("a job that failed its 3 starts says no more start is tried", async () => {
+    const failed = jobRow({ id: "job_start00008", state: "failed", finished: "2026-12-19T09:59:50Z", starts: 3, failed_starts: 3, error: { code: "WORKER_BUSY", message: "gpu-box runs another job" } });
+    open(main({ jobs: [failed] }), `/jobs/${failed.id}`);
+    expect(await screen.findByText("Started 3 times and failed: stopped")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3 (3 failed)")).toBeInTheDocument();
+  });
+
+  it("a filter on one state and one worker is sent to the main", async () => {
+    const state = main();
+    open(state, `/jobs?state=failed&worker=${GPU.id}`);
+    await screen.findByRole("table", { name: "Jobs" });
+    expect(sentOf(state, "jobs list")).toContainEqual(["jobs", "list", "--limit", "200", "--state", "failed", "--worker", GPU.id]);
+  });
+
   it("a job the main does not know says so", async () => {
     open(main(), "/jobs/job_nope");
     expect(await screen.findByText(/job 'job_nope' not found/)).toBeInTheDocument();
@@ -179,7 +309,7 @@ describe("Jobs", () => {
 
 // Every text of these pages has a Vietnamese entry unless it is a term (src/i18n/terms.ts) or data.
 const PHRASES = [...TERMS].sort((a, b) => b.length - a.length).map((term) => new RegExp(`(?<![\\p{L}\\p{N}_-])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"));
-const DATA = /^(workstation|gpu-box|old-laptop|spare|render-node|n_\w+|job_\w+|r_\w+|vth[- ]|https?:|\d|[0-9A-F]{2}(:[0-9A-F]{2})+$|ABCD-EFGH|.*(not found|locked|refused the code|not the pinned).*)/;
+const DATA = /^(workstation|gpu-box|old-laptop|spare|render-node|n_\w+|job_\w+|r_\w+|vth[- ]|https?:|\d|[0-9A-F]{2}(:[0-9A-F]{2})+$|ABCD-EFGH|(ab|cd)+$|btc-1h|vnx-1d|backtest --|.*(not found|locked|refused the code|not the pinned|takes no code|is taken by|already used).*)/;
 
 function untranslated(): string[] {
   const found = new Set<string>();
@@ -203,21 +333,64 @@ describe("Vietnamese", () => {
   it("has an entry for every text of the add worker steps", async () => {
     const seen = new Set<string>();
     const note = () => untranslated().forEach((text) => seen.add(text));
-    open(main(), "/workers/add");
+    const state = main();
+    open(state, "/workers/add");
     await screen.findByRole("button", { name: "Next: on this main" });
     note();
     press("Next: on this main");
-    press("Next: compare");
+    press("Check");
     note();
     fireEvent.change(screen.getByLabelText("Worker address", { exact: false }), { target: { value: "https://100.101.102.150:8765" } });
     fireEvent.change(screen.getByLabelText("Pairing code", { exact: false }), { target: { value: "abcdefgh" } });
     fireEvent.change(screen.getByLabelText("Fingerprint", { exact: false }), { target: { value: FP } });
-    press("Next: compare");
+    press("Check");
+    await settle();
     note();
-    press("They differ");
-    note();
-    press("Next: compare");
     press("They match");
+    note();
+    state.refusing = { "nodes add": { code: "NODE_ID_CLASH", message: "the worker has this main's own node id" } };
+    press("Add worker");
+    await settle();
+    note();
+    cleanup();
+    const message = "the worker refused the code: it is wrong (2 tries left); read it again";
+    for (const [code, text] of [["PAIR_CODE_WRONG", message], ["PAIR_RATE_LIMITED", "the worker takes no code for 42 s"], ["PAIR_CODE_USED", "the code was already used"], ["NAME_TAKEN", "the name 'spare' is taken by worker n_spare00000003; choose another"]] as const) {
+      open(main({ refusing: { "nodes add": { code, message: text } } }), "/workers/add");
+      await screen.findByRole("button", { name: "Next: on this main" });
+      press("Next: on this main");
+      fireEvent.change(screen.getByLabelText("Worker address", { exact: false }), { target: { value: "https://100.101.102.150:8765" } });
+      fireEvent.change(screen.getByLabelText("Pairing code", { exact: false }), { target: { value: "abcdefgh" } });
+      fireEvent.change(screen.getByLabelText("Fingerprint", { exact: false }), { target: { value: FP } });
+      press("Check");
+      await settle();
+      note();
+      cleanup();
+    }
+    expect([...seen].sort()).toEqual([]);
+  });
+
+  it("has an entry for every text of a worker's page and the list as of their last check", async () => {
+    const seen = new Set<string>();
+    const note = () => untranslated().forEach((text) => seen.add(text));
+    const facts = { version: "0.9.3", protocol: { min: 1, max: 1 }, os: "Linux 6.8", datasets: 3, plugins: 2 };
+    const node = { ...GPU, state: "reconnecting", reason: "no answer to try 2 of 5: x", facts, facts_current: false, last_ready_at: new Date(Date.now() - 120_000).toISOString(), spool: { count: 3, bytes: 41_000_000, cap: 200_000_000 } };
+    open(main({ nodes: [node], reports: {} }), "/workers");
+    await screen.findByText("no answer: try 2 of 5");
+    note();
+    cleanup();
+    open(main({ nodes: [node], reports: {} }), `/workers/${GPU.id}`);
+    await screen.findByText("try 2 of 5");
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    await screen.findByRole("dialog");
+    note();
+    cleanup();
+    open(main({ reports: { [GPU.id]: { ...GPU_REPORT, version: "0.9.5" } } }), `/workers/${GPU.id}`);
+    await screen.findByRole("table", { name: "Datasets on gpu-box" });
+    note();
+    cleanup();
+    const done = jobRow({ id: "job_hash000007", state: "succeeded", finished: "2026-12-19T09:59:50Z", result_ref: "r_7f3a", starts: 3, failed_starts: 3, result_sha256: "ab".repeat(32), imported_at: "2026-12-19T09:59:55Z" });
+    open(main({ jobs: [done] }), `/jobs/${done.id}`);
+    await screen.findByText("3 of 3 (3 failed)");
     note();
     expect([...seen].sort()).toEqual([]);
   });
