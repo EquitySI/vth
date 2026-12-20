@@ -117,8 +117,10 @@ test("Home has the quick actions, the agents, jobs and research cards, and a run
   // A backtest made outside the page while it is open: the next read of the runs marks the card and the run.
   const shown = await page.getByRole("list", { name: "Latest runs" }).getByRole("listitem").count();
   expect(shown).toBeGreaterThan(0);
-  const runs = await cli(page, ["runs", "list", "--page-size", "20"]);
-  const source = runs.items.find((item: { kind: string; alpha: string | null; dataset: string | null }) => item.kind === "backtest" && item.alpha && item.dataset);
+  const runs = await cli(page, ["runs", "list", "--page-size", "50"]);
+  const library = await cli(page, ["alphas", "library"]);
+  const alphas = new Set(library.items.map((item: { name: string }) => item.name));
+  const source = runs.items.find((item: { kind: string; alpha: string | null; dataset: string | null }) => item.kind === "backtest" && alphas.has(item.alpha) && item.dataset);
   expect(source, "a backtest of the examples").toBeTruthy();
   await cli(page, ["backtest", "-a", source.alpha, "-d", source.dataset]);
   const newest = (await cli(page, ["runs", "list", "--page-size", "1"])).items[0].id as string;
