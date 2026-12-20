@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -411,3 +412,67 @@ def test_a_stored_backtest_keeps_the_run_weights_of_its_result(tmp_path: Path) -
         bar = [w for t, w in zip(stored["datetime"], stored["weight"], strict=True) if t == when]
         assert sum(bar) == pytest.approx(equity["net_exposure"][i], abs=1e-12)
         assert sum(map(abs, bar)) == pytest.approx(equity["gross_exposure"][i], abs=1e-12)
+
+
+# -- --interval on the run commands (Spec 13 section 4.1) ----------------------------------------
+
+BY_INTERVAL = (
+    "from vector_trading import DataFrame, Series, register_alpha\n\n"
+    "@register_alpha(name='by_interval')\n"
+    "def by_interval(df: DataFrame) -> Series:\n"
+    "    return df['close'] * 0.0 + (1.0 if df.interval == '1d' else 0.0)\n"
+)
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A temporary ``VT_HOME`` with an hourly sample and an alpha that holds only on daily bars."""
+    from vector_trading.host import registry
+    from vector_trading.services import data as data_service
+    from vector_trading.services.settings import load_settings
+
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("VT_HOME", str(tmp_path))
+    settings = load_settings().ensure()
+    data_service.generate_sample(settings, symbols=2, bars_per_symbol=80)
+    settings.alphas_dir.mkdir(parents=True, exist_ok=True)
+    (settings.alphas_dir / "by_interval.py").write_text(BY_INTERVAL)
+    registry.clear()
+    yield settings
+    registry.clear()
+
+
+def _vth(*args: str) -> tuple[int, dict[str, Any]]:
+    from typer.testing import CliRunner
+
+    from vector_trading.cli.main import app
+
+    result = CliRunner().invoke(app, [*args, "--json"])
+    return result.exit_code, json.loads(result.stdout)
+
+
+def test_a_backtest_runs_on_the_interval_it_is_given(home: Any) -> None:
+    run = ("backtest", "-a", "by_interval", "-d", "sample_panel", "--no-check", "--no-save")
+    code, inferred = _vth(*run)
+    assert code == 0, inferred
+    assert inferred["data"]["metrics"]["trades"] == 0
+    code, daily = _vth(*run, "--interval", "1d")
+    assert code == 0, daily
+    assert daily["data"]["metrics"]["trades"] > 0
+    code, refused = _vth("backtest", "--strategy", "mine@1", "--interval", "1d")
+    assert code != 0
+    assert "--strategy cannot be used with --interval" in refused["error"]["message"]
+
+
+def test_every_run_window_takes_the_interval_of_the_request(home: Any) -> None:
+    from vector_trading.services import optimize, window
+    from vector_trading.services.dispatch import rules
+
+    assert window.load_window(home, "sample_panel", {})[0].interval == "60m"
+    for load in (window.load_window, optimize.sweep_window):
+        panel, _ = load(home, "sample_panel", {"interval": "1d"})
+        assert panel.interval == "1d", load
+    argv = rules.build_argv("backtest", {"alpha": "by_interval", "interval": "1d"})
+    assert argv[argv.index("--interval") + 1] == "1d"

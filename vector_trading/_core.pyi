@@ -74,6 +74,7 @@ __all__ = [
     "metrics_catalog",
     "panel_problems",
     "panel_seconds",
+    "read_panel_file",
     "schedule_check",
     "schedule_local_to_utc",
     "schedule_next",
@@ -891,6 +892,18 @@ def load_dataset(
 ) -> DataFrame:
     """A dataset file (``.parquet`` or ``.csv``) as a panel, with the symbols and the period cut
     while it is read. With a ``cache`` (a ``DataCache``) it comes from there when it holds it."""
+
+def read_panel_file(
+    path: str,
+    symbols: Sequence[str] | None,
+    start: datetime | None,
+    end: datetime | None,
+    interval: str | None,
+    profile: MarketProfile | Mapping[str, Any] | None = None,
+) -> tuple[DataFrame, list[str]]:
+    """A file or folder a person brings (Spec 14 section 3) as a panel, and the notices of the
+    read: column names matched without case and their aliases, ``adj_close`` left out, dates
+    stamped at the session close of ``profile``, times without a zone read as UTC."""
 
 @final
 class DataCache:

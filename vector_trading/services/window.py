@@ -40,10 +40,10 @@ def trading_config(request: dict[str, Any]) -> dict[str, Any]:
 def load_window(
     settings: Settings, dataset_id: str, request: dict[str, Any]
 ) -> tuple[Any, dict[str, Any]]:
-    """The panel up to ``range.to`` (every earlier bar kept) and the config of
-    :func:`trading_config`."""
+    """The panel up to ``range.to`` (every earlier bar kept), with the bar interval ``interval``
+    when the request gives one, and the config of :func:`trading_config`."""
     window = request.get("range") or {}
     df = data_service.load_panel(
-        settings, dataset_id, window.get("symbols"), None, window.get("to")
+        settings, dataset_id, window.get("symbols"), None, window.get("to"), request.get("interval")
     )
     return df, trading_config(request)
