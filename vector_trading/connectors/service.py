@@ -113,6 +113,7 @@ from vector_trading.connectors.models import (
     Quote,
 )
 from vector_trading.connectors.order_session import require_order_session
+from vector_trading.connectors.reconcile_text import RECONCILE_WITH
 from vector_trading.connectors.send_journal import (
     Reservation,
     SendJournal,
@@ -736,11 +737,12 @@ class ConnectorService:
         return view
 
     @staticmethod
-    async def _venue(call: Awaitable[T]) -> T:
+    async def _venue(call: Awaitable[T], *, sending: bool = False) -> T:
         """Await a connector call; a non-connector exception becomes ``VenueUnavailable``.
 
         Only the exception class name is kept (``details.cause``): its text may carry a URL,
-        a header or a token, so it never reaches a message, a log line or the audit.
+        a header or a token, so it never reaches a message, a log line or the audit. After an
+        order send (``sending``) the outcome is unknown, so the message says to reconcile.
         """
         try:
             return await call
@@ -750,7 +752,10 @@ class ConnectorService:
             cause = type(exc).__name__
             logger.warning("connector call failed with %s", cause)
             error = VenueUnavailable(
-                f"the venue call failed ({cause}). Retry later; run 'vth connectors doctor' "
+                f"the venue call failed ({cause}); the outcome is unknown. Reconcile at the venue "
+                f"{RECONCILE_WITH} Run 'vth connectors doctor' if it keeps failing."
+                if sending
+                else f"the venue call failed ({cause}). Retry later; run 'vth connectors doctor' "
                 "if it keeps failing."
             )
             error.details["cause"] = cause
@@ -1664,7 +1669,7 @@ class ConnectorService:
             result["ack"] = {**stored, "duplicate": True}
             return result
         attempt.sent = True
-        ack = await self._venue(connector.submit(request))
+        ack = await self._venue(connector.submit(request), sending=True)
         logger.info(
             "account %s order %s sent: %s%s",
             ref.key,
