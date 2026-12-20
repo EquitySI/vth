@@ -110,3 +110,33 @@ def test_the_phone_and_ordinary_bots_are_refused_the_father_is_allowed(argv: lis
         with pytest.raises(BotForbidden):
             check_bot(argv, _bot(access))
     assert check_father(argv) == " ".join(argv[:2])
+
+
+def test_edge_cases_print_as_json_and_text(pbt: Callable[..., Out], home: Path) -> None:
+    """A bar without a time, volume totals past the largest float and one valid spread."""
+    rows = [
+        {"datetime": T0 + timedelta(hours=i), "symbol": "A", "open": 1.0, "high": 1.0,
+         "low": 1.0, "close": 1.0, "volume": 1.5e308 if i == 0 else 0.0}
+        for i in range(2)
+    ]  # fmt: skip
+    rows.append({**rows[1], "datetime": None})
+    rows += [
+        {**row, "symbol": "B", "close": close, "high": 1.01, "volume": 1e308 if i == 0 else 1.0}
+        for i, (row, close) in enumerate(zip(rows[:2], (1.0, None), strict=True))
+    ]
+    path = home / "data" / "edges.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(rows).with_columns(
+        pl.col("datetime").cast(pl.Datetime("us", "UTC"))
+    ).write_parquet(path)
+    argv = ["data", "anomalies", "edges", "--a", "A", "--b", "B"]
+    out = pbt(*argv, "--json")
+    assert out.code == 0, out.stderr
+    data: dict[str, Any] = out.json()["data"]
+    assert data["volume"]["share_a"] == pytest.approx(0.6)
+    reason = "only one of the 2 shared bars has a spread: a standard deviation needs two"
+    assert data["spread"]["std_reason"] == reason
+    assert data["anomalies"]["items"][-1]["datetime"] is None
+    text = pbt(*argv)
+    assert text.code == 0, text.stderr
+    assert "Spread of A against B" in text.stdout

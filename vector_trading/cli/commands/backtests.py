@@ -296,6 +296,7 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
+        interval: c.Interval = None,
         config: c.Config = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
@@ -384,6 +385,7 @@ def add(app: typer.Typer) -> None:
                     "--from": start,
                     "--to": end,
                     "--symbols": symbols,
+                    "--interval": interval,
                     "--config": config,
                     "--risk": risk,
                     "--sectors": sectors,
@@ -416,6 +418,7 @@ def add(app: typer.Typer) -> None:
                     "--profile": profile,
                     "--param": param,
                     "--symbols": symbols,
+                    "--interval": interval,
                     "--config": config,
                     "--risk": risk,
                     "--sectors": sectors,
@@ -446,6 +449,7 @@ def add(app: typer.Typer) -> None:
             flags=flags,
             instruments=instruments,
             unsafe=unsafe_imports,
+            interval=interval,
         )
         if weights is not None:
             request["combine"] = weights
@@ -505,6 +509,7 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
+        interval: c.Interval = None,
         config: c.Config = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
@@ -545,6 +550,7 @@ def add(app: typer.Typer) -> None:
             sectors=sectors,
             flags=flags,
             instruments=instruments,
+            interval=interval,
         )
         data = compare_service.compare_backtest(
             env.settings,
@@ -591,6 +597,7 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
+        interval: c.Interval = None,
         samples: Annotated[
             int, typer.Option("--samples", help="Bar times for the prefix test.")
         ] = 30,
@@ -622,6 +629,7 @@ def add(app: typer.Typer) -> None:
             risk=None,
             sectors=None,
             unsafe=unsafe_imports,
+            interval=interval,
         )
         request["check"] = {
             "samples": samples,
@@ -702,6 +710,7 @@ def add(app: typer.Typer) -> None:
         unsafe: bool = False,
         walk: dict[str, Any] | None = None,
         text: str | None = None,
+        interval: str | None = None,
     ) -> dict[str, Any]:
         """The optimize request: the experiment (a ``.yaml`` or ``.yml`` file named by
         ``--config``, or the text on standard input with ``--experiment -``) with the flags over
@@ -742,6 +751,7 @@ def add(app: typer.Typer) -> None:
             instruments_from=experiment if instruments is None else None,
             source_from=experiment if source is None else None,
             unsafe=unsafe,
+            interval=interval,
         )
         request["config"] = {**exp.get("backtest", {}), **request["config"]}
         request["risk"] = {**exp.get("risk", {}), **request["risk"]}
@@ -846,6 +856,7 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
+        interval: c.Interval = None,
         config: Annotated[
             str | None,
             typer.Option(
@@ -917,6 +928,7 @@ def add(app: typer.Typer) -> None:
                 "embargo_bars": embargo_bars,
             },
             experiment,
+            interval=interval,
         )
         threads = request.pop("jobs")
         if preview:

@@ -1,5 +1,6 @@
-//! `_core.load_dataset`, `_core.DataCache` and `_core.FileLock`: the dataset reader, the data
-//! cache and the cross-process write lock of `vt-io` (Spec 27, sections 11.5, 11.6 and 12).
+//! `_core.load_dataset`, `_core.read_panel_file`, `_core.DataCache` and `_core.FileLock`: the
+//! dataset readers, the data cache and the cross-process write lock of `vt-io` (Spec 27, sections
+//! 11.5, 11.6 and 12; Spec 14, section 3).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use pyo3::types::{PyDict, PyList};
 use vt_core::error::{VtError, VtResult};
 use vt_io::{CacheHost, DataCache, DatasetCut, FileLock};
 
+use crate::backtest::profile_from;
 use crate::dataframe::PyDataFrame;
 use crate::errors::{PyVt, VtPyResult};
 
@@ -68,6 +70,32 @@ pub fn load_dataset(
         None => vt_io::load_dataset(&path, &cut, interval.as_deref()),
     })?;
     Ok(PyDataFrame(panel))
+}
+
+/// A file or folder a person brings (Spec 14, section 3) as a panel and the notices of the read:
+/// names matched without case and their aliases, `adj_close` left out, dates stamped at the
+/// session close of `profile`, times without a zone read as UTC.
+#[pyfunction]
+#[pyo3(signature = (path, symbols, start, end, interval, profile=None))]
+pub fn read_panel_file(
+    py: Python<'_>,
+    path: PathBuf,
+    symbols: Option<Vec<String>>,
+    start: Option<Bound<'_, PyAny>>,
+    end: Option<Bound<'_, PyAny>>,
+    interval: Option<String>,
+    profile: Option<Bound<'_, PyAny>>,
+) -> VtPyResult<(PyDataFrame, Vec<String>)> {
+    let profile = profile.as_ref().map(profile_from).transpose()?;
+    let cut = DatasetCut {
+        symbols: symbols.unwrap_or_default(),
+        start: start.as_ref().map(bound_ns).transpose()?,
+        end: end.as_ref().map(bound_ns).transpose()?,
+    };
+    let read = py.detach(move || {
+        vt_io::read::read_panel_file(&path, &cut, interval.as_deref(), profile.as_ref())
+    })?;
+    Ok((PyDataFrame(read.panel), read.notices))
 }
 
 /// The three Python calls the cache makes. Each runs on the thread that asked for the data.

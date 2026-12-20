@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import logging
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,10 +32,10 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services import check as check_service
 from vector_trading.services import compare as compare_service
 from vector_trading.services import data as data_service
+from vector_trading.services import data_load, snapshot_api
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import profiles as profile_service
-from vector_trading.services import snapshot_api
 from vector_trading.services.optimize_config import DEFAULTS as OPTIMIZE_DEFAULTS
 from vector_trading.services.optimize_config import OptimizeConfig
 from vector_trading.services.settings import Settings, load_settings
@@ -47,8 +48,6 @@ StepRecord = snapshot_api.StepRecord
 
 #: The dataset id of the panel a run is given, inside its temporary home.
 PANEL_ID = "panel"
-#: The files :func:`load_data` reads, as the data service does.
-DATA_SUFFIXES = (".parquet", ".csv")
 DEFAULT_PROFILE = "binance_spot"
 
 log = logging.getLogger("vector_trading.api")
@@ -71,25 +70,46 @@ def _not_from_alpha(name: str) -> None:
 # -- data and profiles ----------------------------------------------------------------------------
 
 
-def load_data(path: str | Path, profile: Profile | None = None) -> _core.DataFrame:
-    """The panel in the Parquet or CSV file ``path``, validated by the Rust rules (Spec 14
-    section 4). With a ``profile`` the calendar rules run too; their warnings are logged.
-    Raises :class:`DataError` naming the first error."""
+def load_data(
+    path: str | Path,
+    profile: Profile | None = None,
+    *,
+    symbols: Sequence[str] | None = None,
+    start: datetime | str | None = None,
+    end: datetime | str | None = None,
+    interval: str | None = None,
+    validate: bool = True,
+) -> _core.DataFrame:
+    """The panel in the Parquet or CSV file ``path``, or in a folder of Parquet files (one per
+    symbol; a file without a ``symbol`` column takes its file name), read by the rules of Spec 14
+    section 3. Column names match without case, with their aliases; ``adj_close`` is ignored;
+    times without a zone are UTC; dates without a time of day are stamped at the session close of
+    ``profile`` (a :class:`DataError` without one). Each notice of the read is logged.
+
+    ``symbols``, ``start`` and ``end`` (a datetime or ISO text, UTC without a zone, both
+    included) cut the panel; ``interval`` is its bar interval instead of the inferred one. With
+    ``validate`` the warnings of Spec 14 section 4 are logged, with the calendar rules when a
+    ``profile`` is given. Its error rules are what a panel is: a file that breaks one raises
+    :class:`DataError` either way."""
     _not_from_alpha("load_data()")
-    file = Path(path).expanduser()
-    if file.suffix not in DATA_SUFFIXES:
-        raise ConfigError(f"load_data reads a .parquet or .csv file, got '{file.name}'.")
-    if not file.is_file():
-        raise DataError(f"file '{file}' was not found.")
-    frame = data_service._read(file)
+    source = data_load.source_path(path)
     checked = None if profile is None else _resolve_profile(profile)
-    problems = data_service.panel_problems(frame, checked)
+    first = data_load.bound(start, "start")
+    last = data_load.bound(end, "end")
+    panel, notices = data_load.read(
+        source, data_load.symbol_list(symbols), first, last, interval, checked
+    )
+    for notice in notices:
+        log.warning("%s: %s", source.name, notice)
+    if not validate:
+        return cast(_core.DataFrame, panel)
+    problems = data_load.problems(panel, checked)
     errors = [p for p in problems if p["severity"] == "error"]
     if errors:
-        raise DataError(f"{file.name}: {errors[0]['message']} ({len(errors)} error(s) in all).")
+        raise DataError(f"{source.name}: {errors[0]['message']} ({len(errors)} error(s) in all).")
     for line in data_service.warning_lines(problems):
-        log.warning("%s: %s", file.name, line)
-    return cast(_core.DataFrame, data_service.to_panel(frame))
+        log.warning("%s: %s", source.name, line)
+    return cast(_core.DataFrame, panel)
 
 
 def get_profile(market_id: str) -> _core.MarketProfile:

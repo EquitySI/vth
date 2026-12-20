@@ -330,6 +330,7 @@ exists, has its text and JSON form and a test.
 | core | `update install` (`--force`, `--prerelease`; modifies wheel installations only) | G | S | [x] |
 | backtest | `backtest` (risk flags), `compare` | G | S | [x] |
 | backtest | `check` | G | S | [x] |
+| backtest | `backtest`, `check`, `compare`, `optimize` `--interval STR`: the bar interval of the panel instead of the inferred one ([Spec 13](13_CLI.md) section 4.1); a `backtest` with `--book` or `--strategy` refuses it (BACK-15) | G | S | [x] |
 | backtest | `optimize` (`--preview` counts the combinations) | G | S | [x] |
 | runs | `runs list`, `show`, `export`, `delete`, `compare`, `series` (curves and trade pages for charts), `steps` (the ranked combinations of an optimization) | G | | [x] |
 | runs | `runs list --since --until` (`created` in UTC, both included; a date given to `--until` counts whole), `runs series --what returns` (the daily returns of the stored equity table: the engine's day bucketing in the profile time zone, `_core.daily_returns`, every day, never thinned; with `timezone`, `currency` and `initial_cash`), steps of `runs show` and `runs steps` as trials (`id` `<run>#<index>`, `curve_run` on the steps whose curve is kept), an optimization's summary with `best_params` | G | | [x] |

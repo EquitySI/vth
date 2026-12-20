@@ -109,8 +109,20 @@ END_BYTES = 64 << 20
 
 def fingerprint_file(path: Path) -> str:
     """``"vt1:" + sha256`` of the file, or of its size and its first and last 64 MiB when it
-    is over 256 MiB (Spec 14 section 5). The size enters as 8 big-endian bytes."""
+    is over 256 MiB (Spec 14 section 5). The size enters as 8 big-endian bytes.
+
+    A folder is the files ``load_data`` reads in it, its ``.parquet`` files (links and subfolders
+    left out): the sha256 of one ``name NUL fingerprint LF`` line per file, in name order."""
     digest = hashlib.sha256()
+    if path.is_dir():
+        files = sorted(
+            p.name
+            for p in path.iterdir()
+            if p.suffix == ".parquet" and not p.is_symlink() and p.is_file()
+        )
+        for name in files:
+            digest.update(f"{name}\0{fingerprint_file(path / name)}\n".encode())
+        return "vt1:" + digest.hexdigest()
     size = path.stat().st_size
     with path.open("rb") as handle:
         if size <= WHOLE_FILE_LIMIT:
@@ -318,18 +330,20 @@ def load_panel(
     symbols: list[str] | None = None,
     start: str | None = None,
     end: str | None = None,
+    interval: str | None = None,
 ) -> Any:
     """The dataset as a Rust ``DataFrame``, read through the data cache. Each call gets its own
-    copy (columns shared), so what an alpha writes never reaches a later caller."""
+    copy (columns shared), so what an alpha writes never reaches a later caller. ``interval`` is
+    its bar interval instead of the inferred one."""
     path = _path(settings, dataset_id)
     first, last = (_at(text) if text else None for text in (start, end))
     try:
-        panel = data_cache.load(path, symbols or None, first, last)
+        panel = data_cache.load(path, symbols or None, first, last, interval)
     except DataError as exc:
         if "python_only" in exc.details:  # a type only Python's Polars holds
-            panel = to_panel(read_frame(settings, dataset_id, symbols, start, end))
+            panel = to_panel(read_frame(settings, dataset_id, symbols, start, end), interval)
         elif path.suffix == ".csv" and str(exc).startswith(_MIXED_TIMES):
-            panel = _mixed_times(exc, settings, dataset_id, symbols, start, end)
+            panel = _mixed_times(exc, settings, dataset_id, symbols, start, end, interval)
         else:
             raise
     return panel.slice_time()
@@ -346,11 +360,12 @@ def _mixed_times(
     symbols: list[str] | None,
     start: str | None,
     end: str | None,
+    interval: str | None = None,
 ) -> Any:
     """The panel of a CSV whose times the Rust read refused, read here cell by cell; when this
     read fails too, the Rust error stands."""
     try:
-        return to_panel(read_frame(settings, dataset_id, symbols, start, end))
+        return to_panel(read_frame(settings, dataset_id, symbols, start, end), interval)
     except Exception:
         raise refused from None
 

@@ -179,6 +179,12 @@ Until = Annotated[
     str | None, typer.Option("--until", help="To this UTC date (the whole day) or date and time.")
 ]
 Symbols = Annotated[str | None, typer.Option("--symbols", help="Comma-separated symbols.")]
+Interval = Annotated[
+    str | None,
+    typer.Option(
+        "--interval", help="Bar interval of the data, such as 1d or 60m (default: inferred)."
+    ),
+]
 UnsafeImports = Annotated[
     bool,
     typer.Option(
@@ -375,6 +381,7 @@ def run_request(
     instruments_from: str | None = None,
     source_from: str | None = None,
     unsafe: bool = False,
+    interval: str | None = None,
 ) -> dict[str, Any]:
     """The request dict the services take, from the options of a run command.
 
@@ -383,7 +390,8 @@ def run_request(
     every ``@file`` are read only on a local call (:func:`local_instruments`,
     :func:`local_file`); all of them are checked before any file is read. ``unsafe`` is the
     ``--unsafe-imports`` flag; a run that turns the import check off (:func:`unsafe_imports`)
-    has ``unsafe_imports: True`` in its request, which is stored with the run.
+    has ``unsafe_imports: True`` in its request, which is stored with the run. ``interval`` is
+    the ``--interval`` flag: the bar interval the panel takes instead of the inferred one.
     """
     if not alpha and source is None:
         raise ConfigError("name an alpha with --alpha, or an alpha file with --source.")
@@ -426,6 +434,8 @@ def run_request(
     window = {"from": start, "to": end, "symbols": csv(symbols)}
     if any(v is not None for v in window.values()):
         request["range"] = window
+    if interval is not None:
+        request["interval"] = interval
     if sectors is not None:
         request["sectors"] = read_mapping(env, sectors, "--sectors")
     if instruments is not None:

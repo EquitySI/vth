@@ -113,11 +113,13 @@ def load(
     symbols: list[str] | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
+    interval: str | None = None,
 ) -> Any:
-    """The dataset file as the caller's own Rust ``DataFrame``, from the cache when it is there."""
+    """The dataset file as the caller's own Rust ``DataFrame``, from the cache when it is there;
+    ``interval`` is its bar interval instead of the inferred one."""
     cache = _use(path.parent)
     try:
-        return _core.load_dataset(str(path), symbols, start, end, None, cache)
+        return _core.load_dataset(str(path), symbols, start, end, interval, cache)
     finally:
         _changed()
 

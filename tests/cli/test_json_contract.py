@@ -440,7 +440,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "config show": ((), None),
     "update check": (("--force",), None),
     "update install": (("--force",), None),
-    "backtest": (("-a", "sample_momentum", "-d", "sample_panel"), None),
+    "backtest": (("-a", "sample_momentum", "-d", "sample_panel", "--interval", "60m"), None),
     "compare": (("-a", "sample_momentum", "-d", "sample_panel"), None),
     "check": (("-a", "sample_momentum", "-d", "sample_panel"), None),
     "optimize": (("-a", "sample_momentum", "-d", "sample_panel", "-g", "lookback=10..20:10"), None),
