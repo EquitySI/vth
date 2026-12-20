@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -25,6 +26,7 @@ from vector_trading.connectors.contract import (
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorConfigError,
+    ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
 )
@@ -561,10 +563,18 @@ class _Venue:
         asyncio.run(self.http.aclose())
 
 
-def _binance_venue() -> _Venue:
+Handler = Callable[[httpx.Request], httpx.Response]
+Wrap = Callable[[Handler], Handler]
+
+
+def _as_is(handler: Handler) -> Handler:
+    return handler
+
+
+def _binance_venue(wrap: Wrap = _as_is) -> _Venue:
     case = BinanceCase()
     mock = BinanceMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
     config = ConnectorConfig(
         connector_id="binance-sandbox",
         account="main",
@@ -576,10 +586,10 @@ def _binance_venue() -> _Venue:
     return _Venue(case, connector, mock, http)
 
 
-def _okx_venue() -> _Venue:
+def _okx_venue(wrap: Wrap = _as_is) -> _Venue:
     case = OkxCase()
     mock = OkxMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
     config = ConnectorConfig(
         connector_id="okx-sandbox",
         account="main",
@@ -591,12 +601,12 @@ def _okx_venue() -> _Venue:
     return _Venue(case, connector, mock, http)
 
 
-def _dnse_venue() -> _Venue:
+def _dnse_venue(wrap: Wrap = _as_is) -> _Venue:
     case = DnseCase()
     clock = MockClock()
     mock = DnseMock(clock)
     http = httpx.AsyncClient(
-        base_url=f"https://{DNSE_SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
+        base_url=f"https://{DNSE_SANDBOX_HOST}", transport=httpx.MockTransport(wrap(mock.handler))
     )
     config = ConnectorConfig(
         connector_id="dnse-sandbox",
@@ -609,10 +619,10 @@ def _dnse_venue() -> _Venue:
     return _Venue(case, connector, mock, http)
 
 
-def _bybit_venue() -> _Venue:
+def _bybit_venue(wrap: Wrap = _as_is) -> _Venue:
     case = BybitCase()
     mock = BybitMock()
-    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    http = httpx.AsyncClient(transport=httpx.MockTransport(wrap(mock.handler)))
     config = ConnectorConfig(
         connector_id="bybit-sandbox",
         account="main",
@@ -762,3 +772,58 @@ def test_dnse_quote_takes_the_best_level_not_the_first() -> None:
     assert quote is not None
     assert (quote.bid, quote.ask) == (Decimal("24550"), Decimal("24600"))
     assert (quote.bid_size, quote.ask_size) == (Decimal("2"), Decimal("4"))
+
+
+# ---------------------------------------------------------------------- Spec 33 section 5.6: reconcile
+
+
+def _order_request_fails(path: str, failure: type[httpx.TransportError]) -> Wrap:
+    """Raise ``failure`` on the venue's order request; every other request reaches the mock."""
+
+    def wrap(handler: Handler) -> Handler:
+        def send(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path == path:
+                raise failure("the order request got no answer", request=request)
+            return handler(request)
+
+        return send
+
+    return wrap
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError])
+@pytest.mark.parametrize(
+    ("build", "path"),
+    [
+        (_binance_venue, "/api/v3/order"),
+        (_okx_venue, "/api/v5/trade/order"),
+        (_dnse_venue, "/accounts/0000000001/orders"),
+        (_bybit_venue, "/v5/order/create"),
+    ],
+    ids=["binance", "okx", "dnse", "bybit"],
+)
+def test_a_submit_with_an_unknown_outcome_points_to_reconcile_for_every_core_venue(
+    build: Any, path: str, failure: type[httpx.TransportError]
+) -> None:
+    """An order request with no answer may have reached the venue: the person reconciles there
+    with ``open_orders`` and ``fills_since`` before sending the intent under a new id."""
+    venue = build(_order_request_fails(path, failure))
+    try:
+
+        async def run() -> ConnectorError:
+            await venue.case._login(venue.connector)
+            instrument = await venue.case._first(venue.connector)
+            order = venue.case.sample_order(instrument, "unknown-outcome-1")
+            with pytest.raises(ConnectorError) as caught:
+                await venue.connector.submit(order)
+            return caught.value
+
+        error = asyncio.run(run())
+    finally:
+        venue.close()
+    text = str(error)
+    assert "reconcile" in text.lower()
+    assert "open_orders" in text
+    assert "fills_since" in text
+    assert "retry" not in text.lower()
+
