@@ -130,6 +130,10 @@ Reported once per optimization run:
 | `test_percentile_of_best` | Where the top-ranked step's test objective sits among all steps' test objectives |
 | `warning` | Text shown when `rank_correlation < 0.2` or `best_test < 0.5 * best_train`: "Ranking does not hold out of sample; treat the best parameters as untrustworthy." |
 
+Each indicator follows the objective's direction (section 4): for a lower-is-better objective the
+percentile counts the test values at or above `best_test` and the warning's second condition is
+`best_test > 2 * best_train`; for every other objective both read as above.
+
 More advanced methods (deflated Sharpe ratio, combinatorial cross-validation) are backlog items
 (`OPT-12`). Walk-forward is section 3.2.
 

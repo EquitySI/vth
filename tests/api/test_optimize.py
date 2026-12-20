@@ -78,17 +78,69 @@ def test_spearman_known_values() -> None:
     assert opt.spearman([1, 1, 1], [1, 2, 3]) is None
 
 
+WARNING = "Ranking does not hold out of sample; treat the best parameters as untrustworthy."
+
+
+def _ranked(pairs: list[tuple[float, float]]) -> list[dict[str, object]]:
+    return [{"eligible": True, "train": train, "test": test} for train, test in pairs]
+
+
 def test_overfit_warning_when_the_ranking_does_not_carry_over() -> None:
-    steps = [
-        {"eligible": True, "train": 3.0, "test": -1.0},
-        {"eligible": True, "train": 2.0, "test": 1.0},
-        {"eligible": True, "train": 1.0, "test": 2.0},
-    ]
-    out = opt.overfit_indicators(steps, 3, False)
-    assert out["rank_correlation"] == pytest.approx(-1.0)
-    assert out["warning"]
+    steps = _ranked([(3.0, -1.0), (2.0, 1.0), (1.0, 2.0)])
+    out = opt.overfit_indicators(steps, 3, False, "sharpe_ratio")
+    assert out == {
+        "combinations": 3,
+        "in_sample_only": False,
+        "rank_correlation": pytest.approx(-1.0),
+        "best_train": 3.0,
+        "best_test": -1.0,
+        "test_percentile_of_best": pytest.approx(1 / 3),
+        "warning": WARNING,
+    }
+    assert opt.overfit_indicators(steps, 3, True, "sharpe_ratio") == {
+        "combinations": 3,
+        "in_sample_only": True,
+        "warning": None,
+    }
+
+
+def test_overfit_indicators_of_a_higher_is_better_objective_count_smaller_tests() -> None:
+    held = opt.overfit_indicators(
+        _ranked([(3.0, 2.0), (2.0, 1.0), (1.0, 0.5)]), 3, False, "sharpe_ratio"
+    )
+    assert held["test_percentile_of_best"] == pytest.approx(1.0)
+    assert held["warning"] is None
+    halved = _ranked([(3.0, 1.4), (2.0, 1.0), (1.0, 0.5)])
+    assert opt.overfit_indicators(halved, 3, False, "sharpe_ratio")["warning"] == WARNING
+
+
+def test_overfit_indicators_of_a_lower_is_better_objective_count_larger_tests() -> None:
+    assert "max_drawdown_days" in opt.LOWER_IS_BETTER
+    held = _ranked([(10.0, 12.0), (20.0, 25.0), (30.0, 40.0)])
+    out = opt.overfit_indicators(held, 3, False, "max_drawdown_days")
+    assert out == {
+        "combinations": 3,
+        "in_sample_only": False,
+        "rank_correlation": pytest.approx(1.0),
+        "best_train": 10.0,
+        "best_test": 12.0,
+        "test_percentile_of_best": pytest.approx(1.0),
+        "warning": None,
+    }
+    worst = _ranked([(10.0, 50.0), (20.0, 25.0), (30.0, 40.0)])
+    out = opt.overfit_indicators(worst, 3, False, "max_drawdown_days")
     assert out["test_percentile_of_best"] == pytest.approx(1 / 3)
-    assert opt.overfit_indicators(steps, 3, True)["in_sample_only"] is True
+    assert out["warning"] == WARNING
+
+
+def test_overfit_warning_of_a_lower_is_better_objective_when_the_best_test_doubles() -> None:
+    # rank correlation 0.5 holds; only the best step's test value decides the warning.
+    within = _ranked([(10.0, 19.0), (20.0, 15.0), (30.0, 40.0)])
+    assert opt.overfit_indicators(within, 3, False, "max_drawdown_days")["warning"] is None
+    doubled = _ranked([(10.0, 21.0), (20.0, 15.0), (30.0, 40.0)])
+    out = opt.overfit_indicators(doubled, 3, False, "max_drawdown_days")
+    assert out["rank_correlation"] == pytest.approx(0.5)
+    assert out["warning"] == WARNING
 
 
 def test_preview_reports_the_count_and_a_problem(client: TestClient, sample: str) -> None:
@@ -135,6 +187,34 @@ def test_optimization_job_ranks_on_train_and_reports_test(client: TestClient, sa
     assert tests == sorted(tests, reverse=True)
     listed = client.get("/api/v1/runs", params={"kind": "optimization"}).json()
     assert listed["total"] == 1
+
+
+@pytest.mark.parametrize("objective", ["total_return", "max_drawdown_days"])
+def test_overfit_indicators_of_a_job_follow_the_objective_direction(
+    client: TestClient, sample: str, objective: str
+) -> None:
+    body = {
+        "alpha": "mom",
+        "dataset": sample,
+        "grid": {"lookback": "[3,6,9]", "ema_span": "[10,20]"},
+        "objective": objective,
+        "test_frac": 0.3,
+        "min_trades": 0,
+    }
+    started = client.post("/api/v1/optimizations", json=body).json()
+    assert wait_job(client, started["job_id"], timeout=60)["state"] == "succeeded"
+    summary = client.get(f"/api/v1/optimizations/{started['run_id']}").json()["metrics"]
+    steps = client.get(f"/api/v1/optimizations/{started['run_id']}/results").json()["steps"]
+    pairs = [(s["train"], s["test"]) for s in steps if s["eligible"] and s["test"] is not None]
+    best_train, best_test = pairs[0]
+    lower = objective in opt.LOWER_IS_BETTER
+    beaten = [t for _, t in pairs if (t >= best_test if lower else t <= best_test)]
+    assert summary["best_train"] == best_train and summary["best_test"] == best_test
+    assert summary["test_percentile_of_best"] == pytest.approx(len(beaten) / len(pairs))
+    rho = opt.spearman([p[0] for p in pairs], [p[1] for p in pairs])
+    decays = best_test > 2 * best_train if lower else best_test < 0.5 * best_train
+    flagged = (rho is not None and rho < 0.2) or (best_train > 0 and decays)
+    assert summary["warning"] == (WARNING if flagged else None)
 
 
 def test_no_split_is_labelled_in_sample_only(client: TestClient, sample: str) -> None:
