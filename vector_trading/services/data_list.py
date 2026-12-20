@@ -14,6 +14,7 @@ from vector_trading.lazy import polars as pl
 from vector_trading.services import data as data_service
 from vector_trading.services import (
     data_cache,
+    dataset_check,
     dataset_meta,
     dataset_tier,
     downloads,
@@ -76,8 +77,9 @@ def describe(
     warnings: list[str],
     sources: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The row of a dataset file: its facts, its market, what is happening to it and where it
-    comes from (``tier``, ``owner``, ``plugin``). ``sources`` are
+    """The row of a dataset file: its facts, its market, what is happening to it, where it comes
+    from (``tier``, ``owner``, ``plugin``) and whether the file still matches its sidecar
+    (``stale``, ``stale_reason``). ``sources`` are
     ``dataset_tier.dataset_sources()``, read here when not given."""
     if sources is None:
         sources = dataset_tier.dataset_sources()
@@ -92,6 +94,7 @@ def describe(
         "cached": path in data_cache.files(),
         "error": error,
         **dataset_tier.item_fields(sources.get(info["id"])),
+        **dataset_check.staleness(path, info.get("fingerprint")),
     }
     if market is not None:
         row.update(source=market.broker, market=market.source_market)
@@ -128,15 +131,19 @@ def _not_downloaded(
         "cached": False,
         "error": error,
         **dataset_tier.item_fields(None),
+        **dataset_check.FRESH,
     }
 
 
 def items(settings: Settings, everything: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
-    """The rows and the warnings. With ``everything``, the markets' datasets that do not exist
-    follow, in the order of the markets and then of the bar sizes."""
+    """The rows and the warnings, one for each stale row. With ``everything``, the markets'
+    datasets that do not exist follow, in the order of the markets and then of the bar sizes."""
     warnings: list[str] = []
     sources = dataset_tier.dataset_sources()
     rows = [describe(settings, i, warnings, sources) for i in data_service.list_datasets(settings)]
+    warnings += [
+        f"dataset '{row['id']}' is stale: {row['stale_reason']}" for row in rows if row["stale"]
+    ]
     if everything:
         held = {row["id"] for row in rows}
         rows += [

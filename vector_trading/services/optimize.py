@@ -593,7 +593,9 @@ def sweep_window(
     frame = data_service.read_frame(
         settings, dataset_id, window.get("symbols"), None, window.get("to")
     )
-    return data_service.to_panel(frame), window_service.trading_config(request)
+    return data_service.to_panel(frame, request.get("interval")), window_service.trading_config(
+        request
+    )
 
 
 # ---- walk-forward ----------------------------------------------------------------------------

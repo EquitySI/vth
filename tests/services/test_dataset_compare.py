@@ -459,3 +459,60 @@ def test_a_period_cut_applies_to_both_symbols(settings: Settings, venues: str) -
     )  # fmt: skip
     assert out["coverage"]["both"] == 2
     assert out["spread"]["mean"] == pytest.approx((200 - 100) / 2)
+
+
+def test_volume_totals_that_add_past_the_largest_float_still_give_a_share(
+    settings: Settings,
+) -> None:
+    rows = [bar("A", at(i), 1.0, 1.5e308 if i == 0 else 0.0) for i in range(2)]
+    rows += [bar("B", at(i), 1.0, 1e308 if i == 0 else 0.0) for i in range(2)]
+    save(settings, "vast", rows)
+    out = strict_json(dataset_compare.compare(settings, "vast", "A", "B"))
+
+    assert out["volume"]["a_total"] == 1.5e308 and out["volume"]["b_total"] == 1e308
+    assert out["volume"]["share_a"] == pytest.approx(0.6)
+    assert out["volume"]["ratio_a_to_b"] == pytest.approx(1.5)
+    assert out["volume"]["reason"] is None
+
+
+def test_spreads_too_large_to_average_give_a_reason(settings: Settings) -> None:
+    # each spread is (1e300 - 1e-4) / 1e-4 * 10000 = 1e308, finite; their sum is not
+    rows = [bar("A", at(i), 1e300) for i in range(3)]
+    rows += [bar("B", at(i), 1e-4) for i in range(3)]
+    save(settings, "wide", rows)
+    out = strict_json(dataset_compare.compare(settings, "wide", "A", "B"))
+
+    assert out["spread"]["bars"] == 3
+    assert out["spread"]["mean"] is None
+    assert out["spread"]["reason"] == "the spreads are too large to average"
+    assert out["zscore"]["available"] is False
+    assert out["zscore"]["reason"]
+
+
+def test_a_flagged_bar_without_a_time_is_listed_last(settings: Settings) -> None:
+    rows = [bar("A", at(0), 1.0), bar("A", at(1), 1.0)]
+    rows.append(bar("A", None, 1.0, open_=1.0, high=1.0, low=1.0))  # type: ignore[arg-type]
+    rows += [bar("B", at(0), 1.0, 0.0), bar("B", at(1), 1.0)]
+    save(settings, "untimed", rows)
+    out = strict_json(dataset_compare.compare(settings, "untimed", "A", "B"))
+
+    items = out["anomalies"]["items"]
+    assert items[0] == {
+        "datetime": iso(0), "symbol": "B", "kind": "zero_volume", "value": 0.0,
+        "threshold": None, "known_at_bar": True,
+    }  # fmt: skip
+    assert (items[-1]["datetime"], items[-1]["symbol"], items[-1]["kind"]) == (None, "A", "flat")
+
+
+def test_one_spread_among_several_shared_bars_says_how_many_are_shared(
+    settings: Settings,
+) -> None:
+    rows = [bar("A", at(i), 101.0) for i in range(3)]
+    rows += [bar("B", at(0), 100.0), bar("B", at(1), None), bar("B", at(2), 0.0)]
+    save(settings, "sparse", rows)
+    out = strict_json(dataset_compare.compare(settings, "sparse", "A", "B"))
+
+    assert out["coverage"]["both"] == 3 and out["spread"]["bars"] == 1
+    reason = "only one of the 3 shared bars has a spread: a standard deviation needs two"
+    assert out["spread"]["std_reason"] == reason
+    assert out["zscore"]["reason"] == reason

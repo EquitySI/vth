@@ -10,7 +10,7 @@ import io
 import json
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -990,3 +990,183 @@ def test_the_migration_moves_saved_daily_selections(
     assert frame["age_s"].to_list() == [8 * 3600.0 - 900.0, 0.0]
     meta = valid(settings, "clocked")
     assert meta["origin"]["recipe_key"] == "abc" and meta["origin"]["alpha"] == "mine"
+
+
+# -- load_data: the input rules of Spec 14 sections 2 and 3 ---------------------------------------
+
+CRYPTO = {
+    "market_id": "test_crypto", "currency": "USDT", "timezone": "UTC",
+    "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+    "allow_short": False, "lot_size": 0.01, "taker_fee_bps": 10.0,
+}  # fmt: skip
+HANOI = {
+    **CRYPTO, "market_id": "test_hanoi", "currency": "VND", "timezone": "Asia/Ho_Chi_Minh",
+    "trading_sessions": ["09:00-11:30", "13:00-14:45"], "trading_days_per_year": 250,
+}  # fmt: skip
+
+
+def _hourly(symbol: str, hours: int, **extra: Any) -> pl.DataFrame:
+    """``hours`` hourly bars of ``symbol`` from 2024-01-02 01:00 UTC; prices 100, 101, ..."""
+    close = [100.0 + h for h in range(hours)]
+    return pl.DataFrame(
+        {
+            "datetime": [utc(2024, 1, 2, 1) + timedelta(hours=h) for h in range(hours)],
+            "symbol": [symbol] * hours,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": [10.0] * hours,
+            **extra,
+        }
+    )
+
+
+def _profile(fields: dict[str, Any]) -> Any:
+    from vector_trading import _core
+
+    return _core.MarketProfile(**fields)
+
+
+def test_load_data_matches_names_without_case_and_ignores_adj_close(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from vector_trading import load_data
+
+    path = tmp_path / "mine.csv"
+    path.write_text(
+        "Timestamp,Ticker,Open,HIGH,low,Close,Vol,Adj_Close\n"
+        "2024-01-02T01:00:00Z,AAA,1,2,1,2,10,1.5\n"
+        "2024-01-02T02:00:00Z,AAA,2,3,2,3,10,2.5\n"
+    )
+    with caplog.at_level("WARNING", logger="vector_trading.api"):
+        df = load_data(path, validate=False)
+    assert df.columns == ["datetime", "symbol", "open", "high", "low", "close", "volume"]
+    assert df.symbols == ["AAA"] and df["volume"].to_list() == [10.0, 10.0]
+    assert "column 'Adj_Close' is ignored" in caplog.text
+    for alias in ("date", "time", "ts", "TS"):
+        path.write_text(f"{alias},code,open,high,low,close,vol\n2024-01-02T01:00:00Z,B,1,1,1,1,1\n")
+        assert load_data(path, validate=False).symbols == ["B"], alias
+
+
+def test_load_data_reads_times_without_a_zone_as_utc_with_a_notice(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from vector_trading import load_data
+
+    path = tmp_path / "naive.parquet"
+    frame = _hourly("AAA", 3)
+    frame.with_columns(pl.col("datetime").dt.replace_time_zone(None)).write_parquet(path)
+    with caplog.at_level("WARNING", logger="vector_trading.api"):
+        df = load_data(path, validate=False)
+    assert df.start == utc(2024, 1, 2, 1)
+    assert "without a time zone; they are read as UTC" in caplog.text
+    caplog.clear()
+    frame.write_parquet(path)
+    with caplog.at_level("WARNING", logger="vector_trading.api"):
+        load_data(path, validate=False)
+    assert "time zone" not in caplog.text
+
+
+def test_load_data_stamps_dates_at_the_session_close_of_the_profile(tmp_path: Path) -> None:
+    from vector_trading import load_data
+
+    path = tmp_path / "daily.csv"
+    path.write_text(
+        "date,symbol,open,high,low,close,volume\n"
+        "2024-01-02,FPT,1,1,1,1,1\n2024-01-03,FPT,1,1,1,1,1\n"
+    )
+    with pytest.raises(DataError, match=r"dates without a time of day\. Give a profile"):
+        load_data(path)
+    crypto = load_data(path, _profile(CRYPTO), validate=False)
+    assert crypto.start == utc(2024, 1, 3) and crypto.end == utc(2024, 1, 4)
+    hanoi = load_data(path, _profile(HANOI), validate=False)
+    assert hanoi.start == utc(2024, 1, 2, 7, 45) and hanoi.end == utc(2024, 1, 3, 7, 45)
+    days = tmp_path / "daily.parquet"
+    pl.DataFrame(
+        {
+            "Date": [date(2024, 1, 2), date(2024, 1, 3)],
+            "symbol": ["FPT", "FPT"],
+            **{c: [1.0, 1.0] for c in ("open", "high", "low", "close", "volume")},
+        }
+    ).write_parquet(days)
+    late = load_data(days, _profile(HANOI), start="2024-01-03", validate=False)
+    assert late.start == utc(2024, 1, 3, 7, 45) and len(late) == 1
+
+
+def test_load_data_reads_a_folder_of_parquet_files_and_its_fingerprint(tmp_path: Path) -> None:
+    from vector_trading import load_data
+
+    folder = tmp_path / "bars"
+    folder.mkdir()
+    for symbol in ("BBB", "AAA"):
+        _hourly(symbol, 3).drop("symbol").write_parquet(folder / f"{symbol}.parquet")
+    _hourly("ZZZ", 3).rename({"symbol": "ticker"}).write_parquet(folder / "more.parquet")
+    df = load_data(folder, validate=False)
+    assert sorted(df.symbols) == ["AAA", "BBB", "ZZZ"] and len(df) == 9
+
+    first = data.fingerprint_file(folder)
+    lines = "".join(
+        f"{name}\0{data.fingerprint_file(folder / name)}\n"
+        for name in ("AAA.parquet", "BBB.parquet", "more.parquet")
+    )
+    assert first == "vt1:" + hashlib.sha256(lines.encode()).hexdigest()
+    (folder / "notes.csv").write_text("not read")
+    (folder / "inner.parquet").mkdir()
+    (folder / "CCC.parquet").symlink_to(folder / "AAA.parquet")
+    assert data.fingerprint_file(folder) == first
+    assert sorted(load_data(folder, validate=False).symbols) == ["AAA", "BBB", "ZZZ"]
+    _hourly("AAA", 4).drop("symbol").write_parquet(folder / "AAA.parquet")
+    assert data.fingerprint_file(folder) != first
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(DataError, match=r"has no \.parquet file"):
+        load_data(empty)
+
+
+def test_load_data_cuts_by_symbols_and_time_and_forces_the_interval(tmp_path: Path) -> None:
+    from vector_trading import load_data
+
+    path = tmp_path / "two.parquet"
+    pl.concat([_hourly("AAA", 6), _hourly("BBB", 6)]).write_parquet(path)
+    whole = load_data(path, validate=False)
+    assert whole.interval == "60m" and len(whole) == 12
+    cut = load_data(
+        path,
+        symbols=["BBB"],
+        start="2024-01-02T02:00:00Z",
+        end=datetime(2024, 1, 2, 4),  # noqa: DTZ001 - a datetime without a zone is UTC
+        interval="4h",
+        validate=False,
+    )
+    assert cut.symbols == ["BBB"] and cut.interval == "240m"
+    assert (cut.start, cut.end) == (utc(2024, 1, 2, 2), utc(2024, 1, 2, 4))
+    with pytest.raises(ConfigError, match="list of symbol names"):
+        load_data(path, symbols="AAA")  # type: ignore[arg-type]
+    with pytest.raises(ConfigError, match="start 'soon' is not an ISO date"):
+        load_data(path, start="soon")
+    with pytest.raises(ConfigError, match=r"\.parquet or \.csv file or a folder"):
+        load_data(tmp_path / "two.txt")
+
+
+def test_load_data_validates_unless_told_not_to(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from vector_trading import load_data
+
+    # an error rule is part of what a panel is: refused either way
+    path = tmp_path / "adjusted.parquet"
+    _hourly("AAA", 3, adj_factor=[0.5, 0.5, 0.5]).write_parquet(path)
+    for validate in (True, False):
+        with pytest.raises(DataError, match=r"adj_factor other than 1\.0"):
+            load_data(path, validate=validate)
+    short = tmp_path / "short.parquet"
+    _hourly("AAA", 3).write_parquet(short)
+    with caplog.at_level("WARNING", logger="vector_trading.api"):
+        load_data(short)
+    assert "short_history" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="vector_trading.api"):
+        load_data(short, validate=False)
+    assert caplog.text == ""
