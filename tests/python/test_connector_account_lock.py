@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import glob
 import multiprocessing
 import os
 import stat
@@ -18,11 +19,19 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 
-from vector_trading.connectors.errors import ConnectorError, ConstraintViolation, RateLimited
-from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors import account_files, trail
+from vector_trading.connectors.errors import (
+    ConnectorConfigError,
+    ConnectorError,
+    ConstraintViolation,
+    RateLimited,
+)
+from vector_trading.connectors.fake import FakeConnector, FakeSharedHostConnector
 from vector_trading.connectors.models import ConnectorConfig, OrderAck, OrderRequest
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import AccountRef, ConnectorService, OrderAudit
+from vector_trading.services import drift
 from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.export.journals import OrdersSource
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
@@ -347,3 +356,286 @@ async def test_the_lock_file_is_private(tmp_path: Path) -> None:
     path = lock_path(home)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+# -- every account has its own files, and earlier file names move to them ------------------------
+
+SHARED = "fake-shared:main"
+OTHER = "fake:shared-main"
+EARLIER = "fake-shared-main"
+OWN = "fake%2Dshared-main"
+
+
+class MemoryFake(FakeConnector):
+    def __init__(
+        self,
+        config: ConnectorConfig,
+        http: httpx.AsyncClient | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        super().__init__(config, http, clock, root=None)
+
+
+class MemoryShared(FakeSharedHostConnector):
+    def __init__(
+        self,
+        config: ConnectorConfig,
+        http: httpx.AsyncClient | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        super().__init__(config, http, clock, root=None)
+
+
+def two_venues(home: Path, **kwargs: Any) -> ConnectorService:
+    return ConnectorService(
+        home,
+        clock=lambda: T0,
+        connectors={"fake": MemoryFake, "fake-shared": MemoryShared},
+        **kwargs,
+    )
+
+
+async def trade(svc: ConnectorService, target: str, client_order_id: str) -> None:
+    """Add, sign in, send one order and keep its fill: every account file gets written."""
+    svc.add_account(
+        target,
+        environment="sandbox",
+        fields=CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
+    await svc.auth(target)
+    order = {**BUY, "client_order_id": client_order_id}
+    assert (await svc.submit(target, order, dry_run=False))["ack"] is not None
+    await svc.fills(target)
+
+
+def files(root: Path) -> dict[str, tuple[bytes, int]]:
+    """Every file directly under ``root``: its content and mode."""
+    return {
+        path.name: (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+        for path in sorted(root.iterdir())
+        if path.is_file()
+    }
+
+
+def to_earlier_names(root: Path, own: str = OWN, earlier: str = EARLIER) -> list[str]:
+    """Give the account's files the names ``<connector>-<account><suffix>`` they had before."""
+    moved = []
+    for path in sorted(root.glob(f"{glob.escape(own)}.*")):
+        target = root / (earlier + path.name[len(own) :])
+        path.rename(target)
+        moved.append(target.name)
+    return moved
+
+
+@sync
+async def test_two_accounts_that_once_shared_a_name_keep_their_own_files(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        await trade(svc, OTHER, "o1")
+        svc.halt(OTHER, "drill")
+        assert svc.halted(OTHER) and not svc.halted(SHARED)
+        assert (await svc.submit(SHARED, {**BUY, "client_order_id": "s2"}, dry_run=False))["ack"]
+        assert [row["client_order_id"] for row in svc.audit(OTHER).read()] == ["o1"]
+        assert set(svc.send_journal(SHARED).read()) == {"s1", "s2"}
+        assert set(svc.send_journal(OTHER).read()) == {"o1"}
+        shared_fills, _ = svc.fill_journal(SHARED).read()
+        other_fills, _ = svc.fill_journal(OTHER).read()
+        assert {fill["client_order_id"] for fill in shared_fills} == {"s1"}
+        assert {fill["client_order_id"] for fill in other_fills} == {"o1"}
+        assert {doc.key for doc in svc.store.list()} == {SHARED, OTHER}
+    names = set(files(home / "connectors"))
+    assert {f"{OWN}.enc", "fake-shared%2Dmain.enc", "fake-shared%2Dmain.halt"} <= names
+    assert f"{OWN}.halt" not in names
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@sync
+async def test_earlier_file_names_move_with_content_and_mode_once(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        svc.halt(SHARED, "drill")
+    moved = to_earlier_names(root)
+    assert {name[len(EARLIER) :] for name in moved} == {
+        ".enc", ".halt", ".sends.jsonl", ".orders.jsonl", ".events.jsonl", ".fills.jsonl",
+        ".fills.state.json",
+    }  # fmt: skip
+    (root / f"{EARLIER}.events.jsonl").chmod(0o640)
+    before = files(root)
+
+    assert account_files.migrate(root, lambda: [("fake-shared", "main")]) == [
+        (f"{EARLIER}{suffix}", f"{OWN}{suffix}")
+        for suffix in account_files.ACCOUNT_SUFFIXES
+        if suffix != ".audit-checked.jsonl"
+    ]
+    after = files(root)
+    assert after == {name.replace(EARLIER, OWN): value for name, value in before.items()}
+    assert after[f"{OWN}.enc"][1] == 0o600
+    assert after[f"{OWN}.events.jsonl"][1] == 0o640
+    assert account_files.migrate(root, lambda: [("fake-shared", "main")]) == []
+    two_venues(home)
+    assert files(root) == after
+
+
+@sync
+async def test_a_service_moves_the_files_before_any_call(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        svc.halt(SHARED, "drill")
+    to_earlier_names(root)
+
+    async with two_venues(home) as svc:
+        assert not list(root.glob(f"{EARLIER}.*"))
+        assert svc.halted(SHARED)
+        assert svc.get_account(SHARED)["halted"] is True
+        with pytest.raises(ConnectorError) as caught:
+            await svc.submit(SHARED, {**BUY, "client_order_id": "s1"}, dry_run=False)
+        assert caught.value.code == "CONNECTOR_HALTED"
+        svc.resume(SHARED)
+        assert not svc.halted(SHARED)
+        svc.halt(SHARED, "again")
+        assert (root / f"{OWN}.halt").is_file()
+        svc.resume(SHARED)
+        assert set(svc.send_journal(SHARED).read()) == {"s1"}
+        again = await svc.submit(SHARED, {**BUY, "client_order_id": "s1"}, dry_run=False)
+        assert again["ack"]["duplicate"] is True
+        fills, _ = svc.fill_journal(SHARED).read()
+        assert {fill["client_order_id"] for fill in fills} == {"s1"}
+        kinds = [item["kind"] for item in trail.read_log(root, "fake-shared", "main")["items"]]
+        assert kinds.count("halt") == 2 and kinds.count("resume") == 2
+
+
+@sync
+async def test_the_drift_and_export_readers_find_a_moved_audit(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+    to_earlier_names(root)
+    svc = two_venues(home)
+    ref = AccountRef.parse(SHARED)
+    assert drift.audit_path(home, ref) == svc.audit(SHARED).path == root / f"{OWN}.orders.jsonl"
+    assert [row["client_order_id"] for row in OrderAudit(drift.audit_path(home, ref)).read()] == [
+        "s1"
+    ]
+    recent = OrdersSource(root).recent(10, SHARED)
+    assert [change[2]["account"] for change in recent] == [SHARED]
+
+
+@sync
+async def test_an_interrupted_move_is_finished_by_the_next_run(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        svc.halt(SHARED, "drill")
+    to_earlier_names(root)
+    # Cut after the link of the halt file and before the unlink of its earlier name.
+    os.link(root / f"{EARLIER}.halt", root / f"{OWN}.halt")
+    (root / f"{EARLIER}.sends.jsonl").rename(root / f"{OWN}.sends.jsonl")
+
+    svc = two_venues(home)
+    assert not list(root.glob(f"{EARLIER}.*"))
+    assert svc.halted(SHARED)
+    assert set(svc.send_journal(SHARED).read()) == {"s1"}
+
+
+@sync
+async def test_two_accounts_with_one_earlier_name_move_nothing(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        await trade(svc, OTHER, "o1")
+    (root / f"{OWN}.sends.jsonl").rename(root / f"{EARLIER}.sends.jsonl")
+    before = files(root)
+
+    with pytest.raises(ConnectorConfigError) as caught:
+        two_venues(home)
+    message = str(caught.value)
+    assert f"{EARLIER}.sends.jsonl" in message and SHARED in message and OTHER in message
+    assert "No file was changed" in message
+    assert caught.value.exit_code == 1
+    assert files(root) == before
+
+
+@sync
+async def test_a_taken_new_name_moves_nothing(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        svc.halt(SHARED, "drill")
+    to_earlier_names(root)
+    (root / f"{OWN}.halt").write_text('{"at": "2026-11-24T09:00:00Z", "reason": "other"}\n')
+    before = files(root)
+
+    with pytest.raises(ConnectorConfigError) as caught:
+        two_venues(home)
+    assert f"{EARLIER}.halt" in str(caught.value) and f"{OWN}.halt" in str(caught.value)
+    assert files(root) == before
+
+
+@sync
+async def test_a_held_account_lock_stops_the_move(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+    to_earlier_names(root)
+    before = files(root)
+    lock = FileLock(root / "locks" / f"{EARLIER}.lock")
+    assert lock.try_acquire()
+    try:
+        with pytest.raises(RateLimited):
+            two_venues(home, lock_wait=0.1)
+        assert files(root) == before
+    finally:
+        lock.release()
+    two_venues(home)
+    assert not list(root.glob(f"{EARLIER}.*"))
+
+
+@sync
+async def test_files_of_no_account_stay_and_block_adding_that_name(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    async with two_venues(home) as svc:
+        await trade(svc, SHARED, "s1")
+        await svc.remove_account(SHARED)
+    to_earlier_names(root)
+    before = files(root)
+
+    svc = two_venues(home)
+    assert files(root) == before
+    # Either account that had this earlier name could own them.
+    for target in (SHARED, OTHER):
+        with pytest.raises(ConnectorConfigError) as caught:
+            svc.add_account(target, environment="sandbox", fields=CREDS)
+        assert f"{EARLIER}.sends.jsonl" in str(caught.value)
+        assert files(root) == before
+    svc.add_account("fake:main", environment="sandbox", fields=CREDS)
+    assert svc.store.load("fake", "main") is not None
+
+
+def test_a_sandbox_account_stays_halted_after_the_move(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    root = home / "connectors"
+    target = "bybit-sandbox:Desk-1"
+    svc = ConnectorService(home, clock=lambda: T0)
+    svc.add_account(target, fields=CREDS)
+    svc.halt(target, "drill")
+    own = account_files.account_stem("bybit-sandbox", "Desk-1")
+    assert own == "bybit%2Dsandbox-%44esk%2D1"
+    to_earlier_names(root, own, "bybit-sandbox-Desk-1")
+
+    svc = ConnectorService(home, clock=lambda: T0)
+    assert svc.halted(target)
+    assert (root / f"{own}.halt").is_file() and (root / f"{own}.enc").is_file()
+    assert not list(root.glob("bybit-sandbox-Desk-1.*"))

@@ -966,3 +966,42 @@ def test_the_accounts_table_has_a_health_column(pbt: Pbt) -> None:
     header = pbt("connectors", "accounts").stdout.splitlines()[0].split()
     assert "Health" in header
     assert "unchecked" in pbt("connectors", "accounts").stdout
+
+
+# -- account file names ---------------------------------------------------------------------------
+
+
+def account_files_of(home: Path) -> dict[str, bytes]:
+    root = home / "connectors"
+    return {path.name: path.read_bytes() for path in sorted(root.iterdir()) if path.is_file()}
+
+
+def test_a_halted_account_keeps_its_halt_when_its_files_move(pbt: Pbt, home: Path) -> None:
+    add_account(pbt, "fake:Desk-1")
+    ok(pbt("connectors", "halt", "fake:Desk-1", "--reason", "drill", "--json"))
+    root = home / "connectors"
+    own = "fake-%44esk%2D1"
+    assert {f"{own}.enc", f"{own}.halt"} <= set(account_files_of(home))
+    for path in sorted(root.glob(f"{own}.*")):
+        path.rename(root / ("fake-Desk-1" + path.name[len(own) :]))
+    before = account_files_of(home)
+
+    listed = ok(pbt("connectors", "accounts", "--json"))["accounts"]
+    assert [(row["key"], row["halted"]) for row in listed] == [("fake:Desk-1", True)]
+    after = account_files_of(home)
+    assert after == {name.replace("fake-Desk-1", own): data for name, data in before.items()}
+    assert ok(pbt("connectors", "accounts", "--json"))["accounts"] == listed
+    assert account_files_of(home) == after
+
+
+def test_accounts_that_had_one_file_name_stop_every_command(pbt: Pbt, home: Path) -> None:
+    add_account(pbt, "fake-otp:main")
+    add_account(pbt, "fake:otp-main")
+    root = home / "connectors"
+    (root / "fake%2Dotp-main.enc").rename(root / "fake-otp-main.enc")
+    before = account_files_of(home)
+
+    error = failed(pbt("connectors", "accounts", "--json"), "CONNECTOR_CONFIG", 1)
+    assert "fake-otp-main.enc" in error["message"] and "No file was changed" in error["message"]
+    failed(pbt("connectors", "halt", "fake:otp-main", "--json"), "CONNECTOR_CONFIG", 1)
+    assert account_files_of(home) == before

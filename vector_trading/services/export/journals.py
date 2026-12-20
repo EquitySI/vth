@@ -19,6 +19,7 @@ from typing import Any, Final
 
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.service import AccountRef
+from vector_trading.connectors.trail import orders_path
 from vector_trading.services.export.events import Change, execution_change, order_change
 
 __all__ = [
@@ -323,7 +324,7 @@ class OrdersSource:
         elif ref is None:
             return []
         else:
-            paths = [root / f"{ref.connector}-{ref.account}{_ORDERS}"]
+            paths = [orders_path(root, ref.connector, ref.account)]
         changes: list[Change] = []
         for path in paths:
             for row in _tail_rows(path):

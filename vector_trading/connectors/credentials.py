@@ -2,7 +2,8 @@
 
 One ``AccountDocument`` per ``<connector>:<account>`` holds the credential field values, the
 session, the pending auth step and the live-guard limits. ``FileStore`` keeps it AES-GCM encrypted
-at ``<root>/<connector>-<account>.enc`` with a key at ``<root>/key`` (or ``VT_CONNECTORS_KEY``);
+at ``<root>/<stem>.enc`` (``account_files.account_stem``) with a key at ``<root>/key`` (or
+``VT_CONNECTORS_KEY``);
 ``MemoryStore`` is the test backend. Nothing in this module reads the process environment: the
 caller passes an explicit ``env`` mapping (Spec 19 section 3).
 
@@ -30,6 +31,7 @@ from typing import Any, Final
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from vector_trading.connectors.account_files import account_file
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.models import SECRET_MASK, Environment, FieldSpec
 from vector_trading.services.bots.atomic import atomic_write
@@ -516,9 +518,9 @@ class FileStore(CredentialStore):
         return f"FileStore(root={str(self.root)!r}, key={source})"
 
     def path(self, connector: str, account: str) -> Path:
-        """The encrypted file of one account: ``<root>/<connector>-<account>.enc``."""
+        """The encrypted file of one account: ``<root>/<stem>.enc``, its own and no other's."""
         check_names(connector, account)
-        return self.root / f"{connector}-{account}.enc"
+        return account_file(self.root, connector, account, ".enc")
 
     # ------------------------------------------------------------------ key
 
@@ -590,7 +592,7 @@ class FileStore(CredentialStore):
             return None
         document = self._read(path)
         if (document.connector, document.account) != (connector, account):
-            # '<connector>-<account>' is ambiguous when ids contain '-'; the payload decides.
+            # A file given this name by hand belongs to the account its payload names.
             return None
         return document
 
