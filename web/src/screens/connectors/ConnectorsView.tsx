@@ -1,5 +1,5 @@
 import type { ScreenState } from "../../design/contract/common";
-import type { AccountRow, AccountStatus, ConnectorsList, Environment } from "../../design/contract/connectors";
+import type { AccountHealth, AccountRow, AccountStatus, ConnectorsList, Environment } from "../../design/contract/connectors";
 import type { AccountStrategy } from "../../design/contract/strategies";
 import {
   Button,
@@ -64,6 +64,7 @@ interface AccountLine {
   environment: Environment;
   status: AccountStatus;
   strategy: AccountStrategy | null;
+  health: AccountHealth;
   /** No session, or the session ended: Connect is offered. */
   connect: boolean;
 }
@@ -74,7 +75,12 @@ const ACCOUNT_COLUMNS = [
   { id: "mode", label: "Mode" },
   { id: "status", label: "Status" },
   { id: "version", label: "Version" },
+  { id: "health", label: "Health" },
 ];
+
+const HEALTH_WORD: Record<AccountHealth, string> = { ok: "OK", warning: "Warning", unchecked: "Not checked" };
+const HEALTH_TONE: Record<AccountHealth, StatusTone> = { ok: "success", warning: "warning", unchecked: "muted" };
+const HEALTH_ICON: Record<AccountHealth, IconName> = { ok: "check", warning: "alert", unchecked: "circle" };
 
 const STATUS_TONE: Record<AccountStatus, StatusTone> = { live: "success", ready: "muted", halted: "danger", needs_auth: "warning" };
 const STATUS_ICON: Record<AccountStatus, IconName> = { live: "zap", ready: "check", halted: "halt", needs_auth: "lock" };
@@ -123,6 +129,14 @@ function accountColumns(onOpen: (key: string) => void, changed: readonly string[
       width: 230,
       title: (line) => versionLine(line.strategy),
       render: (line) => <CellText mono={line.strategy?.active != null} tone={line.strategy?.active ? undefined : "muted"}>{versionLine(line.strategy)}</CellText>,
+    },
+    {
+      id: "health",
+      label: "Health",
+      priority: 3,
+      width: 140,
+      title: (line) => `Health check: ${HEALTH_WORD[line.health]}`,
+      render: (line) => <StatusChip label={HEALTH_WORD[line.health]} tone={HEALTH_TONE[line.health]} icon={HEALTH_ICON[line.health]} />,
     },
   ];
 }
@@ -223,6 +237,7 @@ export function ConnectorsView(props: ConnectorsViewProps) {
         environment: account.environment,
         status: account.status,
         strategy: account.strategy,
+        health: rowOf.get(account.key)?.health ?? "unchecked",
         connect: account.status === "needs_auth" || (expires !== null && Date.parse(expires) <= now.getTime()),
       };
     }),

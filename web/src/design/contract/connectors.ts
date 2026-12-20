@@ -74,7 +74,12 @@ export interface AccountRow {
   updated_at: IsoTime;
   /** The version the account runs and a pending change (Spec 16 section 18.18); null: it never ran a version. */
   strategy: AccountStrategy | null;
+  /** The last health check: ok, warning (a check failed) or unchecked. Left out: unchecked. */
+  health?: AccountHealth | undefined;
 }
+
+/** What the last health check of an account found. */
+export type AccountHealth = "ok" | "warning" | "unchecked";
 
 /** The two commands together: what the account center is built from. */
 export interface ConnectorsView extends ConnectorsList {

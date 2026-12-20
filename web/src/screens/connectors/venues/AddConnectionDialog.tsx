@@ -24,7 +24,6 @@ export interface AddConnectionDialogProps {
   onCode: (value: string) => void;
   onResend: () => void;
   onVerify: () => void;
-  onRemoveDraft: (draft: string) => void;
   onInstall: (venue: ConnectorVenue) => void;
   onOpenAccount: (key: string) => void;
   onClose: () => void;
@@ -39,19 +38,6 @@ function stepsOf(add: AddConnection, asks: boolean): StepperStep[] {
     { id: "challenge", label: "Confirm", state: !asks ? "skipped" : at === "credentials" ? "todo" : at === "challenge" ? "current" : "done" },
     { id: "complete", label: "Done", state: at === "complete" ? "done" : "todo" },
   ];
-}
-
-/** The drafts of a test that could not be removed, each with its own Delete. */
-function DraftsLeft({ drafts, onRemove }: { drafts: readonly string[]; onRemove: (draft: string) => void }) {
-  return (
-    <>
-      {drafts.map((draft) => (
-        <Notice key={draft} tone="warning" title={`Draft left: ${draft}`} action={{ label: "Delete it", onPress: () => onRemove(draft), variant: "secondary" }}>
-          The test could not remove the account it made to check the credentials. Delete it here or with connectors remove.
-        </Notice>
-      ))}
-    </>
-  );
 }
 
 function Done({ props, stepper, venue }: { props: AddConnectionDialogProps; stepper: ReactNode; venue: ConnectorVenue | undefined }) {
@@ -74,15 +60,9 @@ function Done({ props, stepper, venue }: { props: AddConnectionDialogProps; step
     >
       <Stack gap={3}>
         {stepper}
-        {add.signIn ? (
-          <Notice tone="warning" title={`${account.key} was saved, but the venue refused the sign-in`}>
-            {`${add.signIn} Connect it again from its account page once the cause is fixed.`}
-          </Notice>
-        ) : (
-          <Notice tone="success" title={`${account.key} is connected`}>
-            {`It is listed with the accounts. ${account.environment === "LIVE" ? "It is a live account: real money. Trading starts off; enable it on the account page." : "It is a test account: test money."}`}
-          </Notice>
-        )}
+        <Notice tone="success" title={`${account.key} is connected`}>
+          {`It is listed with the accounts. ${account.environment === "LIVE" ? "It is a live account: real money. Trading starts off; enable it on the account page." : "It is a test account: test money."}`}
+        </Notice>
         <KeyValue
           columns="auto"
           items={[
@@ -91,7 +71,6 @@ function Done({ props, stepper, venue }: { props: AddConnectionDialogProps; step
             { label: "Kind", value: account.environment === "LIVE" ? "Live, real money" : "Sandbox, test money" },
           ]}
         />
-        <DraftsLeft drafts={add.left} onRemove={props.onRemoveDraft} />
       </Stack>
     </Dialog>
   );
@@ -146,7 +125,7 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
       title={venue ? `Add a connection to ${venue.name}` : "Add connection"}
       icon="plug"
       onClose={onClose}
-      // A test can be left: its draft is removed when it ends. A save on its way cannot be taken back.
+      // A test can be left: it keeps nothing. A save on its way cannot be taken back.
       dismissible={add.busy !== "save"}
       actions={
         <>
@@ -168,7 +147,6 @@ export function AddConnectionDialog(props: AddConnectionDialogProps) {
             {item.message}
           </Notice>
         ))}
-        <DraftsLeft drafts={add.left} onRemove={props.onRemoveDraft} />
         <Select
           label="Venue"
           value={add.venue}

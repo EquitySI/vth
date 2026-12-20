@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { AccountHead, DoctorCheck } from "../../design/contract/connectors";
-import { Badge, Button, Notice, Stack, Table, Text } from "../../design/primitives";
+import { Badge, Button, Notice, ProgressBar, Stack, Table, Text } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo } from "../shared/format";
 import { Block } from "./Block";
@@ -20,15 +20,22 @@ export interface HealthBlockProps {
   onRetry: () => void;
 }
 
-function sessionWords(account: AccountHead, now: Date): { label: string; live: boolean } {
+function minutesWords(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+/** "Session expires in 3h 12m", "Session expired 12m ago", "Session has no end" or "No session". */
+export function sessionWords(account: Pick<AccountHead, "session">, now: Date): { label: string; live: boolean } {
   const { present, expires_at: ends } = account.session;
   if (!present) {
     return { label: "No session", live: false };
   }
-  if (ends !== null && Date.parse(ends) <= now.getTime()) {
-    return { label: "Session ended", live: false };
+  if (ends === null) {
+    return { label: "Session has no end", live: true };
   }
-  return { label: "Session open", live: true };
+  const minutes = Math.round((Date.parse(ends) - now.getTime()) / 60_000);
+  return minutes > 0 ? { label: `Session expires in ${minutesWords(minutes)}`, live: true } : { label: `Session expired ${minutesWords(-minutes)} ago`, live: false };
 }
 
 function Flags({ account }: { account: AccountHead }) {
@@ -89,7 +96,13 @@ export function HealthBlock({ account, state, ui, onRun, onRetry }: HealthBlockP
               {`${ui.error.message} The result below is the last one that finished.`}
             </Notice>
           ) : null}
-          {checking ? <Text tone="muted">Running the health checks of this account.</Text> : null}
+          {ui.phase === "checking" ? (
+            ui.total > 0 ? (
+              <ProgressBar label={`Health check, ${ui.done} of ${ui.total} done`} value={ui.done / ui.total} />
+            ) : (
+              <Text tone="muted">Running the health checks of this account.</Text>
+            )
+          ) : null}
           {checks.length === 0 ? (
             <Text tone="muted">No checks yet. Run a health check to see whether this account can sign in, reach the venue and trade.</Text>
           ) : (

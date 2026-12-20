@@ -3,7 +3,7 @@ import { BACKTEST_SLIPPAGE_BPS, type ProfileFields, type ProfileKind, type Profi
 
 // The state of Profiles that is not the server's. What a person would want back after a reload is in the address
 // (the open profile, the picked ones, the search, the kind filter and the sort): ProfilesAddress, read from and
-// written to the query. The rest (the validator and the shown count) is local. Pure functions, so every
+// written to the query. The rest (the validator, the shown count and the page) is local. Pure functions, so every
 // transition has a test; the container only wires them to the API and the router.
 
 export const PAGE_SIZE = 25;
@@ -237,9 +237,14 @@ export interface ValidatorState {
   failure: string | null;
 }
 
+export const PAGE_SIZES: readonly number[] = [10, 20, 50, 100];
+
 export interface ProfilesLocal {
-  /** How many rows of the list are drawn. */
+  /** How many rows of the list are drawn (the app adds a page at a time). */
   shown: number;
+  /** The page of the PC's table, from 1, and its size. */
+  page: number;
+  size: number;
   /** The Check a profile dialog is open. Closing it keeps what it said. */
   validatorOpen: boolean;
   validator: ValidatorState;
@@ -248,13 +253,15 @@ export interface ProfilesLocal {
 export const INITIAL_VALIDATOR: ValidatorState = { text: "", status: "idle", attempted: false, result: null, checked: null, failure: null };
 
 export function initialLocal(): ProfilesLocal {
-  return { shown: PAGE_SIZE, validatorOpen: false, validator: INITIAL_VALIDATOR };
+  return { shown: PAGE_SIZE, page: 1, size: 20, validatorOpen: false, validator: INITIAL_VALIDATOR };
 }
 
 export type ProfilesAction =
   | { type: "more" }
   /** The filter or the sort changed: the list starts from its first page. */
   | { type: "firstPage" }
+  | { type: "page"; page: number }
+  | { type: "pageSize"; size: number }
   | { type: "openValidator" }
   | { type: "closeValidator" }
   | { type: "text"; text: string }
@@ -268,7 +275,11 @@ export function profilesReducer(local: ProfilesLocal, action: ProfilesAction): P
     case "more":
       return { ...local, shown: local.shown + PAGE_SIZE };
     case "firstPage":
-      return { ...local, shown: PAGE_SIZE };
+      return { ...local, shown: PAGE_SIZE, page: 1 };
+    case "page":
+      return { ...local, page: Math.max(1, action.page) };
+    case "pageSize":
+      return { ...local, size: action.size, page: 1 };
     case "openValidator":
       return { ...local, validatorOpen: true };
     case "closeValidator":

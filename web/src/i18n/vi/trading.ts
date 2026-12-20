@@ -1,5 +1,7 @@
 // Words of the trading screens that the design's catalog lacks: English text as the key, Vietnamese as the value.
 // Only the package that takes over these screens edits this file.
+import { tradingUx11 } from "./trading-ux11";
+
 export const trading: Readonly<Record<string, string>> = {
   // sign-in, the venue's own steps
   "Sign in {}": "Đăng nhập {}",
@@ -140,4 +142,5 @@ export const trading: Readonly<Record<string, string>> = {
   "Run it again": "Chạy lại",
   "No orders yet": "Chưa có lệnh",
   "An order sent from an account's ticket appears here.": "Lệnh gửi từ phiếu lệnh của một tài khoản sẽ hiện ở đây.",
+  ...tradingUx11,
 };

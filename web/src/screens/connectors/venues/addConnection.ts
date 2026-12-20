@@ -26,16 +26,12 @@ export interface AddConnection {
   busy: "test" | "save" | null;
   /** What the venue said to the last test. */
   test: TestResult | null;
-  /** Drafts of a test that could not be removed: named so the person can delete them. */
-  left: string[];
   /** The code the venue asked for; null before the venue asks. */
   code: CodeEntry | null;
   /** The connection that was saved and waits for its code. */
   key: string | null;
   /** The connection that was made. */
   account: AccountView | null;
-  /** Saved, but the venue refused the sign-in: its words. */
-  signIn: string | null;
 }
 
 export type AddAction =
@@ -46,21 +42,18 @@ export type AddAction =
   | { type: "testing" }
   | { type: "tested"; result: TestResult }
   | { type: "testFailed"; error: ErrorView }
-  | { type: "removed"; draft: string }
-  /** The dialog closed: the values typed go, even while a test is on its way; the drafts left stay named. */
+  /** The dialog closed: the values typed go, even while a test is on its way. */
   | { type: "close" }
-  /** A test that ended after its dialog closed: only a draft it could not remove is kept, to be named. */
-  | { type: "lateTest"; result: TestResult }
   | { type: "saving" }
   | { type: "asked"; challenge: Challenge; key: string }
-  | { type: "saved"; account: AccountView; refused: string | null }
+  | { type: "saved"; account: AccountView }
   | { type: "invalid"; problems: Problem[] }
   | { type: "refused"; error: ErrorView }
   | { type: "verified"; account: AccountView }
   | { type: "code"; action: CodeAction };
 
 export function startAdd(venue: string, name: string, mode: ConnectionMode = "test"): AddConnection {
-  return { venue, name, mode, values: {}, step: "credentials", problems: [], refusal: null, refusedOn: "save", busy: null, test: null, left: [], code: null, key: null, account: null, signIn: null };
+  return { venue, name, mode, values: {}, step: "credentials", problems: [], refusal: null, refusedOn: "save", busy: null, test: null, code: null, key: null, account: null };
 }
 
 /** Typing in a field takes away the problems of that field and the test result: the keys changed. */
@@ -69,8 +62,8 @@ const without = (add: AddConnection, field: string): Problem[] => add.problems.f
 export function addReducer(add: AddConnection, action: AddAction): AddConnection {
   switch (action.type) {
     case "venue":
-      // Another venue has other fields: the values of the old one go. Drafts left behind stay named.
-      return add.busy ? add : { ...startAdd(action.venue, action.name, action.mode), left: add.left };
+      // Another venue has other fields: the values of the old one go.
+      return add.busy ? add : startAdd(action.venue, action.name, action.mode);
     case "name":
       return add.busy ? add : { ...add, name: action.value, problems: without(add, "name"), refusal: null };
     case "mode":
@@ -80,21 +73,17 @@ export function addReducer(add: AddConnection, action: AddAction): AddConnection
     case "testing":
       return { ...add, busy: "test", test: null, problems: [], refusal: null };
     case "tested":
-      return { ...add, busy: null, test: action.result, left: action.result.left ? [...add.left, action.result.draft] : add.left };
+      return { ...add, busy: null, test: action.result };
     case "testFailed":
       return { ...add, busy: null, problems: action.error.problems, refusal: action.error.message, refusedOn: "test" };
     case "close":
-      return { ...startAdd("", ""), left: add.left };
-    case "lateTest":
-      return action.result.left ? { ...add, left: [...add.left, action.result.draft] } : add;
-    case "removed":
-      return { ...add, left: add.left.filter((draft) => draft !== action.draft) };
+      return startAdd("", "");
     case "saving":
       return { ...add, busy: "save", test: null, problems: [], refusal: null };
     case "asked":
       return { ...add, busy: null, step: "challenge", code: startCode(action.challenge), key: action.key };
     case "saved":
-      return { ...add, busy: null, step: "complete", account: action.account, signIn: action.refused, values: {} };
+      return { ...add, busy: null, step: "complete", account: action.account, values: {} };
     case "invalid":
       return { ...add, problems: action.problems, refusal: null, test: null };
     case "refused":

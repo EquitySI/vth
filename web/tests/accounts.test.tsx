@@ -129,6 +129,11 @@ interface Pc {
   halt: () => Envelope;
   auth: (fields: Record<string, string> | null) => Envelope;
   list: Record<string, unknown> | null;
+  /** What `connectors doctor` finds. */
+  checks: { name: string; ok: boolean; detail: string; fix: string }[];
+  fills: unknown[];
+  /** What `live slot` says runs on the account. */
+  slot: unknown;
 }
 
 let pc: Pc;
@@ -143,6 +148,9 @@ const transport: Transport = {
     switch (words(argv)) {
       case "connectors list":
         return ok(pc.list ?? { connectors: CONNECTORS, venues: VENUES });
+      // The Add connection dialog over the accounts: no venue row here, the bundled test connectors from `connectors list`.
+      case "connectors venues":
+        return ok({ venues: [] });
       case "connectors accounts":
         return ok({ accounts: pc.accounts });
       case "connectors show":
@@ -152,9 +160,9 @@ const transport: Transport = {
       case "connectors orders":
         return ok({ key: argv[2], open_orders: [OPEN_ORDER], history: [] });
       case "connectors fills":
-        return ok({ key: argv[2], fills: [FILL], cursor: null });
+        return ok({ key: argv[2], fills: pc.fills, cursor: null });
       case "connectors doctor":
-        return ok({ key: argv[2], ok: true, checks: [{ name: "auth", ok: true, detail: "session valid", fix: "" }] });
+        return ok({ key: argv[2], ok: true, checks: pc.checks });
       case "live drift":
         return ok({ audit_found: true, alert: { state: "ok" }, summary: { orders: 4, sent: 4, arrival_slippage_bps: { weighted_bps: 3.2 } }, fills: { fill_rate: 1, reasons: {} }, notes: [] });
       case "connectors halt":
@@ -168,9 +176,11 @@ const transport: Transport = {
       case "connectors cancel":
         return ok({ action: "cancel", key: argv[2], canceled: true, client_order_id: OPEN_ORDER.client_order_id });
       case "connectors add": {
-        const added = account(`${argv[2]}:${argv[4]}`, "SANDBOX", { session: { present: false, expires_at: null }, authenticated_at: null, pending: null });
+        // `--verify`: signed in before it is kept.
+        const signed = argv.includes("--verify");
+        const added = account(`${argv[2]}:${argv[4]}`, "SANDBOX", signed ? {} : { session: { present: false, expires_at: null }, authenticated_at: null, pending: null });
         pc.accounts = [...pc.accounts, added];
-        return ok({ action: "add", key: added.key, account: added });
+        return ok({ action: "add", key: added.key, account: added, step: null });
       }
       case "connectors auth":
         return pc.auth(stdin ? (JSON.parse(stdin) as Record<string, string>) : null);
@@ -181,12 +191,26 @@ const transport: Transport = {
         return ok({ items: [] });
       // The account's Run slot (UX-08l): nothing runs on these accounts.
       case "live slot":
-        return ok({ account: argv[2], environment: "SANDBOX", halted: false, slot: null, pending: null, sources: [], source: null, choices: [], change: { assign: "strategies assign", stop: "strategies unassign", no_gates: false } });
+        return ok({ account: argv[2], environment: "SANDBOX", halted: false, slot: pc.slot, pending: null, sources: [], source: null, choices: [], change: { assign: "strategies assign", stop: "strategies unassign", no_gates: false } });
       default:
         return fail("UNEXPECTED", argv.join(" "));
     }
   },
-  stream() {
+  stream(argv, onEvent) {
+    pc.calls.push(argv);
+    // The health check streams `check` events, one per check done, then ends with its document.
+    if (words(argv) === "connectors doctor") {
+      const checks = pc.checks;
+      const done = (async () => {
+        for (const [index, check] of checks.entries()) {
+          onEvent({ event: "check", done: index + 1, total: checks.length, check: check.name, ok: check.ok });
+          // Held after the first check: the page shows how many are done.
+          if (index === 0) await pc.hold["doctor steps"]?.();
+        }
+        return ok({ key: argv[2], ok: checks.every((check) => check.ok), checks });
+      })();
+      return { cancel() {}, done };
+    }
     return { cancel() {}, done: Promise.resolve(ok({})) };
   },
 };
@@ -208,7 +232,7 @@ function Probe() {
 
 function open(address: string, partial: Partial<Pc> = {}) {
   pc = {
-    calls: [], stdin: [], accounts: [FAKE_MAIN, LEGACY], hold: {}, list: null,
+    calls: [], stdin: [], accounts: [FAKE_MAIN, LEGACY], hold: {}, list: null, checks: [{ name: "auth", ok: true, detail: "session valid", fix: "" }], fills: [FILL], slot: null,
     send: () => ok(orderResult(true)), dry: () => ok(orderResult(false)),
     halt: () => ok({ action: "halt", key: "fake:main", account: account("fake:main", "SANDBOX", { halted: true }) }),
     auth: () => ok({ key: "fake:new", authenticated: true, step: null, account: account("fake:new", "SANDBOX") }),
@@ -280,6 +304,16 @@ describe("the account center", () => {
     expect(screen.getByText("1 of 3 accounts")).toBeInTheDocument();
   });
 
+  it("says each account's last health check in the Health column: OK, Warning or Not checked", async () => {
+    const health = (state: string) => ({ health: { state, at: "2026-12-10T08:00:00Z", ok: state === "ok", failed: state === "warning" ? ["session"] : [] } });
+    open("/live/accounts", { accounts: [account("fake:main", "SANDBOX", health("ok")), account("okx:desk", "LIVE", health("warning")), LEGACY] });
+    await screen.findByRole("table", { name: "Accounts" });
+    const rowOf = (key: string) => within(table("Accounts")).getByRole("button", { name: `Open account ${key}` }).closest("tr") as HTMLElement;
+    expect(within(rowOf("fake:main")).getByText("OK")).toBeInTheDocument();
+    expect(within(rowOf("okx:desk")).getByText("Warning")).toBeInTheDocument();
+    expect(within(rowOf(LEGACY.key)).getByText("Not checked")).toBeInTheDocument();
+  });
+
   it("places an account by its own environment and its connector row's venue", () => {
     const connectors = CONNECTORS.map((item) => ({ id: item.id, name: item.name, description: "", capabilities: { environments: item.capabilities.environments, order_types: ["MARKET", "LIMIT"] }, halves: [], kind: item.kind, venue: item.venue, installed: item.installed, install: item.install })) as ConnectorInfo[];
     const rows = (list: ReturnType<typeof account>[]) => list.map((item) => ({ ...item, status: "ready", strategy: null, caps_currency: item.caps_currency, max_order_value: item.max_order_value, session: { present: true, expires_at: null } })) as unknown as AccountRow[];
@@ -324,12 +358,30 @@ describe("the account center", () => {
     expect(within(table("Venues")).queryByText("Connected")).not.toBeInTheDocument();
   });
 
-  it("adds an account on the venue's form of the Connectors page, from the header or from a venue's row", async () => {
+  it("opens the Add connection dialog over the accounts, from the header or from a venue's row", async () => {
     open("/live/accounts");
     await screen.findByRole("table", { name: "Venues" });
     await rowMenu("dnse", "Add account");
-    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent("/live/connectors?add=dnse"));
+    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?add=dnse"));
+    press("Add account");
+    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent(/^\/live\/accounts\?add=$/));
+    expect(await screen.findByRole("dialog", { name: "Add connection" })).toBeInTheDocument();
     expect(count("connectors add")).toBe(0);
+  });
+
+  it("adds an account in that dialog: Save with `--verify`, then the new account is listed", async () => {
+    open("/live/accounts?add=fake");
+    const dialog = await screen.findByRole("dialog", { name: "Add a connection to Fake connector" });
+    await waitFor(() => expect(within(dialog).getByLabelText("Account name")).toHaveValue("main-2"));
+    fireEvent.change(within(dialog).getByLabelText("API key"), { target: { value: "key-1" } });
+    fireEvent.change(within(dialog).getByLabelText("API secret"), { target: { value: "s3cr3t" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("fake:main-2 is connected")).toBeInTheDocument();
+    expect(pc.calls.find((argv) => words(argv) === "connectors add")).toEqual(["connectors", "add", "fake", "--account", "main-2", "--verify", "--fields-file", "-"]);
+    const added = screen.getByRole("dialog", { name: "Connection added" });
+    fireEvent.click(within(added).getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent(/^\/live\/accounts$/));
+    expect(await screen.findByRole("button", { name: "Open account fake:main-2" })).toBeInTheDocument();
   });
 
   it("connects an account from its row: the stored credentials, then the code the venue asks for, never in the arguments", async () => {
@@ -370,6 +422,84 @@ describe("the account center", () => {
     expect(await screen.findByText("All OK")).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Health checks" })).getByText("OK")).toBeInTheDocument();
     expect(screen.getByText(/^Checked /)).toBeInTheDocument();
+  });
+
+  it("an address with `&health=1` runs the check once as the account opens, then leaves the address", async () => {
+    open("/live/accounts?account=fake:main&health=1");
+    await waitFor(() => expect(count("connectors doctor")).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("address")).toHaveTextContent(/^\/live\/accounts\?account=fake:main$/));
+    expect(await screen.findByText("All OK")).toBeInTheDocument();
+  });
+
+  it("a row's Run health check opens the account at `&health=1`", async () => {
+    const history: string[] = [];
+    open("/live/accounts");
+    router.subscribe((state) => history.push(state.location.search));
+    await screen.findByRole("table", { name: "Accounts" });
+    await rowMenu("fake:main", "Run health check");
+    await waitFor(() => expect(history).toContain("?account=fake:main&health=1"));
+  });
+});
+
+// -- the account page: steps, session, new fills, the Run card read again ------------------------------------------------
+
+describe("the account page", () => {
+  const NO_SESSION = { session: { present: false, expires_at: null }, authenticated_at: null };
+  const LATER_FILL = { ...FILL, fill_id: "f_9001", client_order_id: "c-2", side: "SELL", symbol: "ETHUSDT", at: "2026-12-10T09:30:00Z" };
+  const RUNNING = (at: string) => ({
+    account: "fake:main", source: "strategy", name: "crypto_core", strategy: "crypto_core@2", version: 2, members: 1, member_names: ["mom_demo"],
+    symbols: ["BTCUSDT"], mode: "paper", since: "2026-12-04T00:00:00Z", last_signal: { at, text: "BTCUSDT +0.4000" }, record: null, gates: [],
+    can_roll_back: false, later: false,
+  });
+
+  it("says how many health checks are done of how many while they run", async () => {
+    const gate = gateOf();
+    const check = (name: string) => ({ name, ok: true, detail: "fine", fix: "" });
+    open("/live/accounts?account=fake:main", { checks: [check("fields"), check("session"), check("venue")], hold: { "doctor steps": gate.held } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run health check" }));
+    expect(await screen.findByRole("progressbar", { name: "Health check, 1 of 3 done" })).toBeInTheDocument();
+    await act(async () => gate.release());
+    expect(await screen.findByText("All OK")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar", { name: /^Health check/ })).not.toBeInTheDocument();
+  });
+
+  it("says when the session expires", async () => {
+    const ends = new Date(Date.now() + (3 * 60 + 12) * 60_000 + 20_000).toISOString();
+    open("/live/accounts?account=fake:main", { accounts: [account("fake:main", "SANDBOX", { session: { present: true, expires_at: ends } })] });
+    expect(await screen.findByText("Session expires in 3h 12m")).toBeInTheDocument();
+  });
+
+  it("a fill a later read finds is New, with its notice; the first read's fills are not", async () => {
+    open("/live/accounts?account=fake:main", {
+      accounts: [account("fake:main", "SANDBOX", NO_SESSION)],
+      auth: () => {
+        pc.accounts = [account("fake:main", "SANDBOX")];
+        return ok({ key: "fake:main", authenticated: true, step: null, account: account("fake:main", "SANDBOX") });
+      },
+    });
+    await waitFor(() => expect(count("connectors fills")).toBe(1));
+    await screen.findAllByRole("button", { name: "Connect fake:main" });
+    expect(screen.queryByText("New")).not.toBeInTheDocument();
+    pc.fills = [LATER_FILL, FILL];
+    fireEvent.click((await screen.findAllByRole("button", { name: "Connect fake:main" }))[0] as HTMLElement);
+    expect(await screen.findByText(/^Sell order on ETHUSDT filled at /)).toBeInTheDocument();
+    const fills = await screen.findByRole("table", { name: "Fills" });
+    expect(within(fills).getAllByText("New")).toHaveLength(1);
+    expect(within(within(fills).getByText("New").closest("tr") as HTMLElement).getByText("ETHUSDT")).toBeInTheDocument();
+  });
+
+  it("reads the Run card again when the account changes, and says a new last signal", async () => {
+    open("/live/accounts?account=fake:main", {
+      accounts: [account("fake:main", "SANDBOX", NO_SESSION)],
+      auth: () => ok({ key: "fake:main", authenticated: true, step: null, account: account("fake:main", "SANDBOX") }),
+      slot: RUNNING("2026-12-10T00:00:00Z"),
+    });
+    expect(await screen.findByText("BTCUSDT +0.4000")).toBeInTheDocument();
+    const reads = count("live slot");
+    pc.slot = RUNNING("2026-12-10T01:00:00Z");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Connect fake:main" }))[0] as HTMLElement);
+    await waitFor(() => expect(count("live slot")).toBeGreaterThan(reads));
+    expect(await screen.findByText("New")).toBeInTheDocument();
   });
 });
 
