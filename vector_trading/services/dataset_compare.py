@@ -199,10 +199,19 @@ def _spread(both: pl.DataFrame) -> tuple[pl.DataFrame, dict[str, Any]]:
         median=_num(s.median()), p95=_num(s.quantile(0.95, "linear")), max=_num(s.max()),
         mean_abs=_num(s.abs().mean()),
     )  # fmt: skip
+    if out["mean"] is None:
+        out["reason"] = "the spreads are too large to average"
     if spread.height < 2:
-        out["std_reason"] = "only one shared bar: a standard deviation needs two"
+        out["std_reason"] = (
+            "only one shared bar: a standard deviation needs two"
+            if both.height == 1
+            else f"only one of the {both.height} shared bars has a spread: a standard deviation "
+            "needs two"
+        )
     else:
         out["std"] = _num(s.std())
+        if out["std"] is None:
+            out["std_reason"] = "the spreads are too large for a standard deviation"
     return spread, out
 
 
@@ -222,15 +231,24 @@ def _volume(both: pl.DataFrame) -> dict[str, Any]:
         out["reason"] = "no shared bar with a valid volume on both sides"
     elif total_a is None or total_b is None:
         out["reason"] = "the volume totals are too large to represent"
-    elif total_a + total_b == 0:
+    elif total_a == 0 and total_b == 0:
         out["reason"] = "the total volume of both sides is zero"
     else:
-        out["share_a"] = _num(total_a / (total_a + total_b))
+        out["share_a"] = _num(_share(total_a, total_b))
         if total_b > 0:
             out["ratio_a_to_b"] = _num(total_a / total_b)
         else:
             out["reason"] = "B's total volume is zero, so there is no ratio"
     return out
+
+
+def _share(a: float, b: float) -> float:
+    """``a / (a + b)`` for totals that are not negative and not both zero, without adding them:
+    two finite totals may add up past the largest float."""
+    if a >= b:
+        return 1.0 / (1.0 + b / a)
+    ratio = a / b
+    return ratio / (1.0 + ratio)
 
 
 def _zscores(spread: pl.DataFrame, stats: dict[str, Any], z_threshold: float) -> dict[str, Any]:
@@ -242,8 +260,8 @@ def _zscores(spread: pl.DataFrame, stats: dict[str, Any], z_threshold: float) ->
         "reason": None,
         "items": [],
     }
-    if std is None:
-        out["reason"] = stats["std_reason"] or "no standard deviation"
+    if mean is None or std is None:
+        out["reason"] = stats["std_reason"] or stats["reason"] or "no standard deviation"
         return out
     if std <= NOISE * max(abs(mean), 1.0):
         out["reason"] = "the spread is constant (any spread left is float rounding noise)"
@@ -276,6 +294,17 @@ def _flags(bars: pl.DataFrame, name: str, threshold_pct: float) -> list[dict[str
             for t, v in hits.iter_rows()
         )  # fmt: skip
     return found
+
+
+def _order(item: dict[str, Any]) -> tuple[Any, ...]:
+    """The order of the flagged bars: by time, a bar without a time last, then symbol and kind."""
+    when = item["datetime"]
+    return (
+        when is None,
+        0 if when is None else when,
+        item["symbol"] or "",
+        KINDS.index(item["kind"]),
+    )
 
 
 def _series(spread: pl.DataFrame, max_points: int) -> dict[str, Any]:
@@ -349,7 +378,7 @@ def compare(
     zscore = _zscores(spread, spread_stats, z_threshold)
     items = _flags(bars_a, a, threshold_pct) + _flags(bars_b, b, threshold_pct)
     items += zscore.pop("items")
-    items.sort(key=lambda r: (r["datetime"], r["symbol"] or "", KINDS.index(r["kind"])))
+    items.sort(key=_order)
     by_kind = {k: sum(1 for r in items if r["kind"] == k) for k in KINDS}
     shown = [
         {**r, "datetime": _json_value(r["datetime"]), "value": _num(r["value"])}
