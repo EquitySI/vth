@@ -116,8 +116,8 @@ The CLI maps the class to an exit code and an `error.code`:
 | 1 | | `AlphaOutputError` | `ALPHA_OUTPUT` | `{}` |
 | 1 | | `BannedMethodError` | `BANNED_METHOD` | `{"method"}` |
 | 1 | | `StoreError` | `STORE_ERROR` | `{}` |
-| 1 | | other `AlphaError` (for example an unknown `--set` name) | `ALPHA_ERROR` | `{}` **[proposed]** |
-| 1 | | `PaperError` | `PAPER_ERROR` | `{}` **[proposed]** |
+| 1 | | other `AlphaError` (for example an unknown `--set` name) | `ALPHA_ERROR` | `{}` |
+| 1 | | `PaperError` | `PAPER_ERROR` | `{}` |
 | 1 | | Usage error from the argument parser (unknown flag, missing value) | `CONFIG_ERROR` | `{}` **[proposed]** |
 | 2 | Unexpected failure (a bug) | any other exception | `INTERNAL` | `{"traceback": "..."}` only with `VT_DEBUG` set |
 | 3 | A check failed | `LookaheadBiasError` | `LOOKAHEAD` | first mismatch: `{"datetime", "symbol", "full_value", "prefix_value"}` |
@@ -131,7 +131,7 @@ Mapping rules:
 
 - Walk the exception's method resolution order and take the **most specific** class in the table
   (`ProfileValidationError` before `ConfigError`, `AlphaNotFoundError` before `AlphaError`).
-- The argument parser (`clap`) exits with code 2 on a usage error by default. That would
+- The argument parser (Typer, on Click) exits with code 2 on a usage error by default. That would
   collide with `INTERNAL`, so usage errors are converted to `CONFIG_ERROR`, exit 1 **[proposed]**.
 - Every message says what was wrong **and** what to do about it ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §9).
 - A connector error (a subclass of `ConnectorError`) carries its own `code` and `exit_code`; the CLI
@@ -158,10 +158,12 @@ Fix: correct the fields above, then run `vth profiles validate x.yaml`.
 ```
 
 - Line 1: `Error [CODE]: message`.
-- Optional detail lines (`  - field: message`) when `details.problems` exists **[proposed]**.
-- Last line: `Fix: ...`. It is `error.details.fix` when the library provides one, else this default per
-  code **[proposed]**. The runner prints no `Fix:` line yet (`_text_error` in
-  `vector_trading/cli/runner.py`):
+- Detail lines (`  - field: message`), one for each entry of `details.problems`.
+- The CLI prints no `Fix:` line (`_text_error` in `vector_trading/cli/runner.py`): the message says
+  what to do. The terminal UI shows a last line `Fix: ...` under an error: `error.details.fix` when
+  the command gives one, else its default for the code (`default_fix` in `apps/tui/src/backend.rs`).
+  It has a default for the connector codes and `INTERNAL`; the defaults of the other codes below are
+  **[proposed]**:
 
 | Code | Default `Fix:` text |
 |---|---|
@@ -182,6 +184,15 @@ Fix: correct the fields above, then run `vth profiles validate x.yaml`.
 | `CONNECTOR_RATE_LIMITED` | `wait details.retry_after seconds, then retry.` |
 | `VENUE_UNAVAILABLE` | `retry later; run 'vth connectors doctor <connector>:<account>' if it keeps failing.` |
 | `ORDER_UNKNOWN` | `reconcile with 'vth connectors orders' and 'vth connectors fills' before sending again.` |
+| `CONNECTOR_NOT_FOUND` | `install a connector package or set VT_CONNECTORS=module:Class, then retry.` |
+| `CONNECTOR_CONFIG` | `check the account and the fields named above; run 'vth connectors doctor <connector>:<account>'.` |
+| `CONNECTOR_AUTH_REQUIRED` | `complete the auth step with 'a', or run 'vth connectors auth <connector>:<account> --fields-file -'.` |
+| `CONNECTOR_AUTH_FAILED` | `check the credentials, then complete the auth step again.` |
+| `CONNECTOR_CHALLENGE_EXPIRED` | `start the authentication step again with 'a'.` |
+| `CONNECTOR_HALTED` | `resume the account with 'h', or 'vth connectors resume <connector>:<account>'.` |
+| `ORDER_CONSTRAINT` | `adjust the order to the instrument constraints; see 'vth connectors instruments'.` |
+| `ORDER_DUPLICATE` | `send the order with a new client_order_id.` |
+| `ORDER_REJECTED` | `read the venue's message, then check the account with 'd'.` |
 | `INTERNAL` | `this is a bug; re-run with VT_DEBUG=1 and report the traceback.` |
 
 JSON mode: the error envelope is printed on **stdout** and nothing is written to stderr except

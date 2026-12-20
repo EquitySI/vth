@@ -12,82 +12,78 @@ Used by `backtest`, `check` and `optimize` (the option types of `vector_trading/
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
 | `--alpha NAME` | `-a` | - | Registered alpha name. |
-| `--strategy PATH` | `-s` | - | Strategy file to load. |
-| `--data PATH` | `-d` | `data/sample_crypto_panel.parquet` | Panel file (Parquet, CSV, or directory of Parquet files). |
-| `--profile ID\|PATH` | `-p` | `binance_spot` | Market profile id or YAML path. |
-| `--instruments PATH` | | none | Instruments table (CSV or Parquet). Not detected automatically. |
-| `--set KEY=VALUE` | | repeatable | Override one alpha parameter. |
-| `--start DATE` | | whole file | First bar on which the account may trade. |
-| `--end DATE` | | whole file | Last bar. Data after it is removed **before** the alpha is evaluated. |
-| `--interval STR` | | inferred | Force the bar interval (`1m 5m 1h 1d`, ...). |
-| `--unsafe-imports` | | off | Disable the strategy import check; the stored run is flagged `unsafe_imports`. |
+| `--source PATH` | `-s` | - | An alpha file, or `-` for standard input, run without saving it. |
+| `--dataset ID` | `-d` | the alpha's data recipe | Dataset id. |
+| `--profile ID` | `-p` | `binance_spot` | Market profile id (not on `check`). |
+| `--param KEY=VALUE` | `-P` | repeatable | One alpha parameter. |
+| `--from DATE` | | whole dataset | First bar, `YYYY-MM-DD` or ISO. |
+| `--to DATE` | | whole dataset | Last bar. |
+| `--symbols A,B` | | all | Comma-separated symbols. |
+| `--interval STR` | | inferred | Bar interval of the data, such as `1d` or `60m`. |
+| `--instruments PATH` | | none | Instruments table, CSV or Parquet (not on `check`). Not detected automatically. |
+| `--unsafe-imports` | | off | Turn the strategy import check off, only on a command a person types; the stored run is never reused. |
 
 ### 1.1 Resolution steps (the same order in all three commands)
 
-1. **Alpha.** At least one of `--alpha` / `--strategy` is required, otherwise `CONFIG_ERROR`
-   ("give --alpha NAME or --strategy PATH"). `backtest` also accepts `--combine` instead.
-   - `--alpha NAME` alone: `discover_alphas(--alphas-dir)`, then `get_alpha(NAME)`; unknown name is
-     `ALPHA_NOT_FOUND` with close matches. A file that fails to import during discovery is reported
-     on stderr and skipped.
-   - `--strategy PATH`: run the import check (unless `--unsafe-imports`), import the file, and
-     discover its sibling files too. If the file registers exactly one alpha it is used; if it
-     registers several, `--alpha NAME` must also be given ([Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §3).
-   (Spec 13 §4.1 says "one of"; Spec 11 §3 allows both flags together. This document follows Spec 11.)
-2. **Parameters.** Collect each `--set KEY=VALUE`; split at the first `=`; call
-   `spec.bind(**overrides)`. Conversion uses the declared type; errors are described in
+1. **Alpha.** `--alpha NAME` or `--source PATH` names the alpha; `backtest` also takes
+   `--combine`, `--strategy` or a book instead (section 2.1). Without any of them the service
+   refuses with `CONFIG_ERROR` ("a backtest needs an 'alpha' name or a 'source'.").
+   - `--alpha NAME` alone: `discover_alphas` over the alphas directory (`VT_ALPHAS_DIR`, by
+     default `<home>/alphas`), then `get_alpha(NAME)`; an unknown name is `ALPHA_NOT_FOUND`.
+   - `--source PATH`: run the import check (unless `--unsafe-imports`) and load the text. When it
+     registers several alphas, `--alpha NAME` picks one; otherwise the first is used. A text that
+     registers none is `ALPHA_NOT_FOUND`.
+2. **Parameters.** Collect each `--param KEY=VALUE` (`parse_params` of `common.py`); split at the
+   first `=`. Conversion uses the declared type; errors are described in
    [01 §11](01_conventions.md#11-common-input-rules).
-3. **Profile.** `--profile` value: a file path if it exists, ends in `.yaml`/`.yml` or contains a path
-   separator; otherwise an id looked up in `--profiles-dir` first, then in the built-ins. When a user
-   profile overrides a built-in, print one notice on stderr.
-4. **Data.** `load_data(path, profile=profile, start=..., end=..., interval=...)`. Warnings from
-   validation are summarized once on stderr. A date-only panel needs the profile (the profile is
-   always resolved first).
+3. **Profile.** `--profile` is an id, looked up in the profiles directory first, then in the
+   built-ins. Without it the run uses `binance_spot`.
+4. **Data.** `--dataset ID` names a dataset. Without it the alpha's data recipe builds the panel
+   from the OHLCV store; an alpha with no recipe needs `--dataset` (`CONFIG_ERROR`).
 5. **Instruments.** `--instruments` if given.
-6. **Period.** `--start`/`--end` become `BacktestConfig.start`/`end` (semantics in
+6. **Period.** `--from`/`--to` become the run's `start`/`end` (semantics in
    [01 §11](01_conventions.md#11-common-input-rules)).
 
-Every one of these steps is a library call; `common.rs` only wires them and returns a plain
-`RunInputs` object **[proposed name]**.
+`run_request` in `vector_trading/cli/commands/common.py` turns the flags into one request mapping;
+the services in `vector_trading/services/` do every step.
 
 ---
 
 ## 2. `vth backtest`
 
-Alias: `simulate` (hidden in `--help`; Q-05 recommends keeping one alias).
-
-**Purpose.** Run one backtest of one alpha, store it, and print the metrics, diagnostics and the
-assumptions block.
+**Purpose.** Run one backtest of one alpha, a blend, a saved strategy version or a book, store it,
+and print the metrics, diagnostics and the assumptions block. The alias `simulate` does not exist.
 
 ### 2.1 Flags (in addition to the shared run flags)
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--cash FLOAT` | `10000` | Initial cash in the profile currency. (Spec 13 §4.2 shows `1000000000`; Spec 10 §3 and decision D-31 say `10000`. See [10_open_points.md](10_open_points.md).) |
-| `--fill-at next_open\|next_close` | `next_open` | Fill convention. |
+| `--initial-cash FLOAT` | `10000` | Initial cash in the profile currency. |
+| `--fill-at NEXT_OPEN\|NEXT_CLOSE` | `NEXT_OPEN` | Fill convention. |
 | `--slippage-bps FLOAT` | `5` | Buys fill this much above, sells this much below the reference price. |
-| `--max-volume-pct FLOAT` | off | A fill cannot exceed this fraction of the bar's volume. |
-| `--risk FILE` | none | `RiskConfig` YAML ([Spec 09](../../specs/09_RISK_AND_WEIGHT_PIPELINE.md) §2.2). |
-| `--position-mode MODE` | per `RiskConfig` | One of `long_only`, `short_only`, `long_short`, `long_short_balanced`. |
-| `--max-gross-leverage FLOAT` | `1.0` | `RiskConfig.max_gross_leverage`. |
-| `--max-asset-weight FLOAT` | off | `RiskConfig.max_asset_weight`. |
-| `--stop-loss-pct FLOAT` | off | `RiskConfig.stop_loss_pct` (`0.05` = 5%). |
-| `--take-profit-pct FLOAT` | off | `RiskConfig.take_profit_pct`. |
-| `--trailing-stop-pct FLOAT` | off | `RiskConfig.trailing_stop_pct`. |
-| `--max-dd-pct FLOAT` | off | `RiskConfig.max_portfolio_dd_pct`. |
-| `--combine "a=0.4,b=0.6"` | none | Blend registered alphas (`combine_alphas(weights, normalize=True)`) instead of `--alpha`. |
-| `--compare` | off | Also run the raw and benchmark variants; output is `vt.compare.v1`. |
-| `--benchmark SPEC` | auto | `equal_weight`, `buy_hold:SYMBOL`, `none`. Auto: `equal_weight` for several symbols, `buy_hold:<symbol>` for one. |
+| `--config JSON\|@FILE\|-` | none | `BacktestConfig` fields as JSON, such as `{"max_volume_pct": 0.1}`. |
+| `--risk JSON\|@FILE\|YAML` | none | `RiskConfig` ([Spec 09](../../specs/09_RISK_AND_WEIGHT_PIPELINE.md) §2.2). |
+| `--sectors JSON\|@FILE` | none | Symbol to sector map. |
+| `--position-mode MODE` | per `RiskConfig` | One of `LONG_ONLY`, `SHORT_ONLY`, `LONG_SHORT`, `LONG_SHORT_BALANCED`. |
+| `--max-gross-leverage`, `--max-asset-weight`, `--max-sector-weight` | per `RiskConfig` | One weight-pipeline field each. |
+| `--stop-loss`, `--take-profit`, `--trailing-stop` | off | Stops as fractions (`0.05` = 5%). |
+| `--atr-stop`, `--max-holding-bars`, `--stop-cooldown-bars`, `--stop-execution INTRABAR\|NEXT_BAR` | off | The other stop fields. |
+| `--max-drawdown`, `--daily-loss` | off | The breakers. |
 | `--no-check` | off | Skip the look-ahead pre-check; the stored run has `checked = false`. |
-| `--save / --no-save` | `--save` | Store the run in the snapshot store. |
+| `--no-save` | off | Do not store the run. |
 | `--rerun` | off | Do not reuse an identical stored run. |
-| `--out DIR` | none | Also write `equity.parquet`, `trades.parquet`, `positions.parquet`, `result.json` to a directory. |
-| `--note TEXT` | none | Free text stored with the run. |
-| `--curve-points N` | `500` | Maximum points of `equity_curve` in the JSON output. |
+| `--combine "a=0.4,b=0.6"` | none | Blend registered alphas, each scaled to gross 1 ([Spec 10](../../specs/10_BACKTEST_ENGINE.md) §7), instead of `--alpha`. |
+| `--strategy NAME@V` | none | Run a saved strategy version on its own data and settings ([Spec 40](../../specs/40_STRATEGIES.md)); takes `--from`, `--to` and `--initial-cash`. |
+| `--book FILE` | none | Run a book of one or two legs from a YAML file (`-` is standard input) ([Spec 10](../../specs/10_BACKTEST_ENGINE.md) §13). |
+| `--book-json JSON\|@FILE\|-` | none | The book as JSON. |
+| `--validate` | off | With a book: check it, compute nothing and list its problems. |
 
-Fields of `RiskConfig` with no flag (`max_sector_weight`, `atr_stop_mult`, `atr_stop_period`,
-`max_holding_bars`, `stop_cooldown_bars`, `stop_execution`, `daily_loss_limit_pct`) are set through
-`--risk FILE`. Likewise `BacktestConfig` fields `rebalance_tolerance_pct`, `cash_buffer_pct`,
-`risk_free_rate`, `check_samples` and `record_positions` keep their defaults on the command line.
+Flags of the first design that do not exist: `--cash` (named `--initial-cash`), `--max-volume-pct`
+(use `--config`), `--stop-loss-pct`, `--take-profit-pct`, `--trailing-stop-pct` and `--max-dd-pct`
+(named `--stop-loss`, `--take-profit`, `--trailing-stop` and `--max-drawdown`), `--compare` (use
+`vth compare`), `--benchmark` (on `vth compare`), `--out` (use `vth runs export`), `--note` (on
+`vth strategies save`) and `--curve-points`. Precedence for the risk fields: defaults < `--risk` <
+the single flags.
 
 ### 2.2 Behaviour
 
@@ -95,8 +91,8 @@ Fields of `RiskConfig` with no flag (`max_sector_weight`, `atr_stop_mult`, `atr_
 2. **Build `RiskConfig`:** start with `RiskConfig()`; apply `--risk FILE`; apply the individual flags.
    Precedence: defaults < file < flags. Validation errors are `CONFIG_ERROR` and happen **before** any
    computation ([Spec 09](../../specs/09_RISK_AND_WEIGHT_PIPELINE.md) §2.1).
-3. **Build `BacktestConfig`** from `--cash`, `--fill-at`, `--slippage-bps`, `--max-volume-pct`,
-   `--start`, `--end`, and `check = not --no-check`.
+3. **Build `BacktestConfig`** from `--config`, then `--initial-cash`, `--fill-at`,
+   `--slippage-bps`, `--from`, `--to`, and `check = not --no-check`.
 4. **Reuse check.** Unless `--rerun` or `--no-save`: compute `config_hash`
    ([Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5.2) and call
    `store.find_by_config_hash`. If a run exists, print the stored result with the stderr notice
@@ -105,31 +101,30 @@ Fields of `RiskConfig` with no flag (`max_sector_weight`, `atr_stop_mult`, `atr_
    cannot be identified, or the operator set changed during the run, the run is stored but never
    reused: the result carries `not_reused` and stderr says `run <id> is not reused next time: ...`.
    A stored run marked `diagnostics.reuse`, or with unreadable diagnostics, is never reused.
-5. Call `backtest(...)` (or `compare(...)` with `--compare`). The engine runs the prefix pre-check
+5. Call the backtest service (`vector_trading/services/backtest.py`). The engine runs the prefix pre-check
    (5 bars) first; on failure it raises `LookaheadBiasError` and nothing is simulated (exit 3).
    The pre-check evaluates the alpha in fresh processes; the run's own weights must then equal the
    fresh full run's, row by row, or the run fails with `LookaheadBiasError` (exit 3) before
    anything is simulated ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §3.5 and §3.6).
-6. Unless `--no-save`: `store.save_backtest(result, note=...)` (`save_comparison` for `--compare`),
-   which returns the run id.
-7. If `--out`: `result.to_parquet(DIR)`.
-8. Render: Markdown summary or `--json` document. Downsample `equity_curve` to at most
-   `--curve-points` points, always keeping the first and last point **[proposed]**.
+6. Unless `--no-save`: the run is stored as it goes (`store.create_run`, then
+   `store.finish_run`). Its id is 16 hex characters (`new_run_id`).
+7. Render: plain text, or the `--json` document. `equity_curve` holds at most 500 points, always
+   keeping the first and last point; `vth runs series ID --what equity` gives the whole curve.
 
-Special cases **[proposed]**:
+Special cases:
 
 | Case | Behaviour |
 |---|---|
-| `--no-save` | No database file is created or read; no reuse lookup; `run_id` is `null` and `reused` is `false`. |
-| `--benchmark` without `--compare` | `CONFIG_ERROR` ("--benchmark needs --compare"). |
-| `--combine` together with `--alpha` or `--strategy` | `CONFIG_ERROR`. Components are registered alphas found in `--alphas-dir`; their default parameters are used. The run's alpha name is `combo(a=0.4,b=0.6)`. |
-| `--compare --benchmark none` | `variants.benchmark` is `null`. |
+| `--no-save` | No reuse lookup and nothing stored; `saved` is `false`. |
+| `--combine` together with `--alpha`, `--source`, `--param` or `--unsafe-imports` | `CONFIG_ERROR`. Components are registered alphas found in the alphas directory; their default parameters are used. The run's alpha name is `combo(a=0.4,b=0.6)`, with the names sorted. |
+| `--strategy` with an option that changes the version's alphas, data, profile or settings | `CONFIG_ERROR`: a version pins them. |
+| `--book` together with `--book-json` | `CONFIG_ERROR`. |
 
 ### 2.3 Errors
 
 | Situation | `error.code` | Exit |
 |---|---|---|
-| No `--alpha`/`--strategy`/`--combine` | `CONFIG_ERROR` | 1 |
+| No `--alpha`, `--source`, `--combine`, `--strategy` or book | `CONFIG_ERROR` | 1 |
 | Unknown alpha | `ALPHA_NOT_FOUND` | 1 |
 | Strategy file imports something forbidden | `ALPHA_IMPORT` | 1 |
 | Bad data file or schema | `DATA_ERROR` | 1 |
@@ -222,10 +217,13 @@ variant).
   "schema": "vt.backtest.v1",
   "data": {
     "run_id": "3fa2c81e0b7d4a66",
-    "reused": false,
     "alpha": "sample_momentum",
-    "params": {"lookback": 20, "ema_span": 50, "top_pct": 0.2},
+    "alpha_name": "sample_momentum",
+    "dataset": "sample_panel",
     "profile": "binance_spot",
+    "params": {"lookback": 20, "ema_span": 50, "top_pct": 0.2},
+    "data_fingerprint": "vt1:9c1f0e5ab27d...",
+    "engine_version": "0.2.0",
     "currency": "USDT",
     "period": {"start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z", "bars": 4320},
     "metrics": {
@@ -255,22 +253,28 @@ variant).
       ["2025-03-15T12:00:00Z", 10215.4, -0.031],
       ["2025-06-30T00:00:00Z", 10412.0, -0.012]
     ],
-    "trades_count": 214
+    "trades_count": 214,
+    "duration_ms": 2140,
+    "saved": true
   }
 }
 ```
 
+`reused: true` is present only when an identical stored run was reused.
+
 `equity_curve` points are `[datetime, equity, drawdown]` (drawdown is a negative fraction or 0).
 `trades_count` equals `metrics.trades`. Trades and positions are not in this document; get them with
-`vth runs export` ([03_runs.md](03_runs.md)) or `--out`.
+`vth runs export` ([03_runs.md](03_runs.md)).
 
 ### 2.6 NDJSON
 
-`--ndjson`: `start` (command `backtest`), `progress` events for the stages `check`, `signal`, `ledger`
-(**[proposed]** stage names), then `result` with the same payload as `--json` (schema `vt.backtest.v1`
-or `vt.compare.v1`). See [01 §8](01_conventions.md#8-ndjson-events).
+`--ndjson`: `start` (command `backtest`), `progress` events with the stages of the service
+(`load`, `check`, `simulate`, `store`), each `{"event": "progress", "stage", "label", "percent"}`,
+then `result` with the same payload as `--json` (schema `vt.backtest.v1`). See [01 §8](01_conventions.md#8-ndjson-events).
 
-### 2.7 `--compare` JSON (`vt.compare.v1`)
+### 2.7 `vth compare` JSON (`vt.compare.v1`)
+
+`vth compare` runs the raw, managed and benchmark variants; `backtest` has no `--compare`.
 
 ```json
 {
@@ -297,12 +301,14 @@ risk controls improve returns.
 ### 2.8 Examples
 
 ```bash
-vth backtest -a sample_momentum
-vth backtest -a sample_momentum --set lookback=25 --cash 20000 --risk risk.yaml --compare
-vth backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
-vth backtest -a sample_momentum --start 2025-03-01 --end 2025-06-01 --no-save --json
-vth backtest --combine "cs_momentum=0.6,liquidity_reversal=0.4" -p binance_spot_longshort \
-    --position-mode long_short_balanced
+vth backtest -a sample_momentum -d sample_panel
+vth backtest -a sample_momentum -d sample_panel -P lookback=25 --initial-cash 20000 --risk @risk.json
+vth backtest -s alphas/trend_atr.py -p binance_spot -d sample_panel --json
+vth backtest -a sample_momentum -d sample_panel --from 2025-03-01 --to 2025-06-01 --no-save --json
+vth backtest --combine "cs_momentum=0.6,liquidity_reversal=0.4" -d sample_panel \
+    -p binance_spot_longshort --position-mode LONG_SHORT_BALANCED
+vth backtest --strategy crypto_core@3 --from 2025-01-01
+vth backtest --book book.yaml --validate
 ```
 
 ---
@@ -331,8 +337,8 @@ Shared run flags (section 1), plus:
 
 1. Resolve inputs (section 1.1).
 2. `check_alpha(data, alpha, params=..., samples=..., full=..., max_lookback=..., atol=..., rtol=..., lookback=not --no-lookback)` returns a `CheckReport`.
-3. Render. Exit code `0` when `report.ok()` (prefix `PASS` and lookback not `DECLARED_TOO_SMALL`),
-   otherwise `3` (see [01 §7](01_conventions.md#7-report-commands-check-validate-lint-proposed)).
+3. Render. Exit code `0` when the report is ok (prefix `PASS` and lookback not
+   `DECLARED_TOO_SMALL`), otherwise `3` with the report itself (see [01 §7](01_conventions.md#7-report-commands-check-validate-lint-proposed)).
 
 Every evaluation of the check runs in a new process in which no alpha was loaded, so a value the
 alpha keeps in any module or on a shared operator cannot reach the next evaluation
@@ -370,8 +376,7 @@ Result: ok
 
 A failing prefix test adds a table `| Time | Symbol | Full value | Prefix value |` (the first 20
 mismatches) and the usual causes (a whole-column statistic; a custom operator that normalizes by the
-full sample). The final line is `Result: ok` or `Result: failed`; on failure stderr gets
-`Error [CHECK_FAILED]: ...` and the exit code is 3.
+full sample). The final line is `Result: ok` or `Result: failed`; on failure the exit code is 3.
 
 ### 3.4 JSON output (`vt.check.v1`)
 
@@ -391,13 +396,16 @@ full sample). The final line is `Result: ok` or `Result: failed`; on failure std
     "lookback_measured": 512,
     "lookback_declared": null,
     "worst_difference": 4.2e-07,
-    "alpha_eval_seconds": 0.084
+    "alpha_eval_seconds": 0.084,
+    "rows_checked": 240,
+    "message": "...",
+    "causal": true
   }
 }
 ```
 
-A failing check prints the **error** envelope with `code: CHECK_FAILED` (exit 3), and
-`error.details` holds this same object with `ok: false`. A mismatch is
+A failing check prints this same `vt.check.v1` document with `data.ok: false` and exits 3;
+`CHECK_FAILED` is not emitted ([Spec 13](../../specs/13_CLI.md) §3.4). A mismatch is
 `{"datetime": "...", "symbol": "...", "full_value": 0.4, "prefix_value": 0.0}` **[proposed field names]**.
 
 ### 3.5 Examples
@@ -405,7 +413,7 @@ A failing check prints the **error** envelope with `code: CHECK_FAILED` (exit 3)
 ```bash
 vth check --alpha sample_momentum                     # 30 bars, lookback measurement
 vth check --alpha sample_momentum --full              # every bar
-vth check --alpha trend_atr --set slow_span=60 --max-lookback 8192
+vth check --alpha trend_atr -P slow_span=60 --max-lookback 8192
 vth check --alpha sample_momentum --json
 ```
 
@@ -420,18 +428,18 @@ and report the same metrics on a **held-out test** period next to them
 
 ### 4.1 Flags
 
-Shared run flags (section 1), the `backtest` flags for cash, fills and risk (`--cash`, `--fill-at`,
-`--slippage-bps`, `--max-volume-pct`, `--risk`, `--position-mode`, `--max-gross-leverage`,
-`--max-asset-weight`, `--stop-loss-pct`, `--take-profit-pct`, `--trailing-stop-pct`, `--max-dd-pct`,
-`--note`, `--save/--no-save`, `--rerun`), plus:
+Shared run flags (section 1), `--risk`, `--sectors`, `--rerun` and these `backtest` overrides:
+`--position-mode`, `--max-gross-leverage`, `--max-asset-weight`, `--stop-loss`, `--take-profit`,
+`--trailing-stop`, `--stop-execution` and `--max-drawdown`. Cash, fills and slippage come from
+`--config` (the `backtest:` key of an experiment file). An optimization is always stored. Plus:
 
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
 | `--grid SPEC` | `-g` | repeatable | `NAME=VALUES`, see 4.2. |
 | `--constraint EXPR` | | none | Boolean expression over parameter names. |
-| `--config FILE` | `-c` | none | Experiment YAML (4.3). Flags override it. |
+| `--config FILE` | | none | Experiment YAML, `.yaml` or `.yml` (4.3), or the backtest config as JSON, `@FILE` or `-`. Flags override it. |
 | `--experiment -` | | none | Experiment YAML as text on standard input (4.3); the keys of an experiment file except `source` and `instruments`. Flags override it. |
-| `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key (`vth metrics list`). Larger is better. |
+| `--objective KEY` | | `sharpe_ratio` | Any metric key (`vth metrics list`). Larger is better. |
 | `--min-trades N` | | `10` | A step with fewer training fills is not eligible. |
 | `--test-frac F` | | `0.3` | The last fraction of bar times is the test period. |
 | `--test-start DATE` | | none | First test bar; overrides `--test-frac`. |
@@ -440,6 +448,8 @@ Shared run flags (section 1), the `backtest` flags for cash, fills and risk (`--
 | `--jobs N` | `-j` | `1` | Worker threads. Results are identical to `--jobs 1`. |
 | `--top N` | | `10` | Rows shown in the table and included in JSON. |
 | `--top-k-artifacts N` | | `5` | Number of steps whose equity curves are stored. |
+| `--walk-forward MODE` | | none | Walk-forward folds instead of one split: `rolling` or `expanding` training windows, with `--window-bars`, `--step-bars` and `--embargo-bars`. |
+| `--preview` | | off | Only count and sample the combinations. |
 
 `--test-frac`, `--test-start` and `--no-split` are mutually exclusive (`CONFIG_ERROR`).
 
@@ -467,7 +477,7 @@ Python's `eval` is never used.
 # experiments/trend_atr_sweep.yaml
 alpha: trend_atr
 profile: binance_spot
-data: data/sample_crypto_panel.parquet
+data: sample_panel
 objective: sharpe_ratio
 min_trades: 20
 test_frac: 0.3
@@ -483,10 +493,10 @@ risk:
   max_gross_leverage: 1.0
 ```
 
-- Top-level keys are the long flag names in snake_case (`alpha`, `strategy`, `data`, `profile`,
-  `instruments`, `objective`, `min_trades`, `test_frac`, `test_start`, `no_split`, `max_combos`,
-  `jobs`, `grid`, `constraint`, `backtest`, `risk`) **[the keys above the grid are in the spec
-  example; the full list is proposed]**.
+- The top-level keys are `EXPERIMENT_KEYS` of `vector_trading/cli/commands/experiment.py`:
+  `alpha`, `source`, `data` (the dataset id), `profile`, `start`, `end`, `symbols`, `objective`,
+  `min_trades`, `test_frac`, `test_start`, `no_split`, `max_combos`, `top_k_artifacts`, `jobs`,
+  `grid`, `constraint`, `backtest`, `risk`, `instruments` and `walk_forward`.
 - `backtest:` holds `BacktestConfig` fields; `risk:` holds `RiskConfig` fields (YAML keys equal the
   field names).
 - Flags override file values; the experiment file may not contain unknown keys (`CONFIG_ERROR`).
@@ -507,15 +517,15 @@ risk:
 2. Build `grid` from every `--grid`/file entry; parse constraint; `expand_grid` (stable order);
    enforce `--max-combos` **before any backtest runs**.
 3. Reuse check as for `backtest` (config hash includes grid, constraint, split settings, objective).
-4. `optimize(...)` with `progress` set to a callback `(done, total, step_summary)`; the CLI turns it
-   into the stderr bar or NDJSON `progress` events (including `best`).
+4. `run_optimization(...)` with `progress` set to a callback `(stage, percent, label)`; the CLI
+   turns it into the stderr bar or NDJSON `progress` events.
 5. A combination that raises is stored with its `error` and the sweep continues.
 6. The prefix pre-check runs for the first combination and for the best-ranked one. `LookaheadBiasError`
    is exit 3. With the check on, every trial's weights (and, with walk-forward, every train trial
    and every test fold) are compared with a fresh process's on the same data before they are
    simulated; a difference fails the run with `LookaheadBiasError` (exit 3)
    ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §3.6).
-7. Unless `--no-save`: `store.save_optimization(result, note=...)` (written atomically at the end).
+7. The run is stored as it goes (`store.create_run`, then `store.finish_run` with the steps).
 8. Render the top `--top` steps.
 
 Ranking uses **training** metrics only. Ineligible steps (fewer than `--min-trades` fills or a null
@@ -573,49 +583,55 @@ omitted, the heading is `### Ranking (top N, in-sample only)` and the in-sample 
   "schema": "vt.optimize.v1",
   "data": {
     "run_id": "3fa2c81e0b7d4a66",
-    "reused": false,
     "alpha": "trend_atr",
-    "profile": "binance_spot",
-    "objective": "sharpe_ratio",
-    "in_sample_only": false,
-    "split": {
-      "at": "2025-05-08T01:00:00Z",
-      "train": {"start": "2025-01-01T01:00:00Z", "end": "2025-05-08T00:00:00Z", "bars": 3000},
-      "test":  {"start": "2025-05-08T01:00:00Z", "end": "2025-06-30T00:00:00Z", "bars": 1320}
-    },
-    "combinations": 60,
-    "eligible": 52,
-    "overfit": {
+    "summary": {
       "combinations": 60,
+      "in_sample_only": false,
       "rank_correlation": 0.18,
       "best_train": 1.21,
       "best_test": 0.44,
       "test_percentile_of_best": 0.35,
-      "warning": "Ranking does not hold out of sample; treat the best parameters as untrustworthy."
+      "warning": "Ranking does not hold out of sample; treat the best parameters as untrustworthy.",
+      "objective": "sharpe_ratio",
+      "best_params": {"fast_span": 8, "slow_span": 20, "atr_period": 14},
+      "label": null,
+      "split_time": "2025-05-08T01:00:00Z",
+      "min_trades": 10,
+      "eligible": 52,
+      "errors": 0,
+      "top_k_artifacts": 5
     },
+    "best_params": {"fast_span": 8, "slow_span": 20, "atr_period": 14},
+    "duration_ms": 41200,
+    "objective": "sharpe_ratio",
+    "in_sample_only": false,
+    "label": null,
     "steps": [
       {
-        "rank": 1, "idx": 17,
+        "index": 17, "rank": 1,
         "params": {"fast_span": 8, "slow_span": 20, "atr_period": 14},
-        "eligible": true, "error": null,
-        "metrics": {"sharpe_ratio": 1.21, "cagr": 0.142, "max_drawdown": -0.098, "trades": 142},
+        "eligible": true, "error": null, "trades": 142,
+        "train": 1.21, "test": 0.44,
+        "train_metrics": {"sharpe_ratio": 1.21, "cagr": 0.142, "max_drawdown": -0.098, "trades": 142},
         "test_metrics": {"sharpe_ratio": 0.44, "cagr": 0.041, "max_drawdown": -0.123, "trades": 51}
       }
-    ]
+    ],
+    "failed": []
   }
 }
 ```
 
-`metrics` and `test_metrics` hold the full metric dictionaries (shortened above). With `--no-split`:
-`split` is `null`, `in_sample_only` is `true`, `test_metrics` is `null` in every step, and `overfit`
-contains only `combinations` **[proposed]**. `steps` holds the top `--top` steps in rank order.
-`in_sample_only` is an additive field **[proposed]** (adding a field is allowed within `v1`).
+`train` and `test` are the objective on each period. `train_metrics` and `test_metrics` hold the
+full metric dictionaries (shortened above). With `--no-split` the summary is
+`{combinations, in_sample_only: true, warning: null}` plus the keys from `objective` on, `test` and
+`test_metrics` are `null` in every step. `steps` holds the top `--top` ranked steps in rank order;
+`failed` lists the combinations that raised. `reused: true` is present only on a reused run.
 
 ### 4.7 NDJSON
 
-`--ndjson` emits `start` (`total` = number of combinations), one `progress` per finished combination
-(with `best`), optional `notice` (for example `reused run ...`), and `result` (`vt.optimize.v1`). Spec 13
-§9 requires at least one `progress` event.
+`--ndjson` emits `start` (command `optimize`), `progress` events (`stage` such as `check` or
+`search`, `label` such as `12/60`, `percent`), optional `notice` (for example `reused run ...`), and
+`result` (`vt.optimize.v1`). Spec 13 §9 requires at least one `progress` event.
 
 ### 4.8 Examples
 

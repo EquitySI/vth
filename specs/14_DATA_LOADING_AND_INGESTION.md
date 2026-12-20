@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. **Downloading is now Python and multi-market: see [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (D-58); sections on the Rust Binance fetcher are superseded.** The sidecar of section 8.3 was never written by the code; the one dataset format and its sidecar are [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10 (planned, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. **Downloading is now Python and multi-market: see [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (D-58); sections on the Rust Binance fetcher are superseded.** The sidecar of section 8.3 was never written by the code; the one dataset format and its sidecar are [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10 (built, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The sample generator of section 7 is Python (`vector_trading/services/data.py`). |
 | **Milestone** | M1 for loader, validator, sample generator, fingerprint. M2 for the Binance fetcher. |
 | **Owner lane** | DAT |
 | **Code** | Rust: `crates/vt-core/src/{panel,sample,rng}.rs` (normalize, validate, sample), `crates/vt-io/src/{files,loader,fingerprint,catalog}.rs`, `crates/vt-io/src/binance/` (client, fetch); Python: `vector_trading/cli/commands/data.py` (the `data` commands) |
@@ -14,8 +14,8 @@
 > **Language.** All of it is Rust. File and network access is in `vt-io` (Parquet and CSV through the
 > Polars crate, the Binance client through a blocking HTTPS client); the rules about what a panel is
 > (alias renaming, UTC bar-end conversion, type casts, sorting, interval inference, every validation
-> rule of section 4) and the synthetic sample generator are in the pure `vt-core`
-> ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Python is not involved in loading data.
+> rule of section 4) are in the pure `vt-core` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Python
+> is not involved in loading data. The synthetic sample generator of section 7 is Python.
 
 ## 1. Scope
 
@@ -127,13 +127,12 @@ fingerprint. That is accepted: the goal is to detect change, and a false alarm i
 ## 6. CLI
 
 ```bash
-vth data inspect data/sample_crypto_panel.parquet [--json]
-vth data validate data/my_panel.parquet --profile binance_spot [--json]
-vth data sample -o data/sample_crypto_panel.parquet [--symbols 8] [--bars 4320] [--interval 1h] [--seed 7]
-vth data convert input.csv -o data/panel.parquet --profile binance_spot      # normalize and save
-vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-07-01 \
-        -o data/binance_1h.parquet [--instruments-out data/binance_instruments.parquet] [--append] [--ndjson]
-vth data list [--data-dir data] [--json]
+vth data inspect data/my_panel.parquet [--json]
+vth data validate my_panel --profile binance_spot [--json]        # a dataset id or a file path
+vth data sample [ID] [--symbols 5] [--bars 1500] [--interval 60m] [--seed 7]
+vth data import input.csv --id my_panel                           # validate and add (Spec 27)
+vth data download ...                                             # downloads (Spec 27)
+vth data list [--json]
 vth data show binance_1h [--json]
 vth data preview binance_1h [--limit 20] [--offset 0] [--symbol BTCUSDT] [--json]
 vth data refresh binance_1h [--append] [--json | --ndjson]
@@ -141,23 +140,25 @@ vth data refresh binance_1h [--append] [--json | --ndjson]
 
 `inspect` is fast: it reads Parquet metadata and summary statistics, not every row.
 
-## 7. Synthetic sample generator (`data/sample.py`)
+## 7. Synthetic sample generator (`services/data.py`, `generate_sample`)
 
 Purpose: tests, tutorials and first-run experience without any download.
 
 | Property | Value |
 |---|---|
-| Default output | `data/sample_crypto_panel.parquet` (8 symbols x 4,320 hourly bars, 180 days) and `data/sample_instruments.csv` |
-| Symbols | Fictional codes `SYM01USDT` .. `SYM08USDT`. Real ticker names are not used, so nobody mistakes the file for market data. |
+| Output | the dataset `ID` (default `sample_panel`): `<data>/<ID>.parquet` and its `vt.dataset.v2` sidecar, with `kind: sample` and the origin `{"type": "sample", "generator": "geometric-random-walk", "seed"}` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10) |
+| Symbols | the first `--symbols` (1 to 8, default 5) of `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, `XRPUSDT`, `ADAUSDT`, `DOGEUSDT`, `LTCUSDT`. The tickers are real and the prices are synthetic; the dataset's `kind` and origin say so |
+| Bars | `--bars` per symbol, 20 to 200,000 (default 1,500); every symbol has the same bars, the first ending one bar after 2024-01-01 00:00 UTC, with no gap |
+| Interval | `--interval`, a stored bar size: `1m`, `5m`, `15m`, `30m`, `60m` (default), `120m`, `240m` or `1d` |
 | Calendar | 24x7, UTC. Bars stamped at their end. |
-| Price process | Geometric Brownian motion with a common market factor plus symbol-specific noise; per-symbol drift and volatility drawn from fixed ranges |
-| OHLC | Open gaps slightly from the previous close; high and low drawn so the OHLC rules hold |
-| Volume | Log-normal, correlated with absolute return; `quote_volume` and `trades` columns are also written |
-| Instruments | Per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` of varied magnitudes, so rounding paths are exercised |
-| Missing bars | One symbol starts late (listing), one has a 12-bar gap (maintenance) |
-| Determinism | Fully determined by `--seed`. The committed sample uses seed 7. The generator uses its own seeded PRNG (`rng.rs`, xoshiro256**) and `libm` for `exp`/`ln`, so the table is identical on every machine; the Parquet bytes also depend on the Polars writer version, so tests compare the table, and the committed file is regenerated only deliberately. |
+| Price process | A geometric random walk per symbol: a start price, a drift and a volatility drawn per symbol from fixed ranges; the volatility is drawn again every 200 bars |
+| OHLC | Each open is the previous close; high and low are drawn so the OHLC rules hold |
+| Columns | `datetime`, `symbol`, `open`, `high`, `low`, `close`, `volume`; volume grows with the absolute return |
+| Determinism | Fully determined by `--seed` (default 7): Python's `random.Random(seed)`, so the same arguments give the same table |
 
-`--interval 1d` writes daily bars (default 720 bars), `--interval 5m` writes five-minute bars.
+A bad interval, id, symbol count or bar count is `CONFIG_ERROR`. The JSON document is
+`vt.data.sample.v1`: the new dataset's facts (`id`, `file`, `size_bytes`, `modified`, `fingerprint`,
+`rows`, `valid`, `problems`, `symbols`, `interval`, `start`, `end` and its provenance).
 
 ## 8. Binance public data fetcher (`data/sources/binance.py`)
 
@@ -217,10 +218,10 @@ class BinanceClient:
 
 ### 8.3 Datasets and the sidecar file
 
-> Replaced. No code writes the `vt.dataset.v1` shape below, `data sample` and `data import` write no
-> sidecar today, and a stored bar size is spelled in minutes (`60m`, not `1h`; D-67). The one sidecar,
-> written by every writer, is `vt.dataset.v2` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
-> 10.5, planned, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and a dataset id follows `data.ID_RE`
+> Replaced. No code writes the `vt.dataset.v1` shape below, and a stored bar size is spelled in
+> minutes (`60m`, not `1h`; D-67). The one sidecar, written by every writer (`data sample` and
+> `data import` too), is `vt.dataset.v2` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
+> 10.5, built, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and a dataset id follows `data.ID_RE`
 > (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`). The rules on atomic writes and on a fingerprint that no longer
 > matches still hold.
 
@@ -264,15 +265,15 @@ A **dataset** is a Parquet panel in the data directory (default `data/`) with an
 
 ```
 data/
-├── sample_crypto_panel.parquet   # committed
-├── sample_instruments.csv        # committed
+├── sample_vn30_panel.parquet     # committed; read by the invariant tests
 ├── binance_1h.parquet            # user data, ignored by git
 ├── binance_1h.meta.json          # sidecar, ignored by git
 ├── binance_instruments.parquet   # user data, ignored by git
 └── instruments.csv               # optional symbol metadata
 ```
 
-Only the sample files are committed. `.gitignore` excludes other files under `data/`.
+Only `sample_vn30_panel.parquet` is committed. `.gitignore` excludes the other files under `data/`;
+`vth data sample` writes its dataset in the user's data folder.
 
 ## 10. Acceptance checklist
 
@@ -282,8 +283,8 @@ Only the sample files are committed. `.gitignore` excludes other files under `da
 - [ ] A valid file with warnings loads and prints one summary line per rule on stderr.
 - [ ] A panel with an `adj_factor` column that is not all `1.0` fails with `unsupported_adj_factor`.
 - [ ] `fingerprint_file` is stable across runs and changes when one byte changes.
-- [ ] `vth data sample --seed 7` reproduces the committed sample file byte for byte.
-- [ ] The sample contains one late listing and one gap, and passes `vth data validate` with zero errors.
+- [ ] `vth data sample` with the same arguments writes the same table, and the dataset passes
+  `vth data validate` with zero errors.
 - [ ] `vth data inspect` on a 1 GB file returns in under 2 s.
 - [ ] The Binance client, driven by recorded responses, paginates correctly, drops the unfinished bar, stamps bars with their end time, converts filters to an instruments table, and retries after a rate-limit response.
 - [ ] `vth data fetch binance --append` adds only newer bars and produces the same file as a single full fetch.

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12). The amended text is marked and is not built yet. |
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Built. Amended by CCR-37-1 to CCR-37-15 ([D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 41](41_EXTENSION_INTERFACES.md) section 11): install by folder name, an open catalog, the manifest, data sources, JS plugins; CCR-37-9 to CCR-37-13 ([D-137](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the default repositories as data, one-click install, update and remove from them, and versions for JS plugins and Python packages. CCR-37-16 ([Spec 41](41_EXTENSION_INTERFACES.md) section 11, PLG-36): the prebuilt-wheel install of a native package (sections 6 and 12). The amended text is marked; it is built (PLG-02, PLG-03, PLG-13 to PLG-15, PLG-28 and PLG-36, [Spec 41](41_EXTENSION_INTERFACES.md) section 14). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
+| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources/` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/screens/plugins/`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
 | **Related** | [Spec 41](41_EXTENSION_INTERFACES.md) (the manifest, the conformance suite, the JSON fields of section 3 and 9 as amended), [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
 
@@ -87,8 +87,8 @@ those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
 > origin; the six built-in profiles are listed as official entries with a `built_in` locator and
 > have no install. A dataset install runs the requests of its recipe through the download job the
 > Datasets page already has, to the hosts the recipe names and the core knows for those sources.
-> Nothing here adds a repository, a host or a source to the core. These install kinds are not built
-> yet (PLG-28).
+> Nothing here adds a repository, a host or a source to the core. These install kinds are built
+> (PLG-28: `plugin_profiles.py`, `plugin_datasets.py`).
 
 | `name` | `kind` | `group` | `package` |
 |---|---|---|---|
@@ -189,7 +189,7 @@ catalog distribution is installed, so neither `vth serve` nor the CLI ever impor
 clears its own registry. In `frozen_sidecar` it starts no child, because that `sys.executable`
 cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
 
-> Changed by CCR-37-15 (not built yet, PLG-28). `list` also shows the installed profiles and
+> Changed by CCR-37-15 (built by PLG-28). `list` also shows the installed profiles and
 > datasets of the catalog (`kind` `profile` and `dataset`, `owner`, `tier`); a profile read from the
 > catalog shows `source: community:<id>` in `vth profiles list`, and a built-in profile shows
 > `source: built-in`.
@@ -911,7 +911,8 @@ starts; `list` starts none while nothing is installed.
 
 ## 15. JS plugins (CCR-37-8)
 
-> Added by CCR-37-8 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8 and 11). Not built yet.
+> Added by CCR-37-8 ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8 and 11). Built (COM-04, PLG-02,
+> PLG-03).
 > CCR-37-12 changes the store layout and adds the commands marked below: the version folder is the
 > manifest's version, `current.json` names the active one, and `js-install` can take a plugin from
 > a source by name and version ([Spec 41](41_EXTENSION_INTERFACES.md) sections 8.2 and 15).

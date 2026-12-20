@@ -212,7 +212,10 @@ Projection rules:
 * chat text (`chat.sqlite3`), and bot instructions, memory, audit and schedule runs;
 * alpha source and parameters;
 * market data;
-* local file paths.
+* local file paths;
+* the other files of a connector account: the send journal (`*.sends.jsonl`), the fill journal and
+  its state (`*.fills.jsonl`, `*.fills.state.json`), the account trail (`*.events.jsonl`) and the
+  checked-line list (`*.audit-checked.jsonl`). No source, route or tool reads them.
 
 ### 3.3 Destinations
 
@@ -223,7 +226,7 @@ Projection rules:
 | An MCP client holding the key | `POST /api/v1/export/mcp` | tool results: the same projections |
 | The MCP client's language model, when hosted: the model provider's service | the client forwards tool results to its model | at most the tool results above; the app cannot see or stop this, so the user docs say it |
 | The local user | CLI output; the web UI on the same origin through the gateway | the key once at creation; key rows with hint and usage, never a hash |
-| Local files | `<home>/export/keys.sqlite3` (0600); the access log on the console, with `key` redacted | hashes and usage rows; no event data |
+| Local files | `<home>/export/keys.sqlite3` (0600); `<home>/export/act.sqlite3` (0600, section 7.4); the access log on the console, with `key` redacted | hashes and usage rows; act grants, proposals and their `calls` rows; no event data |
 
 The export sends nothing else.
 
@@ -245,9 +248,11 @@ all of them.
 
 * **JSONL** is read by byte offset. A file present at the first poll starts at its current end; a
   file created later starts at 0. Only complete lines are read, at most 4 MiB per poll; a changed
-  inode or a size below the offset restarts at 0; a malformed line is skipped and counted. The
-  account of an execution file is found by matching `<connector>-<account>.exec.jsonl` against the
-  known account keys, then by its first `plan` row; a file with neither is skipped.
+  inode or a size below the offset restarts at 0; a malformed line, or one longer than 4 MiB, is
+  skipped and counted. A journal that is a link, or not a regular file, is never read; a link is
+  logged once, without its path. The account of an execution file is found by matching
+  `<connector>-<account>.exec.jsonl` against the known account keys, then by its first `plan` row; a
+  file with neither is skipped.
 * **SQLite** is opened read-only, `sqlite3.connect(f"file:{path}?mode=ro", uri=True,
   timeout=1.0)`, and closed after each poll. The export never calls `services/paper.connect()` or
   opens `services/store.Store`, because both write. Paper rows are read by `rowid` above the
@@ -255,12 +260,13 @@ all of them.
   per poll; the one-row `control` table is compared on its fields. Runs are compared over the
   newest 200 rows; an id missing from that window is `run.deleted` only when the table no longer
   has it.
-* **Accounts** sit behind a file-signature gate: the sorted `(name, mtime_ns, size)` of `*.enc` and
-  `*.halt`. Only when it changes are the documents listed with `store.list()`, viewed with
-  `redacted()` plus whether `halt_path()` exists, and compared with the previous views. The first
-  poll sets the baseline without events. The export never calls `ConnectorService.accounts()`
-  (it loads every connector class and fails the whole list when one is not installed), nor any
-  method that reaches a venue or saves a document.
+* **Accounts** sit behind a file-signature gate: the sorted `(name, mtime_ns, size, inode)` of
+  `*.enc` and `*.halt`, of the link target where one is a link; the inode catches an atomic replace
+  within one timestamp tick. Only when it changes are the documents listed with `store.list()`,
+  viewed with `redacted()` plus whether `halt_path()` exists, and compared with the previous views.
+  The first poll sets the baseline without events. The export never calls
+  `ConnectorService.accounts()` (it loads every connector class and fails the whole list when one is
+  not installed), nor any method that reaches a venue or saves a document.
 * A poll with nothing new does only `stat` calls and one cheap query per database. A source that
   raises is logged once, by exception class only, and the others go on.
 
@@ -336,15 +342,17 @@ positions (they need venue polling).
 
 ### 5.3 Check order (`server/export_auth.py`, the dependency `require_key(request) -> ExportKey`)
 
-The guard of Spec 26 section 4.7 answers first. On an HTTP request to an export path it defers two
-of its refusals to this check and marks the request. A websocket handshake is never deferred; there
-is no export websocket.
+The guard of Spec 26 section 4.7 answers first. On an HTTP request to an export path it defers one
+of its refusals to this check and marks the request: `scope["state"]["vt_foreign_origin"]`, a
+well-formed `Origin` that is not the request's own, not a dev origin and not a listed origin. A
+websocket handshake is never deferred; there is no export websocket.
 
-* `scope["state"]["vt_foreign_origin"]`: a well-formed `Origin` that is not the request's own, not
-  a dev origin and not a listed origin;
-* `scope["state"]["vt_cross_site"]`: in local mode, the read rule's refusal reason
-  (`fetch_site_cross_site`, `fetch_site_same_site`, `fetch_site_none`, `fetch_site_invalid` or
-  `no_fetch_metadata`).
+Every other refusal of the guard holds on an export path as on any other path: the Host rule, a
+repeated, `null` or malformed `Origin`, and, in local mode, the read rule. So in local mode a `GET`
+or `HEAD` of an export path without an `Origin` gets 403 `CROSS_SITE_REQUEST` before the key is
+read when its `Sec-Fetch-Site` is not exactly one `same-origin`, or, with no Fetch Metadata, when
+it carries no `X-Requested-By` header and its Host is not a loopback IP literal. Nothing is
+counted for it.
 
 Then, in this order:
 
@@ -364,12 +372,12 @@ Only after step 6 may a route start the feed or subscribe. While `<home>/export/
 not exist, the store is `None`: every key is invalid and no origin is listed. It is checked again on
 each call until it exists. No request creates it.
 
-**Cross-site failures are not counted.** In local mode these are the requests whose
-`vt_cross_site` holds a Fetch Metadata reason (any reason but `no_fetch_metadata`). Remote mode has
-no read rule and sets no mark, so `require_key` applies the test itself: the request has no
-`Origin`, and its `Sec-Fetch-Site` headers are present and are not exactly one `same-origin`. A
-browser sets that header itself and a page cannot change it. So wrong keys that another site's page
-sends without an `Origin` do not count when the browser sends Fetch Metadata. Stated gaps:
+**Cross-site failures are not counted.** `require_key` applies the test itself, in both modes: the
+request has no `Origin`, and its `Sec-Fetch-Site` headers are present and are not exactly one
+`same-origin`. A browser sets that header itself and a page cannot change it. So wrong keys that
+another site's page sends without an `Origin` do not count when the browser sends Fetch Metadata.
+In local mode the read rule already refuses such a `GET` before the key check, so the test decides
+for the other methods and for remote mode, which has no read rule. Stated gaps:
 
 * A browser sends no Fetch Metadata over plain HTTP to a LAN address or to a name other than
   `localhost`, and an old browser may send none. There these failures are counted, so a page on
@@ -450,8 +458,9 @@ and usage rows never hold the key.
   credentials.
 * An export key never opens the gateway or another route; a device token never opens an export
   route.
-* Every cross-site refusal of Spec 26 section 4.7 (by `Origin` or by Fetch Metadata) is deferred the
-  same way: only for HTTP requests under `/api/v1/export/`, and there the key decides.
+* Only the foreign-`Origin` refusal of Spec 26 section 4.7 is deferred, and only for HTTP requests
+  under `/api/v1/export/`, where the key decides. The read rule's refusal by Fetch Metadata is not
+  deferred: it holds on export paths too.
 
 **Leak channels of a key in a URL**, and what limits them:
 
@@ -668,7 +677,9 @@ vth export act grant KEY ACCOUNT --symbol SYMBOL=MAX_QTY [--symbol SYMBOL=MAX_QT
   section 5.3). No MCP tool, export key, web page or route can create or widen a grant.
 * `KEY` is a key id or name; the key must be active (`KeyStore.is_active`).
 * It reads the account with `ConnectorService.get_account`, which makes no venue call. An account
-  without `max_order_value` is refused.
+  without `max_order_value` is `ACT_INVALID` (`field: max_order_value`), and one without a
+  `caps_currency` is `ACT_INVALID` (`field: caps_currency`); each message names
+  `vth connectors enable`, which sets both.
 * **LIVE is refused** with `ACT_LIVE_REFUSED` while `LIVE_ACT_ALLOWED` in `act.py` is `False`
   (OD-B). A test pins it `False`.
 * **Each limit is no higher than the account cap** of the same name when that cap is set
@@ -680,6 +691,11 @@ vth export act grant KEY ACCOUNT --symbol SYMBOL=MAX_QTY [--symbol SYMBOL=MAX_QT
   `quote` from the instrument document and its `max_qty` from the flag. Symbols of more than one
   quote currency are `ACT_INVALID` ("list symbols of one quote currency; the value limits are in
   it").
+* **The caps currency.** The symbols' quote currency must equal the account's `caps_currency`
+  ([Spec 33](33_LIVE_CONNECTORS.md) D8) exactly; nothing is converted, so USDT, USDC and USD are
+  three currencies. Otherwise the grant is `ACT_INVALID` (`field: caps_currency`). This check runs
+  before the limits are compared with the account caps and before anything is written: no grant
+  row, no `calls` row and no act file.
 * **The time-in-force values** come from `Capabilities.tifs` of the class that
   `registry.discover()` serves for the account's connector and environment. There is no venue call.
 * **One grant per key and account.** A second active grant of the pair is refused with
@@ -694,8 +710,12 @@ the export key (section 2.2) ends the grant too: every `propose` and every confi
 * `vth export act list [--all]` shows each grant with `state` (`active`, `expired`, `revoked` or
   `key inactive`) and today's usage.
 * `vth export act revoke GRANT_ID | --key KEY | --all` (exactly one) is a gateway command, so the
-  terminal and the web page can stop acting at once. The phone refuses it (OD-G keeps phone acting
-  and a phone kill switch out of v1).
+  terminal and the web page can stop acting at once. An unknown `GRANT_ID` is `ACT_NOT_FOUND`.
+  `--key` takes a key id or name, active or not, or a key id that only its grants still name; any
+  other text is `ACT_NOT_FOUND` and nothing is revoked, voided or logged.
+* In remote mode no paired device runs it: the phone (`mobile` scope) and a laptop or desktop
+  (`operator` scope) refuse every `export keys`, `export act` and `export actions` command (OD-G
+  keeps phone acting and a phone kill switch out of v1). Stop acting from a terminal on the server.
 
 **The effect on proposals in flight:**
 
@@ -792,15 +812,23 @@ none of them.
 3. `request_id`: the same `request_id` with an equal body (ignoring `nonce` and `client_order_id`)
    returns the stored proposal; with another body it is `ACT_REQUEST_ID_REUSED`;
 4. the field rules above;
-5. the limits (`ACT_LIMIT`, with `details.limit`, `used` and `asked`): `qty` against the symbol's
-   `max_qty` (`limit: "max_qty"`), the order value against `max_order_value`, then `max_pending`,
-   today's orders plus one and today's notional plus this order;
-6. a cancel needs `allow_cancel` (`ACT_NOT_GRANTED`) and a `SENT` order proposal of the same key and
+5. a cancel needs `allow_cancel` (`ACT_NOT_GRANTED`) and a `SENT` order proposal of the same key and
    account as `target` (`ACT_NOT_FOUND`);
+6. the limits (`ACT_LIMIT`, with `details.limit`, `max`, `used` and `asked`). An order: `qty`
+   against the symbol's `max_qty` (`limit: "max_qty"`), the order value against
+   `max_order_value`, then `max_pending`, today's orders plus one and today's notional plus this
+   order. A cancel: only `max_pending`;
 7. the insert, `PENDING`, with `expires_at = now + 5 minutes`.
 
 **Usage** counts, per grant and per UTC day, the `CONFIRMED`, `SENT` and `UNKNOWN` orders and their
-notional; `max_pending` counts the unexpired `PENDING` proposals.
+notional; the daily limits never refuse a cancel. `max_pending` counts the unexpired `PENDING`
+proposals of the grant, orders and cancels alike, so a key never holds more pending proposals than
+its grant allows. A confirm takes no pending place.
+
+**The call rate** counts the key's `calls` rows of the last 60 s, except a person's confirm or deny:
+a row whose tool is `export actions confirm` or `export actions deny` and whose peer is `terminal`
+or `gateway`. So a key at its limit is still refused, while a person can still confirm or deny its
+proposals, and those rows add nothing to the key's count.
 
 **The states:**
 
@@ -978,7 +1006,8 @@ the client's.
 * **The account caps** are checked by `ConnectorService.submit` under the per-account lock of
   [Spec 33](33_LIVE_CONNECTORS.md) D8. Inside the per-instance `asyncio.Lock`, the whole `submit`
   or `cancel`, its order audit row included, holds a file lock on
-  `<home>/connectors/locks/<connector>-<account>.lock`, shared by every process on the home. It
+  `<home>/connectors/locks/<stem>.lock` (the account's file stem, Spec 33 section 5.6), shared by
+  every process on the home. It
   polls every 50 ms for up to `lock_wait` seconds (30 by default, on the injected monotonic clock).
   A wait that runs out is `CONNECTOR_RATE_LIMITED` with `retry_after` 1, audited, and nothing is
   sent. The lock does not close every gap; the docstring of
@@ -988,10 +1017,12 @@ the client's.
 * **One value.** Every order is valued at `qty × limit_price` in the grant's `quote`. The grant
   limits, the screen and the account caps see the same number. Per symbol, `qty` is at most
   `max_qty`, a bound that needs no price and no currency.
-* **The currency.** The account caps carry no currency. A grant whose `quote` is not the currency
-  the caps are meant in makes those caps loose; the grant's own limits and each `max_qty` still
-  hold. Grant symbols in the caps' currency.
-* **Rate:** 20 acting calls per minute per key (`ACT_RATE_LIMITED`).
+* **The currency.** The account caps are amounts in the account's `caps_currency`, and a grant's
+  `quote` equals it (section 7.4.1), so the grant limits and the caps count in one currency. The
+  connector service also sends an order only when its symbol is quoted in that currency
+  ([Spec 33](33_LIVE_CONNECTORS.md) D8).
+* **Rate:** 20 acting calls per minute per key (`ACT_RATE_LIMITED`); a person's confirm and deny do
+  not count (section 7.4.2).
 * **Restart:** all state is in SQLite and in the order audit file, so nothing resets.
 
 #### 7.4.6 Audit
@@ -1014,7 +1045,7 @@ revoke and outcome.
 * **Which refusals are rows:** every refusal of the acting code. A request that the guard of
   [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 or `require_key` refuses never reaches it.
 * **The order audit:** every submit and cancel also writes its row in
-  `<home>/connectors/<connector>-<account>.orders.jsonl`. A submit row, the dry run's included,
+  `<home>/connectors/<stem>.orders.jsonl`. A submit row, the dry run's included,
   carries `client_order_id` `mcp-<id>` and `note` `mcp:<id>`. A cancel row carries the target's id,
   `mcp-<target id>`, and no request, so no note, as every cancel row does; only the `calls` rows
   tie it to the cancel proposal.
@@ -1067,12 +1098,12 @@ fixed; the ones named here are the only ones a client may rely on.
 | `ACT_NOT_GRANTED` | no active grant for the key and account (for an MCP tool without an `account`, no active grant of the key, section 7.4.4); the key or the grant is not active at confirm; a cancel without `allow_cancel` | 5 |
 | `ACT_NOT_LOCAL` | an acting tool in remote mode, or from a client or server address that is not loopback | 5 |
 | `ACT_FROM_WEB_PAGE` | an acting tool call that carries an `Origin` header | 5 |
-| `ACT_INVALID` | a field rule or an extra key; an order value or a usage sum that would round; a stored body that fails the confirm re-check; at grant time, an unknown symbol (`details.field`) or symbols of more than one quote currency; a `tif` the grant does not hold (`details.allowed`) | 5 |
+| `ACT_INVALID` | a field rule or an extra key; an order value or a usage sum that would round; a stored body that fails the confirm re-check; at grant time, an unknown symbol (`details.field`), symbols of more than one quote currency, an account without `max_order_value` or `caps_currency`, or symbols not quoted in the account's `caps_currency` (`field: caps_currency`); a `tif` the grant does not hold (`details.allowed`) | 5 |
 | `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant; `details.allowed` lists each symbol of the grant and its `max_qty` | 5 |
-| `ACT_LIMIT` | a grant limit: `max_qty`, `max_order_value`, `max_pending`, `max_orders_per_day` or `max_notional_per_day`; `details.limit`, `used` and `asked` | 5 |
-| `ACT_RATE_LIMITED` | the key's 21st acting call within 60 s | 5 |
+| `ACT_LIMIT` | a grant limit: `max_qty`, `max_order_value`, `max_pending` (orders and cancels), `max_orders_per_day` or `max_notional_per_day`; `details.limit`, `max`, `used` and `asked` | 5 |
+| `ACT_RATE_LIMITED` | the key's 21st acting call within 60 s; a person's confirm and deny do not count | 5 |
 | `ACT_REQUEST_ID_REUSED` | a `request_id` of this key with another body | 5 |
-| `ACT_NOT_FOUND` | an unknown proposal, another key's proposal, or a cancel target that is not a `SENT` order of this key and account | 5 |
+| `ACT_NOT_FOUND` | an unknown proposal, another key's proposal, or a cancel target that is not a `SENT` order of this key and account; a revoke of an unknown grant, or with `--key` that names no export key and no key id of a grant | 5 |
 | `ACT_STATE` | the proposal is not in the state the action needs (the state is named), or a second active grant for the pair | 5 |
 | `ACT_CODE_MISMATCH` | the typed code is not the proposal's code | 5 |
 | `ACT_NEEDS_TERMINAL` | `confirm` cannot open the terminal device | 2 |
@@ -1088,7 +1119,12 @@ fixed; the ones named here are the only ones a client may rely on.
   export paths the key check of section 5 decides; the discovery paths answer 404. They are not
   added to the route table of Spec 30 section 3.2 and are not written to the device audit log.
   Nothing else changes.
-* A device token does not open an export path, and an export key does not open any other route.
+* A device token, or a laptop's sign-in cookie, does not open an export path, and an export key does
+  not open any other route.
+* No paired device manages export: the `mobile` and `operator` scopes refuse every `export keys`,
+  `export act` and `export actions` command. Create, list and revoke keys, and stop acting, from a
+  terminal on the server.
+* No acting tool is listed in remote mode, and a call to one is `ACT_NOT_LOCAL` (section 7.4.4).
 * Stated gap, DNS rebinding: remote mode does not check host names, and a rebound page's `Origin`
   matches its `Host`, so it passes as the server's own origin and the key's list of origins does not
   apply to it. It still needs a valid key; for such a page the key is the only barrier, as for a
@@ -1109,7 +1145,7 @@ fixed; the ones named here are the only ones a client may rely on.
 | `fetch`-based SSE reader | events | header (a CORS preflight, which 5.4 answers) |
 | MCP client with a static header | mcp | header |
 | Web UI page "Connections" (same origin) | the gateway: `export keys create`, `list`, `show`, `revoke` | shows a new key once, masked until revealed, in component state only (never the query cache, browser storage or the URL), with copy buttons for the SSE URL with the key (only while the result has `events_with_key`), the SSE URL plus the header, the `curl` line and the MCP config; lists the keys with their usage and offers Revoke; after creation it shows the URLs without the key; in the desktop app the addresses are those of `http://127.0.0.1:8000`, with "start the server with `vth serve`" |
-| Phone, bots | refused / denied | none |
+| Phone, a paired laptop or desktop (remote mode), bots | refused / denied | none |
 
 ## 9. Tests
 
@@ -1119,7 +1155,7 @@ fixed; the ones named here are the only ones a client may rely on.
 | `tests/cli/test_export_keys_cmd.py` (EVT-02) | JSON and text of the four commands; revoke by id, by name and with `--all`; `list` and `show` print no key or hash; the phone scope refuses `export keys list` |
 | `tests/python/test_export_events.py` (EVT-03) | every projection on rows of the real shapes; a poison row (`fields`, `session`, `note`, `message`, `details`, `reason`, `warnings`, `options`, `password`, a fake credential) leaks nothing; `TOPICS` equals a literal copy of table 3.1 |
 | `tests/python/test_export_feed.py` (EVT-03) | ids, topic filter, resume, reset (other boot, too old, malformed), overflow, a raising source does not stop the others, snapshot id `""`, `recent`, `stop` |
-| `tests/python/test_origins_export.py` (EVT-04) | the guard's export-path outcomes: a foreign origin and a read-rule refusal are deferred only under the exact prefix; a websocket handshake there is refused as on any other path; `null`, repeated and malformed origins still get 403; near-misses of the prefix are not export paths |
+| `tests/python/test_origins_export.py` (EVT-04) | the guard's export-path outcomes: a foreign origin is deferred only under the exact prefix; a cross-site read without an `Origin` is still refused there; a websocket handshake there is refused as on any other path; `null`, repeated and malformed origins still get 403; near-misses of the prefix are not export paths |
 | `tests/api/test_export_auth.py` (EVT-04) | each step of 5.3, local and remote, on probe routes that the test puts ahead of the app's own routes, so the catch-all never shadows them; 20 requests from an unlisted origin with wrong keys count no failure, and a client with a valid key still gets 200; in both modes the same for 20 cross-site requests without an `Origin` that carry Fetch Metadata, while remote requests without it are counted; `X-Forwarded-For` does not change the address; in remote mode under the root path `/api/v1/export` the gateway still needs a device token; no request creates `keys.sqlite3`; CORS and preflight; 10 failures give 429; an export key does not open `/api/v1/cli`; a device token does not open an export path |
 | `tests/api/test_access_log.py` (EVT-04) | `key=` and `%6Bey=` redacted, `monkey=` kept, the filter installed once |
 | `tests/python/test_export_sources.py` (EVT-05) | each source on stores written by the real writers; partial lines, truncation, replacement, late files and databases; polls leave database bytes and modification times unchanged; polls succeed with a connector whose every venue method raises and leave `*.enc` files unchanged; an account whose connector is not installed still appears |
@@ -1131,8 +1167,9 @@ fixed; the ones named here are the only ones a client may rely on.
 | `web/tests/connections.test.tsx` (EVT-08) | the list renders with usage; create sends the right argv and shows the key once, masked until revealed; after the panel closes the key is in neither the DOM nor storage; the copy texts are built from the base; revoke and revoke-all; the desktop note |
 
 The route gate of Spec 26 section 4.7 (`tests/api/test_read_guard.py`) treats the export paths as Spec 26 section
-4.7 says: a cross-site read of an export path gets the key check's answer, and the four discovery
-routes are listed outside `/api/`.
+4.7 says: a read of an export path from a foreign origin gets the key check's answer, a cross-site
+read without an `Origin` gets 403 `CROSS_SITE_REQUEST`, and the four discovery routes are listed
+outside `/api/`.
 
 ## 10. Checklist
 

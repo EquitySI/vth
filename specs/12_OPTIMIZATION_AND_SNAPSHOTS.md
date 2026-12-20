@@ -5,14 +5,15 @@
 | **Status** | Ready |
 | **Milestone** | Snapshot store for single backtests in M1. Optimization and train/test split in M3. |
 | **Owner lane** | OPT |
-| **Code** | Rust: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit), `crates/vt-io/src/store/`; Python over `_core`: `vector_trading/services/optimize.py` (the optimize runner), `vector_trading/cli/commands/backtests.py` (`optimize`) and `vector_trading/cli/commands/runs.py` |
+| **Code** | Python over `_core`: `vector_trading/services/optimize.py` (grid, constraint, split, ranking, overfitting indicators, walk-forward and the sweep runner), `vector_trading/services/store.py`, `store_migrate.py` and `migrations/` (the run store), `vector_trading/services/snapshot_api.py` and `vector_trading/api.py` (`optimize`, `SnapshotStore`), `vector_trading/cli/commands/backtests.py` (`optimize`) and `vector_trading/cli/commands/runs.py`; Rust: the metric catalog (`crates/vt-core/src/metrics.rs`) and the ledger each step runs |
 | **Depends on** | [10 Backtest](10_BACKTEST_ENGINE.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
 
-> **Language.** All of it is Rust: grid, constraint, split, ranking, overfitting indicators, the
-> sweep runner (which calls the alpha through the host seam and runs the ledger) and the store
-> (bundled SQLite through `rusqlite`). See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
+> **Language.** The grid, the constraint, the split, the ranking, the overfitting indicators, the
+> sweep runner and the store are Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+> the runner evaluates the alpha through the alpha host and runs each step's ledger in Rust, and the
+> store is SQLite through Python's `sqlite3`. See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
 
 ## 1. Principles
 
@@ -44,19 +45,22 @@ defaults.
 
 A boolean expression over parameter names, for example `fast_span < slow_span and slow_span - fast_span >= 10`.
 
-It is evaluated by a small hand-written parser and evaluator in Rust (`optimize/constraint.rs`) that
-accepts only: parameter names, numeric and string literals, `+ - * / // %`, comparisons, `and`, `or`,
-`not`, and parentheses. Function calls, attribute access and subscripts are rejected with
-`ConfigError`. No general expression engine, no Python `eval`.
+It is read by `compile_constraint` (`vector_trading/services/optimize.py`): Python's `ast` parses
+the text, and a small evaluator walks the tree. It accepts only: parameter names, numeric and string
+literals, `+ - * / // %`, comparisons, `and`, `or`, `not`, and parentheses. Function calls,
+attribute access and subscripts are rejected with `ConfigError`. No general expression engine, no
+Python `eval`. A division by zero makes the combination fail the constraint.
 
 In the Python API a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`
-(a user Python function, applied after the Rust expansion).
+(a user Python function, applied after the expansion and after the text constraint of an
+`OptimizeConfig`). The CLI and the server take the text form only.
 
-### 2.3 Expansion (`optimize/grid.py`)
+### 2.3 Expansion (`vector_trading/services/optimize.py`)
 
 ```python
-def parse_grid_spec(spec: str) -> tuple[str, list]: ...
-def expand_grid(grid: Mapping[str, Sequence], constraint=None) -> list[dict]: ...
+def parse_values(spec: Any) -> list[Any]: ...
+def expand_grid(spec: AlphaSpec, grid: Mapping[str, Any], constraint: str | None = None,
+                max_combos: int = 5000, allow: Callable[[dict], Any] | None = None) -> list[dict]: ...
 ```
 
 - Cartesian product in the order the parameters appear in the alpha's signature, so step indexes
@@ -97,7 +101,7 @@ or aliases, and no `source` or `instruments` key, since they name files. `--expe
 `-`, and is refused together with an experiment file in `--config` and with any other option read
 from standard input (`--config -`, `--source -`, `--risk -`, `--sectors -`).
 
-## 3. Train/test split (`crates/vt-core/src/optimize/split.rs`)
+## 3. Train/test split (`vector_trading/services/optimize.py`)
 
 | Option | Meaning |
 |---|---|
@@ -202,26 +206,31 @@ Decisions taken here, the safest where the issue left a choice:
 - Folds without a choice hold no position rather than borrowing the best ineligible step.
 - `step_bars` and `window_bars` have the same 10-bar floor as each side of a split.
 
-**A strategy's fit** (planned, [Spec 40](40_STRATEGIES.md) section 5.1,
+**A strategy's fit** ([Spec 40](40_STRATEGIES.md) section 5.1,
 [D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md)) takes these options in days and departs from them in
 three points: its folds end where its holdout starts; one ledger crosses the folds, so positions
 carry from one fold to the next and the trades between two folds' weights pay fees; and each member
 is computed once over the whole period, because every member passes the prefix check
 ([Spec 06](06_CAUSALITY_AND_PARITY.md)). An optimization keeps the rules above.
 
-## 4. Runner (`optimize/runner.py`)
+## 4. Runner (`vector_trading/services/optimize.py`, `run_optimization`)
 
 ```python
 def optimize(
-    data, alpha, grid, *,
-    constraint=None, profile="binance_spot",
+    data, alpha, grid: Mapping[str, Any] | OptimizeConfig, *,
+    constraint: str | Callable[[dict], Any] | None = None, profile="binance_spot",
     config: BacktestConfig | None = None, risk: RiskConfig | None = None,
     objective="sharpe_ratio", min_trades=10,
     test_frac=0.3, test_start=None, no_split=False,
     max_combos=5000, top_k_artifacts=5, jobs=1,
-    progress: Callable[[int, int, dict], None] | None = None,
+    progress: Callable[[str, float, str], None] | None = None,
 ) -> OptimizationResult: ...
 ```
+
+`optimize()` (`vector_trading/api.py`) runs `run_optimization` in a temporary home, so the user's
+database is not written. `grid` is a mapping of parameters to values, or an `OptimizeConfig`
+(`vector_trading/services/optimize_config.py`) that holds the grid and the options; an option is
+then not given again as a keyword.
 
 | Topic | Rule |
 |---|---|
@@ -232,15 +241,17 @@ def optimize(
 | Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. A walk-forward run checks the first combination and every set a fold chooses, each on its own test fold (the panel up to the fold's last test bar) before that fold's test. |
 | Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (the Python bytecode holds the GIL; every `Series` method releases it) and runs the ledger (no GIL). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Scaling is limited by the share of time spent in Python bytecode ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Artifacts | Equity and trades are stored for the top `top_k_artifacts` steps (both periods). |
-| Progress | The callback receives `(done, total, step_summary)`. The CLI turns it into a progress bar or NDJSON events. |
+| Progress | The callback receives `(stage, percent, label)`, as every long operation does ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 5). The CLI turns it into a progress bar or NDJSON events. |
 
-`OptimizationResult` has `steps` (list of step records), `best`, `overfit` (section 3.1),
+`OptimizationResult` has `alpha`, `objective`, `steps` (list of step records, in rank order),
+`best` (the top eligible step or `None`), `overfit` (section 3.1 and the run summary), `warnings`,
 `ranking_table()`, `to_dict()`.
 
 ## 5. Run store (`vector_trading/services/store.py`)
 
-[D-96](24_DECISIONS_AND_OPEN_QUESTIONS.md) settles this contract. Each part says what today's code
-does and what later work builds.
+[D-96](24_DECISIONS_AND_OPEN_QUESTIONS.md) settles this contract. The store is Python
+(`vector_trading/services/store.py`, with `store_migrate.py`, `store_recover.py` and the SQL files
+of `migrations/`). Where the code still differs from the contract, the part says so.
 
 ### 5.1 Design
 
@@ -268,33 +279,33 @@ does and what later work builds.
   These are the only writes to a row. After its end update a row is never updated. The only
   destructive operation is `delete_run`, called by an explicit user command, and it removes the
   run's `run_series` rows with it (`ON DELETE CASCADE`). The run lock is not yet verified on
-  Windows. From version 2 (contract, not built), a run's `run_steps` and `run_artifacts` rows are
-  written in the transaction of step 2 too and are removed with the run in the same way.
-- **Versions.** Contract, not built: the schema is made and upgraded by numbered SQL files
-  `vector_trading/services/migrations/NNNN_<name>.sql`, and each applied version is a row of
-  `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a new file and an
-  upgraded file reach the same shape. On open the store follows section 5.5. Today the store runs
-  `CREATE TABLE IF NOT EXISTS` for the version 1 tables and has no version table.
-  `crates/vt-io/migrations/0001_init.sql` is read by no store code and is not version 1 of this
-  store.
+  Windows. A run's `run_steps` and `run_artifacts` rows (version 2) are written in the transaction
+  of step 2 too and are removed with the run in the same way; an optimization also writes each
+  step's `run_steps` row as the step ends (`add_step`), and its end update replaces them.
+- **Versions.** The schema is made and upgraded by numbered SQL files
+  `vector_trading/services/migrations/NNNN_<name>.sql` (`0001` to `0005`), and each applied
+  version is a row of `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a
+  new file and an upgraded file reach the same shape. On open the store follows section 5.5
+  (`services/store_migrate.py`). `crates/vt-io/migrations/0001_init.sql` is read by no store code
+  and is not version 1 of this store.
 
 ### 5.2 Identity and reproducibility
 
 | Field | Definition | Today |
 |---|---|---|
-| `id` | 16 random hex characters. Any unique prefix of at least 4 characters is accepted wherever a run id is expected. Ids stored before this is built keep their form, and the prefix rule applies to them too. | `r_` (backtest) or `o_` (optimization) plus 8 hex characters, matched exactly; prefix lookup is not built. |
-| `kind` | `backtest`, `optimize` or `compare`. `optimization` is an alias of `optimize`: stored rows keep the value, and the store and its readers report and filter it as `optimize`. New rows write `optimize`. | `backtest` and `optimization` are written; `compare` is not stored. |
-| `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Not stored. |
-| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored before this is built keep their form. | The first 16 hex characters of the sha256 of the file, without `vt1:`. |
-| `engine_version` | `vector_trading.__version__` | Not stored. |
+| `id` | 16 random hex characters (`store.new_run_id`). Any unique prefix of at least 4 characters is accepted wherever a run id is expected; a prefix that matches more than one run raises `StoreError`. Ids stored in the older form (`r_` or `o_` plus 8 hex characters) keep it, and the prefix rule applies to them too. | Built. |
+| `kind` | `backtest`, `optimize` or `compare`. `optimization` is an alias of `optimize`: stored rows keep the value, and the store and its readers report and filter it as `optimize`. New rows write `optimize`. | `backtest`, `optimization`, `compare`, `strategy_fit` and `strategy_holdout` are written (`store.KINDS` refuses any other). Optimizations still write `optimization`; rows are reported and filtered with the kind stored, and only reuse (`find_by_config_hash`) treats `optimization` and `optimize` as one kind. |
+| `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Built (`services/backtest.py` `run_inputs` and `config_key`); the JSON also holds the kind, the dataset and profile ids, the symbols, the end of the range, the sectors, the instruments table when one is given, and the custom operators (below). |
+| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored in the older form keep it. | Built (`services/data_read.py` `fingerprint_file`). Older rows hold the first 16 hex characters of the sha256 of the file, without `vt1:`. |
+| `engine_version` | `vector_trading.__version__` | Built. |
 
-Planned kinds: `strategy_fit` and `strategy_holdout` ([Spec 40](40_STRATEGIES.md) section 9.1), with
+Kinds of [Spec 40](40_STRATEGIES.md) section 9.1: `strategy_fit` and `strategy_holdout`, with
 `alpha` `NULL` and `dataset`, `dataset_fingerprint` and `profile` set.
 
 Reuse: before running, `vth backtest` and `vth optimize` look up `config_hash`. If a run with the
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
 recomputed. `--rerun` forces a new run. A run stored before version 2 has no `config_hash`, so it
-is never reused. Not built today.
+is never reused.
 
 **Custom operators in `config_hash` (built).** `config_json` has one more key, `operators`, for
 every kind (backtest, optimize, compare; `services/backtest.py` `run_inputs`):
@@ -334,9 +345,9 @@ built again; when the operator set changed during the run (an operator registere
 the alpha, a reload in another thread), the run still succeeds, its `config_hash` names the set at
 the start of the run, and `diagnostics.reuse` holds `never: the custom operator set changed during
 the run (...)`. That mark is written by the same `finish_run` update that sets the state
-`succeeded`, so no succeeded row exists without it. Reuse (backtest `_reused`, optimize `_reused`,
-the only callers of `find_by_config_hash`; compare never reuses) skips a run with that mark, a run
-whose diagnostics are missing or unreadable, and a run that is not `succeeded`. Every run stored
+`succeeded`, so no succeeded row exists without it. Reuse (backtest `_reused`, which a book run
+uses too, and optimize `_reused`; compare never reuses) skips a run with that mark, a run whose
+diagnostics are missing or unreadable, and a run that is not `succeeded`. Every run stored
 before this key existed has a different hash and runs again once.
 
 Not covered (alpha-level, no custom operator involved): an alpha file that imports the engine's
@@ -366,14 +377,14 @@ reruns, and after the file changed and the server restarted gives a new run. Tes
 
 ### 5.3 Schema
 
-**Version 1, the baseline.** The tables and columns that today's code creates: run
-`Store(path)` and `sqlite_master` lists the tables `runs` and `run_series`, the indexes `runs_alpha`
-and `runs_created`, and the automatic primary key indexes.
+**Version 1, the baseline** (`0001_baseline.sql`): the tables `runs` and `run_series`, the indexes
+`runs_alpha` and `runs_created`, and the automatic primary key indexes. It is what the store made
+before versioned migrations.
 
 ```sql
 CREATE TABLE runs (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,                  -- 'backtest' | 'optimization' today
+    kind TEXT NOT NULL,                  -- section 5.2
     alpha TEXT,
     source_hash TEXT,
     dataset TEXT,
@@ -398,9 +409,10 @@ CREATE TABLE run_series (
 );
 ```
 
-**Version 2, the contract.** Not built. It only adds: no table, column or row of version 1 is
+**Version 2, built** (`0002_snapshots.sql`). It only adds: no table, column or row of version 1 is
 dropped, renamed, rewritten or moved. Every added `runs` column may be `NULL`, which is its value
-for a run stored before version 2.
+for a run stored before version 2. The store creates `schema_migrations` itself, before it applies
+`0001`.
 
 ```sql
 CREATE TABLE schema_migrations (
@@ -466,20 +478,19 @@ its rows with `format` NULL and reads as before. An equity table of at least 16,
 of 64 rows keeps under the downsampling rule of Spec 26 rule 8 (at most four per block), with
 the columns `__row` and `__block`. An unknown `format` raises `StoreError`.
 
-Where a run's data lives from version 2 on (contract, not built; today only the two `run_series`
-rows apply):
+Where a run's data lives from version 2 on:
 
 | Data | Table |
 |---|---|
 | Run facts, state and timing | `runs`, columns of version 1 plus those of version 2 |
-| Series of a backtest (`equity`, `trades`, `positions`) | `run_series`, as today |
+| Series of a backtest (`equity`, `trades`, `positions`) | `run_series` |
 | Steps of an optimization stored before version 2 | `run_series` row `steps`, kept and still read |
-| Steps of an optimization from version 2 on | `run_steps`, one row per combination |
+| Steps of an optimization from version 2 on | `run_steps`, one row per combination; the finished run also keeps the ranked list as its `run_series` row `steps` |
 | Artifacts of an optimization step and the `raw`, `managed` and `benchmark` variants of a comparison | `run_artifacts` |
 
 `kind` has no `CHECK` constraint: SQLite cannot add one to an existing table without copying every
-row into a new table. From version 2 the store checks the value it writes instead; today it writes
-the kind its caller passes.
+row into a new table. The store checks the value it writes instead (`create_run` refuses a kind
+outside `store.KINDS`).
 
 **Version 4, built** ([Spec 30](30_MOBILE_REMOTE.md) section 14.6, D-118): the `alerts` table and its
 two indexes, in `0004_alerts.sql`. It only adds a table; the upgrade first copies the file to
@@ -492,36 +503,46 @@ store's step that marks `running` runs interrupted.
 `strategy_decisions`) in `0005_strategies.sql`. It only adds tables; the upgrade first copies the
 file, like every upgrade. `services/alpha_sources.py` writes `alpha_sources`
 ([Spec 40](40_STRATEGIES.md) section 8.2), and `create_run` records a run's source in the
-transaction that creates the run. The other five tables stay empty until strategies are built;
-`runs delete` will then refuse a run that a saved strategy version names.
+transaction that creates the run. The other five tables are written by the strategy services
+(`vector_trading/services/strategies/`), and `runs delete` refuses a run that a saved strategy
+version names: its fit, or a look at that fit's holdout.
 
 ### 5.4 Python API
 
-The canonical class name is `SnapshotStore` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 8).
-Today the class is `Store(path)` with `create_run` (step 1 of the lifecycle), `finish_run` (step 2),
-`get_run` (exact id), `list_runs`, `backtest_summaries`, `get_series` and `delete_run`. The
-contract adds:
+The canonical class name is `SnapshotStore` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 8),
+exported from `vector_trading` (`vector_trading/api.py` over `vector_trading/services/snapshot_api.py`).
+It wraps the service class `Store(path)`, which the services and the CLI use, and answers typed
+records:
 
 ```python
 class SnapshotStore:
-    def __init__(self, path: Path): ...                                    # Settings.db_path
-    def find_by_config_hash(self, config_hash: str) -> str | None: ...
+    def __init__(self, path: str | Path): ...                              # Settings.db_path
+    def close(self) -> None: ...                                           # also a context manager
+    def find_by_config_hash(self, config_hash: str) -> str | None: ...     # newest succeeded run, any kind
     def get_run(self, run_id: str) -> RunRecord: ...                       # accepts a unique prefix
     def list_runs(self, *, alpha=None, profile=None, kind=None, since=None,
-                  page=1, page_size=20) -> Page[RunRecord]: ...
+                  page=1, page_size=20) -> Page[RunRecord]: ...            # newest first
     def list_steps(self, run_id, *, order_by="rank", descending=False, min_trades=None,
                    eligible_only=False, page=1, page_size=20) -> Page[StepRecord]: ...
     def get_artifact(self, run_id, params_hash, variant, artifact_type) -> bytes: ...
+    def list_artifacts(self, run_id) -> list[dict]: ...
+    def get_series(self, run_id, name): ...
+    def backtest_summaries(self) -> list[dict]: ...
+    def create_run(self, run_id, kind, request, **facts) -> None: ...      # step 1 of the lifecycle
+    def finish_run(self, run_id, state, duration_ms, **results) -> None: ...  # step 2
+    def delete_run(self, run_id) -> bool: ...
 ```
 
-`Page` has `items`, `page`, `page_size`, `total`. `order_by` accepts only known column names
-(checked against a fixed list, never interpolated from user text). `list_steps` reads `run_steps`,
-or the `steps` series of a run stored before version 2.
+`RunRecord` and `StepRecord` are frozen dataclasses with `to_dict()`. `Page` has `items`, `page`,
+`page_size`, `total` and `pages`. `since` is a `date`, a time-zone aware `datetime` or the stored
+`created` text. `order_by` accepts only the step columns (`store.STEP_COLUMNS`, never interpolated
+from user text), else `ConfigError`. `list_steps` reads the `steps` series of a finished run (the
+only place a run stored before version 2 has them), or the `run_steps` rows of a run still running.
 
 ### 5.5 Opening an existing database
 
-Contract, not built. On open the store reads `sqlite_master`, ignoring indexes and tables whose
-names start with `sqlite_`, and does the first case that applies:
+On open the store (`services/store_migrate.py` `migrate`) reads `sqlite_master`, ignoring indexes
+and tables whose names start with `sqlite_`, and does the first case that applies:
 
 | The file | The store |
 |---|---|
@@ -576,7 +597,7 @@ Saved run 3fa2c81e0b7d4a66 to data/vt.sqlite
 
 ## 7. Acceptance checklist
 
-- [ ] `parse_grid_spec` handles every form in section 2.1 and rejects malformed input with a clear message.
+- [ ] `parse_values` handles every form in section 2.1 and rejects malformed input with a clear message.
 - [ ] The constraint evaluator rejects function calls, attribute access and subscripts.
 - [ ] `expand_grid` order is stable and independent of dictionary ordering of the input.
 - [ ] `max_combos` stops an oversized sweep before any backtest runs.
@@ -584,7 +605,7 @@ Saved run 3fa2c81e0b7d4a66 to data/vt.sqlite
 - [ ] `no_split` output is labelled "in-sample only".
 - [ ] A failing combination is recorded with its error and does not stop the sweep.
 - [ ] `jobs=4` gives the same result object as `jobs=1`.
-- [ ] Saving is atomic: a simulated crash in the middle of `save_optimization` leaves the database unchanged.
+- [ ] Saving is atomic: a simulated crash in the middle of the end update (`finish_run`) leaves the database unchanged.
 - [ ] Re-running an identical command reuses the stored run; `--rerun` creates a new one.
 - [x] A changed custom operator source gives a new run; an unidentifiable one runs again every time (`tests/python/test_operator_identity.py`).
 - [ ] Changing one byte of the data file changes `data_fingerprint` and therefore `config_hash`.

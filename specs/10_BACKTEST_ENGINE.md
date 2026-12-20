@@ -49,8 +49,8 @@ print(result.summary())
 
 `backtest()` is a thin function over `BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)`
 (Python over `_core`, `vector_trading/api.py` and `vector_trading/services/backtest.py`), which resolves the alpha, runs the pre-check, evaluates the alpha through the
-`AlphaProvider` trait and runs the ledger (section 4.1). The same function is exposed to Python
-scripts. There is no other way to run a backtest.
+alpha host (`vector_trading/host/evaluate.py`) and runs the ledger (section 4.1). The same function
+is exposed to Python scripts. There is no other way to run a backtest.
 
 ## 3. `BacktestConfig`
 
@@ -168,10 +168,10 @@ Rules:
 
 - A metric that cannot be computed is `null`, never `0` and never `inf`.
 - Fewer than 20 daily returns: ratio metrics are `null` and the summary says "too short".
-- New metrics are added to the `METRICS` registry in `metrics.py` with a name, a function and a
-  one-line description. `vth metrics list` prints them.
+- New metrics are added to the `METRICS` table in `crates/vt-core/src/metrics.rs` with a name, a
+  function, a one-line description and the direction it ranks in. `vth metrics list` prints them.
 
-## 6. `BacktestResult` (`engine/result.py`)
+## 6. `BacktestResult` (`crates/vt-core/src/sim/result.rs`)
 
 | Attribute | Type | Content |
 |---|---|---|
@@ -189,11 +189,12 @@ Rules:
 `bars`, `symbols` and `interval` describe the bars from `start` to `end`: a symbol that has a bar only
 after `end`, or bars after `end` at another spacing, change none of them (invariant I3).
 
-`BacktestResult` is a Rust struct (exposed read-only to Python) holding the `equity`, `trades` and
-`positions` tables, `metrics`, `diagnostics`, `events`, the alpha name, parameters, data fingerprint
-and configs. Methods: `summary() -> str`, `to_dict() -> dict` (JSON-safe, used by `--json`),
-`to_parquet(directory)` (writes `equity.parquet`, `trades.parquet`, `positions.parquet`,
-`result.json`).
+`BacktestResult` is a Rust struct (exposed read-only to Python) holding the `equity`, `trades`,
+`positions`, `weights` and `rejections` tables, `metrics`, `diagnostics`, `events`, the alpha name,
+parameters, data fingerprint, engine version and configs. Methods: `summary() -> str`,
+`assumptions() -> list[str]` (section 6.1, one sentence per item), `to_dict() -> dict` (JSON-safe,
+used by `--json`), `to_parquet(directory)` (writes `equity.parquet`, `trades.parquet`,
+`positions.parquet` when the positions frame was recorded, and `result.json` last).
 
 ### 6.1 The summary always states its assumptions
 
@@ -218,7 +219,7 @@ is accepted.
 - Components must be valid on the same panel. Blending alphas built for different markets is not
   supported in version 1.
 
-**Saved blends** (planned, [Spec 40](40_STRATEGIES.md), [D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+**Saved blends** ([Spec 40](40_STRATEGIES.md), [D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
 a strategy version is this blend with `normalize=True`, its members loaded from their pinned
 sources and its weights fitted by a walk-forward; `backtest --strategy NAME@V` runs it.
 `combine_alphas` and `--combine` do not change, and weights given by hand stay a research tool.
@@ -290,7 +291,8 @@ and `tests/python/test_backtest_api.py`.
 | Metrics: ratios | `sharpe_ratio`, `sortino_ratio` and `calmar_ratio` are `null` below 20 daily returns, when the standard deviation (or the downside deviation) is at most `1e-14`, and, for Calmar, when the drawdown is zero. `annual_volatility` and `var_95` are computed whenever they are defined. `var_95` interpolates linearly between order statistics. |
 | Metrics: calendar | `calendar_days` is the inclusive count of dates from the first to the last bar. `cagr` is `-1` when final equity is zero or negative. `max_drawdown_days` runs from the last peak date to the recovery date, or to the last date when it never recovered. |
 | Result tables | `equity`, `trades`, `positions` and `rejections` are column lists (`{column: [values]}`) in Python, with UTC `datetime` objects; `to_dict()` uses ISO strings. `trades` also carries `fill_id` and `client_id`. `to_parquet` belongs to `vt-io`. `seconds_alpha` and `seconds_ledger` are added by the application, because `vt-core` has no clock. |
-| Not built yet | `BacktestEngine` and the Python `backtest()` function of section 2 (a run goes through the `backtest` command and service, see "Entry point today"), `combine_alphas` (section 7), the golden scenarios with their written arithmetic (section 9, ENG-14). |
+| Python entry points | `BacktestEngine` and `backtest()` of section 2 (`vector_trading/api.py`) build a request and run it through the `backtest` service of "Entry point today" in a temporary home; nothing is stored. A callable alpha (such as the blend `combine_alphas` returns, `vector_trading/host/combine.py`) runs only with `check=False` in `config`, without the pre-check (`services/callable_run.py`); with `check=True` it is refused. `backtest_book(config)` runs a book of section 13 the same way. |
+| Golden scenarios | `tests/golden/backtest_basic/`, `backtest_shorts/` and `backtest_stops/` (section 9), each with the arithmetic in its `README.md`, are read by `crates/vt-core/tests/golden.rs` (a Rust fake alpha) and `tests/python/test_golden_parity.py` (a Python alpha) against the same expected files. |
 
 ## 12. Tasks
 
@@ -298,11 +300,12 @@ and `tests/python/test_backtest_api.py`.
 
 ## 13. Books: several profiles in one backtest
 
-> Built: the engine (`_core.check_book`, `_core.simulate_book`, `crates/vt-core/src/book/`) and the
-> command (`vector_trading/services/book.py`, `backtest --book`, `--book-json` and `--validate`).
-> Not built yet: a strategy as a leg (below), `runs show` of the book in the UI, and the Python entry
-> point `backtest_book(config)` (the command calls `services.book_run.run_book`). Sections 1 to 12 stay
-> true for a run with one profile. The profile rules are [Spec 07](07_MARKET_PROFILES.md) section 10;
+> Built: the engine (`_core.check_book`, `_core.simulate_book`, `crates/vt-core/src/book/`), the
+> command (`vector_trading/services/book.py`, `backtest --book`, `--book-json` and `--validate`), a
+> strategy version as a leg (13.2), the book in the run page of the web UI
+> (`web/src/screens/run-detail/BookSection.tsx`) and the Python entry point `backtest_book(config)`
+> (`vector_trading/api.py`, which calls `services.book_run.run_book` and stores nothing). Sections 1
+> to 12 stay true for a run with one profile. The profile rules are [Spec 07](07_MARKET_PROFILES.md) section 10;
 > the risk rules [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12. The new contracts (`BookConfig`,
 > the book result and the `contract` column of 13.4) are a CCR on
 > [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) carried by the build card.
@@ -405,10 +408,11 @@ book:
 | `legs[].risk` | map | no | a `RiskConfig` for the leg ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 2) |
 | `risk` | map | no | a `BookRisk` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.2) |
 
-**A strategy as a leg** (planned, [Spec 40](40_STRATEGIES.md) section 7): `legs[].strategy: NAME@V`
+**A strategy as a leg** ([Spec 40](40_STRATEGIES.md) section 7): `legs[].strategy: NAME@V`
 in place of `alpha` and `params` runs a saved strategy version on the leg, so a leg has one of
-`alpha`, `strategy` and `hedge`. The leg's `profile` and `dataset` must be the version's, and the
-limits of version 1 hold: one or two legs, daily bars, one currency and fixed leg weights.
+`alpha`, `strategy` and `hedge`. The leg's `profile` and `dataset` must be the version's, a `risk` it
+gives must be the version's own (without one it takes the version's), and the limits of version 1
+hold: one or two legs, daily bars, one currency and fixed leg weights.
 
 ### 13.3 The loop
 

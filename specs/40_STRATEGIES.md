@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | **Ready; section 10 (assign, unassign, roll back and the gates) is built (NEXT-28), the rest is described in 10.5 and 11** ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
+| **Status** | **Ready; built.** The commands of section 11 exist; section 10.5 says how the assign and its gates are built ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Every number in it is a default that a person can change, and none has been validated on data (section 12). |
 | **Milestone** | Not on a milestone yet |
 | **Owner lane** | OPT (the fit, versions and the store), LIV and CON (paper sessions and accounts), WEB (the screens of [Spec 16](16_WEB_UI.md) sections 18.36 to 18.39) |
-| **Code** | `vector_trading/services/strategies/` (new: the fit, versions, assignments), `vector_trading/cli/commands/strategies.py` (new), `crates/vt-core/src/blend.rs` (new: the weight methods and limits), `vector_trading/services/alphas.py` (the source store), `vector_trading/services/migrations/0005_strategies.sql` (new) |
+| **Code** | `vector_trading/services/strategies/` (the fit, versions, assignments), `vector_trading/cli/commands/strategies.py`, `crates/vt-core/src/blend.rs` (the weight methods and limits), `vector_trading/services/alphas.py` (the source store), `vector_trading/services/migrations/0005_strategies.sql` |
 | **Builds on** | [Spec 10](10_BACKTEST_ENGINE.md) section 7 (`combine_alphas`), [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 5.6 (library and pool), [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) sections 3.2 and 5 |
 | **Related** | [Spec 10](10_BACKTEST_ENGINE.md) section 13 (books), [Spec 15](15_PAPER_TRADING.md) sections 8, 9 and 11, [Spec 33](33_LIVE_CONNECTORS.md) sections 10.1 and 14.4, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12, [Spec 06](06_CAUSALITY_AND_PARITY.md) (the prefix check) |
 
@@ -1065,4 +1065,8 @@ home's settings, and the build's tests check the rules, not that these values ar
 
 ## 17. Tasks
 
-Not split yet: the build cards are written when this plan is accepted, from issue #583.
+Built from issue #583 by the cards NEXT-05 (the blend in the Rust core), NEXT-14 (the fit and the
+versions), NEXT-17 (a version in `backtest` and `paper`), NEXT-28 (assign a version to an account),
+NEXT-42 (the strategy screens on the PC), NEXT-50 (switch a version through its gates), UX-08k and
+UX-08l (member returns, methods, the method check and the Run slot) and BACK-B8 (the strategy leg
+of a book).

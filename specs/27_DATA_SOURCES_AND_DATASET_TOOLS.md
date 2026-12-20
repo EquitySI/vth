@@ -548,8 +548,10 @@ instrument is: every perpetual market whose ids do not mark it carries `.PERP` (
 `symbol_template` (section 6d).
 
 The same name at two venues is two instruments (`BTCUSDT` of `binance` and of `bybit`); the venue tells them apart (10.4).
-In the store, `symbol` is the vendor's symbol and `instrument` is this name; in a dataset, the
-`symbol` column holds this name.
+In the store, `symbol` is the vendor's symbol and `instrument` is this name. A downloaded dataset
+keeps the vendor's symbol in its `symbol` column, or the name a `symbol_map` or `symbol_template`
+gives it; the market's suffix is not added. So a `binance` `perp-usdt` dataset holds `BTCUSDT`, and
+its market, in the dataset's identity, tells it from the spot dataset.
 
 | Source and market | Vendor symbol | Instrument name |
 |---|---|---|

@@ -27,19 +27,19 @@ in-process, writes results to SQLite and Parquet, and exits.
 │ PYTHON APPLICATION LAYER  vector_trading/   (D-57)                           │
 │ cli/       vth commands (registered in runner.py), text/JSON/NDJSON          │
 │            rendering (render.py), signals, schemas                           │
-│ services/  backtest, compare, check, optimize runner, signal, paper loop,    │
-│            data sources, run store                                           │
+│ services/  backtest, compare, check, optimize runner, books, strategies,     │
+│            signal, paper loop, data sources, profiles, run store (SQLite)    │
 │ host/      alpha registry, import check, evaluation, combine                 │
 └──────────────────────────────┬───────────────────────────────────────────────┘
                                │ vector_trading._core
 ┌──────────────────────────────▼───────────────────────────────────────────────┐
 │ RUST WORKSPACE  crates/                                                      │
 │ vt-py    PyO3 module vector_trading._core: Series/DataFrame/ta classes,      │
-│          simulator, store                                    (only PyO3)     │
-│ vt-io    Parquet/CSV, YAML, fingerprint, datasets, Binance, SQLite store     │
+│          simulator, books, OHLCV store, data cache            (only PyO3)    │
+│ vt-io    dataset reads, data cache, file locks, OHLCV store, result export   │
 │ vt-frame Series, DataFrame, Rolling, Ewm, ta operators, kernels, guard (pure)│
-│ vt-core  types, errors, profile, calendar, rules, panel, sample, account,    │
-│          reconciler, weights, risk, simulation, metrics, grid (pure)         │
+│ vt-core  types, errors, profile, calendar, rules, panel, account,            │
+│          reconciler, risk, simulation, books, metrics, schedule (pure)       │
 └──────────────────────────────▲───────────────────────────────────────────────┘
                                │ the alpha host seam (vector_trading/host/, custom ta operators)
 ┌──────────────────────────────┴───────────────────────────────────────────────┐
@@ -60,12 +60,13 @@ crate reads environment variables or prints: the Python application layer does, 
 **Modules inside a crate.** A module may use only modules of its own or a lower layer:
 
 ```
-vt-core :  error, types, schema, rng, progress                      (layer 0)
-           profile, calendar, rules, panel, sample                  (layer 1)
-           sim_account, reconciler, weights, risk/                  (layer 2)
-           sim/, metrics                                            (layer 3)
-           optimize/, paper/                                        (layer 4)
-vt-frame:  series, rolling, dataframe, causality, kernels/          (layer 1)
+vt-core :  error, types, schema, dict, progress, schedule           (layer 0)
+           profile, calendar, rules, panel, metrics, blend          (layer 1)
+           account, positions, sim_account, reconciler, risk/       (layer 2)
+           sim/                                                     (layer 3)
+           book/                                                    (layer 4)
+vt-frame:  series, rolling, dataframe, index, causality, blocked,
+           kernels/, indicators/                                    (layer 1)
            ta/                                                      (layer 2)
 ```
 
@@ -88,7 +89,7 @@ Python ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 2).
 
 ```
 vector-trading/
-├── pyproject.toml                # maturin backend, abi3, no runtime dependencies, console script vth
+├── pyproject.toml                # maturin backend, abi3, the Python dependencies, console scripts
 ├── Cargo.toml                    # workspace
 ├── rust-toolchain.toml
 ├── deny.toml
@@ -99,40 +100,38 @@ vector-trading/
 ├── experiments/                  # optimization config YAML files
 ├── data/                         # Parquet panels (only the sample is committed)
 ├── vector_trading/               # the thin Python package
-│   ├── __init__.py               # lazy re-exports from _core
-│   ├── __init__.pyi  _core.pyi   # type stubs of the public API (checked by mypy.stubtest)
+│   ├── __init__.py               # lazy re-exports (each name imported on first use)
+│   ├── _core.pyi                 # type stubs of the extension (checked by mypy.stubtest)
 │   ├── py.typed
 │   ├── cli/                      # the vth command (Typer): main.py, runner.py (command registry),
-│   │   │                         #   render.py (text, JSON, NDJSON), schemas/ (one JSON Schema per output)
+│   │   │                         #   command_index.py (generated), render.py (text, JSON, NDJSON),
+│   │   │                         #   schemas/ (one JSON Schema per output)
 │   │   └── commands/             # one module per command group: backtests.py (backtest, check,
 │   │                             #   optimize), runs.py, alphas.py, profiles.py, data.py, paper.py (signal, paper)
-│   ├── services/                 # backtest.py, compare.py, check.py, optimize.py, paper.py, store.py, sources/
+│   ├── services/                 # backtest.py, compare.py, check.py, optimize.py, book.py, paper.py,
+│   │                             #   profiles.py, store.py, migrations/, strategies/, sources/, ...
+│   ├── profiles/                 # the built-in market profiles (YAML)
 │   └── host/                     # registry.py, import_check.py, evaluate.py, combine.py
 ├── crates/
-│   ├── vt-core/
-│   │   ├── profiles/binance_spot.yaml          # built-in profile, embedded in the binary
-│   │   └── src/
-│   │       ├── lib.rs  error.rs  types.rs  schema.rs  rng.rs  progress.rs
-│   │       ├── profile.rs  calendar.rs  rules.rs  panel.rs  sample.rs
-│   │       ├── sim_account.rs  reconciler.rs  weights.rs  account.rs
-│   │       ├── risk/        config.rs  state.rs  stops.rs  breakers.rs
-│   │       ├── sim/         config.rs  fills.rs  step.rs  ledger.rs  result.rs
-│   │       ├── metrics.rs
-│   │       ├── optimize/    grid.rs  constraint.rs  split.rs  rank.rs  overfit.rs
-│   │       └── paper/       core.rs  checks.rs
+│   ├── vt-core/src/
+│   │   ├── lib.rs  error.rs  types.rs  schema.rs  dict.rs  progress.rs
+│   │   ├── profile.rs  calendar.rs  rules.rs  panel.rs  schedule.rs
+│   │   ├── account.rs  positions.rs  sim_account.rs  reconciler.rs
+│   │   ├── risk/        config.rs  state.rs  weights.rs  stops.rs  breakers.rs  engine.rs  book.rs
+│   │   ├── sim/         config.rs  fills.rs  step.rs  ledger.rs  result.rs  summary.rs  ...
+│   │   ├── metrics.rs  blend.rs
+│   │   └── book/        config.rs  check.rs  data.rs  engine.rs  hedge.rs  result.rs
 │   ├── vt-frame/src/
-│   │   ├── lib.rs  series.rs  rolling.rs  dataframe.rs  causality.rs
-│   │   ├── ta/              mod.rs  registry.rs  ts_trend.rs  ts_momentum.rs  ts_volatility.rs
-│   │   │                    ts_volume.rs  ts_stats.rs  cs.rs  tf.rs  cdl.rs  util.rs
-│   │   └── kernels/         mod.rs  kama.rs  supertrend.rs  psar.rs  heikin_ashi.rs
+│   │   ├── lib.rs  series.rs  rolling.rs  dataframe.rs  index.rs  causality.rs  blocked.rs
+│   │   ├── ta/              mod.rs  registry.rs  dispatch.rs  ts_trend.rs  ts_momentum.rs
+│   │   │                    ts_volatility.rs  ts_volume.rs  ts_stats.rs  cs.rs  tf.rs  cdl.rs  util.rs
+│   │   ├── indicators/      one module per family (Polars expressions)
+│   │   └── kernels/         one module per family (loops over slices)
 │   ├── vt-io/
-│   │   ├── migrations/      0001_init.sql  0002_....sql
-│   │   └── src/
-│   │       ├── lib.rs  files.rs  loader.rs  profile_loader.rs  instruments.rs  config_files.rs
-│   │       ├── fingerprint.rs  catalog.rs  paper_state.rs
-│   │       ├── binance/     client.rs  fetch.rs  stream.rs
-│   │       └── store/       mod.rs  snapshots.rs  hashing.rs
-│   └── vt-py/src/           lib.rs  series.rs  dataframe.rs  ta.rs  errors.rs  backtest.rs  simulator.rs  store.rs
+│   │   ├── migrations/      0001_init.sql (read by no store code, Spec 12 section 5.1)
+│   │   └── src/             lib.rs  read.rs  read/  cache.rs  lock.rs  panel.rs  select.rs  store.rs  export.rs
+│   └── vt-py/src/           lib.rs  series.rs  dataframe.rs  ta.rs  errors.rs  backtest.rs  book.rs
+│                            simulator.rs  store.rs  panel_bytes.rs  ...
 └── tests/
     ├── python/              playbook alphas, host and stub tests, console-script end to end
     ├── golden/              expected outputs, read by cargo test and pytest
@@ -156,16 +155,17 @@ board contains explicit migration tasks; nobody should "fix" these in passing.
 | `engine/risk.py` | `vt-core/src/risk/` | `RSK-01` |
 | `engine/backtest.py` (Python ledger) | `vt-core/src/sim/` and `vector_trading/services/backtest.py` | `ENG-03` |
 | `core/series.py`, `core/dataframe.py`, `ta/*.py` | `vt-frame` | `SER-01`, `TA-01` |
-| `optimize/snapshots.py` | `vt-io/src/store/` | `OPT-04` |
+| `optimize/snapshots.py` | `vector_trading/services/store.py` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `OPT-04` |
 | `cli/main.py` (Python, Typer) | `vector_trading/cli/` (Python, Typer, [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `CLI-01` |
 | `server/app.py` (FastAPI) | removed from the core, see decision D-07 | `CLI-10` |
-| Profile constants in `core/profile.py` | YAML files in `vt-core/profiles/` | `PRF-03` |
+| Profile constants in `core/profile.py` | YAML files in `vector_trading/profiles/` | `PRF-03` |
 
 ## 3. Data flow of one backtest
 
 ```
  1. cli     commands/backtests.py    parse flags, build BacktestConfig and RiskConfig
- 2. vt-io   loader.rs                read Parquet; vt-core panel.rs normalize and validate -> DataFrame
+ 2. vt-io   read.rs, cache.rs        read the dataset (through the data cache); vt-core panel.rs
+                                     normalize and validate -> DataFrame
  3. host    registry.py              find the alpha, bind parameters
  4. service check.py                 prefix test on a sample of bars (skipped with --no-check)
  5. alpha(df, **params)   [Python]   the user's function: Series operations (Rust, GIL released) -> raw weights
@@ -174,10 +174,10 @@ board contains explicit migration tasks; nobody should "fix" these in passing.
         b. risk/stops.rs                 intrabar stop checks
         c. sim_account.rs                mark to market at the close, record equity
         d. risk/breakers.rs              circuit breaker checks
-        e. weights.rs                    weight pipeline on this bar's raw weights
+        e. risk/weights.rs               weight pipeline on this bar's raw weights
         f. reconciler.rs                 target quantities -> order intents for the next bar
  7. vt-core metrics.rs               metrics from the equity curve and the trade list
- 8. vt-io   store/snapshots.rs       save the run record and artifacts (Parquet blobs)
+ 8. service store.py                 save the run record, its series and artifacts (SQLite)
  9. cli     render.py                print text, or one JSON document with --json
 ```
 
@@ -194,23 +194,23 @@ New functionality is added through these points. Each one is designed so that a 
 |---|---|---|
 | An alpha | New Python file in `alphas/` with `@register_alpha` | none |
 | A custom operator in a strategy | `@register_ta` in the strategy file (Python, composed from `Series` methods) | none |
-| A built-in indicator | Function in the right `vt-frame/src/ta/*.rs` registered with the `ta_op!` macro | none (operators are collected automatically) |
+| A built-in indicator | Function in the right `vt-frame/src/ta/*.rs`, with its row in the two operator tables ([Spec 05](05_TA_OPERATOR_CATALOG.md) section 3) | `ta/registry.rs`, `ta/dispatch.rs` (TA lane) |
 | A recursive indicator kernel | New file in `vt-frame/src/kernels/` | `kernels/mod.rs` (TA lane) |
-| A market or venue rules | New YAML in `vt-core/profiles/` or `./profiles/` | none |
+| A market or venue rules | New YAML in `vector_trading/profiles/` (built-in) or `<VT_HOME>/profiles/` | none |
 | A CLI command group | New `vector_trading/cli/commands/<name>.py`, its commands registered with `cmd` | `vector_trading/cli/main.py` (one import line) |
 | A metric | New definition in `vt-core/src/metrics.rs` registered in `METRICS` | `metrics.rs` (ENG lane only) |
 | A data feed or custom broker (later) | A feed or broker in `vector_trading/services/paper.py`, or a Python class registered through the alpha host | none |
-| A database migration | New numbered file in `vt-io/migrations/` | none |
+| A database migration | New numbered file in `vector_trading/services/migrations/` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.5) | none |
 
 ## 5. Dependencies
 
 ### 5.1 Runtime
 
-None for Python. The wheel contains everything (the Rust crates and bundled SQLite). Optional extra:
-
-| Extra | Packages | Needed for |
-|---|---|---|
-| `interop` | `polars` | `DataFrame.from_polars` / `to_polars` (built with the `interop` cargo feature) |
+The wheel contains the Rust crates as `vector_trading._core`. The Python application layer needs
+the packages under `dependencies` in `pyproject.toml` (Polars, PyYAML, FastAPI, uvicorn, httpx,
+Typer, DuckDB and the others, [D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the run store uses the
+standard library's `sqlite3`. There is no optional extra and no cargo feature
+([D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 5.2 Build and development
 
@@ -228,9 +228,10 @@ own `package.json` under `web/`.
 ### 5.3 Rules
 
 - `pandas` and `numpy` are not dependencies, and the Python package imports neither.
-- Network crates only in `vt-io`'s Binance modules; no order or account endpoint anywhere.
+- No crate of the workspace depends on a network crate: downloads and venue connections are Python
+  ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5.2); no order or account endpoint in Rust.
 - Adding a runtime dependency, Rust or Python, needs a decision record in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md).
-- DuckDB (planned, a Python package; [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) runs only the SQL box
+- DuckDB (a Python package; [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) runs only the SQL box
   over one dataset ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13), in memory. No crate
   depends on it, and no store is a DuckDB file.
 
@@ -238,15 +239,15 @@ own `package.json` under `web/`.
 
 | Item | Default | Override |
 |---|---|---|
-| Home | the current directory | env `VT_HOME`, or `--home DIR`, which also ignores the three variables below |
+| Home | the current directory | env `VT_HOME`, or `--home DIR`, which also ignores the four variables below |
+| Data directory (datasets) | `<VT_HOME>/data` | env `VT_DATA_DIR`; a run names its dataset with `--dataset ID` |
 | Run store database | `<VT_HOME>/data/vt.sqlite` | env `VT_DB_PATH` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.1) |
 | Alpha directory | `<VT_HOME>/alphas` | env `VT_ALPHAS_DIR` |
 | User profiles directory | `<VT_HOME>/profiles` | env `VT_PROFILES_DIR` |
-| Default data panel | `./data/sample_crypto_panel.parquet` | `--data PATH` |
-| Paper trading state database (M5) | `./paper.sqlite3` | `--state PATH` |
-| Data settings (planned, [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/settings.json` | env `VT_DATA_CACHE_MB`, `VT_SQL_MEMORY_MB`, `VT_SQL_TIMEOUT_S` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12.7) |
-| Data cache status, one file per live process (planned) | `<VT_HOME>/data/.cache/<pid>.json` | - |
-| Write locks (planned, [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/.lock/<id>.lock`, `<VT_HOME>/data/store/.lock/<bar size>-<period>.lock` | - |
+| Paper trading state database | `<data directory>/paper.sqlite3` | `--state PATH` |
+| Data settings ([D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/settings.json` | env `VT_DATA_CACHE_MB`, `VT_SQL_MEMORY_MB`, `VT_SQL_TIMEOUT_S` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12.7) |
+| Data cache status, one file per live process | `<VT_HOME>/data/.cache/<pid>.json` | - |
+| Write locks ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/.lock/<id>.lock`, `<VT_HOME>/data/store/.lock/<bar size>-<period>.lock` | - |
 
 There is exactly one snapshot database location per invocation. Nothing is written to the home
 directory by the core package.

@@ -232,15 +232,21 @@ account file instead of ignoring the currency.
 | Exit | Meaning | Codes |
 |---|---|---|
 | 0 | Success, including a dry run that would not submit | - |
-| 1 | The user must change something | `CONNECTOR_CONFIG`, `CONNECTOR_NOT_FOUND`, `CONNECTOR_AUTH_REQUIRED`, `CONNECTOR_AUTH_FAILED`, `CONNECTOR_CHALLENGE_EXPIRED`, `CONNECTOR_HALTED`, `ORDER_CONSTRAINT`, `ORDER_DUPLICATE`, `ORDER_REJECTED` |
+| 1 | The user must change something | `CONNECTOR_CONFIG`, `CONNECTOR_SEND_JOURNAL_MISSING`, `CONNECTOR_NOT_FOUND`, `CONNECTOR_ENVIRONMENT_UNAVAILABLE`, `CONNECTOR_AUTH_REQUIRED`, `CONNECTOR_AUTH_FAILED`, `CONNECTOR_CHALLENGE_EXPIRED`, `RESEND_UNSUPPORTED`, `CONNECTOR_HALTED`, `ORDER_CONSTRAINT`, `ORDER_DUPLICATE`, `ORDER_REJECTED` |
 | 2 | A bug | `INTERNAL` |
 | 3 | `doctor` found a failing check | (the `vt.connectors.doctor.v1` document, `data.ok: false`) |
 | 4 | Cancelled (Ctrl-C or `VT_CANCEL_FILE`) | `CANCELLED`; a submit or cancel cut short is in the audit as `ORDER_UNKNOWN`. Through the gateway, a `submit` (or an `exec run` child) whose HTTP caller disconnected before the send is `CANCELLED` with a `sent: false` row and nothing sent |
-| 5 | Retryable: wait, reconcile, retry | `CONNECTOR_RATE_LIMITED` (`details.retry_after`), `VENUE_UNAVAILABLE`, `ORDER_UNKNOWN` |
+| 5 | Retryable: wait, reconcile, retry | `CONNECTOR_RATE_LIMITED` (`details.retry_after`; also an account lock not free within `lock_wait`, with nothing sent), `VENUE_UNAVAILABLE`, `ORDER_UNKNOWN` |
 
 `CONNECTOR_AUTH_REQUIRED` carries the step to complete in `details.step`. After exit 5 on `submit` or
 `cancel`, reconcile with `orders` and `fills` before sending again: never assume the order was or was
-not placed.
+not placed. An error whose outcome may be unknown says so in its message, which ends "Reconcile at
+<venue> with open_orders and fills_since before using a new id." Send the intent again under a new
+`client_order_id` only once the venue shows no order for the old one.
+
+`CONNECTOR_SEND_JOURNAL_MISSING` means the send journal of the account is missing or empty while its
+order audit holds sent orders: nothing is sent until the journal is restored from a copy or written
+back by hand ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 5.6).
 
 ## 6. The touch source
 
