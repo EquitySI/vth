@@ -44,10 +44,13 @@ One send per id (D9, ``send_journal``). Right before ``connector.submit``, under
 service writes the id to ``<home>/connectors/<stem>.sends.jsonl`` and syncs it to disk. An id
 found there is never handed to the connector again: the same order gets the stored
 acknowledgement with ``duplicate: true``, an id whose first send has no recorded acknowledgement
-is ``ORDER_UNKNOWN`` and another order under it is ``ORDER_DUPLICATE``. The daily caps count every
-id in the journal, so an order whose sender was killed, or whose answer never came, still counts.
-A journal that cannot be read, written or parsed stops every real submit (``CONNECTOR_CONFIG``,
-field ``send_journal``). A refusal inside ``connector.submit`` uses up the id too, and counts.
+is ``ORDER_UNKNOWN`` and another order under it is ``ORDER_DUPLICATE``; both tell the person to
+reconcile at the venue before using a new id. The daily caps count every send in the journal, so
+an order whose sender was killed, or whose answer never came, still counts. A journal that cannot
+be read, written or parsed stops every real submit (``CONNECTOR_CONFIG``, field
+``send_journal``). A journal that is missing or empty while the order audit holds sent orders of
+the account stops them too (``CONNECTOR_SEND_JOURNAL_MISSING``, field ``send_journal``), and no
+new journal is started. A refusal inside ``connector.submit`` uses up the id too, and counts.
 
 Reach: one home and one ``<connector>:<account>`` name, across its processes, restarts and kills.
 Another home, another machine, a deleted or older restored home, or a second account name with

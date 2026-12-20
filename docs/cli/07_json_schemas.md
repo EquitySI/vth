@@ -336,7 +336,7 @@ a failing validation is a `PROFILE_INVALID` error whose `details` has the same t
 
 ### 4.22 `vt.data.sample.v1` **[proposed]**
 
-`{output: str, instruments_output: str, rows: int, symbols: int, interval: str, seed: int, start: dt, end: dt, fingerprint: str}`.
+The facts of the new sample dataset ([05_data.md](05_data.md) §5): `{id: str, file: str, size_bytes: int, modified: dt, fingerprint: str, rows: int, valid: bool, problems: list[str], symbols: list[str], interval: str, start: dt, end: dt}` plus the dataset's provenance fields.
 
 ### 4.23 `vt.data.fetch.v1`
 
@@ -588,6 +588,21 @@ One change from `vth plugins js-install` or `js-remove` ([Spec 41](../../specs/4
 
 - `js-install --dry-run` installs nothing and exits 0 with `status: "dry_run"`; when a check fails it exits 1 with `vt.error.v1` (`CONFIG_ERROR`, `the dry run failed: <check>: <message>; ...`) and keeps the review with its `problems`.
 - A refusal is `vt.error.v1` (`CONFIG_ERROR`, exit 1). A JS change needs no restart, so there is no `restart_required`.
+
+### 4.53 `vt.connectors.log.v1`
+
+The account trail from `vth connectors log <id>:<account> [--limit N]`
+([Spec 33](../../specs/33_LIVE_CONNECTORS.md) §14.6): the account's order audit and its events file,
+in one list, newest first. It reads the two files and changes nothing. A gateway command; the phone
+refuses it.
+
+`{key: str, items: list[LogItem], total: int}`.
+
+- `LogItem = {at: dt, kind: enum(sent,dry_run,refused,cancel,halt,resume,enable,disable,sign_in), actor: str?, client_order_id: str?, symbol: str?, side: str?, order_value: str?, currency: str?, price_source: str?, error: str?, reason: str?}`. A field an item lacks is `null`.
+- From the order audit: `cancel` is a `cancel` row; `sent` a `submit` row with `dry_run` false and `sent` true; `refused` any other `submit` row with an `error`, or with `dry_run` false (a real submit that sent nothing, such as a repeat of a sent id); `dry_run` every other dry run. `error` is the row's error code, never its message.
+- From the events file: `halt`, `resume`, `enable`, `disable` and `sign_in`; `reason` is the halt's reason, one line of at most 500 characters with every secret value of the account masked.
+- `actor` is `user`, `export`, `bot:<id>` or `device:<id>`; an audit row written before the trail existed reads `null`.
+- `--limit` is 1 to 500 (default 100); `total` counts every item, whatever `--limit`. Items of one instant keep the file order, the later line first and an event before an order. A line of either file that is not a complete row or event is skipped.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

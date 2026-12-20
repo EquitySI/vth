@@ -351,12 +351,12 @@ BTCUSDT  BTC   USDT                0.01
   ([What no confirmation stops](#what-no-confirmation-stops)).
 * **Symbols.** Each one must be in the account's instrument list. The grant reads that list once,
   the same request as `vth connectors instruments ACCOUNT` (the fake venue makes none).
-* **One quote currency.** All symbols must share it, and the grant's value limits are in it.
-  List only symbols quoted in the account's caps currency. The grant does not compare the two,
-  but the connector service sends an order only when its symbol is quoted in the caps currency,
-  with no conversion (USDT, USDC and USD are three currencies). Any other order fails its
-  `caps_currency` check in the dry run, and the connector service refuses its send before the
-  venue.
+* **One quote currency, the caps currency.** All symbols must share one quote currency, and the
+  grant's value limits are in it. It must be the account's caps currency, exactly, with no
+  conversion (USDT, USDC and USD are three currencies). A grant whose symbols are quoted in another
+  currency, or on an account without a caps currency or a `max_order_value`, is refused with
+  `ACT_INVALID` (`details.field` names it) and nothing is stored. Set both with
+  `vth connectors enable ACCOUNT --max-order-value N --caps-currency C`.
 * **Below the account caps.** Each limit must be no higher than the account cap of the same name
   (`ACT_ABOVE_ACCOUNT_CAP`). The account caps still apply when the order is sent.
 * **Time in force.** The grant stores the values the account's connector supports (the "Time in
@@ -380,12 +380,13 @@ again with `--mode send` only when you trust the proposals.
 |---|---|
 | one order | `qty` at most the symbol's `MAX_QTY`; `qty × limit_price` at most `--max-order-value` |
 | per UTC day | orders at most `--max-orders-per-day`; their value at most `--max-notional-per-day`. Confirmed, sent and `UNKNOWN` orders of this grant count |
-| waiting | at most `--max-pending` unexpired pending proposals |
-| calls | every `propose_order` and `propose_cancel` call is refused while the key has 20 or more logged calls in the last 60 seconds (`ACT_RATE_LIMITED`), a retry with a used `request_id` too: it gets the refusal, not its stored proposal. Every logged call of the key counts: each acting tool call, refused ones included, and your own confirms and denies. `withdraw_proposal` and `list_proposals` are not limited |
+| waiting | at most `--max-pending` unexpired pending proposals, orders and cancels alike |
+| calls | every `propose_order` and `propose_cancel` call is refused while the key has 20 or more logged calls in the last 60 seconds (`ACT_RATE_LIMITED`), a retry with a used `request_id` too: it gets the refusal, not its stored proposal. Each acting tool call of the key counts, refused ones included; your own confirms and denies in the terminal or the web page do not. `withdraw_proposal` and `list_proposals` are not limited |
 | a proposal | expires 5 minutes after the client makes it (`EXPIRED`) |
 
-The limits are checked when the client proposes and again when you confirm. A refusal is
-`ACT_LIMIT`, with the limit's name, what is used and what was asked. The day counts belong to the
+The limits are checked when the client proposes and again when you confirm. A cancel proposal
+counts only toward `--max-pending`; the daily limits never refuse it. A refusal is `ACT_LIMIT`,
+with the limit's name, its maximum, what is used and what was asked. The day counts belong to the
 grant, so a new grant starts again from zero; the account caps still count every order of the
 account.
 
@@ -611,7 +612,10 @@ p3affd2c05f8c  k_ee6c10589f  fake:main  BUY LIMIT 0.001 BTCUSDT @ 30000 GTC  30 
 | none of them | — | a program of your user with shell, HTTP or browser access (below) |
 
 `vth export act revoke` also works through the gateway, so the web page can stop acting at once.
-The phone refuses it, and the app's bot rules deny it to the app's bots.
+An unknown grant id, or a `--key` that names no export key and no key of a grant, is
+`ACT_NOT_FOUND` and revokes nothing. The phone and a paired laptop or desktop
+(`vth serve --remote`) refuse every `export keys`, `export act` and `export actions` command, and
+the app's bot rules deny them to the app's bots: stop acting from a terminal on the server.
 
 ```text
 $ vth export act revoke --all
@@ -669,12 +673,12 @@ In the terminal a refusal is the command's error, with exit code 5 (2 for `ACT_N
 | `ACT_NOT_GRANTED` | no active grant for the key and account; the key or the grant ended before the confirm; a cancel without `--allow-cancel` |
 | `ACT_NOT_LOCAL` | remote mode, or a client or server address that is not loopback |
 | `ACT_FROM_WEB_PAGE` | the request carries an `Origin` header |
-| `ACT_INVALID` | a value the schema allows but a rule refuses, such as a quantity of 0; a `tif` the grant does not hold (`details.allowed`); an unknown symbol or mixed quote currencies at grant time. In the call log, also input that broke the schema (the client got `-32602`) |
+| `ACT_INVALID` | a value the schema allows but a rule refuses, such as a quantity of 0; a `tif` the grant does not hold (`details.allowed`); at grant time, an unknown symbol, mixed quote currencies, an account without `max_order_value` or a caps currency, or symbols not quoted in the caps currency (`details.field: caps_currency`). In the call log, also input that broke the schema (the client got `-32602`) |
 | `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant (`details.allowed`: the grant's symbols with their most per order) |
 | `ACT_LIMIT` | a grant limit (`details.limit`, `max`, `used`, `asked`) |
-| `ACT_RATE_LIMITED` | a `propose_order` or `propose_cancel` call, a retry too, while the key has 20 or more logged calls in the last 60 seconds |
+| `ACT_RATE_LIMITED` | a `propose_order` or `propose_cancel` call, a retry too, while the key has 20 or more logged calls in the last 60 seconds (your confirms and denies do not count) |
 | `ACT_REQUEST_ID_REUSED` | a `request_id` of this key with another order |
-| `ACT_NOT_FOUND` | an unknown proposal, another key's, or a cancel target that is not a sent order of this key and account |
+| `ACT_NOT_FOUND` | an unknown proposal, another key's, or a cancel target that is not a sent order of this key and account; a revoke of an unknown grant or key |
 | `ACT_STATE` | the proposal is not in the state the action needs, or a second active grant for the key and account |
 | `ACT_CODE_MISMATCH` | the typed code is wrong |
 | `ACT_NEEDS_TERMINAL` | confirm cannot open the terminal |
@@ -768,7 +772,10 @@ and details: [What the acting tools send](#what-the-acting-tools-send) lists all
 * chat text (`chat.sqlite3`), and bot instructions, memory, audit and schedule runs;
 * alpha source and parameters;
 * market data;
-* local file paths.
+* local file paths;
+* the other files of a connector account: the send journal (`*.sends.jsonl`), the fill journal and
+  its state (`*.fills.jsonl`, `*.fills.state.json`), the account trail (`*.events.jsonl`) and the
+  checked-line list (`*.audit-checked.jsonl`). The export does not read them.
 
 ## Limits and errors
 

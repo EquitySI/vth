@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, Bybit's derivatives, and the venue table of the account center ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Its section 14.6, the account trail, is built (CCR-33-7). Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, and Bybit's derivatives ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venue table of the account center (15.5) is built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -35,7 +35,7 @@ order routing across venues; no order entry or credential entry on mobile.
 | D5 | **One vocabulary, `Decimal` everywhere.** Money and quantity are `Decimal` in Python and **strings** in JSON; a `float` is rejected at construction. Datetimes are aware UTC, written `...Z`. Documents use the envelope `{"ok", "schema", "data"}` of [Spec 13](13_CLI.md). |
 | D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
 | D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. Every string that originates at the venue — an error `message`, a venue `code`, an order or request id, an echoed header or any fragment of a request or response payload — is sanitized at the parse boundary before it reaches `details`, a log call, an audit row or an exception; a connector never relies on the message being the only echo. Sanitizing masks every known credential and session value in the string, bounds it and keeps it on one line; a venue `code` that fails its safe shape after masking is `UNKNOWN`, never the raw string. |
-| D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). A breach of `max_order_value`, `max_orders_per_day` or `max_notional_per_day` is `ORDER_CONSTRAINT` with `problems[0].field` naming that cap, the halt file alone is `CONNECTOR_HALTED`, and no venue or service picks a third answer. **The service values every order itself** (CCR-33-3), under the account lock, after `constraints()` and before the first cap, at one trusted price: a BUY LIMIT at its `limit_price`; a SELL LIMIT at `max(limit_price, bid)`; a BUY MARKET at `max(ask, reference_price)`; a SELL MARKET at `max(bid, reference_price)`. The caller's `reference_price` is a floor: it can raise a MARKET order's value, never lower it, and a LIMIT order ignores it. Every order except a BUY LIMIT needs the touch, which the service reads itself (`Connector.quote`, at the service clock); the position mark is never used. A touch is usable when the connector class declares `supports_quote` (else reason `unsupported`), `quote()` returns a `Quote` (`missing`), its symbol equals `constraints.symbol` (`symbol`), bid and ask are finite and positive with `bid < ask` (`inverted`), and it is at most 5 s from the service clock in either direction (`stale`). An unauthenticated dry run reads nothing and reports `missing`. An order with no usable touch is refused before any venue write as `CONNECTOR_CONFIG` with `details.field = "valuation"` and `details.reason`; a dry run shows check `valuation` false. A venue error on the read keeps its code and nothing is sent. That one price feeds the MARKET `min_notional` check (D10), `max_order_value`, `risk.order_value` and through it both daily caps, and the check right before the send. `order_value`, the daily sums and the cap differences are exact (precision 60, `Inexact` and `Rounded` trapped); a result that would round is refused with reason `inexact`. The audit `risk` carries `price`, `price_source` (`limit`, `bid`, `ask` or `reference_price`) and `quote` (`bid`, `ask`, `at`; also when the touch is refused). What a cap bounds: a BUY LIMIT fills at or below its limit; a SELL is valued at its proceeds at the read and a gap or an auction can fill it higher; a BUY MARKET has no upper bound (only level 1 is read, a larger order walks the book, the price can move before the match), so its value is a lower bound of its cost; fees are not in the value; the daily caps add up values, not fills. On binance the touch has no venue time (`bookTicker`), so its age is at most one round trip and cannot be checked. `submit` and `cancel` hold a per-account file lock, `<home>/connectors/locks/<connector>-<account>.lock`, across processes, inside the per-instance `asyncio.Lock` and for the whole call, audit row included; a wait over `lock_wait` (30 s by default, polled every 50 ms) is `CONNECTOR_RATE_LIMITED` with `retry_after` 1, audited, and nothing is sent. The MCP bound of [Spec 38](38_LIVE_EXPORT.md) section 7.4 relies on the BUY LIMIT value above (`qty x limit_price`, no touch, no `reference_price`), so the grant limits and the account caps check one number. **The caps have one currency** (CCR-33-6): each account stores `caps_currency`, 2 to 10 ASCII letters or digits kept upper case (lower case is upper-cased; anything else, a non-ASCII look-alike included, is refused), and `max_order_value`, `max_notional_per_day` and every order value are amounts in it. There is no default and no inference from the venue or the account currency, and `vth connectors enable` needs `--caps-currency` every time it sets the caps. A real submit needs it: when it is missing the order is refused before any venue read as `CONNECTOR_CONFIG` with `details.field = "caps_currency"`. Before valuation the service reads `Connector.instrument(symbol)` and sends only when its `quote` equals `caps_currency` exactly; another currency is `ORDER_CONSTRAINT` with `problems[0].field = "caps_currency"`. Nothing is converted and there is no stablecoin parity: USDT, USDC and USD are three currencies. An answer that is not the `Instrument` of `constraints.symbol` is `CONNECTOR_CONFIG` with `details.field = "instrument"`, and a venue error on the read keeps its code; nothing is sent either way. A dry run shows check `caps_currency`. The stored currency is read again right before the send, and a currency changed or removed meanwhile, by any process, stops the order. The audit `risk` carries `currency`. Account documents are version 2; a version 1 document reads with no caps currency, so an account added before it sends nothing real until it is enabled again with `--caps-currency`, and an older build refuses a version 2 document. |
+| D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). A breach of `max_order_value`, `max_orders_per_day` or `max_notional_per_day` is `ORDER_CONSTRAINT` with `problems[0].field` naming that cap, the halt file alone is `CONNECTOR_HALTED`, and no venue or service picks a third answer. **The service values every order itself** (CCR-33-3), under the account lock, after `constraints()` and before the first cap, at one trusted price: a BUY LIMIT at its `limit_price`; a SELL LIMIT at `max(limit_price, bid)`; a BUY MARKET at `max(ask, reference_price)`; a SELL MARKET at `max(bid, reference_price)`. The caller's `reference_price` is a floor: it can raise a MARKET order's value, never lower it, and a LIMIT order ignores it. Every order except a BUY LIMIT needs the touch, which the service reads itself (`Connector.quote`, at the service clock); the position mark is never used. A touch is usable when the connector class declares `supports_quote` (else reason `unsupported`), `quote()` returns a `Quote` (`missing`), its symbol equals `constraints.symbol` (`symbol`), bid and ask are finite and positive with `bid < ask` (`inverted`), and it is at most 5 s from the service clock in either direction (`stale`). An unauthenticated dry run reads nothing and reports `missing`. An order with no usable touch is refused before any venue write as `CONNECTOR_CONFIG` with `details.field = "valuation"` and `details.reason`; a dry run shows check `valuation` false. A venue error on the read keeps its code and nothing is sent. That one price feeds the MARKET `min_notional` check (D10), `max_order_value`, `risk.order_value` and through it both daily caps, and the check right before the send. `order_value`, the daily sums and the cap differences are exact (precision 60, `Inexact` and `Rounded` trapped); a result that would round is refused with reason `inexact`. The audit `risk` carries `price`, `price_source` (`limit`, `bid`, `ask` or `reference_price`) and `quote` (`bid`, `ask`, `at`; also when the touch is refused). What a cap bounds: a BUY LIMIT fills at or below its limit; a SELL is valued at its proceeds at the read and a gap or an auction can fill it higher; a BUY MARKET has no upper bound (only level 1 is read, a larger order walks the book, the price can move before the match), so its value is a lower bound of its cost; fees are not in the value; the daily caps add up values, not fills. On binance the touch has no venue time (`bookTicker`), so its age is at most one round trip and cannot be checked. `submit` and `cancel` hold a per-account file lock, `<home>/connectors/locks/<stem>.lock` (the account's file stem, section 5.6), across processes, inside the per-instance `asyncio.Lock` and for the whole call, audit row included; a wait over `lock_wait` (30 s by default, polled every 50 ms) is `CONNECTOR_RATE_LIMITED` with `retry_after` 1, audited, and nothing is sent. The MCP bound of [Spec 38](38_LIVE_EXPORT.md) section 7.4 relies on the BUY LIMIT value above (`qty x limit_price`, no touch, no `reference_price`), so the grant limits and the account caps check one number. **The caps have one currency** (CCR-33-6): each account stores `caps_currency`, 2 to 10 ASCII letters or digits kept upper case (lower case is upper-cased; anything else, a non-ASCII look-alike included, is refused), and `max_order_value`, `max_notional_per_day` and every order value are amounts in it. There is no default and no inference from the venue or the account currency, and `vth connectors enable` needs `--caps-currency` every time it sets the caps. A real submit needs it: when it is missing the order is refused before any venue read as `CONNECTOR_CONFIG` with `details.field = "caps_currency"`. Before valuation the service reads `Connector.instrument(symbol)` and sends only when its `quote` equals `caps_currency` exactly; another currency is `ORDER_CONSTRAINT` with `problems[0].field = "caps_currency"`. Nothing is converted and there is no stablecoin parity: USDT, USDC and USD are three currencies. An answer that is not the `Instrument` of `constraints.symbol` is `CONNECTOR_CONFIG` with `details.field = "instrument"`, and a venue error on the read keeps its code; nothing is sent either way. A dry run shows check `caps_currency`. The stored currency is read again right before the send, and a currency changed or removed meanwhile, by any process, stops the order. The audit `risk` carries `currency`. Account documents are version 2; a version 1 document reads with no caps currency, so an account added before it sends nothing real until it is enabled again with `--caps-currency`, and an older build refuses a version 2 document. |
 | D9 | **Idempotency and attribution are mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. A connector binds a submitted `client_order_id` to a venue order only when its own evidence — an echoed venue order id, or exactly one order matching every attribute the venue echoes — identifies exactly one order. When zero or several match, the state is `UNKNOWN` and `cancel` raises `ORDER_UNKNOWN` whose `details.candidates` lists every `client_order_id` the venue cannot tell apart. A command whose target is not proven is never sent. **The service, for every connector, hands one `client_order_id` to the connector at most once** (CCR-33-5, section 5.6): it records the id in the account's send journal, on disk, before `connector.submit`; a later repeat is answered from the audit without a venue call (`duplicate: true`), `ORDER_UNKNOWN` when the first send has no recorded acknowledgement, or `ORDER_DUPLICATE` for another order. Its reach is one home and one `<connector>:<account>` name. |
 | D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. A `MARKET` order has no limit price, so its `min_notional` is checked against `qty x` the trusted price of D8 (the touch side, or the caller's higher `reference_price`, a `Decimal`, never a float); without a trusted price the check is reported not-applicable, never silently satisfied, and the service refuses the order on check `valuation`. |
 | D11 | **CLI first.** `vth connectors ...` is the agent surface; the API wraps the same service; the TUI, web and desktop clients read it; mobile is read-only. MCP may propose orders and cancels ([Spec 38](38_LIVE_EXPORT.md) section 7.4); only `vth export actions confirm`, in a terminal, sends them, through this service. |
@@ -201,8 +201,23 @@ Every venue status maps into the eight `OrderStatus` values. An unmapped or ambi
 
 ### 5.6 One send per id: the send journal (D9, CCR-33-5)
 
+**File names.** Every file of one account `<connector>:<account>` under `<home>/connectors` (the
+credential document, the halt file, the send journal, the order audit, the checked-line list, the
+account trail, the fill journal and its state, and the account and fill locks under `locks/`) is
+named `<stem><suffix>` (`connectors/account_files.py`). The stem is the connector id and the
+account id, each with every byte outside `a-z`, `0-9` and `_` written as `%XX` (upper-case hex),
+joined by `-`; a stem longer than 180 characters keeps its first 100, then `%%` and the SHA-256 of
+the whole stem. So two accounts never share a name, also on a case-insensitive file system, and a
+name never leaves the folder. An account whose ids hold only `a-z`, `0-9` and `_` keeps the name
+`<connector>-<account>`. Building `ConnectorService` moves the files an account had under
+`<connector>-<account>` to its stem, under the account's earlier and current locks, keeping content
+and mode and replacing no file; it moves nothing and refuses with `CONNECTOR_CONFIG` when two
+accounts had one earlier name or a new name is already taken, and adding an account is refused while
+files of no account carry its earlier name. The execution journal of
+[Spec 35](35_EXECUTION_MODEL.md) keeps `<connector>-<account>.exec.jsonl`.
+
 `ConnectorService.submit` holds the account lock (D8) for the whole call. After every guard check
-and the check right before the send, it reads `<home>/connectors/<connector>-<account>.sends.jsonl`
+and the check right before the send, it reads `<home>/connectors/<stem>.sends.jsonl`
 (0600) and, when the id is not in it, appends one line and `fsync`s the file (and the folder when
 the file is new) before `connector.submit` runs. A line is
 `{"v": 1, "client_order_id", "at", "order_value", "request"}`: `v` is the integer 1, `at` the
@@ -262,16 +277,23 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
     band) and any error of the venue reads before the order (instrument, price band, account,
     loan package). A 401 or 403 on the order request itself is also `CONNECTOR_AUTH_REQUIRED`, but
     that request reached the venue.
-  A retry of the same intent under a new id counts toward the daily caps a second time (accepted
-  by the decision on #307).
+  The person reconciles at the venue first, and sends the intent again under a new id only once
+  `open_orders` and `fills_since` show no order for the old one; that retry counts toward the daily
+  caps a second time (accepted by the decision on #307). Every message of an error whose outcome
+  may be unknown ends with this step (`connectors/reconcile_text.py`): "Reconcile at <venue> with
+  open_orders and fills_since before using a new id." So do a timeout or a transport error of a
+  `dnse` request, a 5xx answer to a `dnse` submit or cancel, a `dnse` refusal of the trading token
+  (expired, or a 401 or 403 on the order request) and a failed venue call of the service after the
+  send.
 - **A normal DNSE flow uses up an id.** The trading token lives 8 hours in the process that
   entered the OTP. When it has expired, the service guard still sees a signed-in connector, so the
   first real submit after the expiry reserves its id and `dnse` refuses it with
   `CONNECTOR_AUTH_REQUIRED` before any request leaves (no order request, no OTP email). That
   refusal sets the `otp` step pending, so later submits are refused by the guard before any
-  reservation. The person signs in again with a new OTP, reconciles at the venue, and only after
-  confirming that no order exists for that id sends the intent under a new id, which counts toward
-  the daily caps again. The same id is `ORDER_UNKNOWN` for ever. An execution run stops
+  reservation. Its message says so: "the DNSE trading token expired after 8 hours. Complete the otp
+  step, then reconcile at DNSE with open_orders and fills_since before using a new id." The person
+  signs in again with a new OTP, reconciles at the venue, and only after confirming that no order
+  exists for that id sends the intent under a new id, which counts toward the daily caps again. The same id is `ORDER_UNKNOWN` for ever. An execution run stops
   (`STOPPED`) at that child, and a rerun of the same parent stops on the same id with
   `ORDER_UNKNOWN`: that parent cannot continue, only a new parent id after reconciling. `live run`
   reports the refusal in `errors` and stops; a repeat on the same bar gets `ORDER_UNKNOWN` for that
@@ -280,7 +302,15 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   complete entry of this shape (an `at` that is not a real time in that format, a negative
   `order_value`), a version other than 1, or a last line without its newline stops
   every real submit of the account with `CONNECTOR_CONFIG`, `details.field = "send_journal"`, and
-  nothing is sent; a dry run shows check `send_journal` false. An append happens only after a clean
+  nothing is sent; a dry run shows check `send_journal` false.
+- **Missing journal.** A journal is started only on an account whose audit shows no send. When the
+  journal is missing or empty and the order audit of the same account holds a `submit` row with
+  `sent: true`, a real submit is `CONNECTOR_SEND_JOURNAL_MISSING` (`SendJournalMissing`, a
+  `CONNECTOR_CONFIG` subclass), `details.field = "send_journal"`, with `journal` and `audit` (the
+  file names), `state` (`missing` or `empty`) and `sent_rows`. Nothing is created and nothing is
+  sent: a new journal would not hold the ids and the daily counts of the lost lines. Halt the
+  account, then restore the journal from a copy, or reconcile and write one line per sent order back
+  by hand (**Recovery** below). Keep the audit as it is. An append happens only after a clean
   read under the lock and checks the last byte again, so it never joins a partial line. A lock held
   longer than `lock_wait` stays `CONNECTOR_RATE_LIMITED`; the operating system frees the lock of a
   crashed holder. Cancel, `open_orders`, `fills_since` and the other reads do not use the journal
@@ -310,7 +340,7 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   notional cap then refuses for that day. A line of an unknown version means a newer release wrote
   it: run that release. Resume the account when the file reads cleanly.
 - **Damaged audit** (CAP-06). A home from before the journal holds its sent ids only in the audit,
-  so the service reads `<connector>-<account>.orders.jsonl` strictly before a real send: a line is
+  so the service reads `<stem>.orders.jsonl` strictly before a real send: a line is
   damaged when it is not one complete row (not UTF-8, not one JSON object, a duplicate key, `NaN`,
   an `action` other than `submit` or `cancel`, a `client_order_id` or `at` that is not a string, a
   `sent` or `dry_run` that is not a boolean); an empty line is neither. A complete row joined to the
@@ -333,7 +363,7 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   - **Clearing it, by hand.** Never edit, empty or delete an audit or journal line. Halt the
     account, reconcile with `open_orders` and `fills_since` (the orders a damaged line may hold,
     including any id still readable in it), then add one line per damaged line to
-    `<home>/connectors/<connector>-<account>.audit-checked.jsonl`: `{"v": 1, "line": <number>,
+    `<home>/connectors/<stem>.audit-checked.jsonl`: `{"v": 1, "line": <number>,
     "sha256": "<64 lowercase hex>"}`, with an optional string `"note"`, and resume. Only a line with
     exactly these keys and types and a match on both the number and the hash stops that damaged line
     from blocking; any other line in the file (another shape, a duplicate key, other keys, a cut
@@ -367,7 +397,7 @@ runtime's reconciles, `vth connectors fills`, the HTTP route, the web panel). No
 is sent anywhere, and nothing reads it to decide an order.
 
 - **Files**, in `<home>/connectors/`, mode 0600, folders 0700:
-  - `<connector>-<account>.fills.jsonl`, append-only, one line per `fill_id`:
+  - `<stem>.fills.jsonl`, append-only, one line per `fill_id`:
     `{"v": 1, "fill_id", "client_order_id", "symbol", "side", "qty", "price", "fee",
     "fee_currency", "at", "read_at"}`. The line is built from these named fields of `Fill.to_dict()`,
     so money is the venue page's decimal string (never a float), `at` is the venue's fill time and
@@ -375,12 +405,12 @@ is sent anywhere, and nothing reads it to decide an order.
     one write and one `fsync` (and the folder's `fsync` when the file is new). A fill id already in
     the file is not written again: the first line is kept. A journal that is a symbolic link or not
     a regular file is not written.
-  - `<connector>-<account>.fills.state.json`, replaced atomically after the lines are on disk:
+  - `<stem>.fills.state.json`, replaced atomically after the lines are on disk:
     `{"v": 1, "cursor", "anchor", "since", "read_through", "bytes", "sha256", "excused"}`:
     `bytes` and `sha256` are the length and SHA-256 of the journal's first bytes when the state was
     written (whole lines), and `excused` the offsets of cut lines this code ended with a newline
     before an append (a write cut by a crash).
-  - `locks/<connector>-<account>.fills-lock`, apart from the account lock (section 5.6), so a read
+  - `locks/<stem>.fills-lock`, apart from the account lock (section 5.6), so a read
     never waits for a submit. Its suffix is not `.lock`, so no account name can share it.
 - **Reader.** A line that is not complete JSON of this shape (a cut last line, another version,
   a float, an unknown side) is skipped and counted as unreadable. Its fill is not known, so the next
@@ -467,17 +497,22 @@ and API report `error.code`, not the class name.
 | `ConnectorNotFound` | `CONNECTOR_NOT_FOUND` | 1 | 422 | `connector_id`, `known` |
 | `ConnectorEnvironmentUnavailable` | `CONNECTOR_ENVIRONMENT_UNAVAILABLE` | 1 | 422 | `connector_id`, `environment`, `served`, `install` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 5) |
 | `ConnectorConfigError` | `CONNECTOR_CONFIG` | 1 | 422 | `field` |
+| `SendJournalMissing` (a `ConnectorConfigError`) | `CONNECTOR_SEND_JOURNAL_MISSING` | 1 | 422 | `field` (`send_journal`), `journal`, `audit`, `state` (`missing` or `empty`), `sent_rows` (section 5.6) |
 | `AuthRequired` | `CONNECTOR_AUTH_REQUIRED` | 1 | 401 | `step` = the pending `AuthStep` |
 | `AuthFailed` | `CONNECTOR_AUTH_FAILED` | 1 | 422 | secret-free message |
 | `ChallengeExpired` | `CONNECTOR_CHALLENGE_EXPIRED` | 1 | 401 | - |
+| `ResendUnsupported` (`auth.py`) | `RESEND_UNSUPPORTED` | 1 | 422 | `step`; `connectors auth --resend` on a step whose venue sends no code on request |
 | `RateLimited` | `CONNECTOR_RATE_LIMITED` | 5 | 429 + `Retry-After` | `retry_after` seconds |
 | `OrderRejected` | `ORDER_REJECTED` | 1 | 422 | `venue_code`, `retryable` |
 | `DuplicateOrder` | `ORDER_DUPLICATE` | 1 | 422 | `client_order_id` |
 | `ConstraintViolation` | `ORDER_CONSTRAINT` | 1 | 422 | `problems`: `[{"field","message"}]` |
 | `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` |
 | `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
-| `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`; reconcile with `open_orders` / `fills_since` |
+| `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`, and `candidates` on a cancel the venue cannot attribute (D9); reconcile with `open_orders` / `fills_since` before using a new id (section 5.6) |
 | `CallerGone` | `CANCELLED` | 4 | 422 (no caller is left to read it) | `client_order_id`; nothing was sent and the id is free (section 5.6) |
+
+`ConnectorError` itself (`CONNECTOR_ERROR`, exit 1, 422) is the base class; no connector raises it
+directly.
 
 Exit code 5 means "retryable": exit 3 keeps meaning "a check failed" and 4 "cancelled"
 ([docs/cli/01_conventions.md](../docs/cli/01_conventions.md) section 5). A message says what is wrong and
@@ -602,16 +637,18 @@ the base class default looks the symbol up in `instruments()`, and the fake, bin
 bybit override it with their per-symbol read (cached on binance, okx and bybit; one signed
 `GET /market/instruments?symbol=` on dnse). `CONTRACT_REVISION` stays 2, as for `quote` (C18).
 
-## 10. CLI and API surfaces (built by later cards)
+## 10. CLI and API surfaces (built)
 
 ```
-vth connectors list | show <id> | add | accounts | auth | enable | disable | halt | resume
-vth connectors doctor | account | instruments | submit | cancel | orders | fills
+vth connectors list | show <id> | add | remove | accounts | auth | enable | disable | halt | resume
+vth connectors doctor | account | positions | instruments | submit | cancel | orders | fills | log
+vth connectors venues | test <id>
 vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--dry-run|--live]
 ```
 
 Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
-`.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `vt.live.run.v1`.
+`.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `.change.v1`,
+`.positions.v1`, `.log.v1`, `.venues.v1`, `.test.v1`, `vt.live.run.v1`.
 The list, show and doctor documents carry the additive `halves` field (C17,
 [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); no existing key changes. `vth connectors show <id>`
 prints one line per half, and `doctor` gains a `half` check naming the module that answered.
@@ -628,11 +665,11 @@ on the gateway).
 
 `vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `vth signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. The decision bar, including the default newest one, must be within `2 x interval` of `clock()`; the run's own sizing and local notional checks use that bar's close as the reference price, which the report records on every intent and order. The close reaches `ConnectorService.submit` as `reference_price`, a floor only: the service values each MARKET order at the venue touch (D8), `orders[].order_value` is that value, an order without a usable touch is refused and stops a real run, and a venue fill may differ from either. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a missing or non-finite/not-positive `--max-order-value`, and a decision bar older than `2 x interval`; the connector service remains the only live guard (D8, C7), so a refused halt, `live_enabled` or account cap is reported in `errors` at submit, never by a second command check. It writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`.
 
-**Strategy versions** (planned, [Spec 40](40_STRATEGIES.md) section 10): `--strategy NAME@V`, in
+**Strategy versions** (built, [Spec 40](40_STRATEGIES.md) section 10): `--strategy NAME@V`, in
 place of `--alpha`, decides with a saved version. On an account with an assigned version, `live run`
 decides with that version and refuses `--alpha`, and with `--live` it refuses a `--strategy` that is
-not the active one. `vt.live.run.v1` gains `strategy` and `members` (each member's weighted targets),
-and each decision is a row of `strategy_decisions`. The guard stays in `ConnectorService` (14.4, rule
+not the active one. `vt.live.run.v1` gains `strategy`, `members` (each member's weighted targets)
+and `switch_deferred`, and each decision is a row of `strategy_decisions`. The guard stays in `ConnectorService` (14.4, rule
 3).
 
 ### 10.2 `vth live drift` (read only)
@@ -641,7 +678,7 @@ and each decision is a row of `strategy_decisions`. The guard stays in `Connecto
 compares the decision price of each real order with the venue touch at submit and writes
 `vt.live.drift.v1` with `{account, since, threshold_bps, audit_found, paper_found, alert, summary,
 outcomes, fills, symbols, orders, notes, at}`. It reads three stores and changes none: the order audit
-`<home>/connectors/<connector>-<account>.orders.jsonl` (D8), the fill journal of section 5.7 (read
+`<home>/connectors/<stem>.orders.jsonl` (D8), the fill journal of section 5.7 (read
 without its lock, through `FillJournal.read` and `state`) and the paper state (`paper.sqlite3`,
 opened with SQLite `mode=ro`, never through the paper engine's connection, which creates the schema).
 It builds no `ConnectorService`, reads no credential and calls no venue. A missing audit or paper file
@@ -751,16 +788,16 @@ Five venues have a live half; none has been proven against a real venue.
 | DNSE OpenAPI (`dnse`) | Vietnam equities | the UAT host | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
 | SSI FastConnect (`ssi`) | Vietnam equities | none: the venue publishes no test host | yes, LIVE only | consumer id, secret and RSA key, then a second factor that issues an 8-hour token | recorded fixtures only |
 
-Sources: `KNOWN_HALVES` in `vector_trading/connectors/venues/__init__.py`, the core sandbox halves in
+Sources: `KNOWN_LIVE` in `vector_trading/connectors/venues/__init__.py`, the core sandbox halves in
 `vector_trading/connectors/venues/`, and the venue table of the connector package, which states that
 no venue has run against a real account and that its suites replay recorded responses through a mock
 transport with no network test.
 
-When [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md) is built ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)
-section 12), each sandbox half becomes its own connector, `<venue>-sandbox` (`binance-sandbox`,
-`okx-sandbox`, `bybit-sandbox`, `dnse-sandbox`), and the venue id names the live connector only.
-Step 1 of 14.3 then runs on the sandbox connectors, and step 2 adds new accounts on the live
-connectors: no sandbox account is ever turned into a live one.
+[D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md) is built ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section
+12): each sandbox half is its own connector, `<venue>-sandbox` (`binance-sandbox`, `okx-sandbox`,
+`bybit-sandbox`, `dnse-sandbox`), and the venue id names the live connector only. Step 1 of 14.3
+runs on the sandbox connectors, and step 2 adds new accounts on the live connectors: no sandbox
+account is ever turned into a live one.
 
 ### 14.2 What is missing
 
@@ -805,7 +842,7 @@ the live half in the package).
 4. **Paper first.** An alpha goes live only with the parameters and profile it ran with in paper
    trading, after at least 100 decided bars there, and after a person read its paper report; a venue
    goes live only after its sandbox proof (step 1). The live session of step 3 checks the paper
-   evidence itself and refuses to start without it. For a strategy version (planned,
+   evidence itself and refuses to start without it. For a strategy version (built,
    [Spec 40](40_STRATEGIES.md) section 10.3) the gates of the assignment apply this rule, with one
    departure: a refit of a version that passed it needs a shadow stage of 5 matching dry-run decisions
    instead of a new paper stage, because 100 daily bars would keep an account on weights older than
@@ -854,7 +891,7 @@ The Logs view ([Spec 16](16_WEB_UI.md) section 18.43) shows what happened to an 
 it. The order audit already holds the orders; the account events have no record today
 (`ConnectorService.halt`, `resume`, `enable_live` and `disable` only log).
 
-- **Events file.** `<home>/connectors/<connector>-<account>.events.jsonl`, `0600`, one JSON object a
+- **Events file.** `<home>/connectors/<stem>.events.jsonl`, `0600`, one JSON object a
   line, appended by `ConnectorService` under the account's file lock: `{"v": 1, "at": "<UTC>",
   "kind": "halt" | "resume" | "enable" | "disable" | "sign_in", "actor": "<actor>", "reason": "<text>"
   | null}`. `halt` carries its reason; `enable` adds `"caps": {"max_order_value", "max_orders_per_day",
@@ -1032,7 +1069,8 @@ Rules 1 to 8 of 14.4 apply to every venue. In addition:
 
 ### 15.5 The venue table
 
-`venues.VENUES` (new, data in vth) has one row per venue, with these fields:
+Built (`connectors/venues/table.py`). `venues.VENUES`, data in vth, has one row per venue, with these
+fields:
 - `venue`, `name`, `group` (`stock_brokers` or `crypto_exchanges`) and `region`;
 - `sandbox`: the sandbox connector id, or `null`;
 - `live`: the live connector id;
@@ -1040,8 +1078,8 @@ Rules 1 to 8 of 14.4 apply to every venue. In addition:
 - `capabilities`: `spot`, `perpetual`, `margin` and `short`, each `yes` (Built or v1 in 15.2), `later` or `no`;
 - `market_data`: the vth source id or `null`, and `public`.
 
-The card that builds the account center adds all ten rows, the planned venues with `state: planned`, and
-each venue's card sets its own row to `built`. `vth connectors list` returns the table as an additive
+It holds all ten rows, the planned venues with `state: planned`; each venue's card sets its own row
+to `built`. `vth connectors list` returns the table as an additive
 `venues` array of `vt.connectors.list.v1`. The account center and the phone read it with commands they
 may already call ([Spec 30](30_MOBILE_REMOTE.md) section 4.1), so no new command reaches the phone.
 

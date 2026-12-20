@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is planned, not built: sandbox connectors become their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and section 12.7 adds the sandbox connectors of the new venues ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is built: sandbox connectors are their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-3). Its section 12.7, the sandbox connectors of the new venues ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)), is planned, not built. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/venues/` (`__init__.py`, `<venue>/{wire,base,sandbox,testing}.py`, `<venue>/fixtures/`), `docs/venue-template/`, `scripts/render_venue_template.py` |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D3 (replaced by D13), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (the carve-out widens to sandbox halves) |
@@ -385,13 +385,12 @@ Checklist:
   `CONTRACT_REVISION` is `CONNECTOR_CONFIG` naming the package.
 - [ ] `make check` stays network-free.
 
-## 12. Sandbox connectors are their own connectors (planned, issue #583)
+## 12. Sandbox connectors are their own connectors (built, issue #583)
 
-> Planned ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It replaces the "same id" rule of
-> D13 (section 2.1) and, for venue connectors, D6 of [Spec 33](33_LIVE_CONNECTORS.md) (the environment
-> becomes a property of the connector, not a choice of the account). Sections 1 to 11 describe what
-> runs until the build card lands; that card updates sections 2, 4, 5 and 9 and Spec 33 sections 1, 6
-> and 13 in the same pull request, with the CCR of section 11.
+> Built ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), CCR-34-3). It replaces the "same id" rule of
+> D13 (section 2.1) and, for venue connectors, D6 of [Spec 33](33_LIVE_CONNECTORS.md): the
+> environment is a property of the connector, not a choice of the account. Where sections 1 to 11
+> still speak of one id with two halves, this section holds. Section 12.7 is planned, not built.
 
 ### 12.1 The split
 
@@ -511,6 +510,8 @@ needs a new name.
 - `tests/cli/test_connectors.py`: `kind`, `venue`, `installed` in `list` and `show`; `tests/python/test_connector_registry.py`: the id rule at registration.
 
 ### 12.7 The venues of D-116
+
+> Planned, not built: no connector of these venues exists yet.
 
 [D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md) adds venues on the same split ([Spec 33](33_LIVE_CONNECTORS.md)
 section 15):
