@@ -230,8 +230,8 @@ function open(address = "/research/alphas", over: Partial<Pc> = {}) {
 /** The text of a cell with its non-breaking spaces as plain ones. */
 const text = (value: string | null) => (value ?? "").replace(/[  ]/g, " ");
 const address = () => screen.getByTestId("address").textContent;
-const table = () => screen.findByRole("region", { name: "Alphas" });
-const rowOf = async (name: string) => within(await table()).getByText(name, { selector: "p, span, div" }).closest("tr") as HTMLElement;
+const table = () => screen.findByRole("table", { name: "Alphas" });
+const rowOf = async (name: string) => within(await table()).getByRole("button", { name: `Open alpha ${name}` }).closest("tr") as HTMLElement;
 const cells = (line: HTMLElement) => [...line.querySelectorAll("td")].map((cell) => text(cell.textContent));
 const dialog = () => screen.findByRole("dialog");
 
@@ -250,11 +250,15 @@ describe("the library and the metrics of each latest run", () => {
   it("reads `alphas library` once and draws every alpha, the ones that do not load too", async () => {
     open();
     await table();
-    expect(callsOf("alphas library")[0]).toEqual(["alphas", "library"]);
+    // The period of the address (the last 7 days unless it says otherwise): each row holds the runs inside it.
+    const [first] = callsOf("alphas library");
+    expect(first?.slice(0, 3)).toEqual(["alphas", "library", "--since"]);
+    expect(first?.[3]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(first).toHaveLength(4);
     for (const name of ["mom_demo", "rev_demo", "nulls_demo", "fresh_demo", "uni_demo", "broken_demo"]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
-    expect(screen.getByText(/^6 alphas, 4 with a backtest\./)).toBeInTheDocument();
+    expect(screen.getByText(/^6 alphas, 4 with a backtest\. Runs of the last 7 days\./)).toBeInTheDocument();
   });
 
   it("shows the five items of the metrics line of the latest run, and a dash for a null, never 0", async () => {
@@ -262,8 +266,11 @@ describe("the library and the metrics of each latest run", () => {
     const full = cells(await rowOf("mom_demo"));
     const at = full.indexOf("+18.3 %");
     expect(full.slice(at, at + 5)).toEqual(["+18.3 %", "1.42", "-9.1 %", "0.42 % / 12.3x", "54 % of 132"]);
-    const empty = cells(await rowOf("nulls_demo"));
-    expect(empty.slice(at, at + 5)).toEqual(["-No trades", "-No trades", "-No trades", "- / -No trades", "-No trades"]);
+    const nulls = await rowOf("nulls_demo");
+    const empty = cells(nulls);
+    expect(empty.slice(at, at + 5)).toEqual(["-", "-", "-", "- / -", "-"]);
+    // A dash says why on hover.
+    expect(within(nulls).getAllByTitle("No trades").length).toBeGreaterThan(0);
   });
 
   it("says No backtest for an alpha with none, and puts the load error of a file in place of its numbers", async () => {
@@ -315,11 +322,11 @@ describe("search and sort live in the address", () => {
   it("writes a search to the address, narrows the rows and counts them", async () => {
     open();
     await table();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search alphas" }), { target: { value: "rev" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search alphas" }), { target: { value: "rev" } });
     await waitFor(() => expect(address()).toBe("/research/alphas?q=rev"), { timeout: 4000 });
     expect(screen.queryByText("mom_demo")).toBeNull();
     expect(screen.getByText("rev_demo")).toBeInTheDocument();
-    expect(screen.getByText(/^1 alpha match, of 6, 4 with a backtest\./)).toBeInTheDocument();
+    expect(screen.getByText(/^1 of 6 alphas match, 4 with a backtest\./)).toBeInTheDocument();
   });
 
   it("sorts by a column, turns it on a second press, and leaves the default out of the address", async () => {
@@ -327,7 +334,7 @@ describe("search and sort live in the address", () => {
     const region = await table();
     fireEvent.click(within(region).getByRole("button", { name: /^Sharpe/ }));
     await waitFor(() => expect(address()).toBe("/research/alphas?sort=sharpe_ratio&dir=desc"), { timeout: 4000 });
-    const names = () => [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("p, span")?.textContent);
+    const names = () => [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("th button")?.textContent);
     expect(names().slice(0, 2)).toEqual(["mom_demo", "uni_demo"]);
     fireEvent.click(within(region).getByRole("button", { name: /^Sharpe/ }));
     await waitFor(() => expect(address()).toBe("/research/alphas?sort=sharpe_ratio"), { timeout: 4000 });
@@ -338,14 +345,25 @@ describe("search and sort live in the address", () => {
   it("opens an address with a search and a sort as it was, and keeps an alpha with no backtest last either way", async () => {
     open("/research/alphas?q=demo&sort=total_return&dir=desc");
     const region = await table();
-    expect((screen.getByRole("textbox", { name: "Search alphas" }) as HTMLInputElement).value).toBe("demo");
-    const names = [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("p, span")?.textContent);
+    expect((screen.getByRole("searchbox", { name: "Search alphas" }) as HTMLInputElement).value).toBe("demo");
+    const names = [...region.querySelectorAll("tbody tr")].map((line) => line.querySelector("th button")?.textContent);
     expect(names).toEqual(["mom_demo", "uni_demo", "rev_demo", "broken_demo", "fresh_demo", "nulls_demo"]);
   });
 
   it("reads and writes the view in the address without a mock: the place and the address of the model agree", () => {
     const place = alphasPlaceOf(new URLSearchParams("q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z"));
-    expect(place).toEqual({ query: "a", sort: { key: "runs", asc: false }, tab: "pool", open: "z", pool: ["x", "y"] });
+    expect(place).toEqual({
+      query: "a",
+      sort: { key: "runs", asc: false },
+      tab: "pool",
+      open: "z",
+      pool: ["x", "y"],
+      state: null,
+      tags: [],
+      page: 1,
+      size: 20,
+      period: { kind: "quick", id: "7d" },
+    });
     expect(alphasAddressOf(place)).toBe("/research/alphas?q=a&sort=runs&dir=desc&view=pool&pool=x,y&alpha=z");
     expect(alphasAddressOf(initialAlphasModel())).toBe("/research/alphas");
     const items = LIBRARY.map((r) => libraryRowOf(r as never));
@@ -390,8 +408,10 @@ describe("ticking alphas for the pool", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha mom_demo for the pool" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Tick alpha rev_demo for the pool" }));
     await waitFor(() => expect(address()).toBe("/research/alphas?pool=mom_demo,rev_demo"), { timeout: 4000 });
-    expect(screen.getByText("2 of 40 ticked for the pool")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear ticks" }));
+    const ticked = screen.getByRole("toolbar", { name: "Selected rows" });
+    expect(within(ticked).getByText("2 selected")).toBeInTheDocument();
+    expect(within(ticked).getByText("Ticked for the pool, at most 40.")).toBeInTheDocument();
+    fireEvent.click(within(ticked).getByRole("button", { name: /^Clear/ }));
     await waitFor(() => expect(address()).toBe("/research/alphas"), { timeout: 4000 });
   });
 
@@ -502,11 +522,12 @@ describe("loading, updating and errors", () => {
   it("draws the loading parts of the library with their names on the first read, then the rows", async () => {
     let release = (): void => undefined;
     open("/research/alphas", { gates: { "alphas library": () => new Promise<void>((resolve) => (release = resolve)) } });
-    expect(await screen.findByRole("status", { name: "Loading the alphas" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Loading the search" })).toBeInTheDocument();
+    const busy = await screen.findByRole("table", { name: "Alphas" });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Loading the alphas")).toBeInTheDocument();
     release();
-    await table();
-    expect(screen.queryByRole("status", { name: "Loading the alphas" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("table", { name: "Alphas" })).not.toHaveAttribute("aria-busy"));
+    expect(screen.getByRole("button", { name: "Open alpha mom_demo" })).toBeInTheDocument();
   });
 
   it("draws the detail's figures and chart as loading parts with their names, then the alpha", async () => {

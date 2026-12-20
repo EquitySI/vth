@@ -192,13 +192,13 @@ describe("the period of Research in the tabs", () => {
     expect(href("Profiles")).toBe("/research/profiles");
   });
 
-  it("draws the period picker at the end of the actions of Summary, Runs, Optimize and Strategies only", () => {
+  it("draws the period picker at the end of the actions of Summary, Alphas, Runs, Optimize and Strategies only", () => {
     for (const [address, shown] of [
       ["/research/summary", true],
       ["/research/runs", true],
       ["/research/optimize", true],
       ["/research/strategies", true],
-      ["/research/alphas", false],
+      ["/research/alphas", true],
       ["/research/datasets", false],
       ["/research/runs/r_1", false],
       ["/live/accounts", false],

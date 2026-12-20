@@ -2,50 +2,59 @@ import type { ReactNode } from "react";
 import type { LibraryRow, LibraryView } from "../../design/contract/alphas";
 import type { ScreenState } from "../../design/contract/common";
 import {
-  Badge,
   Button,
+  CellLine,
+  CellLink,
+  CellText,
+  DataTable,
   EmptyState,
   ListDetail,
+  ListToolbar,
   Notice,
   PaneProvider,
   Screen,
-  Skeleton,
+  Segmented,
   Spinner,
   Stack,
-  Switch,
-  Table,
-  Tabs,
+  StatusChip,
   Text,
-  TextField,
-  Toolbar,
+  periodSentence,
+  useColumnChoice,
   useDevice,
-  type Column,
+  type DataColumn,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount, plural } from "../shared/format";
 import {
   MARK_WORD,
   POOL_LIMIT,
+  SORT_CHOICES,
+  STATE_CHOICES,
+  TABLE_PAGE_SIZES,
   counts,
   hasQuery,
   loadErrors,
-  pageSizeOf,
+  pageRows,
+  sortChoiceOf,
+  tagsOf,
   visibleRows,
+  type AlphaState,
   type AlphasMark,
   type AlphasModel,
   type AlphasSort,
   type AlphasTab,
 } from "./alphasModel";
-import { metricColumns } from "../runs/metricColumns";
 import { AppAlphas } from "./AppAlphas";
+import { listMetricColumns } from "./listColumns";
 import { paramsLine } from "./format";
 import { ErrorText } from "./parts";
 import { datasetsShort } from "../universe-shared/resolve";
 
-// S-04: the Alpha library (Spec 16 section 18.4). A pure view of its state: the PC adds the Library | Pool
-// tabs, the ticks for the pool, the auto-eval switch and New alpha; a tablet shows the alpha it opened beside
-// the list; a phone opens an alpha as its own screen. The alpha's own screen is passed in as `detail`. The phone
-// and tablet draw their list in AppAlphas.
+// S-04: the Alpha library (Spec 16 section 18.4). A pure view of its state. On the PC: the list pattern, with the Library |
+// Pool switch, search, Filter, Sort, Columns, the auto-eval switch under View, the ticks for the pool as a selection, a
+// row menu and a footer with the page size; each row holds the runs of the period of the address. A tablet shows the
+// alpha it opened beside the list; a phone opens an alpha as its own screen. The phone and tablet draw their list in
+// AppAlphas.
 
 export interface AlphasViewProps {
   state: ScreenState<LibraryView>;
@@ -57,6 +66,8 @@ export interface AlphasViewProps {
   detail?: ReactNode;
   /** The Pool tab (PC). */
   pool?: ReactNode;
+  /** The gallery draws the menu of this alpha's row open. */
+  menuOpen?: string | undefined;
   onQuery: (value: string) => void;
   onSortColumn: (key: string) => void;
   onSortBy: (sort: AlphasSort) => void;
@@ -64,10 +75,14 @@ export interface AlphasViewProps {
   onTogglePool: (name: string) => void;
   onClearPool: () => void;
   onTab: (tab: AlphasTab) => void;
+  onFilter: (filters: { state?: AlphaState | null; tags?: string[] }) => void;
+  onClearFilters: () => void;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
   onOpen: (name: string) => void;
   onAutoEval: (enabled: boolean) => void;
   onRetry: () => void;
-  /** Go to an address of this app: Alpha Studio, New alpha. */
+  /** Go to an address of this app: a run list, New alpha. */
   onAddress: (address: string) => void;
 }
 
@@ -104,7 +119,7 @@ function AlphasList(props: AlphasViewProps) {
       ? state.status === "loading"
         ? "Loading the alphas"
         : data && state.status !== "empty"
-          ? `${summary(data.items, model)}. Updated ${formatAgo(state.fetched_at, now)}.`
+          ? `${summary(data.items, model)}. Runs of the ${periodSentence(model.period)}. Updated ${formatAgo(state.fetched_at, now)}.`
           : undefined
       : "The correlation of the alphas ticked in the Library";
   const aside = (
@@ -114,92 +129,108 @@ function AlphasList(props: AlphasViewProps) {
     </>
   );
 
-  const library = <LibraryPanel {...props} />;
   return (
     <Screen title="Alphas" {...(subtitle ? { subtitle } : {})} aside={aside}>
-      <Tabs
-        label="Alphas"
-        tabs={[
-          { id: "library", label: "Library", ...(data ? { count: data.items.length } : {}) },
-          { id: "pool", label: "Pool", ...(model.pool.length > 0 ? { count: model.pool.length } : {}) },
-        ]}
-        active={model.tab}
-        onSelect={(id) => props.onTab(id === "pool" ? "pool" : "library")}
-      >
-        {model.tab === "pool" ? (props.pool ?? null) : library}
-      </Tabs>
+      {model.tab === "pool" ? (
+        <>
+          <ListToolbar label="Alphas" lead={<TabSwitch {...props} />} />
+          {props.pool ?? null}
+        </>
+      ) : (
+        <LibraryPanel {...props} />
+      )}
       {props.detail}
     </Screen>
+  );
+}
+
+/** Library | Pool: a small segmented control at the start of the toolbar, not a second row of tabs. */
+function TabSwitch(props: AlphasViewProps) {
+  const { model } = props;
+  return (
+    <Segmented
+      label="Alphas view"
+      size="sm"
+      value={model.tab}
+      options={[
+        { value: "library", label: "Library" },
+        { value: "pool", label: "Pool" },
+      ]}
+      onChange={(value) => props.onTab(value === "pool" ? "pool" : "library")}
+    />
   );
 }
 
 /** "7 alphas, 6 with a backtest": what the library holds, or how much of it a search leaves. */
 export function summary(items: readonly LibraryRow[], model: AlphasModel): string {
   const { alphas, withRuns } = counts(items);
-  const found = hasQuery(model) ? `${plural(visibleRows(items, model).matching, "alpha")} match, of ${formatCount(alphas)}` : plural(alphas, "alpha");
+  const found = hasQuery(model) ? `${formatCount(visibleRows(items, model).matching)} of ${formatCount(alphas)} alphas match` : plural(alphas, "alpha");
   return `${found}, ${formatCount(withRuns)} with a backtest`;
 }
 
 function LibraryPanel(props: AlphasViewProps) {
   const { state, onRetry } = props;
   const loaded = state.data;
-  if (state.status === "loading") {
-    return (
-      <Stack gap={3}>
-        <Skeleton label="Loading the search" shape="rows" rows={1} />
-        <Skeleton label="Loading the alphas" shape="table" rows={8} slow={state.slow} />
-      </Stack>
-    );
-  }
-  if ((state.status === "error" && !loaded) || !loaded) {
-    return (
-      <Notice tone="danger" title="The alphas did not load" action={{ label: "Try again", onPress: onRetry }}>
-        <ErrorText error={state.error} />
-      </Notice>
-    );
-  }
-  if (state.status === "empty") {
-    // The switch stays on an empty library: the first alpha a chat writes is the one it evaluates.
-    return (
-      <Stack gap={3}>
-        <AutoEval {...props} enabled={loaded.auto_eval} />
-        <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/research/alphas/new") }}>
-          <Text tone="muted">Create one with New alpha. It appears here with its results once it has a backtest.</Text>
-        </EmptyState>
-      </Stack>
-    );
-  }
-  return <LibraryBody {...props} view={loaded} stale={state.stale ? state.error : null} fetchedAt={state.fetched_at} />;
-}
-
-function LibraryBody(props: AlphasViewProps & { view: LibraryView; stale: ScreenState<LibraryView>["error"]; fetchedAt: string | null }) {
-  const { view, model, stale, fetchedAt } = props;
   const now = useNow();
-  const rows = visibleRows(view.items, model, pageSizeOf("pc"));
+  const items = loaded?.items ?? [];
+  const failed = state.status === "error" && !loaded;
+  const empty = state.status === "empty";
+  const loading = state.status === "loading";
+  const stale = loaded && state.stale ? state.error : null;
+  const body = loaded && !empty && !failed && !loading ? pageRows(items, props.model) : null;
+  // One choice of columns for the Columns menu and the table.
+  const columns = useAlphaColumns();
+  const rows = body?.rows ?? [];
+
+  const banner = failed ? (
+    <Notice tone="danger" title="The alphas did not load" action={{ label: "Try again", onPress: onRetry }}>
+      <ErrorText error={state.error} />
+    </Notice>
+  ) : stale ? (
+    <Notice tone="warning" title="The alphas could not be refreshed" action={{ label: "Try again", onPress: props.onRetry }}>
+      {`${stale.message} Showing the list from ${formatAgo(state.fetched_at, now)}.`}
+    </Notice>
+  ) : null;
+
+  const nothing = empty ? (
+    <EmptyState icon="flask" title="No alphas" action={{ label: "New alpha", onPress: () => props.onAddress("/research/alphas/new") }}>
+      <Text tone="muted">Create one with New alpha. It appears here with its results once it has a backtest.</Text>
+    </EmptyState>
+  ) : failed ? (
+    <Text tone="muted">Nothing was read yet.</Text>
+  ) : (
+    <EmptyState
+      icon="search"
+      title="No alphas match"
+      action={{
+        label: "Clear filters",
+        onPress: () => {
+          props.onQuery("");
+          props.onClearFilters();
+        },
+        variant: "secondary",
+      }}
+    >
+      <Text tone="muted">Search by a part of a name, a description or a tag. Clear the filters to see every alpha.</Text>
+    </EmptyState>
+  );
+
+  const toolbar = <LibraryToolbar {...props} columns={columns} items={items} matching={body?.matching ?? 0} total={body?.total ?? items.length} />;
+  // The toolbar stays on an empty library: the first alpha a chat writes is the one View's auto-eval evaluates.
+  if (empty) {
+    return (
+      <Stack gap={2}>
+        {toolbar}
+        {nothing}
+      </Stack>
+    );
+  }
   return (
-    <Stack gap={3}>
-      {stale ? (
-        <Notice tone="warning" title="The alphas could not be refreshed" action={{ label: "Try again", onPress: props.onRetry }}>
-          {`${stale.message} Showing the list from ${formatAgo(fetchedAt, now)}.`}
-        </Notice>
-      ) : null}
-      <Broken rows={loadErrors(view.items)} />
-      <Filters {...props} items={view.items} autoEval={view.auto_eval} />
+    <Stack gap={2}>
+      {toolbar}
+      {loaded ? <Broken rows={loadErrors(items)} /> : null}
       <Changes fresh={props.fresh ?? {}} />
-      {rows.rows.length === 0 ? (
-        <EmptyState
-          icon="search"
-          title="No alphas match this search"
-          action={{ label: "Clear search", onPress: () => props.onQuery(""), variant: "secondary" }}
-        >
-          <Text tone="muted">Search by a part of a name, a description or a tag.</Text>
-        </EmptyState>
-      ) : (
-        <>
-          <AlphasTable {...props} rows={rows.rows} />
-          <Pager {...props} shown={rows.rows.length} matching={rows.matching} total={rows.total} pageSize={pageSizeOf("pc")} />
-        </>
-      )}
+      <AlphasTable {...props} columns={columns} rows={rows} loading={loading} banner={banner} empty={nothing} body={body} total={items.length} />
     </Stack>
   );
 }
@@ -221,68 +252,65 @@ export function Broken({ rows }: { rows: readonly LibraryRow[] }) {
   );
 }
 
-function AutoEval(props: AlphasViewProps & { enabled: boolean }) {
-  const { autoEval } = props.model;
-  return (
-    <Stack gap={1}>
-      <Switch
-        label="Evaluate alphas automatically"
-        hint="Evaluating runs the alpha code an AI changed, as you, on this computer."
-        checked={props.enabled}
-        disabled={autoEval.busy}
-        onChange={props.onAutoEval}
-      />
-      {autoEval.error ? (
-        <Text size="sm" tone="danger" announce>{`The setting did not change. ${autoEval.error}`}</Text>
-      ) : null}
-    </Stack>
-  );
-}
-
-/** One line: the search, what is ticked for the pool, and the auto-evaluation switch at the far end. */
-function Filters(props: AlphasViewProps & { items: readonly LibraryRow[]; autoEval: boolean }) {
-  const { model, onQuery } = props;
-  return (
-    <Stack gap={2}>
-      <Toolbar
-        label="Search and pool"
-        start={
-          <Stack direction="row" gap={2} align="center" wrap>
-            <TextField label="Search alphas" compact icon="search" placeholder="Name, description or tag" value={model.query} onChange={onQuery} />
-            {model.pool.length > 0 ? <PoolBar {...props} /> : null}
-          </Stack>
-        }
-        end={<AutoEval {...props} enabled={props.autoEval} />}
-      />
-      <PoolWarnings {...props} />
-    </Stack>
-  );
-}
-
-function PoolBar(props: AlphasViewProps) {
-  const count = props.model.pool.length;
-  return (
-    <Stack direction="row" gap={2} align="center" wrap>
-      <Text size="sm" weight="medium" variant="number">{`${count} of ${POOL_LIMIT} ticked for the pool`}</Text>
-      <Button label="Open pool" icon="layers" size="sm" onPress={() => props.onTab("pool")} context={`of ${count} alphas`} />
-      <Button label="Clear ticks" size="sm" variant="ghost" onPress={props.onClearPool} />
-    </Stack>
-  );
-}
-
-/** What the ticks cannot do yet, on a line of its own so the toolbar keeps its height. */
-function PoolWarnings({ model, items }: AlphasViewProps & { items: readonly LibraryRow[] }) {
-  const count = model.pool.length;
-  if (count === 0) {
-    return null;
-  }
+/** The search, the Filter menu with its chips, the result count, Columns and View, and the pool ticks as a selection. */
+function LibraryToolbar(props: AlphasViewProps & { columns: AlphaColumns; items: readonly LibraryRow[]; matching: number; total: number }) {
+  const { model, items, onQuery, columns } = props;
+  const tags = tagsOf(items);
+  const pooled = model.pool.length;
   const without = model.pool.filter((name) => items.some((row) => row.name === name && row.metrics === null)).length;
-  const lines = [
-    count < 2 ? "Tick a second alpha to compare their returns." : null,
-    count >= POOL_LIMIT ? "That is the most a pool takes. Untick an alpha to add another." : null,
+  const notes = [
+    pooled < 2 ? "Tick a second alpha to compare their returns." : null,
+    pooled >= POOL_LIMIT ? "That is the most a pool takes. Untick an alpha to add another." : null,
     without > 0 ? `${plural(without, "ticked alpha")} ${without === 1 ? "has" : "have"} no backtest and ${without === 1 ? "is" : "are"} left out.` : null,
   ].filter((line) => line !== null);
-  return lines.length === 0 ? null : <Text size="sm" tone="warning">{lines.join(" ")}</Text>;
+  const autoEval = props.state.data?.auto_eval ?? false;
+  return (
+    <Stack gap={1}>
+      <ListToolbar
+        label="Search and filter the alphas"
+        lead={<TabSwitch {...props} />}
+        search={{ label: "Search alphas", placeholder: "Search name, description or tag", value: model.query, onChange: onQuery }}
+        filters={{
+          fields: [
+            { id: "state", label: "Backtest", options: STATE_CHOICES, values: model.state ? [model.state] : [] },
+            ...(tags.length > 0 ? [{ id: "tag", label: "Tag", multi: true, options: tags.map((tag) => ({ value: tag, label: tag })), values: model.tags }] : []),
+          ],
+          onChange: (field, values) => (field === "state" ? props.onFilter({ state: (values[0] as AlphaState | undefined) ?? null }) : props.onFilter({ tags: values })),
+          onClear: props.onClearFilters,
+        }}
+        sort={{ value: sortChoiceOf(model.sort), options: SORT_CHOICES, onChange: (value) => SORT_CHOICES.find((choice) => choice.value === value) && props.onSortBy(SORT_CHOICES.find((choice) => choice.value === value)?.sort ?? model.sort) }}
+        count={props.state.data ? (hasQuery(model) ? `${formatCount(props.matching)} of ${formatCount(props.total)}` : plural(props.total, "alpha")) : undefined}
+        columns={{
+          items: ALPHA_COLUMNS,
+          visible: columns.visible,
+          noRoom: columns.choice.noRoom,
+          onToggle: (id) => columns.choice.toggle(id, ALPHA_COLUMNS.map((column) => column.id)),
+          onReset: columns.choice.reset,
+        }}
+        view={[
+          {
+            id: "auto-eval",
+            label: "Evaluate alphas automatically",
+            hint: "Runs the alpha code an AI changed, as you, on this computer.",
+            checked: autoEval,
+            disabled: model.autoEval.busy || props.state.data === null,
+            onChange: props.onAutoEval,
+          },
+        ]}
+        selection={
+          pooled > 0
+            ? {
+                count: pooled,
+                note: notes.length > 0 ? notes.join(" ") : `Ticked for the pool, at most ${POOL_LIMIT}.`,
+                actions: [{ id: "pool", label: "Open pool", icon: "layers", onPress: () => props.onTab("pool") }],
+                onClear: props.onClearPool,
+              }
+            : undefined
+        }
+      />
+      {model.autoEval.error ? <Text size="sm" tone="danger" announce>{`The setting did not change. ${model.autoEval.error}`}</Text> : null}
+    </Stack>
+  );
 }
 
 export function Changes({ fresh }: { fresh: Readonly<Record<string, AlphasMark>> }) {
@@ -305,76 +333,132 @@ export function Changes({ fresh }: { fresh: Readonly<Record<string, AlphasMark>>
   );
 }
 
-function NameCell({ row, mark }: { row: LibraryRow; mark: AlphasMark | undefined }) {
-  return (
-    <Stack gap={1}>
-      <Stack direction="row" gap={2} align="center" wrap>
-        <Text weight="medium">{row.name}</Text>
-        {mark && mark !== "error" ? <Badge label={MARK_WORD[mark]} tone="info" /> : null}
-        {row.error ? <Badge label={mark === "error" ? MARK_WORD.error : "Does not load"} tone="danger" icon="alert" /> : null}
-        {!row.error && row.metrics === null ? <Badge label="No backtest" quiet /> : null}
-      </Stack>
-    </Stack>
-  );
+export const ALPHA_COLUMNS: { id: string; label: string; locked?: boolean }[] = [
+  { id: "name", label: "Alpha", locked: true },
+  { id: "about", label: "Description" },
+  { id: "params", label: "Parameters" },
+  { id: "data", label: "Data" },
+  { id: "total_return", label: "Return" },
+  { id: "sharpe_ratio", label: "Sharpe" },
+  { id: "max_drawdown", label: "MDD" },
+  { id: "cost", label: "Fee rate / Turnover" },
+  { id: "win_rate", label: "Win rate" },
+  { id: "runs", label: "Runs" },
+  { id: "modified", label: "Changed" },
+];
+
+/** Which of the columns are on show: the viewer's choice (kept in the browser), or the usual ones. */
+function useAlphaColumns() {
+  const choice = useColumnChoice("alphas");
+  return { choice, visible: choice.wanted ?? ALPHA_COLUMNS.map((column) => column.id) };
 }
 
-/** What the alpha is, or why it does not load. */
-function About({ row }: { row: LibraryRow }) {
-  const text = row.error ?? (row.description === "" ? "No description" : row.description);
-  return (
-    <Text size="sm" tone={row.error ? "danger" : "muted"} weight="regular" truncate>
-      {text}
-    </Text>
-  );
-}
+type AlphaColumns = ReturnType<typeof useAlphaColumns>;
 
-function AlphasTable(props: AlphasViewProps & { rows: LibraryRow[] }) {
-  const { rows, model, fresh = {} } = props;
-  const now = useNow();
-  const lineOf = (row: LibraryRow) => (row.error ? null : row.metrics);
-  // The five numbers a result is judged by, in the order every screen gives them.
-  const columns: Column<LibraryRow>[] = [
-    { key: "name", header: "Alpha", primary: true, keep: true, sortable: true, cell: (row) => <NameCell row={row} mark={fresh[row.name]} /> },
-    { key: "about", header: "Description", hideBelow: "wide", cell: (row) => <About row={row} /> },
-    { key: "params", header: "Parameters", hideBelow: "full", cell: (row) => <Text variant="mono" size="sm" truncate>{paramsLine(row.params)}</Text> },
-    { key: "data", header: "Data", hideBelow: "wide", cell: (row) => <Text variant="mono" size="sm" nowrap>{row.universe === null ? EMPTY : datasetsShort(row.universe)}</Text> },
-    ...metricColumns<LibraryRow>(lineOf, { sortable: ["total_return", "sharpe_ratio", "max_drawdown"] }),
-    { key: "runs", header: "Runs", align: "end", sortable: true, cell: (row) => <Text variant="number">{formatCount(row.runs)}</Text> },
-    { key: "modified", header: "Changed", sortable: true, hideBelow: "wide", cell: (row) => <Text size="sm" tone="muted" nowrap>{row.modified ? formatAgo(row.modified, now) : EMPTY}</Text> },
+const lineOf = (row: LibraryRow) => (row.error ? null : row.metrics);
+const dataOf = (row: LibraryRow) => (row.universe === null ? EMPTY : datasetsShort(row.universe));
+
+function alphaColumns(props: AlphasViewProps, now: Date): DataColumn<LibraryRow>[] {
+  const fresh = props.fresh ?? {};
+  return [
+    {
+      id: "name",
+      label: "Alpha",
+      priority: 1,
+      minWidth: 200,
+      sortable: true,
+      primary: true,
+      title: (row) => row.name,
+      render: (row, cell) => {
+        const mark = fresh[row.name];
+        return (
+          <CellLine>
+            <CellLink onPress={() => props.onOpen(row.name)} tab={cell.tab} label={`Open alpha ${row.name}`}>
+              {row.name}
+            </CellLink>
+            {mark && mark !== "error" ? <StatusChip label={MARK_WORD[mark]} tone="info" icon={mark === "new" ? "sparkles" : "refresh"} /> : null}
+            {row.error ? <StatusChip label={mark === "error" ? MARK_WORD.error : "Does not load"} tone="danger" reason={row.error} reasonTitle="Why it does not load" tab={cell.tab} /> : null}
+            {!row.error && row.metrics === null ? <StatusChip label="No backtest" tone="muted" /> : null}
+          </CellLine>
+        );
+      },
+    },
+    {
+      id: "about",
+      label: "Description",
+      priority: 3,
+      width: 220,
+      title: (row) => row.error ?? (row.description === "" ? "No description" : row.description),
+      render: (row) => <CellText tone={row.error ? "danger" : "muted"}>{row.error ?? (row.description === "" ? "No description" : row.description)}</CellText>,
+    },
+    { id: "params", label: "Parameters", priority: 3, width: 170, title: (row) => paramsLine(row.params), render: (row) => <CellText mono>{paramsLine(row.params)}</CellText> },
+    { id: "data", label: "Data", priority: 3, width: 150, title: (row) => dataOf(row), render: (row) => <CellText mono>{dataOf(row)}</CellText> },
+    ...listMetricColumns<LibraryRow>(lineOf, { sortable: ["total_return", "sharpe_ratio", "max_drawdown"] }),
+    { id: "runs", label: "Runs", align: "end", priority: 2, width: 60, sortable: true, render: (row) => <CellText number>{formatCount(row.runs)}</CellText> },
+    {
+      id: "modified",
+      label: "Changed",
+      priority: 3,
+      width: 96,
+      sortable: true,
+      title: (row) => row.modified ?? undefined,
+      render: (row) => <CellText tone="muted">{row.modified ? formatAgo(row.modified, now) : EMPTY}</CellText>,
+    },
   ];
+}
+
+function AlphasTable(
+  props: AlphasViewProps & { columns: AlphaColumns; rows: LibraryRow[]; loading: boolean; banner: ReactNode; empty: ReactNode; body: ReturnType<typeof pageRows> | null; total: number },
+) {
+  const { rows, model, fresh = {}, body, columns } = props;
+  const now = useNow();
+  const inPool = (name: string) => model.pool.includes(name);
   return (
-    <Table
+    <DataTable
       label="Alphas"
-      columns={columns}
+      columns={alphaColumns(props, now)}
       rows={rows}
       rowKey={(row) => row.name}
-      dense
+      menuOpenRow={props.menuOpen}
+      choice={columns.choice}
+      loading={props.loading}
+      slow={props.state.slow}
+      banner={props.banner}
+      empty={props.empty}
       onOpen={(row) => props.onOpen(row.name)}
       openLabel={(row) => `Open alpha ${row.name}`}
-      highlight={(row) => fresh[row.name] !== undefined}
+      fresh={(row) => fresh[row.name] !== undefined}
+      current={model.open}
       sort={{ key: model.sort.key, asc: model.sort.asc, onSort: props.onSortColumn }}
       selection={{
         selected: model.pool,
         onToggle: props.onTogglePool,
-        rowLabel: (row) => `Tick alpha ${row.name} for the pool`,
-        limit: POOL_LIMIT,
+        rowLabel: (name) => `Tick alpha ${name} for the pool`,
+        disabled: (name) => !inPool(name) && model.pool.length >= POOL_LIMIT,
+        onClear: props.onClearPool,
       }}
+      rowMenu={(row) => [
+        {
+          id: "verbs",
+          items: [
+            { id: "runs", label: "Show its runs", icon: "runs" },
+            { id: "pool", label: inPool(row.name) ? "Remove from the pool" : "Add to the pool", icon: "layers", disabled: !inPool(row.name) && model.pool.length >= POOL_LIMIT },
+          ],
+        },
+      ]}
+      onRowAction={(row, action) => {
+        if (action === "runs") {
+          props.onAddress(`/research/runs?alpha=${encodeURIComponent(row.name)}`);
+        } else if (action === "pool") {
+          props.onTogglePool(row.name);
+        }
+      }}
+      copyId={(row) => row.name}
+      footer={
+        body
+          ? { page: body.page, pageSize: model.size, pageSizes: TABLE_PAGE_SIZES, total: body.matching, onPage: props.onPage, onPageSize: props.onPageSize }
+          : undefined
+      }
     />
   );
-}
-
-function Pager(props: AlphasViewProps & { shown: number; matching: number; total: number; pageSize: number }) {
-  const { shown, matching, total, pageSize } = props;
-  const remaining = matching - shown;
-  if (remaining > 0) {
-    return (
-      <Stack gap={2}>
-        <Text size="sm" tone="muted" align="center" announce>{`Showing ${formatCount(shown)} of ${formatCount(matching)} alphas`}</Text>
-        <Button label={`Show ${formatCount(Math.min(pageSize, remaining))} more`} variant="secondary" fill onPress={props.onMore} />
-      </Stack>
-    );
-  }
-  return hasQuery(props.model) ? (
-    <Text size="sm" tone="muted" align="center" announce>{`${formatCount(matching)} of ${formatCount(total)} alphas match`}</Text>
-  ) : null;
 }

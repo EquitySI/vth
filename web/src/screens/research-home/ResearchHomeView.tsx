@@ -3,7 +3,7 @@ import type { Period } from "../../design/contract/researchHome";
 import { Button, Card, EmptyState, Screen, Stack, Text } from "../../design/primitives";
 import { ErrorNotice } from "../overview/ErrorNotice";
 import { formatDateTime } from "../shared/format";
-import { BestAlphasCard, DataCard, PeriodRunsCard, ResearchStrip, RunsPerDayCard, StrategiesCard } from "./Cards";
+import { BestAlphasCard, DataCard, PeriodRunsCard, ProfilesCard, ResearchStrip, RunsPerDayCard, StrategiesCard } from "./Cards";
 import { QueueCard, QuickActions, TwoColumns, UpdatedLine, type QuickAction } from "./parts";
 import {
   RESEARCH_KEYS,
@@ -88,6 +88,7 @@ export function ResearchHomeView(props: ResearchHomeViewProps) {
               <QueueCard state={cards.queue} onRetry={retry("queue")} onOpen={onOpen} updated={updated.includes("queue")} />
               <StrategiesCard state={cards.strategies} onRetry={retry("strategies")} onOpen={onOpen} updated={updated.includes("strategies")} />
               <DataCard state={cards.data} onRetry={retry("data")} onOpen={onOpen} updated={updated.includes("data")} />
+              <ProfilesCard state={cards.profiles} onRetry={retry("profiles")} onOpen={onOpen} updated={updated.includes("profiles")} />
             </>
           }
         />

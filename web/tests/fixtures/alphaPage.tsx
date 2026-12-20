@@ -186,6 +186,8 @@ export interface Pc {
   emit: ((event: Record<string, unknown>) => void) | null;
   finish: ((envelope: Envelope) => void) | null;
   cancelled: number;
+  /** What `alphas versions` lists, newest first; none is ALPHA_NOT_FOUND, as the PC answers. */
+  versions: { source_hash: string; first_saved: string; origin: string }[];
 }
 
 export let pc: Pc;
@@ -207,7 +209,17 @@ const transport: Transport = {
       case "alphas library":
         return ok({ items: [LIBRARY_ROW] });
       case "alphas source":
+        if (argv.includes("--hash")) {
+          const hash = argv[argv.indexOf("--hash") + 1] ?? "";
+          return ok({ name: argv[2], source: `# stored ${hash}\ndef setup_mom(df):\n    return df.open\n`, path: null, etag: hash });
+        }
         return ok({ name: argv[2], source: "@register_alpha()\ndef setup_mom(df):\n    return df.close\n", path: "alphas/setup_mom.py", etag: "e1" });
+      case "alphas versions":
+        return pc.versions.length > 0 ? ok({ name: argv[2], items: pc.versions }) : fail("ALPHA_NOT_FOUND", `the source store has no source of '${argv[2]}'.`);
+      case "alphas duplicate":
+        return ok({ name: argv[4], duplicate_of: argv[2], file: `${argv[4]}.py`, etag: "e2", import_error: null });
+      case "alphas archive":
+        return ok({ name: argv[2], archived: true, file: `.archive/${argv[2]}.py` });
       case "runs list": {
         const kind = argv.includes("--kind") ? (argv[argv.indexOf("--kind") + 1] ?? "") : null;
         const items = pc.runs.filter((row) => kind === null || String(row.kind).startsWith(kind.slice(0, 5)));
@@ -268,6 +280,7 @@ export function openPage(address = "/research/alphas/setup_mom", over: Partial<P
     emit: null,
     finish: null,
     cancelled: 0,
+    versions: [],
     ...over,
   };
   resetOptimizeApi();

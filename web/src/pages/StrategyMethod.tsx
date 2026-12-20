@@ -1,8 +1,8 @@
-import { useNavigate } from "react-router-dom";
-import { CodeMethod } from "../screens/strategy-builder/CodeMethod";
+import { Navigate } from "react-router-dom";
+import { BUILDER_PATH } from "../screens/strategy-builder/address";
 
-/** The check of a combine method written as code (`/research/strategies/method`): `strategies method-check`, check only. */
+/** `/research/strategies/method`, the earlier page of a code method: the code method is now the Code source of the builder's
+ * Combine step, so the address opens the builder. */
 export function StrategyMethod() {
-  const navigate = useNavigate();
-  return <CodeMethod onBack={() => navigate("/research/strategies/new")} />;
+  return <Navigate to={BUILDER_PATH} replace />;
 }

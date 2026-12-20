@@ -145,7 +145,7 @@ function exempt(text: string): boolean {
 /** Ids, names, errors and values of the fake PC are data. */
 const DATA = [
   "r_", "ema_cross", "rev_alpha", "uni_alpha", "none_alpha", "broken_alpha", "gone_alpha", "sample_panel", "binance_spot", "binance_spot_1d", "USDT", "BTCUSDT", "ETHUSDT",
-  "SyntaxError", "fast 8", "fast", "96786eea6d99ed9c", "register_alpha", "alphas/", ".py", "trend", "YYYY-MM-DD", "Binance Spot", "return df", "def f",
+  "SyntaxError", "fast 8", "fast", "96786eea6d99ed9c", "2026-12-06T04:59:14Z", "register_alpha", "alphas/", ".py", "trend", "YYYY-MM-DD", "Binance Spot", "return df", "def f",
 ];
 /** The catalog has an entry for the text, even one that reads the same ("Sharpe ratio"). */
 function inCatalog(text: string): boolean {
@@ -170,7 +170,7 @@ const findings = async (address: string, ready: () => Promise<unknown>, library?
   return missing(textsOf(document.body));
 };
 
-const library = () => screen.findByRole("region", { name: "Alphas" });
+const library = () => screen.findByRole("table", { name: "Alphas" });
 
 describe("English stays the default", () => {
   it("Alphas", async () => {
@@ -179,10 +179,10 @@ describe("English stays the default", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Alphas");
     expect(screen.getByRole("button", { name: /New alpha/ })).toBeTruthy();
     expect(screen.getByText("ema_cross")).toBeTruthy();
-    expect(body()).toContain("5 alphas, 3 with a backtest.");
-    expect(screen.getByRole("tab", { name: /Library/ })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /Pool/ })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Search alphas" })).toBeTruthy();
+    expect(body()).toContain("5 alphas, 3 with a backtest. Runs of the last 7 days.");
+    expect(screen.getByRole("radio", { name: /Library/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Pool/ })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Search alphas" })).toBeTruthy();
   });
 });
 
@@ -196,7 +196,7 @@ describe("every text of the alpha screens has a Vietnamese entry", () => {
     await library();
     expect(missing(textsOf(document.body)).join(" | ")).toBe("");
     cleanup();
-    expect((await findings("/research/alphas?q=nothing", () => screen.findByText("No alphas match this search"))).join(" | ")).toBe("");
+    expect((await findings("/research/alphas?q=nothing", () => screen.findByText("No alphas match"))).join(" | ")).toBe("");
   });
 
   it("the empty library", async () => {
@@ -216,7 +216,7 @@ describe("every text of the alpha screens has a Vietnamese entry", () => {
   it("the pool of two alphas, of one, of none, and with a ticked alpha that has no backtest", async () => {
     const out: string[] = [];
     for (const address of ["/research/alphas?view=pool&pool=ema_cross,uni_alpha", "/research/alphas?view=pool&pool=ema_cross", "/research/alphas?view=pool", "/research/alphas?view=pool&pool=ema_cross,none_alpha"]) {
-      out.push(...(await findings(address, () => screen.findByRole("tab", { name: /Pool/ }).then(() => new Promise((resolve) => setTimeout(resolve, 300))))).map((text) => `${address}: ${text}`));
+      out.push(...(await findings(address, () => screen.findByRole("radio", { name: /Pool/ }).then(() => new Promise((resolve) => setTimeout(resolve, 300))))).map((text) => `${address}: ${text}`));
       cleanup();
     }
     expect(out.join(" | ")).toBe("");

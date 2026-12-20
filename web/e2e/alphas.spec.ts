@@ -80,11 +80,13 @@ function watchOutside(page: Page): string[] {
   return outside;
 }
 
-const table = (page: Page) => page.getByRole("region", { name: "Alphas", exact: true });
+const table = (page: Page) => page.getByRole("table", { name: "Alphas", exact: true });
 const row = (page: Page, name: string) => table(page).locator("tbody tr").filter({ hasText: name });
 
 test("the library lists the seeded alphas with the metrics of their latest run and the data line of a universe", async ({ page }) => {
   const outside = watchOutside(page);
+  // wide enough for the Data column, which a narrower table drops first
+  await page.setViewportSize({ width: 2400, height: 900 });
   await page.goto("/research/alphas");
   await expect(row(page, "e2e_momentum")).toBeVisible();
   for (const name of ["e2e_reversion", "sample_momentum"]) await expect(row(page, name)).toBeVisible();
@@ -95,20 +97,20 @@ test("the library lists the seeded alphas with the metrics of their latest run a
   await expect(row(page, "e2e_universe")).toContainText("binance_spot_1d");
   await expect(row(page, "e2e_universe")).toContainText("No backtest");
   await expect(row(page, "sample_momentum")).not.toContainText("_1d");
-  await expect(page.getByText(/\d+ alphas, \d+ with a backtest\./)).toBeVisible();
+  await expect(page.getByText(/\d+ alphas, \d+ with a backtest\. Runs of the last 7 days\./)).toBeVisible();
   await shot(page, "library");
   expect(outside).toEqual([]);
 });
 
 test("search and sort stay in the address, and the addresses of today still work", async ({ page }) => {
   await page.goto("/research/alphas");
-  await page.getByRole("textbox", { name: "Search alphas" }).fill("e2e_rev");
+  await page.getByRole("searchbox", { name: "Search alphas" }).fill("e2e_rev");
   await expect(page).toHaveURL(/\/alphas\?q=e2e_rev$/);
   await expect(row(page, "e2e_reversion")).toBeVisible();
   await expect(row(page, "e2e_momentum")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("textbox", { name: "Search alphas" })).toHaveValue("e2e_rev");
-  await page.getByRole("textbox", { name: "Search alphas" }).fill("");
+  await expect(page.getByRole("searchbox", { name: "Search alphas" })).toHaveValue("e2e_rev");
+  await page.getByRole("searchbox", { name: "Search alphas" }).fill("");
   await table(page).getByRole("button", { name: /^Sharpe/ }).click();
   await expect(page).toHaveURL(/\/alphas\?sort=sharpe_ratio&dir=desc$/);
   // `?tab=pool` lands on `?view=pool`, and `?open=<name>` opens the detail
@@ -153,7 +155,8 @@ test("two alphas added to the pool show the heat map, the members and the weight
   await page.goto("/research/alphas");
   await page.getByRole("checkbox", { name: "Tick alpha e2e_momentum for the pool" }).check();
   await page.getByRole("checkbox", { name: "Tick alpha e2e_reversion for the pool" }).check();
-  await expect(page.getByText("2 of 40 ticked for the pool")).toBeVisible();
+  const ticked = page.getByRole("toolbar", { name: "Selected rows" });
+  await expect(ticked.getByText("2 selected")).toBeVisible();
   await page.getByRole("button", { name: /Open pool/ }).click();
   await expect(page).toHaveURL(/view=pool/);
   await expect(page.getByRole("region", { name: "Correlation of the pool" })).toBeVisible({ timeout: 30_000 });
@@ -308,6 +311,58 @@ test("the theme switch sets light and dark and the sidebar hides", async ({ page
   await page.getByRole("button", { name: "Show sidebar" }).click();
 });
 
+// -- the list pattern (UX11-23): period, Filter, Columns, the row menu and the footer --------------------------------
+
+test("the period goes to `alphas library`, the Filter narrows the rows, and the row menu opens the runs", async ({ page }) => {
+  const outside = watchOutside(page);
+  const asked: string[][] = [];
+  page.on("request", (call) => {
+    if (call.url().endsWith("/api/v1/cli") && call.method() === "POST") {
+      const argv = (call.postDataJSON() as { argv?: string[] } | null)?.argv ?? [];
+      if (argv[0] === "alphas" && argv[1] === "library") asked.push(argv);
+    }
+  });
+  await page.setViewportSize({ width: 2400, height: 900 });
+  await page.goto("/research/alphas?period=30d");
+  await expect(row(page, "e2e_momentum")).toBeVisible();
+  await expect(page.getByText(/Runs of the last 30 days\./)).toBeVisible();
+  expect(asked[0]?.slice(0, 3)).toEqual(["alphas", "library", "--since"]);
+  // Library and Pool are a segmented control at the start of the toolbar
+  await expect(page.getByRole("radiogroup", { name: "Alphas view" }).getByRole("radio", { name: "Library" })).toBeChecked();
+  // the Filter menu: an alpha with no backtest
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "No backtest" }).click();
+  await expect(page).toHaveURL(/state=untested/);
+  await expect(row(page, "e2e_universe")).toBeVisible();
+  await expect(row(page, "e2e_momentum")).toHaveCount(0);
+  await shot(page, "library-filter");
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(row(page, "e2e_momentum")).toBeVisible();
+  await expect(page).not.toHaveURL(/state=/);
+  // Columns hides a column and the choice stays on reload
+  await expect(table(page).getByRole("columnheader", { name: /^Description/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Columns/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Description" }).click();
+  await page.keyboard.press("Escape");
+  await expect(table(page).getByRole("columnheader", { name: /^Description/ })).toHaveCount(0);
+  await page.reload();
+  await expect(row(page, "e2e_momentum")).toBeVisible();
+  await expect(table(page).getByRole("columnheader", { name: /^Description/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Columns/ }).click();
+  await page.getByRole("menuitem", { name: "Show the usual columns" }).click();
+  await page.keyboard.press("Escape");
+  // the footer counts the rows and offers the page size
+  await expect(page.getByRole("group", { name: "Pages" })).toContainText(/Rows 1 to \d+ of \d+/);
+  // the row menu: Add to the pool, then Show its runs
+  await page.getByRole("button", { name: "Actions of e2e_reversion" }).click();
+  await page.getByRole("menuitem", { name: "Add to the pool" }).click();
+  await expect(page).toHaveURL(/pool=e2e_reversion/);
+  await page.getByRole("button", { name: "Actions of e2e_momentum" }).click();
+  await page.getByRole("menuitem", { name: "Show its runs" }).click();
+  await expect(page).toHaveURL(/\/research\/runs\?alpha=e2e_momentum/);
+  expect(outside).toEqual([]);
+});
+
 // -- the alpha page (`/research/alphas/:name`): Results, Setup and Optimize; Code hidden ---------------------------------
 
 const tabs = (page: Page) => page.getByRole("tablist");
@@ -405,4 +460,54 @@ test("Optimize fills the form from the declared ranges, asks first above the cap
   await start.click();
   await expect(page).toHaveURL(/\/research\/optimize\/[0-9a-f]{16}$/, { timeout: 60_000 });
   expect(outside).toEqual([]);
+});
+
+// -- the alpha page header (UX11-23): Version, Duplicate, Archive, Copy id, and the period of the runs table ---------------
+
+test("Duplicate makes a copy that opens on its own page, and Archive takes it out of the library", async ({ page, request }) => {
+  const outside = watchOutside(page);
+  const copy = "e2e_momentum_twin";
+  await page.goto("/research/alphas/e2e_momentum");
+  await expect(tabs(page)).toBeVisible();
+  // the source the library read is stored: the Version menu names it and checks it
+  await page.getByRole("button", { name: /^Version/ }).click();
+  await expect(page.getByRole("menuitemcheckbox").first()).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "More about this alpha" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Show the code", "Duplicate", "Archive", "Copy id"]);
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  const dialog = page.getByRole("dialog", { name: "Duplicate e2e_momentum" });
+  await dialog.getByRole("textbox", { name: "New name" }).fill(copy);
+  await shot(page, "page-duplicate");
+  await dialog.getByRole("button", { name: "Duplicate" }).click();
+  await expect(page).toHaveURL(new RegExp(`/research/alphas/${copy}$`));
+  await expect(page.getByRole("heading", { level: 1, name: copy })).toBeVisible();
+  expect(await names(request, ["alphas", "list"], "name")).toContain(copy);
+  // Archive asks first, then the copy leaves every list
+  await page.getByRole("button", { name: "More about this alpha" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  const confirm = page.getByRole("dialog", { name: `Archive ${copy}?` });
+  await shot(page, "page-archive");
+  await confirm.getByRole("button", { name: "Archive" }).click();
+  await expect(page).toHaveURL(/\/research\/alphas$/);
+  await expect(row(page, "e2e_momentum")).toBeVisible();
+  await expect(row(page, copy)).toHaveCount(0);
+  expect(await names(request, ["alphas", "list"], "name")).not.toContain(copy);
+  // brought back so the end of this file removes it with the others
+  expect((await cli(request, ["alphas", "unarchive", copy])).ok()).toBeTruthy();
+  expect(outside).toEqual([]);
+});
+
+test("the runs table holds the runs of its period and a period with none offers to widen it", async ({ page }) => {
+  await page.goto("/research/alphas/e2e_momentum");
+  const runs = page.getByRole("table", { name: "Runs of e2e_momentum" });
+  await expect(runs.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^\d+ of \d+ runs, last 7 days, newest first$/)).toBeVisible();
+  // a custom range before the runs were made holds none of them
+  await page.goto("/research/alphas/e2e_momentum?period=custom&from=2020-01-01&to=2020-01-31");
+  await expect(page.getByText("No runs in the range 1 Jan 2020 - 31 Jan 2020")).toBeVisible({ timeout: 30_000 });
+  await shot(page, "page-period-empty");
+  await page.getByRole("button", { name: "Widen the period" }).click();
+  await expect(page).toHaveURL(/period=all/);
+  await expect(runs.getByRole("button", { name: /^Open run [0-9a-f]{16}$/ }).first()).toBeVisible();
 });

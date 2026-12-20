@@ -20,7 +20,7 @@ import type {
 import type { StrategyRow } from "../../design/contract/strategies";
 import { dayOf } from "../../design/primitives/period";
 import { guard } from "../runs/client";
-import { RUNS_SHOWN, chartSpan, everyDay } from "./researchHome";
+import { RUNS_SHOWN, chartSpan, everyDay, type ProfileUse } from "./researchHome";
 
 // The Research summary's sources over the PC's own commands. The period's counts and each alpha's latest run are
 // `research summary --since --until`; the latest runs are `runs list --since --until`; strategies, datasets and the
@@ -33,6 +33,22 @@ export interface ResearchHomeSources {
   runs(period: Period, signal?: AbortSignal): Promise<ResearchRuns>;
   queue(signal?: AbortSignal): Promise<QueueRow[]>;
   data(signal?: AbortSignal): Promise<ResearchData>;
+  /** `research summary --since --until`: the profiles the runs of the period used. */
+  profiles(period: Period, signal?: AbortSignal): Promise<ProfileUse[]>;
+}
+
+/** The profiles of `research summary`, most runs first; a row that is not one is left out. */
+export function profilesOf(summary: ResearchSummary): ProfileUse[] {
+  const rows = (summary as ResearchSummary & { profiles?: unknown }).profiles;
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return rows
+    .flatMap((row: unknown) => {
+      const entry = row as { id?: unknown; runs?: unknown; strategies?: unknown } | null;
+      return typeof entry?.id === "string" ? [{ id: entry.id, runs: number(entry.runs) ?? 0, strategies: number(entry.strategies) ?? 0 }] : [];
+    })
+    .sort((a, b) => b.runs - a.runs || b.strategies - a.strategies || a.id.localeCompare(b.id));
 }
 
 /** The points of an alpha's spark line: the equity of its run, thinned to this many. */
@@ -219,6 +235,13 @@ export function createResearchHomeApi(jobs: () => readonly Job[], now: () => num
       }, "strategies list"),
 
     queue: async () => queueOf(jobs()),
+
+    profiles: (period, signal) =>
+      guard(async () => {
+        const summary = await summaryOf(periodBounds(period, now()));
+        signal?.throwIfAborted();
+        return profilesOf(summary);
+      }, "research summary"),
 
     data: (signal) =>
       guard(async () => {
