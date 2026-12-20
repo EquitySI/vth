@@ -25,6 +25,7 @@ import pytest
 
 from vector_trading.connectors import fill_journal as journal_module
 from vector_trading.connectors import service as service_module
+from vector_trading.connectors.account_files import account_stem
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.fake import FakeConnector
@@ -470,9 +471,11 @@ def test_odd_account_names_get_their_own_files_and_a_lock_no_account_lock_has(
     tmp_path: Path, account: str
 ) -> None:
     journal = FillJournal.for_account(tmp_path, "fake", account)
-    assert journal.path.name == f"fake-{account}.fills.jsonl"
-    assert journal.state_path.name == f"fake-{account}.fills.state.json"
-    assert journal.lock.path == tmp_path / "locks" / f"fake-{account}.fills-lock"
+    stem = account_stem("fake", account)
+    assert account_stem("fake", "a.b-c_D9") == "fake-a%2Eb%2Dc_%449"
+    assert journal.path.name == f"{stem}.fills.jsonl"
+    assert journal.state_path.name == f"{stem}.fills.state.json"
+    assert journal.lock.path == tmp_path / "locks" / f"{stem}.fills-lock"
     assert not journal.lock.path.name.endswith(".lock")
     record(journal, None, page(1, cursor="1"))
     assert ids(journal) == ["f1"]

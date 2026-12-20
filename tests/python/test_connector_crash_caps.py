@@ -30,6 +30,7 @@ from test_connector_one_send import (
     sign_in,
 )
 
+from vector_trading.connectors import trail
 from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.service import OrderAudit
 
@@ -86,7 +87,7 @@ def submit_at(home: Path, book: Path, order: dict[str, str], at: datetime = T0) 
 
 
 def audit_rows(home: Path) -> list[dict[str, Any]]:
-    return OrderAudit(home / "connectors" / "dnse-sandbox-main.orders.jsonl").read()
+    return OrderAudit(trail.orders_path(home / "connectors", "dnse-sandbox", "main")).read()
 
 
 def order(order_id: str) -> dict[str, str]:

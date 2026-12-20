@@ -1,12 +1,13 @@
 """The fill journal: each fill the connector service reads from a venue (Spec 33 section 5.7).
 
-``<home>/connectors/<connector>-<account>.fills.jsonl`` (0600, folders 0700) holds one line per
-``fill_id``, built from named fields: ``{"v": 1, "fill_id", "client_order_id", "symbol", "side",
-"qty", "price", "fee", "fee_currency", "at", "read_at"}``, money as the page's decimal strings and
-``read_at`` the service clock. It is append-only, one write and one ``fsync`` per page. A line
-that is not complete JSON of this shape is skipped and counted, and its fill is stored again.
+``<home>/connectors/<stem>.fills.jsonl`` (``account_files.account_stem``; 0600, folders 0700)
+holds one line per ``fill_id``, built from named fields: ``{"v": 1, "fill_id",
+"client_order_id", "symbol", "side", "qty", "price", "fee", "fee_currency", "at", "read_at"}``,
+money as the page's decimal strings and ``read_at`` the service clock. It is append-only, one
+write and one ``fsync`` per page. A line that is not complete JSON of this shape is skipped and
+counted, and its fill is stored again.
 
-``<connector>-<account>.fills.state.json`` (0600, replaced atomically) is ``{"v": 1, "cursor",
+``<stem>.fills.state.json`` (0600, replaced atomically) is ``{"v": 1, "cursor",
 "anchor", "since", "read_through", "bytes", "sha256", "excused"}``, written only after the lines
 are on disk. A read is a chain link when its input cursor equals ``cursor`` (no file counts as
 ``null``) or, for the connectors in ``_ANCHORED``, when its page holds the ``anchor`` fill. A link
@@ -40,6 +41,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from vector_trading.connectors import registry
+from vector_trading.connectors.account_files import account_stem
 from vector_trading.connectors.credentials import check_names
 from vector_trading.connectors.models import FillsPage
 from vector_trading.services.bots._lock import FileLock
@@ -206,7 +208,7 @@ class FillJournal:
     def for_account(cls, root: Path, connector: str, account: str) -> FillJournal:
         """The journal of ``connector:account``; names that are not account ids are refused."""
         check_names(connector, account)
-        return cls(root, connector, f"{connector}-{account}")
+        return cls(root, connector, account_stem(connector, account))
 
     def read(self) -> tuple[list[dict[str, Any]], int]:
         """The fills, oldest first, one per ``fill_id`` (the first line), and the unreadable

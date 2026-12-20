@@ -30,18 +30,18 @@ An order that needs a touch and has none that is usable is refused as ``CONNECTO
 false. A BUY MARKET can still cost more than its value (depth, movement), a SELL can fill above
 it, and fees are not in it.
 
-Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
-.orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
-under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A call
-that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with
-nothing sent. A call cancelled or interrupted mid-way still writes its row, as ``ORDER_UNKNOWN``
-with ``sent`` as it was.
+Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<stem>.orders.jsonl``
+(0600; ``account_files.account_stem``). One lock per account serializes ``submit`` and
+``cancel``: a file lock under ``<home>/connectors/locks/`` across processes, and an
+``asyncio.Lock`` inside one. A call that waits ``lock_wait`` seconds for the lock is refused as
+``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted mid-way still
+writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
 A submit whose caller has left (``abandoned``, ``connectors.caller``) is refused as
 ``CANCELLED`` up to its last read right before the send journal line; a cancel never asks.
 
 One send per id (D9, ``send_journal``). Right before ``connector.submit``, under the lock, the
-service writes the id to ``<home>/connectors/<connector>-<account>.sends.jsonl`` and syncs it to
-disk. An id found there is never handed to the connector again: the same order gets the stored
+service writes the id to ``<home>/connectors/<stem>.sends.jsonl`` and syncs it to disk. An id
+found there is never handed to the connector again: the same order gets the stored
 acknowledgement with ``duplicate: true``, an id whose first send has no recorded acknowledgement
 is ``ORDER_UNKNOWN`` and another order under it is ``ORDER_DUPLICATE``. The daily caps count every
 id in the journal, so an order whose sender was killed, or whose answer never came, still counts.
@@ -71,7 +71,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Final, TypeVar
 
-from vector_trading.connectors import registry, trail, valuation
+from vector_trading.connectors import account_files, registry, trail, valuation
 from vector_trading.connectors.audit_scan import (
     DamagedLine,
     damage_refusal,
@@ -460,9 +460,11 @@ class ConnectorService:
     ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
     ``actor`` is who the calls of this service are for (``user``, ``export``, ``bot:<id>`` or
     ``device:<id>``, Spec 33 section 14.6): it is written in every audit row and in every account
-    event (``trail``). ``on_alert`` is given when the service is built, like its clock, and the
-    connector package imports nothing outside itself: ``halt`` calls it after the halt file is
-    written and ``ensure_authenticated`` when an account needs a sign-in (Spec 30 section 14.5).
+    event (``trail``). Building the service first gives every account's files their own names
+    (``account_files.migrate``) and refuses when that cannot be done. ``on_alert`` is given when
+    the service is built, like its clock, and the connector package imports nothing outside
+    itself: ``halt`` calls it after the halt file is written and ``ensure_authenticated`` when an
+    account needs a sign-in (Spec 30 section 14.5).
     An error inside it is logged and goes no further: a halt happens even when its alert is not
     written.
     """
@@ -494,6 +496,12 @@ class ConnectorService:
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
         self._abandoned = abandoned
+        account_files.migrate(
+            self.root,
+            lambda: [(item.connector, item.account) for item in self.store.list()],
+            lock_wait=lock_wait,
+            monotonic=monotonic,
+        )
 
     async def __aenter__(self) -> ConnectorService:
         return self
@@ -571,8 +579,8 @@ class ConnectorService:
         return updated
 
     def halt_path(self, ref: AccountRef) -> Path:
-        """``<home>/connectors/<connector>-<account>.halt``; its presence stops every submit."""
-        return self.root / f"{ref.connector}-{ref.account}.halt"
+        """``<home>/connectors/<stem>.halt``; its presence stops every submit."""
+        return account_files.account_file(self.root, ref.connector, ref.account, ".halt")
 
     def _secrets(self, document: AccountDocument) -> list[str]:
         """Every secret value of the account, stored or from the environment, to mask a reason."""
@@ -627,7 +635,9 @@ class ConnectorService:
     def send_journal(self, target: str) -> SendJournal:
         """The send journal of one account: every id handed to its connector (D9)."""
         ref = AccountRef.parse(target)
-        return SendJournal(self.root / f"{ref.connector}-{ref.account}.sends.jsonl")
+        return SendJournal(
+            account_files.account_file(self.root, ref.connector, ref.account, ".sends.jsonl")
+        )
 
     def fill_journal(self, target: str) -> FillJournal:
         """The fill journal of one account: each fill a read got from its venue (section 5.7)."""
@@ -649,8 +659,10 @@ class ConnectorService:
         return _Holdings(held, counted_sends(journal, scan.rows), damaged, journal)
 
     def _checked_path(self, ref: AccountRef) -> Path:
-        """``<connector>-<account>.audit-checked.jsonl``: written by hand only, never by code."""
-        return self.root / f"{ref.connector}-{ref.account}.audit-checked.jsonl"
+        """``<stem>.audit-checked.jsonl``: written by hand only, never by code."""
+        return account_files.account_file(
+            self.root, ref.connector, ref.account, ".audit-checked.jsonl"
+        )
 
     def _lock(self, key: str) -> asyncio.Lock:
         lock = self._locks.get(key)
@@ -696,7 +708,7 @@ class ConnectorService:
         caller audits and raises before any venue call.
         The operating system frees the lock of a process that dies holding it.
         """
-        lock = FileLock(self.root / "locks" / f"{ref.connector}-{ref.account}.lock")
+        lock = FileLock(account_files.lock_file(self.root, ref.connector, ref.account))
         deadline = self._monotonic() + self._lock_wait
         while not lock.try_acquire():
             if gone is not None and gone():
@@ -833,6 +845,7 @@ class ConnectorService:
                 f"account '{ref.key}' already exists. Remove it first or pick another name.",
                 field="account",
             )
+        self._refuse_earlier_files(ref)
         if env is Environment.LIVE:
             self._refuse_foreign_records(ref)
         now = self._clock()
@@ -853,6 +866,23 @@ class ConnectorService:
         self.store.save(document)
         logger.info("added connector account %s (%s)", ref.key, env.value)
         return self._view(document)
+
+    def _refuse_earlier_files(self, ref: AccountRef) -> None:
+        """Refuse a new account while files carry its name as it was before ``account_files``.
+
+        No account owned them when the service was built, so they are a removed account's, and
+        under that name they may be another pair's: the person decides where they go.
+        """
+        earlier = account_files.earlier_files(self.root, ref.connector, ref.account)
+        if earlier:
+            stem = account_files.account_stem(ref.connector, ref.account)
+            raise ConnectorConfigError(
+                f"account '{ref.key}' cannot be added: {self.root} holds "
+                f"{', '.join(path.name for path in earlier)}, files of an earlier account under "
+                f"that name. To keep them with this account, rename each to start with '{stem}' "
+                "instead; otherwise move them out of the folder. No file was changed.",
+                field="account",
+            )
 
     def _refuse_foreign_records(self, ref: AccountRef) -> None:
         """Refuse a ``LIVE`` account whose name holds records that are not a live account's.
