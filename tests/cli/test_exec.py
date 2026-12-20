@@ -518,3 +518,251 @@ def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
     assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
     # A built-in run is untouched by the broken package.
     assert run(pbt).code == 0
+
+
+# ---------------------------------------------------------------------- --param
+
+
+def tree(home: Path) -> dict[str, bytes]:
+    """Every file under the home with its bytes: a refused run leaves it unchanged."""
+    return {
+        str(path.relative_to(home)): path.read_bytes()
+        for path in sorted(home.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture
+def iceberg(
+    installed: Any, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An installed ``iceberg`` algorithm that declares ``clip_qty`` (a decimal), outside the home."""
+    from tests.python.test_exec_plugins import ICEBERG
+
+    folder = tmp_path_factory.mktemp("packages")
+    (folder / "xp_iceberg.py").write_text(ICEBERG, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(folder))
+    installed("xp_iceberg:IcebergAlgo")
+
+
+def test_param_clip_qty_sets_the_iceberg_slice_size(pbt: Pbt, home: Path, iceberg: None) -> None:
+    add_account(pbt, cap="100000")
+    default = run(pbt, algo="iceberg", interval=None)
+    assert default.code == 0, default.stdout + default.stderr
+    plain = envelope(default)["data"]
+    assert [row["qty"] for row in plain["slices"]] == ["0.1", "0.1", "0.1", "0.001"]
+
+    out = run(pbt, algo="iceberg", interval=None, extra=("--param", "clip_qty=0.15"))
+    assert out.code == 0, out.stdout + out.stderr
+    data = envelope(out)["data"]
+    assert [row["qty"] for row in data["slices"]] == ["0.15", "0.15", "0.001"]
+    assert [row["due_at"] for row in data["slices"]] == [
+        START,
+        "2026-01-05T09:20:00Z",
+        "2026-01-05T09:40:00Z",
+    ]
+    # The option is part of the parent: another clip is another parent id and plan row.
+    assert data["parent_id"] != plain["parent_id"]
+    plans = [row for row in journal_rows(data) if row["row"] == "plan"]
+    assert [row["options"] for row in plans] == [{}, {"clip_qty": "0.15"}]
+    assert plans[1]["parent_id"] == data["parent_id"]
+    assert fake_orders(home).get("orders", {}) == {}
+    assert not any(row["sent"] for row in audit_rows(home))
+
+
+@pytest.mark.parametrize(
+    ("params", "code", "field", "words"),
+    [
+        (("depth=3",), "EXEC_PARAM", "depth", "has no option 'depth'"),
+        (("clip_qty=abc",), "EXEC_PARAM", "clip_qty", "is not a decimal"),
+        (("clip_qty=Infinity",), "EXEC_PARAM", "clip_qty", "finite"),
+        (("clip_qty=0",), "EXEC_PARAM", "clip_qty", "above 0"),
+        (("clip_qty=5",), "EXEC_PARAM", "clip_qty", "at most 0.301"),
+        (("clip_qty=0.0005",), "EXEC_PARAM", "clip_qty", "multiple of 0.001"),
+        (("clip_qty=0.1", "clip_qty=0.2"), "EXEC_PARAM", "clip_qty", "more than once"),
+        (("clip_qty",), "CONFIG_ERROR", None, "must look like name=value"),
+    ],
+)
+@pytest.mark.parametrize("live", [False, True])
+def test_a_refused_param_plans_writes_and_sends_nothing(
+    pbt: Pbt,
+    home: Path,
+    iceberg: None,
+    params: tuple[str, ...],
+    code: str,
+    field: str | None,
+    words: str,
+    live: bool,
+) -> None:
+    add_account(pbt, cap="100000")
+    before = tree(home)
+    extra = tuple(word for item in params for word in ("--param", item))
+    out = run(pbt, algo="iceberg", interval=None, extra=extra, live=live)
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    assert document["ok"] is False and document["error"]["code"] == code
+    assert words in document["error"]["message"]
+    if field is not None:
+        assert document["error"]["details"]["field"] == field
+    # No journal, no plan row, no audit row, no venue order: the home is byte for byte the same.
+    assert tree(home) == before
+    assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
+
+
+@pytest.mark.parametrize(
+    ("algo", "extra", "field", "words"),
+    [
+        ("twap", ("--param", "touch=join"), "touch", "Known options: none"),
+        ("vwap", ("--param", "lookback_days=five"), "lookback_days", "must be an int"),
+        (
+            "vwap",
+            ("--fallback", "twap", "--param", "lookback_days=99"),
+            "lookback_days",
+            "between 1 and 20",
+        ),
+        (
+            "vwap",
+            ("--lookback-days", "5", "--param", "lookback_days=6"),
+            "lookback_days",
+            "more than once",
+        ),
+    ],
+)
+def test_a_built_in_refuses_a_param_before_any_slice(
+    pbt: Pbt, home: Path, algo: str, extra: tuple[str, ...], field: str, words: str
+) -> None:
+    add_account(pbt, cap="100000")
+    before = tree(home)
+    out = run(pbt, algo=algo, extra=extra, live=True)
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    assert document["error"]["code"] == "EXEC_PARAM"
+    assert words in document["error"]["message"]
+    assert document["error"]["details"]["field"] == field
+    after = tree(home)
+    # vwap reads its closed bars before validate, and the first read of the data store writes
+    # the store's one-time format marker; the run itself writes nothing.
+    after.pop("data/.dataset-v2.json", None)
+    assert after == before
+
+
+def test_a_param_and_its_own_flag_make_the_same_parent(pbt: Pbt) -> None:
+    add_account(pbt, cap="100000")
+    flags = ("--lookback-days", "5", "--fallback", "twap")
+    params = ("--param", "lookback_days=5", "--param", "fallback=twap")
+    by_flag = run(pbt, algo="vwap", extra=flags)
+    by_param = run(pbt, algo="vwap", extra=params)
+    assert by_flag.code == by_param.code == 0, by_flag.stdout + by_param.stdout
+    first, second = envelope(by_flag)["data"], envelope(by_param)["data"]
+    assert second["parent_id"] == first["parent_id"]
+    assert second["journal"]["plan_hash"] == first["journal"]["plan_hash"]
+    assert second["slices"] == first["slices"]
+
+
+def test_the_help_names_param(pbt: Pbt) -> None:
+    out = pbt("exec", "run", "--help")
+    assert out.code == 0
+    text = help_text(out)
+    assert "--param" in text and "KEY=VALUE" in text
+    assert "An option the algorithm declares" in text
+
+
+# The reports of runs without --param, as the command printed them before it took --param (the
+# home folder written as <home>); the text in full, the others as the sha256 of their bytes.
+TWAP_TEXT = (
+    "parent           x-5d57f3f2cebf\n"
+    "attempt          1\n"
+    "state            PLANNED\n"
+    "algo             twap (uniform)\n"
+    "account          fake:main\n"
+    "symbol           BTCUSDT\n"
+    "side             BUY\n"
+    "qty              0.301\n"
+    "window           2026-01-05T09:00:00Z to 2026-01-05T10:00:00Z, every 1800s\n"
+    "reference price  31000.00\n"
+    "filled           0 of 0.301 (0.301 left)\n"
+    "halted           no\n"
+    "mode             dry run\n"
+    "journal          <home>/connectors/fake-main.exec.jsonl\n"
+    "\n"
+    "Slices\n"
+    "#  Due                     Qty  Price rule  Price  Reference  Plan          Order  Filled  Dup  Would send\n"
+    "0  2026-01-05T09:00:00Z  0.150  market          -   31000.00  would_submit  -           0  no   yes\n"
+    "1  2026-01-05T09:30:00Z  0.151  market          -   31000.00  would_submit  -           0  no   yes\n"
+    "\n"
+    "Totals\n"
+    "planned       2\n"
+    "sent          0\n"
+    "would_submit  2\n"
+    "duplicate     0\n"
+    "skipped       0\n"
+    "failed        0\n"
+    "not_sent      0\n"
+    "\n"
+    "Dry run: nothing was sent. Add --live to send the plan.\n"
+)
+UNCHANGED_SHA256 = {
+    "twap_json": "46e3adb4bc0fcadd07607576399b176aa6ef01f9f839dbe75b7933905ff913b8",
+    "vwap_text": "24de7ca418e655d8aac4eed5a076590761830f89d896b131c7c9ce233b01491e",
+    "bba_json": "b27f3a37b8b8bc7a4a0046e6c64f56c09e1ec4aee45f6029ff822b08adbb7123",
+}
+
+
+def test_runs_without_param_print_the_same_bytes(pbt: Pbt, home: Path) -> None:
+    import hashlib
+
+    add_account(pbt, cap="100000")
+    base = (
+        "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy",
+        "--qty", "0.301", "--window", f"{START}/{END}", "--interval", "30m",
+    )  # fmt: skip
+    cases = {
+        "twap_text": (*base, "--algo", "twap"),
+        "twap_json": (*base, "--algo", "twap", "--json"),
+        "vwap_text": (*base, "--algo", "vwap", "--lookback-days", "5", "--fallback", "twap"),
+        "bba_json": (*base, "--algo", "best-bid-ask", "--touch", "take", "--json"),
+    }
+    printed = {}
+    for name, args in cases.items():
+        out = pbt(*args)
+        assert out.code == 0 and out.stderr == "", out.stdout + out.stderr
+        printed[name] = out.stdout.replace(str(home), "<home>")
+    assert printed.pop("twap_text") == TWAP_TEXT
+    digests = {
+        name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in printed.items()
+    }
+    assert digests == UNCHANGED_SHA256
+
+
+def test_the_phone_and_the_bots_refuse_exec_run_with_param() -> None:
+    """``--param`` rides on ``exec run``: the phone refuses it and a bot is refused as for the run."""
+    from vector_trading.cli.main import root_command
+    from vector_trading.services.bots.errors import BotForbidden
+    from vector_trading.services.bots.scopes import (
+        FATHER_DENY,
+        check_bot,
+        check_father,
+        check_head,
+    )
+    from vector_trading.services.remote.errors import CommandForbidden
+    from vector_trading.services.remote.scopes import REFUSED, check
+    from vector_trading.services.remote.scopes_nodes import OPERATOR_NEVER
+
+    root_command()
+    assert "exec run" in REFUSED and "exec run" in FATHER_DENY and "exec run" in OPERATOR_NEVER
+    argv = [
+        "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy",
+        "--qty", "0.301", "--algo", "iceberg", "--window", f"{START}/{END}",
+        "--param", "clip_qty=0.15", "--live",
+    ]  # fmt: skip
+    for scope in ("mobile", "operator"):
+        with pytest.raises(CommandForbidden):
+            check(argv, scope)
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)
