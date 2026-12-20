@@ -71,6 +71,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   const active = data?.active ?? null;
   const running = useRef<AbortController | null>(null);
   const sent = useRef(0);
+  // The files of the turn this window sent, so Retry sends them again.
+  const sentFiles = useRef<readonly string[]>([]);
 
   // Another chat opened: load it, keeping the list on screen.
   const first = useRef(true);
@@ -136,10 +138,11 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
   // Leaving the page stops the reply it is waiting for.
   useEffect(() => () => running.current?.abort(), []);
 
-  const send = (sessionId: string, text: string) => {
+  const send = (sessionId: string, text: string, files: readonly string[] = []) => {
     if (!active || sendProblem(text) !== null) {
       return;
     }
+    sentFiles.current = files;
     const controller = new AbortController();
     running.current = controller;
     sent.current += 1;
@@ -162,6 +165,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       context_url: page,
       ...(ui.engines[sessionId] ? { harness: engine.harness, model: engine.model } : {}),
       ...(level ? { reasoning: level } : {}),
+      ...(files.length > 0 ? { files } : {}),
     };
     const bot = active.session.bot_id;
     const finished = bot ? onStream?.(bot) : undefined;
@@ -306,6 +310,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     dispatch({ type: "ran", session: id, text: `Harness switched to ${next.display_name}. Send the message again with it.` });
   };
 
+  const addFile = api.addFile;
   const handlers: ChatHandlers = {
     onCommand: command,
     onSwitchHarness: switchHarness,
@@ -330,12 +335,24 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     onDraft: (value) => active && dispatch({ type: "draft", session: active.session.id, value }),
     onEngine: (value) => active && dispatch({ type: "engine", session: active.session.id, value }),
     onReasoning: (value) => active && dispatch({ type: "reasoning", session: active.session.id, value }),
-    onSend: () => active && send(active.session.id, (ui.drafts[active.session.id] ?? "").trim()),
+    // A queued follow-up comes with its text: what is being typed stays in the box.
+    onSend: (message) => {
+      if (!active) {
+        return;
+      }
+      const id = active.session.id;
+      const draft = ui.drafts[id] ?? "";
+      send(id, (message?.text ?? draft).trim(), message?.files);
+      if (message?.text !== undefined && draft !== "") {
+        dispatch({ type: "draft", session: id, value: draft });
+      }
+    },
+    onUpload: addFile && active ? (name, base64) => addFile(active.session.id, name, base64) : undefined,
     onStop: () => running.current?.abort(),
     // A turn of this window sends its text again; after a reload there is only the stored marker, and the message before it is sent.
     onSendAgain: () => {
       if (ui.local) {
-        send(ui.local.session, ui.local.text);
+        send(ui.local.session, ui.local.text, sentFiles.current);
       } else if (active) {
         const asked = failedReply(active.messages)?.asked;
         if (asked) {

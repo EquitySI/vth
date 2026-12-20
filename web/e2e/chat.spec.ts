@@ -45,7 +45,7 @@ test("Chat lists the conversations and shows the one in the address", async ({ p
   await expect(chat(page).getByRole("tab", { name: "Overnight check" })).toHaveAttribute("aria-selected", "true");
   await expect(chat(page).getByText(/^Ask Analyst e2e$/)).toBeVisible();
   // the line under the composer names the harness and the model that answer
-  await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText("claude");
+  await expect(chat(page).getByRole("combobox", { name: "Harness", exact: true })).toContainText(/claude/i);
 });
 
 test("the Bot Dock sends and streams, hides with Ctrl+Shift+D and opens its session in Chat", async ({ page, request }) => {
@@ -246,7 +246,16 @@ function flagValue(argv: string[], name: string): string | null {
   return argv[at + 1]!;
 }
 
-test("Chat: the reasoning picker lists the levels of the harness and every turn carries the one picked", async ({ page, request }) => {
+/** "high" as the Effort row writes it: "High". */
+const capital = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** The name `chat models` gives a model of claude: the row of the model popover. */
+async function modelName(request: APIRequestContext, id: string): Promise<string> {
+  const models = (await data<{ items: { id: string; name: string }[] }>(request, ["chat", "models", "claude"])).items;
+  return models.find((model) => model.id === id)?.name ?? id;
+}
+
+test("Chat: the model popover's Effort lists the levels of the harness and every turn carries the one picked", async ({ page, request }) => {
   const levels = (await data<{ items: string[] }>(request, ["chat", "reasoning", "claude"])).items;
   expect(levels.length).toBeGreaterThan(1);
   const level = levels.at(-1)!;
@@ -255,16 +264,15 @@ test("Chat: the reasoning picker lists the levels of the harness and every turn 
   const box = chat(page).getByLabel("Message", { exact: true });
   await expect(box).toBeEnabled();
 
-  // next to the model control, with the levels of `chat reasoning` and the harness's own first
-  const picker = chat(page).getByRole("combobox", { name: "Reasoning" });
-  await expect(picker).toHaveText(/^Reasoning$/);
-  await picker.click();
-  const list = page.getByRole("listbox", { name: "Reasoning" });
-  await expect(list.getByRole("option")).toHaveCount(levels.length + 1);
-  await expect(list.locator('[data-value=""]')).toContainText("Default");
-  for (const l of levels) await expect(list.locator(`[data-value="${l}"]`)).toHaveText(`Reasoning ${l}`);
-  await list.locator(`[data-value="${level}"]`).click();
-  await expect(picker).toHaveText(`Reasoning ${level}`);
+  // the chip beside Send opens the popover: the models, then Effort with the harness's own first
+  const chip = chat(page).getByTitle("Model and reasoning level");
+  await chip.click();
+  const popup = page.getByRole("dialog", { name: "Model and reasoning level" });
+  await expect(popup.getByRole("radio")).toHaveCount(levels.length + 1);
+  await expect(popup.getByRole("radio").first()).toHaveText("Default");
+  for (const l of levels) await expect(popup.getByRole("radio", { name: capital(l), exact: true })).toBeVisible();
+  await popup.getByRole("radio", { name: capital(level), exact: true }).click();
+  await expect(chip).toContainText(capital(level));
 
   // the turn carries exactly that level, and the chat stores it
   await box.fill("first with a level");
@@ -276,16 +284,15 @@ test("Chat: the reasoning picker lists the levels of the harness and every turn 
   expect(shown.session.reasoning).toBe(level);
 
   // the level stays for the next turn of the same harness
-  await expect(picker).toHaveText(`Reasoning ${level}`);
+  await expect(chip).toContainText(capital(level));
   await box.fill("second with the same level");
   const second = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
   expect(flagValue(second, "--reasoning")).toBe(level);
   await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
 
   // another model has its own levels: the pick is forgotten
-  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
-  await page.getByRole("listbox", { name: "Harness and model" }).locator('[data-value="claude:sonnet"]').click();
-  await expect(picker).toHaveText(/^Reasoning$/);
+  await pickEngine(page, "claude", await modelName(request, "sonnet"));
+  await expect(chip).not.toContainText(capital(level));
 });
 
 test("Chat: a chat nobody picked a level for sends no reasoning flag", async ({ page, request }) => {
@@ -311,9 +318,15 @@ async function withOtherHarness(request: APIRequestContext, run: () => Promise<v
   }
 }
 
-async function pickEngine(page: Page, value: string) {
-  await chat(page).getByRole("combobox", { name: "Harness and model" }).click();
-  await page.getByRole("listbox", { name: "Harness and model" }).locator(`[data-value="${value}"]`).click();
+/** Picks the harness, then (by its name) a model in the model popover; Escape puts away the Effort row it leaves open. */
+async function pickEngine(page: Page, harness: string, model?: string) {
+  await chat(page).getByRole("combobox", { name: "Harness", exact: true }).click();
+  await page.getByRole("listbox", { name: "Harness", exact: true }).locator(`[data-value="${harness}"]`).click();
+  if (model) {
+    await chat(page).getByTitle("Model and reasoning level").click();
+    await page.getByRole("dialog", { name: "Model and reasoning level" }).getByRole("option").filter({ hasText: model }).click();
+    await page.keyboard.press("Escape");
+  }
 }
 
 test("switching the harness of a chat with messages says the new one does not see them; a new chat says nothing", async ({ page, request }) => {
@@ -330,21 +343,23 @@ test("switching the harness of a chat with messages says the new one does not se
     await expect(notice).toHaveCount(0);
 
     // the other harness: the line shows, and this harness has no reasoning levels to pick
-    await pickEngine(page, `${OTHER}:default`);
+    await pickEngine(page, OTHER);
     await expect(notice).toBeVisible();
-    await expect(chat(page).getByRole("combobox", { name: "Reasoning" })).toHaveCount(0);
+    await chat(page).getByTitle("Model and reasoning level").click();
+    await expect(page.getByRole("dialog", { name: "Model and reasoning level" }).getByRole("radio")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     // back to the harness of the last turn: no line
-    await pickEngine(page, "claude:haiku");
+    await pickEngine(page, "claude", await modelName(request, "haiku"));
     await expect(notice).toHaveCount(0);
-    await pickEngine(page, `${OTHER}:default`);
+    await pickEngine(page, OTHER);
     await expect(notice).toBeVisible();
 
     // a new chat has no messages to hide
     const fresh = await newChat(request, "Fresh");
     await page.goto(`/chat?session=${fresh}`);
     await expect(chat(page).getByLabel("Message", { exact: true })).toBeEnabled();
-    await pickEngine(page, `${OTHER}:default`);
-    await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText(OTHER);
+    await pickEngine(page, OTHER);
+    await expect(chat(page).getByRole("combobox", { name: "Harness", exact: true })).toContainText(new RegExp(OTHER, "i"));
     await expect(notice).toHaveCount(0);
   });
 });
@@ -451,4 +466,76 @@ test("an agent's sessions are tabs with Home pinned; New session starts one with
   } finally {
     await purge();
   }
+});
+
+// UX11-39: the composer. A file goes only to `chat files add`; the message names it with `--file`, and the fake
+// harness echoes its prompt, which lists the file.
+test("Attach: a file uploads into the chat, the message names it, and the harness gets it", async ({ page, request }) => {
+  const id = await newChat(request, "Files");
+  const adds: string[][] = [];
+  page.on("request", (r) => {
+    if (!r.url().endsWith("/api/v1/cli")) return;
+    const argv = (r.postDataJSON() as { argv?: string[] }).argv ?? [];
+    if (argv.slice(0, 3).join(" ") === "chat files add") adds.push(argv);
+  });
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+  await chat(page).getByRole("button", { name: "Attach" }).click();
+  await expect(page.getByText("Upload a file")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // a type the PC does not take is refused here, and nothing is sent for it
+  await chat(page).locator('input[type="file"]').setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+  const refused = chat(page).getByRole("group", { name: "File 1: logo.svg" });
+  await expect(refused).toContainText("Type not supported");
+  await refused.getByRole("button", { name: "Remove logo.svg" }).click();
+  expect(adds).toHaveLength(0);
+
+  await box.fill("What is in");
+  await chat(page).locator('input[type="file"]').setInputFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Notes\nfees\n") });
+  const tile = chat(page).getByRole("group", { name: "File 1: notes.md" });
+  await expect(tile).toContainText("13 B", { timeout: 30_000 });
+  expect(adds).toEqual([["chat", "files", "add", "--name", "notes.md", "--base64", "--", id, "-"]]);
+  await expect(box).toHaveValue("What is in File #1 ");
+
+  const argv = await sentArgv(page, () => chat(page).getByRole("button", { name: "Send" }).click());
+  expect(flagValue(argv, "--file")).toBe("notes.md");
+  await expect(chat(page).getByText("echo:", { exact: false }).first()).toContainText("notes.md", { timeout: 30_000 });
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+  const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id]);
+  expect(shown.messages[0]!.content).toBe("What is in File #1");
+});
+
+test("the composer: @ mentions an agent, the model popover searches, Page context switches, a / command answers with a chip", async ({ page, request }) => {
+  const id = await newChat(request, "Composer");
+  const page_ = "/research/datasets/e2e-none";
+  await page.goto(`/chat?session=${id}&context=${encodeURIComponent(page_)}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+
+  await box.fill(`Please ask @${BOT.slice(0, 4)}`);
+  await page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name: new RegExp(`@${BOT}`) }).click();
+  await expect(box).toHaveValue(`Please ask @${BOT} `);
+
+  await chat(page).getByTitle("Model and reasoning level").click();
+  const popup = page.getByRole("dialog", { name: "Model and reasoning level" });
+  await popup.getByRole("combobox", { name: "Search models" }).fill("zebra");
+  await expect(popup.getByText("No match")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(popup).toHaveCount(0);
+
+  const context = chat(page).getByRole("switch", { name: "Page context" });
+  await expect(context).toHaveAttribute("aria-checked", "true");
+  await context.click();
+  await expect(page).toHaveURL(new RegExp(`/chat\\?session=${id}$`));
+  await expect(context).toHaveAttribute("aria-checked", "false");
+  await context.click();
+  await expect(page).toHaveURL(/context=/);
+
+  await box.fill("/clear");
+  await box.press("Enter");
+  const said = chat(page).getByText("View cleared. The history is kept: the rows are only hidden here.");
+  await expect(said).toBeVisible();
+  await expect(said.locator("..").getByText("/clear", { exact: true })).toBeVisible();
 });

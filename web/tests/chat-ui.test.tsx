@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessInfo } from "../src/api/commands";
@@ -7,6 +7,7 @@ import { type CliEvent, type Envelope, setTransport, type Transport } from "../s
 import { pickHarness } from "../src/components/chat/harness";
 import { DeviceProvider, type Device } from "../src/design/primitives";
 import { openOptions, pickValue, selectControl } from "../src/design/primitives/testing";
+import { effortLevels, modelChip, openModels, pickEngine } from "./chat-pickers";
 import { Chat, forgetChatMemory } from "../src/pages/Chat";
 
 function harness(name: string, over: Partial<HarnessInfo> = {}): HarnessInfo {
@@ -234,8 +235,8 @@ describe("the composer", () => {
     setTransport(transport([harness("claude"), harness("agy", { default_model: "g1" })], [CHAT]));
     renderChat("/chat?session=s_1&context=%2Fresearch%2Fruns%2Fr_67341871");
     await message();
-    await waitFor(() => expect(openOptions("Harness and model").length).toBeGreaterThan(1));
-    pickValue("Harness and model", "agy:m1");
+    await waitFor(() => expect(openOptions("Harness").length).toBeGreaterThan(1));
+    pickEngine("agy", "Model 1");
     await typeAndSend("hello");
     await waitFor(() => expect(streams).toHaveLength(1));
     expect(streams[0]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--context-url", "/research/runs/r_67341871", "--", "s_1", "hello"]);
@@ -436,7 +437,7 @@ describe("on a tablet and a phone", () => {
     expect(await screen.findByText("Equity is up 0.4 %.")).toBeInTheDocument();
     expect(screen.getAllByText("Morning check").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
-    expect(screen.queryByLabelText("Harness and model")).toBeNull();
+    expect(screen.queryByLabelText("Harness")).toBeNull();
   });
 
   it("shows the list first on a phone and opens a chat from it", async () => {
@@ -487,7 +488,6 @@ describe("a chat a schedule opened", () => {
 });
 
 describe("the reasoning picker", () => {
-  const reasoning = () => screen.queryByRole("button", { name: "Reasoning" });
   const FINISH = (reply: object) => ({ ok: true as const, schema: "vt.chat.send.v1", data: { session: CHAT, message: reply, usage: null } });
 
   it("lists the levels of the harness, sends the one picked with every turn, and forgets it with the harness", async () => {
@@ -495,10 +495,10 @@ describe("the reasoning picker", () => {
     setTransport(transport([harness("claude"), harness("agy")], [CHAT]));
     renderChat("/chat?session=s_1");
     await message();
-    await waitFor(() => expect(openOptions("Reasoning").map((option) => option.getAttribute("data-value"))).toEqual(["", "low", "high"]));
-    expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]);
-    pickValue("Reasoning", "high");
-    expect(selectControl("Reasoning")).toHaveTextContent("Reasoning high");
+    await waitFor(() => expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]));
+    await waitFor(() => expect(effortLevels()).toEqual(["Default", "Low", "High"]));
+    fireEvent.click(within(openModels()).getByRole("radio", { name: "High" }));
+    expect(modelChip()).toHaveTextContent("Model 1 High");
 
     await typeAndSend("first");
     await waitFor(() => expect(streams).toHaveLength(1));
@@ -512,16 +512,16 @@ describe("the reasoning picker", () => {
     await act(async () => streams[1]!.finish(FINISH({ id: "m_r2", session_id: "s_1", role: "assistant", content: "ok", created_at: "2026-11-30T09:32:00Z" })));
 
     // a harness with no levels has no picker, and the level of the old one is not sent with it
-    pickValue("Harness and model", "agy:m1");
-    await waitFor(() => expect(reasoning()).toBeNull());
+    pickEngine("agy", "Model 1");
+    await waitFor(() => expect(effortLevels()).toEqual([]));
     await typeAndSend("third");
     await waitFor(() => expect(streams).toHaveLength(3));
     expect(streams[2]!.argv).toEqual(["chat", "send", "--harness", "agy", "--model", "m1", "--", "s_1", "third"]);
     await act(async () => streams[2]!.finish(FINISH({ id: "m_r3", session_id: "s_1", role: "assistant", content: "ok", created_at: "2026-11-30T09:33:00Z" })));
 
     // back on the harness that has levels, the pick starts again from the harness's own
-    pickValue("Harness and model", "claude:m1");
-    await waitFor(() => expect(selectControl("Reasoning")).toHaveTextContent(/^Reasoning$/));
+    pickEngine("claude", "Model 1");
+    await waitFor(() => expect(modelChip()).toHaveTextContent(/^Model 1$/));
     await typeAndSend("fourth");
     await waitFor(() => expect(streams).toHaveLength(4));
     expect(streams[3]!.argv).toEqual(["chat", "send", "--harness", "claude", "--model", "m1", "--", "s_1", "fourth"]);
@@ -532,7 +532,7 @@ describe("the reasoning picker", () => {
     renderChat("/chat?session=s_1");
     await message();
     await waitFor(() => expect(runs).toContainEqual(["chat", "reasoning", "claude", "--model", "m1"]));
-    expect(reasoning()).toBeNull();
+    expect(effortLevels()).toEqual([]);
   });
 });
 
@@ -550,9 +550,9 @@ describe("the notice that a new harness does not see the earlier messages", () =
     renderChat("/chat?session=s_1");
     await screen.findByText("Equity is up 0.4 %.");
     expect(screen.queryByText(notice)).toBeNull();
-    pickValue("Harness and model", "agy:m1");
+    pickEngine("agy", "Model 1");
     expect(await screen.findByText("agy does not see the earlier messages of this chat.")).toBeInTheDocument();
-    pickValue("Harness and model", "claude:m1");
+    pickEngine("claude", "Model 1");
     await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
   });
 
@@ -561,7 +561,7 @@ describe("the notice that a new harness does not see the earlier messages", () =
     setTransport(transport(two(), [CHAT]));
     renderChat("/chat?session=s_1");
     await screen.findByText("Equity is up 0.4 %.");
-    pickValue("Harness and model", "agy:m1");
+    pickEngine("agy", "Model 1");
     await screen.findByText(notice);
     await typeAndSend("and now?");
     await waitFor(() => expect(streams).toHaveLength(1));
@@ -572,9 +572,9 @@ describe("the notice that a new harness does not see the earlier messages", () =
     setTransport(transport(two(), [{ ...CHAT, message_count: 0 }]));
     renderChat("/chat?session=s_1");
     await message();
-    await waitFor(() => expect(openOptions("Harness and model").length).toBeGreaterThan(1));
-    pickValue("Harness and model", "agy:m1");
-    await waitFor(() => expect(selectControl("Harness and model")).toHaveTextContent("agy"));
+    await waitFor(() => expect(openOptions("Harness").length).toBeGreaterThan(1));
+    pickEngine("agy", "Model 1");
+    await waitFor(() => expect(selectControl("Harness")).toHaveTextContent("AGY"));
     expect(screen.queryByText(notice)).toBeNull();
   });
 
@@ -584,7 +584,7 @@ describe("the notice that a new harness does not see the earlier messages", () =
     renderChat("/chat?session=s_1");
     await screen.findByText("Equity is up 0.4 %.");
     expect(screen.queryByText(notice)).toBeNull();
-    pickValue("Harness and model", "agy:m1");
+    pickEngine("agy", "Model 1");
     expect(await screen.findByText(notice)).toBeInTheDocument();
   });
 });
