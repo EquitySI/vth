@@ -255,9 +255,36 @@ def test_rank_steps_puts_ineligible_after_eligible_and_breaks_ties_by_index() ->
         step(5, 2.0, True),
         step(6, 5.0, False),
     ]
-    ranked = optimize_service.rank_steps(steps)
+    ranked = optimize_service.rank_steps(steps, "sharpe_ratio")
     assert [s["index"] for s in ranked] == [3, 5, 1, 0, 6, 2, 4]
     assert [s["rank"] for s in ranked] == [1, 2, 3, 4, 5, 6, None]
+    lowest = optimize_service.rank_steps([dict(s) for s in steps], "annual_volatility")
+    assert [s["index"] for s in lowest] == [1, 3, 5, 6, 0, 2, 4]
+    assert [s["rank"] for s in lowest] == [1, 2, 3, 4, 5, 6, None]
+
+
+def test_each_objective_ranks_in_the_direction_of_the_metric_catalog() -> None:
+    lower = {"annual_volatility", "max_drawdown_days", "turnover", "fees_paid", "fee_rate"}
+    assert set(_core.metrics_lower_is_better()) == lower
+    assert lower == optimize_service.LOWER_IS_BETTER
+    assert lower < set(METRICS)
+    steps = [{"index": i, "train": v, "eligible": True} for i, v in enumerate([0.3, 0.1, 0.2])]
+    for name in METRICS:
+        ranked = optimize_service.rank_steps([dict(s) for s in steps], name)
+        best_first = [1, 2, 0] if name in lower else [0, 2, 1]
+        assert [s["index"] for s in ranked] == best_first, name
+
+
+def test_the_best_step_of_a_volatility_objective_is_the_least_volatile(
+    settings: Settings, store: Store
+) -> None:
+    out = _optimize(
+        settings, store, grid={"window": [5, 10, 20]}, objective="annual_volatility", min_trades=1
+    )
+    steps = sorted(_steps(store, out["run_id"]), key=lambda s: s["rank"])
+    trains = [s["train"] for s in steps if s["eligible"]]
+    assert len(trains) > 1 and len(set(trains)) > 1, "the grid must give different volatilities"
+    assert trains == sorted(trains)
 
 
 def test_ineligible_steps_have_ranks_after_the_eligible_ones(

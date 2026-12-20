@@ -29,10 +29,10 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.host import registry
 from vector_trading.services import backtest as backtest_service
+from vector_trading.services import callable_run, data_load, snapshot_api
 from vector_trading.services import check as check_service
 from vector_trading.services import compare as compare_service
 from vector_trading.services import data as data_service
-from vector_trading.services import data_load, snapshot_api
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services import profiles as profile_service
@@ -53,7 +53,7 @@ DEFAULT_PROFILE = "binance_spot"
 log = logging.getLogger("vector_trading.api")
 
 Profile = str | Path | _core.MarketProfile
-Alpha = str | registry.AlphaSpec | Mapping[str, float]
+Alpha = str | registry.AlphaSpec | Mapping[str, float] | Callable[..., Any]
 Config = Mapping[str, Any] | None
 
 
@@ -180,7 +180,8 @@ def _home(data: Any, profile: Profile) -> Iterator[tuple[Settings, str]]:
 
 def _alpha(alpha: Alpha, params: Mapping[str, Any] | None) -> dict[str, Any]:
     """The request keys that name the alpha: a registered name, an ``AlphaSpec`` (by its name)
-    or a blend ``{name: weight}`` (``backtest --combine``)."""
+    or a blend ``{name: weight}`` (``backtest --combine``). A callable is named by the
+    ``AlphaSpec`` of :func:`_callable`."""
     if isinstance(alpha, registry.AlphaSpec):
         alpha = alpha.name
     if isinstance(alpha, str):
@@ -189,12 +190,24 @@ def _alpha(alpha: Alpha, params: Mapping[str, Any] | None) -> dict[str, Any]:
         if params:
             raise ConfigError("a blend runs its alphas with their defaults: give no params.")
         return {"combine": dict(alpha)}
+    if callable(alpha):
+        raise ConfigError(
+            "a callable alpha runs only in backtest(), compare() and BacktestEngine.run(), with "
+            "check=False. To check or optimize it, register it with @register_alpha in a file "
+            "of the alphas directory and give its name."
+        )
     raise ConfigError(
-        f"alpha must be a registered alpha name, an AlphaSpec or a mapping of alpha names to "
-        f"weights (the blend combine_alphas makes), got {type(alpha).__name__}. A plain "
-        "callable does not run: register it with @register_alpha in a file of the alphas "
-        "directory."
+        f"alpha must be a registered alpha name, an AlphaSpec, a mapping of alpha names to "
+        f"weights (the blend of backtest --combine) or a callable, got {type(alpha).__name__}."
     )
+
+
+def _callable(alpha: Alpha, params: Mapping[str, Any] | None, config: Any) -> Any:
+    """The ``AlphaSpec`` of a callable ``alpha`` (``None`` for any other alpha), which runs
+    only with ``check=False`` in ``config`` (Spec 06 section 3.7); nothing is stored."""
+    if not callable_run.is_callable(alpha):
+        return None
+    return callable_run.spec_of(alpha, params, _mapping(config))
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -240,7 +253,8 @@ def _request(
 
 class BacktestEngine:
     """One backtest setup (Spec 10 section 2): ``run`` resolves the alpha, runs the prefix
-    pre-check, evaluates the alpha and runs the ledger, through ``run_backtest``."""
+    pre-check, evaluates the alpha and runs the ledger, through ``run_backtest``. A callable
+    alpha runs only with ``check=False`` in ``config``, without the pre-check."""
 
     def __init__(
         self,
@@ -258,10 +272,15 @@ class BacktestEngine:
     def run(
         self, data: _core.DataFrame, alpha: Alpha, params: Mapping[str, Any] | None = None
     ) -> _core.BacktestResult:
-        """Run one backtest of ``alpha`` on ``data``; nothing is stored."""
+        """Run one backtest of ``alpha`` on ``data``; nothing is stored. A callable ``alpha``
+        gets ``params`` as keyword arguments."""
         _not_from_alpha("BacktestEngine.run()")
+        spec = _callable(alpha, params, self.config)
+        target, values = (alpha, params) if spec is None else (spec, None)
         with _home(data, self.profile) as (settings, profile_id):
-            request = _request(profile_id, alpha, params, self.config, self.risk, self.instruments)
+            request = _request(profile_id, target, values, self.config, self.risk, self.instruments)
+            if spec is not None:
+                return cast(_core.BacktestResult, callable_run.backtest(settings, request, spec))
             results: dict[str, Any] = {}
             backtest_service.run_backtest(
                 settings, cast(Store, None), {**request, "save": False}, results=results
@@ -278,7 +297,9 @@ def backtest(
     risk: _core.RiskConfig | Config = None,
     instruments: str | Path | Mapping[str, Any] | None = None,
 ) -> _core.BacktestResult:
-    """``BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)``."""
+    """``BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)``: ``alpha``
+    is a registered name, an ``AlphaSpec``, a blend ``{name: weight}`` or a callable (run with
+    ``check=False`` only, such as the blend ``combine_alphas`` returns)."""
     _not_from_alpha("backtest()")
     return BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)
 
@@ -365,12 +386,17 @@ def compare(
     instruments: str | Path | Mapping[str, Any] | None = None,
 ) -> ComparisonResult:
     """Run ``alpha`` raw and managed, and the benchmark (``equal_weight``, ``buy_hold:SYMBOL``
-    or ``none``; by default by the number of symbols), through ``compare_backtest``."""
+    or ``none``; by default by the number of symbols), through ``compare_backtest``. A callable
+    ``alpha`` runs only with ``check=False`` in ``config``."""
     _not_from_alpha("compare()")
+    spec = _callable(alpha, params, config)
+    target, values = (alpha, params) if spec is None else (spec, None)
     with _home(data, profile) as (settings, profile_id):
-        request = _request(profile_id, alpha, params, config, risk, instruments)
+        request = _request(profile_id, target, values, config, risk, instruments)
         results: dict[str, Any] = {}
-        out = compare_service.compare_backtest(settings, request, benchmark, results=results)
+        out = compare_service.compare_backtest(
+            settings, request, benchmark, results=results, spec=spec
+        )
     return ComparisonResult(
         alpha=out["alpha"],
         benchmark_name=out["benchmark"],
