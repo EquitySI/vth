@@ -4,6 +4,7 @@ import {
   Button,
   EmptyState,
   ListDetail,
+  ListToolbar,
   Notice,
   PaneProvider,
   Screen,
@@ -12,18 +13,20 @@ import {
   Spinner,
   Stack,
   Text,
+  useColumnChoice,
   useDevice,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { formatAgo, formatCount, plural } from "../shared/format";
 import { AlertDetail } from "./AlertDetail";
-import { AlertsList } from "./AlertsList";
+import { ALERT_COLUMNS, AlertsList } from "./AlertsList";
 import { detailOf, shownLine, PAGE_SIZE, type AlertFilter, type AlertsModel } from "./alertsModel";
 import { countLine } from "./format";
 
 // S-37: the alerts list (Spec 30 section 14.9 and 14.10, Spec 16 section 18.34). A pure view of its state: the PC
-// reads it as a table in a tab, with the detail of the selected alert in the other pane; a tablet as a list and a
-// detail; a phone as one stacked list with a way back to Home.
+// reads it in the list pattern (the toolbar with the Show filter, the count and the columns, then the dense table) with
+// the detail of the selected alert in the other pane; a tablet as a list and a detail; a phone as one stacked list with
+// a way back to Home.
 
 export interface AlertsViewProps {
   state: ScreenState<AlertsModel>;
@@ -82,7 +85,7 @@ export function AlertsView(props: AlertsViewProps) {
   if (state.status === "empty") {
     return (
       <Screen title="Alerts" large subtitle={countLine(model.unread, model.total, model.filter)} back={back}>
-        <Filters {...props} />
+        <Filters {...props} total={model.total} />
         <Nothing filter={model.filter} />
       </Screen>
     );
@@ -135,18 +138,44 @@ function Nothing({ filter }: { filter: AlertFilter }) {
   );
 }
 
-function Filters({ filter, onFilter }: Pick<AlertsViewProps, "filter" | "onFilter">) {
+function Filters({ filter, onFilter, total }: Pick<AlertsViewProps, "filter" | "onFilter"> & { total?: number | undefined }) {
   const { platform } = useDevice();
+  if (platform === "pc") {
+    return <PcFilters filter={filter} onFilter={onFilter} total={total} />;
+  }
   return (
     <Segmented
       label="Show"
-      size={platform === "pc" ? "sm" : "md"}
+      size="md"
       value={filter}
       options={[
         { value: "all", label: "All" },
         { value: "unread", label: "Unread" },
       ]}
       onChange={(value) => onFilter(value === "unread" ? "unread" : "all")}
+    />
+  );
+}
+
+/** The PC's toolbar: Show (Unread) in the Filter menu, the count in words, and the columns. */
+function PcFilters({ filter, onFilter, total }: Pick<AlertsViewProps, "filter" | "onFilter"> & { total?: number | undefined }) {
+  const choice = useColumnChoice("alerts");
+  return (
+    <ListToolbar
+      label="Filter the alerts"
+      filters={{
+        fields: [{ id: "show", label: "Show", options: [{ value: "unread", label: "Unread" }], values: filter === "unread" ? ["unread"] : [] }],
+        onChange: (_field, values) => onFilter(values[0] === "unread" ? "unread" : "all"),
+        onClear: () => onFilter("all"),
+      }}
+      count={total === undefined ? undefined : plural(total, "alert")}
+      columns={{
+        items: ALERT_COLUMNS,
+        visible: choice.wanted ?? ALERT_COLUMNS.map((column) => column.id),
+        noRoom: choice.noRoom,
+        onToggle: (id) => choice.toggle(id, ALERT_COLUMNS.map((column) => column.id)),
+        onReset: choice.reset,
+      }}
     />
   );
 }
@@ -198,7 +227,7 @@ function List(props: AlertsViewProps & { model: AlertsModel; back: { label: stri
           The new alert is at the top, marked New.
         </Notice>
       ) : null}
-      <Filters filter={props.filter} onFilter={props.onFilter} />
+      <Filters filter={props.filter} onFilter={props.onFilter} total={model.total} />
       {props.cleared !== null && props.cleared !== undefined ? (
         <Text size="sm" tone="muted" announce>{`${plural(props.cleared, "alert")} marked read.`}</Text>
       ) : null}
@@ -217,7 +246,12 @@ function List(props: AlertsViewProps & { model: AlertsModel; back: { label: stri
 }
 
 function Pager({ model, loadingMore, moreFailed, onMore }: AlertsViewProps & { model: AlertsModel }) {
+  const { platform } = useDevice();
   const remaining = model.total - model.items.length;
+  // On the PC the table's own footer counts the rows: the line says something only while more are left to show.
+  if (platform === "pc" && model.next === null && !moreFailed) {
+    return null;
+  }
   return (
     <Stack gap={2} align="center">
       <Text size="sm" tone="muted">{shownLine(model)}</Text>

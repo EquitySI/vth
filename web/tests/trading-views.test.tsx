@@ -4,6 +4,7 @@ import { Outlet, RouterProvider, createMemoryRouter, useLocation, type RouteObje
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type Transport, setTransport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
+import { DeviceProvider, type Device } from "../src/design/primitives";
 import type { LiveAccount } from "../src/design/contract/overview";
 import type { PaletteItem } from "../src/design/contract/palette";
 import { I18nBridge } from "../src/i18n";
@@ -163,6 +164,8 @@ const transport: Transport = {
         return pc.cancel();
       case "connectors positions":
         return pc.positions();
+      case "alerts list":
+        return ok({ unread: 0, worst: null, newest: null, total: 0, next: null, items: [] });
       case "version":
         return ok({ version: "0.3.0", engine: "x", python: "3" });
       case "bots list":
@@ -198,11 +201,14 @@ const shell = (children: React.ReactNode) => (
   </I18nProvider>
 );
 
-function open(address: string, partial: Partial<Pc> = {}) {
+const PC: Device = { platform: "pc", widthClass: "tabletWide" };
+const PHONE: Device = { platform: "app", widthClass: "phone" };
+
+function open(address: string, partial: Partial<Pc> = {}, device: Device = PC) {
   pc = freshPc(partial);
   setTransport(transport);
   const router = createMemoryRouter([{ element: <Probe />, children: tradingRoutes }], { initialEntries: [address] });
-  return render(shell(<RouterProvider router={router} />));
+  return render(shell(<DeviceProvider value={device}>{<RouterProvider router={router} />}</DeviceProvider>));
 }
 
 const gateOf = () => {
@@ -228,34 +234,41 @@ const tile = (label: string) => screen.getByText(label).parentElement as HTMLEle
 
 // -- Live --------------------------------------------------------------------------------------------------------------
 
+// On the PC `/live` is the Live summary: its Accounts card is the table of every account with its figures and Halt
+// (web/tests/live-home.test.tsx has the strip and the other cards). The phone keeps one card an account, with the totals.
 describe("Live", () => {
   it("draws the loading part with its name on the first read, then every account with its figures", async () => {
     const gate = gateOf();
     open("/live", { hold: { "connectors accounts": gate.held } });
-    expect(await screen.findByRole("status", { name: "Loading live" })).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: "Loading accounts" })).toBeInTheDocument();
     gate.release();
     await screen.findByRole("rowheader", headerOf("fake:a"));
-    expect(screen.queryByRole("status", { name: "Loading live" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading accounts" })).toBeNull();
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
     expect(within(rowOf("fake:c")).getByText("120,000,000 VND")).toBeInTheDocument();
-    // Orders counts the open ones only; Positions counts the snapshot's.
-    expect(within(rowOf("fake:a")).getAllByText("1").length).toBeGreaterThanOrEqual(1);
-    expect(within(rowOf("fake:a")).getByText("2")).toBeInTheDocument();
+    const accounts = within(screen.getByRole("table", { name: "Accounts" }));
+    for (const header of ["Account", "Money", "State", "Equity", "Action"]) {
+      expect(accounts.getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
+    }
   });
 
-  it("shows one Real money figure for each currency, summed exactly over the live accounts: 0.1 and 0.2 are 0.3", async () => {
-    open("/live");
+  it("shows one Real money figure for each currency on the phone, summed exactly over the live accounts: 0.1 and 0.2 are 0.3", async () => {
+    open("/live", {}, PHONE);
     await waitFor(() => expect(within(tile("Real money")).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument());
     // The sandbox account (999 USD) is test money: it is not in the sum.
     expect(within(tile("Real money")).queryByText(/999/)).toBeNull();
   });
 
-  it("has no profit figure and no total across currencies", async () => {
+  it("shows no profit figure: Day P&L reads Not available yet on every account, and nothing sums across currencies", async () => {
     open("/live");
     await screen.findByRole("rowheader", headerOf("fake:a"));
     expect(screen.queryByText("Real profit today")).toBeNull();
-    expect(screen.queryByRole("columnheader", { name: "Today" })).toBeNull();
+    expect(screen.queryByText("Real money")).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Equity" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^Day P&L/ })).toBeInTheDocument();
+    for (const key of ["fake:a", "fake:b", "fake:c", "fake:sb", "fake-otp:desk", "fake:stopped"]) {
+      expect(within(rowOf(key)).getByText("Not available yet")).toBeInTheDocument();
+    }
   });
 
   it("never reads an account in status needs_auth, and says to sign in on the PC", async () => {
@@ -274,14 +287,11 @@ describe("Live", () => {
     const row = rowOf("fake:b");
     await waitFor(() => expect(within(row).getByText("the venue did not answer")).toBeInTheDocument());
     expect(within(rowOf("fake:c")).getByText("120,000,000 VND")).toBeInTheDocument();
-    // The sum leaves the failed account out.
-    expect(within(tile("Real money")).getByText("0.1 USD · 120,000,000 VND")).toBeInTheDocument();
     pc.snapshots["fake:b"] = () => ok(snapshot("fake:b", "USD", "0.2"));
     const before = count("connectors account");
     fireEvent.click(within(row).getByRole("button", { name: "Retry fake:b" }));
     await waitFor(() => expect(within(rowOf("fake:b")).getByText("0.2 USD")).toBeInTheDocument());
     expect(count("connectors account")).toBe(before + 1);
-    expect(within(tile("Real money")).getByText("0.3 USD · 120,000,000 VND")).toBeInTheDocument();
   });
 
   it("offers Halt only on an account that is not halted, and says where an account is resumed", async () => {
@@ -294,7 +304,7 @@ describe("Live", () => {
     expect(within(rowOf("fake:stopped")).getByText("Resume in the account, on the PC")).toBeInTheDocument();
   });
 
-  it("asks first, sends one `connectors halt` per confirmation, shows Halting..., and then shows the row halted", async () => {
+  it("asks first, sends one `connectors halt` per confirmation, shows Halting..., and then shows the row halted and in Needs attention", async () => {
     const gate = gateOf();
     open("/live", { hold: { "connectors halt": gate.held } });
     await waitFor(() => expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument());
@@ -307,7 +317,10 @@ describe("Live", () => {
     fireEvent.click(confirm);
     expect(await screen.findByRole("button", { name: "Halting..." })).toBeInTheDocument();
     gate.release();
-    expect(await screen.findByText("fake:a is halted")).toBeInTheDocument();
+    await waitFor(() => expect(within(rowOf("fake:a")).getByText("Halted")).toBeInTheDocument());
+    const attention = within(screen.getByRole("list", { name: "Needs attention" }));
+    expect(attention.getByText("fake:a")).toBeInTheDocument();
+    expect(attention.getByRole("button", { name: "Resume at PC fake:a" })).toBeInTheDocument();
     expect(count("connectors halt")).toBe(1);
     expect(pc.calls.find((argv) => argv[1] === "halt")).toEqual(["connectors", "halt", "fake:a"]);
     expect(within(rowOf("fake:a")).queryByRole("button", { name: /^Halt/ })).toBeNull();
@@ -325,7 +338,7 @@ describe("Live", () => {
     expect(screen.getByTestId("address")).toHaveTextContent("/live/accounts?account=fake%3Aa");
     cleanup();
     open("/live", { accounts: [] });
-    expect(await screen.findByText("No account yet")).toBeInTheDocument();
+    expect(await screen.findByText("No accounts yet.")).toBeInTheDocument();
   });
 });
 
@@ -503,7 +516,7 @@ describe("Orders", () => {
 describe("Positions", () => {
   const table = (name: string) => within(screen.getByRole("table", { name }));
 
-  it("groups the positions by account with the venue's own figures, and no profit, weight or total", async () => {
+  it("groups the positions by account with the venue's own figures; Unrealized P&L reads Not available yet, with no weight or total", async () => {
     const gate = gateOf();
     open("/trading/positions", { hold: { "connectors accounts": gate.held } });
     expect(await screen.findByRole("status", { name: "Loading positions" })).toBeInTheDocument();
@@ -513,9 +526,11 @@ describe("Positions", () => {
     for (const header of ["Symbol", "Net quantity", "Average price", "Mark price", "Value"]) {
       expect(byAccount.getByRole("columnheader", { name: new RegExp(`^${header}`) })).toBeInTheDocument();
     }
-    for (const header of [/Profit/, /P&L/, /Weight/]) {
+    for (const header of [/Profit/, /Weight/]) {
       expect(byAccount.queryByRole("columnheader", { name: header })).toBeNull();
     }
+    expect(byAccount.getByRole("columnheader", { name: /^Unrealized P&L/ })).toBeInTheDocument();
+    expect(byAccount.getAllByText("Not available yet")).toHaveLength(3);
     expect(byAccount.getAllByText("116.82")).toHaveLength(2);
     expect(byAccount.getByText("VIC")).toBeInTheDocument();
     expect(byAccount.getByRole("button", { name: "fake:a, 2 positions" })).toHaveAttribute("aria-expanded", "true");
@@ -560,7 +575,10 @@ describe("Positions", () => {
     expect(pc.calls.find((argv) => argv[1] === "positions")).toEqual(["connectors", "positions", "--by", "symbol"]);
     expect(count("connectors account")).toBe(0);
     expect(within(bySymbol).getByRole("columnheader", { name: /^Accounts/ })).toBeInTheDocument();
-    expect(within(bySymbol).queryByRole("columnheader", { name: /^Mark price/ })).toBeNull();
+    // No command gives a mark or a profit of a symbol over its accounts.
+    expect(within(bySymbol).getByRole("columnheader", { name: /^Mark price/ })).toBeInTheDocument();
+    expect(within(bySymbol).getByRole("columnheader", { name: /^Unrealized P&L/ })).toBeInTheDocument();
+    expect(within(bySymbol).getAllByText("Not available yet")).toHaveLength(6);
     expect(within(bySymbol).getByText("0.00360")).toBeInTheDocument();
     expect(within(bySymbol).getByText("350.46 USD")).toBeInTheDocument();
     expect(screen.getByText("Held in more than one currency, one row each: BTCUSDT. Money of two currencies is not added.")).toBeInTheDocument();
@@ -616,6 +634,53 @@ describe("a timed re-read", () => {
       expect(screen.queryByText("Updating")).toBeNull();
       expect(within(rowOf("fake:a")).getByText("0.1 USD")).toBeInTheDocument();
       gate.release();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// -- a re-read that moved a row ----------------------------------------------------------------------------------------------
+
+describe("a re-read that moved a row", () => {
+  const rowWith = (text: string) => screen.getByText(text).closest("tr") as HTMLElement;
+
+  it("marks the order whose fill moved until the next read, and says once that it filled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      open("/trading/orders");
+      await screen.findByText("open-1");
+      expect(rowWith("open-1")).not.toHaveAttribute("data-fresh");
+      pc.orders["fake:a"] = () => ok({ key: "fake:a", open_orders: [{ ...OPEN, filled_qty: "1.5" }], history: HISTORY });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_500);
+      });
+      expect(await screen.findByText("Sell order on ETHUSDT filled at 3,000")).toBeInTheDocument();
+      expect(screen.getByText("1.5 of 2 filled on fake:a. The rest stays on the book.")).toBeInTheDocument();
+      await waitFor(() => expect(rowWith("open-1")).toHaveAttribute("data-fresh"));
+      expect(rowWith("past-filled")).not.toHaveAttribute("data-fresh");
+      // The next read that moves nothing takes the mark and the notice away.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_500);
+      });
+      await waitFor(() => expect(rowWith("open-1")).not.toHaveAttribute("data-fresh"));
+      expect(screen.queryByText("Sell order on ETHUSDT filled at 3,000")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks the position whose quantity moved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      open("/trading/positions");
+      await screen.findAllByText("0.00120");
+      pc.snapshots["fake:a"] = () => ok(snapshot("fake:a", "USD", "0.1", [{ ...BTC_POSITION, qty: "0.00240" }, ETH_POSITION]));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_500);
+      });
+      await waitFor(() => expect(rowWith("0.00240")).toHaveAttribute("data-fresh"));
+      expect(rowWith("0.05000")).not.toHaveAttribute("data-fresh");
     } finally {
       vi.useRealTimers();
     }

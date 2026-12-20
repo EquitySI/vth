@@ -142,5 +142,13 @@ export const trading: Readonly<Record<string, string>> = {
   "Run it again": "Chạy lại",
   "No orders yet": "Chưa có lệnh",
   "An order sent from an account's ticket appears here.": "Lệnh gửi từ phiếu lệnh của một tài khoản sẽ hiện ở đây.",
+  // The Live summary, the fill notice, and the figures no command gives (UX11-37)
+  "Buy order on {} filled": "Lệnh mua {} đã khớp",
+  "No command of the PC gives this figure yet.": "Chưa có lệnh nào của PC cho ra số này.",
+  "Notional total: Not available yet": "Tổng notional: Chưa có",
+  "Sell order on {} filled": "Lệnh bán {} đã khớp",
+  "The order was refused. {}": "Lệnh đã bị từ chối. {}",
+  "{n} of {n} filled on {}. The order left the open orders.": "Đã khớp {} trên {} ở {}. Lệnh đã rời danh sách lệnh đang mở.",
+  "{n} of {n} filled on {}. The rest stays on the book.": "Đã khớp {} trên {} ở {}. Phần còn lại vẫn nằm trên sổ lệnh.",
   ...tradingUx11,
 };

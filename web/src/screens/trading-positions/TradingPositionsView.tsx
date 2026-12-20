@@ -4,7 +4,8 @@ import type { TradingAccount, TradingRows } from "../../design/contract/trading"
 import { CellIndent, CellLine, CellLink, CellText, CellToggle, DataTable, EmptyState, ListToolbar, Notice, Segmented, Skeleton, Stack, Text, useColumnChoice, type DataColumn } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { TradingPage } from "../trading-shared/Page";
-import { amount, withCurrency } from "../trading-shared/words";
+import { positionRowKey } from "../trading-shared/changes";
+import { NOT_YET, NOT_YET_WHY, amount, withCurrency } from "../trading-shared/words";
 import {
   NO_POSITION_FILTERS,
   accountRows,
@@ -24,7 +25,8 @@ import {
 // The positions of every account, by account (an account a group, read from its own snapshot) or by symbol (one row for
 // a symbol and currency, its quantity summed over the accounts that hold it by `connectors positions --by symbol`).
 // Money of two currencies is never added, and a position's own prices carry no currency label: the instrument's quote
-// currency is named nowhere (Spec 16 section 13.4).
+// currency is named nowhere (Spec 16 section 13.4). Unrealized P&L and the mark of a symbol over its accounts read "Not
+// available yet": no command gives them. A position whose quantity or mark moved since its account was last read is marked.
 
 export { NO_POSITION_FILTERS, type PositionFilters, type PositionsBy };
 
@@ -42,6 +44,8 @@ export interface TradingPositionsViewProps {
   onRetrySymbols: () => void;
   onAccounts: () => void;
   onOpenAccount: (key: string) => void;
+  /** The positions (`account/symbol`) the last read of their account moved: marked until the account is read again. */
+  fresh?: ReadonlySet<string> | undefined;
 }
 
 const BY: { value: PositionsBy; label: string }[] = [
@@ -56,6 +60,7 @@ const COLUMNS = [
   { id: "avg", label: "Average price" },
   { id: "mark", label: "Mark price" },
   { id: "value", label: "Value" },
+  { id: "pnl", label: "Unrealized P&L" },
   { id: "accounts", label: "Accounts" },
 ];
 
@@ -135,17 +140,16 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
     { id: "qty", label: "Net quantity", hint: "Negative is short", align: "end", priority: 1, width: 120, sortable: true, render: (row) => figure(row, (p) => p.qty, (r) => r.qty) },
     { id: "avg", label: "Average price", align: "end", priority: 2, width: 124, render: (row) => figure(row, (p) => p.avg_price, (r) => r.avg_price) },
   ];
-  if (by === "account") {
-    columns.push({
-      id: "mark",
-      label: "Mark price",
-      hint: "The last price the venue gave",
-      align: "end",
-      priority: 2,
-      width: 116,
-      render: (row) => (row.kind === "position" ? <CellText number>{amount(row.position.market_price)}</CellText> : null),
-    });
-  }
+  columns.push({
+    id: "mark",
+    label: "Mark price",
+    hint: by === "symbol" ? NOT_YET_WHY : "The last price the venue gave",
+    align: "end",
+    priority: 2,
+    width: 132,
+    render: (row) =>
+      row.kind === "position" ? <CellText number>{amount(row.position.market_price)}</CellText> : row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : null,
+  });
   columns.push({
     id: "value",
     label: "Value",
@@ -162,6 +166,15 @@ function columnsOf(by: PositionsBy, props: Pick<TradingPositionsViewProps, "onTo
       ) : row.kind === "group" ? (
         <CellText tone="muted">{row.account.equity === null ? "" : `Equity ${withCurrency(row.account.equity, row.account.currency)}`}</CellText>
       ) : null,
+  });
+  columns.push({
+    id: "pnl",
+    label: "Unrealized P&L",
+    hint: NOT_YET_WHY,
+    align: "end",
+    priority: 2,
+    width: 140,
+    render: (row) => (row.kind === "position" || row.kind === "symbol" ? <CellText tone="muted">{NOT_YET}</CellText> : null),
   });
   if (by === "symbol") {
     columns.push({
@@ -244,6 +257,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
               choice={choice}
               sort={{ key: filters.sort === "" ? null : sortKey(filters.sort), asc: sortAsc(filters.sort), onSort: (column) => onFilters({ ...filters, sort: nextSort(filters.sort, column) }) }}
               heading={(row) => row.kind === "group"}
+              fresh={(row) => row.kind === "position" && (props.fresh?.has(positionRowKey(row.position)) ?? false)}
               empty={nothing}
               onOpen={(row) => (row.kind === "group" || row.kind === "symbol" ? props.onToggle(row.key) : props.onOpenAccount(row.kind === "child" ? row.account : row.position.account))}
               openLabel={(row) =>
@@ -281,7 +295,7 @@ export function TradingPositionsView(props: TradingPositionsViewProps) {
               sort={{ value: filters.sort, options: SORTS, onChange: (sort) => onFilters({ ...filters, sort }) }}
               count={plural(count, "position")}
               columns={{
-                items: COLUMNS.filter((column) => (by === "symbol" ? column.id !== "mark" : column.id !== "accounts")),
+                items: COLUMNS.filter((column) => by === "symbol" || column.id !== "accounts"),
                 visible: choice.wanted ?? COLUMNS.map((column) => column.id),
                 noRoom: choice.noRoom,
                 onToggle: (id) => choice.toggle(id, COLUMNS.map((column) => column.id)),
