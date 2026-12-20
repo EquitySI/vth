@@ -126,15 +126,21 @@ If the CLI changes and the skill is not updated, CI fails.
 User: Test a mean-reversion idea on the sample stocks and find a reasonable window.
 
 Agent:
-  1. vth data inspect data/sample_crypto_panel.parquet
+  1. vth data show sample_vn30_panel                   -> symbols, interval, date range
   2. writes alphas/bollinger_reversion.py
-  3. vth alphas lint alphas/bollinger_reversion.py
-  4. vth check -a bollinger_reversion                  -> prefix PASS, lookback 64
-  5. vth backtest -a bollinger_reversion --compare     -> reads metrics and assumptions
-  6. vth optimize -a bollinger_reversion -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]"
+  3. vth alphas lint - < alphas/bollinger_reversion.py
+  4. vth check -a bollinger_reversion -d sample_vn30_panel        -> prefix PASS, lookback 64
+  5. vth compare -a bollinger_reversion -d sample_vn30_panel -p vn_stock_hose
+                                                       -> raw against risk-managed: metrics, assumptions
+  6. vth optimize -a bollinger_reversion -d sample_vn30_panel -p vn_stock_hose \
+       -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]"
   7. reports: best training parameters, their test-period metrics, the rank correlation,
      and the overfitting warning if the CLI printed one
 ```
+
+An agent names datasets by id and gives a file on standard input (`-`): a command that reads a
+path the caller names reads it only when a person typed it on their own terminal
+(`common.local_file`), so `vth data inspect FILE` and `vth alphas lint FILE` are refused to an agent.
 
 ## 5. README requirements
 
@@ -157,19 +163,19 @@ look like real performance.
 - [ ] A second run of `setup.sh` reports every step as already done.
 - [ ] Without `--link-*` flags, no file outside the repository is created or changed (test in a container with a read-only home directory).
 - [ ] `SKILL.md` is under 250 lines and contains every section in 3.2.
-- [ ] `tests/integration/test_skill.py` passes.
+- [ ] `tests/python/test_skill.py` passes.
 - [ ] The README sections exist in the required order and every command in it runs.
 
 ## 7. Tasks
 
 `DOC-01` to `DOC-06` on the [task board](23_TASK_BOARD.md).
 
-## 8. Generate examples (planned, issue #583)
+## 8. Generate examples
 
-> Planned ([D-114](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Today the container's first start
-> runs `docker/seed_examples.py` (`vth-seed-examples`, docs `docs/docker.md`), which calls `vth`
-> commands one by one. The build card moves those steps into one command, `vth examples generate`,
-> and the script then calls that command, so the steps exist once.
+> Built ([D-114](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `vth examples generate` and `vth examples
+> status` (`vector_trading/services/examples.py`). The container's first start runs
+> `docker/seed_examples.py` (`vth-seed-examples`, docs `docs/docker.md`), which calls
+> `vth examples generate` once, so the steps exist once.
 
 ### 8.1 Goal
 

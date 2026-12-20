@@ -137,11 +137,13 @@ All paths are under `/api/v1` unless stated. `{id}` values are short opaque stri
 | `GET /runs/{id}/equity?max_points=` | `{datetime[], equity[], drawdown[], cash[], exposure[]}` |
 | `GET /runs/{id}/trades?page=&page_size=&symbol=` | Fills |
 | `GET /runs/{id}/positions?symbol=&max_points=` | Positions over time |
-| `GET /runs/{id}/weights?symbol=` | Target and realized weights |
 | `DELETE /runs/{id}` | Delete a stored run |
 | `POST /runs/compare` | `{run_ids[]}` returns aligned equity and a metrics table |
 | `POST /optimizations` | Job. Grid or random search ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md)) |
 | `GET /optimizations/{id}`, `GET /optimizations/{id}/results?page=&sort=&min_trades=` | Ranked combinations with train and test metrics and the overfit indicators |
+
+The run weights ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 4.1) have no route of their own:
+a client reads them through the gateway with `runs series RUN --what weights`.
 
 `BacktestRequest`:
 
@@ -497,17 +499,18 @@ start-up, the CLI at its first store access) marks runs left `running` as `faile
 
 ### 5.3 Store
 
-One SQLite file, `<VT_HOME>/data/vt.sqlite` or the file `VT_DB_PATH` names, in WAL mode. Today it
-has the version 1 tables of [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3: `runs` (id,
-kind, alpha, source_hash, dataset, dataset_fingerprint, profile, state, created, duration_ms,
-request_json, metrics_json, diagnostics_json, events_json, error) and `run_series` (run_id, name,
-payload as zlib-compressed JSON, or Parquet for a table from version 3 on: equity, trades,
-positions, or the steps of an optimization). The
-contract (D-96, not built) adds version 2: `schema_migrations`, the `runs` columns config_hash,
-config_json and engine_version, and the tables `run_steps` and `run_artifacts`. Under it, numbered
-SQL files in `vector_trading/services/migrations/` are applied when the store opens; a database without
-`schema_migrations` that has exactly the version 1 tables is treated as version 1 and upgraded in
-place, and an unknown shape raises `StoreError` (Spec 12 section 5.5).
+One SQLite file, `<VT_HOME>/data/vt.sqlite` or the file `VT_DB_PATH` names, in WAL mode. Numbered
+SQL files in `vector_trading/services/migrations/` are applied when the store opens and recorded in
+`schema_migrations` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3, D-96). Version 1 has
+`runs` (id, kind, alpha, source_hash, dataset, dataset_fingerprint, profile, state, created,
+duration_ms, request_json, metrics_json, diagnostics_json, events_json, error) and `run_series`
+(run_id, name, payload as zlib-compressed JSON, or Parquet for a table from version 3 on: equity,
+trades, positions, or the steps of an optimization). Version 2 adds the `runs` columns config_hash,
+config_json and engine_version, and the tables `run_steps` and `run_artifacts`; version 3 the
+`run_series` columns format and chart; version 4 the `alerts` table; version 5 the strategy tables of
+[Spec 40](40_STRATEGIES.md) section 9.2. A database without `schema_migrations` that has exactly the
+version 1 tables is treated as version 1 and upgraded in place, and an unknown shape raises
+`StoreError` (Spec 12 section 5.5).
 
 ### 5.6 Library and pool (`library.py`, `pool.py`)
 
@@ -537,7 +540,7 @@ A pool has at most 40 alphas; an alpha without a successful backtest is listed i
 Pool figures describe the in-sample runs they are built from: they do not predict anything.
 
 The library is the first step of a strategy's builder, and the pool stays a quick in-sample look
-(planned, [Spec 40](40_STRATEGIES.md) section 1): a strategy's figures come from its own fit, judged
+([Spec 40](40_STRATEGIES.md) section 1): a strategy's figures come from its own fit, judged
 out of sample, never from the pool, and only a saved strategy version is traded.
 
 ## 6. Progress and streaming

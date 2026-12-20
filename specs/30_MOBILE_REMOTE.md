@@ -516,7 +516,7 @@ only where listed.
 | `connectors fills` | 1 (`<connector>:<account>`) | `--since str` | `vt.connectors.fills.v1` |
 | `connectors halt` | 1 (`<connector>:<account>`) | `--reason str` | `vt.connectors.change.v1` |
 | `live drift` | 1 (`<connector>:<account>`) | `--threshold-bps str`, `--since str`, `--limit int` (no `--db`) | `vt.live.drift.v1` |
-| `runs list` | 0 | `--alpha str`, `--dataset str`, `--profile str`, `--kind str`, `--state str`, `--sort str`, `--asc flag`, `--page int`, `--page-size int` | `vt.runs.list.v1` |
+| `runs list` | 0 | `--alpha str`, `--dataset str`, `--profile str`, `--kind str`, `--state str`, `--sort str`, `--asc flag`, `--since str`, `--until str`, `--page int`, `--page-size int` | `vt.runs.list.v1` |
 | `runs show` | 1 (`run_id`) | none | `vt.runs.show.v1` |
 | `runs series` | 1 (`run_id`) | `--what str`, `--max-points int`, `--symbol str`, `--page int`, `--page-size int` | `vt.runs.series.v1` |
 | `runs steps` | 1 (`run_id`) | `--sort str`, `--min-trades int`, `--page int`, `--page-size int` | `vt.runs.steps.v1` |

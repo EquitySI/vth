@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are marked and are not built yet (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). CCR-41-12 (PLG-50): the manifest field `runtime` (`iframe` or `worker`), host API 4 and the view contract `vth.view.v1` of a worker plugin (section 8.8), the runtime gate of `system.read` and `usage.read` (sections 8.6 and 8.7), the closed vocabulary of `market.history` and `market.subscribe` (section 8.4) and the catalog `runtime` (section 15.2). CCR-41-13 (UX-09d): the change job's `percent`, `log` and `cancel`, the route `POST .../jobs/{job_id}/cancel`, `kind=connector` on the catalog listing and `vth plugins catalog` (section 16). CCR-41-14 (UX11-07): the catalog entry's `adds`, `icon` and `restart_pending`, the venue row's `plugin` and `restart_pending`, and the review's `distribution`, `imports_as` and `contract_revision` (section 16.1). |
+| **Status** | Ready. Contract (CCR, decision [D-136](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). The types, manifests, conformance suite, discovery of `vector_trading.sources`, the folder install and the JS host are built; the five sources outside the official four are installable packages (COM-09, section 14). Amended by CCR-41-1 to CCR-41-5 (section 11, PLG-01): host API 2, the version store, one catalog for JS plugins and Python packages, `PluginSource`, and the one-click change API (section 16); the parts that change code other than the parsers are built by PLG-02, PLG-03, PLG-13, PLG-14 and PLG-15 (section 14). CCR-41-7 (PLG-27, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one community repository and one catalog with six kinds (adds `profile` and `dataset`), a `tier` derived from the owner, the entry template (section 17). CCR-41-8 (PLG-33, PLG-35, [D-139](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the official owner `equitysi` in the JS plugin id, the data-frame rules and `to_frame` (sections 2.1 and 2.2), `adjusted`, `native` and `languages` in `[tool.vth]` (section 5), the community checker as the conformance suite (section 6) and its rules (section 17.5). CCR-41-9 (PLG-39): `wss://` origins in a JS plugin line's `hosts`, the rule `CON-PLUGIN` and the public stage check `plugin_stage.check_stage` (section 17.6). CCR-41-10 (PLG-36): the prebuilt-wheel install of a native package (sections 5.1, 10, 15.2 and 15.5, with CCR-37-16) and the native rules `NAT-LOCK`, `NAT-DEPS`, `NAT-BUILD`, `HC-BUILDNET` and `HC-NATIVE-NET` (section 17.7). CCR-41-11 (PLG-42): the UI-session credential, a page paired by a code the server shows on its own terminal, which lets a Python package, a profile and a dataset change by click (sections 16.3, 16.5 and 16.6). CCR-41-12 (PLG-50): the manifest field `runtime` (`iframe` or `worker`), host API 4 and the view contract `vth.view.v1` of a worker plugin (section 8.8), the runtime gate of `system.read` and `usage.read` (sections 8.6 and 8.7), the closed vocabulary of `market.history` and `market.subscribe` (section 8.4) and the catalog `runtime` (section 15.2). CCR-41-13 (UX-09d): the change job's `percent`, `log` and `cancel`, the route `POST .../jobs/{job_id}/cancel`, `kind=connector` on the catalog listing and `vth plugins catalog` (section 16). CCR-41-14 (UX11-07): the catalog entry's `adds`, `icon` and `restart_pending`, the venue row's `plugin` and `restart_pending`, and the review's `distribution`, `imports_as` and `contract_revision` (section 16.1). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/extensions/` (`contracts.py`, `manifest.py`, `catalog.py`, `entry.py`, `ids.py`, `testing.py`, `view.py`, `vth-plugin.schema.json`, `vth-view.schema.json`), `vector_trading/services/sources/base.py` (`Source.load`, `bars_frame`, `SOURCE_CONTRACT_REVISION`) |
 | **Amends** | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 1 and 3, [Spec 36](36_PRODUCT_NAMES.md) section 4, [Spec 37](37_PLUGIN_PACKAGES.md) sections 2, 3, 4, 5, 6, 8, 9, 12, 13 and 15; notes on [Spec 33](33_LIVE_CONNECTORS.md) and [Spec 35](35_EXECUTION_MODEL.md) (section 11) |
@@ -132,8 +132,9 @@ def append_bars(dataset_id: str, updates: Iterable[StreamBar], *,
 > Changed by CCR-41-8 (PLG-33). `testing.to_frame(updates: Iterable[StreamBar]) -> pl.DataFrame`
 > turns realtime updates into the **same frame** as `load`: one row per `(symbol, bar end)` with
 > the later update of a bar winning, sorted; a bar with a non-positive price, a NaN or an infinity
-> is dropped, as `append_bars` drops it. `check_frame` accepts what it returns. Replaying a fixture
-> stream through `append_bars` into a temporary dataset is not built yet.
+> is dropped, as `append_bars` drops it. `check_frame` accepts what it returns. The community
+> checker replays a fixture stream through `append_bars` into a temporary dataset (`CON-STREAM`,
+> section 17.5, `extensions/check_stream.py`).
 
 ### 2.3 Execution fired
 
@@ -412,7 +413,7 @@ versions of an iframe plugin; `manifest.WORKER_HOST_API` is `4`.
 ### 8.2 Install, update and versions
 
 > Changed by CCR-41-2 and CCR-41-5. The store layout, the update commands and the catalog install
-> are not built yet (PLG-02, PLG-03, PLG-14); the first three commands below are built as before.
+> are built (PLG-02, PLG-03, PLG-14).
 
 ```text
 vth plugins js-install <name> (--url <https git URL> --folder <name> [--commit <SHA>] | --path <DIR>) [--dry-run]
@@ -961,7 +962,7 @@ not serve is `broken`, with the name as `title`, an empty `version`, `entry` and
 | `status` | `ok` or `broken` |
 | `error` | as in `items` |
 
-> Changed by CCR-41-3, not built yet (PLG-02). Each entry of `items` and of `installed` gains
+> Changed by CCR-41-3 (built by PLG-02). Each entry of `items` and of `installed` gains
 > three fields: `current` (the version `current.json` names, or the legacy folder's name),
 > `pinned` (bool, false when there is no `current.json`) and `versions` (the installed versions,
 > newest `installed_at` first, each `{version, commit, installed_at}`). `source` may also be
@@ -1012,7 +1013,7 @@ a valid review is left out of `reviews`.
 
 ### 9.5 `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune` (`vt.plugins.js.change.v1`)
 
-> CCR-41-3, not built yet (PLG-02).
+> CCR-41-3 (built by PLG-02).
 
 The document of section 9.4 with `action` one of `js-install`, `js-remove`, `js-update`, `js-use`,
 `js-pin`, `js-unpin` or `js-prune`, and two more fields: `diff` (null, or the change of the
@@ -1027,7 +1028,7 @@ a refusal, 2 for `needs_accept`.
 
 ### 9.6 `js-versions` (`vt.plugins.js.versions.v1`)
 
-> CCR-41-3, not built yet (PLG-03).
+> CCR-41-3 (built by PLG-03).
 
 `{name, source, revision, latest, versions}`: `source` is the source id, `revision` the catalog
 revision it was read at, `latest` the catalog's latest version, `versions` the released versions,
@@ -1035,7 +1036,7 @@ newest first, each `{version, yanked, installed, current}` (all but `version` bo
 
 ### 9.7 `js-outdated` (`vt.plugins.js.outdated.v1`)
 
-> CCR-41-3, not built yet (PLG-03).
+> CCR-41-3 (built by PLG-03).
 
 `{checked_at, sources, items}`: `checked_at` is a UTC time; `sources` is one `{id, revision, status,
 error}` per default source, `status` `ok` or `failed`; `items` is one row per
@@ -1241,8 +1242,8 @@ pointer when its owner next edits it.
 | COM-08 | `docs/extending/` and the templates | COM-02, COM-04, COM-05 | not built |
 | COM-09 | The sources outside the official four leave core | COM-02, COM-04 | built |
 | PLG-01 | CCRs of sections 8, 9, 10, 15 and 16, `host_api` 2 in the manifest and the schema, `catalog.py` | COM-05 | built |
-| PLG-02 | The version store: `<name>/<version>/`, `current.json`, `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune`, the `--accept-changes` diff, the legacy fallback, `js-list` fields | PLG-01 | not built |
-| PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | not built |
+| PLG-02 | The version store: `<name>/<version>/`, `current.json`, `js-update`, `js-use`, `js-pin`, `js-unpin`, `js-prune`, the `--accept-changes` diff, the legacy fallback, `js-list` fields | PLG-01 | built |
+| PLG-03 | `PluginSource`, the `github` source for both families, the default source data, `source list`, `js-install --version`, `js-versions`, `js-outdated`, `GET /api/v1/plugins/catalog` | PLG-01, PLG-02 | built |
 | PLG-04 | Host API 2: the sampler, the usage summary, the routes, the host page and the shim | PLG-01 | built |
 | PLG-38 | Close WebRTC and navigation in the plugin's frame: the guard, the hash policy, `frame-src 'none'` on the app page, the browser harness (section 8.6) | PLG-04 | built |
 | PLG-44 | The names the plugin's frame can make a browser resolve: the pass of names in the harness, DNS prefetch off in the frame, every page-side option tried (section 8.6); the official-only limit kept | PLG-38 | built |
@@ -1251,9 +1252,9 @@ pointer when its owner next edits it.
 | PLG-35 | The official owner `equitysi` in `ids.py` and the `vth/` store alias | PLG-16 | built |
 | PLG-36 | The prebuilt-wheel install (`plugin_wheel.py`, `RawSource.fetch_wheel`) and the native rules of the checker (`check_native.py`); the specs of CCR-41-10 and CCR-37-16 | PLG-33 | built |
 | PLG-12 | The catalog `index.json` of the Python community repository, `0.1.0` for each package, and its CI | PLG-01 | not built |
-| PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | not built |
-| PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | not built |
-| PLG-15 | The Plugins page: install, remove, version choice, review, update, roll back, pin | PLG-14 | not built |
+| PLG-13 | Package versions in core: `install --version`, `update`, `pin`, `list` fields, `pins.json`, the yank rule | PLG-01, PLG-12 | built |
+| PLG-14 | The change API of section 16: prepare, apply, jobs, pin, the guard, the audit line | PLG-02, PLG-03, PLG-13 | built |
+| PLG-15 | The Plugins page: install, remove, version choice, review, update, roll back, pin | PLG-14 | built |
 
 ## 15. The plugin catalog and sources (CCR-41-4)
 
@@ -1500,7 +1501,7 @@ the same rule.
 ## 16. The one-click change API (CCR-41-5)
 
 > Added by CCR-41-5. The documents are fixed in `vth-plugin.schema.json` (`$defs`, built by
-> PLG-01); the routes, the guard and the page are not built yet (PLG-14, PLG-15). The owner asked
+> PLG-01); the routes, the guard and the page are built (PLG-14, PLG-15). The owner asked
 > for one-click install and remove from the default repositories on 2026-12-14, for plugins and
 > packages.
 
@@ -1531,8 +1532,8 @@ POST /api/v1/plugins/pin                         changePinRequest      -> change
 > dataset install shows the requests and the hosts of its recipe (`dataset.json`, section 17.3) and
 > runs them as a download job; the core refuses a recipe whose hosts are not those it knows for the
 > named sources. A built-in profile has no install. `catalogListing.kind` and `entries[]` gain
-> `tier`, the kind and the entry fields; the schema file and the routes follow with the cards that
-> build them (PLG-28, PLG-14), and this section is their text.
+> `tier`, the kind and the entry fields; the schema file and the routes carry them (PLG-28,
+> PLG-14), and this section is their text.
 
 ### 16.1 The documents
 
@@ -1790,8 +1791,8 @@ side of these rules (section 15.2) without reading a file.
 | entry | `ENT-FILE` (the template of sections 17.1 to 17.4), `ENT-OWNER` (a reserved or foreign owner), **`ENT-TAG`** (an entry whose owner is not `equitysi` lacks the tag `vth-community` in `entry.json`), `ENT-LICENSE`, `ENT-PLACEHOLDER` (a file that still holds the template's placeholder mark, outside `_template`) |
 | manifest | `MAN-PARSE` (section 5.1, or the manifest of a copy kind), `MAN-KIND`, `MAN-ADJUSTED` (a source without `adjusted`), `MAN-NAME` (the id, the import path and its folders, section 5.3), `MAN-ENTRYPOINT`, **`NAT-LOCK`**, **`NAT-DEPS`** (CCR-41-10, section 17.7) |
 | syntax | `SYN-PYTHON`, `SYN-JSON`, `SYN-YAML`, `SYN-JS` (`node --check`, which parses and runs nothing), `SYN-HTML` (the content security policy of section 8.3), `SYN-LINT` (the AST lint of an algorithm), `JS-API` (a `vth` namespace its permissions do not name), `JS-NET` (a network call without a `connect` origin) |
-| contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4), **`NAT-BUILD`** (CCR-41-10, section 17.7) |
-| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-BUILDNET`**, **`HC-NATIVE-NET`** (CCR-41-10, section 17.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
+| contract | `CON-SOURCE`, `CON-FRAME` (section 2.1), `CON-STREAM` (a source's recorded stream, replayed through `append_bars` into a temporary dataset, is refused, writes no row or breaks the DataFrame contract; section 2.2), `CON-ALGO`, `CON-CONNECTOR`, `CON-PROFILE`, `CON-DATASET`, **`CON-PLUGIN`** (CCR-41-9: a plugin version never calls `vth.ui.setStatus` in its code, outside `tests/`, or calls it with a string or a literal `state` other than `running` and `disconnected`, section 8.4), **`NAT-BUILD`** (CCR-41-10, section 17.7), **`HC-VIEW`** (CCR-41-12: a worker plugin renders a tree `vth.view.v1` refuses, section 8.8) |
+| hard-code | `HC-PATH`, `HC-HOST`, `HC-IP`, `HC-URL` (a host not in the manifest), `HC-ENV` (a secret-like variable not in `credentials`), `HC-USER`, `HC-PROC`, `HC-NET` (an HTTP client in a source: use `self.http`; in a worker plugin `importScripts`, `import(`, `new Worker`, `SharedWorker`, `sendBeacon`, or a network call with an empty `connect`), `HC-PANDAS`, `HC-ORDER` (an order call in a plugin), **`HC-WORKER-DOM`** (a worker plugin names `document`, `window`, `localStorage`, `location.` or `innerHTML`), **`HC-WORKER-BUNDLE`** (a worker plugin's entry is over 1 MB or has an `import` or `export` statement, or its version folder holds another script, page or style file), **`HC-WORKER-BROKER`** (a worker plugin of an owner other than `equitysi` holds `broker.read`, section 8.7), **`HC-IFRAME-READ`** (an iframe plugin of an owner other than `equitysi` lists `system.read`, `usage.read` or `broker.read`, sections 8.6 and 8.7), **`HC-BUILDNET`**, **`HC-NATIVE-NET`** (CCR-41-10, section 17.7); warnings `W-BUILTIN-SOURCE` and `W-BUILTIN-ALGO` (prefer the built-in) |
 | secret | `SEC-FILE`, `SEC-PATTERN`, `SEC-URL`, `SEC-ASSIGN`, `SEC-ENTROPY`, `SEC-HISTORY` (every line added in `--base..HEAD`) |
 
 How four rules read their input (PLG-41):
