@@ -31,7 +31,6 @@ from vector_trading.services.export.act_model import (
 )
 from vector_trading.services.export.act_sql import (
     COUNT_PENDING,
-    COUNT_RECENT_CALLS,
     EXPIRE_PENDING,
     MOVE,
     RECOVER_STALE,
@@ -81,6 +80,23 @@ NAMED_FIELDS: Final = ORDER_FIELDS | {"side", "type", "reference_price", "reduce
 
 #: Longer than any value the store itself puts in a ``calls`` detail.
 MAX_DETAIL_TEXT: Final = 128
+
+
+#: The commands of a person's confirm and deny, and the peers they record: the terminal and
+#: the gateway. Their ``calls`` rows carry the key's id but are not the key's own calls.
+PERSON_TOOLS: Final = ("export actions confirm", "export actions deny")
+PERSON_PEERS: Final = ("terminal", "gateway")
+
+
+#: The key's own ``calls`` rows since a time: every row but a person's confirm or deny.
+COUNT_KEY_CALLS: Final = """
+SELECT
+    COUNT(*)
+FROM calls
+WHERE key_id = ?
+    AND at >= ?
+    AND NOT (tool IN (?, ?) AND peer IN (?, ?))
+"""
 
 
 CANCEL_FIELDS: Final = frozenset({"target"})
@@ -394,11 +410,14 @@ def move_pending(tx: Tx, row: sqlite3.Row, state: str, *, decided_by: str) -> No
 def check_rate(tx: Tx, key_id: str, per_minute: int) -> None:
     """``ACT_RATE_LIMITED`` when the key has ``per_minute`` ``calls`` rows in the last 60 s.
 
-    Every row of the key counts, a person's confirm or deny too. ``at`` is whole seconds, so
-    the row of the second 60 s ago still counts: never shorter than 60 s, at most 61 s.
+    Every row of the key counts except a person's confirm or deny: a row with a tool of
+    ``PERSON_TOOLS`` and a peer of ``PERSON_PEERS``. The key's own rows carry an MCP tool and
+    its client address, so they always count. ``at`` is whole seconds, so the row of the second
+    60 s ago still counts: never shorter than 60 s, at most 61 s.
     """
     recent = format_time(tx.now - timedelta(seconds=60))
-    count = int(tx.conn.execute(COUNT_RECENT_CALLS, (key_id, recent)).fetchone()[0])
+    params = (key_id, recent, *PERSON_TOOLS, *PERSON_PEERS)
+    count = int(tx.conn.execute(COUNT_KEY_CALLS, params).fetchone()[0])
     if count >= per_minute:
         raise ActRefused(
             "ACT_RATE_LIMITED",

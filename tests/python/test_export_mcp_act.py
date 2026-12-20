@@ -20,8 +20,8 @@ import pytest
 from vector_trading.connectors import registry
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.service import ConnectorService
-from vector_trading.services.export import Feed, mcp_act
-from vector_trading.services.export.act import ActStore, GrantSymbol, act_db_path
+from vector_trading.services.export import Feed, act_send, mcp_act
+from vector_trading.services.export.act import ActRefused, ActStore, GrantSymbol, act_db_path
 from vector_trading.services.export.events import Change
 from vector_trading.services.export.mcp import INSTRUCTIONS, Caller, handle
 from vector_trading.services.export_keys import ExportKey
@@ -702,6 +702,90 @@ def test_act_rate_limited_is_the_21st_acting_call(granted: Env) -> None:
     assert granted.act.proposals(key_id=KEY) == []
     granted.clock.advance(seconds=62)
     granted.ok("propose_order", ORDER)
+
+
+def _pending(env: Env, count: int) -> list[str]:
+    return [
+        env.ok("propose_order", {**ORDER, "request_id": f"req-rate-{index}"})["proposal"]["id"]
+        for index in range(count)
+    ]
+
+
+def test_a_person_s_confirm_and_deny_add_nothing_to_the_key_s_call_count(granted: Env) -> None:
+    acts = granted.act
+    first, second, third, fourth = _pending(granted, 4)
+    acts.begin(first, acts.code(first), "terminal")
+    acts.finish(first, "SENT", {"status": "NEW", "duplicate": False, "venue_order_id": "v-1"})
+    acts.deny(second, "terminal")
+    acts.deny(third, "gateway")
+    for refused in (
+        lambda: acts.deny(second, "terminal"),
+        lambda: acts.begin(fourth, "AAAA-BBBB", "terminal"),
+    ):
+        with pytest.raises(ActRefused):
+            refused()
+    acts.record_call(KEY, act_send.TOOL, "ACT_INVALID", act_send.PEER, fourth, None)
+    # The key's own rows: the terminal's grant row and four proposals.
+    for _ in range(14):
+        granted.ok("list_proposals", {})
+    granted.ok("propose_order", {**ORDER, "request_id": "req-rate-20"})
+    error = granted.refused(
+        "propose_order", {**ORDER, "request_id": "req-rate-21"}, "ACT_RATE_LIMITED"
+    )
+    assert error["details"] == {"limit": "calls_per_minute", "max": 20, "used": 20}
+
+
+@pytest.mark.parametrize(
+    ("tool", "peer"),
+    [
+        ("export actions deny", "127.0.0.1"),
+        ("export actions confirm", "invalid"),
+        ("list_proposals", "terminal"),
+        ("export act grant", "terminal"),
+    ],
+)
+def test_any_other_row_of_the_key_counts_toward_its_call_limit(
+    granted: Env, tool: str, peer: str
+) -> None:
+    for _ in range(19):
+        granted.act.record_call(KEY, tool, "ok", peer)
+    granted.refused("propose_order", ORDER, "ACT_RATE_LIMITED")
+
+
+def test_at_its_call_limit_the_key_is_refused_while_a_person_confirms_and_denies(
+    granted: Env,
+) -> None:
+    acts = granted.act
+    first, second, third = _pending(granted, 3)
+    for _ in range(16):
+        granted.ok("list_proposals", {})
+    order = {**ORDER, "request_id": "req-rate-20"}
+    granted.refused("propose_order", order, "ACT_RATE_LIMITED")
+    cancel = {"request_id": "req-rate-c1", "proposal_id": first}
+    granted.refused("propose_cancel", cancel, "ACT_RATE_LIMITED")
+    assert acts.begin(first, acts.code(first), "terminal").state == "CONFIRMED"
+    assert acts.finish(first, "SENT", {"status": "NEW"}).state == "SENT"
+    assert acts.deny(second, "terminal").state == "DENIED"
+    assert acts.deny(third, "gateway").state == "DENIED"
+    granted.refused("propose_order", order, "ACT_RATE_LIMITED")
+    granted.refused("propose_cancel", cancel, "ACT_RATE_LIMITED")
+    granted.clock.advance(seconds=62)
+    granted.ok("propose_order", order)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["confirm", "deny", "confirm_proposal", "deny_proposal", "export actions confirm",
+     "export actions deny", "begin", "finish"],
+)  # fmt: skip
+def test_a_key_cannot_confirm_or_deny(granted: Env, name: str) -> None:
+    proposal_id = _pending(granted, 1)[0]
+    rows = granted.act.calls(limit=500)
+    arguments = {"proposal_id": proposal_id, "code": granted.act.code(proposal_id)}
+    granted.invalid(name, arguments)
+    assert granted.act.get(proposal_id).state == "PENDING"  # type: ignore[union-attr]
+    assert granted.act.calls(limit=500) == rows
+    assert name not in granted.names()
 
 
 def test_a_refusal_never_echoes_an_export_key(granted: Env) -> None:
