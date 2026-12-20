@@ -2,10 +2,11 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { cli } from "./cli";
 
 // Settings, Plugins and the Tutorial (UX-08m) on a real `vth serve` with a temporary home: the four Settings tabs in the
-// address, the harness table read from `vth chat harnesses` and a switch that writes through `chat harnesses set` (put
-// back after), the old Data address moved to Storage; the plugins page of JS plugins with the create-plugin panel, the
-// marketplace, the old tab addresses and the tab of a plugin that is not installed; the bundled tutorial, which asks the
-// server nothing. The harness has no network: the catalog loads from disk or says it did not load, either is a state.
+// address, the harness table read from `vth chat harnesses` with a switch and a default model that write through
+// `chat harnesses set` (put back after), an open row that shows the program and its arguments read only with the command
+// to copy while the gateway refuses `--path` and `--arg`, the old Data address moved to Storage; the plugins page of JS
+// plugins with the create-plugin panel, the marketplace, the old tab addresses and the tab of a plugin that is not
+// installed; the bundled tutorial, which asks the server nothing. The harness has no network: the catalog loads from disk or says it did not load, either is a state.
 
 const SHOTS = "test-results/system";
 
@@ -21,6 +22,10 @@ test.beforeEach(async ({ page }) => {
 interface Harness {
   name: string;
   enabled: boolean;
+  detected: boolean;
+  path: string | null;
+  extra_args: string[];
+  default_model: string | null;
 }
 
 async function harnesses(request: APIRequestContext): Promise<Harness[]> {
@@ -94,6 +99,72 @@ test.describe("Settings", () => {
     } finally {
       await cli(request, ["chat", "harnesses", "set", "codex", "--disable"]);
     }
+  });
+
+  test("the default model of a row writes through chat harnesses set --model, and the empty choice gives it back", async ({ page, request }) => {
+    const before = (await harnesses(request)).find((one) => one.name === "claude");
+    expect(before?.detected).toBe(true);
+    // With no model stored, `chat harnesses` reports the one the harness uses by itself: the default of `chat models`.
+    const models = (await (await cli(request, ["chat", "models", "claude"])).json()).data as { items: { id: string; is_default: boolean }[] };
+    const own = models.items.find((item) => item.is_default)?.id ?? "";
+    expect(own).not.toBe("sonnet");
+    const sent = record(page);
+    try {
+      await page.goto("/settings?tab=harnesses");
+      const model = rowOf(page, "claude").getByRole("combobox", { name: "Default model for claude" });
+      await expect(model).toBeEnabled({ timeout: 30_000 });
+      await model.click();
+      await page.getByRole("option", { name: "sonnet", exact: true }).click();
+      await expect.poll(async () => (await harnesses(request)).find((one) => one.name === "claude")?.default_model, { timeout: 30_000 }).toBe("sonnet");
+      expect(sent).toContain("POST /api/v1/cli chat harnesses set claude --model sonnet");
+      await expect(model).toContainText("sonnet");
+      await page.screenshot({ path: `${SHOTS}/settings-harness-model.png` });
+
+      await expect(model).toBeEnabled({ timeout: 30_000 });
+      await model.click();
+      await page.getByRole("option", { name: "The harness's own default" }).click();
+      await expect.poll(async () => (await harnesses(request)).find((one) => one.name === "claude")?.default_model, { timeout: 30_000 }).toBe(own);
+      expect(sent).toContain("POST /api/v1/cli chat harnesses set claude --model");
+      await expect(model).toContainText(own || "The harness's own default");
+      // Neither change touches the program or its arguments.
+      expect(sent.filter((line) => line.includes("--path") || line.includes("--arg"))).toEqual([]);
+    } finally {
+      const stored = before?.default_model && before.default_model !== own ? before.default_model : "";
+      await cli(request, ["chat", "harnesses", "set", "claude", "--model", stored]);
+    }
+  });
+
+  test("an open row shows the program and its arguments read only with the command to copy; the gateway refuses --path and --arg", async ({ page, request, context }) => {
+    const before = (await harnesses(request)).find((one) => one.name === "claude");
+    const program = before?.path ?? "";
+    expect(program).not.toBe("");
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const sent = record(page);
+    await page.goto("/settings?tab=harnesses&harness=claude");
+    const command = "vth chat harnesses set claude --path <path> --arg <argument>";
+    await expect(page.getByLabel("Command to set claude", { exact: true })).toHaveText(command, { timeout: 30_000 });
+    await expect(page.getByRole("definition").filter({ hasText: program })).toHaveText(program);
+    await expect(page.getByRole("definition").filter({ hasText: /^None$/ })).toBeVisible();
+    // Shown, never edited: the open row has no field for the program or its arguments.
+    await expect(page.getByRole("textbox", { name: /program|path|argument/i })).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/settings-harness-open.png` });
+
+    await page.getByRole("button", { name: /^Copy.*Command to set claude/ }).click();
+    await expect(page.getByRole("button", { name: /^Copied/ })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+    expect(sent.filter((line) => line.includes("harnesses set"))).toEqual([]);
+
+    // The page goes through the gateway, which refuses the two values that choose code to run (Spec 29 section 3 rule 5).
+    for (const argv of [
+      ["chat", "harnesses", "set", "claude", "--path", "/bin/true"],
+      ["chat", "harnesses", "set", "claude", "--arg", "--danger"],
+    ]) {
+      const refused = await (await cli(request, argv)).json();
+      expect(refused.ok, argv.join(" ")).toBe(false);
+      expect(refused.error.code).toBe("CONFIG_ERROR");
+    }
+    const after = (await harnesses(request)).find((one) => one.name === "claude");
+    expect([after?.path, after?.extra_args]).toEqual([before?.path, before?.extra_args]);
   });
 
   test("the old Data section opens the Storage panel of the datasets", async ({ page }) => {

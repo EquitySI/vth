@@ -129,6 +129,12 @@ export function modelOptions(row: HarnessRow): { value: string; label: string }[
   return [{ value: "", label: "The harness's own default" }, ...names.map((name) => ({ value: name, label: name }))];
 }
 
+/** The model can be changed when there is a choice: a list the harness gave, or a stored default to give back to it,
+ * whether or not the harness is found or answered `chat models`. */
+export function canChooseModel(row: HarnessRow): boolean {
+  return row.models.length > 0 || Boolean(row.default_model);
+}
+
 // ------------------------------------------------------------------------------------------------ address
 
 export type SettingsTab = "general" | "theme" | "language" | "harnesses";

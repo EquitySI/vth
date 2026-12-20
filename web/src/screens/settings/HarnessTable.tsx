@@ -17,7 +17,7 @@ import {
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import type { SettingsActions } from "./SettingsActions";
-import { argsText, harnessBadge, harnessKey, modelOptions, setCommand, turnText, type SettingsUi } from "./settings";
+import { argsText, canChooseModel, harnessBadge, harnessKey, modelOptions, setCommand, turnText, type SettingsUi } from "./settings";
 
 // Harness configuration (Spec 16 row 27, Spec 29 section 3), one line per harness. A harness can be turned on
 // or off and given a default model in its row. Its program (`path`) and its arguments (`extra_args`) choose
@@ -76,7 +76,7 @@ function columns(ui: SettingsUi, actions: SettingsActions, now: Date): DenseColu
             label={`Default model for ${row.name}`}
             value={row.default_model ?? ""}
             options={modelOptions(row)}
-            disabled={busy(row) || row.models.length === 0}
+            disabled={busy(row) || !canChooseModel(row)}
             onChange={(value) => actions.onHarnessModel(row.name, value)}
           />
         </BareField>
