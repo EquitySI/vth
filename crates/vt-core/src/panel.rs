@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 
 use polars::prelude::*;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeZone as _, Utc};
+use chrono_tz::OffsetComponents;
 
 use crate::calendar::TradingCalendar;
 use crate::error::{VtError, VtResult};
 use crate::profile::MarketProfile;
+use crate::schedule::parse_timezone;
 use crate::schema::{
     COL_ADJ_FACTOR, COL_CLOSE, COL_DATETIME, COL_HIGH, COL_LOW, COL_OPEN, COL_SYMBOL, COL_VOLUME,
     REQUIRED_COLUMNS,
@@ -239,6 +241,35 @@ pub fn parse_iso_utc(text: &str) -> Option<DateTimeNs> {
         seconds += hour * 3_600 + minute * 60 + second;
     }
     seconds.checked_mul(NANOS_PER_SECOND)
+}
+
+/// UTC nanoseconds of the instant `days` days, `seconds` seconds and `micros` microseconds after
+/// 1970-01-01 (the fields of a `timedelta` from the epoch); `None` outside the nanosecond range
+/// of `i64`.
+pub fn ns_from_epoch_parts(days: i64, seconds: i64, micros: i64) -> Option<DateTimeNs> {
+    days.checked_mul(86_400)?
+        .checked_add(seconds)?
+        .checked_mul(1_000_000)?
+        .checked_add(micros)?
+        .checked_mul(1_000)
+}
+
+/// 2024-01-01T00:00:00Z in seconds: the instant whose standard offset is a zone's day offset.
+const DAY_OFFSET_AT: i64 = 1_704_067_200;
+
+/// Nanoseconds from the UTC day to the trading day of `profile`, for
+/// `vt_frame::DataFrame::with_day_offset`: the standard UTC offset (daylight saving time
+/// left out) of the profile's time zone on 2024-01-01, so one fixed offset for the whole panel.
+/// Asia/Ho_Chi_Minh gives 7 h, America/New_York -5 h and UTC 0. A time zone that does not parse
+/// is a `ConfigError`.
+pub fn day_offset_ns(profile: &MarketProfile) -> VtResult<i64> {
+    let zone = parse_timezone(&profile.timezone)?;
+    let at = DateTime::from_timestamp(DAY_OFFSET_AT, 0)
+        .ok_or_else(|| VtError::internal("the day offset instant is out of range"))?;
+    zone.offset_from_utc_datetime(&at.naive_utc())
+        .base_utc_offset()
+        .num_nanoseconds()
+        .ok_or_else(|| VtError::internal("a time zone offset is out of range"))
 }
 
 /// Checks the panel contract (Spec 03, sections 1.1 and 1.2) and returns `DataError` naming the
@@ -1045,7 +1076,7 @@ fn mixed_interval(
                 continue;
             };
             gaps += 1;
-            let differs = cur - prev != interval
+            let differs = cur.checked_sub(*prev) != Some(interval)
                 && !calendar.is_some_and(|c| gap_is_a_break(c, *prev, *cur, interval));
             if differs {
                 odd += 1;
@@ -1159,7 +1190,7 @@ pub fn infer_interval(times: &[DateTimeNs], symbols: &[String]) -> String {
     for (pair_t, pair_s) in times.windows(2).zip(symbols.windows(2)) {
         if let ([a, b], [sa, sb]) = (pair_t, pair_s) {
             if sa == sb && b > a {
-                *counts.entry(b - a).or_default() += 1;
+                *counts.entry(b.saturating_sub(*a)).or_default() += 1;
             }
         }
     }
@@ -1459,6 +1490,30 @@ mod tests {
         assert_eq!(format_ns(-NANOS_PER_SECOND), "1969-12-31T23:59:59Z");
     }
 
+    /// `ns_from_epoch_parts` of the instant `micros` microseconds after 1970-01-01, split as a
+    /// `timedelta` splits it (whole days, then seconds and microseconds of the day).
+    fn from_micros(micros: i64) -> Option<DateTimeNs> {
+        let days = micros.div_euclid(86_400_000_000);
+        let of_day = micros.rem_euclid(86_400_000_000);
+        ns_from_epoch_parts(days, of_day / 1_000_000, of_day % 1_000_000)
+    }
+
+    #[test]
+    fn epoch_parts_convert_inside_the_nanosecond_range_only() {
+        assert_eq!(from_micros(0), Some(0));
+        assert_eq!(from_micros(-1), Some(-1_000));
+        assert_eq!(ns_from_epoch_parts(-1, 86_399, 999_999), Some(-1_000));
+        let last = i64::MAX / 1_000;
+        assert_eq!(from_micros(last), Some(last * 1_000));
+        assert_eq!(from_micros(last + 1), None);
+        let first = i64::MIN / 1_000;
+        assert_eq!(from_micros(first), Some(first * 1_000));
+        // the microsecond of the first nanosecond starts before it
+        assert_eq!(from_micros(i64::MIN.div_euclid(1_000)), None);
+        assert_eq!(ns_from_epoch_parts(i64::MAX, 0, 0), None);
+        assert_eq!(ns_from_epoch_parts(i64::MIN, 0, 0), None);
+    }
+
     // -- panel_problems (Spec 14, section 4) ----------------------------------------------------
 
     const D: i64 = 24 * H;
@@ -1671,6 +1726,43 @@ mod tests {
             *time += H * (i.min(51) as i64 - 49);
         }
         assert_eq!(only(&found(&frame(&few), None), "mixed_interval"), vec![]);
+    }
+
+    #[test]
+    fn the_day_offset_is_the_standard_offset_of_the_profile_zone() {
+        let mut profile = calendar_profile(&["00:00-24:00"], "1111111", &[]);
+        // standard time: no daylight saving in New York's or Sydney's offset
+        for (zone, minutes) in [
+            ("UTC", 0),
+            ("Asia/Ho_Chi_Minh", 7 * 60),
+            ("America/New_York", -5 * 60),
+            ("Australia/Sydney", 10 * 60),
+            ("Asia/Kolkata", 5 * 60 + 30),
+        ] {
+            profile.timezone = zone.to_owned();
+            let want = minutes * 60 * NANOS_PER_SECOND;
+            assert_eq!(day_offset_ns(&profile).unwrap(), want, "{zone}");
+        }
+        profile.timezone = "Mars/Olympus".to_owned();
+        assert_eq!(day_offset_ns(&profile).unwrap_err().kind, ErrorKind::Config);
+    }
+
+    #[test]
+    fn a_gap_across_the_whole_nanosecond_range_is_one_odd_gap() {
+        let ends = [i64::MIN, i64::MAX];
+        let one: Vec<String> = vec!["A".into(); 2];
+        assert_eq!(infer_interval(&ends, &one), "1w");
+        let mut rows = bars(&["A"], 2, H);
+        rows.times = ends.to_vec();
+        let all_day = calendar_profile(&["00:00-24:00"], "1111111", &[]);
+        for profile in [None, Some(&all_day)] {
+            let problems = found(&frame(&rows), profile);
+            assert_eq!(only(&problems, "mixed_interval"), vec![bar("A", i64::MAX)]);
+        }
+        let clean = [("A", vec![(i64::MIN, None), (i64::MAX, None)])];
+        let mut out = Vec::new();
+        mixed_interval(&clean, None, "60m", H, &mut out);
+        assert_eq!(only(&out, "mixed_interval"), vec![bar("A", i64::MAX)]);
     }
 
     /// Daily bars of the weekdays of 13 weeks from Monday 1970-01-05, each stamped at the next

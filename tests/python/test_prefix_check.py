@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -527,23 +527,12 @@ HOUR = 3_600_000_000_000
 )
 def test_the_bars_at_the_ends_of_the_nanosecond_range_are_read(first: int) -> None:
     """At either end of the nanosecond range, ``rows_at`` and ``at`` give what reading all
-    the rows of the same run gives at a bar, a refused slice included."""
-    from vector_trading import _core
+    the rows of the same run gives at a bar, a refused slice included. The datetime of the
+    first nanosecond is the start of its microsecond, before the range: a slice ending there is
+    refused as outside the range."""
     from vector_trading.host import load_source
 
-    close = [100.0 + i for i in range(10)]
-    panel = _core._panel_from_columns(
-        {
-            "datetime": [first + i * HOUR for i in range(10)],
-            "symbol": ["A"] * 10,
-            "open": close,
-            "high": [c + 1.0 for c in close],
-            "low": [c - 1.0 for c in close],
-            "close": close,
-            "volume": [10.0] * 10,
-        },
-        interval="1h",
-    )
+    panel = hourly_panel(first)
     (spec,) = load_source(SMA.replace("20)", "3)"), "<test>")
     alpha = check_service._Alpha(spec, panel, None)
     every = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
@@ -559,10 +548,60 @@ def test_the_bars_at_the_ends_of_the_nanosecond_range_are_read(first: int) -> No
             return read()
         except DataError as exc:  # a slice that ends before its first bar holds none
             return str(exc)
+        except ConfigError as exc:
+            return str(exc)
 
     for last, moment in enumerate(alpha.times):
         want = outcome(partial(by_all_rows, moment))
         assert outcome(partial(alpha.at, None, last)) == want
+    refused = "outside the range of UTC nanoseconds"
+    assert (refused in outcome(partial(by_all_rows, alpha.times[0]))) == (first == -(2**63))
+
+
+def hourly_panel(first: int) -> Any:
+    """Ten hourly bars of one symbol, the first ending ``first`` nanoseconds after the epoch."""
+    from vector_trading import _core
+
+    close = [100.0 + i for i in range(10)]
+    return _core._panel_from_columns(
+        {
+            "datetime": [first + i * HOUR for i in range(10)],
+            "symbol": ["A"] * 10,
+            "open": close,
+            "high": [c + 1.0 for c in close],
+            "low": [c - 1.0 for c in close],
+            "close": close,
+            "volume": [10.0] * 10,
+        },
+        interval="1h",
+    )
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(1, 1, 1, tzinfo=UTC),
+        datetime(1677, 9, 21, 0, 12, 43, 145224, tzinfo=UTC),  # the first nanosecond's microsecond
+        datetime(2262, 4, 11, 23, 47, 16, 854776, tzinfo=UTC),  # after the last nanosecond
+        datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC),
+    ],
+)
+def test_a_datetime_outside_the_nanosecond_range_is_a_config_error(moment: datetime) -> None:
+    panel = hourly_panel(0)
+    for bound in ("start", "end"):
+        with pytest.raises(ConfigError, match="outside the range of UTC nanoseconds"):
+            panel.slice_time(**{bound: moment})
+
+
+def test_the_datetimes_at_the_ends_of_the_nanosecond_range_are_read() -> None:
+    first = datetime(1677, 9, 21, 0, 12, 43, 145225, tzinfo=UTC)
+    last = datetime(2262, 4, 11, 23, 47, 16, 854775, tzinfo=UTC)
+    panel = hourly_panel(0)
+    assert len(panel.slice_time(start=first, end=last)) == 10
+    with pytest.raises(DataError):
+        panel.slice_time(end=first)
+    with pytest.raises(DataError):
+        panel.slice_time(start=last)
 
 
 @pytest.mark.parametrize(("source", "alpha"), [(SMA, "sma_ratio"), (LEAKY, "leaky")])

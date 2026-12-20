@@ -142,9 +142,7 @@ impl<'a> Reader<'a> {
     fn words(&mut self, rows: usize, name: &str) -> VtResult<Vec<[u8; 8]>> {
         let size = rows.checked_mul(8).ok_or_else(|| bad("the row count"))?;
         let raw = self.take(size, &format!("the values of '{name}'"))?;
-        raw.chunks_exact(8)
-            .map(|c| <[u8; 8]>::try_from(c).map_err(|_| bad(name)))
-            .collect()
+        Ok(raw.as_chunks::<8>().0.to_vec())
     }
 }
 

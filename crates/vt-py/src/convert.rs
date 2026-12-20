@@ -8,7 +8,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use serde_json::{Map, Number, Value};
 use vt_core::error::VtError;
-use vt_core::panel::parse_iso_utc;
+use vt_core::panel::{ns_from_epoch_parts, parse_iso_utc};
 use vt_core::types::DateTimeNs;
 use vt_frame::{Scalar, Values};
 
@@ -190,7 +190,14 @@ pub fn datetime_to_ns(obj: &Bound<'_, PyAny>) -> VtPyResult<DateTimeNs> {
     let days: i64 = delta.getattr("days")?.extract()?;
     let seconds: i64 = delta.getattr("seconds")?.extract()?;
     let micros: i64 = delta.getattr("microseconds")?.extract()?;
-    Ok(((days * 86_400 + seconds) * 1_000_000 + micros) * 1_000)
+    ns_from_epoch_parts(days, seconds, micros).ok_or_else(|| {
+        let text = obj.str().map(|s| s.to_string()).unwrap_or_default();
+        PyVt::Vt(VtError::config(format!(
+            "datetime {text} is outside the range of UTC nanoseconds, \
+             1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z. Pass a datetime \
+             inside it."
+        )))
+    })
 }
 
 /// A Python bool, int, float or str as a [`Scalar`]; `None` for any other type.
