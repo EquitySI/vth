@@ -1,11 +1,13 @@
 import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import type { ChatApi, ChatMessageRow, ChatSession } from "../../design/contract/chat";
-import { ListDetail, PaneProvider, useDevice } from "../../design/primitives";
+import { ListDetail, PaneProvider, copyText, useDevice } from "../../design/primitives";
 import { toErrorView, useResource } from "../shared/resource";
 import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
 import { ChatSessions } from "./ChatSessions";
 import type { ConversationProps } from "./Conversation";
 import { ChatView, type ChatHandlers } from "./ChatView";
+import type { ChatPageApi } from "./client";
+import type { StoredItem } from "./items";
 import { chatAddress, contextOf } from "./context";
 import { scheduleAddress } from "../schedules/addresses";
 import { authorName, failedReply } from "./format";
@@ -26,13 +28,14 @@ import {
   type ChatMemory,
 } from "./chat";
 
-// The container of S-24: loads the chats and the open conversation, sends a message and streams the reply into it,
-// applies what another client does while the page is open, and runs search, New chat, Rename and Delete. The open
+// The container of S-24: loads the chats and the open conversation, sends a message and streams the reply and the rows
+// of its turn into it, applies what another client does while the page is open, and runs search, New chat, New session,
+// Rename, Delete and Renew Home. The open
 // chat and the attached page are read from the address and written to it. It gets the API and the clock as props,
 // so it never imports a mock.
 
 export interface ChatProps {
-  api: ChatApi;
+  api: ChatPageApi;
   now: () => string;
   /** Go to an address of this app. */
   navigate: (address: string) => void;
@@ -152,7 +155,7 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
       model: engine.model,
       context: page ? { url: page, kind: "page", summary: [], bytes: 0, truncated: false, redacted: 0, sent_to: engine.harness } : null,
     };
-    dispatch({ type: "sending", session: sessionId, text });
+    dispatch({ type: "sending", session: sessionId, text, at: message.created_at });
     patch((view) => withMessage(view, sessionId, message));
     const level = ui.reasonings[sessionId];
     const options = {
@@ -162,7 +165,8 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     };
     const bot = active.session.bot_id;
     const finished = bot ? onStream?.(bot) : undefined;
-    api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options).then(
+    const onItem = (item: StoredItem) => dispatch({ type: "item", item });
+    api.send(sessionId, text, (soFar) => dispatch({ type: "delta", text: soFar }), controller.signal, options, onItem).then(
       (result) => {
         finished?.();
         dispatch({ type: "done", reply: result.message.id, usage: result.usage });
@@ -215,6 +219,18 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
         patch((view) => withSession(view, session));
         dispatch({ type: "closeDialog" });
       }, refused);
+    } else if (form.kind === "renew") {
+      const renew = api.renew;
+      if (!renew) {
+        return;
+      }
+      dispatch({ type: "dialogSending" });
+      renew(form.bot, form.home).then((session) => {
+        patch((view) => withSession(withSession(view, session), { ...(view.sessions.find((entry) => entry.id === form.home) ?? session), home: false }));
+        dispatch({ type: "closeDialog" });
+        dispatch({ type: "ran", session: session.id, text: "Home was renewed. The Home it replaces is kept in All chats." });
+        navigate(chatAddress(session.id, context));
+      }, refused);
     } else {
       dispatch({ type: "dialogSending" });
       api.remove(form.id).then(() => {
@@ -259,8 +275,52 @@ export function Chat({ api, now, navigate, selected, context: asked, memory, onS
     }
   };
 
+  // A session of the open agent (or a plain chat) with the harness picked in New session.
+  const newSession = (harness: string) => {
+    if (!active) {
+      return;
+    }
+    const id = active.session.id;
+    api.newSession({ bot_id: active.session.bot_id, harness }).then(
+      (session: ChatSession) => {
+        patch((view) => withSession(view, session));
+        navigate(chatAddress(session.id, context));
+      },
+      (error: unknown) => dispatch({ type: "ran", session: id, text: refusalText(toErrorView(error)) }),
+    );
+  };
+
+  // The failure row's Switch harness: the next harness that can answer takes the chat's next message.
+  const switchHarness = () => {
+    if (!active || !data) {
+      return;
+    }
+    const current = engineOf(active.session, ui.engines).harness;
+    const next = data.harnesses.find((harness) => harness.ready && harness.name !== current);
+    const id = active.session.id;
+    if (!next) {
+      dispatch({ type: "ran", session: id, text: "No other harness is ready on this computer." });
+      return;
+    }
+    dispatch({ type: "engine", session: id, value: engineValue({ harness: next.name, model: "default" }) });
+    dispatch({ type: "ran", session: id, text: `Harness switched to ${next.display_name}. Send the message again with it.` });
+  };
+
   const handlers: ChatHandlers = {
     onCommand: command,
+    onSwitchHarness: switchHarness,
+    onNewSession: newSession,
+    onRenew: api.renew
+      ? (home) => home.bot_id !== null && dispatch({ type: "openRenew", bot: home.bot_id, home: home.id, name: authorName(data?.bots ?? [], home) })
+      : undefined,
+    onCopy: (address) => {
+      const id = active?.session.id;
+      void copyText(new URL(address, window.location.origin).href).then((copied) => {
+        if (id) {
+          dispatch({ type: "ran", session: id, text: copied ? "The chat's address was copied." : "This browser does not allow copying here." });
+        }
+      });
+    },
     onRetry: list.retry,
     onSearch: (value) => dispatch({ type: "query", value }),
     onNew: openNew,

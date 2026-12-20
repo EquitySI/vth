@@ -2,9 +2,11 @@ import type { ErrorView } from "../../design/contract/common";
 import type { ChatMessageRow, ChatSearchHit, ChatSession, ChatTurn, ChatView, HarnessChoice, TurnUsage } from "../../design/contract/chat";
 import { IDLE_TURN } from "../../design/contract/chat";
 import type { TurnReceipt } from "./format";
+import { withItem, type StoredItem } from "./items";
 
 // The state of the Chat page that is not data: the search of the session dropdown, the draft and the picked harness
-// and model of each chat, the turn this client sends, and the three questions (New chat, Rename, Delete). The open
+// and model of each chat, the turn this client sends with the rows it streams, and the questions (New chat, Rename,
+// Delete, Renew Home). The open
 // chat and the attached page are not here: they are in the address. Pure, so the gallery builds a state with it and
 // a test checks it. The helpers at the end change a ChatView the way a live event or a send does.
 
@@ -31,6 +33,10 @@ export interface LocalTurn {
   turn: ChatTurn;
   /** Counted from `start` while the turn streams. */
   seconds: number;
+  /** The rows the turn streamed so far: reasoning, tool calls, messages to other agents, notices. */
+  items: StoredItem[];
+  /** When it was sent. */
+  at: string;
 }
 
 export interface NewChatForm {
@@ -64,7 +70,18 @@ export interface DeleteForm {
   refusal: string | null;
 }
 
-export type ChatDialog = NewChatForm | RenameForm | DeleteForm;
+/** Renew Home: ends the agent's Home session and starts a new one; the old one stays in All chats. */
+export interface RenewForm {
+  kind: "renew";
+  bot: string;
+  /** The Home session that is renewed: the PC refuses when another window renewed it first. */
+  home: string;
+  name: string;
+  sending: boolean;
+  refusal: string | null;
+}
+
+export type ChatDialog = NewChatForm | RenameForm | DeleteForm | RenewForm;
 
 export interface ChatUi {
   query: string;
@@ -78,6 +95,8 @@ export interface ChatUi {
   local: LocalTurn | null;
   /** What the turns this window streamed took, by the reply's id. Nothing stores them. */
   receipts: Record<string, TurnReceipt>;
+  /** The rows of the turns this window streamed, by the reply's id: drawn until the PC's read has them. */
+  kept: Record<string, StoredItem[]>;
   dialog: ChatDialog | null;
   /** `/clear`: how many messages of a chat are hidden here, by session id; the history is kept. */
   cleared: Record<string, number>;
@@ -85,7 +104,7 @@ export interface ChatUi {
   ran: Record<string, string>;
 }
 
-export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, dialog: null, cleared: {}, ran: {} };
+export const initialChatUi: ChatUi = { query: "", search: { status: "idle" }, drafts: {}, engines: {}, reasonings: {}, local: null, receipts: {}, kept: {}, dialog: null, cleared: {}, ran: {} };
 
 /** What outlives the page: going to look at the attached page and back keeps what was typed and picked. */
 export type ChatMemory = Pick<ChatUi, "drafts" | "engines" | "receipts"> & Partial<Pick<ChatUi, "reasonings">>;
@@ -101,8 +120,9 @@ export type ChatAction =
   | { type: "draft"; session: string; value: string }
   | { type: "engine"; session: string; value: string }
   | { type: "reasoning"; session: string; value: string }
-  | { type: "sending"; session: string; text: string }
+  | { type: "sending"; session: string; text: string; at?: string | undefined }
   | { type: "delta"; text: string }
+  | { type: "item"; item: StoredItem }
   | { type: "tick" }
   | { type: "done"; reply: string; usage: TurnUsage | null }
   | { type: "failed"; message: string }
@@ -115,6 +135,7 @@ export type ChatAction =
   | { type: "openRename"; id: string; title: string }
   | { type: "renameTitle"; title: string }
   | { type: "openDelete"; id: string; title: string; messages: number }
+  | { type: "openRenew"; bot: string; home: string; name: string }
   | { type: "dialogSending" }
   | { type: "dialogRefused"; message: string }
   | { type: "closeDialog" }
@@ -197,17 +218,26 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
       return {
         ...ui,
         drafts: { ...ui.drafts, [action.session]: "" },
-        local: { session: action.session, text: action.text, turn: { state: "sending", text: "", error: null }, seconds: 0 },
+        local: { session: action.session, text: action.text, turn: { state: "sending", text: "", error: null }, seconds: 0, items: [], at: action.at ?? "" },
       };
     case "delta":
       return localTurn(ui, { state: "streaming", text: action.text });
+    case "item":
+      return ui.local && (ui.local.turn.state === "sending" || ui.local.turn.state === "streaming")
+        ? { ...ui, local: { ...ui.local, items: withItem(ui.local.items, action.item), turn: { ...ui.local.turn, state: "streaming" } } }
+        : ui;
     case "tick":
       return ui.local && (ui.local.turn.state === "sending" || ui.local.turn.state === "streaming")
         ? { ...ui, local: { ...ui.local, seconds: ui.local.seconds + 1 } }
         : ui;
     case "done":
       return ui.local
-        ? { ...ui, local: null, receipts: { ...ui.receipts, [action.reply]: { seconds: ui.local.seconds, usage: action.usage } } }
+        ? {
+            ...ui,
+            local: null,
+            receipts: { ...ui.receipts, [action.reply]: { seconds: ui.local.seconds, usage: action.usage } },
+            kept: ui.local.items.length > 0 ? { ...ui.kept, [action.reply]: ui.local.items } : ui.kept,
+          }
         : ui;
     case "failed":
       return localTurn(ui, { state: "failed", error: action.message });
@@ -237,6 +267,8 @@ export function chatReducer(ui: ChatUi, action: ChatAction): ChatUi {
     }
     case "openDelete":
       return { ...ui, dialog: { kind: "delete", id: action.id, title: action.title, messages: action.messages, sending: false, refusal: null } };
+    case "openRenew":
+      return { ...ui, dialog: { kind: "renew", bot: action.bot, home: action.home, name: action.name, sending: false, refusal: null } };
     case "dialogSending":
       return ui.dialog ? { ...ui, dialog: { ...ui.dialog, sending: true, refusal: null } } : ui;
     case "dialogRefused":
@@ -282,7 +314,7 @@ export function withMessage(view: ChatView, sessionId: string, message: ChatMess
   return {
     ...view,
     sessions: newestFirst(view.sessions.map((session) => (session.id === sessionId ? next : session))),
-    active: open ? { session: next, messages: [...open.messages, message] } : view.active,
+    active: open ? { ...open, session: next, messages: [...open.messages, message] } : view.active,
   };
 }
 

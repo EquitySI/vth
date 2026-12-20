@@ -1,0 +1,162 @@
+/* The Chat page's frame (UX11-22): the header with the agent's avatar, the session tabs in a row under it, and a
+   body that is either the transcript (which scrolls itself) or a centred column that scrolls. The page takes the
+   height it is given and nothing from its content, so the composer stays at the bottom. */
+.page {
+  contain: size;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: calc(var(--space-8) * 8);
+  min-width: 0;
+  width: 100%;
+}
+
+.bar {
+  align-items: center;
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--layout-top-bar);
+  padding: var(--space-1) var(--space-4);
+}
+
+.lead {
+  display: inline-flex;
+  flex: none;
+}
+
+.name {
+  flex: 0 1 auto;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin: 0;
+  max-width: 32%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titles {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.titles .name {
+  max-width: 100%;
+}
+
+.subtitle {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* A badge never needs more than the row: the harness and model label ends in an ellipsis at 360. */
+.badges > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.badges > * > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+
+@container (max-width: 620px) {
+  .bar {
+    gap: var(--space-1) var(--space-2);
+    padding-inline: var(--space-3);
+  }
+
+  .badges {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+.back {
+  align-items: center;
+  background: var(--color-app-fill);
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-default);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: var(--target-touch);
+  justify-content: center;
+  width: var(--target-touch);
+}
+
+/* The session tabs sit in a row of their own under the header. */
+.tabsRow {
+  border-block-end: var(--border-width-thin) solid var(--color-border-default);
+  flex: none;
+  min-width: 0;
+  padding-inline: var(--space-3);
+}
+
+.banner {
+  flex: none;
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: var(--space-3) var(--space-4) 0;
+  width: 100%;
+}
+
+/* Positioned, so the visually hidden words inside stay in the box and cannot make the page itself scroll. */
+.scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: var(--space-4);
+  width: 100%;
+}
+
+.foot {
+  flex: none;
+}
+
+.footColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-inline: auto;
+  max-width: var(--layout-chat);
+  padding: 0 var(--space-4) var(--space-2);
+  width: 100%;
+}

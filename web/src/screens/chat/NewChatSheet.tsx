@@ -32,7 +32,7 @@ export function NewChatSheet({
       title="New chat"
       subtitle="Pick who to talk to"
       onClose={handlers.onClose}
-      search={bots.length > SEARCH_FROM ? { label: "Find a bot", value: query, onChange: setQuery } : undefined}
+      search={bots.length > SEARCH_FROM ? { label: "Find an agent", value: query, onChange: setQuery } : undefined}
       dismissible={!form.sending}
     >
       {form.refusal ? (
@@ -49,7 +49,7 @@ export function NewChatSheet({
             {
               id: "plain",
               lead: <Icon name="message" size={22} />,
-              title: "No bot (plain chat)",
+              title: "No agent (plain chat)",
               second: starting("") ? "Starting the chat…" : picked ? `The chat starts with ${picked.display_name}.` : "No harness is ready on the PC. Set one up there first.",
               muted: !picked,
               disabled: !picked || form.sending,
@@ -60,7 +60,7 @@ export function NewChatSheet({
       )}
       {shown.length > 0 ? (
         <GroupList
-          label="Bots"
+          label="Agents"
           rows={shown.map((bot) => ({
             id: bot.id,
             lead: <Monogram name={bot.name} />,

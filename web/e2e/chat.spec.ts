@@ -42,8 +42,8 @@ test("send in Chat: the reply streams in and the chat stores both messages", asy
 test("Chat lists the conversations and shows the one in the address", async ({ page, request }) => {
   const id = await newChat(request, "Overnight check");
   await page.goto(`/chat?session=${id}`);
-  await expect(chat(page).getByRole("button", { name: "Chat Overnight check" })).toBeVisible();
-  await expect(chat(page).getByText("No messages yet. Ask Analyst e2e anything.")).toBeVisible();
+  await expect(chat(page).getByRole("tab", { name: "Overnight check" })).toHaveAttribute("aria-selected", "true");
+  await expect(chat(page).getByText(/^Ask Analyst e2e$/)).toBeVisible();
   // the line under the composer names the harness and the model that answer
   await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText("claude");
 });
@@ -202,7 +202,7 @@ test("Send is at least 32 px wide at 390 px and unchanged at 1280 px", async ({ 
 // QA-05 N-04: a turn that failed is stored as the server's marker ("The reply failed. Harness 'claude' exited with code 1.": its
 // own sentence, never the harness's text). The fake harness of this run cannot fail, so the read of the chat after the reload is
 // given that marker as the last message; everything else is the real server, and Send again runs a real turn.
-test("a failed turn after a reload shows the red notice with the stored sentence, and Send again sends the message before it", async ({ page, request }) => {
+test("a failed turn after a reload shows the failure row with the stored sentence, and Retry sends the message before it", async ({ page, request }) => {
   const id = await newChat(request, "Failed turn");
   const marker = "The reply failed. Harness 'claude' exited with code 1.";
   await page.route("**/api/v1/cli", async (route) => {
@@ -216,13 +216,13 @@ test("a failed turn after a reload shows the red notice with the stored sentence
     return route.fulfill({ response: real, json: body });
   });
   await page.goto(`/chat?session=${id}`);
-  const notice = chat(page).getByRole("alert");
+  const notice = chat(page).getByRole("group", { name: "The reply failed" });
   await expect(notice).toContainText("The reply failed");
   await expect(notice).toContainText("Harness 'claude' exited with code 1.");
   await expect(chat(page).getByText(marker)).toHaveCount(0);
   if (process.env.VT_SHOTS) await page.screenshot({ path: `${process.env.VT_SHOTS}/failed-turn-after-reload.png` });
 
-  const argv = await sentArgv(page, () => notice.getByRole("button", { name: "Send again" }).click());
+  const argv = await sentArgv(page, () => notice.getByRole("button", { name: "Retry" }).click());
   expect(argv.slice(-3)).toEqual(["--", id, "boom [[fail]]"]);
   await expect
     .poll(async () => (await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", id])).messages.map((m) => `${m.role}: ${m.content}`), { timeout: 30_000 })
@@ -347,4 +347,108 @@ test("switching the harness of a chat with messages says the new one does not se
     await expect(chat(page).getByRole("combobox", { name: "Harness and model" })).toContainText(OTHER);
     await expect(notice).toHaveCount(0);
   });
+});
+
+// UX11-22: the fake harness answers with the prompt itself, so a prompt in Markdown comes back as an answer in Markdown.
+test("an answer in Markdown: a table cut to 8 rows and sortable, code with Copy, a link to a page of the app, a picture not available", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const id = await newChat(request, "Markdown");
+  await page.goto(`/chat?session=${id}`);
+  const box = chat(page).getByLabel("Message", { exact: true });
+  await expect(box).toBeEnabled();
+  const table = ["| Alpha | Return |", "|---|---:|", ...Array.from({ length: 10 }, (_, at) => `| a${at} | ${10 - at}.0 % |`)].join("\n");
+  await box.fill(`Ranking\n\n${table}\n\n\`\`\`sql\nSELECT count(*) FROM bars\n\`\`\`\n\nSee [the runs](/research/runs).\n\n![drawdown](img:dd_demo)`);
+  await chat(page).getByRole("button", { name: "Send" }).click();
+  await expect(chat(page).getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+
+  const answer = chat(page).getByRole("table");
+  await expect(answer.getByRole("row")).toHaveCount(1 + 8);
+  await chat(page).getByRole("button", { name: "Show all 10 rows" }).click();
+  await expect(answer.getByRole("row")).toHaveCount(1 + 10);
+  const header = answer.getByRole("columnheader", { name: /Return/ });
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  await expect(answer.getByRole("row").nth(1)).toContainText("a9");
+
+  await expect(chat(page).getByRole("group", { name: "Code, sql" })).toContainText("SELECT count(*) FROM bars");
+  await chat(page).getByRole("button", { name: "Copy code" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("SELECT count(*) FROM bars");
+  await expect(chat(page).getByRole("note", { name: "Picture not available: drawdown" })).toBeVisible();
+
+  await chat(page).getByRole("link", { name: "the runs" }).click();
+  await expect(page).toHaveURL(/\/research\/runs$/);
+});
+
+// The fake harness makes no tool calls, so the read of the chat is given the rows a turn stored; the rest is the real server.
+test("a stored turn draws its rows between the question and the answer: a thought, tool calls folded, a notice", async ({ page, request }) => {
+  const id = await newChat(request, "Stored rows");
+  const at = "2026-12-12T08:00:00Z";
+  await page.route("**/api/v1/cli", async (route) => {
+    const argv = (route.request().postDataJSON() as { argv: string[] }).argv;
+    if (argv.slice(0, 3).join(" ") !== "chat sessions show" || !argv.includes(id)) return route.continue();
+    const real = await route.fetch();
+    const body = await real.json();
+    const stored = (n: number, role: string, content: string) => ({ id: `m_stored_${n}`, session_id: id, role, content, created_at: at, harness: "claude", model: null, context: null });
+    body.data.messages = [stored(1, "user", "Rank the alphas"), stored(2, "assistant", "mom_demo is first.")];
+    body.data.items = [
+      { id: "1", kind: "reasoning", at, text: "Sharpe first", message_id: "m_stored_1" },
+      { id: "2", kind: "tool", at, name: "Bash", input: "vth runs list", state: "done", output: "3 runs", message_id: "m_stored_1" },
+      { id: "3", kind: "tool", at, name: "Read", input: "alphas/mom.py", state: "failed", output: "no such file", message_id: "m_stored_1" },
+      { id: "4", kind: "notice", at, text: "Context was compacted", message_id: "m_stored_1" },
+    ];
+    return route.fulfill({ response: real, json: body });
+  });
+  await page.goto(`/chat?session=${id}`);
+  const log = chat(page).getByRole("log", { name: "Messages with Analyst e2e" });
+  await expect(log.getByText("mom_demo is first.")).toBeVisible();
+  await log.getByRole("button", { name: /Thought/ }).click();
+  await expect(log.getByText("Sharpe first")).toBeVisible();
+  const fold = log.getByRole("button", { name: /2 tool calls/ });
+  await expect(fold).toContainText("1 failed");
+  await fold.click();
+  await expect(log.getByText("vth runs list")).toBeVisible();
+  await expect(log.getByText("Context was compacted")).toBeVisible();
+  const text = (await log.textContent()) ?? "";
+  expect(text.indexOf("Rank the alphas")).toBeLessThan(text.indexOf("2 tool calls"));
+  expect(text.indexOf("Context was compacted")).toBeLessThan(text.indexOf("mom_demo is first."));
+});
+
+test("an agent's sessions are tabs with Home pinned; New session starts one with the harness picked; Renew Home asks and opens the new Home", async ({ page, request }) => {
+  const bot = "chat-tabs-e2e";
+  const purge = () => cli(request, ["bots", "delete", "--purge", "--", bot]);
+  await purge();
+  await data(request, ["bots", "create", bot, "--name", "Tabs E2E", "--harness", "claude"]);
+  try {
+    const home = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", bot])).session.id;
+    const study = (await data<{ id: string }>(request, ["chat", "sessions", "new", "--bot", bot, "--title", "Drawdown study"])).id;
+    await page.goto(`/chat?session=${study}`);
+    const tabs = chat(page).getByRole("tablist", { name: "Chats with Tabs E2E" });
+    await expect(tabs.getByRole("tab")).toHaveText(["Home", "Drawdown study"]);
+    await expect(tabs.getByRole("tab", { name: "Drawdown study" })).toHaveAttribute("aria-selected", "true");
+    await expect(chat(page).getByRole("heading", { level: 1, name: "Tabs E2E" })).toBeVisible();
+
+    await chat(page).getByRole("button", { name: "New session" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: /Renew Home session/ })).toBeVisible();
+    const before = page.url();
+    await menu.getByRole("menuitem", { name: /claude/i }).click();
+    await expect.poll(() => page.url()).not.toBe(before);
+    const fresh = new URL(page.url()).searchParams.get("session")!;
+    expect([home, study]).not.toContain(fresh);
+    await expect(tabs.getByRole("tab")).toHaveCount(3);
+
+    await tabs.getByRole("tab", { name: "Home" }).click();
+    await expect(page).toHaveURL(new RegExp(`session=${home}$`));
+    await chat(page).getByRole("button", { name: "Chat actions" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: /Renew Home/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Renew Tabs E2E's Home?" });
+    await dialog.getByRole("button", { name: "Renew Home" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(chat(page).getByText("Home was renewed. The Home it replaces is kept in All chats.")).toBeVisible();
+    const renewed = (await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", bot])).session.id;
+    expect(renewed).not.toBe(home);
+    await expect(page).toHaveURL(new RegExp(`session=${renewed}$`));
+  } finally {
+    await purge();
+  }
 });

@@ -2,10 +2,10 @@ import type { ChatBotChoice } from "../../design/contract/chat";
 import { Button, Dialog, Notice, Select, Skeleton, Stack, Text, TextField, useDevice } from "../../design/primitives";
 import { plural } from "../shared/format";
 import { NewChatSheet } from "./NewChatSheet";
-import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type NewChatForm, type RenameForm } from "./chat";
+import { TITLE_LIMIT, titleProblem, type ChatDialog, type DeleteForm, type NewChatForm, type RenameForm, type RenewForm } from "./chat";
 
-// The three questions of Chat: New chat (a bot, or a plain chat with a harness), Rename and Delete. A refusal of
-// the command shows in the dialog, word for word.
+// The questions of Chat: New chat (an agent, or a plain chat with a harness), Rename, Delete and Renew Home. A refusal
+// of the command shows in the dialog, word for word.
 
 export interface ChatDialogHandlers {
   onBot: (bot: string) => void;
@@ -13,7 +13,7 @@ export interface ChatDialogHandlers {
   onTitle: (title: string) => void;
   /** Start, Save or Delete: the dialog's main action. */
   onConfirm: () => void;
-  /** The phone and tablet's New chat: start with this bot, or "" for a plain chat. */
+  /** The phone and tablet's New chat: start with this agent, or "" for a plain chat. */
   onStart: (bot: string) => void;
   onClose: () => void;
 }
@@ -44,14 +44,14 @@ function NewChat({ form, bots, handlers }: { form: NewChatForm; bots: readonly C
       <Stack gap={4}>
         <Refusal title="The chat was not started" message={form.refusal} />
         <Select
-          label="Bot"
+          label="Agent"
           value={form.bot}
           onChange={handlers.onBot}
           options={[
-            { value: "", label: "No bot (plain chat)" },
+            { value: "", label: "No agent (plain chat)" },
             ...bots.map((bot) => ({ value: bot.id, label: bot.name, disabled: !bot.enabled, detail: bot.enabled ? undefined : "off" })),
           ]}
-          hint="A bot that is off cannot be chatted with."
+          hint="An agent that is off cannot be chatted with."
         />
         {plain ? (
           form.harnesses === null ? (
@@ -71,7 +71,7 @@ function NewChat({ form, bots, handlers }: { form: NewChatForm; bots: readonly C
           )
         ) : (
           <Text size="sm" tone="muted">
-            The bot answers with its own harness and model.
+            The agent answers with its own harness and model.
           </Text>
         )}
       </Stack>
@@ -124,6 +124,27 @@ function Delete({ form, handlers }: { form: DeleteForm; handlers: ChatDialogHand
   );
 }
 
+function Renew({ form, handlers }: { form: RenewForm; handlers: ChatDialogHandlers }) {
+  return (
+    <Dialog
+      title={`Renew ${form.name}'s Home?`}
+      icon="refresh"
+      onClose={handlers.onClose}
+      actions={
+        <>
+          <Button variant="ghost" label="Cancel" onPress={handlers.onClose} />
+          <Button icon="refresh" label="Renew Home" busy={form.sending} disabled={form.sending} onPress={handlers.onConfirm} />
+        </>
+      }
+    >
+      <Stack gap={3}>
+        <Refusal title="Home was not renewed" message={form.refusal} />
+        <Text>{`Home starts again with no messages. The Home it replaces is kept in All chats; ${form.name} does not see it any more.`}</Text>
+      </Stack>
+    </Dialog>
+  );
+}
+
 export function ChatDialogs({ dialog, bots, handlers, engines }: { dialog: ChatDialog | null; bots: readonly ChatBotChoice[]; handlers: ChatDialogHandlers; engines?: Readonly<Record<string, string>> | undefined }) {
   const { platform } = useDevice();
   if (!dialog) {
@@ -137,5 +158,7 @@ export function ChatDialogs({ dialog, bots, handlers, engines }: { dialog: ChatD
       return <Rename form={dialog} handlers={handlers} />;
     case "delete":
       return <Delete form={dialog} handlers={handlers} />;
+    case "renew":
+      return <Renew form={dialog} handlers={handlers} />;
   }
 }

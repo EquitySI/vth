@@ -1,16 +1,21 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { ChatSession, ChatView as ChatData } from "../../design/contract/chat";
-import { Badge, Button, ChatLayout, EmptyState, Menu, Notice, Select, Skeleton, Text, useDevice } from "../../design/primitives";
+import { Avatar, Badge, Button, EmptyState, Menu, Notice, Select, SessionTabs, Skeleton, Text, useDevice, type MenuGroup } from "../../design/primitives";
 import { useNow } from "../shared/clock";
 import { ChatDialogs, type ChatDialogHandlers } from "./ChatDialogs";
+import { ChatFrame } from "./ChatFrame";
 import { Footer, Messages, type ConversationHandlers, type ConversationProps } from "./Conversation";
 import { runningElsewhere, turnOf, type ChatUi } from "./chat";
-import { botName, isRunning } from "./format";
-import { sessionPicker } from "./pickers";
+import { chatAddress } from "./context";
+import { botName, harnessText, isRunning } from "./format";
+import { engineOf, sessionPicker } from "./pickers";
+import { tabsOf } from "./tabs";
 
-// S-24: Chat (Spec 16 section 18.24). One conversation in a centred column with the composer under it. On the PC the
-// chats are a dropdown in the header, grouped by bot, whose search looks through the messages. The phone and tablet
-// have them as a list (ChatSessions) with its add button, so their header only names the open chat.
+// S-24: Chat (Spec 16 section 18.24, UX11-22). One conversation in a centred column with the composer under it. The
+// header has the agent's avatar and name, the harness and model that answer, and the actions (Renew Home on Home). On
+// the PC the agent's sessions are tabs under it: Home first and pinned, the newest after, New session (Renew Home, or a
+// session with a harness) and All chats, a dropdown grouped by agent whose search looks through the messages. The
+// phone and tablet have the chats as a list (ChatSessions) with its add button, so their header only names the open chat.
 
 export interface ChatHandlers extends ConversationHandlers {
   onRetry: () => void;
@@ -19,13 +24,20 @@ export interface ChatHandlers extends ConversationHandlers {
   onRename: () => void;
   onDelete: () => void;
   onOpenSchedule: (session: ChatSession) => void;
+  /** Renew the agent's Home: it asks first. Left out, Renew Home is not offered. */
+  onRenew?: ((home: ChatSession) => void) | undefined;
+  /** A new session of the open agent (or a plain chat) with this harness. Left out, New session lists no harness. */
+  onNewSession?: ((harness: string) => void) | undefined;
+  /** Copy the chat's address. */
+  onCopy?: ((address: string) => void) | undefined;
 }
 
-/** What is drawn open from the start: the session dropdown, the Attach menu, what a message sent. */
+/** What is drawn open from the start: All chats, the Attach menu, what a message sent; the transcript away from its end. */
 export interface ChatOpen {
   sessions?: boolean | undefined;
   add?: boolean | undefined;
   sent?: string | undefined;
+  away?: boolean | undefined;
 }
 
 export interface ChatViewProps {
@@ -45,6 +57,23 @@ export interface ChatViewProps {
   after?: ConversationProps["after"];
 }
 
+/** The New session menu: Renew Home (an agent's chat only), then a session with each harness, one that cannot answer off. */
+export function newSessionGroups(data: Pick<ChatData, "harnesses">, home: ChatSession | null, renew: boolean): MenuGroup[] {
+  return [
+    ...(home && renew ? [{ id: "home", items: [{ id: "renew", label: "Renew Home session", icon: "refresh" as const, hint: "starts fresh" }] }] : []),
+    {
+      id: "with",
+      label: "New session with",
+      items: data.harnesses.map((harness) => ({
+        id: `harness:${harness.name}`,
+        label: harness.display_name,
+        disabled: !harness.ready,
+        detail: harness.ready ? undefined : (harness.reason ?? "Not ready"),
+      })),
+    },
+  ];
+}
+
 export function ChatView({ state, ui, selected, context, handlers, dialog, open, engines, onBack, after }: ChatViewProps) {
   const { platform } = useDevice();
   const now = useNow();
@@ -54,28 +83,28 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
 
   if (state.status === "loading") {
     return (
-      <ChatLayout title="Chat" back={back}>
+      <ChatFrame title="Chat" back={back}>
         <Skeleton label="Loading the chats" rows={6} slow={state.slow} />
-      </ChatLayout>
+      </ChatFrame>
     );
   }
   if (data === null) {
     return (
-      <ChatLayout title="Chat" back={back}>
+      <ChatFrame title="Chat" back={back}>
         <Notice tone="danger" title="The chats did not load" action={{ label: "Try again", onPress: handlers.onRetry }}>
           {state.error?.message ?? "The PC did not answer."}
         </Notice>
-      </ChatLayout>
+      </ChatFrame>
     );
   }
   if (state.status === "empty") {
     return (
       <>
-        <ChatLayout title="Chat" back={back}>
+        <ChatFrame title="Chat" back={back}>
           <EmptyState icon="message" title="No conversations yet" headingLevel={2} action={{ label: "New chat", onPress: handlers.onNew }}>
-            Ask anything. A chat can be with a bot or with the harness alone.
+            Ask anything. A chat can be with an agent or with the harness alone.
           </EmptyState>
-        </ChatLayout>
+        </ChatFrame>
         {dialogs}
       </>
     );
@@ -86,13 +115,14 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
   const shown = data.sessions.find((session) => session.id === shownId) ?? null;
   const refreshFailed = state.stale && state.error !== null;
   const found = sessionPicker(ui, data.sessions, data.bots, now);
+  const app = platform === "app";
   const picker = (
     <Select
       bare
-      label="Chat"
-      value={shownId ?? ""}
+      label="All chats"
+      value=""
       options={found.options}
-      placeholder={shown?.title ?? "Pick a chat"}
+      placeholder="All chats"
       onChange={handlers.onOpen}
       search={{ query: ui.query, onQuery: handlers.onSearch, note: found.note, empty: found.empty }}
       defaultOpen={open?.sessions}
@@ -107,20 +137,24 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
       ? { ...handlers, data, active, ui, turn, elsewhere: runningElsewhere(data, ui.local), context, open, after }
       : null;
   const bot = data.bots.find((entry) => entry.id === shown?.bot_id);
+  const name = shown ? botName(data.bots, shown.bot_id) : "Chat";
+  const label = shown ? harnessText(engineOf(shown, ui.engines)) : null;
   const badges = shown ? (
     <>
-      {shown.home ? <Badge label="Home" quiet /> : null}
       {shown.schedule_id ? (
         <>
           <Badge label="Scheduled" quiet />
           <Button size="sm" variant="link" label="Open schedule" context={shown.schedule_id} onPress={() => handlers.onOpenSchedule(shown)} />
         </>
       ) : null}
-      {bot && !bot.enabled ? <Badge label="Bot off" tone="muted" quiet /> : null}
+      {bot && !bot.enabled ? <Badge label="Agent off" tone="muted" quiet /> : null}
+      {label && !app ? <Badge label={label} quiet /> : null}
     </>
   ) : null;
-  const hasBadges = shown !== null && (shown.home || shown.schedule_id !== null || bot?.enabled === false);
-  const app = platform === "app";
+  const home = active?.session.home === true;
+  // The agent's Home, wherever the open tab is: New session renews it.
+  const agentHome = shown?.bot_id ? (data.sessions.find((session) => session.bot_id === shown.bot_id && session.home) ?? null) : null;
+  const renew = handlers.onRenew;
   const actions = (
     <>
       {app ? null : <Button size="sm" variant="secondary" icon="plus" label="New chat" popup="dialog" onPress={handlers.onNew} />}
@@ -134,32 +168,70 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
         groups={[
           {
             id: "chat",
-            items: [
-              { id: "rename", label: "Rename chat", icon: "edit" },
-              {
-                id: "delete",
-                label: "Delete chat",
-                icon: "trash",
-                danger: true,
-                disabled: active?.session.home === true || running,
-                detail: active?.session.home ? "Home is always kept. Renew it from the bot's settings." : undefined,
-              },
-            ],
+            items: home
+              ? renew
+                ? [{ id: "renew", label: "Renew Home", icon: "refresh", detail: "Starts Home again. It is never renamed or deleted.", disabled: running }]
+                : [{ id: "rename", label: "Rename chat", icon: "edit" }]
+              : [
+                  { id: "rename", label: "Rename chat", icon: "edit" },
+                  ...(handlers.onCopy ? [{ id: "copy", label: "Copy address", icon: "copy" as const }] : []),
+                  { id: "delete", label: "Delete chat", icon: "trash", danger: true, disabled: running },
+                ],
           },
         ]}
-        onPick={(id) => (id === "rename" ? handlers.onRename() : handlers.onDelete())}
+        onPick={(id) => {
+          if (id === "renew" && active) {
+            renew?.(active.session);
+          } else if (id === "rename") {
+            handlers.onRename();
+          } else if (id === "copy") {
+            handlers.onCopy?.(chatAddress(active?.session.id ?? null, null));
+          } else {
+            handlers.onDelete();
+          }
+        }}
       />
     </>
   );
+  const create = (
+    <Menu
+      label="New session"
+      icon="plus"
+      look="ghost"
+      align="end"
+      disabled={running}
+      groups={newSessionGroups(data, agentHome, renew !== undefined)}
+      onPick={(id) => {
+        if (id === "renew" && agentHome) {
+          renew?.(agentHome);
+        } else if (id.startsWith("harness:")) {
+          handlers.onNewSession?.(id.slice("harness:".length));
+        }
+      }}
+    />
+  );
+  const tabs = !app && shown ? tabsOf(data.sessions, shown) : [];
+  const sessionTabs =
+    tabs.length > 0 ? (
+      <SessionTabs
+        label={shown?.bot_id ? `Chats with ${name}` : "Plain chats"}
+        tabs={tabs.map((tab) => ({ ...tab, busy: ui.local?.session === tab.id && ui.local !== null && isRunning(ui.local.turn) }))}
+        active={shownId}
+        onSelect={handlers.onOpen}
+        create={create}
+        more={picker}
+      />
+    ) : undefined;
   return (
     <>
-      <ChatLayout
+      <ChatFrame
         back={back}
-        title={shown ? botName(data.bots, shown.bot_id) : "Chat"}
-        picker={app ? undefined : picker}
+        title={name}
+        lead={shown ? <Avatar name={name} size={28} status={running ? "replying" : bot && !bot.enabled ? "off" : undefined} /> : undefined}
         subtitle={app ? shown?.title : undefined}
-        badges={hasBadges ? badges : undefined}
+        badges={badges}
         actions={actions}
+        tabs={sessionTabs ?? (app || shown ? undefined : picker)}
         banner={
           refreshFailed && !opening ? (
             <Notice tone="warning" title="The chats could not be refreshed" action={{ label: "Try again", onPress: handlers.onRetry }}>
@@ -167,12 +239,11 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
             </Notice>
           ) : undefined
         }
-        log={conversation !== null}
+        bare={conversation !== null}
         footer={conversation ? <Footer {...conversation} /> : undefined}
-        follow={active && turn ? `${active.session.id}:${active.messages.length}:${turn.state}:${turn.text.length}` : undefined}
       >
         {conversation ? (
-          <Messages {...conversation} />
+          <Messages key={conversation.active.session.id} {...conversation} />
         ) : opening && !refreshFailed ? (
           <Skeleton label="Loading the messages" slow={state.slow} shape="chat" />
         ) : opening ? (
@@ -181,10 +252,10 @@ export function ChatView({ state, ui, selected, context, handlers, dialog, open,
           </Notice>
         ) : (
           <Text tone="muted" align="center">
-            {app ? "Pick a chat from the list, or start a new one." : "Pick a chat above, or start a new one."}
+            {app ? "Pick a chat from the list, or start a new one." : "Pick a chat from All chats, or start a new one."}
           </Text>
         )}
-      </ChatLayout>
+      </ChatFrame>
       {dialogs}
     </>
   );

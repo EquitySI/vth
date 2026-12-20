@@ -8,8 +8,6 @@ import {
   Menu,
   Notice,
   ReplyBar,
-  ReplyMessage,
-  RichText,
   Select,
   Stack,
   Text,
@@ -18,10 +16,11 @@ import {
 } from "../../design/primitives";
 import { utcText } from "../schedules/format";
 import { useNow } from "../shared/clock";
-import { FailedReplyNotice } from "./FailedReplyNotice";
-import { Transcript } from "./Transcript";
-import { SEND_LIMIT, counterShown, sendProblem, type ChatUi } from "./chat";
-import { authorName, elapsedText, failedReply, footnoteText, isRunning, limitText } from "./format";
+import { ChatTranscript } from "./Transcript";
+import { SEND_LIMIT, counterShown, sendProblem, type ChatUi, type LocalTurn } from "./chat";
+import { itemsOf } from "./client";
+import { authorName, elapsedText, footnoteText, isRunning, limitText, receiptText } from "./format";
+import { SUGGESTIONS, transcriptOf, type TurnOverlay } from "./items";
 import { engineOf, engineOptions, engineValue } from "./pickers";
 import { harnessSwitched } from "../../components/chat/harness";
 import { HarnessNotice } from "../../components/chat/HarnessNotice";
@@ -30,15 +29,18 @@ import { SlashComposer } from "./SlashComposer";
 import type { SlashName } from "./slash";
 import { useSlashContext } from "./useSlash";
 
-// One conversation (Spec 16 section 18.24, Spec 39 section 9): the messages and the reply that is being written,
-// and under them the composer with the page context, the harness and model (PC) and Send. A turn that failed or was
-// stopped keeps what was written, greyed.
+// One conversation (Spec 16 section 18.24, Spec 39 section 9, UX11-22): the transcript of every row the chat has
+// (the questions, the reasoning, the tool calls, the messages to other agents, the notices and the answers), and under
+// it the composer with the page context, the harness and model (PC) and Send. A turn that failed ends with the reason,
+// Retry and Switch harness; one that was stopped keeps what was written, greyed, and says "Stopped by you".
 
 export interface ConversationHandlers {
   onDraft: (value: string) => void;
   onSend: () => void;
   onStop: () => void;
   onSendAgain: () => void;
+  /** The failure row's "Switch harness": the next harness that can answer. Left out, the row does not offer it. */
+  onSwitchHarness?: (() => void) | undefined;
   onEngine: (value: string) => void;
   /** The reasoning level picked for the next message; "" is the harness's own. */
   onReasoning: (value: string) => void;
@@ -62,13 +64,13 @@ export interface ConversationProps extends ConversationHandlers {
   elsewhere: ChatSession | null;
   /** The page attached to the next message. */
   context: string | null;
-  /** Drawn open: the Attach menu, what was sent with a message. */
-  open?: { add?: boolean | undefined; sent?: string | undefined } | undefined;
+  /** Drawn open: the Attach menu, what was sent with a message; the transcript away from its end. */
+  open?: { add?: boolean | undefined; sent?: string | undefined; away?: boolean | undefined } | undefined;
   /** What the PC adds under a message of the open chat. */
   after?: ((sessionId: string, message: { id: string; role: "user" | "assistant" }) => ReactNode) | undefined;
 }
 
-/** What Attach offers: this page (in the Bot Dock), then the newest runs and datasets. One page goes with a message. */
+/** What Attach offers: this page (in the Agent Dock), then the newest runs and datasets. One page goes with a message. */
 export function attachGroups(page: string | null, choices: readonly PageContextChoice[], attached: string | null): MenuGroup[] {
   const entry = (url: string, label: string, detail: string, icon: "link" | "runs" | "database") => ({
     id: url,
@@ -116,69 +118,92 @@ export function readinessOf(data: ChatData, session: ChatSession, ui: Pick<ChatU
   return { engine, ready, loginHint: ready ? null : own ? data.harness.login_hint : (choice?.login_hint ?? null) };
 }
 
-/** The reply that is being written, or the part of it that was written before a stop or a failure. */
-function Reply({ turn, author, onNavigate }: { turn: ChatTurn; author: string; onNavigate: (address: string) => void }) {
-  if (turn.state === "sending") {
-    return (
-      <ReplyMessage label={`${author}, now`}>
-        <Text tone="muted">Working…</Text>
-      </ReplyMessage>
-    );
+/** The turn this window runs in the open chat, as the transcript lays it over what the PC stored. */
+export function overlayOf(local: LocalTurn | null, sessionId: string, fallback: string): TurnOverlay | null {
+  if (!local || local.session !== sessionId) {
+    return null;
   }
-  if (turn.state === "streaming") {
-    return (
-      <ReplyMessage label={`${author}, now`}>
-        <RichText text={turn.text} onOpen={onNavigate} />
-      </ReplyMessage>
-    );
-  }
-  if (turn.state === "failed" || turn.state === "cancelled") {
-    return (
-      <ReplyMessage label={`${author}, stopped`}>
-        {turn.text === "" ? null : <RichText text={turn.text} muted />}
-        <Text tone="muted" size="sm">
-          Stopped before the reply was finished.
-        </Text>
-      </ReplyMessage>
-    );
+  const { state, text, error } = local.turn;
+  if (state === "sending" || state === "streaming" || state === "failed" || state === "cancelled") {
+    return { items: local.items, text, state, error, at: local.at || fallback };
   }
   return null;
 }
+
+/** A turn that waits this long with nothing written says "Still working...". */
+export const SLOW_TURN_SECONDS = 5;
 
 export function Messages(props: ConversationProps) {
   const { data, active, ui, turn, open } = props;
   const now = useNow();
   const author = authorName(data.bots, active.session);
-  const mine = ui.local?.session === active.session.id && ui.local.turn.state !== "idle";
-  // After a reload the turn that failed is only its stored marker: it is shown as the failure it was, with Send again.
-  const failed = !mine && !isRunning(turn) ? failedReply(active.messages) : null;
+  const local = ui.local?.session === active.session.id ? ui.local : null;
   // `/clear` hides the rows that were there; the history is kept and a reload shows it again.
   const hidden = Math.min(ui.cleared[active.session.id] ?? 0, active.messages.length);
   const kept = hidden > 0 ? active.messages.slice(hidden) : active.messages;
+  // A reply another device asked for streams in as text only.
+  const elsewhere: TurnOverlay | null = !local && isRunning(turn) ? { items: [], text: turn.text, state: "streaming", error: null, at: active.session.updated_at } : null;
+  const items = transcriptOf({
+    messages: kept,
+    stored: itemsOf(active),
+    kept: ui.kept,
+    overlay: overlayOf(local, active.session.id, now.toISOString()) ?? elsewhere,
+    author: { id: active.session.bot_id ?? "", name: author },
+    bots: data.bots,
+    receipt: (id) => {
+      const receipt = ui.receipts[id];
+      return receipt ? receiptText(receipt) : undefined;
+    },
+  });
+  const running = isRunning(turn);
+  const head =
+    active.session.schedule_run || hidden > 0 ? (
+      <Stack gap={1}>
+        {active.session.schedule_run ? (
+          <Text size="sm" tone="muted" align="center">
+            {`Run of ${active.session.schedule_run.schedule_name}, ${utcText(active.session.schedule_run.started_at)}`}
+          </Text>
+        ) : null}
+        {hidden > 0 ? (
+          <Text size="sm" tone="muted" align="center">
+            {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
+          </Text>
+        ) : null}
+      </Stack>
+    ) : null;
+  const slow = local !== null && running && local.seconds >= SLOW_TURN_SECONDS && local.turn.text === "" && local.items.length === 0;
+  const empty = (
+    <Stack gap={4} align="center">
+      <Text tone="muted" align="center">{`Ask ${author}`}</Text>
+      <Stack direction="row" gap={2} justify="center" wrap>
+        {SUGGESTIONS.map((text) => (
+          <Button key={text} size="sm" variant="secondary" label={text} onPress={() => props.onDraft(text)} />
+        ))}
+      </Stack>
+    </Stack>
+  );
   return (
-    <>
-      {active.messages.length === 0 && !isRunning(turn) && !mine ? (
-        <Text tone="muted" align="center">{`No messages yet. Ask ${author} anything.`}</Text>
-      ) : null}
-      {active.session.schedule_run ? (
-        <Text size="sm" tone="muted" align="center">
-          {`Run of ${active.session.schedule_run.schedule_name}, ${utcText(active.session.schedule_run.started_at)}`}
-        </Text>
-      ) : null}
-      {hidden > 0 ? (
-        <Text size="sm" tone="muted" align="center">
-          {`${hidden} earlier ${hidden === 1 ? "message is" : "messages are"} hidden in this view. The history is kept.`}
-        </Text>
-      ) : null}
-      <Transcript messages={failed ? kept.slice(0, -1) : kept} author={author} now={now} onNavigate={props.onNavigate} receipts={ui.receipts} openSent={open?.sent} after={props.after ? (message) => props.after?.(active.session.id, message) : undefined} />
-      <Reply turn={turn} author={author} onNavigate={props.onNavigate} />
-      {failed ? (
-        <FailedReplyNotice reason={failed.reason} onSendAgain={failed.asked === null ? undefined : props.onSendAgain} />
-      ) : null}
-      {turn.state === "failed" && mine ? (
-        <FailedReplyNotice reason={turn.error ?? "The harness stopped."} onSendAgain={props.onSendAgain} />
-      ) : null}
-    </>
+    <ChatTranscript
+      items={items}
+      author={author}
+      now={now}
+      onNavigate={props.onNavigate}
+      onRetry={props.onSendAgain}
+      onSwitchHarness={props.onSwitchHarness}
+      busy={running}
+      head={head}
+      tail={
+        slow ? (
+          <Text size="sm" tone="muted" announce>
+            Still working...
+          </Text>
+        ) : null
+      }
+      empty={empty}
+      openAway={open?.away}
+      openSent={open?.sent}
+      after={props.after ? (message) => props.after?.(active.session.id, message) : undefined}
+    />
   );
 }
 
@@ -187,7 +212,7 @@ function Readiness({ data, active, ui, pc }: { data: ChatData; active: NonNullab
   if (bot && !bot.enabled) {
     return (
       <Notice tone="warning" title={`${bot.name} is off`}>
-        A bot that is off cannot be chatted with. Turn it on in its settings on the PC; its earlier messages stay here.
+        An agent that is off cannot be chatted with. Turn it on in its settings on the PC; its earlier messages stay here.
       </Notice>
     );
   }
@@ -224,7 +249,7 @@ export function Footer(props: ConversationProps) {
   const running = isRunning(turn);
   const mine = ui.local?.session === session.id && running;
   const problem = sendProblem(draft);
-  // No "This page" here: the page is the chat itself. The Bot Dock offers it.
+  // No "This page" here: the page is the chat itself. The Agent Dock offers it.
   const groups = attachGroups(null, data.page_contexts, context);
   const notes = [
     counterShown(draft) ? (
