@@ -442,12 +442,11 @@ describe("Bot Dock on every page", () => {
     await ready();
     type("hi");
     sendClick();
-    expect(await screen.findByText("The reply failed")).toBeInTheDocument();
-    expect(screen.getByText("claude exited with code 1")).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "The reply failed" })).toHaveTextContent("claude exited with code 1");
     expect(screen.getByText("echo: hi")).toBeInTheDocument();
     streamEnd = null;
     streamEvents = [{ event: "delta", text: "again" }];
-    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(streams).toHaveLength(2));
     expect(streams[1]).toEqual(streams[0]);
   });
@@ -457,24 +456,23 @@ describe("Bot Dock on every page", () => {
     const stored = (id: string, role: string, content: string, extra: Record<string, unknown> = {}) => ({ id, session_id: "home-father", role, content, created_at: NOW, harness: "claude", context: null, ...extra });
     const MARKER = "The reply failed. Harness 'agy' exited with code 3.";
 
-    it("shows the red notice with the stored sentence and Send again, and not the marker as a message", async () => {
+    it("shows the failure row with the stored sentence and Retry, and not the marker as a message", async () => {
       messages["home-father"] = [stored("m1", "user", "dock fails [[crash]]"), stored("m2", "assistant", MARKER)];
       renderApp("/");
       await ready();
-      const notice = await screen.findByRole("alert");
-      expect(within(notice).getByText("The reply failed")).toBeInTheDocument();
+      const notice = await screen.findByRole("group", { name: "The reply failed" });
       expect(notice).toHaveTextContent("Harness 'agy' exited with code 3.");
-      expect(within(notice).getByRole("button", { name: "Send again" })).toBeInTheDocument();
+      expect(within(notice).getByRole("button", { name: "Retry" })).toBeInTheDocument();
       expect(screen.queryByText(MARKER)).toBeNull();
       expect(screen.getByText("dock fails [[crash]]")).toBeInTheDocument();
     });
 
-    it("an older marker with no sentence still shows the notice, with the whole marker as its reason", async () => {
+    it("an older marker with no sentence still shows the failure row, with the whole marker as its reason", async () => {
       messages["home-father"] = [stored("m1", "user", "hi"), stored("m2", "assistant", "The reply failed (CONFIG_ERROR).")];
       renderApp("/");
       await ready();
-      expect(await screen.findByRole("alert")).toHaveTextContent("The reply failed (CONFIG_ERROR).");
-      expect(screen.getByRole("button", { name: "Send again" })).toBeInTheDocument();
+      expect(await screen.findByRole("group", { name: "The reply failed" })).toHaveTextContent("The reply failed (CONFIG_ERROR).");
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     });
 
     it("shows no notice for a chat that does not end in a marker, nor for an earlier reply that starts with those words", async () => {
@@ -487,12 +485,12 @@ describe("Bot Dock on every page", () => {
       renderApp("/");
       await ready();
       expect(await screen.findByText("echo: b")).toBeInTheDocument();
-      expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+      expect(screen.queryByRole("group", { name: "The reply failed" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       expect(screen.getByText(MARKER)).toBeInTheDocument();
     });
 
-    it("Send again sends the message before the marker once, with the page it went with, and the notice goes", async () => {
+    it("Retry sends the message before the marker once, with the page it went with, and the failure row goes", async () => {
       messages["home-father"] = [
         stored("m1", "user", "earlier"),
         stored("m2", "assistant", "echo: earlier"),
@@ -502,37 +500,37 @@ describe("Bot Dock on every page", () => {
       hold = true;
       renderApp("/");
       await ready();
-      const again = await screen.findByRole("button", { name: "Send again" });
+      const again = await screen.findByRole("button", { name: "Retry" });
       fireEvent.click(again);
       fireEvent.click(again);
       await waitFor(() => expect(streams).toHaveLength(1));
       expect(streams[0]!.slice(-2)).toEqual(["home-father", "What does this do?"]);
       expect(streams[0]).toContain(contextRecord.url);
-      await waitFor(() => expect(screen.queryByRole("button", { name: "Send again" })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
       expect(streams).toHaveLength(1);
       release?.();
     });
 
-    it("a marker with no message of the person before it shows the notice without Send again", async () => {
+    it("a marker with no message of the person before it shows the failure row without Retry", async () => {
       messages["home-father"] = [stored("m1", "assistant", MARKER)];
       renderApp("/");
       await ready();
-      expect(await screen.findByRole("alert")).toHaveTextContent("Harness 'agy' exited with code 3.");
-      expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+      expect(await screen.findByRole("group", { name: "The reply failed" })).toHaveTextContent("Harness 'agy' exited with code 3.");
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     });
 
-    it("a turn that fails in this window shows one notice, not the stored marker as well, and Send again sends its text", async () => {
+    it("a turn that fails in this window shows one failure row, not the stored marker as well, and Retry sends its text", async () => {
       messages["home-father"] = [stored("m1", "user", "hi"), stored("m2", "assistant", MARKER)];
       streamEnd = { ok: false, schema: "vt.error.v1", error: { code: "HARNESS", message: "agy exited with code 3: crashed" } };
       renderApp("/");
       await ready();
-      await screen.findByRole("alert");
+      await screen.findByRole("group", { name: "The reply failed" });
       type("again please");
       sendClick();
-      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("agy exited with code 3: crashed"));
-      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      await waitFor(() => expect(screen.getByRole("group", { name: "The reply failed" })).toHaveTextContent("agy exited with code 3: crashed"));
+      expect(screen.getAllByRole("group", { name: "The reply failed" })).toHaveLength(1);
       streamEnd = null;
-      fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(streams).toHaveLength(2));
       expect(streams[1]!.slice(-1)).toEqual(["again please"]);
     });

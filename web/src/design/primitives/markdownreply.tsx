@@ -10,7 +10,8 @@ import { pageOf, parseReply, type Block, type Span } from "./richparse";
 // An agent's reply as the chat draws it, whatever it carries: headings, paragraphs, lists, tables (compact, a long one
 // collapsed), fenced code with Copy, quotes, pictures of the app, charts and links to pages of the app. It draws
 // only what `richparse` allows: no HTML, no script, no address on a network. A link to a page of the app goes there and the
-// chat stays where it is; any other address is only text.
+// chat stays where it is; any other address is only text. A reply drawn with no list of pictures (the chat, until it can
+// fetch an agent's pictures) says "Picture not available" with the alt text in place of each picture.
 
 /** A plain press of a link goes through the app's router; a press with a modifier keeps the browser's own. */
 export function openInApp(address: string, onOpen: ((address: string) => void) | undefined) {
@@ -124,7 +125,8 @@ function LinkRow({ label, links, onOpen, hover }: { label: string; links: readon
 interface Context {
   onOpen: Open;
   view: ReplyView;
-  pictures: ReadonlyMap<string, ReplyPicture>;
+  /** Null: the reply was given no pictures at all. */
+  pictures: ReadonlyMap<string, ReplyPicture> | null;
   figures: readonly FigureImage[];
   open: (id: string) => void;
 }
@@ -194,6 +196,14 @@ function BlockView({ block, at, ctx }: { block: Block; at: number; ctx: Context 
         </div>
       );
     case "image": {
+      if (ctx.pictures === null) {
+        return (
+          <p className={css.quote} role="note" aria-label={`Picture not available: ${block.alt}`} dir="auto">
+            <strong>Picture not available</strong>
+            <span>{` · ${block.caption ?? block.alt}`}</span>
+          </p>
+        );
+      }
       const picture = ctx.pictures.get(block.id) ?? { ...MISSING, id: block.id };
       const image: FigureImage = { ...picture, alt: block.alt, caption: block.caption };
       return <Figure key={`${at}-${block.id}`} image={image} onOpen={() => ctx.open(block.id)} />;
@@ -209,16 +219,16 @@ export interface MarkdownReplyProps {
   text: string;
   /** Go to a page of the app that a link names. */
   onOpen?: Open;
-  /** The pictures the text may name. */
+  /** The pictures the text may name; one it names that is not here could not load. Left out, no picture is available. */
   pictures?: readonly ReplyPicture[] | undefined;
   view?: ReplyView | undefined;
   /** Greyed: the part of a reply that was written before it stopped. */
   muted?: boolean | undefined;
 }
 
-export function MarkdownReply({ text, onOpen, pictures = [], view = {}, muted }: MarkdownReplyProps) {
+export function MarkdownReply({ text, onOpen, pictures, view = {}, muted }: MarkdownReplyProps) {
   const blocks = useMemo(() => parseReply(text), [text]);
-  const byId = useMemo(() => new Map(pictures.map((picture) => [picture.id, picture])), [pictures]);
+  const byId = useMemo(() => new Map((pictures ?? []).map((picture) => [picture.id, picture])), [pictures]);
   // The pictures the text names, in the order it names them: the viewer steps through these.
   const figures = useMemo(
     () =>
@@ -233,7 +243,7 @@ export function MarkdownReply({ text, onOpen, pictures = [], view = {}, muted }:
   const ctx: Context = {
     onOpen,
     view,
-    pictures: byId,
+    pictures: pictures === undefined ? null : byId,
     figures,
     open: (id) => {
       const at = figures.findIndex((figure) => figure.id === id);

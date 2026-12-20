@@ -18,6 +18,7 @@ import type { DockContextEvent, DockMessage, DockSession } from "../../api/dock-
 import { runsList } from "../../api/runs";
 import { schedulesList } from "../../api/schedules";
 import { readRemote } from "../../api/shell";
+import { sessionRenew } from "../../api/dock";
 import type {
   ChatApi,
   ChatBotChoice,
@@ -35,9 +36,11 @@ import type {
 import { IDLE_TURN } from "../../design/contract/chat";
 import { apiError } from "../../design/contract/common";
 import { NBSP } from "./format";
+import { itemOfEvent, storedItems, type StoredItem } from "./items";
 
 // The design's `ChatApi` over the commands of Chat (Spec 16 section 18.24, Spec 29): `chat sessions list|show|new|
-// rename|delete`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send`. Nothing here is mock
+// rename|delete|renew`, `chat search`, `chat harnesses` with `chat models`, and the streamed `chat send` with the rows of
+// its turn (UX11-22). Nothing here is mock
 // data. The PC pushes no events, so `subscribe` never calls back: a message another client writes arrives with the next
 // read of the page.
 
@@ -216,7 +219,10 @@ async function view(sessionId: string | null, owners: Map<string, string | null>
   for (const item of sessions) {
     owners.set(item.id, item.bot_id);
   }
-  const active = shown ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf) } : null;
+  // `items` are the rows of the turns (reasoning, tool calls, messages to other agents, notices), each with its question.
+  const active: ActiveChat | null = shown
+    ? { session: sessionOf(shown.session, schedule), messages: shown.messages.map(messageOf), items: storedItems((shown as { items?: unknown }).items) }
+    : null;
   const own = active ? harnesses.find((harness) => harness.name === active.session.harness) : undefined;
   const sessionsShown = active && !sessions.some((item) => item.id === active.session.id) ? [active.session, ...sessions] : sessions;
   return {
@@ -232,7 +238,15 @@ async function view(sessionId: string | null, owners: Map<string, string | null>
   };
 }
 
-/** `chat send`, streamed: the text so far goes to `onDelta`; Stop is `signal`. The harness and model picked for the chat go
+/** The open chat with the rows of its turns. */
+export type ActiveChat = NonNullable<ChatView["active"]> & { items?: StoredItem[] | undefined };
+
+/** The rows of the open chat's turns; none when the read had none. */
+export function itemsOf(active: ChatView["active"]): StoredItem[] {
+  return (active as ActiveChat | null)?.items ?? [];
+}
+
+/** `chat send`, streamed: the text so far goes to `onDelta`, each row of the turn to `onItem`; Stop is `signal`. The harness and model picked for the chat go
  * as `--harness` and `--model` ("default" leaves the model to the harness), the level picked as `--reasoning`, the page as
  * `--context-url`. */
 export function sendMessage(
@@ -241,6 +255,7 @@ export function sendMessage(
   onDelta: (text: string) => void,
   signal?: AbortSignal,
   options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
+  onItem?: (item: StoredItem) => void,
 ): Promise<SendResult> {
   const argv = [
     "chat",
@@ -255,10 +270,17 @@ export function sendMessage(
   ];
   return new Promise<SendResult>((resolve, reject) => {
     let soFar = "";
+    let notices = 0;
     stream(argv, (event) => {
       if (event.event === "delta" && typeof event.text === "string") {
         soFar += event.text;
         onDelta(soFar);
+        return;
+      }
+      const item = onItem ? itemOfEvent(event, notices + 1, new Date().toISOString()) : null;
+      if (item) {
+        notices += item.kind === "notice" && item.id.startsWith("notice-") ? 1 : 0;
+        onItem?.(item);
       }
     }).then((handle) => {
       const stop = () => handle.cancel();
@@ -297,7 +319,21 @@ export function hitsOf(found: readonly { session_id: string; session_title: stri
   return [...hits.values()];
 }
 
-export function createChatApi(): ChatApi {
+/** The Chat page's API: the design's, with the rows of a turn as it streams and Renew Home. */
+export interface ChatPageApi extends ChatApi {
+  send(
+    sessionId: string,
+    text: string,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+    options?: { context_url?: string | null | undefined; harness?: string | undefined; model?: string | undefined; reasoning?: string | undefined },
+    onItem?: (item: StoredItem) => void,
+  ): Promise<SendResult>;
+  /** `chat sessions renew --bot B --if-home H`: the agent's new Home. Left out, the page offers no Renew Home. */
+  renew?: ((bot: string, home: string) => Promise<ChatSession>) | undefined;
+}
+
+export function createChatApi(): ChatPageApi {
   // The bot of each chat the list has shown, for the hits of a search (a hit does not name its bot).
   const owners = new Map<string, string | null>();
   return {
@@ -309,6 +345,7 @@ export function createChatApi(): ChatApi {
     rename: (id, title) => guard(async () => sessionOf(await chatSessionRename(id, title))),
     remove: (id) => guard(async () => ({ id: (await chatSessionDelete(id)).id, deleted: true as const })),
     send: sendMessage,
+    renew: (bot, home) => guard(async () => sessionOf((await sessionRenew(bot, home)).home)),
     subscribe: () => () => undefined,
   };
 }

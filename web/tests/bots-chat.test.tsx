@@ -119,13 +119,13 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       );
     }
 
-    it("the bot select of New chat lists 'No bot (plain chat)' first, then the bots, and a bot that is off cannot be picked", async () => {
+    it("the bot select of New chat lists 'No agent (plain chat)' first, then the bots, and a bot that is off cannot be picked", async () => {
       setTransport(chatBackend([]));
       renderChat();
       fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
-      const options = openOptions("Bot", await screen.findByRole("dialog"));
+      const options = openOptions("Agent", await screen.findByRole("dialog"));
       expect(options.map((option) => option.getAttribute("data-value"))).toEqual(["", "father", "analyst", "scout", "helper"]);
-      expect(options[0]).toHaveTextContent("No bot (plain chat)");
+      expect(options[0]).toHaveTextContent("No agent (plain chat)");
       expect(options[1]).toHaveTextContent("Father");
       expect(options[4]).toHaveAttribute("aria-disabled", "true");
     });
@@ -138,12 +138,12 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       // 1. A chat with the chief of staff
       fireEvent.click(screen.getByRole("button", { name: "New chat" }));
       const dialog = await screen.findByRole("dialog");
-      pickValue("Bot", "father", dialog);
+      pickValue("Agent", "father", dialog);
       fireEvent.click(within(dialog).getByRole("button", { name: "Start chat" }));
       await waitFor(() => expect(seenRuns.map((one) => one.argv)).toContainEqual(["chat", "sessions", "new", "--bot", "father"]));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       // The new chat is open once the address has moved and its messages are read.
-      await waitFor(() => expect(selectControl("Chat")).toHaveTextContent("New chat"));
+      await waitFor(() => expect(screen.getByRole("tab", { name: /New chat/ })).toHaveAttribute("aria-selected", "true"));
       await waitFor(() => expect(screen.queryByLabelText("Loading the messages")).toBeNull());
       fireEvent.change(await screen.findByRole("textbox", { name: "Message" }), { target: { value: "father question" } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -154,7 +154,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "New chat" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "New chat" }));
       const second = await screen.findByRole("dialog");
-      pickValue("Bot", "", second);
+      pickValue("Agent", "", second);
       await waitFor(() => expect(within(second).getByRole("button", { name: "Start chat" })).toBeEnabled());
       fireEvent.click(within(second).getByRole("button", { name: "Start chat" }));
       await waitFor(() => expect(seenRuns.map((one) => one.argv)).toContainEqual(["chat", "sessions", "new", "--harness", "agy"]));
@@ -172,9 +172,9 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       );
       renderChat();
       expect(await screen.findByRole("heading", { level: 1, name: "Analyst" })).toBeInTheDocument();
-      const options = openOptions("Chat");
+      const options = openOptions("All chats");
       expect(options.map((option) => option.getAttribute("data-value"))).toEqual(["s_analyst_1", "s_deleted_2", "s_plain_3"]);
-      const list = document.getElementById(selectControl("Chat").getAttribute("aria-controls") ?? "") as HTMLElement;
+      const list = document.getElementById(selectControl("All chats").getAttribute("aria-controls") ?? "") as HTMLElement;
       expect(within(list).getByText("Analyst")).toBeInTheDocument();
       expect(within(list).getByText("deleted_legacy_bot")).toBeInTheDocument();
       expect(within(list).getByText("Plain chats")).toBeInTheDocument();
