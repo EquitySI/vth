@@ -9,13 +9,14 @@ import { versionName } from "../strategy-shared/words";
 import { createSwitchClient, strategyAccounts } from "../switch-version/client";
 import { SwitchHost } from "../switch-version/SwitchHost";
 import { detailAddress, detailPlaceOf, type DetailPlace } from "./address";
-import { RefitDialog } from "./dialogs";
-import { comparePair, dialogReducer, endProblem } from "./model";
+import { RefitDialog, StartPaperDialog } from "./dialogs";
+import { comparePair, dialogReducer, endProblem, orderValueProblem } from "./model";
+import { startStrategyPaper, type StartPaper } from "./paper";
 import { StrategyDetailView, type DetailData } from "./StrategyDetailView";
 import { useDetailJob } from "./useDetailJob";
 
-// S-41 as a container. The version, the view, Compare and the switch dialog are the address; this loads what they need and
-// runs the reproduce and the refit. Start paper is not here.
+// S-41 as a container. The version, the view, Compare and the switch dialog are the address; this loads what they need,
+// runs the reproduce and the refit, and starts a paper session of a version (simulated).
 
 export interface StrategyDetailProps {
   api: StrategiesClient;
@@ -23,6 +24,8 @@ export interface StrategyDetailProps {
   name: string;
   query: URLSearchParams;
   navigate: (address: string, options?: { replace?: boolean | undefined }) => void;
+  /** Starts the paper job; a test gives its own. */
+  startPaper?: StartPaper | undefined;
 }
 
 export async function loadDetail(api: StrategiesClient, name: string, version: number | null, signal?: AbortSignal): Promise<DetailData> {
@@ -150,6 +153,33 @@ function Loaded(props: LoadedProps) {
     }
   };
 
+  const askPaper = () => {
+    if (ref) {
+      props.onNote(null);
+      dispatch({ type: "paper", ref });
+    }
+  };
+
+  const submitPaper = () => {
+    if (dialog?.kind !== "paper" || dialog.sending || !data) {
+      return;
+    }
+    dispatch({ type: "try" });
+    if (orderValueProblem(dialog.value) !== null) {
+      return;
+    }
+    dispatch({ type: "send" });
+    const started = dialog.ref;
+    (props.startPaper ?? startStrategyPaper)(started, data.show.version.data.dataset, dialog.value, {
+      started: () => {
+        dispatch({ type: "close" });
+        props.onNote({ ref: started, title: `A paper session of ${started} is starting`, text: "It runs as a job on the simulated account. Follow it on Paper; its stage shows here." });
+        props.onChanged();
+      },
+      refused: (message) => dispatch({ type: "refused", message }),
+    });
+  };
+
   const write = (text: string) => dispatch({ type: "write", text });
   const close = () => dispatch({ type: "close" });
 
@@ -177,11 +207,14 @@ function Loaded(props: LoadedProps) {
           />
         ) : data && dialog?.kind === "refit" ? (
           <RefitDialog dialog={dialog} dataset={data.dataset} onWrite={write} onClose={close} onConfirm={submitRefit} />
+        ) : data && dialog?.kind === "paper" ? (
+          <StartPaperDialog dialog={dialog} show={data.show} onWrite={write} onClose={close} onConfirm={submitPaper} onReproduce={reproduce} />
         ) : null
       }
       onPlace={(next) => go(next)}
       onReproduce={reproduce}
       onRefit={askRefit}
+      onStartPaper={askPaper}
       accounts={accounts.state.data ?? []}
       onSwitch={(account, target) => go({ view: "runs", compare: null, assign: { account, target } })}
       onCancelJob={job.cancel}

@@ -9,13 +9,14 @@ import { I18nProvider } from "../src/lib/i18n";
 import { missing, textsOf } from "./i18n-words";
 import { strategiesRoutes } from "../src/routes/strategies";
 import { addressOf, placeOf } from "../src/screens/strategy-builder/address";
-import { PROBLEM_PAGE, TEMPLATE } from "../src/screens/strategy-builder/CodeMethod";
+import { PROBLEM_PAGE } from "../src/screens/strategy-builder/codemethod/model";
 import { forgetBuilderDraft } from "../src/screens/strategy-builder/memory";
 import { REFUSAL, RETURNS_REASONS, returnsBlocked, type ReturnsReason } from "../src/screens/strategy-builder/returns";
 
 // The research side of the builder on a fake PC: the Returns view (`strategies returns`) with its labels, its answer and
 // each refusal reason; the Method picker (three built-ins, a plugin that cannot be chosen, code that is check only); the
-// closed Advanced fold; and the code method page, whose source goes to `strategies method-check -` only and is never run.
+// closed, read-only Advanced fold; and the code method inline in Combine: a template of `strategies method-templates`, the
+// Editor, Params and Sample check tabs, whose source goes to `strategies method-check -` only and is never run.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -73,6 +74,21 @@ const REFUSALS: Record<ReturnsReason, { field: string; message: string }[]> = {
 };
 
 const problem = (code: string, line: number, severity: MethodProblem["severity"] = "error"): MethodProblem => ({ severity, code, message: `The ${code} rule at line ${line}.`, line, column: 1, fix: `Fix ${code}.` });
+const TEMPLATE = `from __future__ import annotations
+
+from vector_trading import register_method
+
+
+@register_method(name="equal_floor", description="Equal weights with a floor.")
+def method(returns, previous, floor: float = 0.02):
+    members = list(returns)
+    return {member: 1.0 / len(members) for member in members}
+`;
+const TEMPLATES = [
+  { id: "blank", name: "Blank", group: "templates", summary: "The function and the decorator, equal weight until you change it.", source: "# blank\n" },
+  { id: "equal_floor", name: "Equal weight with floor", group: "templates", summary: "1 / n, no member below the floor or above the cap.", source: TEMPLATE },
+  { id: "equal", name: "Equal weight", group: "built-in", summary: "The built-in equal weight as code, before its cap, floor and change limit.", source: "# equal\n" },
+];
 const PASSED: MethodCheck = { ok: true, ran: false, problems: [], params: [{ name: "floor", type: "float", default: 0.02, choices: null }], members: [], sum: null, rerun: null, hash: "9f2c41aa0b7d3e55" };
 const BLOCKED: MethodCheck = { ok: false, ran: false, problems: [problem("banned-import", 1), problem("get_alpha", 6), problem("look_ahead", 7, "warning")], params: [], members: [], sum: null, rerun: null, hash: null };
 
@@ -97,6 +113,7 @@ const transport: Transport = {
     if (a === "strategies" && b === "list") return ok({ items: [] });
     if (a === "strategies" && b === "returns") return pc.returns;
     if (a === "strategies" && b === "method-check") return pc.check;
+    if (a === "strategies" && b === "method-templates") return ok({ items: TEMPLATES });
     return fail("UNEXPECTED", argv.join(" "));
   },
   stream(argv) {
@@ -233,10 +250,16 @@ describe("the Method picker and the Advanced fold", () => {
     expect(screen.getByText("No method plugin exists: there is no discovery and no parameter schema yet.")).toBeInTheDocument();
     const fold = screen.getByRole("button", { name: /^Advanced: defaults used/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("textbox", { name: "Training window" })).toBeNull();
+    expect(screen.queryByText("252 days, rolling")).toBeNull();
     fireEvent.click(fold);
-    expect(screen.getByRole("textbox", { name: "Training window" })).toHaveValue("252");
-    expect(screen.getByRole("textbox", { name: "Holdout" })).toHaveValue("6");
+    // Read only: the defaults the fit sends, and no field to change them.
+    expect(screen.getByText("252 days, rolling")).toBeInTheDocument();
+    expect(screen.getByText("6 months kept out of every fold")).toBeInTheDocument();
+    expect(screen.getByText("From the profile binance_spot")).toBeInTheDocument();
+    expect(screen.getAllByText("Not editable here").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("textbox", { name: "Training window" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Holdout" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Slippage" })).toBeNull();
   });
 
   it("lists equal, inverse volatility and risk parity as the built-in methods", async () => {
@@ -249,51 +272,90 @@ describe("the Method picker and the Advanced fold", () => {
     expect(names.join(" | ")).toMatch(/^Equal weight.* \| Inverse volatility.* \| Risk parity.*$/);
   });
 
-  it("takes a code method as check only: the Fit of two candidates is off and the page of the check opens", async () => {
-    open(two);
-    const code = await screen.findByRole("radio", { name: "Code" });
-    // The correlation check the step asks for is refused by the fake PC; the form is free again after it.
-    await waitFor(() => expect(code).toBeEnabled());
-    fireEvent.click(code);
-    expect(screen.getByText("A method written as code is checked, never run: a fit cannot use it. Check it on its own page.")).toBeInTheDocument();
+  it("takes a code method as check only: the Fit of two candidates is off and the method opens in the step", async () => {
+    await openCode();
+    expect(screen.getAllByText("A method written as code is checked, never run: a fit cannot use it. Choose Built-in to fit.").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Fit" })).toBeDisabled();
-    press("Check a method");
-    await waitFor(() => expect(address()).toBe("/research/strategies/method"));
-    expect(await screen.findByRole("heading", { name: "Code method" })).toBeInTheDocument();
+    expect(address()).toBe(two);
+    expect(screen.queryByRole("combobox", { name: "Method" })).toBeNull();
   });
 });
 
 // ------------------------------------------------------------------------------------------------ the code method
 
-describe("the code method page", () => {
+const TWO = "/research/strategies/new?step=combine&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,rev_demo";
+
+/** The Combine step of two candidates with the Code source chosen and its first template loaded. */
+async function openCode(over: Partial<Pc> = {}) {
+  open(TWO, over);
+  const code = await screen.findByRole("radio", { name: "Code" });
+  // The correlation check the step asks for is refused by the fake PC; the form is free again after it.
+  await waitFor(() => expect(code).toBeEnabled());
+  fireEvent.click(code);
+  await screen.findByRole("textbox", { name: "Code of the method" });
+}
+
+describe("the code method in Combine", () => {
   const checks = () => pc.calls.filter((argv) => argv[0] === "strategies" && argv[1] === "method-check");
 
-  it("says it is check only, sends the source on stdin to method-check alone, and shows a pass with its hash", async () => {
-    open("/research/strategies/method");
-    expect(await screen.findByText(/^Check only: the code is read by the check and never run/)).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Method source" })).toHaveValue(TEMPLATE);
+  it("says it is check only with its badges, starts from a template of `strategies method-templates`, and shows a pass with its hash", async () => {
+    await openCode();
+    expect(screen.getAllByText("Check only (D-124)").length).toBeGreaterThan(0);
+    expect(screen.getByText("Never run")).toBeInTheDocument();
+    expect(screen.getByText("Not saved")).toBeInTheDocument();
+    expect(screen.getByText(/^You can check a method written as code here\. It is read, never run/)).toBeInTheDocument();
+    expect(pc.calls).toContainEqual(["strategies", "method-templates"]);
+    expect(screen.getByRole("combobox", { name: "Template" })).toHaveTextContent("Equal weight with floor");
+    expect(screen.getByRole("textbox", { name: "Code of the method" })).toHaveValue(TEMPLATE);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByText("Not checked yet. Check reads the code and lists what is wrong with it.")).toBeInTheDocument();
+    expect(screen.getByText("Not checked yet. The check reads the code; it never runs it.")).toBeInTheDocument();
     press("Check");
     expect(await screen.findByText("The check passed")).toBeInTheDocument();
-    expect(screen.getByText("Its hash is 9f2c41aa0b7d3e55. It was not run: there are no weights to show.")).toBeInTheDocument();
+    expect(screen.getByText("9f2c41aa0b7d3e55")).toBeInTheDocument();
     expect(checks()).toEqual([["strategies", "method-check", "-"]]);
     expect(pc.stdin.at(-1)).toBe(TEMPLATE);
-    // Nothing else is sent: no run, no fit, no save.
-    expect(pc.calls.every((argv) => argv[0] === "strategies" && argv[1] === "method-check")).toBe(true);
+    // Nothing else is sent for the method: no run, no fit, no save.
+    expect(pc.calls.filter((argv) => argv[0] === "strategies" && !["method-check", "method-templates", "fit", "list"].includes(argv[1] ?? ""))).toEqual([]);
+    expect(pc.calls.filter((argv) => argv[0] === "strategies" && argv[1] === "fit" && !argv.includes("--until"))).toEqual([]);
   });
 
-  it("lists the problems with their line, kind, rule, message and fix, and says the code changed after the check", async () => {
-    open("/research/strategies/method", { check: ok(BLOCKED) });
-    press("Check", await screen.findByRole("button", { name: "Check" }).then(() => document.body));
-    expect(await screen.findByText("The check found 2 errors")).toBeInTheDocument();
+  it("opens another template's code, and lists the imports a method may use", async () => {
+    await openCode();
+    fireEvent.click(screen.getByRole("combobox", { name: "Template" }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Blank/ }));
+    expect(screen.getByRole("textbox", { name: "Code of the method" })).toHaveValue("# blank\n");
+    fireEvent.click(screen.getByRole("button", { name: /^What this code may use/ }));
+    for (const name of ["vector_trading", "math", "typing", "__future__"]) expect(screen.getByText(name)).toBeInTheDocument();
+    expect(screen.getByText(/^Nothing else: no numpy and no pandas/)).toBeInTheDocument();
+  });
+
+  it("reads the parameters in Params, and says the Sample check is check only", async () => {
+    await openCode();
+    fireEvent.click(screen.getByRole("tab", { name: "Params" }));
+    expect(screen.getByText("The parameters are read when the code is checked. Press Check to read them from the signature.")).toBeInTheDocument();
+    press("Check");
+    const params = await screen.findByRole("table", { name: "Parameters of the method" });
+    expect(within(params).getByText("floor")).toBeInTheDocument();
+    expect(within(params).getByText("0.02")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Sample check" }));
+    expect(screen.getByText("The sample check is check only")).toBeInTheDocument();
+    expect(screen.getByText(/^A code method is read, never run \(D-124\), so there are no weights on sample returns/)).toBeInTheDocument();
+    expect(screen.getByText("The last check passed. Nothing was run.")).toBeInTheDocument();
+  });
+
+  it("lists the problems with their line, kind, rule, message and fix, marks a line, and says the code changed after the check", async () => {
+    await openCode({ check: ok(BLOCKED) });
+    press("Check");
+    expect(await screen.findByText("2 errors and 1 warning. An error means the method is refused: no hash is pinned.")).toBeInTheDocument();
     const table = screen.getByRole("table", { name: "Problems" });
     expect(within(table).getByText("get_alpha")).toBeInTheDocument();
     expect(within(table).getByText("6:1")).toBeInTheDocument();
     expect(within(table).getByText("Fix look_ahead.")).toBeInTheDocument();
     expect(within(table).getAllByText("Warning")).toHaveLength(1);
-    fireEvent.change(screen.getByRole("textbox", { name: "Method source" }), { target: { value: `${TEMPLATE}\n# changed` } });
-    expect(screen.getByText("The code changed after the check")).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: /Show line 6 in the code/ }));
+    expect(screen.getByText("Line 6 is marked in the code.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Code of the method" }), { target: { value: `${TEMPLATE}\n# changed` } });
+    expect(screen.getByText("The result is out of date")).toBeInTheDocument();
     press("Check again");
     await waitFor(() => expect(checks()).toHaveLength(2));
     expect(pc.stdin.at(-1)).toBe(`${TEMPLATE}\n# changed`);
@@ -301,30 +363,35 @@ describe("the code method page", () => {
 
   it("pages many problems ten at a time", async () => {
     const many: MethodCheck = { ...BLOCKED, problems: Array.from({ length: 23 }, (_, at) => problem("banned-call", at + 1)) };
-    open("/research/strategies/method", { check: ok(many) });
-    press("Check", await screen.findByRole("button", { name: "Check" }).then(() => document.body));
+    await openCode({ check: ok(many) });
+    press("Check");
     expect(await screen.findByText(`Showing ${PROBLEM_PAGE} of 23 problems`)).toBeInTheDocument();
-    press("Show more");
+    press("Show 10 more");
     expect(screen.getByText("Showing 20 of 23 problems")).toBeInTheDocument();
   });
 
   it("says the check did not finish, and Try again sends it once more", async () => {
-    open("/research/strategies/method", { check: fail("NETWORK", "Cannot reach the PC.") });
-    press("Check", await screen.findByRole("button", { name: "Check" }).then(() => document.body));
+    await openCode({ check: fail("NETWORK", "Cannot reach the PC.") });
+    press("Check");
     expect(await screen.findByText("The check did not finish")).toBeInTheDocument();
     pc.check = ok(PASSED);
     press("Try again");
     expect(await screen.findByText("The check passed")).toBeInTheDocument();
+  });
+
+  it("opens the builder from the address of the earlier code method page", async () => {
+    open("/research/strategies/method");
+    await waitFor(() => expect(address()).toBe("/research/strategies/new"));
   });
 });
 
 // ------------------------------------------------------------------------------------------------ the words
 
 /** Data the PC sent: names, ids, symbols, the command's own words and the problems of a check. */
-const DATA = /^(- \/ [\d.]+x|mom_demo.*|rev_demo.*|r_\w+|BTCUSDT.*|majors_1d.*|binance_spot.*|alts_1d.*|\d+:\d+|banned-import|banned-call|get_alpha|look_ahead|The [\w-]+ rule at line \d+\.|Fix [\w-]+\.|named more than once: .*|the candidates share .*|floor|float, default .*|\/research\/.*|strategies fit .*)$/;
+const DATA = /^(- \/ [\d.]+x|mom_demo.*|rev_demo.*|r_\w+|BTCUSDT.*|majors_1d.*|binance_spot.*|alts_1d.*|\d+:\d+|banned-import|banned-call|get_alpha|look_ahead|The [\w-]+ rule at line \d+\.|Fix [\w-]+\.|named more than once: .*|the candidates share .*|floor|float, default .*|\/research\/.*|strategies fit .*|[\d.]+x|(Error|Warning) on line \d+: The [\w-]+ rule at line \d+\.\.|vector_trading|math|typing|__future__)$/;
 
 describe("the Vietnamese words", () => {
-  it("covers the Returns view, each refusal and the code method page", async () => {
+  it("covers the Returns view, each refusal, the Advanced fold and the code method", async () => {
     const seen: string[] = [];
     open(RETURNS);
     press("Show returns", await screen.findByRole("button", { name: "Show returns" }).then(() => document.body));
@@ -338,16 +405,17 @@ describe("the Vietnamese words", () => {
       seen.push(...textsOf(document.body).filter((text) => !REFUSALS[reason].some((said) => said.message === text)));
       cleanup();
     }
-    open("/research/strategies/new?step=combine&dataset=majors_1d&profile=binance_spot&candidates=mom_demo,rev_demo");
-    const code = await screen.findByRole("radio", { name: "Code" });
-    await waitFor(() => expect(code).toBeEnabled());
-    fireEvent.click(code);
+    await openCode({ check: ok(BLOCKED) });
     seen.push(...textsOf(document.body));
-    cleanup();
-    open("/research/strategies/method", { check: ok(BLOCKED) });
-    press("Check", await screen.findByRole("button", { name: "Check" }).then(() => document.body));
+    fireEvent.click(screen.getByRole("button", { name: /^What this code may use/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Advanced: defaults used/ }));
+    press("Check");
     await screen.findByRole("table", { name: "Problems" });
     seen.push(...textsOf(document.body));
+    for (const tab of ["Params", "Sample check"]) {
+      fireEvent.click(screen.getByRole("tab", { name: tab }));
+      seen.push(...textsOf(document.body));
+    }
     expect(missing([...new Set(seen)].filter((text) => !DATA.test(text)))).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import { strategyInPeriod } from "../src/screens/research-home/periodLists";
 
 // The period of the Research lists (`?period=`, 7 days by default) on Runs and Strategies: the runs list is asked with
 // `--since --until`, a period with no run says so and offers a wider one, an empty store still says it holds no run; the
-// strategies list keeps every strategy and says when none has a version saved inside the period.
+// strategies list is asked with `--since --until`, keeps every strategy and says when none has a fit saved inside the period.
 
 vi.mock("../src/api/desktop", () => ({
   isDesktop: () => false,
@@ -87,7 +87,13 @@ const transport: Transport = {
       );
       return ok({ total: rows.length, page: 1, page_size: size, items: rows.slice(0, size) });
     }
-    if (argv[0] === "strategies" && argv[1] === "list") return ok({ items: pc.strategies });
+    if (argv[0] === "strategies" && argv[1] === "list") {
+      // As the server: each row's latest fit saved inside the period, or null.
+      const since = flag(argv, "--since");
+      const until = flag(argv, "--until");
+      const inside = (created: string) => (!since || created >= since) && (!until || created.slice(0, 10) <= until.slice(0, 10));
+      return ok({ items: pc.strategies.map((row) => ({ ...row, fit_in_window: inside(row.newest.created) ? row.newest : null })) });
+    }
     if (argv[0] === "alphas" && argv[1] === "list") return ok({ items: [{ name: "mom_demo" }] });
     return fail("offline", "not served");
   },
@@ -208,17 +214,20 @@ describe("the period of Runs", () => {
 });
 
 describe("the period of Strategies", () => {
-  it("keeps every strategy when one has a version saved inside the period", async () => {
+  it("keeps every strategy when one has a fit saved inside the period, the others with No fit in this period", async () => {
     open("/research/strategies", { strategies: [strategy("fresh_one", "2026-12-16T08:00:00Z"), strategy("old_one", "2026-06-01T08:00:00Z")] });
     expect(await screen.findByRole("button", { name: /^fresh_one/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^old_one/ })).toBeInTheDocument();
-    expect(pc.calls.filter((argv) => argv[0] === "strategies")).toEqual([["strategies", "list"]]);
+    const old = screen.getByRole("button", { name: /^old_one/ }).closest("tr") as HTMLElement;
+    expect(within(old).getByText("No fit in this period")).toBeInTheDocument();
+    const asked = pc.calls.filter((argv) => argv[0] === "strategies");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.slice(0, 3)).toEqual(["strategies", "list", "--since"]);
   });
 
   it("says no strategy fits the period and widens it on a press", async () => {
     open("/research/strategies", { strategies: [strategy("old_one", "2026-11-20T08:00:00Z")] });
     expect(await screen.findByText("No fits in the last 7 days")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Widen to last 30 days" }));
+    fireEvent.click(screen.getByRole("button", { name: "Widen the period" }));
     await waitFor(() => expect(address()).toContain("period=30d"));
     expect(await screen.findByRole("button", { name: /^old_one/ })).toBeInTheDocument();
   });

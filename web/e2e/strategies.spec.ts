@@ -3,8 +3,9 @@ import { cli } from "./cli";
 
 // Strategies (S-39 to S-41) on a real server with a temporary home: the examples are generated through the `cli` helper, a
 // strategy of two example alphas is built in /strategies/new (Correlation, Combine, the holdout, Save), and the list and the
-// detail show it. The Returns view reads two backtests of one symbol, the code method page checks a method without running
-// it, and the Run section of a sandbox account of the bundled `fake` connector shows what runs and the five-step change with
+// detail show it: the list as a dense table with Filter, Columns, a row menu, a footer and its period, and the detail with
+// Start paper (simulated). The Returns view reads two backtests of one symbol, the code method of the Combine step checks a
+// method without running it, and the Run section of a sandbox account of the bundled `fake` connector shows what runs and the five-step change with
 // each gate as numbers. The screens call only the server they came from; no venue is reached.
 
 const shots = process.env.VT_SHOTS ?? "";
@@ -89,7 +90,7 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   await page.goto("/research/strategies");
   await expect(page.getByText("No strategies yet")).toBeVisible();
   await shot(page, "strategies-list-empty");
-  await page.getByRole("button", { name: "New strategy" }).click();
+  await page.getByRole("button", { name: "New strategy" }).first().click();
   await expect(page).toHaveURL(/\/strategies\/new$/);
 
   // Candidates: the dataset and the profile, then a tick on each alpha.
@@ -131,8 +132,9 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   const confirm = page.getByRole("dialog", { name: "Look at the holdout?" });
   await expect(confirm.getByText(/You can look once/)).toBeVisible();
   await shot(page, "strategy-builder-holdout-confirm");
-  await confirm.getByRole("button", { name: "Look at the holdout" }).click();
+  await confirm.getByRole("button", { name: "Look once" }).click();
   await expect(page.getByRole("table", { name: "Metrics of the holdout" })).toBeVisible({ timeout: 300_000 });
+  await expect(page.getByRole("button", { name: "Looked at" })).toBeDisabled();
   const looks = await cli(request, ["runs", "list", "--kind", "strategy_holdout", "--page-size", "50"]);
   expect(((await looks.json()).data.items as unknown[]).length).toBe(1);
 
@@ -152,12 +154,48 @@ test("build a strategy of two example alphas, run Correlation and Combine, look 
   expect((saved.version as { fit_run: string }).fit_run).toBe(run);
   expect((saved.version as { note: string }).note).toBe("two demo alphas");
 
-  // /strategies lists it.
+  // /strategies lists it in a dense table, with its latest fit inside the period (the last 7 days); wide enough for
+  // every column.
+  await page.setViewportSize({ width: 2400, height: 900 });
+  const listed: string[][] = [];
+  page.on("request", (call) => {
+    if (call.method() === "POST" && call.url().endsWith("/api/v1/cli")) {
+      const argv = (call.postDataJSON() as { argv?: string[] } | null)?.argv ?? [];
+      if (argv[0] === "strategies" && argv[1] === "list") listed.push(argv);
+    }
+  });
   await page.goto("/research/strategies");
+  const table = page.getByRole("table", { name: "Strategies" });
+  const row = table.locator("tbody tr").filter({ hasText: NAME });
   await expect(page.getByRole("button", { name: new RegExp(`^${NAME}`) })).toBeVisible();
-  await expect(page.getByText(`@1: 2 members, equal weight, ${DATASET} 1d, ${PROFILE}`)).toBeVisible();
-  await expect(page.getByText("No account, no paper session")).toBeVisible();
+  await expect(row).toContainText(`@1: 2 members, equal weight, ${DATASET} 1d, ${PROFILE}`);
+  await expect(row).toContainText("No account, no paper session");
+  expect(listed[0]?.slice(0, 3)).toEqual(["strategies", "list", "--since"]);
+  await expect(page.getByRole("group", { name: "Pages" })).toContainText("Rows 1 to 1 of 1");
   await shot(page, "strategies-list");
+  // Filter: Show the strategies that run on an account or paper; this one does not.
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Runs on an account or paper" }).click();
+  await expect(page).toHaveURL(/flag=running/);
+  await expect(page.getByText("No strategy matches")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(row).toBeVisible();
+  await expect(page).not.toHaveURL(/flag=/);
+  // Columns hides one, and the row menu opens where it runs.
+  await page.getByRole("button", { name: /^Columns/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Runs on" }).click();
+  await page.keyboard.press("Escape");
+  await expect(table.getByRole("columnheader", { name: /^Runs on/ })).toHaveCount(0);
+  await page.getByRole("button", { name: `Actions of ${NAME}` }).click();
+  await page.getByRole("menuitem", { name: "Where it runs" }).click();
+  await expect(page).toHaveURL(new RegExp(`/research/strategies/${NAME}\\?view=runs$`));
+  // A period with no fit says so and widens.
+  await page.goto("/research/strategies?period=custom&from=2020-01-01&to=2020-01-31");
+  await expect(page.getByText("No fits in the range 1 Jan 2020 - 31 Jan 2020")).toBeVisible();
+  await shot(page, "strategies-list-no-fit");
+  await page.getByRole("button", { name: "Widen the period" }).click();
+  await expect(page).toHaveURL(/period=/);
+  await page.goto("/research/strategies");
   await page.getByRole("searchbox", { name: "Search strategies" }).fill("e2e");
   await expect(page).toHaveURL(/\/strategies\?q=e2e$/);
 
@@ -191,6 +229,18 @@ test("a second version: Refit opens the builder's results with a fit of the vers
   await expect(page.getByText(/^Reproduced .* on engine /)).toBeVisible({ timeout: 600_000 });
   const shown = await ok(request, ["strategies", "show", NAME]);
   expect((shown.reproduced as { ok: boolean }).ok).toBe(true);
+
+  // Start paper: simulated, the gates passed once the largest order is given. Cancel: a session would keep running on
+  // this server after the file.
+  await page.getByRole("button", { name: `Start paper with ${NAME}@1` }).click();
+  const paper = page.getByRole("dialog", { name: `Start paper: ${NAME}@1` });
+  await expect(paper.getByText("Simulated", { exact: true })).toBeVisible();
+  await paper.getByRole("textbox", { name: /Largest order/ }).fill("1000");
+  await expect(paper.getByText("largest order 1000")).toBeVisible();
+  await expect(paper.getByRole("button", { name: "Start paper" })).toBeEnabled();
+  await shot(page, "strategy-detail-start-paper");
+  await paper.getByRole("button", { name: "Cancel" }).click();
+  await expect(paper).toHaveCount(0);
 
   await page.getByRole("button", { name: /^Refit/ }).click();
   const dialog = page.getByRole("dialog", { name: `Refit ${NAME}@1` });
@@ -243,7 +293,7 @@ test("the Returns view reads one backtest of the target per alpha, says it is re
   expect(outside).toEqual([]);
 });
 
-test("the Combine step offers the built-ins, a plugin that cannot be chosen, and a code method that is only checked", async ({ page }) => {
+test("the Combine step offers the built-ins, a plugin that cannot be chosen, a read-only Advanced fold, and a code method that is only checked", async ({ page }) => {
   test.setTimeout(300_000);
   const outside = watchOutside(page);
   const sent = watchCommands(page);
@@ -251,25 +301,45 @@ test("the Combine step offers the built-ins, a plugin that cannot be chosen, and
   await expect(page.getByRole("radio", { name: "Built-in" })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("radio", { name: "Plugin" })).toBeDisabled();
   await expect(page.getByText("Plugin: Not available yet")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Advanced: defaults used/ })).toHaveAttribute("aria-expanded", "false");
+  const fold = page.getByRole("button", { name: /^Advanced: defaults used/ });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect(page.getByText(/^\d+ days, rolling$/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Training window" })).toHaveCount(0);
   await shot(page, "strategy-builder-method");
 
+  // The earlier page of a code method opens the builder.
   await page.goto("/research/strategies/method");
-  await expect(page.getByText(/^Check only: the code is read by the check and never run/)).toBeVisible({ timeout: 60_000 });
+  await expect(page).toHaveURL(/\/research\/strategies\/new$/);
+
+  // The code method sits in the Combine step of two candidates: a template, the Editor, Params and Sample check tabs.
+  await page.goto(`/research/strategies/new?step=combine&dataset=${DATASET}&profile=${PROFILE}&candidates=${ALPHAS.join(",")}`);
+  const code = page.getByRole("radio", { name: "Code" });
+  await expect(code).toBeEnabled({ timeout: 120_000 });
+  await code.click();
+  await expect(page.getByText("Check only (D-124)").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Template" })).toContainText("Equal weight with floor", { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Fit", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
   await page.getByRole("button", { name: "Check", exact: true }).click();
   await expect(page.getByText("The check passed")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/^Its hash is [0-9a-f]+\. It was not run/)).toBeVisible();
+  await page.getByRole("tab", { name: "Params" }).click();
+  await expect(page.getByRole("table", { name: "Parameters of the method" })).toBeVisible();
+  await page.getByRole("tab", { name: "Sample check" }).click();
+  await expect(page.getByText("The sample check is check only")).toBeVisible();
   await shot(page, "code-method-passed");
 
-  const editor = page.getByRole("textbox", { name: "Method source" });
+  await page.getByRole("tab", { name: "Editor" }).click();
+  const editor = page.getByRole("textbox", { name: "Code of the method" });
   const source = `import os\n${await editor.inputValue()}`;
   await editor.fill(source);
-  await expect(page.getByText("The code changed after the check")).toBeVisible();
+  await expect(page.getByText("The result is out of date")).toBeVisible();
   await page.getByRole("button", { name: "Check", exact: true }).click();
   const problems = page.getByRole("table", { name: "Problems" });
-  await expect(problems.getByText("banned-import")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/^The check found 1 error/)).toBeVisible();
+  // The Rule column folds away at this width; the row still names its rule.
+  await expect(problems.getByText("1:1")).toBeVisible({ timeout: 60_000 });
+  await expect(problems).toContainText("banned-import");
+  await expect(page.getByText(/^1 error and/)).toBeVisible();
   await shot(page, "code-method-problems");
   // The source went to method-check on stdin, and to no other command.
   const checks = sent.filter((call) => call.argv[0] === "strategies" && call.argv[1] === "method-check");

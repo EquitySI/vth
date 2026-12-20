@@ -264,6 +264,14 @@ export function endProblem(end: string, data: { start: string; end: string }): s
   return end > data.end ? `The data ends on ${data.end}: pick that day or an earlier one.` : null;
 }
 
+/** The largest order of a paper session (`--max-order-value`): a number above 0. */
+export function orderValueProblem(value: string): string | null {
+  if (value.trim() === "") {
+    return "A paper session of a version needs a largest order.";
+  }
+  return /^\d+(\.\d+)?$/.test(value.trim()) && Number(value) > 0 ? null : "Write a number above 0.";
+}
+
 // ------------------------------------------------------------------------------------------------- the job
 
 /** A reproduce or a refit: one at a time. */
@@ -312,23 +320,37 @@ export function jobReducer(state: DetailJob | null, action: JobAction): DetailJo
 
 export type DetailDialog =
   /** `end` is the day the refit's data goes up to. */
-  { kind: "refit"; ref: string; end: string; tried: boolean };
+  | { kind: "refit"; ref: string; end: string; tried: boolean }
+  /** `value` is `--max-order-value` as typed. */
+  | { kind: "paper"; ref: string; value: string; tried: boolean; sending: boolean; error: string | null };
 
 export type DialogAction =
   | { type: "refit"; ref: string; end: string }
+  | { type: "paper"; ref: string }
   | { type: "write"; text: string }
   /** The person pressed the main button: from now the field's problem shows. */
   | { type: "try" }
+  | { type: "send" }
+  | { type: "refused"; message: string }
   | { type: "close" };
 
 export function dialogReducer(state: DetailDialog | null, action: DialogAction): DetailDialog | null {
   switch (action.type) {
     case "refit":
       return { kind: "refit", ref: action.ref, end: action.end, tried: false };
+    case "paper":
+      return { kind: "paper", ref: action.ref, value: "", tried: false, sending: false, error: null };
     case "write":
-      return state ? { ...state, end: action.text } : state;
+      if (state?.kind === "refit") {
+        return { ...state, end: action.text };
+      }
+      return state ? { ...state, value: action.text, error: null } : state;
     case "try":
       return state ? { ...state, tried: true } : state;
+    case "send":
+      return state?.kind === "paper" ? { ...state, sending: true, error: null } : state;
+    case "refused":
+      return state?.kind === "paper" ? { ...state, sending: false, error: action.message } : state;
     case "close":
       return null;
   }

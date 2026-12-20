@@ -1,8 +1,9 @@
 import { libraryRows } from "../../api/alphas";
-import { ApiError as CliApiError } from "../../api/cli";
+import { ApiError as CliApiError, opt, run } from "../../api/cli";
 import { datasetsList } from "../../api/datasets";
 import { cancelJob, type Job } from "../../api/jobs";
 import { profilesList } from "../../api/profiles";
+import { periodBounds } from "../../api/research";
 import { runSeries, runsList, showRun } from "../../api/runs";
 import {
   fitArgv,
@@ -18,6 +19,7 @@ import {
 } from "../../api/strategies";
 import type { LibraryRow } from "../../design/contract/alphas";
 import { apiError, type ErrorView } from "../../design/contract/common";
+import type { Period } from "../../design/contract/researchHome";
 import type {
   BuilderChoices,
   BuilderDataset,
@@ -31,6 +33,7 @@ import type {
   StrategyHoldout,
   StrategyJob,
   StrategyJobEvent,
+  StrategyRow,
   StrategyShow,
   WeightRow,
 } from "../../design/contract/strategies";
@@ -44,7 +47,18 @@ import { plural } from "../shared/format";
 // and the paper session a version starts. The screens ask for the calls below and no others.
 
 /** The calls this package sends. */
-export type StrategiesClient = Omit<StrategiesApi, "assignPreview" | "assignConfirm" | "accounts" | "paperStart" | "history">;
+export type StrategiesClient = Omit<StrategiesApi, "assignPreview" | "assignConfirm" | "accounts" | "paperStart" | "history" | "list"> & {
+  /** `strategies list`, with `--since` and `--until` when a period is given: each row then has its latest fit inside it. */
+  list(signal?: AbortSignal, period?: Period): Promise<ListedView>;
+};
+
+/** The headline of one version: what the list shows of a fit. */
+export type StrategyHead = StrategyRow["newest"];
+/** A row of `strategies list --since --until`: `fit_in_window` is the latest version saved inside the period, or null. */
+export type ListedRow = StrategyRow & { fit_in_window?: StrategyHead | null | undefined };
+export interface ListedView {
+  items: ListedRow[];
+}
 
 /** Points a curve is thinned to (`--max-points 600`, Spec 16 section 18.37). */
 export const CURVE_POINTS = 600;
@@ -276,10 +290,14 @@ export function createStrategiesApi(): StrategiesClient {
   };
 
   return {
-    list: (signal) =>
+    list: (signal, period) =>
       guard(async () => {
         signal?.throwIfAborted();
-        return strategiesList();
+        if (!period) {
+          return strategiesList();
+        }
+        const bounds = periodBounds(period, Date.now());
+        return run<ListedView>(["strategies", "list", ...opt("since", bounds.since), ...opt("until", bounds.until)]);
       }, "strategies list"),
 
     choices: (signal) =>
