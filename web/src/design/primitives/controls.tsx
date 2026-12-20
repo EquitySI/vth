@@ -4,6 +4,8 @@ import { useDevice } from "./device";
 import css from "./controls.module.css";
 import { Icon, type IconName } from "./icons";
 import { useBusy, useSlowTitle, type BusyKind } from "./busy";
+import { HintButton } from "./hint";
+import { useMainBlocked, useOnRemote } from "./mainlink";
 import { Spinner } from "./spinner";
 
 export interface ButtonProps {
@@ -30,6 +32,11 @@ export interface ButtonProps {
   /** What the action is about, for a screen reader when the label alone would repeat down a list:
    * the name read out is "<label> <context>". The visible text stays the label. */
   context?: string | undefined;
+  /** The action needs the main to answer (UX-10 W4): off, with the reason on hover and focus, while the main does not
+   * answer. Left out, primary and danger buttons need it; false keeps a button on (a link, a reload). */
+  needsMain?: boolean | undefined;
+  /** The main refuses this action from a remote (a laptop or a paired desktop app): not drawn there. */
+  mainOnly?: boolean | undefined;
 }
 
 export function Button({
@@ -46,9 +53,14 @@ export function Button({
   kind = "long",
   fill = false,
   context,
+  needsMain,
+  mainOnly = false,
 }: ButtonProps) {
   const { platform } = useDevice();
   const t = useT();
+  const blockedWhy = useMainBlocked();
+  const remote = useOnRemote();
+  const blocked = blockedWhy !== null && (needsMain ?? (variant === "primary" || variant === "danger"));
   // The button as it was pressed: what it keeps while the action runs.
   const [pressedAs, setPressedAs] = useState<{ label: string; width: number } | null>(null);
   const { busy: pending, slow, press: hold } = useBusy({ kind });
@@ -65,6 +77,24 @@ export function Button({
     setPressedAs({ label, width: event.currentTarget.getBoundingClientRect().width });
     hold(onPress);
   };
+  if (mainOnly && remote) {
+    return null;
+  }
+  if (blockedWhy !== null && blocked) {
+    // Off with its reason: still in the tab order, so the keyboard reaches the reason; a press does nothing.
+    return (
+      <HintButton
+        lines={[blockedWhy]}
+        className={css.button}
+        disabled
+        attrs={{ "data-variant": variant, "data-size": size, "data-icon-only": iconOnly || undefined, "data-fill": fill || undefined, "data-bare": bare || undefined, "data-blocked": true }}
+        label={context ? `${t(label)} ${t(context)}` : iconOnly ? label : undefined}
+      >
+        {icon ? <Icon name={icon} size={platform === "app" ? 16 : 14} /> : null}
+        {iconOnly ? null : <span className={css.buttonLabel}>{label}</span>}
+      </HintButton>
+    );
+  }
   return (
     <button
       type="button"

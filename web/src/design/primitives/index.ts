@@ -218,6 +218,9 @@ export {
 export { LiveTable, type LiveColumn, type LiveTableProps } from "./livetable";
 export { Skeleton, type LoadingShape, type SkeletonProps } from "./loading";
 export { LogPanel, type LogLine, type LogPanelProps } from "./logpanel";
+export { MainChip, type MainChipLink, type MainChipProps } from "./mainchip";
+export { MainLinkProvider, useMainBlocked, useOnRemote, type MainLinkProviderProps } from "./mainlink";
+export { MAIN_ONLY_SILENT, MAIN_ONLY_WHY, MainOnlyNote } from "./mainonly";
 export { Mark, type MarkProps } from "./mark";
 export { MarkdownReply, type MarkdownReplyProps, type ReplyPicture, type ReplyView } from "./markdownreply";
 export { MarkdownTable, COLLAPSED_ROWS, sortRows, figureOf, type MarkdownTableProps } from "./markdowntable";

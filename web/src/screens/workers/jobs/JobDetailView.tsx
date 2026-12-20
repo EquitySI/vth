@@ -1,8 +1,8 @@
 import type { ScreenState } from "../../../design/contract/common";
 import type { Attempt, JobDetail, MainLink, RetryTarget } from "../../../design/contract/workers";
 import { MAIN_TARGET, NOT_AVAILABLE } from "../../../design/contract/workers";
-import { Badge, Button, Card, Columns, CopyCode, DenseTable, KeyValue, Menu, Notice, Screen, Skeleton, Stack, Steps, Text, type DenseColumn, type MenuGroup, type StepItem } from "../../../design/primitives";
-import { JobStateChip, LogPanel, MainLinkBanner } from "../parts";
+import { Badge, Button, Card, Columns, CopyCode, DenseTable, KeyValue, Menu, Notice, Screen, Skeleton, Stack, Steps, Text, useOnRemote, type DenseColumn, type MenuGroup, type StepItem } from "../../../design/primitives";
+import { JobStateChip, LogPanel } from "../parts";
 import { useNow } from "../../shared/clock";
 import { formatAgo, formatClock, formatDateTime } from "../../shared/format";
 import { canCancel, canCheckStop, canRetry, stoppedAfterStarts, timelineOf, MAX_STARTS } from "./machine";
@@ -50,7 +50,7 @@ export interface JobDetailViewProps {
   onOpenRun: (id: string) => void;
   onJobs: () => void;
   onReload: () => void;
-  /** The page's link to its main; left out, it answers. */
+  /** The page's link to its main; left out, it answers. While it does not, the shell's banner says so and the page draws no error of its own. */
   link?: MainLink | undefined;
 }
 
@@ -61,7 +61,6 @@ export function JobDetailView(props: JobDetailViewProps) {
     return (
       <Screen title={`Job ${id}`} subtitle="Reading the job" back={back}>
         <Stack gap={3}>
-          {props.link ? <MainLinkBanner link={props.link} onRetry={props.onReload} /> : null}
           <Skeleton label="Loading the job" shape="detail" slow={state.slow} />
           <Skeleton label="Loading its attempts" shape="table" rows={3} slow={state.slow} />
         </Stack>
@@ -71,9 +70,7 @@ export function JobDetailView(props: JobDetailViewProps) {
   if (!state.data) {
     return (
       <Screen title={`Job ${id}`} back={back}>
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onReload} />
-        ) : (
+        {props.link && props.link.state !== "connected" ? null : (
           <Notice tone="danger" title="The job did not load" action={{ label: "Try again", onPress: props.onReload }} secondaryAction={{ label: "All jobs", onPress: props.onJobs, variant: "secondary" }}>
             {state.error?.message ?? "The main did not answer."}
           </Notice>
@@ -118,11 +115,13 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
   const check = canCheckStop(job);
   const retry = canRetry(job, detail.retryable);
   const remote = detail.viewed_from.from === "remote";
+  // `jobs retry` and `jobs import` run at the main's own console only: a remote is not offered them (UX11-25).
+  const onRemote = useOnRemote();
   const aside = (
     <Stack direction="row" gap={2}>
       {cancel ? <Button label="Cancel job" icon="stop" variant="danger" busy={props.cancelling} onPress={props.onCancel} /> : null}
-      {check ? <Button label="Check again" icon="refresh" variant="secondary" busy={props.checking} onPress={props.onCheckStop} /> : null}
-      {retry ? (
+      {check ? <Button label="Check again" icon="refresh" variant="secondary" mainOnly busy={props.checking} onPress={props.onCheckStop} /> : null}
+      {retry && !onRemote ? (
         <Menu
           label="Retry"
           text="Retry"
@@ -167,9 +166,7 @@ function Page(props: JobDetailViewProps & { detail: JobDetail }) {
   return (
     <Screen title={`Job ${job.id}`} subtitle={`${KIND_WORD[job.kind]}, created ${formatAgo(job.created_at, now)}${remote ? `. Seen from ${detail.viewed_from.remote_name ?? "a remote"}` : ""}`} back={{ label: "All jobs", onPress: props.onJobs }} aside={aside}>
       <Stack gap={3}>
-        {props.link && props.link.state !== "connected" ? (
-          <MainLinkBanner link={props.link} onRetry={props.onReload} />
-        ) : props.state.stale && props.state.error ? (
+        {props.link && props.link.state !== "connected" ? null : props.state.stale && props.state.error ? (
           <Notice tone="warning" title="The job could not be read again" action={{ label: "Try again", onPress: props.onReload }}>
             {`${props.state.error.message} Showing what was read ${formatAgo(props.state.fetched_at, now)}.`}
           </Notice>

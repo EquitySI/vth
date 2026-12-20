@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { DeviceProvider, useDevice } from "./device";
 import { Icon, type IconName } from "./icons";
 import { PaneProvider } from "./layout";
+import { MainLinkProvider } from "./mainlink";
 import { NavLink, type NavTarget } from "./navlink";
 import { SectionNavProvider, SectionTabs, useSectionNav, type SectionNav } from "./sectiontabs";
 import type { Tone } from "./text";
@@ -25,19 +26,28 @@ export interface WorkspaceProps {
   dock?: ReactNode;
   /** The tabs of the section the open address belongs to: the pages draw them under their title. */
   sectionNav?: SectionNav | null | undefined;
+  /** The main does not answer (UX-10 W4): why nothing can be done. The view is the last copy, drawn grey, and its
+   * actions and the top bar's are off with this reason. Null or left out: the main answers. */
+  blocked?: string | null | undefined;
+  /** This window is a remote of the main: the controls the main refuses from one are not drawn. */
+  remote?: boolean | undefined;
 }
 
-export function Workspace({ sidebar, topBar, banner, viewKey, children, toasts, dock, sectionNav = null }: WorkspaceProps) {
+export function Workspace({ sidebar, topBar, banner, viewKey, children, toasts, dock, sectionNav = null, blocked = null, remote = false }: WorkspaceProps) {
   return (
     <DeviceProvider value={{ platform: "pc", widthClass: "tabletWide" }}>
       <div className={css.workspace}>
         {sidebar}
         <div className={css.column}>
-          {topBar}
+          <MainLinkProvider why={blocked} remote={remote}>
+            {topBar}
+          </MainLinkProvider>
           {banner ? <div className={css.banner}>{banner}</div> : null}
           <div className={css.body}>
-            <div key={viewKey} className={css.view}>
-              <SectionNavProvider value={sectionNav}>{children}</SectionNavProvider>
+            <div key={viewKey} className={css.view} data-stale={blocked ? true : undefined}>
+              <MainLinkProvider why={blocked} remote={remote}>
+                <SectionNavProvider value={sectionNav}>{children}</SectionNavProvider>
+              </MainLinkProvider>
             </div>
             {toasts}
             {dock ? (
@@ -63,13 +73,15 @@ export interface ViewLink extends NavTarget {
 export interface TopBarProps {
   /** Shows the sidebar when it is hidden; leave out while it shows. */
   onShowSidebar?: (() => void) | undefined;
+  /** At the start of the bar: which machine this is (the main chip). */
+  lead?: ReactNode;
   /** The state and the actions at the end of the bar. */
   children: ReactNode;
 }
 
 /** One line: the way back to a hidden sidebar and, at the end, the state of the PC. Where you are is the
  * sidebar's mark and the screen's title. */
-export function TopBar({ onShowSidebar, children }: TopBarProps) {
+export function TopBar({ onShowSidebar, lead, children }: TopBarProps) {
   return (
     <header className={css.bar}>
       {onShowSidebar ? (
@@ -77,6 +89,7 @@ export function TopBar({ onShowSidebar, children }: TopBarProps) {
           <Icon name="panelLeft" size={16} />
         </button>
       ) : null}
+      {lead}
       <div className={css.end}>{children}</div>
     </header>
   );

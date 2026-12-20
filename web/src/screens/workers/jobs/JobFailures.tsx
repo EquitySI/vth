@@ -108,7 +108,7 @@ export function ImportFailedResult({ detail, whereName, now, importing, onRetryI
           ]}
         />
         <Stack direction="row" gap={2}>
-          <Button label="Retry import" icon="refresh" busy={importing} onPress={() => void onRetryImport()} />
+          <Button label="Retry import" icon="refresh" mainOnly busy={importing} onPress={() => void onRetryImport()} />
         </Stack>
       </Stack>
     </Card>

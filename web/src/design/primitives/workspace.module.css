@@ -41,6 +41,11 @@
 
 /* The section's tabs the shell draws straight in the view, at its whole width: the view has no side padding for the
    strip to take back, so the strip keeps its margins at 0 and never scrolls the page sideways. */
+/* The last copy of a page that cannot be refreshed (UX-10 W4): grey, the words as they were. */
+.view[data-stale] {
+  filter: grayscale(1);
+}
+
 .view > nav:first-child {
   margin-inline: 0;
 }

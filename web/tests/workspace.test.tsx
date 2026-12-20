@@ -231,7 +231,9 @@ describe("the bots of the sidebar", () => {
   it("says when the bots cannot be read, and the rest of the shell still draws", async () => {
     setTransport({ ...transport, run: async (argv) => (argv[0] === "bots" ? { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } } : transport.run(argv)) });
     renderShell();
-    expect(await screen.findByText(/Could not read the bots|offline/i)).toBeInTheDocument();
+    // The Agent Dock reads the bots too and says the same: the left bar's own notice is the one asked for.
+    const side = within(await screen.findByRole("navigation", { name: "Main navigation" }));
+    expect(await side.findByText(/Could not read the bots|offline/i)).toBeInTheDocument();
     expect(nav().getByRole("link", { name: "Home" })).toBeInTheDocument();
   });
 });

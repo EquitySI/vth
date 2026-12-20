@@ -19,7 +19,7 @@
   white-space: nowrap;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled):not([data-blocked]) {
   background: var(--color-action-secondary-active);
 }
 
@@ -51,7 +51,7 @@
   color: var(--color-text-on-action);
 }
 
-.button[data-variant="primary"]:hover:not(:disabled) {
+.button[data-variant="primary"]:hover:not(:disabled):not([data-blocked]) {
   background: var(--color-action-primary-active);
   border-color: var(--color-action-primary-active);
 }
@@ -62,7 +62,7 @@
   color: var(--color-text-on-action);
 }
 
-.button[data-variant="danger"]:hover:not(:disabled) {
+.button[data-variant="danger"]:hover:not(:disabled):not([data-blocked]) {
   background: var(--color-action-danger-active);
   border-color: var(--color-action-danger-active);
 }
@@ -72,7 +72,7 @@
   border-color: transparent;
 }
 
-.button[data-variant="ghost"]:hover:not(:disabled) {
+.button[data-variant="ghost"]:hover:not(:disabled):not([data-blocked]) {
   background: var(--color-bg-hover);
 }
 
@@ -108,14 +108,17 @@
   width: 100%;
 }
 
-.button:disabled {
+.button:disabled,
+.button[data-blocked] {
   color: var(--color-text-faint);
   cursor: not-allowed;
   opacity: 0.65;
 }
 
 .button[data-variant="primary"]:disabled,
-.button[data-variant="danger"]:disabled {
+.button[data-variant="danger"]:disabled,
+.button[data-variant="primary"][data-blocked],
+.button[data-variant="danger"][data-blocked] {
   background: var(--color-bg-hover);
   border-color: var(--color-border-default);
   color: var(--color-text-muted);

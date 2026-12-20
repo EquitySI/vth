@@ -40,6 +40,10 @@
   background: var(--color-status-warning);
 }
 
+.dot[data-tone="danger"] {
+  background: var(--color-status-danger);
+}
+
 .long {
   display: none;
 }
