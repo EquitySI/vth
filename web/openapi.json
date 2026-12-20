@@ -1,6 +1,82 @@
 {
   "components": {
     "schemas": {
+      "AccountBody": {
+        "additionalProperties": false,
+        "description": "``POST /accounts``: the only place a secret value enters the API.",
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "caps_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caps Currency"
+          },
+          "connector": {
+            "title": "Connector",
+            "type": "string"
+          },
+          "environment": {
+            "default": "SANDBOX",
+            "title": "Environment",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "max_notional_per_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Notional Per Day"
+          },
+          "max_order_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Order Value"
+          },
+          "max_orders_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Orders Per Day"
+          }
+        },
+        "required": [
+          "connector",
+          "account"
+        ],
+        "title": "AccountBody",
+        "type": "object"
+      },
       "AlphaModel": {
         "properties": {
           "data": {
@@ -123,6 +199,32 @@
         "title": "AlphaSource",
         "type": "object"
       },
+      "AuthBody": {
+        "additionalProperties": false,
+        "description": "``POST .../auth``: the answer to the pending step.",
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Id"
+          }
+        },
+        "title": "AuthBody",
+        "type": "object"
+      },
       "BacktestRequest": {
         "properties": {
           "alpha": {
@@ -206,6 +308,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -215,6 +318,76 @@
           "file"
         ],
         "title": "Body_upload_api_v1_datasets_upload_post",
+        "type": "object"
+      },
+      "CliCall": {
+        "properties": {
+          "argv": {
+            "description": "The arguments after `vth`, for example ['runs', 'list'].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Argv",
+            "type": "array"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._:-]{8,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replays a repeated call.",
+            "title": "Request Id"
+          },
+          "stdin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Text a command reads from standard input.",
+            "title": "Stdin"
+          }
+        },
+        "required": [
+          "argv"
+        ],
+        "title": "CliCall",
+        "type": "object"
+      },
+      "CommandRow": {
+        "properties": {
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "string"
+          },
+          "stream": {
+            "title": "Stream",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "schema",
+          "stream",
+          "help"
+        ],
+        "title": "CommandRow",
         "type": "object"
       },
       "CompareRequest": {
@@ -617,7 +790,135 @@
         "title": "DateRange",
         "type": "object"
       },
+      "Diversification": {
+        "properties": {
+          "alphas": {
+            "title": "Alphas",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "portfolio_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Vol"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "weighted_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weighted Vol"
+          }
+        },
+        "required": [
+          "ratio",
+          "weighted_vol",
+          "portfolio_vol",
+          "days",
+          "alphas",
+          "reason"
+        ],
+        "title": "Diversification",
+        "type": "object"
+      },
+      "DownloadLegModel": {
+        "additionalProperties": false,
+        "description": "One source and market of a multi-leg download.",
+        "properties": {
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "multiplies this leg's prices",
+            "title": "Scale"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "vendor symbol to the name it has in the dataset",
+            "title": "Symbol Map",
+            "type": "object"
+          },
+          "symbol_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "names the unmapped symbols; takes {symbol}, {source} and {market}",
+            "title": "Symbol Template"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "market",
+          "symbols"
+        ],
+        "title": "DownloadLegModel",
+        "type": "object"
+      },
       "DownloadRequestModel": {
+        "description": "Either ``source``, ``market`` and ``symbols`` (one source) or ``legs``.",
         "properties": {
           "dataset_id": {
             "title": "Dataset Id",
@@ -639,6 +940,21 @@
             "title": "Interval",
             "type": "string"
           },
+          "legs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DownloadLegModel"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legs"
+          },
           "live": {
             "default": true,
             "description": "keep the dataset current with a realtime feed once the download ends",
@@ -646,8 +962,15 @@
             "type": "boolean"
           },
           "market": {
-            "title": "Market",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
           },
           "mode": {
             "default": "replace",
@@ -668,8 +991,15 @@
             "title": "Scale"
           },
           "source": {
-            "title": "Source",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           },
           "start": {
             "anyOf": [
@@ -683,19 +1013,43 @@
             "description": "YYYY-MM-DD or ISO datetime (UTC)",
             "title": "Start"
           },
-          "symbols": {
-            "items": {
+          "symbol_map": {
+            "additionalProperties": {
               "type": "string"
             },
-            "minItems": 1,
-            "title": "Symbols",
-            "type": "array"
+            "description": "vendor symbol to the name it has in the dataset (one source; with legs, give each leg its own)",
+            "title": "Symbol Map",
+            "type": "object"
+          },
+          "symbol_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "names the unmapped symbols, e.g. {symbol}_{source}; with legs it is the default of every leg",
+            "title": "Symbol Template"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
           }
         },
         "required": [
-          "source",
-          "market",
-          "symbols",
           "dataset_id"
         ],
         "title": "DownloadRequestModel",
@@ -1328,6 +1682,31 @@
             "default": "last",
             "title": "Prefer",
             "type": "string"
+          },
+          "rename_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "dataset id to a symbol prefix or a {symbol: new name} object, applied before the merge",
+            "title": "Rename Map"
           },
           "save_as": {
             "anyOf": [
@@ -2389,9 +2768,52 @@
               }
             ],
             "title": "Test Start"
+          },
+          "walk_forward": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalkForward"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "walk-forward folds instead of one train/test split; combinations x folds count against max_combos"
           }
         },
         "title": "OptimizeRequest",
+        "type": "object"
+      },
+      "OrderBody": {
+        "additionalProperties": false,
+        "description": "``POST .../orders``: ``dry_run`` defaults to true; only an explicit false sends.\n\n``reference_price`` is a floor on the value of a MARKET order: it can raise the value the\nservice reads at the venue touch, never lower it.",
+        "properties": {
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "order": {
+            "additionalProperties": true,
+            "title": "Order",
+            "type": "object"
+          },
+          "reference_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Price"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "title": "OrderBody",
         "type": "object"
       },
       "PanelInstrument": {
@@ -2641,157 +3063,6 @@
         "title": "PoolMember",
         "type": "object"
       },
-      "PoolRequest": {
-        "properties": {
-          "alphas": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 40,
-            "minItems": 1,
-            "title": "Alphas",
-            "type": "array"
-          },
-          "runs": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "alpha to run id; default is the latest successful backtest",
-            "title": "Runs"
-          },
-          "suggest": {
-            "default": true,
-            "title": "Suggest",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "alphas"
-        ],
-        "title": "PoolRequest",
-        "type": "object"
-      },
-      "PoolResult": {
-        "properties": {
-          "alphas": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Alphas",
-            "type": "array"
-          },
-          "candidates": {
-            "default": 0,
-            "title": "Candidates",
-            "type": "integer"
-          },
-          "counts": {
-            "items": {
-              "items": {
-                "type": "integer"
-              },
-              "type": "array"
-            },
-            "title": "Counts",
-            "type": "array"
-          },
-          "curves": {
-            "additionalProperties": {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            "title": "Curves",
-            "type": "object"
-          },
-          "dates": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Dates",
-            "type": "array"
-          },
-          "matrix": {
-            "items": {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            "title": "Matrix",
-            "type": "array"
-          },
-          "members": {
-            "items": {
-              "$ref": "#/components/schemas/PoolMember"
-            },
-            "title": "Members",
-            "type": "array"
-          },
-          "missing": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Missing",
-            "type": "array"
-          },
-          "pool": {
-            "$ref": "#/components/schemas/PoolCurve"
-          },
-          "runs": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Runs",
-            "type": "object"
-          },
-          "suggestions": {
-            "items": {
-              "$ref": "#/components/schemas/PoolSuggestion"
-            },
-            "title": "Suggestions",
-            "type": "array"
-          }
-        },
-        "required": [
-          "alphas",
-          "runs",
-          "missing",
-          "matrix",
-          "counts",
-          "dates",
-          "curves",
-          "pool",
-          "members",
-          "suggestions",
-          "candidates"
-        ],
-        "title": "PoolResult",
-        "type": "object"
-      },
       "PoolSuggestion": {
         "properties": {
           "alpha": {
@@ -2870,6 +3141,297 @@
         "title": "PoolSuggestion",
         "type": "object"
       },
+      "Portfolio": {
+        "properties": {
+          "alphas_per_day": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Alphas Per Day",
+            "type": "array"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "diversification": {
+            "$ref": "#/components/schemas/Diversification"
+          },
+          "drawdown": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Drawdown",
+            "type": "array"
+          },
+          "equity": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Equity",
+            "type": "array"
+          },
+          "in_sample": {
+            "title": "In Sample",
+            "type": "boolean"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PortfolioStats"
+          },
+          "table": {
+            "items": {
+              "$ref": "#/components/schemas/PortfolioRow"
+            },
+            "title": "Table",
+            "type": "array"
+          },
+          "turnover": {
+            "$ref": "#/components/schemas/Turnover"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Weights",
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "weights",
+          "rule",
+          "in_sample",
+          "dates",
+          "equity",
+          "drawdown",
+          "alphas_per_day",
+          "stats",
+          "diversification",
+          "table",
+          "turnover",
+          "notes"
+        ],
+        "title": "Portfolio",
+        "type": "object"
+      },
+      "PortfolioRow": {
+        "properties": {
+          "alpha": {
+            "title": "Alpha",
+            "type": "string"
+          },
+          "annual_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Return"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "mdd": {
+            "title": "Mdd",
+            "type": "number"
+          },
+          "sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "total_return": {
+            "title": "Total Return",
+            "type": "number"
+          },
+          "vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "alpha",
+          "weight",
+          "days",
+          "sharpe",
+          "annual_return",
+          "total_return",
+          "mdd",
+          "start",
+          "end",
+          "vol"
+        ],
+        "title": "PortfolioRow",
+        "type": "object"
+      },
+      "PortfolioStats": {
+        "properties": {
+          "alphas": {
+            "title": "Alphas",
+            "type": "integer"
+          },
+          "annual_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Return"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "mdd": {
+            "title": "Mdd",
+            "type": "number"
+          },
+          "overlap_days": {
+            "title": "Overlap Days",
+            "type": "integer"
+          },
+          "sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "total_return": {
+            "title": "Total Return",
+            "type": "number"
+          },
+          "vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol"
+          }
+        },
+        "required": [
+          "days",
+          "sharpe",
+          "annual_return",
+          "total_return",
+          "mdd",
+          "start",
+          "end",
+          "vol",
+          "alphas",
+          "overlap_days"
+        ],
+        "title": "PortfolioStats",
+        "type": "object"
+      },
       "ProfileRow": {
         "properties": {
           "builtin": {
@@ -2882,6 +3444,17 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "spot",
+            "description": "the profile's kind; a file that does not load has the kind it names",
+            "enum": [
+              "spot",
+              "stock",
+              "future"
+            ],
+            "title": "Kind",
             "type": "string"
           },
           "problems": {
@@ -2903,6 +3476,24 @@
             ],
             "title": "Profile"
           },
+          "profile_hash": {
+            "default": "",
+            "description": "hash of the loaded profile; empty when it does not load",
+            "title": "Profile Hash",
+            "type": "string"
+          },
+          "settlement_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T+n of a stock profile (Spec 07 section 2.6); null for every other kind",
+            "title": "Settlement Days"
+          },
           "valid": {
             "title": "Valid",
             "type": "boolean"
@@ -2914,7 +3505,10 @@
           "file",
           "valid",
           "problems",
-          "profile"
+          "profile",
+          "kind",
+          "profile_hash",
+          "settlement_days"
         ],
         "title": "ProfileRow",
         "type": "object"
@@ -3478,6 +4072,90 @@
         "title": "SourceModel",
         "type": "object"
       },
+      "StreamCall": {
+        "description": "A stream request: start a command (optionally detached) or attach to a detached call.",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replay the events after this number.",
+            "title": "After"
+          },
+          "argv": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The arguments after `vth`.",
+            "title": "Argv"
+          },
+          "attach": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of a detached call or a job to attach to.",
+            "title": "Attach"
+          },
+          "detach": {
+            "default": false,
+            "description": "Keep the call running when the client goes away.",
+            "title": "Detach",
+            "type": "boolean"
+          },
+          "durable": {
+            "default": false,
+            "description": "Keep the job and its events past the client.",
+            "title": "Durable",
+            "type": "boolean"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._:-]{8,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replays a repeated call.",
+            "title": "Request Id"
+          },
+          "stdin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Text a command reads from standard input.",
+            "title": "Stdin"
+          }
+        },
+        "title": "StreamCall",
+        "type": "object"
+      },
       "SuggestedName": {
         "properties": {
           "name": {
@@ -3522,6 +4200,149 @@
           "tradable"
         ],
         "title": "SymbolModel",
+        "type": "object"
+      },
+      "Turnover": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "reason"
+        ],
+        "title": "Turnover",
+        "type": "object"
+      },
+      "UpdateAsset": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "size"
+        ],
+        "title": "UpdateAsset",
+        "type": "object"
+      },
+      "UpdateInstallRequest": {
+        "properties": {
+          "force": {
+            "default": false,
+            "description": "ignore the cache and reinstall the newest release",
+            "title": "Force",
+            "type": "boolean"
+          },
+          "prerelease": {
+            "default": false,
+            "title": "Prerelease",
+            "type": "boolean"
+          }
+        },
+        "title": "UpdateInstallRequest",
+        "type": "object"
+      },
+      "UpdateStatus": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/UpdateAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "current_version": {
+            "title": "Current Version",
+            "type": "string"
+          },
+          "install_mode": {
+            "enum": [
+              "pip_wheel",
+              "editable_git",
+              "frozen_sidecar"
+            ],
+            "title": "Install Mode",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when no release is published",
+            "title": "Latest Version"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "release_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Url"
+          },
+          "update_available": {
+            "title": "Update Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "current_version",
+          "latest_version",
+          "update_available",
+          "install_mode",
+          "release_url",
+          "published_at",
+          "notes",
+          "assets"
+        ],
+        "title": "UpdateStatus",
         "type": "object"
       },
       "ValidateRequest": {
@@ -3581,6 +4402,236 @@
         ],
         "title": "ValueCount",
         "type": "object"
+      },
+      "WalkForward": {
+        "additionalProperties": false,
+        "description": "Walk-forward options of an optimization (Spec 12 section 3.2).",
+        "properties": {
+          "embargo_bars": {
+            "default": 0,
+            "description": "bars skipped between training and test",
+            "minimum": 0.0,
+            "title": "Embargo Bars",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "rolling",
+            "enum": [
+              "rolling",
+              "expanding"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "step_bars": {
+            "description": "bars of each test fold; folds move on by this",
+            "minimum": 10.0,
+            "title": "Step Bars",
+            "type": "integer"
+          },
+          "window_bars": {
+            "description": "bars of each training window (rolling)",
+            "minimum": 10.0,
+            "title": "Window Bars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_bars",
+          "step_bars"
+        ],
+        "title": "WalkForward",
+        "type": "object"
+      },
+      "WeightedPoolRequest": {
+        "description": "The pool request with the optional weights (PORT-00); without them it is the old call.",
+        "properties": {
+          "alphas": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Alphas",
+            "type": "array"
+          },
+          "custom": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "maxProperties": 40,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "alpha to weight for custom (positive, normalised)",
+            "title": "Custom"
+          },
+          "runs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "alpha to run id; default is the latest successful backtest",
+            "title": "Runs"
+          },
+          "suggest": {
+            "default": true,
+            "title": "Suggest",
+            "type": "boolean"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equal",
+                  "inverse_vol",
+                  "inverse-vol",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "also combine the alphas: equal, inverse_vol (alias inverse-vol) or custom",
+            "title": "Weights"
+          }
+        },
+        "required": [
+          "alphas"
+        ],
+        "title": "WeightedPoolRequest",
+        "type": "object"
+      },
+      "WeightedPoolResult": {
+        "properties": {
+          "alphas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alphas",
+            "type": "array"
+          },
+          "candidates": {
+            "default": 0,
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "counts": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "curves": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Curves",
+            "type": "object"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "matrix": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Matrix",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PoolMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/PoolCurve"
+          },
+          "portfolio": {
+            "$ref": "#/components/schemas/Portfolio"
+          },
+          "runs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Runs",
+            "type": "object"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/PoolSuggestion"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "alphas",
+          "runs",
+          "missing",
+          "matrix",
+          "counts",
+          "dates",
+          "curves",
+          "pool",
+          "members",
+          "suggestions",
+          "candidates",
+          "portfolio"
+        ],
+        "title": "WeightedPoolResult",
+        "type": "object"
       }
     }
   },
@@ -3593,6 +4644,7 @@
   "paths": {
     "/api/v1/alphas": {
       "get": {
+        "deprecated": true,
         "operationId": "list_alphas_api_v1_alphas_get",
         "responses": {
           "200": {
@@ -3646,6 +4698,7 @@
         ]
       },
       "post": {
+        "deprecated": true,
         "operationId": "create_alpha_api_v1_alphas_post",
         "requestBody": {
           "content": {
@@ -3707,6 +4760,7 @@
     },
     "/api/v1/alphas/library": {
       "get": {
+        "deprecated": true,
         "description": "Every alpha with its run counts and the metrics of its latest successful backtest.",
         "operationId": "alpha_library_api_v1_alphas_library_get",
         "responses": {
@@ -3763,13 +4817,14 @@
     },
     "/api/v1/alphas/pool": {
       "post": {
-        "description": "Compare alphas as a pool: correlation, curves, equal-weight pool and what adds least.",
+        "deprecated": true,
+        "description": "Compare alphas as a pool: correlation, curves, equal-weight pool and what adds least.\nWith ``weights`` or ``custom`` it also combines them (``portfolio``); read-only.",
         "operationId": "alpha_pool_api_v1_alphas_pool_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PoolRequest"
+                "$ref": "#/components/schemas/WeightedPoolRequest"
               }
             }
           },
@@ -3780,11 +4835,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PoolResult"
+                  "$ref": "#/components/schemas/WeightedPoolResult"
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "portfolio only with weights"
           },
           "404": {
             "content": {
@@ -3825,6 +4880,7 @@
     },
     "/api/v1/alphas/preview": {
       "post": {
+        "deprecated": true,
         "description": "The source a new alpha would get, with its data block, without creating it.",
         "operationId": "preview_alpha_api_v1_alphas_preview_post",
         "requestBody": {
@@ -3887,6 +4943,7 @@
     },
     "/api/v1/alphas/suggest-name": {
       "get": {
+        "deprecated": true,
         "description": "A readable random name (``amber_falcon``) that no alpha uses yet.",
         "operationId": "suggest_name_api_v1_alphas_suggest_name_get",
         "responses": {
@@ -3939,6 +4996,7 @@
     },
     "/api/v1/alphas/validate": {
       "post": {
+        "deprecated": true,
         "operationId": "validate_api_v1_alphas_validate_post",
         "requestBody": {
           "content": {
@@ -4000,6 +5058,7 @@
     },
     "/api/v1/alphas/{name}": {
       "delete": {
+        "deprecated": true,
         "operationId": "delete_api_v1_alphas__name__delete",
         "parameters": [
           {
@@ -4053,6 +5112,7 @@
         ]
       },
       "get": {
+        "deprecated": true,
         "operationId": "get_api_v1_alphas__name__get",
         "parameters": [
           {
@@ -4115,6 +5175,7 @@
     },
     "/api/v1/alphas/{name}/check": {
       "post": {
+        "deprecated": true,
         "operationId": "run_check_api_v1_alphas__name__check_post",
         "parameters": [
           {
@@ -4187,6 +5248,7 @@
     },
     "/api/v1/alphas/{name}/source": {
       "get": {
+        "deprecated": true,
         "operationId": "get_source_api_v1_alphas__name__source_get",
         "parameters": [
           {
@@ -4247,6 +5309,7 @@
         ]
       },
       "put": {
+        "deprecated": true,
         "operationId": "put_source_api_v1_alphas__name__source_put",
         "parameters": [
           {
@@ -4335,6 +5398,7 @@
     },
     "/api/v1/backtests": {
       "post": {
+        "deprecated": true,
         "operationId": "start_backtest_api_v1_backtests_post",
         "requestBody": {
           "content": {
@@ -4394,8 +5458,216 @@
         ]
       }
     },
+    "/api/v1/broker-read/accounts": {
+      "get": {
+        "operationId": "accounts_api_v1_broker_read_accounts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "title": "Plugin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Accounts",
+        "tags": [
+          "broker read"
+        ]
+      }
+    },
+    "/api/v1/broker-read/quote": {
+      "get": {
+        "operationId": "quote_api_v1_broker_read_quote_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "title": "Plugin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Quote",
+        "tags": [
+          "broker read"
+        ]
+      }
+    },
+    "/api/v1/broker-read/snapshot": {
+      "get": {
+        "operationId": "snapshot_api_v1_broker_read_snapshot_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "title": "Plugin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Snapshot",
+        "tags": [
+          "broker read"
+        ]
+      }
+    },
     "/api/v1/catalog/columns": {
       "get": {
+        "deprecated": true,
         "operationId": "columns_api_v1_catalog_columns_get",
         "parameters": [
           {
@@ -4465,6 +5737,7 @@
     },
     "/api/v1/catalog/operators": {
       "get": {
+        "deprecated": true,
         "operationId": "operators_api_v1_catalog_operators_get",
         "responses": {
           "200": {
@@ -4521,6 +5794,7 @@
     },
     "/api/v1/catalog/series-api": {
       "get": {
+        "deprecated": true,
         "operationId": "series_api_api_v1_catalog_series_api_get",
         "responses": {
           "200": {
@@ -4572,8 +5846,254 @@
         ]
       }
     },
+    "/api/v1/cli": {
+      "post": {
+        "description": "Run a command and return its envelope (HTTP 200 even when the command failed).\n\nThe command runs in a worker thread, as before; an order whose caller disconnects before it is\nsent is not sent (CAP-05).",
+        "operationId": "run_api_v1_cli_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CliCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Run Api V1 Cli Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Run",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/v1/cli/commands": {
+      "get": {
+        "description": "The commands this gateway runs (Spec 30 \u00a73.2, \u00a73.9).",
+        "operationId": "commands_api_v1_cli_commands_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CommandRow"
+                  },
+                  "title": "Response Commands Api V1 Cli Commands Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Commands",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/v1/cli/stream": {
+      "post": {
+        "description": "Run a command and stream its events, one JSON object per line (Spec 30 \u00a73.9, \u00a711).",
+        "operationId": "stream_api_v1_cli_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Stream Api V1 Cli Stream Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Stream",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
+    "/api/v1/cli/{call_id}/cancel": {
+      "post": {
+        "description": "Cancel a streaming call (Spec 30 \u00a73.9).",
+        "operationId": "cancel_api_v1_cli__call_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Api V1 Cli  Call Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Cancel",
+        "tags": [
+          "cli"
+        ]
+      }
+    },
     "/api/v1/completions": {
       "post": {
+        "deprecated": true,
         "operationId": "completions_api_v1_completions_post",
         "requestBody": {
           "content": {
@@ -4633,8 +6153,1114 @@
         ]
       }
     },
+    "/api/v1/connectors": {
+      "get": {
+        "operationId": "list_connectors_api_v1_connectors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Connectors Api V1 Connectors Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List Connectors",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts": {
+      "get": {
+        "operationId": "list_accounts_api_v1_connectors_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Accounts Api V1 Connectors Accounts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List Accounts",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "post": {
+        "description": "Create an account; an existing one is refused by the service (\"remove it first\").",
+        "operationId": "put_account_api_v1_connectors_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Account Api V1 Connectors Accounts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Put Account",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}": {
+      "delete": {
+        "operationId": "delete_account_api_v1_connectors_accounts__connector___account__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Account Api V1 Connectors Accounts  Connector   Account  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete Account",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/account": {
+      "get": {
+        "operationId": "account_snapshot_api_v1_connectors_accounts__connector___account__account_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Account Snapshot Api V1 Connectors Accounts  Connector   Account  Account Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Account Snapshot",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/auth": {
+      "post": {
+        "operationId": "auth_step_api_v1_connectors_accounts__connector___account__auth_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Auth Step Api V1 Connectors Accounts  Connector   Account  Auth Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Auth Step",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/doctor": {
+      "get": {
+        "operationId": "doctor_api_v1_connectors_accounts__connector___account__doctor_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Doctor Api V1 Connectors Accounts  Connector   Account  Doctor Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Doctor",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/fills": {
+      "get": {
+        "operationId": "fills_api_v1_connectors_accounts__connector___account__fills_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fills Api V1 Connectors Accounts  Connector   Account  Fills Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Fills",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/instruments": {
+      "get": {
+        "operationId": "instruments_api_v1_connectors_accounts__connector___account__instruments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Instruments Api V1 Connectors Accounts  Connector   Account  Instruments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Instruments",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/orders": {
+      "get": {
+        "description": "The CLI shape: ``{key, open_orders, history}``; ``open=true`` leaves ``history`` empty.",
+        "operationId": "list_orders_api_v1_connectors_accounts__connector___account__orders_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Open",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Orders Api V1 Connectors Accounts  Connector   Account  Orders Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List Orders",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "post": {
+        "description": "Submit; an order whose caller disconnects before it is sent is not sent (``CANCELLED``).",
+        "operationId": "submit_order_api_v1_connectors_accounts__connector___account__orders_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Order Api V1 Connectors Accounts  Connector   Account  Orders Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Submit Order",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/orders/{client_order_id}": {
+      "delete": {
+        "operationId": "cancel_order_api_v1_connectors_accounts__connector___account__orders__client_order_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "client_order_id",
+            "required": true,
+            "schema": {
+              "title": "Client Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Order Api V1 Connectors Accounts  Connector   Account  Orders  Client Order Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Cancel Order",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/accounts/{connector}/{account}/positions": {
+      "get": {
+        "operationId": "positions_api_v1_connectors_accounts__connector___account__positions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector",
+            "required": true,
+            "schema": {
+              "title": "Connector",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Positions Api V1 Connectors Accounts  Connector   Account  Positions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Positions",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/venues": {
+      "get": {
+        "description": "The venues of the account center, as ``connectors venues`` gives them.",
+        "operationId": "list_venues_api_v1_connectors_venues_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Venues Api V1 Connectors Venues Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List Venues",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/{connector_id}": {
+      "get": {
+        "operationId": "show_connector_api_v1_connectors__connector_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Show Connector Api V1 Connectors  Connector Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Show Connector",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
     "/api/v1/datasets": {
       "get": {
+        "deprecated": true,
         "operationId": "list_datasets_api_v1_datasets_get",
         "responses": {
           "200": {
@@ -4690,6 +7316,7 @@
     },
     "/api/v1/datasets/merge": {
       "post": {
+        "deprecated": true,
         "operationId": "merge_api_v1_datasets_merge_post",
         "requestBody": {
           "content": {
@@ -4751,6 +7378,7 @@
     },
     "/api/v1/datasets/sample": {
       "post": {
+        "deprecated": true,
         "operationId": "sample_api_v1_datasets_sample_post",
         "requestBody": {
           "content": {
@@ -4812,6 +7440,7 @@
     },
     "/api/v1/datasets/upload": {
       "post": {
+        "deprecated": true,
         "operationId": "upload_api_v1_datasets_upload_post",
         "requestBody": {
           "content": {
@@ -4873,6 +7502,7 @@
     },
     "/api/v1/datasets/{dataset_id}": {
       "delete": {
+        "deprecated": true,
         "operationId": "delete_api_v1_datasets__dataset_id__delete",
         "parameters": [
           {
@@ -4926,6 +7556,7 @@
         ]
       },
       "get": {
+        "deprecated": true,
         "operationId": "get_api_v1_datasets__dataset_id__get",
         "parameters": [
           {
@@ -4986,8 +7617,177 @@
         ]
       }
     },
+    "/api/v1/datasets/{dataset_id}/anomalies": {
+      "get": {
+        "deprecated": true,
+        "description": "Read-only spread of symbol A against B and flagged bars of one dataset (CDATA-04).",
+        "operationId": "anomalies_api_v1_datasets__dataset_id__anomalies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "A",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "b",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "B",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "threshold_pct",
+            "required": false,
+            "schema": {
+              "default": 10.0,
+              "exclusiveMinimum": 0,
+              "title": "Threshold Pct",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "z_threshold",
+            "required": false,
+            "schema": {
+              "default": 4.0,
+              "exclusiveMinimum": 0,
+              "title": "Z Threshold",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_points",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 5000,
+              "minimum": 10,
+              "title": "Max Points",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_anomalies",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Max Anomalies",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Anomalies Api V1 Datasets  Dataset Id  Anomalies Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Anomalies",
+        "tags": [
+          "data sources"
+        ]
+      }
+    },
     "/api/v1/datasets/{dataset_id}/bars": {
       "get": {
+        "deprecated": true,
         "operationId": "bars_api_v1_datasets__dataset_id__bars_get",
         "parameters": [
           {
@@ -5106,6 +7906,7 @@
     },
     "/api/v1/datasets/{dataset_id}/live": {
       "delete": {
+        "deprecated": true,
         "operationId": "stop_live_api_v1_datasets__dataset_id__live_delete",
         "parameters": [
           {
@@ -5166,6 +7967,7 @@
         ]
       },
       "get": {
+        "deprecated": true,
         "operationId": "live_status_api_v1_datasets__dataset_id__live_get",
         "parameters": [
           {
@@ -5226,6 +8028,7 @@
         ]
       },
       "post": {
+        "deprecated": true,
         "description": "Keep the dataset current: new closed bars are merged into the file and streamed as events.",
         "operationId": "start_live_api_v1_datasets__dataset_id__live_post",
         "parameters": [
@@ -5306,6 +8109,7 @@
     },
     "/api/v1/datasets/{dataset_id}/meta": {
       "get": {
+        "deprecated": true,
         "operationId": "meta_api_v1_datasets__dataset_id__meta_get",
         "parameters": [
           {
@@ -5370,6 +8174,7 @@
     },
     "/api/v1/datasets/{dataset_id}/preview": {
       "get": {
+        "deprecated": true,
         "operationId": "preview_api_v1_datasets__dataset_id__preview_get",
         "parameters": [
           {
@@ -5460,6 +8265,7 @@
     },
     "/api/v1/datasets/{dataset_id}/query": {
       "post": {
+        "deprecated": true,
         "operationId": "query_api_v1_datasets__dataset_id__query_post",
         "parameters": [
           {
@@ -5532,6 +8338,7 @@
     },
     "/api/v1/datasets/{dataset_id}/quotes": {
       "get": {
+        "deprecated": true,
         "description": "Latest prices of the dataset's symbols from the vendor (realtime snapshot).",
         "operationId": "dataset_quotes_api_v1_datasets__dataset_id__quotes_get",
         "parameters": [
@@ -5599,6 +8406,7 @@
     },
     "/api/v1/datasets/{dataset_id}/refresh": {
       "post": {
+        "deprecated": true,
         "operationId": "refresh_api_v1_datasets__dataset_id__refresh_post",
         "parameters": [
           {
@@ -5661,6 +8469,7 @@
     },
     "/api/v1/datasets/{dataset_id}/stats": {
       "get": {
+        "deprecated": true,
         "operationId": "stats_api_v1_datasets__dataset_id__stats_get",
         "parameters": [
           {
@@ -5776,6 +8585,7 @@
     },
     "/api/v1/datasets/{dataset_id}/values": {
       "get": {
+        "deprecated": true,
         "operationId": "values_api_v1_datasets__dataset_id__values_get",
         "parameters": [
           {
@@ -5879,6 +8689,7 @@
     },
     "/api/v1/downloads": {
       "post": {
+        "deprecated": true,
         "operationId": "start_download_api_v1_downloads_post",
         "requestBody": {
           "content": {
@@ -5940,6 +8751,7 @@
     },
     "/api/v1/jobs": {
       "get": {
+        "deprecated": true,
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {
@@ -6013,6 +8825,7 @@
     },
     "/api/v1/jobs/{job_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_job_api_v1_jobs__job_id__get",
         "parameters": [
           {
@@ -6075,6 +8888,7 @@
     },
     "/api/v1/jobs/{job_id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "cancel_job_api_v1_jobs__job_id__cancel_post",
         "parameters": [
           {
@@ -6137,6 +8951,7 @@
     },
     "/api/v1/jobs/{job_id}/events": {
       "get": {
+        "deprecated": true,
         "operationId": "job_events_api_v1_jobs__job_id__events_get",
         "parameters": [
           {
@@ -6211,8 +9026,111 @@
         ]
       }
     },
+    "/api/v1/live/drift": {
+      "get": {
+        "operationId": "live_drift_api_v1_live_drift_get",
+        "parameters": [
+          {
+            "description": "The account, written <connector>:<account>.",
+            "in": "query",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "description": "The account, written <connector>:<account>.",
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "threshold_bps",
+            "required": false,
+            "schema": {
+              "default": 25.0,
+              "title": "Threshold Bps",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Live Drift Api V1 Live Drift Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Live Drift",
+        "tags": [
+          "live"
+        ]
+      }
+    },
     "/api/v1/meta": {
       "get": {
+        "deprecated": true,
         "operationId": "meta_api_v1_meta_get",
         "responses": {
           "200": {
@@ -6264,6 +9182,7 @@
     },
     "/api/v1/ohlcv/bars": {
       "get": {
+        "deprecated": true,
         "operationId": "bars_api_v1_ohlcv_bars_get",
         "parameters": [
           {
@@ -6352,6 +9271,7 @@
     },
     "/api/v1/ohlcv/catalog": {
       "get": {
+        "deprecated": true,
         "operationId": "catalog_api_v1_ohlcv_catalog_get",
         "responses": {
           "200": {
@@ -6403,6 +9323,7 @@
     },
     "/api/v1/ohlcv/delete": {
       "post": {
+        "deprecated": true,
         "operationId": "delete_api_v1_ohlcv_delete_post",
         "requestBody": {
           "content": {
@@ -6464,6 +9385,7 @@
     },
     "/api/v1/ohlcv/panel": {
       "post": {
+        "deprecated": true,
         "description": "Preview the panel a selection gives; with ``save_as`` save it as a dataset to backtest.",
         "operationId": "panel_api_v1_ohlcv_panel_post",
         "requestBody": {
@@ -6526,6 +9448,7 @@
     },
     "/api/v1/ohlcv/query": {
       "post": {
+        "deprecated": true,
         "operationId": "query_api_v1_ohlcv_query_post",
         "requestBody": {
           "content": {
@@ -6587,6 +9510,7 @@
     },
     "/api/v1/ohlcv/sync": {
       "post": {
+        "deprecated": true,
         "description": "Put every downloaded dataset into the store (for files that predate it).",
         "operationId": "sync_api_v1_ohlcv_sync_post",
         "responses": {
@@ -6639,6 +9563,7 @@
     },
     "/api/v1/optimizations": {
       "post": {
+        "deprecated": true,
         "operationId": "start_api_v1_optimizations_post",
         "requestBody": {
           "content": {
@@ -6700,6 +9625,7 @@
     },
     "/api/v1/optimizations/preview": {
       "post": {
+        "deprecated": true,
         "operationId": "preview_api_v1_optimizations_preview_post",
         "requestBody": {
           "content": {
@@ -6761,6 +9687,7 @@
     },
     "/api/v1/optimizations/{run_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_api_v1_optimizations__run_id__get",
         "parameters": [
           {
@@ -6823,6 +9750,7 @@
     },
     "/api/v1/optimizations/{run_id}/results": {
       "get": {
+        "deprecated": true,
         "operationId": "results_api_v1_optimizations__run_id__results_get",
         "parameters": [
           {
@@ -6927,8 +9855,898 @@
         ]
       }
     },
+    "/api/v1/plugins-js": {
+      "get": {
+        "description": "The document of ``vth plugins js-list``: the installed plugins the host serves (``items``\nand ``installed``) and the dry runs kept for a decision (``reviews``), from one reader.",
+        "operationId": "listing_api_v1_plugins_js_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listing Api V1 Plugins Js Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Listing",
+        "tags": [
+          "js plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins-js/{owner}/{name}/datasets": {
+      "get": {
+        "operationId": "datasets_api_v1_plugins_js__owner___name__datasets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Datasets",
+        "tags": [
+          "js plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins-js/{owner}/{name}/history": {
+      "get": {
+        "operationId": "history_api_v1_plugins_js__owner___name__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "title": "Dataset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbols",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbols"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "History",
+        "tags": [
+          "js plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/assets/{source}/{revision}/{path}": {
+      "get": {
+        "operationId": "asset_api_v1_plugins_assets__source___revision___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Asset",
+        "tags": [
+          "plugin catalog"
+        ]
+      }
+    },
+    "/api/v1/plugins/catalog": {
+      "get": {
+        "description": "``vt.plugins.catalog.v1``: the items of the catalog next to what is installed. It reads the\nlocal copy of the catalog first and asks the source at most once per minute, never for a copy\nyounger than ten minutes (Spec 41 section 15).",
+        "operationId": "plugin_catalog_api_v1_plugins_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "js",
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Plugin Catalog",
+        "tags": [
+          "js plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/changes": {
+      "get": {
+        "description": "``vt.plugins.changes.v1``: what this machine offers by click, and whether this caller is\nthe local app (``local``); the page hides every change control otherwise.",
+        "operationId": "capabilities_api_v1_plugins_changes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Capabilities",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/changes/apply": {
+      "post": {
+        "description": "Run the plan a ``confirm_id`` names (``changeApplyResponse``), as a background job.",
+        "operationId": "apply_api_v1_plugins_changes_apply_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Apply",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/changes/jobs/{job_id}": {
+      "get": {
+        "description": "``changeJob``: the state, the stage, the percent, the last log lines, whether it can still\nbe cancelled and, once it ended, the result of a change job.",
+        "operationId": "job_api_v1_plugins_changes_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Job",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/changes/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Ask a change job of this session to stop (CCR-41-13): ``changeJob`` with ``cancel``\n``requested``, and the job ends ``cancelled`` at its next stage. ``BUSY`` with ``job_done``\nonce it ended, or ``too_late`` once it is installing.",
+        "operationId": "cancel_api_v1_plugins_changes_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Cancel",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/changes/prepare": {
+      "post": {
+        "description": "Show and keep the plan of one change (``changePrepareResponse``); nothing is installed.",
+        "operationId": "prepare_api_v1_plugins_changes_prepare_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Prepare",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/entry": {
+      "get": {
+        "operationId": "entry_api_v1_plugins_entry_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Entry",
+        "tags": [
+          "plugin catalog"
+        ]
+      }
+    },
+    "/api/v1/plugins/pin": {
+      "post": {
+        "description": "Pin an installed JS plugin at a version, or take the pin off (``changePinResponse``).",
+        "operationId": "pin_api_v1_plugins_pin_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Pin",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/session/confirm": {
+      "post": {
+        "description": "Take the code the person typed; the answer replaces the session cookie with a granted\none, for ``GRANT_SECONDS``.",
+        "operationId": "confirm_api_v1_plugins_session_confirm_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Confirm",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
+    "/api/v1/plugins/session/pair": {
+      "post": {
+        "description": "Ask for a pairing code; the server shows it on its own terminal, never in the answer.",
+        "operationId": "pair_api_v1_plugins_session_pair_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Pair",
+        "tags": [
+          "plugin changes"
+        ]
+      }
+    },
     "/api/v1/profiles": {
       "get": {
+        "deprecated": true,
         "operationId": "list_profiles_api_v1_profiles_get",
         "responses": {
           "200": {
@@ -6984,6 +10802,7 @@
     },
     "/api/v1/profiles/validate": {
       "post": {
+        "deprecated": true,
         "operationId": "validate_profile_api_v1_profiles_validate_post",
         "requestBody": {
           "content": {
@@ -7047,6 +10866,7 @@
     },
     "/api/v1/profiles/{profile_id}": {
       "get": {
+        "deprecated": true,
         "operationId": "get_profile_api_v1_profiles__profile_id__get",
         "parameters": [
           {
@@ -7111,6 +10931,7 @@
     },
     "/api/v1/runs": {
       "get": {
+        "deprecated": true,
         "operationId": "list_runs_api_v1_runs_get",
         "parameters": [
           {
@@ -7287,6 +11108,7 @@
     },
     "/api/v1/runs/compare": {
       "post": {
+        "deprecated": true,
         "operationId": "compare_api_v1_runs_compare_post",
         "requestBody": {
           "content": {
@@ -7350,6 +11172,7 @@
     },
     "/api/v1/runs/{run_id}": {
       "delete": {
+        "deprecated": true,
         "operationId": "delete_run_api_v1_runs__run_id__delete",
         "parameters": [
           {
@@ -7403,6 +11226,7 @@
         ]
       },
       "get": {
+        "deprecated": true,
         "operationId": "get_run_api_v1_runs__run_id__get",
         "parameters": [
           {
@@ -7465,6 +11289,7 @@
     },
     "/api/v1/runs/{run_id}/equity": {
       "get": {
+        "deprecated": true,
         "operationId": "equity_api_v1_runs__run_id__equity_get",
         "parameters": [
           {
@@ -7544,6 +11369,7 @@
     },
     "/api/v1/runs/{run_id}/positions": {
       "get": {
+        "deprecated": true,
         "operationId": "positions_api_v1_runs__run_id__positions_get",
         "parameters": [
           {
@@ -7639,6 +11465,7 @@
     },
     "/api/v1/runs/{run_id}/trades": {
       "get": {
+        "deprecated": true,
         "operationId": "trades_api_v1_runs__run_id__trades_get",
         "parameters": [
           {
@@ -7742,6 +11569,7 @@
     },
     "/api/v1/sources": {
       "get": {
+        "deprecated": true,
         "operationId": "list_sources_api_v1_sources_get",
         "responses": {
           "200": {
@@ -7797,6 +11625,7 @@
     },
     "/api/v1/sources/{source_id}/groups": {
       "get": {
+        "deprecated": true,
         "operationId": "groups_api_v1_sources__source_id__groups_get",
         "parameters": [
           {
@@ -7872,6 +11701,7 @@
     },
     "/api/v1/sources/{source_id}/symbols": {
       "get": {
+        "deprecated": true,
         "operationId": "symbols_api_v1_sources__source_id__symbols_get",
         "parameters": [
           {
@@ -7986,6 +11816,320 @@
         "summary": "Symbols",
         "tags": [
           "data sources"
+        ]
+      }
+    },
+    "/api/v1/system/sample": {
+      "get": {
+        "operationId": "sample_api_v1_system_sample_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "title": "Plugin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metrics",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Metrics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Sample",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/system/update": {
+      "get": {
+        "deprecated": true,
+        "operationId": "update_status_api_v1_system_update_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "prerelease",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Prerelease",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Update Status",
+        "tags": [
+          "service"
+        ]
+      }
+    },
+    "/api/v1/system/update/install": {
+      "post": {
+        "deprecated": true,
+        "description": "Install the newest release as a job; follow it at ``/jobs/{job_id}/events``.",
+        "operationId": "install_update_api_v1_system_update_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Install Update",
+        "tags": [
+          "service"
+        ]
+      }
+    },
+    "/api/v1/usage/summary": {
+      "get": {
+        "operationId": "summary_api_v1_usage_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": true,
+            "schema": {
+              "title": "Plugin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "required": true,
+            "schema": {
+              "title": "Group By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Summary",
+        "tags": [
+          "usage"
         ]
       }
     },
