@@ -3,7 +3,7 @@ import type { ScreenState } from "../../design/contract/common";
 import type { AssignPreview } from "../../design/contract/strategies";
 import { Badge, Heading, KeyValue, Notice, ProgressBar, Segmented, Select, Skeleton, Stack, Steps, Text, TextField, type Option } from "../../design/primitives";
 import { ModeBadge } from "../connectors/badges";
-import { formatDecimalString } from "../shared/format";
+import { formatDecimalString, plural } from "../shared/format";
 import { doneSentence } from "./screen";
 import { GateTable } from "./GateTable";
 import {
@@ -122,23 +122,35 @@ function PickSummary({ choice }: { choice: SlotChoice }) {
   );
 }
 
+/** Where the choice trades: the symbols of the dataset its version pins (`live slot --choices`), read only. */
 export function TargetStep({ choice }: { choice: SlotChoice }) {
   const { symbols } = choice.targets;
+  const alpha = choice.source === "alpha";
+  if (symbols.length === 0) {
+    return (
+      <Stack gap={2}>
+        <Text>{`The symbols of ${choice.assign ?? choice.name} are not known here: the dataset its version pins is not on this PC.`}</Text>
+        <Text size="sm" tone="muted">It trades the symbols of that dataset. Download it to see them here.</Text>
+      </Stack>
+    );
+  }
   return (
     <Stack gap={2}>
       <Text>
-        {choice.source === "alpha"
-          ? `This alpha trades the symbols its saved version ${choice.assign ?? ""} was fitted on.`
-          : `This strategy trades the symbols its version ${choice.assign ?? ""} was fitted on.`}
+        {alpha
+          ? symbols.length === 1
+            ? `This alpha trades 1 symbol: ${symbols[0] ?? ""}.`
+            : `This alpha trades ${symbols.length} symbols, as its Setup says.`
+          : `This strategy trades ${plural(symbols.length, "symbol")}.`}
       </Text>
-      {symbols.length > 0 ? (
-        <Stack direction="row" gap={2} wrap>
-          {symbols.map((symbol) => (
-            <Badge key={symbol} label={symbol} />
-          ))}
-        </Stack>
-      ) : null}
-      <Text size="sm" tone="muted">Nothing to choose here: the symbols come from the version's dataset and its alphas. Change them with a new fit, not here.</Text>
+      <Stack direction="row" gap={2} wrap>
+        {symbols.map((symbol) => (
+          <Badge key={symbol} label={symbol} />
+        ))}
+      </Stack>
+      <Text size="sm" tone="muted">
+        {alpha ? "The symbols come from the alpha's Setup. Change them there, not here." : "The symbols are those of the strategy. Change them on its page, not here."}
+      </Text>
     </Stack>
   );
 }

@@ -46,10 +46,12 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
       address={address}
       search={search.text}
       shown={local.shown}
+      page={local.page}
+      size={local.size}
       validatorOpen={local.validatorOpen}
       validator={local.validator}
       onAddress={(next) => {
-        if (next.kind !== address.kind || next.sort !== address.sort || next.asc !== address.asc) {
+        if (next.kind !== address.kind || next.source !== address.source || next.sort !== address.sort || next.asc !== address.asc) {
           dispatch({ type: "firstPage" });
         }
         setSearch({ from: next.q, text: next.q });
@@ -62,6 +64,8 @@ export function Profiles({ api, now, address, onAddress, onSearchTyped, onBackte
         onSearchTyped({ ...address, q: text });
       }}
       onMore={() => dispatch({ type: "more" })}
+      onPage={(page) => dispatch({ type: "page", page })}
+      onPageSize={(size) => dispatch({ type: "pageSize", size })}
       onBacktest={onBacktest}
       onCheck={() => dispatch({ type: "openValidator" })}
       onCloseValidator={() => dispatch({ type: "closeValidator" })}

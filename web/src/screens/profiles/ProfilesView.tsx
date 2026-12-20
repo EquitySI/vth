@@ -7,6 +7,7 @@ import {
   EmptyState,
   Grid,
   ListDetail,
+  ListToolbar,
   Notice,
   RowList,
   Screen,
@@ -16,8 +17,9 @@ import {
   Stack,
   Text,
   ToolbarSearch,
-  Toolbar,
+  useColumnChoice,
   useDevice,
+  type ColumnChoice,
   type RowItem,
 } from "../../design/primitives";
 import { useNow } from "../shared/clock";
@@ -29,6 +31,7 @@ import {
   COMPARE_LIMIT,
   KIND_WORDS,
   PAGE_SIZE,
+  PAGE_SIZES,
   SOURCE_WORDS,
   comparedRows,
   counts,
@@ -38,12 +41,13 @@ import {
   openedRow,
   panelOf,
   sortBy,
+  sourceOf,
   togglePick,
   type ProfilesAddress,
   type ValidatorState,
 } from "./model";
 import { ProfileSheet } from "./ProfileSheet";
-import { ProfileTable } from "./ProfileTable";
+import { PROFILE_COLUMNS, ProfileTable } from "./ProfileTable";
 import { Validator } from "./Validator";
 import { GENERAL_LIMITS } from "./words";
 
@@ -57,14 +61,19 @@ export interface ProfilesViewProps {
   address: ProfilesAddress;
   /** What is typed in the search; the address takes it with the next change. */
   search: string;
-  /** How many rows of the list are drawn. */
+  /** How many rows of the app's list are drawn. */
   shown: number;
+  /** The page of the PC's table, from 1, and how many rows a page has. */
+  page: number;
+  size: number;
   /** The Check a profile file dialog is open. */
   validatorOpen: boolean;
   validator: ValidatorState;
   onAddress: (address: ProfilesAddress) => void;
   onSearch: (text: string) => void;
   onMore: () => void;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
   onBacktest: (id: string) => void;
   onCheck: () => void;
   onCloseValidator: () => void;
@@ -81,6 +90,8 @@ const SOURCE_OPTIONS = [
   { value: "community", label: SOURCE_WORDS.community },
 ];
 
+const SOURCE_TIERS = ["official", "community"] as const;
+
 const KIND_OPTIONS = [
   { value: "all", label: "All" },
   { value: "spot", label: KIND_WORDS.spot },
@@ -90,6 +101,7 @@ const KIND_OPTIONS = [
 
 export function ProfilesView(props: ProfilesViewProps) {
   const { state } = props;
+  const columns = useColumnChoice("profiles");
   const { platform, widthClass } = useDevice();
   const now = useNow();
   const data = state.data;
@@ -135,7 +147,9 @@ export function ProfilesView(props: ProfilesViewProps) {
 
   const address = { ...props.address, q: props.search };
   const matches = listedProfiles(data.items, address);
-  const visible = matches.slice(0, props.shown);
+  const pages = Math.max(1, Math.ceil(matches.length / props.size));
+  const page = Math.min(props.page, pages);
+  const visible = matches.slice((page - 1) * props.size, page * props.size);
   const panel = panelOf(data.items, matches, address);
   const picked = comparedRows(data.items, address.compare).length;
   return (
@@ -145,36 +159,41 @@ export function ProfilesView(props: ProfilesViewProps) {
         wide={panel?.kind === "compare"}
         main={
           <Stack gap={2}>
-            <Toolbar
-              label="Filter profiles"
-              start={<Filters {...props} />}
-              end={
-                <>
-                  <Text size="sm" tone="muted" announce>
-                    {pickWords(picked)}
-                  </Text>
-                  {panel?.kind !== "compare" && picked >= 2 ? (
-                    <Button label="Show differences" size="sm" onPress={() => props.onAddress({ ...address, profile: null })} />
-                  ) : null}
-                  {picked > 0 && panel?.kind !== "compare" ? (
-                    <Button label="Clear picks" size="sm" variant="ghost" onPress={() => props.onAddress({ ...address, compare: [] })} />
-                  ) : null}
-                </>
-              }
+            <ProfilesToolbar
+              {...props}
+              columns={columns}
+              matching={matches.length}
+              total={data.items.length}
+              picked={picked}
+              compareOpen={panel?.kind === "compare"}
+              tiers={{
+                official: data.items.filter((row) => sourceOf(row).tier === "official").length,
+                community: data.items.filter((row) => sourceOf(row).tier === "community").length,
+              }}
             />
-            {matches.length === 0 ? (
-              <NoMatch {...props} total={data.items.length} />
-            ) : (
-              <ProfileTable
-                rows={visible}
-                address={address}
-                current={panel?.kind === "sheet" ? panel.row.id : null}
-                onOpen={(id) => props.onAddress({ ...address, profile: id })}
-                onPick={(id) => props.onAddress(togglePick(address, id))}
-                onSort={(key) => props.onAddress(sortBy(address, key))}
-              />
-            )}
-            <More matches={matches.length} visible={visible.length} onMore={props.onMore} />
+            <ProfileTable
+              rows={visible}
+              address={address}
+              current={panel?.kind === "sheet" ? panel.row.id : null}
+              choice={columns}
+              onOpen={(id) => props.onAddress({ ...address, profile: id })}
+              onPick={(id) => props.onAddress(togglePick(address, id))}
+              onSort={(key) => props.onAddress(sortBy(address, key))}
+              onClearPicks={() => props.onAddress({ ...address, compare: [] })}
+              empty={<NoMatch {...props} total={data.items.length} />}
+              footer={
+                matches.length > 0
+                  ? { page, pageSize: props.size, pageSizes: PAGE_SIZES, total: matches.length, onPage: props.onPage, onPageSize: props.onPageSize }
+                  : undefined
+              }
+              onRowAction={(row, action) => {
+                if (action === "backtest") {
+                  props.onBacktest(row.id);
+                } else {
+                  props.onAddress(togglePick(address, row.id));
+                }
+              }}
+            />
             <LeftOut />
           </Stack>
         }
@@ -205,14 +224,77 @@ export function ProfilesView(props: ProfilesViewProps) {
   );
 }
 
-function pickWords(picked: number): string {
-  if (picked === 0) {
-    return `Tick 2 or ${COMPARE_LIMIT} to compare`;
-  }
+function ProfilesToolbar(
+  props: ProfilesViewProps & {
+    columns: ColumnChoice;
+    matching: number;
+    total: number;
+    picked: number;
+    compareOpen: boolean;
+    tiers: Record<(typeof SOURCE_TIERS)[number], number>;
+  },
+) {
+  const { address, search, picked, columns } = props;
+  const filtered = search.trim() !== "" || address.kind !== "all" || address.source !== "all";
+  return (
+    <ListToolbar
+      label="Search and filter the profiles"
+      search={{ label: "Search profiles", placeholder: "Search id, description or currency", value: search, onChange: props.onSearch }}
+      filters={{
+        fields: [
+          { id: "kind", label: "Kind", options: KIND_OPTIONS.filter((option) => option.value !== "all"), values: address.kind === "all" ? [] : [address.kind] },
+          {
+            id: "source",
+            label: "Source",
+            options: SOURCE_TIERS.map((tier) => ({ value: tier, label: `${SOURCE_WORDS[tier]} (${props.tiers[tier]})` })),
+            values: address.source === "all" ? [] : [address.source],
+          },
+        ],
+        // One value at a time: the newest one ticked.
+        onChange: (field, values) => {
+          const value = values[values.length - 1] ?? "all";
+          if (field === "source" && isSource(value)) {
+            props.onAddress({ ...address, q: search, source: value });
+          } else if (field === "kind" && isKind(value)) {
+            props.onAddress({ ...address, q: search, kind: value });
+          }
+        },
+        onClear: () => {
+          props.onSearch("");
+          props.onAddress({ ...address, q: "", kind: "all", source: "all" });
+        },
+      }}
+      count={filtered ? `${formatCount(props.matching)} of ${formatCount(props.total)}` : plural(props.total, "profile")}
+      columns={{
+        items: PROFILE_COLUMNS,
+        visible: columns.wanted ?? PROFILE_COLUMNS.map((column) => column.id),
+        noRoom: columns.noRoom,
+        onToggle: (id) => columns.toggle(id, PROFILE_COLUMNS.map((column) => column.id)),
+        onReset: columns.reset,
+      }}
+      selection={
+        picked > 0
+          ? {
+              count: picked,
+              note: pickWords(picked),
+              actions:
+                !props.compareOpen && picked >= 2
+                  ? [{ id: "diff", label: "Show differences", icon: "merge", onPress: () => props.onAddress({ ...address, profile: null }) }]
+                  : [],
+              onClear: () => props.onAddress({ ...address, compare: [] }),
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+/** What the selection bar adds to its count: nothing when two are picked, the count already says it. */
+function pickWords(picked: number): string | undefined {
   if (picked === 1) {
-    return "1 picked: tick one more";
+    return "Tick one more to compare.";
   }
-  return picked >= COMPARE_LIMIT ? `${picked} picked, the most` : `${picked} picked`;
+  return picked >= COMPARE_LIMIT ? `That is the most Compare takes (${COMPARE_LIMIT}).` : undefined;
 }
 
 function Filters({ address, search, onSearch, onAddress }: ProfilesViewProps) {

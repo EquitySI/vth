@@ -48,7 +48,7 @@ test("venues: the list, a test that keeps nothing, Save with the code, then the 
   await dialog.getByLabel("API secret").fill("fake-value");
   await shot(page, "venues-add-form");
 
-  // Test signs in with a draft of its own and removes it: no account is left behind, and no secret is in the address.
+  // Test signs in once with `connectors test` and keeps nothing: no account is left behind, and no secret is in the address.
   await dialog.getByRole("button", { name: "Test", exact: true }).click();
   await expect(dialog.getByText("The test passed")).toBeVisible();
   await expect(dialog.getByText(/asks for a code/).first()).toBeVisible();

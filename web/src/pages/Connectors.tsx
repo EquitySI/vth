@@ -5,6 +5,8 @@ import { ListDetail, PaneProvider, SideBySide, Text, UpdatingMark, useDevice } f
 import { AccountDetail } from "../screens/account-detail/AccountDetail";
 import { Connectors as CenterScreen } from "../screens/connectors/Connectors";
 import { SignInDialog } from "../screens/connectors/SignInDialog";
+import { connectorVenuesApi } from "../screens/connectors/venues/api";
+import { pluginInstallApi } from "../screens/shared/PluginInstalls";
 import { createSwitchClient } from "../screens/switch-version/client";
 import { createRunSlotClient } from "../screens/switch-version/runClient";
 import { ORDER_ON_THE_PC } from "../screens/order-ticket/format";
@@ -46,7 +48,8 @@ function OrderTicketRoute({ accountKey, navigate }: { accountKey: string; naviga
  * address: `/live/accounts` is the account center, `?account=<key>` opens the account (beside the list on a tablet), on the PC
  * `&ticket=1` puts the order ticket beside the account, and `&assign=crypto_core%403`, `assign=rollback` or `assign=none` opens
  * the switch dialog over it (Spec 16 section 13.2). A reload with `assign` previews again and confirms nothing.
- * `&start=connect` or `&start=health` (a row action of the list) runs Connect or the health check once as it opens, and
+ * `&connect=1` or `&health=1` (a row action of the list) runs Connect or the health check once as it opens, `?add=<venue>`
+ * opens the Add connection dialog over the accounts, and
  * `&run=change` opens the change flow of the account's Run slot. */
 export function Connectors() {
   const navigate = useNavigate();
@@ -60,10 +63,20 @@ export function Connectors() {
   const runApi = useMemo(() => createRunSlotClient(strategies), [strategies]);
   const go = (address: string, options?: { replace?: boolean | undefined }) => navigate(address, options);
   const account = query.get("account");
-  const start = query.get("start");
+  // `&connect=1` and `&health=1` (and the older `&start=connect|health`) run Connect or the health check once.
+  const start = query.get("connect") === "1" ? "connect" : query.get("health") === "1" ? "health" : query.get("start");
 
   const center = (selected?: string, compact?: boolean) => (
-    <CenterScreen api={connectorsApi} now={now} navigate={go} selected={selected} compact={compact} />
+    <CenterScreen
+      api={connectorsApi}
+      now={now}
+      navigate={go}
+      selected={selected}
+      compact={compact}
+      adding={query.get("add")}
+      venuesApi={connectorVenuesApi}
+      installs={pluginInstallApi}
+    />
   );
   const detail = (key: string, back?: () => void, newOrder?: () => void) => (
     <AccountDetail

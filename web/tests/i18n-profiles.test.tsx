@@ -238,8 +238,8 @@ describe("the list", () => {
     const community = within(table).getByText("acme_spot").closest("tr") as HTMLElement;
     expect(within(community).getByText("Community")).toBeInTheDocument();
     expect(within(community).getByRole("button", { name: /^acme\. / })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("combobox", { name: /^Source/ }));
-    fireEvent.click(screen.getByRole("option", { name: "Community" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Filter( \d+)?$/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Community (1)" }));
     expect(where).toBe("/research/profiles?source=community");
     expect(within(screen.getByRole("table", { name: "Profiles" })).queryByText("binance_spot")).toBeNull();
     expect(within(screen.getByRole("table", { name: "Profiles" })).getByText("acme_spot")).toBeInTheDocument();
@@ -340,6 +340,76 @@ function textsOf(root: ParentNode): string[] {
   }
   return [...found];
 }
+
+describe("the list pattern", () => {
+  const rowOf = (id: string) => within(screen.getByRole("table", { name: "Profiles" })).getByText(id).closest("tr") as HTMLElement;
+  const menuOf = (id: string) => {
+    fireEvent.click(within(rowOf(id)).getByRole("button", { name: `Actions of ${id}` }));
+    return screen.getAllByRole("menuitem").map((item) => (item.textContent ?? "").replace(/Enter$/, "").trim());
+  };
+  const pick = (name: string) => fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${name}( Enter)?$`) }));
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...SPOT, id: `spot_${String(i).padStart(2, "0")}`, file: `spot_${i}.yaml` }));
+
+  it("says a file that does not load in the Valid column, with why, and it cannot be ticked", async () => {
+    await open(pc());
+    const broken = rowOf("my_market");
+    expect(within(broken).getByRole("button", { name: /^Does not load\. / })).toBeInTheDocument();
+    expect(within(broken).getByRole("checkbox", { name: "Compare my_market" })).toBeDisabled();
+    expect(within(rowOf("binance_spot")).getByText("Yes")).toBeInTheDocument();
+  });
+
+  it("has a row menu: compare it, start a backtest with it, copy its id", async () => {
+    await open(pc());
+    expect(menuOf("binance_spot")).toEqual(["Open", "Compare with others", "Start a backtest with it", "Copy id"]);
+    pick("Compare with others");
+    expect(decodeURIComponent(where)).toBe("/research/profiles?compare=binance_spot");
+    menuOf("binance_spot");
+    expect(screen.getByRole("menuitem", { name: /^Remove from the comparison/ })).toBeInTheDocument();
+    pick("Start a backtest with it");
+    expect(where).toBe("/research/runs/book?profile=binance_spot");
+  });
+
+  it("a broken file's menu offers neither", async () => {
+    await open(pc());
+    menuOf("my_market");
+    expect(screen.getByRole("menuitem", { name: /^Compare with others/ })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: /^Start a backtest with it/ })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("the selection bar counts the picks, says what is left and shows the differences", async () => {
+    await open(pc(), "/research/profiles?compare=binance_spot");
+    expect(screen.getByText("Tick one more to compare.")).toBeInTheDocument();
+    cleanup();
+    await open(pc(), "/research/profiles?profile=vn_stock&compare=binance_spot,binance_perp");
+    press("Show differences");
+    expect(decodeURIComponent(where)).toBe("/research/profiles?compare=binance_spot,binance_perp");
+    expect(screen.getByText("Differences")).toBeInTheDocument();
+    cleanup();
+    const three = [SPOT, PERP, { ...SPOT, id: "other_spot", file: "other_spot.yaml" }, STOCK];
+    await open(pc({ items: three }), "/research/profiles?compare=binance_spot,binance_perp,other_spot");
+    expect(screen.getByText("That is the most Compare takes (3).")).toBeInTheDocument();
+    expect(within(rowOf("vn_stock")).getByRole("checkbox", { name: "Compare vn_stock" })).toBeDisabled();
+  });
+
+  it("pages the list: 20 rows, then the rest; a filter goes back to the first page", async () => {
+    await open(pc({ items: many(25) }));
+    const table = () => screen.getByRole("table", { name: "Profiles" });
+    expect(within(table()).getByText("spot_19")).toBeInTheDocument();
+    expect(within(table()).queryByText("spot_20")).toBeNull();
+    press("Next page");
+    expect(within(table()).getByText("spot_24")).toBeInTheDocument();
+    expect(within(table()).queryByText("spot_00")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Filter( \d+)?$/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Spot" }));
+    expect(within(table()).getByText("spot_00")).toBeInTheDocument();
+  });
+
+  it("has a Vietnamese entry for the menu and the selection bar", async () => {
+    await open(pc(), "/research/profiles?compare=binance_spot");
+    menuOf("vn_stock");
+    expect(missing(textsOf(document.body))).toEqual([]);
+  });
+});
 
 // Data is not translated: an id, a file name and the text a profile's own file said.
 const DATA = new Set<string>([...[SPOT, PERP, STOCK, BROKEN].flatMap((row) => [row.id, row.file]), ...BROKEN.problems, "T+2", "Binance spot", "Binance perpetual", COMMUNITY.id, COMMUNITY.file, "Acme spot", "acme", "acme. Why", "Vietnam stocks", PERP.profile_hash, STOCK.profile_hash, "market_id: my_exchange\ncurrency: USDT\ntimezone: UTC", "market_id: x", "lot_size: 0"]);

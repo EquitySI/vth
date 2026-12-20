@@ -18,9 +18,15 @@ export type ListView = {
   sort: string;
   dir: string;
   panel: string;
+  /** The page of the list, from 1, and how many rows a page holds. */
+  page: number;
+  size: number;
 };
 
-export const LIST_DEFAULTS: ListView = { state: [], venue: [], interval: [], kind: [], source: [], q: "", sort: "", dir: "asc", panel: "" };
+/** How many rows a page of the list can hold; 50 is the default. */
+export const PAGE_SIZES: readonly number[] = [20, 50, 100];
+
+export const LIST_DEFAULTS: ListView = { state: [], venue: [], interval: [], kind: [], source: [], q: "", sort: "", dir: "asc", panel: "", page: 1, size: 50 };
 
 export const STATES: readonly DatasetState[] = ["downloaded", "not_downloaded", "downloading", "failed"];
 export const KINDS: readonly DatasetKind[] = ["market", "venue", "panel", "import", "sample"];
@@ -38,6 +44,40 @@ export const tierOf = (row: DatasetRow & Sourced): SourceTier => (row.tier === "
 export const SORT_COLUMNS = ["dataset", "venue", "bar", "symbols", "end", "size", "memory", "state"] as const;
 export type SortColumn = (typeof SORT_COLUMNS)[number];
 
+/** The Sort menu of the toolbar: a column and its direction, as `<column>:<asc|desc>`. */
+export const SORT_CHOICES: readonly { value: string; label: string }[] = [
+  { value: "dataset:asc", label: "Dataset, A to Z" },
+  { value: "size:desc", label: "Largest first" },
+  { value: "end:desc", label: "Newest range first" },
+  { value: "state:asc", label: "State" },
+];
+
+const COLUMN_WORDS: Record<SortColumn, string> = { dataset: "Dataset", venue: "Venue", bar: "Bar", symbols: "Symbols", end: "Range", size: "Size", memory: "Memory", state: "State" };
+
+/** The Sort menu's value for the view, and its choices: a sort the menu does not offer (a column header's) is added to them. */
+export function sortChoice(view: Pick<ListView, "sort" | "dir">): { value: string; options: { value: string; label: string }[] } {
+  if (!isSortColumn(view.sort)) {
+    return { value: "", options: [{ value: "", label: "List order" }, ...SORT_CHOICES] };
+  }
+  const value = `${view.sort}:${view.dir === "desc" ? "desc" : "asc"}`;
+  const known = SORT_CHOICES.some((choice) => choice.value === value);
+  const own = { value, label: `${COLUMN_WORDS[view.sort]}, ${view.dir === "desc" ? "largest first" : "smallest first"}` };
+  return { value, options: [{ value: "", label: "List order" }, ...SORT_CHOICES, ...(known ? [] : [own])] };
+}
+
+/** The view a Sort menu value names: "" is the list's own order. */
+export function sortOf(value: string): Pick<ListView, "sort" | "dir"> {
+  const [column = "", dir = "asc"] = value.split(":");
+  return isSortColumn(column) ? { sort: column, dir: dir === "desc" ? "desc" : "asc" } : { sort: "", dir: "asc" };
+}
+
+/** The rows of one page, and the page itself once the rows have fewer pages than the address asked for. */
+export function pageOf<T>(rows: readonly T[], view: Pick<ListView, "page" | "size">): { page: number; rows: T[] } {
+  const pages = Math.max(1, Math.ceil(rows.length / view.size));
+  const page = Math.min(Math.max(1, view.page), pages);
+  return { page, rows: rows.slice((page - 1) * view.size, page * view.size) };
+}
+
 const known = (values: readonly string[], allowed: readonly string[]): string[] => values.filter((value) => allowed.includes(value));
 
 /** A value of the address that the list does not know is dropped: a broken link opens the whole list. */
@@ -50,6 +90,8 @@ export function cleanView(view: ListView): ListView {
     sort: isSortColumn(view.sort) ? view.sort : "",
     dir: view.dir === "desc" ? "desc" : "asc",
     panel: view.panel === "storage" ? "storage" : "",
+    page: Number.isInteger(view.page) && view.page > 1 ? view.page : 1,
+    size: PAGE_SIZES.includes(view.size) ? view.size : LIST_DEFAULTS.size,
   };
 }
 
@@ -129,8 +171,8 @@ export const shown = (rows: readonly DatasetRow[], view: ListView): DatasetRow[]
 export const filtered = (view: ListView): boolean =>
   view.state.length + view.venue.length + view.interval.length + view.kind.length + view.source.length > 0 || view.q.trim() !== "";
 
-/** Every filter off, the search empty: the sort and the panel stay. */
-export const NO_FILTERS: Partial<ListView> = { state: [], venue: [], interval: [], kind: [], source: [], q: "" };
+/** Every filter off, the search empty, back to the first page: the sort and the panel stay. */
+export const NO_FILTERS: Partial<ListView> = { state: [], venue: [], interval: [], kind: [], source: [], q: "", page: 1 };
 
 export interface Counts {
   downloaded: number;
