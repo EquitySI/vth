@@ -2,6 +2,7 @@ import type { IsoTime } from "../../design/contract/common";
 import type { DevicesData, PairCodeResult, PairKind, RemoteDevice, RemoteScope, RemoteStatus } from "../../design/contract/devices";
 import type { ViewedFrom } from "../../design/contract/workers";
 import type { IconName } from "../../design/primitives";
+import { formatDate } from "../shared/format";
 
 // What the Devices screen does with its data (Spec 30 section 12.7), as pure functions: the screen's
 // data from the two reads, a new code, a poll of the device list, a revoke and a rename; and the small
@@ -239,6 +240,11 @@ export function withRenamed(data: DevicesData, device: RemoteDevice): DevicesDat
 export function counts(data: DevicesData): { active: number; revoked: number } {
   const revoked = data.devices.filter((device) => device.revoked).length;
   return { active: data.devices.length - revoked, revoked };
+}
+
+/** What a revoked device is told when it dials in again with its old token (the server's words). */
+export function refusedLine(device: Pick<RemoteDevice, "revoked_at">): string {
+  return `This device was revoked on ${formatDate(device.revoked_at)}. Pair it again with a new code.`;
 }
 
 /** Whole days since the device last asked the server for anything. */

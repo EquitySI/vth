@@ -1,9 +1,9 @@
-/** The four `vth remote` commands the Devices screen uses (Spec 30 section 12.5): the gateway runs them in local mode only. */
+/** The five `vth remote` commands the Devices screen uses (Spec 30 section 12.5): the gateway runs them in local mode only. */
 import type { IsoTime } from "../design/contract/common";
-import type { DevicesApi, PairCodeResult, PairKind, RemoteDevice, RemoteStatus, RevokeResult } from "../design/contract/devices";
-import { run } from "./cli";
+import { PairCodeLimited, type DevicesApi, type PairCodeResult, type PairKind, type RemoteDevice, type RemoteStatus, type RevokeResult } from "../design/contract/devices";
+import { ApiError, run } from "./cli";
 import { isDesktop } from "./desktop";
-import { viewed } from "./settings";
+import { asScreenError, viewed } from "./settings";
 
 /** How long a pairing code lives, in seconds (Spec 30 section 12.7). */
 export const PAIR_TTL_SECONDS = 300;
@@ -18,20 +18,41 @@ export const remoteDevices = async (): Promise<RemoteDevice[]> => (await run<{ i
  * and the desktop app get a code of the scope `operator` (`--scope operator`); a phone one of the scope `mobile`. */
 export const remotePair = async (kind: PairKind = "phone"): Promise<PairCodeResult> => {
   const scope = kind === "phone" ? [] : ["--scope", "operator"];
-  const result = await run<PairCodeResult>(["remote", "pair", "--ttl", PAIR_TTL_SECONDS, ...scope]);
-  return { ...result, kind, scope: kind === "phone" ? "mobile" : "operator" };
+  try {
+    const result = await run<PairCodeResult>(["remote", "pair", "--ttl", PAIR_TTL_SECONDS, ...scope]);
+    return { ...result, kind, scope: kind === "phone" ? "mobile" : "operator" };
+  } catch (error) {
+    throw pairError(error);
+  }
 };
+
+/** `remote pair` makes a few codes a minute at most: its `PAIR_RATE_LIMITED` refusal, with the seconds to wait. */
+export function pairError(error: unknown): unknown {
+  if (error instanceof ApiError && error.kind === "PAIR_RATE_LIMITED") {
+    const wait = /try again in (\d+) s/.exec(error.message);
+    return new PairCodeLimited(error.message, wait ? Number(wait[1]) : 60);
+  }
+  return error;
+}
+
+/** `vth remote rename ID --name NAME` (vt.remote.rename.v1): the device row as it is now. */
+export const remoteRename = (id: string, name: string) => run<RemoteDevice>(["remote", "rename", id, "--name", name]);
 
 /** `vth remote revoke ID` (vt.remote.revoke.v1). */
 export const remoteRevoke = (id: string) => run<RevokeResult>(["remote", "revoke", id]);
 
 /** The calls of the screen's contract, over the four commands; a failure reaches the screen with the CLI's message. A
  * command cannot be cancelled, so the screen's abort signal only stops it from using the answer. */
-export const devicesApi: Pick<DevicesApi, "status" | "devices" | "createCode" | "revoke"> = {
+export const devicesApi: DevicesApi = {
   status: () => viewed(remoteStatus, "remote status"),
   devices: () => viewed(remoteDevices, "remote devices"),
-  createCode: (kind) => viewed(() => remotePair(kind), "remote pair"),
+  // The wait of a rate-limited pairing reaches the screen as it is: the screen counts it down.
+  createCode: (kind) =>
+    remotePair(kind).catch((error: unknown) => {
+      throw error instanceof PairCodeLimited ? error : asScreenError(error, "remote pair");
+    }),
   revoke: (id) => viewed(() => remoteRevoke(id), "remote revoke"),
+  rename: (id, name) => viewed(() => remoteRename(id, name), "remote rename"),
 };
 
 // -- this desktop app as a remote of a main (DIST-07) --------------------------------------------------------------

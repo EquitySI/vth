@@ -39,7 +39,9 @@ export function colonGroups(hex: string | null): string {
   return (plain.match(/.{1,2}/g) ?? []).join(":");
 }
 
-/** The main's states, in the design's words. A worker that did not answer is offline: unverifiable, never missing. */
+/** The main's states, in the design's words. A worker that did not answer is offline: unverifiable, never missing.
+ * The main's 30 s check (`vth serve`) says `reconnecting` while a worker that answered misses its tries, and
+ * `checking` while it asks one that did not. */
 export function workerState(node: Pick<NodeRow, "state" | "revoked">): WorkerState {
   if (node.revoked || node.state === "revoked") {
     return "revoked";
@@ -47,6 +49,8 @@ export function workerState(node: Pick<NodeRow, "state" | "revoked">): WorkerSta
   switch (node.state) {
     case "connected":
       return "connected";
+    case "reconnecting":
+      return "reconnecting";
     case "incompatible":
       return "incompatible";
     case "unverifiable":
@@ -54,6 +58,21 @@ export function workerState(node: Pick<NodeRow, "state" | "revoked">): WorkerSta
     default:
       return "checking";
   }
+}
+
+/** The try a reconnecting worker is at, from the check's reason: "no answer to try 2 of 5: ...". */
+export function reconnectOf(reason: string | null): Worker["reconnect"] {
+  const found = /\btry (\d+) of (\d+)/.exec(reason ?? "");
+  return found ? { attempt: Number(found[1]), of: Number(found[2]) } : null;
+}
+
+/** The state's reason in words: a reconnect says its try, never the transport's error alone. */
+function reasonOf(node: NodeRow, state: WorkerState): string {
+  const reconnect = state === "reconnecting" ? reconnectOf(node.reason) : null;
+  if (reconnect) {
+    return `no answer: try ${reconnect.attempt} of ${reconnect.of}`;
+  }
+  return node.reason ?? STATE_REASON[state];
 }
 
 const STATE_REASON: Readonly<Record<WorkerState, string>> = {
@@ -93,6 +112,12 @@ export function skewOf(node: Pick<NodeRow, "reason" | "protocol">, state: Worker
   return { side, needs: { min: range?.[1] ?? NOT_AVAILABLE, max: range?.[2] ?? NOT_AVAILABLE } };
 }
 
+/** The node protocol a refused worker speaks, from the reason: "the worker speaks node protocol 2 and ...". */
+export function peerProtocolOf(reason: string | null): number | null {
+  const found = /speaks node protocol (\d+)/.exec(reason ?? "");
+  return found ? Number(found[1]) : null;
+}
+
 /** The spool a worker reported, as the screens draw it; null when it holds no result. */
 export function spoolOf(report: ReadyReport | null): Worker["spool"] {
   const spool = report?.spool;
@@ -102,28 +127,41 @@ export function spoolOf(report: ReadyReport | null): Worker["spool"] {
   return { results: spool.waiting, bytes: spool.full ? Math.max(spool.bytes, spool.cap_bytes) : spool.bytes, cap_bytes: spool.cap_bytes };
 }
 
-/** One worker of `nodes list` (or `nodes status`), with what its jobs and its last report say. */
+/** The spool the main kept from the worker's last good report (`nodes list`); null when it held no result. */
+export function keptSpoolOf(spool: NodeRow["spool"]): Worker["spool"] {
+  if (!spool || spool.count === 0) {
+    return null;
+  }
+  return { results: spool.count, bytes: spool.bytes, cap_bytes: spool.cap };
+}
+
+/** One worker of `nodes list` (or `nodes status`), with what its jobs and its last report say. The facts are those of
+ * its last good ready report, as of `last_ready_at`: current only while it answers. */
 export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyReport | null = null): Worker {
   const state = workerState(node);
   const answered = report ?? node.report ?? null;
+  const kept = node.facts ?? null;
   const open = jobs.filter((job) => job.worker_id === node.id && OPEN_STATES.includes(job.state));
   const silent = open.filter((job) => job.dispatch?.unverifiable_since || job.health === "unverifiable");
+  const range = answered?.protocol_range ? { min: answered.protocol_range[0], max: answered.protocol_range[1] } : null;
   return {
     id: node.id,
     name: node.name,
     url: node.url.replace(/^https?:\/\//, ""),
     state,
-    reason: node.reason ?? STATE_REASON[state],
+    reason: reasonOf(node, state),
     last_verified: node.verified,
     facts: {
-      version: node.version,
-      protocol: node.protocol > 0 ? { min: node.protocol, max: node.protocol } : null,
-      os: null,
-      datasets: answered?.datasets ? answered.datasets.length : null,
-      plugins: answered?.plugins ? answered.plugins.length : null,
+      version: answered?.version ?? kept?.version ?? node.version,
+      protocol: range ?? kept?.protocol ?? (node.protocol > 0 ? { min: node.protocol, max: node.protocol } : null),
+      os: kept?.os ?? node.os ?? null,
+      datasets: answered?.datasets ? answered.datasets.length : (kept?.datasets ?? null),
+      plugins: answered?.plugins ? answered.plugins.length : (kept?.plugins ?? null),
     },
-    facts_current: state === "connected",
-    load: state === "connected" ? { running: jobs.filter((job) => job.worker_id === node.id && OPEN_STATES.includes(job.state)).length, capacity: null } : null,
+    facts_current: answered !== null ? state === "connected" : (node.facts_current ?? state === "connected"),
+    facts_at: node.last_ready_at ?? null,
+    reconnect: state === "reconnecting" ? reconnectOf(node.reason) : null,
+    load: state === "connected" ? { running: open.length, capacity: node.capacity ?? null } : null,
     scope: "worker",
     fingerprint: colonGroups(node.fingerprint),
     paired_at: node.added,
@@ -131,7 +169,7 @@ export function workerOf(node: NodeRow, jobs: readonly JobRow[], report: ReadyRe
     revoked_at: node.revoked_at,
     revoked_by: null,
     skew: skewOf(node, state),
-    spool: spoolOf(answered),
+    spool: answered ? spoolOf(answered) : keptSpoolOf(node.spool),
     missed: Math.max(0, ...silent.map((job) => job.dispatch?.missed ?? 0)),
     unverifiable_jobs: silent.length,
     unconfirmed_stops: open.filter((job) => job.dispatch?.stop === "stop_unknown").length,
@@ -280,7 +318,23 @@ export function jobOf(row: JobRow, chain: readonly JobRow[] = [row]): Job {
   };
 }
 
-/** The page of one job. The log tail, the result's hash and the import time are not in `jobs show` yet. */
+/** The most starts the main makes of a job on its worker (`job_log.MAX_STARTS`). */
+export const MAX_STARTS = 3;
+
+/** The starts of a job placed on a worker; null for a job of the main, which is never started again. */
+export function startsOf(row: Pick<JobRow, "worker_id" | "starts" | "failed_starts">): JobDetail["starts"] {
+  if (row.worker_id === null || row.starts === undefined) {
+    return null;
+  }
+  return { count: row.starts, failed: row.failed_starts ?? 0, max: MAX_STARTS };
+}
+
+/** The error's last lines: the log lines marked as errors, at most the last 5. */
+function lastErrorLines(row: JobRow): string[] {
+  return (row.log ?? []).filter((line) => line.error).slice(-5).map((line) => line.text);
+}
+
+/** The page of one job, with what `jobs show --log` adds: its log tail, the result's hash and import time, its starts. */
 export function detailOf(
   row: JobRow,
   chain: readonly JobRow[],
@@ -297,9 +351,12 @@ export function detailOf(
     attempt_names: names,
     heartbeat_at: row.heartbeat,
     heartbeat_window_s: row.worker_id ? LOST_SECONDS : STALE_SECONDS,
-    result: row.result_ref ? { run_id: row.result_ref, hash: NOT_AVAILABLE, hash_ok: true, imported_at: row.finished ?? row.created } : null,
-    error: row.error ? { message: row.error.message ? `${row.error.code}: ${row.error.message}` : row.error.code, last_lines: [] } : null,
-    log: [],
+    result: row.result_ref
+      ? { run_id: row.result_ref, hash: row.result_sha256 ?? NOT_AVAILABLE, hash_ok: Boolean(row.result_sha256), imported_at: row.imported_at ?? row.finished ?? row.created }
+      : null,
+    error: row.error ? { message: row.error.message ? `${row.error.code}: ${row.error.message}` : row.error.code, last_lines: lastErrorLines(row) } : null,
+    log: (row.log ?? []).map((line) => ({ at: line.at, text: line.text, error: line.error })),
+    starts: startsOf(row),
     retryable: viewed.from === "main" && RETRYABLE.has(row.command) && row.argv !== null,
     viewed_from: viewed,
     missed: row.dispatch?.missed ?? 0,

@@ -1,6 +1,6 @@
 import type { ScreenState } from "../../design/contract/common";
 import type { Job, MainLink, MainNode, ReadyDataset, ReadyPlugin, Worker, WorkerReady } from "../../design/contract/workers";
-import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Notice, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
+import { Badge, Button, Card, CopyCode, DenseTable, EmptyState, KeyValue, Meter, Notice, Screen, Skeleton, Stack, StatusChip, Text, type DenseColumn } from "../../design/primitives";
 import { JobStateChip, WorkerStateChip } from "./parts";
 import { formatBytes } from "../datasets/format";
 import { useNow } from "../shared/clock";
@@ -8,12 +8,29 @@ import { formatAgo, formatDateTime, plural } from "../shared/format";
 import type { WorkerAsk } from "./ask";
 import { DATASET_MATCH, PLUGIN_MATCH, attemptText, datasetNote, installsOf, jobDuration, readyCounts, shortHash, type WorkerDetailData } from "./detail";
 import { WorkerAskDialog } from "./WorkerAskDialog";
-import { MAIN_IS, ONLY_AT_MAIN, SPOOL_FULL, UNVERIFIABLE, UPDATE_COMMAND, canManage, canRevoke, lastVerifiedText, loadWord, skewText, spoolFull, spoolText } from "./workers";
+import {
+  MAIN_IS,
+  ONLY_AT_MAIN,
+  SPOOL_FULL,
+  UNVERIFIABLE,
+  UPDATE_COMMAND,
+  canManage,
+  canRevoke,
+  factsAsOf,
+  lastVerifiedText,
+  loadWord,
+  protocolWords,
+  reconnectText,
+  skewText,
+  skewWhy,
+  spoolFull,
+  versionWords,
+} from "./workers";
 
 // The page of one worker (UX-10, PC): its state and the reason, what the main knows of it, what it has ready (datasets
 // with their content hash, plugins with their versions, compared with the main) and its jobs. Offline, its readiness is
-// what it was at the last check, greyed and dated. Revoked, the page reads only. A remote sees it all with no Rename and
-// no Revoke. A pure view.
+// what it was at the last check, greyed and dated; its facts and spool too, as of the last good report. Revoked, the page
+// reads only. A remote sees it all with no Rename and no Revoke. A pure view.
 
 export interface WorkerDetailViewProps {
   state: ScreenState<WorkerDetailData>;
@@ -82,8 +99,9 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
     canManage(viewed) ? <Button variant="secondary" label="Add worker" icon="plus" onPress={props.onAdd} /> : null
   ) : (
     <Stack direction="row" gap={2}>
-      <Button variant="secondary" label="Check now" icon="refresh" busy={props.checking} onPress={props.onCheck} />
-      {manage ? <Button variant="danger" label="Revoke" icon="close" onPress={props.onRevoke} popup="dialog" /> : null}
+      {manage ? <Button variant="secondary" label="Rename" icon="edit" onPress={props.onRename} popup="dialog" mainOnly /> : null}
+      <Button variant="secondary" label="Check now" icon="refresh" kind="read" needsMain busy={props.checking} onPress={props.onCheck} />
+      {manage ? <Button variant="danger" label="Revoke" icon="close" onPress={props.onRevoke} popup="dialog" mainOnly /> : null}
     </Stack>
   );
   return (
@@ -96,6 +114,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
         ) : null}
         <Stack direction="row" gap={2} align="center" wrap>
           <WorkerStateChip state={worker.state} />
+          {reconnectText(worker) ? <Badge label={reconnectText(worker) ?? ""} tone="info" icon="refresh" quiet /> : null}
           <Text>{worker.reason}</Text>
           <Text tone="muted" size="sm">{`Last verified ${lastVerifiedText(worker.last_verified, now)}`}</Text>
         </Stack>
@@ -107,7 +126,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
         {skew && worker.skew ? (
           <Notice tone="danger" title={skew}>
             <Stack gap={2}>
-              <Text>{`${worker.name} runs ${worker.facts.version ?? UNVERIFIABLE}; this main runs ${data.list.main.version} and accepts ${data.list.main.accepts.min} to ${data.list.main.accepts.max}. No job is placed on it until the versions overlap.`}</Text>
+              <Text>{skewWhy(worker, data.list.main)}</Text>
               <Text weight="medium">{worker.skew.side === "worker" ? `Next: at ${worker.name}'s own console` : `Next: at ${data.list.main.name}'s own console, the main`}</Text>
               <CopyCode label="Update command" value={UPDATE_COMMAND} copied={props.copied === UPDATE_COMMAND} onCopy={() => props.onCopy(UPDATE_COMMAND)} />
               <Text tone="muted" size="sm">Then Check now: the main reads its version again.</Text>
@@ -124,14 +143,10 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
             {`${worker.name} did not confirm a cancel. The job may still run there. Open the job to check again or to mark it lost.`}
           </Notice>
         ) : null}
-        {spool ? (
-          <Notice tone={spoolFull(spool) ? "warning" : "info"} title={spoolFull(spool) ? SPOOL_FULL : "Results wait on the worker"}>
-            {`${worker.name} finished jobs while the main was away: ${spoolText(spool)}. They are sent when the main reaches it again: the main checks each hash and imports them into its runs.`}
-          </Notice>
-        ) : null}
+        {spool && !revoked ? <Spool name={worker.name} spool={spool} asOf={worker.spool ? factsAsOf(worker, now) : null} /> : null}
         {!manage && !revoked && viewed.from === "remote" ? (
           <Text tone="muted" size="sm">
-            {`Revoke: ${ONLY_AT_MAIN}`}
+            {`Rename and Revoke: ${ONLY_AT_MAIN}`}
           </Text>
         ) : null}
         <Card title="Facts">
@@ -139,8 +154,8 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
             items={[
               { label: "Address", value: worker.url, mono: true },
               { label: "Node id", value: worker.id, mono: true },
-              { label: "Version", value: worker.facts.version ?? UNVERIFIABLE, mono: true },
-              { label: "Protocol", value: worker.facts.protocol ? `${worker.facts.protocol.min} to ${worker.facts.protocol.max}` : worker.state === "checking" ? "unchecked" : UNVERIFIABLE },
+              { label: "Version", value: versionWords(worker.facts.version, data.list.main.version) ?? (worker.state === "checking" ? "unchecked" : UNVERIFIABLE) },
+              { label: "Protocol", value: worker.facts.protocol ? `speaks ${protocolWords(worker.facts.protocol)}` : worker.state === "checking" ? "unchecked" : UNVERIFIABLE },
               { label: "OS", value: worker.facts.os ?? (worker.state === "checking" ? "unchecked" : UNVERIFIABLE) },
               { label: "Load", value: loadWord(worker) },
               { label: "Paired", value: formatDateTime(worker.paired_at) },
@@ -150,7 +165,9 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
             ]}
           />
           {!worker.facts_current && !revoked && worker.state !== "checking" && worker.state !== "incompatible" ? (
-            <Text tone="muted" size="sm">{`These facts are as of ${lastVerifiedText(worker.last_verified, now)}: unverifiable now.`}</Text>
+            <Text tone="muted" size="sm">
+              {`These facts are ${factsAsOf(worker, now) ?? `as of ${lastVerifiedText(worker.last_verified, now)}`}, its last good check: unverifiable now.`}
+            </Text>
           ) : null}
         </Card>
         <Readiness ready={data.ready} worker={worker} copied={props.copied} onCopy={props.onCopy} />
@@ -159,7 +176,7 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
       <WorkerAskDialog
         ask={props.ask}
         worker={worker}
-        taken={[data.list.main.name, ...data.list.workers.filter((one) => one.id !== worker.id).map((one) => one.name)]}
+        taken={[data.list.main.name, ...data.list.workers.filter((one) => one.id !== worker.id && one.state !== "revoked").map((one) => one.name)]}
         running={data.jobs.filter((one) => one.state === "running").length}
         busy={props.askBusy}
         onName={props.onAskName}
@@ -168,6 +185,28 @@ function WorkerPage(props: WorkerDetailViewProps & { data: WorkerDetailData; wor
         onClose={props.onAskClose}
       />
     </Screen>
+  );
+}
+
+/** The result spool a worker reported: what waits, the meter against its cap, and full when it takes no new job. */
+function Spool({ name, spool, asOf }: { name: string; spool: NonNullable<Worker["spool"]>; asOf: string | null }) {
+  const full = spoolFull(spool);
+  const size = `${formatBytes(spool.bytes)} of ${formatBytes(spool.cap_bytes)}`;
+  return (
+    <Card title="Result spool">
+      <Stack gap={2}>
+        {full ? (
+          <Notice tone="warning" title={SPOOL_FULL}>
+            {`${name} finished jobs while the main was away and its spool is full. It takes jobs again once the main has imported them and there is room.`}
+          </Notice>
+        ) : null}
+        <Text weight="medium">{`${plural(spool.results, "result")} waiting (${size} spool)${asOf ? `, ${asOf}` : ""}`}</Text>
+        <Meter label={`Spool of ${name}`} value={spool.bytes} max={spool.cap_bytes} text={size} />
+        <Text tone="muted" size="sm">
+          {`${name} keeps the results of jobs it finished while the main was away in a bounded spool. They are sent when the main reaches it again: the main checks each hash and imports them into its runs.`}
+        </Text>
+      </Stack>
+    </Card>
   );
 }
 
@@ -275,9 +314,9 @@ function MainPage(props: WorkerDetailViewProps & { main: MainNode; jobs: Job[]; 
               { label: "Address", value: main.url, mono: true },
               { label: "Node id", value: main.id, mono: true },
               { label: "Version", value: main.version, mono: true },
-              { label: "Protocol", value: `${main.protocol.min} to ${main.protocol.max}` },
+              { label: "Protocol", value: `speaks ${protocolWords(main.protocol)}` },
               { label: "OS", value: main.os },
-              { label: "Accepts workers", value: `protocol ${main.accepts.min} to ${main.accepts.max}` },
+              { label: "Accepts workers", value: `that speak ${protocolWords(main.accepts)}` },
               { label: "Datasets", value: `${main.datasets}, the source of truth` },
               { label: "Plugins", value: `${main.plugins}, the source of truth` },
             ]}

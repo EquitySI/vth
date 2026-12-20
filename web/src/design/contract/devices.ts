@@ -54,6 +54,8 @@ export interface RemoteDevice {
   revoked_at: IsoTime | null;
   /** `last_seen` plus 90 days, or null for a revoked device. */
   idle_expires: IsoTime | null;
+  /** A revoked device that dialed in again with its old token and was refused, and when. */
+  refused_at?: IsoTime | null | undefined;
 }
 
 /** `vth remote pair --ttl 300` (vt.remote.pair.v2). */
@@ -137,9 +139,7 @@ export interface DevicesApi {
   createCode(kind?: PairKind, signal?: AbortSignal): Promise<PairCodeResult>;
   /** ["remote", "revoke", ID] */
   revoke(id: string, signal?: AbortSignal): Promise<RevokeResult>;
-  // GAP: no command renames a device. Spec 30 section 5.6 has remote pair, devices, revoke and status
-  // only; the Devices screen offers Rename, so it needs ["remote", "rename", ID, "--name", NAME]
-  // (vt.remote.rename.v1) answering the changed device row.
+  /** ["remote", "rename", ID, "--name", NAME] (vt.remote.rename.v1): answers the changed device row. */
   rename(id: string, name: string, signal?: AbortSignal): Promise<RemoteDevice>;
 }
 

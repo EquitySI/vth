@@ -5,6 +5,7 @@ import {
   Dialog,
   Grid,
   KeyValue,
+  Notice,
   Stack,
   Text,
   TextField,
@@ -18,6 +19,7 @@ import {
   ONLY_AT_MAIN,
   PLATFORM_WORDS,
   SCOPE_WORDS,
+  refusedLine,
   idleExpiresIn,
   nameProblem,
   readOnly,
@@ -136,8 +138,14 @@ function Detail(props: DevicesViewProps & { device: RemoteDevice }) {
             device.revoked
               ? { label: "Revoked", value: device.revoked_at ? formatAgo(device.revoked_at, now) : "yes" }
               : { label: "Idle limit", value: days === null ? "-" : `revoked in ${plural(days, "day")} if it stays idle` },
+            ...(device.revoked && device.refused_at ? [{ label: "Refused", value: `${formatAgo(device.refused_at, now)}, when it dialed in with its old token` }] : []),
           ]}
         />
+        {device.revoked && device.refused_at ? (
+          <Notice tone="warning" icon="lock" title={`${device.name} dialed in ${formatAgo(device.refused_at, now)} and was refused`}>
+            {`It was told: ${refusedLine(device)} Nothing it sends is taken.`}
+          </Notice>
+        ) : null}
         <Grid min={220} gap={3}>
           <AllowList label="May" items={words.may} />
           <AllowList label="Never" items={words.never} refused />

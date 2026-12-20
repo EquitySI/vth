@@ -1,3 +1,5 @@
+import { useTicker } from "../devices/useTicker";
+import { NowProvider } from "../shared/clock";
 import { useReducer, useState } from "react";
 import type { WorkersApi } from "../../design/contract/workers";
 import { toErrorView, useResource } from "../shared/resource";
@@ -34,6 +36,7 @@ export async function loadDetail(api: WorkersApi, id: string, signal?: AbortSign
 }
 
 export function WorkerDetail({ api, id, now, refreshMs, copy, onOpenJob, onAdd, onWorkers }: WorkerDetailProps) {
+  const clock = useTicker(now);
   const resource = useResource<WorkerDetailData>((signal) => loadDetail(api, id, signal), { now, ...(refreshMs ? { refreshMs } : {}) });
   const [ask, dispatch] = useReducer(askReducer, null);
   const link = useMainLink(resource, resource.state.data?.list.main.name ?? "the main", now);
@@ -55,6 +58,7 @@ export function WorkerDetail({ api, id, now, refreshMs, copy, onOpenJob, onAdd, 
   };
 
   return (
+    <NowProvider now={clock}>
     <WorkerDetailView
       state={resource.state}
       link={link}
@@ -76,5 +80,6 @@ export function WorkerDetail({ api, id, now, refreshMs, copy, onOpenJob, onAdd, 
       onWorkers={onWorkers}
       onRetry={resource.retry}
     />
+    </NowProvider>
   );
 }
