@@ -72,6 +72,8 @@ export interface PeriodRunsFilter {
   alpha?: string | undefined;
   dataset?: string | undefined;
   profile?: string | undefined;
+  /** Text in the run's id, alpha, dataset or profile (`--query`). */
+  query?: string | undefined;
   state?: string | undefined;
   kind?: string | undefined;
   sort?: string | undefined;
@@ -84,7 +86,7 @@ export interface PeriodRunsFilter {
 export const runsInPeriod = (f: PeriodRunsFilter, b: PeriodBounds) =>
   run<{ total: number; page: number; page_size: number; items: RunRow[] }>([
     "runs", "list",
-    ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("profile", f.profile), ...opt("state", f.state), ...opt("kind", f.kind),
+    ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("profile", f.profile), ...opt("state", f.state), ...opt("kind", f.kind), ...opt("query", f.query),
     ...opt("sort", f.sort), ...(f.desc === false ? ["--asc"] : []), ...opt("page", f.page), ...opt("page-size", f.page_size),
     ...bounds(b),
   ]);

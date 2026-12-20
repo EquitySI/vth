@@ -5,13 +5,14 @@ import type { OptimizeState } from "../../design/contract/optimize";
 import type { Period } from "../../design/contract/researchHome";
 import { guard } from "../runs/client";
 import { numberOrNull, splitOf } from "./client";
-import { shownRows } from "./list";
+import { shownRows, sortsByFigure } from "./list";
 import { trialOf } from "./trials";
 import type { OptimizeListApi, OptimizeListPage, OptimizeRunRow, TrialMetrics } from "./types";
 
 // The list of optimizations over the commands: `runs list --kind optimization` with the bounds of the Research period
 // (the newest OPTIMIZE_LIST_CAP of them), then, for the rows of the page that finished, the best trial of each
-// (`runs steps ID --sort rank --page-size 1`) for its figures. Search, sort and page are done here, on what was read.
+// (`runs steps ID --sort rank --page-size 1`) for its figures. Search, sort and page are done here, on what was read; a
+// sort by a figure of the best trial uses the stored objective until the page's figures are read.
 
 const STATES: readonly string[] = ["running", "succeeded", "failed", "cancelled"];
 /** How many best trials are read at once. */
@@ -77,7 +78,9 @@ export function createOptimizeListApi(period: Period, now: () => number = Date.n
         const alphas = [...new Set(rows.map((row) => row.alpha).filter((name) => name !== ""))].sort();
         const shown = shownRows(query.alpha ? rows.filter((row) => row.alpha === query.alpha) : rows, query);
         const first = (query.page - 1) * query.page_size;
-        const items = await withBestFigures(shown.slice(first, first + query.page_size), signal);
+        const read = await withBestFigures(shown.slice(first, first + query.page_size), signal);
+        // A sort by a figure orders the page again by the figures its rows now have.
+        const items = sortsByFigure(query) ? shownRows(read, query) : read;
         const bounded = bounds.since !== null || bounds.until !== null;
         const store = answer.total === 0 && bounded ? (await runsInPeriod({ kind: "optimization", page_size: 1 }, { since: null, until: null })).total : null;
         return {

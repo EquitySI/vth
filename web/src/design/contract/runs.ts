@@ -59,6 +59,16 @@ export interface Run {
   // `book` set". The design reads the book's name and leg count here; a book run's `alpha`, `dataset`
   // and `profile` hold the book name and the legs' datasets and profiles joined with " + ".
   book: { name: string; legs: number } | null;
+  /** The worker a main sent the run to and the job that brought it back (`runs show`'s `ran_on`); left out or
+   * null for a run the main ran itself. */
+  ran_on?: RanOn | null | undefined;
+}
+
+export interface RanOn {
+  worker_id: string;
+  /** The worker's name, or its id when the main no longer holds it. */
+  name: string;
+  job_id: string;
 }
 
 export interface RunsPage {

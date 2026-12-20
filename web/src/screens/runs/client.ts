@@ -18,6 +18,7 @@ import type {
   StepsPage,
   TradeRow,
   TradesPage,
+  RanOn,
 } from "../../design/contract/runs";
 
 // The design's `RunsApi` over the calls of `web/src/api/runs.ts`: what the Runs list and the run detail ask, in the
@@ -90,7 +91,13 @@ export function runOf(row: RunRow): Run {
     events: events(row.events),
     progress: typeof row.progress === "number" ? row.progress : null,
     book: row.book ?? null,
+    ...(row.ran_on ? { ran_on: ranOnOf(row.ran_on) } : {}),
   };
+}
+
+/** Where a worker ran the run: `ran_on` of `runs list` and `runs show`; a worker with no name is named by its id. */
+function ranOnOf(ran: NonNullable<RunRow["ran_on"]>): RanOn {
+  return { worker_id: ran.worker_id, name: ran.name || ran.worker_id, job_id: ran.job_id };
 }
 
 type Column = (string | number | null)[];
@@ -195,6 +202,7 @@ export function createRunsApi(): RunsApi {
           ...(filters.profile ? { profile: filters.profile } : {}),
           ...(filters.state ? { state: filters.state } : {}),
           ...(filters.kind ? { kind: filters.kind } : {}),
+          ...(filters.query ? { query: filters.query } : {}),
           sort: SERVER_SORTS.includes(sort.key) ? sort.key : "created",
           desc: !sort.asc,
           page: query.page,

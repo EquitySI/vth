@@ -71,6 +71,8 @@ export const research: Readonly<Record<string, string>> = {
   "In-sample only: there are no test columns because the split is off.": "Chỉ in-sample: không có cột test vì đã tắt chia tập.",
   "No trial is stored yet": "Chưa lưu trial nào",
   "The trials are stored when the search ends: they appear here then, ranked.": "Các trial được lưu khi lượt tìm kết thúc: lúc đó chúng hiện ở đây, đã xếp hạng.",
+  "No trial has finished yet": "Chưa có trial nào xong",
+  "Each trial appears here as it finishes; the ranking comes when the search ends.": "Mỗi trial hiện ở đây ngay khi xong; bảng xếp hạng có khi lượt tìm kết thúc.",
   "No trials": "Không có trial",
   "This optimization stored no trial.": "Lượt tối ưu này không lưu trial nào.",
   "No trials match": "Không có trial nào khớp",

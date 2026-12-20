@@ -56,6 +56,7 @@ export function withRunsPeriod(api: RunsApi, period: Period, now: () => number =
             ...(filters.profile ? { profile: filters.profile } : {}),
             ...(filters.state ? { state: filters.state } : {}),
             ...(filters.kind ? { kind: filters.kind } : {}),
+            ...(filters.query ? { query: filters.query } : {}),
             sort: SERVER_SORTS.includes(sort.key) ? sort.key : "created",
             desc: !sort.asc,
             page: query.page,

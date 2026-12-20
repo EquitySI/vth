@@ -49,6 +49,12 @@ export function OptimizeRun({ api, id, now, onNavigate, readTrials = READ_TRIALS
       const view = await api.show(id, signal);
       const updated = finishedWhileOpen.current || (going && view.state !== "running");
       finishedWhileOpen.current = false;
+      if (view.state === "running") {
+        // The trials it has finished so far, unranked, read again with the run; a read that fails leaves the list empty.
+        const answer = await readTrials(id).catch(() => null);
+        const trials = answer ? answer.steps.map((raw) => trialOf(raw, id)) : [];
+        return modelOf(view, trials, updated);
+      }
       if (view.state !== "succeeded") {
         return modelOf(view, [], updated);
       }

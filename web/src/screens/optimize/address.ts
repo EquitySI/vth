@@ -4,9 +4,13 @@ import type { OptimizeListQuery } from "./types";
 // stays as it is) and one run at /research/optimize/:id. An optimization starts in its alpha's Optimize tab; the old form
 // address /research/optimize/new leads there.
 
-export const LIST_SORT_KEYS = ["started", "id", "alpha", "trials", "state", "objective_test", "objective_train"] as const;
+export const LIST_SORT_KEYS = [
+  "started", "id", "alpha", "trials", "state", "objective_test", "objective_train",
+  "sharpe_ratio", "total_return", "max_drawdown", "win_rate", "train_sharpe_ratio",
+] as const;
 export const LIST_PAGE_SIZES = [20, 50, 100] as const;
-export const DEFAULT_LIST_SORT = { key: "started", asc: false } as const;
+/** The list opens with the best test Sharpe ratio first: the run that held up best on bars its search did not see. */
+export const DEFAULT_LIST_SORT = { key: "sharpe_ratio", asc: false } as const;
 
 /** The keys of the list in the address; the period's own keys (`period`, `from`, `to`) are left as they are. */
 export const LIST_KEYS = ["alpha", "q", "sort", "dir", "page", "size"] as const;

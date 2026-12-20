@@ -12,6 +12,8 @@ export const COMPARE_LIMIT = LIMIT_WIDE;
 export const PHONE_COMPARE_LIMIT = LIMIT_PHONE;
 export const MIN_COMPARE = 2;
 export const PAGE_SIZE = 20;
+/** The page sizes the footer of the list offers. */
+export const PAGE_SIZES: readonly number[] = [10, 20, 50, 100];
 
 export const NO_FILTERS: RunsFilters = { alpha: null, dataset: null, profile: null, kind: null, state: null, query: null };
 export const DEFAULT_SORT: RunsSort = { key: "created", asc: false };
@@ -35,6 +37,8 @@ export interface RunsLocal {
   moreFailed: boolean;
   /** The filters of a narrow list are open. */
   filtersOpen: boolean;
+  /** The one run the delete dialog asks about (its row menu); null: the picked runs. */
+  deleteIds: string[] | null;
 }
 
 export function initialLocal(overrides: Partial<RunsQuery> = {}): RunsLocal {
@@ -50,6 +54,7 @@ export function initialLocal(overrides: Partial<RunsQuery> = {}): RunsLocal {
     loadingMore: false,
     moreFailed: false,
     filtersOpen: false,
+    deleteIds: null,
   };
 }
 
@@ -59,8 +64,10 @@ export type RunsAction =
   | { type: "sortColumn"; key: string }
   | { type: "sortBy"; sort: RunsSort }
   | { type: "page"; page: number }
+  | { type: "pageSize"; size: number }
+  | { type: "askDeleteOf"; id: string }
   /** The view the address asks for: after Back, Forward or a link. */
-  | { type: "restore"; place: Pick<RunsQuery, "filters" | "sort" | "page"> }
+  | { type: "restore"; place: Pick<RunsQuery, "filters" | "sort" | "page"> & Partial<Pick<RunsQuery, "page_size">> }
   | { type: "toggle"; id: string; /** How many runs Compare takes on this device; the PC's 6 when left out. */ limit?: number }
   | { type: "clearSelection" }
   | { type: "startSelect" }
@@ -102,6 +109,8 @@ export function runsReducer(local: RunsLocal, action: RunsAction): RunsLocal {
       return { ...local, pages: 1, query: { ...local.query, page: 1, sort: action.sort } };
     case "page":
       return { ...local, pages: 1, query: { ...local.query, page: Math.max(1, action.page) } };
+    case "pageSize":
+      return { ...local, pages: 1, query: { ...local.query, page: 1, page_size: action.size } };
     case "restore":
       return { ...local, pages: 1, query: { ...local.query, ...action.place } };
     case "toggle": {
@@ -129,9 +138,11 @@ export function runsReducer(local: RunsLocal, action: RunsAction): RunsLocal {
     case "dismissNote":
       return { ...local, dropped: 0 };
     case "askDelete":
-      return local.selected.length === 0 ? local : { ...local, confirmDelete: true };
+      return local.selected.length === 0 ? local : { ...local, confirmDelete: true, deleteIds: null };
+    case "askDeleteOf":
+      return { ...local, confirmDelete: true, deleteIds: [action.id] };
     case "cancelDelete":
-      return { ...local, confirmDelete: false, deleting: false };
+      return { ...local, confirmDelete: false, deleting: false, deleteIds: null };
     case "deleting":
       return { ...local, deleting: true };
     case "deleted":
@@ -139,6 +150,7 @@ export function runsReducer(local: RunsLocal, action: RunsAction): RunsLocal {
         ...local,
         confirmDelete: false,
         deleting: false,
+        deleteIds: null,
         selected: local.selected.filter((id) => !action.ids.includes(id)),
         openId: action.ids.includes(local.openId ?? "") ? null : local.openId,
       };

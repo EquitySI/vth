@@ -10,7 +10,7 @@ export interface RunModel {
   view: OptimizeView;
   /** The optimization finished while the screen was open: its result is marked Updated. */
   updated: boolean;
-  /** The trials, best first; none while it runs (they are stored when the search ends). */
+  /** The trials, best first; while it runs, the ones it has finished so far, unranked. */
   trials: Trial[];
   /** The run has more trials than were read. */
   more: number;

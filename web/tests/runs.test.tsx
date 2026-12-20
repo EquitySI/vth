@@ -75,7 +75,8 @@ const transport: Transport = {
       const page = Number(flag(argv, "--page") ?? 1);
       const alpha = flag(argv, "--alpha");
       const state = flag(argv, "--state");
-      const rows = pc.rows.filter((row) => (!alpha || row.alpha === alpha) && (!state || row.state === state));
+      const query = flag(argv, "--query");
+      const rows = pc.rows.filter((row) => (!alpha || row.alpha === alpha) && (!state || row.state === state) && (!query || `${row.id} ${row.alpha}`.includes(query)));
       return ok({ total: rows.length, page, page_size: size, items: rows.slice((page - 1) * size, page * size) });
     }
     if (argv[0] === "alphas" && argv[1] === "list") return ok({ items: [{ name: "mom_demo" }, { name: "rev_demo" }] });
@@ -131,14 +132,20 @@ function open(address = "/research/runs", rows: Pc["rows"] = [run("r_aaaaaaaa"),
 /** The text of a cell with its non-breaking spaces as plain ones. */
 const text = (value: string | null) => (value ?? "").replace(/[\u00a0\u202f]/g, " ");
 const address = () => screen.getByTestId("address").textContent;
-const table = () => screen.findByRole("region", { name: "Runs" });
-const rowOf = async (id: string) => within(await table()).getByText(id, { selector: "span, p, div" }).closest("tr") as HTMLElement;
-const press = (name: string | RegExp, scope: HTMLElement = document.body) => fireEvent.click(within(scope).getByRole("button", { name }));
-/** A Select is a listbox: open it, then pick the option. */
-const choose = (label: string, option: string) => {
-  fireEvent.click(screen.getByRole("combobox", { name: new RegExp(label) }));
-  fireEvent.click(screen.getByRole("option", { name: option }));
+const table = () => screen.findByRole("table", { name: "Runs" });
+const rowOf = async (id: string) => within(await table()).getByRole("button", { name: `Open run ${id}` }).closest("tr") as HTMLElement;
+/** The Filter menu of the toolbar: tick or untick one value. */
+const filterBy = (value: string) => {
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: value }));
 };
+/** The cells of a row from the first of the five figures on. */
+const figures = (line: HTMLElement) => {
+  const cells = [...line.querySelectorAll("td, th")].map((cell) => text(cell.textContent));
+  const headers = [...(line.closest("table") as HTMLElement).querySelectorAll("thead th")].map((cell) => text(cell.textContent));
+  return cells.slice(headers.findIndex((header) => header.startsWith("Return")));
+};
+const press = (name: string | RegExp, scope: HTMLElement = document.body) => fireEvent.click(within(scope).getByRole("button", { name }));
 // The list's own reads, without the period's bounds (a test of the period is in research-period.test.tsx) and without the
 // period control's read of the first run's day.
 const unbounded = (argv: string[]) => argv.filter((part, at) => !["--since", "--until"].includes(part) && !["--since", "--until"].includes(argv[at - 1] ?? ""));
@@ -167,31 +174,37 @@ describe("the list and its metrics line", () => {
 
   it("shows the five items of the line in the order of the keys, a dash for a null", async () => {
     open("/research/runs", [run("r_aaaaaaaa"), run("r_nulls000", { metrics: { ...NO_LINE, trades: 0 } })]);
-    const full = await rowOf("r_aaaaaaaa");
-    const cells = [...full.querySelectorAll("td")].map((cell) => text(cell.textContent));
-    const at = cells.indexOf("+18.3 %");
-    expect(cells.slice(at, at + 5)).toEqual(["+18.3 %", "1.42", "-9.1 %", "0.42 % / 12.3x", "54 % of 132"]);
+    expect(figures(await rowOf("r_aaaaaaaa")).slice(0, 5)).toEqual(["+18.3 %", "1.42", "-9.1 %", "0.42 % / 12.3x", "54 % of 132"]);
     const empty = await rowOf("r_nulls000");
-    const dashes = [...empty.querySelectorAll("td")].map((cell) => text(cell.textContent));
-    // Each of the five is a dash with its reason, never a 0.
-    expect(dashes.slice(5, 10)).toEqual(["-No trades", "-No trades", "-No trades", "- / -No trades", "-No trades"]);
+    // Each of the five is a dash, never a 0, and says why on hover.
+    expect(figures(empty).slice(0, 5)).toEqual(["-", "-", "-", "- / -", "-"]);
+    expect(empty.querySelector("td[title='No trades']")).not.toBeNull();
     expect(fiveTexts(NO_LINE).sharpe).toBe("-");
   });
 
   it("names the run of a book run's row as `Book of 2 legs` and keeps its metrics like any run", async () => {
     open("/research/runs", [run("r_book0000", { alpha: "book", book: { name: "Cash and carry", legs: 2 } })]);
     const line = await rowOf("r_book0000");
-    expect(within(line).getByText("Book")).toBeInTheDocument();
+    expect(within(line).getByText("Book of 2 legs")).toBeInTheDocument();
     expect([...line.querySelectorAll("td")].map((cell) => text(cell.textContent))).toContain("+18.3 %");
     expect(runOf(run("r_book0000", { book: { name: "Cash and carry", legs: 2 } }) as never).book).toEqual({ name: "Cash and carry", legs: 2 });
   });
 
-  it("shows the error of a failed run in place of its metrics", async () => {
+  it("keeps the error of a failed run behind its status, in a popover, and shows no metrics", async () => {
     open("/research/runs", [run("r_failed00", { state: "failed", metrics: null, error: "AlphaError: lookback must be positive" })]);
     const line = await rowOf("r_failed00");
-    expect(within(line).getByText("AlphaError: lookback must be positive")).toBeInTheDocument();
-    expect(within(line).getByText("Failed")).toBeInTheDocument();
+    expect(within(line).queryByText("AlphaError: lookback must be positive")).toBeNull();
     expect(within(line).queryByText("+18.3 %")).toBeNull();
+    fireEvent.click(within(line).getByRole("button", { name: "Failed. Why" }));
+    const why = await screen.findByRole("dialog", { name: "Why it failed" });
+    expect(within(why).getByText("AlphaError: lookback must be positive")).toBeInTheDocument();
+  });
+
+  it("links the alpha of a row to its page", async () => {
+    open();
+    const line = await rowOf("r_bbbbbbbb");
+    fireEvent.click(within(line).getByRole("button", { name: "Open alpha rev_demo" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/rev_demo"), { timeout: 4000 });
   });
 
   it("says why an optimization is not a result on the line, and counts its steps", async () => {
@@ -205,7 +218,7 @@ describe("sort, filters and page live in the address", () => {
   it("pressing a header sorts by a column `runs list` takes, and the address says so", async () => {
     open();
     await table();
-    press(/^Alpha/, screen.getByRole("region", { name: "Runs" }));
+    press(/^Alpha/, screen.getByRole("table", { name: "Runs" }));
     await waitFor(() => expect(address()).toBe("/research/runs?sort=alpha"), { timeout: 4000 });
     await waitFor(() => expect(listCalls().some((argv) => argv.includes("alpha") && argv.includes("--asc"))).toBe(true));
     expect(listCalls().at(-1)).toEqual(["runs", "list", "--sort", "alpha", "--asc", "--page", "1", "--page-size", "20"]);
@@ -225,24 +238,54 @@ describe("sort, filters and page live in the address", () => {
     open("/research/runs?alpha=mom_demo&dataset=sample_panel&state=succeeded&page=2", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
     expect(listCalls()[0]).toEqual(["runs", "list", "--alpha", "mom_demo", "--dataset", "sample_panel", "--state", "succeeded", "--sort", "created", "--page", "2", "--page-size", "20"]);
-    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
-    expect(screen.getByText(/Only dataset sample_panel/)).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Pages" })).getByText("Rows 21 to 40 of 45")).toBeInTheDocument();
+    expect(screen.getByText("Dataset: sample_panel")).toBeInTheDocument();
   });
 
   it("writes a filter and the page to the address and leaves a value at its default out", async () => {
     open("/research/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
     await table();
-    press(/^Next/);
+    press(/^Next/, screen.getByRole("group", { name: "Pages" }));
     await waitFor(() => expect(address()).toBe("/research/runs?page=2"), { timeout: 4000 });
-    choose("Status", "Failed");
+    filterBy("Failed");
     await waitFor(() => expect(address()).toBe("/research/runs?state=failed"), { timeout: 4000 });
-    choose("Status", "All statuses");
+    filterBy("Failed");
     await waitFor(() => expect(address()).toBe("/research/runs"), { timeout: 4000 });
   });
 
+  it("searches with `runs list --query` and keeps the search in the address", async () => {
+    open();
+    await table();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search runs" }), { target: { value: "rev" } });
+    await waitFor(() => expect(address()).toBe("/research/runs?query=rev"), { timeout: 4000 });
+    await waitFor(() => expect(listCalls().at(-1)).toEqual(["runs", "list", "--query", "rev", "--sort", "created", "--page", "1", "--page-size", "20"]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open run r_aaaaaaaa" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Open run r_bbbbbbbb" })).toBeInTheDocument();
+  });
+
+  it("takes another page size from the footer", async () => {
+    open("/research/runs", Array.from({ length: 45 }, (_, i) => run(`r_${String(i).padStart(8, "0")}`)));
+    await table();
+    fireEvent.click(within(screen.getByRole("group", { name: "Pages" })).getByRole("button", { name: /^Rows per page/ }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "50" }));
+    await waitFor(() => expect(address()).toBe("/research/runs?size=50"), { timeout: 4000 });
+    await waitFor(() => expect(listCalls().at(-1)).toEqual(["runs", "list", "--sort", "created", "--page", "1", "--page-size", "50"]));
+  });
+
+  it("hides a column with the Columns menu; the run id cannot be hidden", async () => {
+    open();
+    const region = await table();
+    expect(within(region).getByRole("columnheader", { name: /^Dataset/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Columns/ }));
+    expect(screen.getByRole("menuitemcheckbox", { name: /^Run/ })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Dataset" }));
+    await waitFor(() => expect(within(region).queryByRole("columnheader", { name: /^Dataset/ })).toBeNull());
+  });
+
   it("round-trips the address of a view", () => {
-    const place = runsPlaceOf(new URLSearchParams("alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=3&kind=optimization"));
-    expect(runsAddressOf(place)).toBe("/research/runs?alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3");
+    const place = runsPlaceOf(new URLSearchParams("alpha=mom_demo&state=failed&sort=alpha&dir=desc&page=3&kind=optimization&query=mom&size=50"));
+    expect(runsAddressOf(place)).toBe("/research/runs?query=mom&alpha=mom_demo&state=failed&kind=optimization&sort=alpha&dir=desc&page=3&size=50");
+    expect(runsPlaceOf(new URLSearchParams("size=7")).page_size).toBe(20);
     expect(runsAddressOf(runsPlaceOf(new URLSearchParams("sort=total_return")))).toBe("/research/runs");
     expect(pathOf("/research/runs?a=1")).toBe("/research/runs");
     expect(queryOf("/research/runs?compare=a,b").get("compare")).toBe("a,b");
@@ -263,7 +306,8 @@ describe("picking runs for Compare", () => {
     pick("r_00000001");
     expect(screen.getByRole("button", { name: /Compare/ })).toBeEnabled();
     for (const id of ["r_00000002", "r_00000003", "r_00000004", "r_00000005"]) pick(id);
-    expect(screen.getByText("6 of 6 selected")).toBeInTheDocument();
+    expect(screen.getByText("6 selected")).toBeInTheDocument();
+    expect(screen.getByText("That is the most Compare takes (6).")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Select run r_00000006 for Compare" })).toBeDisabled();
   });
 
@@ -309,6 +353,31 @@ describe("delete", () => {
     await waitFor(() => expect(screen.queryByText("r_aaaaaaaa")).toBeNull());
   });
 
+  it("deletes only the run of a row menu, and what is picked stays picked", async () => {
+    open();
+    await table();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions of r_bbbbbbbb" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(expect.arrayContaining(["Compare with other runs", "Open its alpha", "Delete"]));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 1 run?" });
+    expect(within(dialog).getByText("r_bbbbbbbb")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Delete 1 run/ }));
+    await waitFor(() => expect(pc.deleted).toEqual(["r_bbbbbbbb"]));
+    expect(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" })).toBeChecked();
+  });
+
+  it("opens the alpha of a run and picks a run for Compare from its row menu", async () => {
+    open();
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Actions of r_aaaaaaaa" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Compare with other runs" }));
+    expect(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Actions of r_bbbbbbbb" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open its alpha" }));
+    await waitFor(() => expect(address()).toBe("/research/alphas/rev_demo"), { timeout: 4000 });
+  });
+
   it("keeps the runs and the list when the person cancels", async () => {
     open();
     await table();
@@ -346,7 +415,6 @@ describe("a running row", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
     open("/research/runs", [going(40)]);
     const line = await rowOf("r_going000");
-    expect(within(line).getByRole("progressbar", { name: "Progress of run r_going000" })).toBeInTheDocument();
     expect(within(line).getByText("40 %")).toBeInTheDocument();
     expect(screen.getByText("1 run running. Progress updates every 10 s.")).toBeInTheDocument();
     const reads = () => listCalls().length;
@@ -361,7 +429,7 @@ describe("a running row", () => {
     expect(screen.queryByText("Updating")).toBeNull();
     pc.rows = [run("r_going000")];
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_500)));
-    await waitFor(() => expect(within(screen.getByRole("region", { name: "Runs" })).getByText("Succeeded")).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Runs" })).getByText("Succeeded")).toBeInTheDocument());
     const done = reads();
     await act(async () => void (await vi.advanceTimersByTimeAsync(35_000)));
     expect(reads()).toBe(done);
@@ -372,11 +440,11 @@ describe("loading, updating and errors", () => {
   it("draws the loading parts with their names on the first read, then the rows", async () => {
     let release = (): void => undefined;
     open("/research/runs", [run("r_aaaaaaaa")], () => new Promise<void>((resolve) => (release = resolve)));
-    expect(await screen.findByRole("status", { name: "Loading the runs" })).toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Loading the filters" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Runs" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Loading the runs")).toBeInTheDocument();
     release();
-    await table();
-    expect(screen.queryByRole("status", { name: "Loading the runs" })).toBeNull();
+    await rowOf("r_aaaaaaaa");
+    expect(screen.getByRole("table", { name: "Runs" })).not.toHaveAttribute("aria-busy");
   });
 
   it("keeps the data on a second read and says Updating, then clears the mark", async () => {
@@ -384,10 +452,9 @@ describe("loading, updating and errors", () => {
     await table();
     let release = (): void => undefined;
     pc.gate = () => new Promise<void>((resolve) => (release = resolve));
-    press(/^Next/);
+    press(/^Next/, screen.getByRole("group", { name: "Pages" }));
     expect(await screen.findByText("Updating", {}, { timeout: 2000 })).toBeInTheDocument();
     expect(screen.getByText("r_00000000")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Loading the runs" })).toBeNull();
     pc.gate = null;
     await act(async () => release());
     await waitFor(() => expect(screen.queryByText("Updating")).toBeNull());

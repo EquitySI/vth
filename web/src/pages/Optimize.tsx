@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { UpdatingMark } from "../design/primitives";
-import { withPeriod } from "../design/primitives/period";
+import { periodLabel, withPeriod } from "../design/primitives/period";
 import { sharedOptimizeApi } from "../screens/optimize/client";
 import { listQueryOf, newOptimizeAddress } from "../screens/optimize/address";
 import { createOptimizeListApi } from "../screens/optimize/listClient";
@@ -79,6 +79,11 @@ function OptimizeListPage() {
         "optimizations",
       )}
       onNavigate={(address, options) => navigate(address, { replace: options?.replace ?? false })}
+      periodChip={
+        period.kind === "quick" && period.id === "all"
+          ? null
+          : { label: `Period: ${periodLabel(period)}`, onRemove: () => navigate(withPeriod(`${location.pathname}${location.search}`, { kind: "quick", id: "all" }, ["page"])) }
+      }
     />
   );
 }

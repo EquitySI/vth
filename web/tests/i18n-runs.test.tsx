@@ -173,9 +173,9 @@ const findings = async (address: string, ready: () => Promise<unknown>) => {
 describe("English stays the default", () => {
   it("Runs", async () => {
     renderAt("en", "/research/runs");
-    expect(await screen.findByRole("region", { name: "Runs" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Runs" })).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" })).toBeTruthy();
-    expect(body()).toContain("Page 1 of 1");
+    expect(screen.getByRole("searchbox", { name: "Search runs" })).toBeTruthy();
   });
 
   it("Optimize", async () => {
@@ -195,19 +195,19 @@ describe("English stays the default", () => {
 
 describe("every text of the runs screens has a Vietnamese entry", () => {
   it("Runs, with a failed, a running, a book and an optimization row", async () => {
-    expect((await findings("/research/runs", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
+    expect((await findings("/research/runs", () => screen.findByRole("table", { name: "Runs" }))).join(" | ")).toBe("");
   });
 
   it("Runs, with two runs picked for Compare", async () => {
     renderAt("en", "/research/runs");
-    await screen.findByRole("region", { name: "Runs" });
+    await screen.findByRole("table", { name: "Runs" });
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_aaaaaaaa for Compare" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select run r_bbbbbbbb for Compare" }));
     expect(missing(textsOf(document.body)).join(" | ")).toBe("");
   });
 
   it("Runs, with a filter that matches nothing", async () => {
-    expect((await findings("/research/runs?alpha=nothing_here", () => screen.findByRole("region", { name: "Runs" }))).join(" | ")).toBe("");
+    expect((await findings("/research/runs?alpha=nothing_here", () => screen.findByRole("table", { name: "Runs" }))).join(" | ")).toBe("");
   });
 
   it("Run detail of a backtest, a failed, a running, a book run and an optimization", async () => {
@@ -237,7 +237,7 @@ describe("every text of the runs screens has a Vietnamese entry", () => {
 describe("Vietnamese", () => {
   it("Runs: the heading, the filters and the table", async () => {
     renderAt("vi", "/research/runs");
-    await waitFor(() => expect(screen.getAllByRole("region").length).toBeGreaterThan(0));
+    await screen.findByRole("table");
     expect(await screen.findByText("r_aaaaaaaa")).toBeTruthy();
     expect(translate("Runs", "vi")).not.toBe("");
     expect(body()).not.toContain("Change a filter, or clear them");

@@ -27,14 +27,15 @@ import { useNow } from "../shared/clock";
 import { EMPTY, formatAgo, formatCount, formatDateTime, formatDuration, formatRatio, plural } from "../shared/format";
 import { newOptimizeAddress, runAddress } from "./address";
 import { STATE_TONE, STATE_WORD, humanize } from "./format";
-import { hasListFilters, type ListModel } from "./list";
+import { figureOf, hasListFilters, type ListModel } from "./list";
 import { FIGURES, figureText, paramTexts } from "./trials";
 import type { OptimizeListQuery, OptimizeRunRow } from "./types";
 
 // The Optimize tab of Research (/research/optimize): every optimization of the period as the one dense list. A row is a
 // run: its id, alpha, start, the size of its grid, its status, the parameters of its best trial and the best trial's
-// figures on the test side. More figures (the objective on each side, profile, time taken) are behind Columns. A row
-// opens the run's trials at /research/optimize/:id. "New optimize" asks for an alpha and opens the form.
+// figures on the test side, best test Sharpe ratio first. More figures (the train Sharpe ratio, the objective on each side,
+// profile, time taken) are behind Columns. A row opens the run's trials at /research/optimize/:id. "New optimize" asks for
+// an alpha and opens its Optimize tab; the period of Research is a chip of the bar.
 
 export interface OptimizeListViewProps {
   state: ScreenState<ListModel>;
@@ -57,6 +58,8 @@ export interface OptimizeListViewProps {
   onOpen: (address: string) => void;
   /** The optimizer methods, under the list (UX11-19). */
   plugins?: ReactNode | undefined;
+  /** The Research period the list holds, as a chip of the bar; removing it shows all time. Null: all time. */
+  periodChip?: { label: string; onRemove: () => void } | null | undefined;
 }
 
 const STATUS_ICON: Record<OptimizeState, "play" | "check" | "alert" | "stop"> = {
@@ -77,6 +80,7 @@ export const LIST_COLUMNS: { id: string; label: string; locked?: boolean }[] = [
   { id: "total_return", label: "Test Return" },
   { id: "max_drawdown", label: "Test MDD" },
   { id: "win_rate", label: "Test Win rate" },
+  { id: "train_sharpe_ratio", label: "Train Sharpe ratio" },
   { id: "objective_test", label: "Best objective, test" },
   { id: "objective_train", label: "Best objective, train" },
   { id: "objective", label: "Objective" },
@@ -85,6 +89,8 @@ export const LIST_COLUMNS: { id: string; label: string; locked?: boolean }[] = [
 ];
 
 const SORT_CHOICES = [
+  { value: "sharpe_ratio:desc", label: "Test Sharpe ratio, highest first", key: "sharpe_ratio", asc: false },
+  { value: "total_return:desc", label: "Test Return, highest first", key: "total_return", asc: false },
   { value: "started:desc", label: "Newest first", key: "started", asc: false },
   { value: "started:asc", label: "Oldest first", key: "started", asc: true },
   { value: "objective_test:desc", label: "Best objective on test, highest first", key: "objective_test", asc: false },
@@ -118,8 +124,8 @@ export function OptimizeListView(props: OptimizeListViewProps) {
   if (empty) {
     return (
       <Screen title="Optimize" aside={aside}>
-        <EmptyState icon="optimize" title="No optimizations yet" action={{ label: "New optimize", onPress: props.onAskNew, variant: "secondary" }}>
-          <Text tone="muted">An optimization searches the parameters of an alpha on a grid. Start one with New optimize; each run appears here with its best trial.</Text>
+        <EmptyState icon="optimize" title="No optimizations yet" action={{ label: "Open the alphas", onPress: () => props.onOpen("/research/alphas"), variant: "secondary" }}>
+          <Text tone="muted">An optimization searches the parameters of an alpha on a grid. Start one from the Optimize tab of an alpha; each run appears here with its best trial.</Text>
         </EmptyState>
         {dialog}
       </Screen>
@@ -162,18 +168,18 @@ function statusTone(state: OptimizeState): StatusTone {
   return STATE_TONE[state] === "default" ? "muted" : (STATE_TONE[state] as StatusTone);
 }
 
-function figureColumn(figure: (typeof FIGURES)[number], priority: 1 | 2 | 3, width: number): DataColumn<OptimizeRunRow> {
+function figureColumn(figure: (typeof FIGURES)[number], side: "test" | "train", priority: 1 | 2 | 3, width: number): DataColumn<OptimizeRunRow> {
   return {
-    id: figure.key,
-    label: `Test ${figure.label}`,
+    id: side === "test" ? figure.key : `train_${figure.key}`,
+    label: `${side === "test" ? "Test" : "Train"} ${figure.label}`,
     align: "end",
     priority,
     width,
-    hint: "Of the best trial, measured on bars the search did not see",
-    title: (row) => (row.best_params !== null && row.split.mode === "off" ? "No split: there is no test side" : undefined),
+    sortable: true,
+    hint: side === "test" ? "Of the best trial, measured on bars the search did not see" : "Of the best trial, measured on the bars the search used",
+    title: (row) => (side === "test" && row.best_params !== null && row.split.mode === "off" ? "No split: there is no test side" : undefined),
     render: (row) => {
-      const raw = row.best_test?.[figure.key];
-      const value = typeof raw === "number" ? raw : null;
+      const value = figureOf(row, side, figure.key);
       const tone = value === null ? "muted" : figure.key === "total_return" ? (value > 0 ? "success" : value < 0 ? "danger" : undefined) : undefined;
       return (
         <CellText number tone={tone}>
@@ -283,10 +289,11 @@ function columnsOf(props: OptimizeListViewProps, now: Date): DataColumn<Optimize
       title: (row) => (row.best_params ? paramTexts(row.best_params).join(", ") : undefined),
       render: (row) => <ParamChips items={row.best_params ? paramTexts(row.best_params) : []} />,
     },
-    figureColumn(sharpe, 1, 124),
-    figureColumn(ret, 2, 98),
-    figureColumn(drawdown, 3, 92),
-    figureColumn(win, 3, 108),
+    figureColumn(sharpe, "test", 1, 124),
+    figureColumn(ret, "test", 2, 98),
+    figureColumn(drawdown, "test", 3, 92),
+    figureColumn(win, "test", 3, 108),
+    figureColumn(sharpe, "train", 3, 124),
     objectiveColumn("test", 2),
     objectiveColumn("train", 3),
     { id: "objective", label: "Objective", priority: 3, width: 120, render: (row) => <CellText tone="muted">{humanize(row.objective)}</CellText> },
@@ -323,6 +330,8 @@ function ListTable(props: OptimizeListViewProps & { data: ListModel | null; load
           fields: [{ id: "alpha", label: "Alpha", options: alphas.map((name) => ({ value: name, label: name })), values: query.alpha ? [query.alpha] : [] }],
           onChange: (_field, values) => props.onFilter({ alpha: values[0] ?? null }),
           onClear: () => props.onFilter({ alpha: null, query: null }),
+          // The period is Research's: its picker sets it. Here it is a chip that can be taken off.
+          linked: props.periodChip ? [{ id: "period", label: props.periodChip.label, onRemove: props.periodChip.onRemove }] : [],
         }}
         sort={{
           value: sortValue,

@@ -291,11 +291,27 @@ describe("chart-readout and trial-details", () => {
 describe("running, realtime and stop", () => {
   const running = () => view({ state: "running", combinations: 12, progress: { done: 3, total: 12, best: { lookback: 10 }, best_value: 1.2 }, result: null, summary: null, duration_ms: null });
 
-  it("shows the progress and says the trials come when the search ends", async () => {
-    openRun(fake(running()));
+  it("shows the progress and says each trial appears as it finishes", async () => {
+    openRun(fake(running(), trials(0)));
     expect(await screen.findByRole("progressbar", { name: "Trials tried" })).toBeInTheDocument();
     expect(screen.getByText("Best of 3 trials so far")).toBeInTheDocument();
-    expect(screen.getByText("No trial is stored yet")).toBeInTheDocument();
+    expect(await screen.findByText("No trial has finished yet")).toBeInTheDocument();
+  });
+
+  it("lists the trials it has finished while it runs, read again with the run", async () => {
+    const pc = fake(running(), { ...trials(3, { rank: null }), total: 12 });
+    const reads: string[] = [];
+    const read = pc.readTrials;
+    pc.readTrials = (id) => {
+      reads.push(id);
+      return read(id);
+    };
+    openRun(pc);
+    await screen.findByRole("progressbar", { name: "Trials tried" });
+    const rows = within(await table()).getAllByRole("row");
+    expect(rows).toHaveLength(4);
+    expect(reads).toEqual([ID]);
+    expect(screen.queryByText(/ranked lower are kept in the run/)).toBeNull();
   });
 
   it("follows the progress, then reads the result when it ends and marks it Updated", async () => {

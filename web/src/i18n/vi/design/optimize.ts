@@ -103,6 +103,7 @@ export const optimize: Readonly<Record<string, string>> = {
   "Open its Optimize tab": "Mở tab Optimize của nó",
   "Open the alphas": "Mở các alpha",
   "Period: Last {n} days": "Khoảng thời gian: {n} ngày gần nhất",
+  "Period: {}": "Khoảng thời gian: {}",
   "The engine stopped before the first trial. Open the run to read why.": "Engine dừng trước trial đầu tiên. Mở lượt chạy để đọc lý do.",
   "The size of the grid: how many trials the run makes": "Cỡ lưới: số trial mà lượt chạy thực hiện",
   "{}, its Optimize tab": "{}, tab Optimize của nó",

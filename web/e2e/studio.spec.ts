@@ -90,6 +90,12 @@ test("data and runs pages render", async ({ page }) => {
 
 test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
   await page.goto("/research/alphas/sample_momentum?tab=optimize");
+  // Once the alpha has optimizations, the tab folds its form under "Run optimize".
+  const toggle = page.getByRole("button", { name: "Run optimize" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await toggle.click();
+  }
   const start = page.getByRole("button", { name: "Start", exact: true });
   await expect(start).toBeVisible({ timeout: 30_000 });
   // lookback: 5..15 step 5, ema_span: 20 and 40

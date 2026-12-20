@@ -8,7 +8,7 @@ import { OptimizerMethods } from "../shared/PluginInstalls";
 import { useResource } from "../shared/resource";
 import { alphaOptimizeAddress, listAddressOf, listQueryOf } from "./address";
 import { freshRows, initialListLocal, listReducer, type ListAction, type ListModel } from "./list";
-import { OptimizeListView } from "./OptimizeListView";
+import { OptimizeListView, type OptimizeListViewProps } from "./OptimizeListView";
 import type { OptimizeListApi, OptimizeListQuery, OptimizeRunRow } from "./types";
 
 // The Optimize tab of Research as a container: reads the list for the period, filters, sort and page of the address,
@@ -29,11 +29,13 @@ export interface OptimizeListProps {
   periodFilter?: PeriodFilter | undefined;
   /** Go to an address of the app. `replace` keeps the history as it is: a filter is not a place to go back to. */
   onNavigate: (address: string, options?: { replace?: boolean | undefined }) => void;
+  /** The period as a chip of the bar, with what removing it does. */
+  periodChip?: OptimizeListViewProps["periodChip"];
 }
 
 const RELOADS = new Set<ListAction["type"]>(["filter", "sortColumn", "sortBy", "page", "pageSize", "restore"]);
 
-export function OptimizeList({ api, now, query, periodSearch = "", periodFilter, onNavigate }: OptimizeListProps) {
+export function OptimizeList({ api, now, query, periodSearch = "", periodFilter, onNavigate, periodChip }: OptimizeListProps) {
   const [local, dispatch] = useReducer(listReducer, query, initialListLocal);
   const [newAlpha, setNewAlpha] = useState("");
   const [going, setGoing] = useState(false);
@@ -74,6 +76,7 @@ export function OptimizeList({ api, now, query, periodSearch = "", periodFilter,
       askingNew={local.askingNew}
       newAlpha={newAlpha}
       periodFilter={periodFilter}
+      periodChip={periodChip}
       onFilter={(change) => act({ type: "filter", change })}
       onSortColumn={(key) => act({ type: "sortColumn", key })}
       onSortBy={(key, asc) => act({ type: "sortBy", key, asc })}
